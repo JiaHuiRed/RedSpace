@@ -680,6 +680,7 @@ export type SessionStatus =
     }
   | {
       type: "busy"
+      phase?: "preparing" | "uploading" | "awaiting"
       since?: number
     }
 
@@ -1916,7 +1917,7 @@ export type ImageAttachmentConfig = {
    */
   max_dimension?: number
   /**
-   * Maximum base64 payload bytes for an image attachment (default: 5242880)
+   * Maximum base64 payload bytes for an image attachment (default: 4194304)
    */
   max_base64_bytes?: number
 }

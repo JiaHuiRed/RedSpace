@@ -109,6 +109,9 @@ type Attempt = {
   readonly started: number
   readonly writer: ReturnType<typeof Writer.insert>
   capture?: typeof Capture.Type
+  // 261129 Red 响应头到达时刻：responded - started 是「上传请求体 + 服务端排队」，
+  // firstEventAt - responded 才是「等上游首 token」。不参与结算，只为把慢拆开。
+  respondedAt?: number
   firstEventAt?: number
   // 261126 Red AI SDK 只认同 ID 的原始 vendor usage；native 用共享 LLMEvent 的归一化值。
   raw?: ProviderUsageObservation
@@ -314,6 +317,13 @@ export function create(input: CreateInput): Recorder {
         error: false,
         settled: false,
       }
+    },
+    responded(requestID, respondedAt) {
+      // 261129 Red 只认当前出站的响应头时刻；已结算/不符 ID 的尝试不写，避免把重试的
+      // 响应头算到新一轮上。
+      const attempt = current
+      if (!attempt || attempt.settled || attempt.requestID !== requestID) return
+      attempt.respondedAt ??= performance.now()
     },
     capture(observation: CaptureObservation) {
       // 261126 Red 只认与当前出站同 ID 的观察；迟到/不符 ID 的 capture 直接忽略，

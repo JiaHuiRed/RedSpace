@@ -29,6 +29,10 @@ export const Info = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("busy"),
+    // 261129 Red 请求阶段：一个 60s 的「等待响应」里，本地准备、上传请求体、等上游首
+    // token 是三件完全不同的事，界面此前只能显示一个转圈。phase 只描述当前在哪一段，
+    // 不参与计费、不进入模型输入；由 processor 在 step 开始与出站中间件上更新。
+    phase: Schema.optional(Schema.Literals(["preparing", "uploading", "awaiting"])),
     since: Schema.optional(NonNegativeInt),
   }),
 ]).annotate({ identifier: "SessionStatus" })

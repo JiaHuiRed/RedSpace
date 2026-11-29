@@ -26,6 +26,7 @@ import { isRecord } from "@/util/record"
 import { Freeform } from "@/tool/freeform"
 import type { BackgroundShellExit } from "@/tool/tool"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { EffectBridge } from "@/effect/bridge"
 import { LLMEvent, Usage } from "@redcode-ai/llm"
 import { NgramDetector } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
@@ -1552,7 +1553,10 @@ export const layer = Layer.effect(
             ctx.toolcalls = {}
             // 260728 Red 重试会从头重跑，上一次打捞的结果一并作废
             ctx.salvaged = []
-            yield* status.set(ctx.sessionID, { type: "busy" })
+            // 261129 Red 出站阶段回调来自 AI SDK 中间件的 Promise 上下文，经 bridge
+            // 回到带 instance/workspace 的 Effect 运行时再写 session_status。
+            const bridge = yield* EffectBridge.make()
+            yield* status.set(ctx.sessionID, { type: "busy", phase: "preparing" })
             if (compactionTiming) compactionTiming.attempts++
             for (let attempt = 0; attempt < 2; attempt++) {
               ctx.referenceLoop = false
@@ -1571,7 +1575,13 @@ export const layer = Layer.effect(
               ctx.bookingEstimatedUsage = false
               stepFinishSeen = yield* Deferred.make<void>()
               // 261126 Red 普通回复与压缩摘要的实际请求都归属这个助手消息；重试不另建消息。
-              const stream = llm.stream({ ...streamInput, messageID: ctx.assistantMessage.id })
+              const stream = llm.stream({
+                ...streamInput,
+                messageID: ctx.assistantMessage.id,
+                // 261129 Red uploading = 请求体开始上传（大请求在窄带上行时就是几十秒），
+                // awaiting = 响应头已到、等上游首 token。两者都只更新 phase，不碰计费。
+                onRequestPhase: (phase) => bridge.fork(status.set(ctx.sessionID, { type: "busy", phase })),
+              })
               // 261104 Red 网关收尾挂起兜底：GLM 实测吐完 usage（step-finish 已到）后不关流，
               //   streamText 卡在 step 边界等 EOF，idleMs（300s）全程空转、在途工具被误标
               //   aborted（ses_ffe5e5bdeb 2026-11-04 六次实测，301s 整拍）。step-finish 到达后

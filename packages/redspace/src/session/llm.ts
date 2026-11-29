@@ -65,6 +65,10 @@ export type StreamInput = {
   tools: Record<string, Tool>
   retries?: number
   toolChoice?: "auto" | "required" | "none"
+  // 261129 Red 出站阶段回调：uploading = 请求即将发出（body 开始上传），awaiting =
+  // 响应头已到（上传完成、服务端开始应答）。processor 用它把 session_status 的 phase
+  // 推给界面，让一分钟的「等待响应」能分辨卡在上传还是卡在等模型。
+  onRequestPhase?: (phase: "uploading" | "awaiting") => void
 }
 
 export type StreamRequest = StreamInput & {
@@ -371,7 +375,19 @@ const live: Layer.Layer<
           lastCompactionAt: input.lastCompactionAt,
         },
         evidenceLimits,
-        flight,
+        input.onRequestPhase
+          ? {
+              ...flight,
+              started(requestID: string, startedAt: number) {
+                flight?.started?.(requestID, startedAt)
+                input.onRequestPhase?.("uploading")
+              },
+              responded(requestID: string, respondedAt: number) {
+                flight?.responded?.(requestID, respondedAt)
+                input.onRequestPhase?.("awaiting")
+              },
+            }
+          : flight,
       )
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.

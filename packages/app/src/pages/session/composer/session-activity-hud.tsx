@@ -1,4 +1,5 @@
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
+import { useDialog } from "@redcode-ai/ui/context/dialog"
 import { Show, createMemo } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -20,10 +21,17 @@ export function SessionActivityHud(props: {
   const sync = useSync()
   const { params } = useSessionKey()
   const language = useLanguage()
+  const dialog = useDialog()
 
   const session = createMemo(() => (params.id ? sync.session.get(params.id) : undefined))
-  const status = createMemo(() => (params.id ? (sync.data.session_status[params.id]?.type ?? "idle") : "idle"))
-  const working = createMemo(() => status() !== "idle")
+  const status = createMemo(() => (params.id ? sync.data.session_status[params.id] : undefined))
+  const working = createMemo(() => (status()?.type ?? "idle") !== "idle")
+  // 261129 Red 请求阶段：busy 期间 phase 说明当前卡在哪一段（本地准备/上传/等上游首字），
+  // 否则一分钟的等待只能看到一个转圈，和本地卡死长得一样。
+  const phase = createMemo(() => {
+    const status = sync.data.session_status[params.id ?? ""]
+    return status?.type === "busy" ? status.phase : undefined
+  })
 
   // 回合范围：最后一条用户消息及其后的消息才算本轮；找不到说明起点不在已加载窗口里。
   const turnStart = createMemo(() => {
@@ -65,6 +73,23 @@ export function SessionActivityHud(props: {
   const turnIncomplete = createMemo(() => working() && turnStart() === -1)
   const activity = createMemo(() => deriveActivity(parts()))
   const permissions = createMemo(() => (params.id ? (sync.data.permission[params.id]?.length ?? 0) : 0))
+  // 261129 Red 重试可见：服务端重试循环把状态写成 retry（processor.ts 的 status.set，
+  // 带 attempt/message/next），此前 HUD 只判 idle→working，一次 60~75s 的失败重试在
+  // 界面上和正常的长回合完全一样。这里说的是**模型请求本身**没连上/超时，与工具失败
+  // （counts.failed）分开计。
+  const retry = createMemo(() => {
+    if (!params.id) return undefined
+    const status = sync.data.session_status[params.id]
+    return status?.type === "retry" ? status : undefined
+  })
+  // 261129 Red 会话内直达执行历史：失败/重试当场就能翻请求明细，不必退回首页找入口。
+  const openRecorder = () => {
+    const directory = session()?.directory
+    if (!directory) return
+    void import("@/components/dialog-flight-recorder").then((module) => {
+      dialog.show(() => <module.DialogFlightRecorder directory={directory} />)
+    })
+  }
   const children = createMemo(() => {
     if (!params.id || session()?.parentID) return []
     return (sync.data.session ?? []).filter((item) => item.parentID === params.id)
@@ -78,7 +103,7 @@ export function SessionActivityHud(props: {
   )
 
   return (
-    <Show when={working() || permissions() > 0 || runningChildren() > 0}>
+    <Show when={working() || permissions() > 0 || runningChildren() > 0 || activity().counts.failed > 0}>
       <div
         class="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[length:var(--font-size-x-small)] leading-[1.3] text-[var(--v2-text-text-muted)]"
         role="status"
@@ -86,6 +111,17 @@ export function SessionActivityHud(props: {
       >
         <Show when={working()}>
           <span class="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--v2-background-bg-accent)] motion-reduce:animate-none" />
+        </Show>
+        <Show when={phase()} keyed>
+          {(value) => (
+            <span class="shrink-0 text-[var(--v2-text-text-muted)]">
+              {value === "preparing"
+                ? language.t("session.activity.phase.preparing")
+                : value === "uploading"
+                  ? language.t("session.activity.phase.uploading")
+                  : language.t("session.activity.phase.awaiting")}
+            </span>
+          )}
         </Show>
         <Show when={activity().running} keyed>
           {(running) => (
@@ -107,6 +143,16 @@ export function SessionActivityHud(props: {
           {language.t("session.activity.read")} {activity().counts.read} · {language.t("session.activity.edit")}{" "}
           {activity().counts.edit} · {language.t("session.activity.command")} {activity().counts.command}
         </span>
+        <Show when={retry()} keyed>
+          {(status) => (
+            <span
+              class="shrink-0 tabular-nums text-[var(--v2-text-text-danger,var(--text-danger))]"
+              title={status.message}
+            >
+              {language.t("session.activity.retry", { count: String(status.attempt + 1) })}
+            </span>
+          )}
+        </Show>
         <Show when={activity().counts.failed > 0}>
           <button
             type="button"
@@ -135,6 +181,13 @@ export function SessionActivityHud(props: {
         <Show when={turnIncomplete()}>
           <span class="shrink-0">{language.t("session.activity.incomplete")}</span>
         </Show>
+        <button
+          type="button"
+          class="shrink-0 cursor-pointer text-[var(--v2-text-text-muted)] underline-offset-2 hover:underline"
+          onClick={openRecorder}
+        >
+          {language.t("session.activity.history")}
+        </button>
       </div>
     </Show>
   )

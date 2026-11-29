@@ -16587,6 +16587,10 @@
                 "type": "string",
                 "enum": ["busy"]
               },
+              "phase": {
+                "type": "string",
+                "enum": ["preparing", "uploading", "awaiting"]
+              },
               "since": {
                 "type": "integer",
                 "minimum": 0,
@@ -20166,7 +20170,7 @@
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0,
-            "description": "Maximum base64 payload bytes for an image attachment (default: 5242880)"
+            "description": "Maximum base64 payload bytes for an image attachment (default: 4194304)"
           }
         },
         "additionalProperties": false

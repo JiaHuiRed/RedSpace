@@ -12,7 +12,7 @@ const log = Log.create({ service: "request-evidence" })
 // 实现装配的可选钩子，capture-only 的测试替身因此保持可用。
 // 261126 Red started 是 Flight Recorder 的计时接缝：只传本次请求的关联号与起始时刻。
 type ScopedObserver = Pick<Observer, "capture"> &
-  Partial<Pick<Observer, "transport" | "providerUsage" | "started" | "rejected">>
+  Partial<Pick<Observer, "transport" | "providerUsage" | "started" | "responded" | "rejected">>
 const transportScope = new AsyncLocalStorage<{
   observer: ScopedObserver
   requestID: string
@@ -188,6 +188,9 @@ export type Observer = {
   providerUsage?(observation: ProviderUsageObservation): void
   // 261126 Red Flight Recorder 计时接缝：withRequest 在真实出站前调用一次。
   started?(requestID: string, startedAt: number): void
+  // 261129 Red 响应头到达（doStream resolve，上传必然已完成）。started→responded 是
+  // 上传+服务端排队，responded→首块是等上游开口；两者混在一起时界面只能显示一个转圈。
+  responded?(requestID: string, respondedAt: number): void
   // 261126 Red 出站被拒绝（HTTP/网络失败）且 SDK 可能自行重试：按同一关联号留给调用方结算，
   // 不能等整流退出——那时 current 可能已经换成重试后的尝试。
   rejected?(requestID: string): void
@@ -197,6 +200,7 @@ export type Observer = {
 // 请求体。回调内任何失败都必须被吞掉：采集失败不能改变请求、流或计费。
 export type ObserverHooks = {
   readonly started?: (requestID: string, startedAt: number) => void
+  readonly responded?: (requestID: string, respondedAt: number) => void
   readonly capture?: (observation: CaptureObservation) => void
   readonly event?: (event: LLMEvent, observation: EventObservation | undefined) => void
   readonly providerUsage?: (observation: ProviderUsageObservation) => void
@@ -904,6 +908,9 @@ export function create(
     started(requestID, startedAt) {
       notify(() => hooks?.started?.(requestID, startedAt))
     },
+    responded(requestID, respondedAt) {
+      notify(() => hooks?.responded?.(requestID, respondedAt))
+    },
     rejected(requestID) {
       notify(() => hooks?.rejected?.(requestID))
     },
@@ -986,6 +993,9 @@ export function middleware(observer: ScopedObserver) {
         // 关联号必须先于流对象存活下来。
         const scoped = transportScope.getStore()
         const requestID = scoped?.observer === observer ? scoped.requestID : undefined
+        // 261129 Red 响应头已经拿到：请求体上传完成，服务端开始应答。之后到首个流块
+        // 才是真正的「等上游开口」，两者分开计时。
+        if (requestID) notify(() => observer.responded?.(requestID, Date.now()))
         try {
           observer.capture((result as { request?: { body?: unknown } }).request?.body)
         } catch {
