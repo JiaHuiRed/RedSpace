@@ -8506,6 +8506,10 @@ export type SessionMessagesData = {
     directory?: string
     workspace?: string
     /**
+     * Replace inline tool attachments with on-demand references.
+     */
+    attachments?: "reference"
+    /**
      * Keep the edit/write diagnostics visible in the GUI. Omit to retrieve full tool records.
      */
     view?: "display"
@@ -8693,6 +8697,10 @@ export type SessionMessageData = {
     directory?: string
     workspace?: string
     /**
+     * Replace inline tool attachments with on-demand references.
+     */
+    attachments?: "reference"
+    /**
      * Keep the edit/write diagnostics visible in the GUI. Omit to retrieve full tool records.
      */
     view?: "display"
@@ -8724,6 +8732,44 @@ export type SessionMessageResponses = {
 }
 
 export type SessionMessageResponse = SessionMessageResponses[keyof SessionMessageResponses]
+
+export type SessionToolAttachmentData = {
+  body?: never
+  path: {
+    sessionID: string
+    messageID: string
+    partID: string
+    index: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+    variant?: "thumbnail"
+  }
+  url: "/session/{sessionID}/message/{messageID}/part/{partID}/attachment/{index}"
+}
+
+export type SessionToolAttachmentErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionToolAttachmentError = SessionToolAttachmentErrors[keyof SessionToolAttachmentErrors]
+
+export type SessionToolAttachmentResponses = {
+  /**
+   * Stored attachment bytes
+   */
+  200: Blob | File
+}
+
+export type SessionToolAttachmentResponse = SessionToolAttachmentResponses[keyof SessionToolAttachmentResponses]
 
 export type SessionForkData = {
   body?: {

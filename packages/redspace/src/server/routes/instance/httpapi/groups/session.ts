@@ -34,7 +34,7 @@ import {
   SessionBusyError,
 } from "../errors"
 import { described } from "./metadata"
-import { QueryBoolean } from "./query"
+import { QueryBoolean, ToolAttachmentReferences } from "./query"
 
 const root = "/session"
 export const ListQuery = Schema.Struct({
@@ -55,12 +55,23 @@ export const DiffQuery = Schema.Struct({
 })
 export const MessageQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
+  attachments: ToolAttachmentReferences,
   view: Schema.optional(
     described(
       Schema.Literal("display"),
       "Keep the edit/write diagnostics visible in the GUI. Omit to retrieve full tool records.",
     ),
   ),
+})
+export const ToolAttachmentParams = Schema.Struct({
+  sessionID: SessionID,
+  messageID: MessageID,
+  partID: PartID,
+  index: Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+})
+export const ToolAttachmentQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  variant: Schema.optional(Schema.Literal("thumbnail")),
 })
 export const MessagesQuery = Schema.Struct({
   ...MessageQuery.fields,
@@ -224,6 +235,7 @@ export const SessionPaths = {
   query: `${root}/:sessionID/query`,
   changes: `${root}/:sessionID/changes`,
   message: `${root}/:sessionID/message/:messageID`,
+  toolAttachment: `${root}/:sessionID/message/:messageID/part/:partID/attachment/:index`,
   deliverQueuedMessage: `${root}/:sessionID/message/:messageID/deliver`,
   editQueuedMessage: `${root}/:sessionID/message/:messageID/queued`,
   cancelQueuedMessage: `${root}/:sessionID/message/:messageID/queued`,
@@ -458,6 +470,18 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.message",
             summary: "Get message",
             description: "Retrieve a specific message from a session by its message ID.",
+          }),
+        ),
+        HttpApiEndpoint.get("toolAttachment", SessionPaths.toolAttachment, {
+          params: ToolAttachmentParams,
+          query: ToolAttachmentQuery,
+          success: described(Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array()), "Stored attachment bytes"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.toolAttachment",
+            summary: "Get a tool attachment",
+            description: "Read a stored tool attachment or its bounded image thumbnail by attachment index.",
           }),
         ),
         HttpApiEndpoint.post("create", SessionPaths.create, {

@@ -1,0 +1,2 @@
+CREATE INDEX `part_session_compaction_idx` ON `part` (`session_id`,`message_id`) WHERE json_extract("part"."data", '$.type') = 'compaction'
+        AND json_extract("part"."data", '$.tail_start_id') IS NOT NULL;

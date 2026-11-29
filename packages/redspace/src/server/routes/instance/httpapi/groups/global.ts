@@ -60,7 +60,8 @@ export const GlobalApi = HttpApi.make("global").add(
         OpenApi.annotations({
           identifier: "global.event",
           summary: "Get global events",
-          description: "Subscribe to global events from the RedCode system using server-sent events.",
+          description:
+            "Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.",
         }),
       ),
       HttpApiEndpoint.get("configGet", GlobalPaths.config, {

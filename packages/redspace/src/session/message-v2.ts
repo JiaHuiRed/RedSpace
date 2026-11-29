@@ -1548,6 +1548,25 @@ export function parts(message_id: MessageID) {
   return rows.map(part)
 }
 
+export function getPart(input: { sessionID: SessionID; messageID: MessageID; partID: PartID }) {
+  return Database.use((db) => {
+    const row = db
+      .select({ part: PartTable })
+      .from(PartTable)
+      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
+      .where(
+        and(
+          eq(PartTable.id, input.partID),
+          eq(PartTable.message_id, input.messageID),
+          eq(PartTable.session_id, input.sessionID),
+          eq(MessageTable.session_id, input.sessionID),
+        ),
+      )
+      .get()
+    return row ? part(row.part) : undefined
+  })
+}
+
 // 260806 Red 会话级最近工具分片（按时间正序返回）。空转检测原本只看当前助手消息内部的
 // 分片，但 step 类模型的重复是「每步各生成一条独立助手消息、每条里只有一个 tool 分片」，
 // 单条消息内永远凑不满阈值 → 检测器从未触发。这里跨消息取样，并跳过 step-start/reasoning

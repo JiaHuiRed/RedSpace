@@ -264,6 +264,8 @@ import type {
   SessionSummarizeResponses,
   SessionTodoErrors,
   SessionTodoResponses,
+  SessionToolAttachmentErrors,
+  SessionToolAttachmentResponses,
   SessionTtsErrors,
   SessionTtsResponses,
   SessionUnrevertErrors,
@@ -657,7 +659,7 @@ export class Global extends HeyApiClient {
   /**
    * Get global events
    *
-   * Subscribe to global events from the RedCode system using server-sent events.
+   * Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.
    */
   public event<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
     return (options?.client ?? this.client).sse.get<GlobalEventResponses, GlobalEventErrors, ThrowOnError>({
@@ -3929,6 +3931,7 @@ export class Session2 extends HeyApiClient {
       sessionID: string
       directory?: string
       workspace?: string
+      attachments?: "reference"
       view?: "display"
       limit?: number
       before?: string
@@ -3944,6 +3947,7 @@ export class Session2 extends HeyApiClient {
             { in: "path", key: "sessionID" },
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "attachments" },
             { in: "query", key: "view" },
             { in: "query", key: "limit" },
             { in: "query", key: "before" },
@@ -4104,6 +4108,7 @@ export class Session2 extends HeyApiClient {
       messageID: string
       directory?: string
       workspace?: string
+      attachments?: "reference"
       view?: "display"
     },
     options?: Options<never, ThrowOnError>,
@@ -4117,6 +4122,7 @@ export class Session2 extends HeyApiClient {
             { in: "path", key: "messageID" },
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "attachments" },
             { in: "query", key: "view" },
           ],
         },
@@ -4124,6 +4130,50 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).get<SessionMessageResponses, SessionMessageErrors, ThrowOnError>({
       url: "/session/{sessionID}/message/{messageID}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get a tool attachment
+   *
+   * Read a stored tool attachment or its bounded image thumbnail by attachment index.
+   */
+  public toolAttachment<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      messageID: string
+      partID: string
+      index: string
+      directory?: string
+      workspace?: string
+      variant?: "thumbnail"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "messageID" },
+            { in: "path", key: "partID" },
+            { in: "path", key: "index" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "variant" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionToolAttachmentResponses,
+      SessionToolAttachmentErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/message/{messageID}/part/{partID}/attachment/{index}",
       ...options,
       ...params,
     })

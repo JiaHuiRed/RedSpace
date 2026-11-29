@@ -10,3 +10,7 @@ export const QueryBoolean = Schema.Literals(["true", "false"]).pipe(
 export const QueryBooleanOpenApi = {
   anyOf: [{ type: "boolean" }, { type: "string", enum: ["true", "false"] }],
 }
+
+export const ToolAttachmentReferences = Schema.optional(
+  Schema.Literal("reference").annotate({ description: "Replace inline tool attachments with on-demand references." }),
+)

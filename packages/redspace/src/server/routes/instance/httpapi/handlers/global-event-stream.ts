@@ -3,10 +3,39 @@ import type * as Sse from "effect/encoding/Sse"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { Bus } from "@/bus"
 import type { ConfigServer } from "@/config/server"
+import { MessageV2 } from "@/session/message-v2"
 import * as Log from "@redcode-ai/core/util/log"
 import { eventData } from "./sse-encode"
+import { referenceToolAttachments } from "./tool-attachment"
 
 const log = Log.create({ service: "server" })
+const partUpdated = MessageV2.Event.PartUpdated
+const projectedEvents = new WeakMap<GlobalEvent, GlobalEvent>()
+
+function withAttachmentReferences(event: GlobalEvent) {
+  const payload = event.payload
+  if (payload?.type === partUpdated.type) {
+    const properties = payload.properties
+    if (!properties?.part) return event
+    const part = referenceToolAttachments(properties.part)
+    if (part === properties.part) return event
+    return { ...event, payload: { ...payload, properties: { ...properties, part } } }
+  }
+  // The same update is also broadcast in the workspace replication envelope.
+  const sync = payload?.type === "sync" && payload.syncEvent
+  if (sync?.type !== `${partUpdated.type}.${partUpdated.version}` || !sync.data?.part) return event
+  const part = referenceToolAttachments(sync.data.part)
+  if (part === sync.data.part) return event
+  return { ...event, payload: { ...payload, syncEvent: { ...sync, data: { ...sync.data, part } } } }
+}
+
+function eventWithAttachmentReferences(event: GlobalEvent) {
+  const existing = projectedEvents.get(event)
+  if (existing) return existing
+  const projected = withAttachmentReferences(event)
+  projectedEvents.set(event, projected)
+  return projected
+}
 
 export class GlobalEventStreamError extends Schema.TaggedError<GlobalEventStreamError>()("GlobalEventStreamError", {
   reason: Schema.Literals(["events", "bytes", "encoding"]),
@@ -16,7 +45,10 @@ export class GlobalEventStreamError extends Schema.TaggedError<GlobalEventStream
 
 // 261009 Red 每连接按条数和序列化字节双限额；不静默丢事件、不阻塞 GlobalBus 发布者。
 // 决策：docs/notes/implemented/bug-fix/2026-10-09-global-sse-buffer.md
-export function globalEventStream(limits: ReturnType<typeof ConfigServer.resolveEventBuffer>) {
+export function globalEventStream(
+  limits: ReturnType<typeof ConfigServer.resolveEventBuffer>,
+  attachmentReferences = false,
+) {
   return Stream.suspend(() => {
     let pendingEvents = 0
     let pendingBytes = 0
@@ -34,7 +66,7 @@ export function globalEventStream(limits: ReturnType<typeof ConfigServer.resolve
           if (pendingEvents >= limits.maxEvents) return fail("events")
           let encoded: Sse.Event
           try {
-            encoded = eventData(event)
+            encoded = eventData(attachmentReferences ? eventWithAttachmentReferences(event) : event)
           } catch {
             // 261009 Red 序列化失败只终止本订阅，不能沿同步 emit 污染生产者或其他 listener。
             return fail("encoding")

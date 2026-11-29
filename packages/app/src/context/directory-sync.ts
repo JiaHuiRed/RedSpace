@@ -352,7 +352,14 @@ export const createDirSyncContext = (
     const messages = await trackForegroundMessageLoad(
       retry(() =>
         input.client.session.messages(
-          { sessionID: input.sessionID, limit: input.limit, before: input.before, after: input.after, view: "display" },
+          {
+            sessionID: input.sessionID,
+            limit: input.limit,
+            before: input.before,
+            after: input.after,
+            view: "display",
+            attachments: "reference",
+          },
           { throwOnError: true },
         ),
       ),
@@ -698,7 +705,7 @@ export const createDirSyncContext = (
                         message: async (messageID) => {
                           try {
                             const result = await client.session.message(
-                              { sessionID, messageID, view: "display" },
+                              { sessionID, messageID, view: "display", attachments: "reference" },
                               { throwOnError: true },
                             )
                             return { info: clean(result.data.info), parts: sortParts(result.data.parts) }
@@ -800,7 +807,7 @@ export const createDirSyncContext = (
               const pending = staged
               try {
                 const response = await client.session.message(
-                  { sessionID, messageID, view: "display" },
+                  { sessionID, messageID, view: "display", attachments: "reference" },
                   { throwOnError: true },
                 )
                 if (!isCurrent()) return

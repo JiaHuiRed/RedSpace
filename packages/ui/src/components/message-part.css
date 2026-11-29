@@ -1527,6 +1527,14 @@
     border-color: var(--border-strong-base);
   }
 
+  [data-slot="tool-attachment-placeholder"] {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 48px;
+    color: var(--icon-weak);
+  }
+
   img {
     display: block;
     max-width: 100%;

@@ -28,7 +28,7 @@ function parseBody(body: string) {
   }
 }
 
-function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer>) {
+function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer>, attachmentReferences: boolean) {
   log.info("global event connected")
   const heartbeat = Stream.tick("10 seconds").pipe(
     Stream.drop(1),
@@ -36,7 +36,7 @@ function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer
   )
 
   return HttpServerResponse.stream(
-    globalEventStream(limits).pipe(
+    globalEventStream(limits, attachmentReferences).pipe(
       Stream.merge(heartbeat, { haltStrategy: "left" }),
       Stream.pipeThroughChannel(Sse.encode()),
       Stream.encodeText,
@@ -48,6 +48,7 @@ function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer
         "Cache-Control": "no-cache, no-transform",
         "X-Accel-Buffering": "no",
         "X-Content-Type-Options": "nosniff",
+        Vary: "Accept",
       },
     },
   )
@@ -63,8 +64,13 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return { healthy: true as const, version: InstallationVersion }
     })
 
-    const event = Effect.fn("GlobalHttpApi.event")(function* () {
-      return eventResponse(ConfigServer.resolveEventBuffer((yield* config.getGlobal()).server))
+    const event = Effect.fn("GlobalHttpApi.event")(function* (ctx: { request: HttpServerRequest.HttpServerRequest }) {
+      const references =
+        ctx.request.headers.accept?.split(",").some((entry) => {
+          const [mediaType, ...parameters] = entry.split(";").map((value) => value.trim())
+          return mediaType === "text/event-stream" && parameters.includes("attachments=reference")
+        }) ?? false
+      return eventResponse(ConfigServer.resolveEventBuffer((yield* config.getGlobal()).server), references)
     })
 
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {

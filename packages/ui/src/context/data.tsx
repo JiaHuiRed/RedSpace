@@ -41,6 +41,15 @@ export type NavigateToSessionFn = (sessionID: string) => void
 
 export type SessionHrefFn = (sessionID: string) => string
 
+export type LoadToolAttachment = (request: {
+  sessionID: string
+  messageID: string
+  partID: string
+  index: number
+  variant?: "thumbnail"
+  signal: AbortSignal
+}) => Promise<Blob | undefined>
+
 export type TtsConfig = {
   apiKey: string
   voice: string
@@ -55,6 +64,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
     ttsConfig?: TtsConfig
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
+    loadToolAttachment?: LoadToolAttachment
   }) => {
     return {
       get store() {
@@ -68,6 +78,7 @@ export const { use: useData, provider: DataProvider } = createSimpleContext({
       },
       navigateToSession: props.onNavigateToSession,
       sessionHref: props.onSessionHref,
+      loadToolAttachment: props.loadToolAttachment,
     }
   },
 })

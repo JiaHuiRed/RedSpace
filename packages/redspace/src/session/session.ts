@@ -1490,27 +1490,23 @@ export const layer: Layer.Layer<
       return Option.none<MessageV2.WithParts>()
     })
 
-    // 260630 Red P1-a: compacted 会话 GUI 初始加载跳过旧消息的游标（从 server handler 收归）
+    // 无压缩边界时也只查标记索引，避免读取每个历史分片的 JSON。
     const latestCompactionCursor: Interface["latestCompactionCursor"] = Effect.fn("Session.latestCompactionCursor")(
       function* (sessionID) {
         const row = Database.use((db) =>
-          db
-            .select({ time_created: MessageTable.time_created, id: MessageTable.id })
-            .from(MessageTable)
-            .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
-            .where(
-              and(
-                eq(MessageTable.session_id, sessionID),
-                // 261114 Red 2d 分岛：弃岛上的压缩边界不得充当 GUI 初始游标，
-                // 否则会从岛的时序位置起翻页、跳过当前分支的更早消息。
-                sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
-                sql`json_extract(${PartTable.data}, '$.type') = 'compaction'`,
-                sql`json_extract(${PartTable.data}, '$.tail_start_id') IS NOT NULL`,
-              ),
-            )
-            .orderBy(desc(MessageTable.time_created))
-            .limit(1)
-            .get(),
+          // CROSS JOIN keeps the sparse marker lookup ahead of the message lookup.
+          db.get<{ time_created: number; id: MessageID }>(sql`
+            SELECT ${MessageTable.time_created}, ${MessageTable.id}
+            FROM ${PartTable} CROSS JOIN ${MessageTable}
+            WHERE ${PartTable.session_id} = ${sessionID}
+              AND ${MessageTable.id} = ${PartTable.message_id}
+              AND ${MessageTable.session_id} = ${sessionID}
+              AND IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0
+              AND json_extract(${PartTable.data}, '$.type') = 'compaction'
+              AND json_extract(${PartTable.data}, '$.tail_start_id') IS NOT NULL
+            ORDER BY ${MessageTable.time_created} DESC, ${MessageTable.id} DESC
+            LIMIT 1
+          `),
         )
         if (!row) return undefined
         return MessageV2.cursor.encode({ id: row.id, time: row.time_created })

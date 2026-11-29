@@ -5,7 +5,7 @@ import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { createEffect, createMemo, createResource, type ParentProps, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { LocalProvider } from "@/context/local"
-import { SDKProvider } from "@/context/sdk"
+import { SDKProvider, useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSettings } from "@/context/settings"
 import { decodeDirectory } from "@/utils/project-dir"
@@ -35,6 +35,7 @@ function DirectoryRouteData(props: ParentProps<{ directory: string }>) {
 export function DirectoryDataProvider(props: ParentProps<{ directory: string }>) {
   const navigate = useNavigate()
   const sync = useSync()
+  const sdk = useSDK()
   const settings = useSettings()
   const slug = () => base64Encode(props.directory)
 
@@ -49,6 +50,13 @@ export function DirectoryDataProvider(props: ParentProps<{ directory: string }>)
       }}
       onNavigateToSession={(sessionID: string) => navigate(`/${slug()}/session/${sessionID}`)}
       onSessionHref={(sessionID: string) => `/${slug()}/session/${sessionID}`}
+      loadToolAttachment={async ({ signal, index, ...request }) => {
+        const result = await sdk.client.session.toolAttachment(
+          { ...request, index: String(index) },
+          { signal, parseAs: "blob" },
+        )
+        return result.data instanceof Blob ? result.data : undefined
+      }}
     >
       <LocalProvider>{props.children}</LocalProvider>
     </DataProvider>

@@ -14,6 +14,7 @@ import * as SessionQuery from "@/tool/session-query"
 import { ContextSnapshot } from "@/session/context-snapshot"
 import * as FlightRecorder from "@/session/flight-recorder"
 import { Goal } from "@/session/goal"
+import { thumbnail } from "@/image/thumbnail"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
@@ -26,6 +27,7 @@ import * as SessionOutline from "@/session/outline"
 import * as SessionUsage from "@/session/usage"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { InstanceState } from "@/effect/instance-state"
+import { sniffAttachmentMime } from "@/util/media"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
 import * as Stream from "effect/Stream"
@@ -49,13 +51,25 @@ import {
   RevertPayload,
   ShellPayload,
   SummarizePayload,
+  ToolAttachmentParams,
+  ToolAttachmentQuery,
   UpdatePayload,
   UsageQuery,
 } from "../groups/session"
 import { ConflictError, InvalidRequestError, PermissionNotFoundError, SessionBusyError, notFound } from "../errors"
 import * as SessionError from "./session-errors"
+import { readToolAttachment, referenceToolAttachments } from "./tool-attachment"
 
-const messageForDisplay = (message: MessageV2.WithParts) => ({ ...message, parts: message.parts.map(partForDisplay) })
+function messageView(message: MessageV2.WithParts, query: typeof MessageQuery.Type) {
+  if (!query.view && !query.attachments) return message
+  return {
+    ...message,
+    parts: message.parts.map((part) => {
+      const displayed = query.view ? partForDisplay(part) : part
+      return query.attachments ? referenceToolAttachments(displayed) : displayed
+    }),
+  }
+}
 
 const tryParseJson = (text: string) =>
   Effect.try({
@@ -295,9 +309,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         ctx.query.after !== undefined ? yield* messagesBefore(ctx.params.sessionID, ctx.query.after) : undefined
       if (ctx.query.after !== undefined && !after) return yield* new HttpApiError.BadRequest({})
       yield* requireSession(ctx.params.sessionID)
+      const view = (items: MessageV2.WithParts[]) =>
+        ctx.query.view || ctx.query.attachments ? items.map((item) => messageView(item, ctx.query)) : items
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
         const items = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
-        return ctx.query.view ? items.map(messageForDisplay) : items
+        return view(items)
       }
 
       // 260529 Red compacted 会话初始加载只返回 compaction summary 及之后的消息
@@ -312,7 +328,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           direction: after ? "newer" : undefined,
         }),
       )
-      const items = ctx.query.view ? page.items.map(messageForDisplay) : page.items
+      const items = view(page.items)
       if (!page.cursor) return items
 
       const request = yield* HttpServerRequest.HttpServerRequest
@@ -337,7 +353,33 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const item = yield* SessionError.mapStorageNotFound(
         MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
       )
-      return ctx.query.view ? messageForDisplay(item) : item
+      return messageView(item, ctx.query)
+    })
+
+    const toolAttachment = Effect.fn("SessionHttpApi.toolAttachment")(function* (ctx: {
+      params: typeof ToolAttachmentParams.Type
+      query: typeof ToolAttachmentQuery.Type
+    }) {
+      const part = MessageV2.getPart(ctx.params)
+      const preview = ctx.query.variant === "thumbnail"
+      const attachment = part && readToolAttachment(part, ctx.params.index, preview)
+      if (!attachment) return yield* notFound("Tool attachment not found")
+
+      const fallback = /^image\/[a-z0-9.+-]+$/i.test(attachment.mime) ? attachment.mime : "application/octet-stream"
+      const mime = sniffAttachmentMime(attachment.bytes, fallback)
+      const image = preview
+        ? yield* Effect.tryPromise(() => thumbnail(attachment.bytes, mime)).pipe(Effect.orElseSucceed(() => undefined))
+        : { bytes: attachment.bytes, mime }
+      if (!image) return yield* notFound("Tool attachment thumbnail is unavailable")
+
+      return HttpServerResponse.uint8Array(image.bytes, {
+        contentType: image.mime,
+        headers: {
+          "Cache-Control": "private, no-store",
+          "Content-Security-Policy": "sandbox",
+          "X-Content-Type-Options": "nosniff",
+        },
+      })
     })
 
     // 261114 Red 消息树分支 Phase 3 切换器。InvalidBranch 是客户端把不可切换的
@@ -819,6 +861,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("query", searchSession)
       .handle("changes", changes)
       .handle("message", message)
+      .handle("toolAttachment", toolAttachment)
       .handleRaw("create", createRaw)
       .handle("remove", remove)
       .handle("update", update)

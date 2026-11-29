@@ -19,13 +19,15 @@ import { Session } from "@/session/session"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Database } from "@/storage/db"
-import { SessionMessageTable, SessionTable } from "@/session/session.sql"
+import { MessageTable, SessionMessageTable, SessionTable } from "@/session/session.sql"
+import { loadPhoton } from "@/image/photon"
+import { imageDimensions } from "@/util/media"
 import { SessionMessage } from "@redcode-ai/core/session-message"
 import { ModelV2 } from "@redcode-ai/core/model"
 import { ProviderV2 } from "@redcode-ai/core/provider"
 import * as DateTime from "effect/DateTime"
 import * as Log from "@redcode-ai/core/util/log"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -716,6 +718,115 @@ describe("session HttpApi", () => {
         expect(sessions).not.toContain(pathlessSession.id)
       }),
     { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance("projects stored tool images in history and returns bounded previews and original bytes", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const headers = { "x-redcode-directory": test.directory }
+      const session = yield* createSession()
+      const other = yield* createSession()
+      const message = yield* createTextMessage(session.id, "image")
+      const photon = yield* Effect.promise(loadPhoton)
+      const source = new photon.PhotonImage(new Uint8Array(640 * 480 * 4).fill(255), 640, 480)
+      const original = source.get_bytes()
+      source.free()
+      const location = { sessionID: session.id, messageID: message.info.id }
+      const url = `data:image/png;base64,${Buffer.from(original).toString("base64")}`
+      const file = { ...location, id: PartID.ascending(), type: "file" as const, mime: "image/png", url }
+      const svc = yield* Session.Service
+      const tool = yield* svc.updatePart({
+        ...location,
+        id: PartID.ascending(),
+        type: "tool",
+        tool: "read",
+        callID: "image",
+        state: {
+          status: "completed",
+          title: "Image read",
+          input: {},
+          output: "Read",
+          metadata: {},
+          time: { start: 1, end: 2 },
+          attachments: [file, { ...file, id: PartID.ascending(), metadata: { trust: "untrusted" } }],
+        },
+      })
+
+      const messages = pathFor(SessionPaths.messages, location)
+      const item = pathFor(SessionPaths.message, location)
+      const [history] = yield* requestJson<MessageV2.WithParts[]>(
+        `${messages}?limit=20&view=display&attachments=reference`,
+        { headers },
+      )
+      const single = yield* requestJson<MessageV2.WithParts>(`${item}?view=display&attachments=reference`, { headers })
+      const full = yield* requestJson<MessageV2.WithParts>(item, { headers })
+      const getTool = (message: MessageV2.WithParts) => message.parts.find((part) => part.id === tool.id)
+      for (const record of [history!, single]) {
+        expect(getTool(record)).toMatchObject({
+          state: { attachments: [{ url: "redcode-attachment:0" }, { url: "redcode-attachment:1" }] },
+        })
+        expect(JSON.stringify(record)).not.toContain(url)
+      }
+      expect(getTool(full)).toEqual(tool)
+
+      const attachment = (index: string, sessionID = session.id) =>
+        pathFor(SessionPaths.toolAttachment, { ...location, sessionID, partID: tool.id, index })
+      const exact = yield* request(attachment("0"), { headers })
+      expect(exact.status).toBe(200)
+      expect(exact.headers.get("content-type")).toBe("image/png")
+        expect(new Uint8Array(yield* Effect.promise(() => exact.arrayBuffer()))).toEqual(new Uint8Array(original))
+
+      const preview = yield* request(`${attachment("0")}?variant=thumbnail`, { headers })
+      expect(preview.status).toBe(200)
+      expect(preview.headers.get("content-type")).toBe("image/webp")
+      const previewBytes = new Uint8Array(yield* Effect.promise(() => preview.arrayBuffer()))
+      expect(previewBytes.byteLength).toBeLessThanOrEqual(96 * 1024)
+      expect(imageDimensions(previewBytes, "image/webp")).toMatchObject({ width: 320, height: 240 })
+      expect((yield* request(`${attachment("1")}?variant=thumbnail`, { headers })).status).toBe(404)
+      expect((yield* request(attachment("2"), { headers })).status).toBe(404)
+      expect((yield* request(attachment("0", other.id), { headers })).status).toBe(404)
+    }),
+  )
+
+  it.instance("uses the latest visible compaction boundary for the initial history page", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const headers = { "x-redcode-directory": test.directory }
+      const session = yield* createSession()
+      const svc = yield* Session.Service
+      const before = yield* createTextMessage(session.id, "before")
+      expect(yield* svc.latestCompactionCursor(session.id)).toBeUndefined()
+      const boundary = yield* createTextMessage(session.id, "boundary")
+      const kept = yield* createTextMessage(session.id, "keep")
+      const detached = yield* createTextMessage(session.id, "abandoned boundary")
+      const incomplete = yield* createTextMessage(session.id, "uncommitted boundary")
+      for (const [message, tail] of [
+        [boundary, before.info.id],
+        [detached, before.info.id],
+        [incomplete, undefined],
+      ] as const) {
+        yield* svc.updatePart({
+          id: PartID.ascending(),
+          sessionID: session.id,
+          messageID: message.info.id,
+          type: "compaction",
+          auto: true,
+          tail_start_id: tail,
+        })
+      }
+      Database.use((db) =>
+        db
+          .update(MessageTable)
+          .set({ data: sql`json_set(${MessageTable.data}, '$.detached', 1)` })
+          .where(eq(MessageTable.id, detached.info.id))
+          .run(),
+      )
+      const root = pathFor(SessionPaths.messages, { sessionID: session.id })
+      const initial = yield* requestJson<MessageV2.WithParts[]>(`${root}?limit=20`, { headers })
+      expect(initial.map((entry) => entry.info.id)).toEqual([kept.info.id, incomplete.info.id])
+      const older = yield* requestJson<MessageV2.WithParts[]>(`${root}?limit=20&before=${kept.info.id}`, { headers })
+      expect(older.map((entry) => entry.info.id)).toEqual([before.info.id, boundary.info.id])
+    }),
   )
 
   it.instance(

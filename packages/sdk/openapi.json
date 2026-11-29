@@ -289,7 +289,7 @@
             }
           }
         },
-        "description": "Subscribe to global events from the RedCode system using server-sent events.",
+        "description": "Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.",
         "summary": "Get global events",
         "x-codeSamples": [
           {
@@ -7114,6 +7114,16 @@
             "required": false
           },
           {
+            "name": "attachments",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["reference"],
+              "description": "Replace inline tool attachments with on-demand references."
+            },
+            "required": false
+          },
+          {
             "name": "view",
             "in": "query",
             "schema": {
@@ -7567,6 +7577,16 @@
             "required": false
           },
           {
+            "name": "attachments",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["reference"],
+              "description": "Replace inline tool attachments with on-demand references."
+            },
+            "required": false
+          },
+          {
             "name": "view",
             "in": "query",
             "schema": {
@@ -7734,6 +7754,122 @@
           {
             "lang": "js",
             "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.session.deleteMessage({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/message/{messageID}/part/{partID}/attachment/{index}": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.toolAttachment",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "messageID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^msg"
+            },
+            "required": true
+          },
+          {
+            "name": "partID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^prt"
+            },
+            "required": true
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["thumbnail"]
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored attachment bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read a stored tool attachment or its bounded image thumbnail by attachment index.",
+        "summary": "Get a tool attachment",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.session.toolAttachment({\n  ...\n})"
           }
         ]
       }

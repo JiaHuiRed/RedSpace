@@ -160,6 +160,7 @@ export const { use: useGlobalSDK, provider: GlobalSDKProvider } = createSimpleCo
           abort.signal.addEventListener("abort", onAbort)
           try {
             const events = await eventSdk.global.event({
+              headers: { Accept: "text/event-stream; attachments=reference" },
               signal: attempt.signal,
               sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
               onSseError: (error) => {

@@ -29,6 +29,8 @@ import { ContextSnapshot } from "../../../src/session/context-snapshot"
 import { Companion } from "../../../src/companion/companion"
 import { ProjectID } from "../../../src/project/schema"
 import { FlightRequestTable } from "../../../src/session/flight-request.sql"
+import type { MessageV2 } from "../../../src/session/message-v2"
+import { PartTable } from "../../../src/session/session.sql"
 import { MessageID, PartID, SessionID } from "../../../src/session/schema"
 import os from "os"
 import path from "path"
@@ -1558,6 +1560,60 @@ const scenarios: Scenario[] = [
         "message should include seeded part",
       )
     }),
+  http.protected
+    .get("/session/{sessionID}/message/{messageID}/part/{partID}/attachment/{index}", "session.toolAttachment")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "Tool attachment session" })
+        const message = yield* ctx.message(session.id)
+        const partID = PartID.ascending()
+        const messageID = message.info.id
+        const data = {
+          type: "tool",
+          tool: "read",
+          callID: "read-attachment",
+          state: {
+            status: "completed",
+            title: "Read",
+            input: {},
+            output: "Read",
+            metadata: {},
+            time: { start: 1, end: 2 },
+            attachments: [
+              {
+                id: PartID.ascending(),
+                sessionID: session.id,
+                messageID,
+                type: "file",
+                mime: "application/octet-stream",
+                url: "data:application/octet-stream;base64,aGVsbG8=",
+              },
+            ],
+          },
+        } satisfies Omit<MessageV2.ToolPart, "id" | "sessionID" | "messageID">
+        Database.use((db) =>
+          db
+            .insert(PartTable)
+            .values({
+              id: partID,
+              session_id: session.id,
+              message_id: messageID,
+              data,
+            })
+            .run(),
+        )
+        return { sessionID: session.id, messageID, partID, index: "0" }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/message/{messageID}/part/{partID}/attachment/{index}", ctx.state),
+      headers: ctx.headers(),
+    }))
+    .status(200, (_ctx, result) =>
+      Effect.sync(() => {
+        check(result.contentType === "application/octet-stream" && result.text === "hello", "must return stored bytes")
+      }),
+    ),
   http.protected
     .patch("/session/{sessionID}/message/{messageID}/part/{partID}", "part.update")
     .mutating()

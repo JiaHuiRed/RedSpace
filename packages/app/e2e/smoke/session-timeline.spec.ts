@@ -85,6 +85,69 @@ test.describe("smoke: session timeline", () => {
     }
   })
 
+  test("requests visible tool thumbnails and opens originals on click", async ({ page }) => {
+    const source = fixture.messages[fixture.sourceID].at(-1)!
+    const partID = "prt_smoke_image_attachment"
+    const filename = "Captured screenshot"
+    const toolImage = {
+      id: partID,
+      sessionID: fixture.sourceID,
+      messageID: source.info.id,
+      type: "tool",
+      tool: "read",
+      callID: "call_smoke_image",
+      state: {
+        status: "completed",
+        title: "Read image",
+        input: { filePath: "capture.png" },
+        output: "Image read successfully",
+        metadata: {},
+        time: { start: 1, end: 2 },
+        attachments: [{ type: "file", mime: "image/png", filename, url: "redcode-attachment:0" }],
+      },
+    }
+    await mockRedCodeServer(page, {
+      sessions: fixture.sessions,
+      provider: fixture.provider,
+      directory: fixture.directory,
+      project: fixture.project,
+      pageMessages: (id, limit, before) => {
+        const messages = pageMessages(id, limit, before)
+        return {
+          ...messages,
+          items: messages.items.map((item) =>
+            item.info.id === source.info.id ? { ...item, parts: [...item.parts, toolImage] } : item,
+          ),
+        }
+      },
+    })
+    const requests: (string | null)[] = []
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+      "base64",
+    )
+    await page.route(new RegExp(`/part/${partID}/attachment/0(?:\\?|$)`), async (route) => {
+      requests.push(new URL(route.request().url()).searchParams.get("variant"))
+      await route.fulfill({ body: png, contentType: "image/png", headers: { "access-control-allow-origin": "*" } })
+    })
+    await configureSmokePage(page, fixture.directory)
+    await selectHomeProject(page, fixture.project.name)
+    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
+    const group = page.locator(`[data-timeline-part-ids="${partID}"] [data-component="context-tool-group-trigger"]`)
+    await expect(group).toBeVisible()
+    expect(requests).toEqual([])
+    await group.click()
+    const thumbnail = page.getByRole("button", { name: filename })
+    await thumbnail.scrollIntoViewIfNeeded()
+    await expect(thumbnail.locator("img")).toHaveAttribute("src", /^blob:/)
+    await expect(thumbnail.locator("img")).toHaveJSProperty("naturalWidth", 1)
+    expect(requests).toEqual(["thumbnail"])
+    await thumbnail.click()
+    await expect(page.locator('[data-slot="image-preview-image"]')).toHaveAttribute("src", /^blob:/)
+    await expect(page.locator('[data-slot="image-preview-image"]')).toHaveJSProperty("naturalWidth", 1)
+    expect(requests).toEqual(["thumbnail", null])
+  })
+
   test("removing a quote keeps the draft and an empty mention picker does not swallow Enter", async ({ page }) => {
     await mockRedCodeServer(page, {
       sessions: fixture.sessions,

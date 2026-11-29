@@ -1,4 +1,5 @@
 import { visibleFileErrors } from "@redcode-ai/core/util/tool-diagnostics"
+import { toolAttachmentIndex } from "@redcode-ai/core/util/tool-attachment"
 import { isTaskSteerRecord } from "@redcode-ai/core/util/message-turn"
 import {
   Component,
@@ -58,6 +59,7 @@ import { Checkbox } from "./checkbox"
 import { DiffChanges } from "./diff-changes"
 import { Markdown } from "./markdown"
 import { ImagePreview } from "./image-preview"
+import { createImageSource, type ImageSource } from "./image-source"
 import { getDirectory as _getDirectory, getFilename } from "@redcode-ai/core/util/path"
 import { checksum } from "@redcode-ai/core/util/encode"
 import { createCannedAgreementFilter, filterCannedAgreement } from "@redcode-ai/core/util/canned-agreement"
@@ -1403,11 +1405,34 @@ export const ToolRegistry = {
  * 放在 ToolPart 这一层而不是某个工具的 render 里：任何工具返回图片都能显示，
  * 子代理/嵌套调用同理，不必逐个工具接线。非图片附件不管——工具正文里通常已有交代。
  */
-function ToolAttachmentImages(props: { attachments?: FilePart[]; filepath?: string }) {
+function ToolAttachmentImages(props: { part: ToolPart; filepath?: string }) {
   const dialog = useDialog()
   const i18n = useI18n()
   const openFile = useFileOpen()
-  const images = createMemo(() => (props.attachments ?? []).filter((file) => kind(file) === "image"))
+  const load = useData().loadToolAttachment
+  const images = createMemo(() => {
+    const part = props.part
+    if (part.state.status !== "completed") return []
+    return (part.state.attachments ?? [])
+      .filter((file) => kind(file) === "image")
+      .flatMap<{
+        alt: string
+        original: ImageSource
+        thumbnail: ImageSource
+      }>((file) => {
+        const alt = file.filename ?? i18n.t("ui.message.attachment.alt")
+        const index = toolAttachmentIndex(file.url)
+        if (index === undefined) {
+          const source = { src: file.url }
+          return [{ alt, original: source, thumbnail: source }]
+        }
+        if (!load) return []
+        const location = { sessionID: part.sessionID, messageID: part.messageID, partID: part.id, index }
+        const original: ImageSource = { load: (signal) => load({ ...location, signal }) }
+        const thumbnail: ImageSource = { load: (signal) => load({ ...location, variant: "thumbnail", signal }) }
+        return [{ alt, original, thumbnail }]
+      })
+  })
 
   const open = (index: number) => {
     if (props.filepath && openFile) {
@@ -1415,13 +1440,8 @@ function ToolAttachmentImages(props: { attachments?: FilePart[]; filepath?: stri
       return
     }
 
-    const list = images()
-    const items = list.map((file) => ({ src: file.url, alt: file.filename }))
-    if (items.length > 1) {
-      dialog.show(() => <ImagePreview images={items} initialIndex={index} />)
-      return
-    }
-    dialog.show(() => <ImagePreview src={items[0]!.src} alt={items[0]!.alt} />)
+    const items = images().map(({ original, alt }) => ({ ...original, alt }))
+    dialog.show(() => <ImagePreview images={items} initialIndex={index} />)
   }
 
   return (
@@ -1429,18 +1449,43 @@ function ToolAttachmentImages(props: { attachments?: FilePart[]; filepath?: stri
       <div data-slot="tool-attachment-images">
         <For each={images()}>
           {(file, index) => (
-            <button type="button" data-slot="tool-attachment-image" onClick={() => open(index())}>
-              <img
-                src={file.url}
-                alt={file.filename ?? i18n.t("ui.message.attachment.alt")}
-                loading="lazy"
-                decoding="async"
-              />
-            </button>
+            <ToolAttachmentThumbnail source={file.thumbnail} alt={file.alt} onOpen={() => open(index())} />
           )}
         </For>
       </div>
     </Show>
+  )
+}
+
+function ToolAttachmentThumbnail(props: { source: ImageSource; alt: string; onOpen: () => void }) {
+  let button!: HTMLButtonElement
+  const [visible, setVisible] = createSignal(false)
+  const image = createImageSource(() => ("src" in props.source || visible() ? props.source : undefined))
+  onMount(() => {
+    if ("src" in props.source) return
+    if (typeof IntersectionObserver === "undefined") return setVisible(true)
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      setVisible(true)
+      observer.disconnect()
+    })
+    observer.observe(button)
+    onCleanup(() => observer.disconnect())
+  })
+
+  return (
+    <button ref={button} type="button" data-slot="tool-attachment-image" aria-label={props.alt} onClick={props.onOpen}>
+      <Show
+        when={image.url()}
+        fallback={
+          <span data-slot="tool-attachment-placeholder">
+            <Icon name="photo" size="small" />
+          </span>
+        }
+      >
+        {(url) => <img src={url()} alt={props.alt} loading="lazy" decoding="async" />}
+      </Show>
+    </button>
   )
 }
 
@@ -1562,10 +1607,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               deferContent={props.deferToolContent}
               attachments={(part().state as { attachments?: FilePart[] }).attachments}
             />
-            <ToolAttachmentImages
-              attachments={(part().state as { attachments?: FilePart[] }).attachments}
-              filepath={imageFilepath()}
-            />
+            <ToolAttachmentImages part={part()} filepath={imageFilepath()} />
           </Match>
         </Switch>
       </div>

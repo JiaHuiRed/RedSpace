@@ -194,4 +194,42 @@ describe("global SSE buffer", () => {
       expect(ended).toBe(true)
     }),
   )
+
+  it.live("projects tool attachments on both SSE envelopes only for opted-in clients", () =>
+    Effect.gen(function* () {
+      const server = Server.Default().app
+      const connect = (accept?: string) =>
+        Effect.acquireRelease(
+          Effect.promise(async () => {
+            const response = await server.request("/global/event", { headers: accept ? { accept } : undefined })
+            expect(response.status).toBe(200)
+            if (!response.body) throw new Error("missing SSE body")
+            const reader = response.body.getReader()
+            expect(new TextDecoder().decode((await reader.read()).value)).toContain("server.connected")
+            return reader
+          }),
+          (reader) => Effect.promise(() => reader.cancel()),
+        )
+      const timeline = yield* connect("text/event-stream; attachments=reference")
+      const original = yield* connect()
+      const url = "data:image/png;base64,dGVzdA=="
+      const part = { type: "tool", tool: "read", state: { status: "completed", attachments: [{ url }] } }
+      const read = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
+        Effect.promise(async () => {
+          const next = await reader.read()
+          return new TextDecoder().decode(next.value)
+        })
+      for (const payload of [
+        { type: "message.part.updated", properties: { part } },
+        { type: "sync", syncEvent: { type: "message.part.updated.1", data: { part } } },
+      ]) {
+        GlobalBus.emit("event", { payload })
+        const projected = yield* read(timeline)
+        expect(projected).toContain("redcode-attachment:0")
+        expect(projected).not.toContain(url)
+        expect(yield* read(original)).toContain(url)
+      }
+      expect(part.state.attachments[0].url).toBe(url)
+    }),
+  )
 })
