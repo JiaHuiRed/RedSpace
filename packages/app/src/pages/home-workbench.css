@@ -1,33 +1,47 @@
 /* docs/notes/implemented/feature/2026-11-28-code-workbench-material.md */
 /* Workbench surfaces use the active theme, including existing wallpaper frost. */
-.home-workbench,
-.home-workbench-board {
-  margin-inline: auto;
-  max-width: 1280px;
+/* 261129 Red 主区两列：左内容（字标 + 输入框）、右额度面板；看板跨两列居中。
+   额度面板从「顶部整行」移到右列，REDSPACE 与输入框不再被它往下压。 */
+.home-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-areas: "compose usage" "board board";
+  column-gap: 24px;
+  row-gap: 40px;
+  align-content: start;
+  width: 100%;
+  padding: 14px 4px clamp(24px, 4vh, 46px);
 }
-.home-workbench {
-  padding: 0 4px clamp(24px, 4vh, 46px);
+.home-workbench-compose {
+  grid-area: compose;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+  padding-top: 8px;
 }
 .home-workbench-top {
+  grid-area: usage;
+  min-width: 0;
   display: flex;
   justify-content: flex-end;
-  min-height: 30px;
-  margin-bottom: 12px;
 }
 .home-workbench-top > * {
   max-width: 100%;
 }
-.home-workbench-top[data-expanded] > * {
-  width: min(100%, 680px);
-}
-.home-workbench-compose {
-  display: flex;
-  justify-content: center;
-  min-width: 0;
-  padding-top: 12px;
-}
 .home-workbench-board {
+  grid-area: board;
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
   padding-inline: 4px;
+}
+/* 容器窄到放不下两列时回到单列：额度面板在上，输入框在下。 */
+@container (max-width: 900px) {
+  .home-stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "usage" "compose" "board";
+    row-gap: 20px;
+  }
 }
 .home-workbench-board-header {
   display: flex;

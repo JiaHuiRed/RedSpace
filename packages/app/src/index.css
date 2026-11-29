@@ -1076,3 +1076,30 @@
     0 0 0 1px color-mix(in srgb, var(--text-interactive-base) 55%, transparent),
     var(--v2-elevation-raised);
 }
+
+
+/* 261129 Red 滚动条统一：沿用模型选择弹层（model-effort-picker.css 的 .mep-*）与
+   设置面板那套——8px 槽 + 2px 透明边 = 4px 视觉宽、999px 圆角、悬停加深、track 透明。
+   原生粗滚动条（带箭头）在深色界面上太重；这里做全局默认，局部面板的特异性规则
+   （.mep-*、.settings-*）仍会覆盖它。需要隐藏滚动条的地方继续用 scrollbar-width: none，
+   Chromium 里它优先于 webkit 伪元素。 */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-weak-base);
+  border-radius: 999px;
+  corner-shape: round;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong-base);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}

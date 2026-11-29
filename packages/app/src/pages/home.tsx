@@ -423,14 +423,7 @@ export default function Home(props: { initialDirectory?: string }) {
         class="@container min-h-0 min-w-0 overflow-y-auto pt-6 pr-2"
         aria-label={language.t("sidebar.project.recentSessions")}
       >
-        <div class="home-workbench">
-          <div class="home-workbench-top" data-expanded={!state.usageCollapsed ? "" : undefined}>
-            <HomeUsagePanel
-              directory={selectedProject()?.worktree}
-              collapsed={state.usageCollapsed}
-              onCollapsedChange={(collapsed) => setState("usageCollapsed", collapsed)}
-            />
-          </div>
+        <div class="home-stage">
           <div data-component="home-compose-section" class="home-workbench-compose" style={{ "--compose-max-w": "780px" }}>
             <Show when={composerDirectory()} keyed>
               {(directory) => (
@@ -452,8 +445,14 @@ export default function Home(props: { initialDirectory?: string }) {
               )}
             </Show>
           </div>
-        </div>
-        <div data-component="home-board-section" class="home-workbench-board pb-5">
+          <div class="home-workbench-top" data-expanded={!state.usageCollapsed ? "" : undefined}>
+            <HomeUsagePanel
+              directory={selectedProject()?.worktree}
+              collapsed={state.usageCollapsed}
+              onCollapsedChange={(collapsed) => setState("usageCollapsed", collapsed)}
+            />
+          </div>
+          <div data-component="home-board-section" class="home-workbench-board pb-5">
           <header class="home-workbench-board-header">
             <h2>{language.t("home.kanban.title")}</h2>
             <div class="flex items-center gap-2">
@@ -544,6 +543,7 @@ export default function Home(props: { initialDirectory?: string }) {
               </div>
             </Show>
           </Show>
+        </div>
         </div>
       </section>
       {/* 260709 Red 首页底部快捷键提示条 */}
