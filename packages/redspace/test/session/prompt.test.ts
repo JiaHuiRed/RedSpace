@@ -68,6 +68,7 @@ import { Companion } from "@/companion/companion"
 import { Commitment } from "@/companion/commitment"
 import CONVERSATION from "@/session/prompt/conversation.md" with { type: "text" }
 import CHAT_PROMPT from "@/session/prompt/chat.md" with { type: "text" }
+import COMPANION_MEMORY_DESCRIPTION from "@/tool/companion-memory.md" with { type: "text" }
 import { NativeCompaction } from "@/config/native-compaction"
 import * as ContextCompaction from "@/session/context-compaction"
 import { runSteerableTask, steerTask, steerTaskFromUser, TaskTool, type TaskPromptOps } from "@/tool/task"
@@ -1170,7 +1171,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
-        expect(JSON.stringify(requests[0].tools)).toContain("then read the needed source lines")
+        expect(toolDescription(wireBody({ body: requests[0] }), "companion_memory")).toBe(COMPANION_MEMORY_DESCRIPTION)
         for (const request of requests.slice(1, 4)) {
           expect((request.messages as unknown[])[0]).toEqual(prefix)
           expect(request.tools).toEqual(requests[0].tools)
@@ -1256,7 +1257,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(wire).not.toContain("blue ribbon")
         expect(wire).not.toContain("silver thread")
         expect(wire).not.toContain("companion_memory")
-        expect(wire).not.toContain("then read the needed source lines")
+        expect(toolDescription(wireBody({ body: request }), "companion_memory")).toBeUndefined()
 
         const child = yield* sessions.create({ parentID: code.id })
         yield* llm.text("Subtask result.")

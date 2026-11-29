@@ -46,17 +46,21 @@ patches:
       GPT 槽位前后跨模型（sol→luna，用户额度约束），同家族路由，结论不受影响。
 
   - id: flash-reasoning-anchors
-    file: packages/opencode/src/session/prompt.ts
+    file: packages/redspace/src/session/prompt.ts
     anchor: 'wantsFlashAnchor 三锚（deepseek + flash）'
-    intent: 弱模型的 reasoning 行为矫正
+    intent: Code 中 deepseek flash 的工程推理节奏；Chat 不注入
     review_after: 2026-11-17
-    status: '261017 复核（V4.1 Flash-1017）：30 天 8.3 万条 assistant part 仅 1 例推理犹豫并自行绕行，未见漏检；锚 3 未改，待 1017 实跑 A/B 再评'
+    status: >-
+      261129 收窄到 Code，正文未改；Chat 无需逐段形成行动决策，见 2026-11-29-chat-friend-first.md。
+      261017 复核（V4.1 Flash-1017）：30 天 8.3 万条 assistant part 仅 1 例推理犹豫并自行绕行，未见漏检；
+      Code 内效果仍待实跑 A/B 再评，不据本次范围收窄延长复核期。
 
   - id: step-anchors
-    file: packages/opencode/src/session/prompt.ts
+    file: packages/redspace/src/session/prompt.ts
     anchor: 'wantsStepAnchor 三锚（step 系：收敛/反空转/一致）'
-    intent: step 系行为矫正
+    intent: Code 中 step 系的工程推理节奏；Chat 不注入
     review_after: 2027-03-01
+    status: '261129 收窄到 Code，正文未改；独立的上下文压缩提醒仍供 Chat 使用。见 2026-11-29-chat-friend-first.md。'
 
   - id: step-compress-nudge
     file: packages/opencode/src/session/prompt.ts

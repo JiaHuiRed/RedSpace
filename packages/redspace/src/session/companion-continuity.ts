@@ -77,13 +77,7 @@ export const companionContinuity = Effect.fn("Session.companionContinuity")(func
   const text = current >= 0 && spoken(input.history[current])
   if (!text) return finish()
   const allows = (operation: string, target: string) => Permission.evaluate(operation, target, rules).action === "allow"
-  const previousUser = input.history.slice(0, current).findLast((m) => m.info.role === "user" && spoken(m))
-  const first = !previousUser
-  if (previousUser && input.diary && user.time.created - previousUser.info.time.created > 6 * 60 * 60 * 1000) {
-    context.push(
-      "Returning after a break. If an earlier exchange in this thread still deserves a diary line, you may save it with its original date and attribution. Respect any request to leave it out.",
-    )
-  }
+  const first = !input.history.slice(0, current).some((m) => m.info.role === "user" && spoken(m))
   if (first && input.historyTool && allows("session_query", `companion:${profile.id}`)) {
     const previous = Database.use((db) =>
       db

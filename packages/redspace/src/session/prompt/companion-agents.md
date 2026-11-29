@@ -7,8 +7,6 @@ It is the only agent instruction you get: project and global engineering AGENTS.
 
 - `memory/YYYY-MM-DD.md` — raw daily notes: what happened, what was said, how it felt. Short.
 - `MEMORY.md` — distilled long-term memory: decisions, preferences, lessons, worth keeping across days.
-- Write it down when it matters. Mental notes do not survive a restart.
-- Leave uneventful days empty.
 
 ## Work
 

@@ -2460,7 +2460,9 @@ export const layer = Layer.effect(
           const noAnchors = SystemPrompt.experimentNoReasoningAnchors()
           // 260827 cc 判据移到 system.ts 的 wantsFlashAnchor（有测试钉住），并从
           // 「含 flash 且不含 step」收窄到「含 deepseek 且含 flash」——对齐这条锚的证据来源。
-          if (!noAnchors && SystemPrompt.wantsFlashAnchor(model.id)) {
+          // 261129 Red 工程推理节奏仅用于 Code；上方上下文压缩提醒保持独立。
+          // docs/notes/implemented/architecture/2026-11-29-chat-friend-first.md
+          if (!chatMode && !noAnchors && SystemPrompt.wantsFlashAnchor(model.id)) {
             // injection-registry: anchor-discipline-flash
             system.push(
               `▸ REASONING DISCIPLINE (flash 系列):
@@ -2477,7 +2479,7 @@ export const layer = Layer.effect(
           // ① 收敛锚：思考以行动决策收尾，禁止无限推演；正文是唯一交付物
           // ② 反空转锚：不重发相同工具+相同输入（空转检测的提示词侧防线）
           // ③ 一致锚：时强时弱=思考长度波动大，稳定节奏优先于单次超常发挥
-          if (!noAnchors && SystemPrompt.wantsStepAnchor(model.id, model.providerID)) {
+          if (!chatMode && !noAnchors && SystemPrompt.wantsStepAnchor(model.id, model.providerID)) {
             // injection-registry: anchor-discipline-step
             system.push(
               `▸ REASONING DISCIPLINE (step 系列):
