@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { ProxyAgent, fetch as undiciFetch } from "undici"
+import * as Log from "@redcode-ai/core/util/log"
+
+const log = Log.create({ service: "proxy" })
 
 export function proxyFromEnv(): string | undefined {
   for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) {
@@ -59,15 +62,33 @@ function pacProxyTarget(bytes: Buffer): string | undefined {
 }
 // 261018 Red 解析结果缓存：windowsSystemProxy 每次调用都要 spawn 一个 reg.exe。
 // Node 侧只在启动时装一次全局 dispatcher，Bun 侧却是**每个请求**问一次代理，
-// 不缓存就是每个 LLM 请求外加一次子进程（实测 ~40ms）。未命中同样缓存——与
-// Node 侧一致，代理开关的变更在重启后生效。
-let cachedSystemProxy: { value: string | undefined } | undefined
+// 不缓存就是每个 LLM 请求外加一次子进程（实测 ~40ms）。
+// 261129 Red 失败不再永久缓存：GUI 启动时 Clash 未开 → 注册表里系统代理是 DIRECT →
+// 解析成 undefined 后被永久记住，之后开了 Clash 也一直直连（OpenAI 现场：chatgpt.com
+// Connect Timeout，直到重启 sidecar）。失败只冷却 30s，成功值仍永久缓存，
+// 代理正常时的每请求开销不变。
+const SYSTEM_PROXY_RETRY_MS = 30_000
+
+export function createSystemProxyCache(
+  read: () => string | undefined,
+  now: () => number = Date.now,
+): () => string | undefined {
+  let cached: { value: string | undefined; expiresAt: number } | undefined
+  return () => {
+    if (cached && cached.expiresAt > now()) return cached.value
+    const value = read()
+    cached = value
+      ? { value, expiresAt: Number.POSITIVE_INFINITY }
+      : { value: undefined, expiresAt: now() + SYSTEM_PROXY_RETRY_MS }
+    return value
+  }
+}
+
+// readWindowsSystemProxy 是函数声明，初始化顺序不构成前向引用问题。
+const systemProxyCache = createSystemProxyCache(readWindowsSystemProxy)
 
 function windowsSystemProxy(): string | undefined {
-  if (cachedSystemProxy) return cachedSystemProxy.value
-  const url = readWindowsSystemProxy()
-  cachedSystemProxy = { value: url }
-  return url
+  return systemProxyCache()
 }
 
 function readWindowsSystemProxy(): string | undefined {
@@ -87,10 +108,15 @@ function readWindowsSystemProxy(): string | undefined {
     if (url) {
       process.env.HTTPS_PROXY = url
       process.env.HTTP_PROXY = url
+    } else {
+      // 261129 Red 系统代理被关（Clash 退出会这么做）时结果为 undefined，调用方按直连
+      // 处理；这里留一条 WARN，避免「GUI 启动时代理没开」这类现场只能靠 PEB 取证。
+      log.warn("system proxy disabled in Windows settings")
     }
     return url
-  } catch {
+  } catch (error) {
     // 260901 Red reg.exe 缺失、超时或没有系统代理时保持直连。
+    log.warn("system proxy query failed", { error })
     return undefined
   }
 }
