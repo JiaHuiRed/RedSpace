@@ -28,7 +28,10 @@ function parseBody(body: string) {
   }
 }
 
-function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer>, attachmentReferences: boolean) {
+function eventResponse(
+  limits: ReturnType<typeof ConfigServer.resolveEventBuffer>,
+  options: Parameters<typeof globalEventStream>[1],
+) {
   log.info("global event connected")
   const heartbeat = Stream.tick("10 seconds").pipe(
     Stream.drop(1),
@@ -36,7 +39,7 @@ function eventResponse(limits: ReturnType<typeof ConfigServer.resolveEventBuffer
   )
 
   return HttpServerResponse.stream(
-    globalEventStream(limits, attachmentReferences).pipe(
+    globalEventStream(limits, options).pipe(
       Stream.merge(heartbeat, { haltStrategy: "left" }),
       Stream.pipeThroughChannel(Sse.encode()),
       Stream.encodeText,
@@ -65,12 +68,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     })
 
     const event = Effect.fn("GlobalHttpApi.event")(function* (ctx: { request: HttpServerRequest.HttpServerRequest }) {
-      const references =
-        ctx.request.headers.accept?.split(",").some((entry) => {
-          const [mediaType, ...parameters] = entry.split(";").map((value) => value.trim())
-          return mediaType === "text/event-stream" && parameters.includes("attachments=reference")
-        }) ?? false
-      return eventResponse(ConfigServer.resolveEventBuffer((yield* config.getGlobal()).server), references)
+      const parameters = (ctx.request.headers.accept ?? "").split(",").flatMap((entry) => {
+        const [mediaType, ...parameters] = entry.split(";").map((value) => value.trim())
+        return mediaType === "text/event-stream" ? parameters : []
+      })
+      return eventResponse(ConfigServer.resolveEventBuffer((yield* config.getGlobal()).server), {
+        attachmentReferences: parameters.includes("attachments=reference"),
+        omitSync: parameters.includes("sync=omit"),
+      })
     })
 
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {

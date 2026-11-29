@@ -47,7 +47,7 @@ export class GlobalEventStreamError extends Schema.TaggedError<GlobalEventStream
 // 决策：docs/notes/implemented/bug-fix/2026-10-09-global-sse-buffer.md
 export function globalEventStream(
   limits: ReturnType<typeof ConfigServer.resolveEventBuffer>,
-  attachmentReferences = false,
+  { attachmentReferences, omitSync }: { attachmentReferences?: boolean; omitSync?: boolean } = {},
 ) {
   return Stream.suspend(() => {
     let pendingEvents = 0
@@ -62,7 +62,7 @@ export function globalEventStream(
           Queue.failCauseUnsafe(queue, Cause.fail(new GlobalEventStreamError({ reason, ...limits })))
         }
         const handler = (event: GlobalEvent) => {
-          if (closed) return
+          if (closed || (omitSync && event.payload?.type === "sync")) return
           if (pendingEvents >= limits.maxEvents) return fail("events")
           let encoded: Sse.Event
           try {

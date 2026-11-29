@@ -289,7 +289,7 @@
             }
           }
         },
-        "description": "Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.",
+        "description": "Subscribe to global server-sent events. On Accept: text/event-stream, attachments=reference opts in to tool attachment references and sync=omit omits workspace replication events. Both parameters are optional.",
         "summary": "Get global events",
         "x-codeSamples": [
           {

@@ -61,7 +61,7 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.event",
           summary: "Get global events",
           description:
-            "Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.",
+            "Subscribe to global server-sent events. On Accept: text/event-stream, attachments=reference opts in to tool attachment references and sync=omit omits workspace replication events. Both parameters are optional.",
         }),
       ),
       HttpApiEndpoint.get("configGet", GlobalPaths.config, {

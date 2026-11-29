@@ -659,7 +659,7 @@ export class Global extends HeyApiClient {
   /**
    * Get global events
    *
-   * Subscribe to global server-sent events. Accept: text/event-stream; attachments=reference opts in to tool attachment references.
+   * Subscribe to global server-sent events. On Accept: text/event-stream, attachments=reference opts in to tool attachment references and sync=omit omits workspace replication events. Both parameters are optional.
    */
   public event<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
     return (options?.client ?? this.client).sse.get<GlobalEventResponses, GlobalEventErrors, ThrowOnError>({

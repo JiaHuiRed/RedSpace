@@ -195,7 +195,7 @@ describe("global SSE buffer", () => {
     }),
   )
 
-  it.live("projects tool attachments on both SSE envelopes only for opted-in clients", () =>
+  it.live("negotiates attachment references and sync omission independently", () =>
     Effect.gen(function* () {
       const server = Server.Default().app
       const connect = (accept?: string) =>
@@ -212,6 +212,8 @@ describe("global SSE buffer", () => {
         )
       const timeline = yield* connect("text/event-stream; attachments=reference")
       const original = yield* connect()
+      const gui = yield* connect("text/event-stream; attachments=reference; sync=omit")
+      const ordinary = yield* connect("text/event-stream; sync=omit")
       const url = "data:image/png;base64,dGVzdA=="
       const part = { type: "tool", tool: "read", state: { status: "completed", attachments: [{ url }] } }
       const read = (reader: ReadableStreamDefaultReader<Uint8Array>) =>
@@ -229,6 +231,11 @@ describe("global SSE buffer", () => {
         expect(projected).not.toContain(url)
         expect(yield* read(original)).toContain(url)
       }
+      GlobalBus.emit("event", { payload: { type: "server.heartbeat", properties: { probe: "after-replication" } } })
+      expect(yield* read(gui)).toContain("redcode-attachment:0")
+      expect(yield* read(ordinary)).toContain(url)
+      expect(yield* read(gui)).toContain("after-replication")
+      expect(yield* read(ordinary)).toContain("after-replication")
       expect(part.state.attachments[0].url).toBe(url)
     }),
   )

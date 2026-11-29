@@ -8,6 +8,10 @@
 
 ---
 
+### [Unreleased]
+
+- **GUI 事件流**在订阅时请求省略工作区复制事件，服务端在编码和入队前跳过该类事件。复制订阅者默认继续接收完整事件流。
+
 ### [0.20.10] - 2026-11-29
 
 - **GUI 会话历史**：工具附件按需读取，时间线只在图片进入视口后请求缩略图，点开再读取原图。冷开从压缩标记索引查找最近边界，按当前分支和原分页规则显示历史。本机样本的分片 JSON 从 22.02 MiB 降至 1.41 MiB，数据库副本的冷开边界查询中位数从约 63 ms 降至不足 1 ms。Windows Chromium 已验证分页、会话回切和图片预览。见[附件按需读取](docs/notes/implemented/bug-fix/2026-11-29-gui-tool-attachment-loading.md)与[压缩边界索引](docs/notes/implemented/bug-fix/2026-11-29-session-compaction-cursor-index.md)。
