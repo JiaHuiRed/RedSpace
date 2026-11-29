@@ -1,16 +1,19 @@
+import { pathKey } from "@/utils/path-key"
+
 // 260913 Red 用户正在阅读旧历史时放宽每会话消息上限。
 //
-// 立即裁剪（event-reducer 的 MAX_MESSAGES_PER_SESSION）会在用户往回翻的时候把正在看的
+// 立即裁剪（INACTIVE_MESSAGES_PER_SESSION）会在用户往回翻的时候把正在看的
 // 那些行从脚下抽走：新消息流式到达 → shift 掉最旧一条 → 视口内容整体上移。
 //
 // 与参考实现不同，这里**不**取消上限，只是把上限放大到 HELD_MESSAGES_PER_SESSION：
 // 长时间无人值守的流式会话仍然有界，不会把内存撑爆。
+export const INACTIVE_MESSAGES_PER_SESSION = 100
 export const HELD_MESSAGES_PER_SESSION = 400
 
 const readers = new Map<string, number>()
 const newerGaps = new Set<string>()
 
-const keyOf = (directory: string, sessionID: string) => `${directory}\u0000${sessionID}`
+const keyOf = (directory: string, sessionID: string) => `${pathKey(directory)}\u0000${sessionID}`
 
 // 引用计数：同一会话可能有多个持有方（滚动效果重建、嵌套组件），最后一个释放才算解除。
 export function holdMessageWindow(directory: string, sessionID: string) {

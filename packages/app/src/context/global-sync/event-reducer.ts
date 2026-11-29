@@ -1,6 +1,5 @@
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import { Binary } from "@redcode-ai/core/util/binary"
-import { batch } from "solid-js"
 import { produce, reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import type {
   Message,
@@ -17,8 +16,8 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import type { State, VcsCache } from "./types"
 import { trimSessions } from "./session-trim"
-import { dropSessionCaches } from "./session-cache"
-import { messageWindowHasNewerGap, messageWindowLimit } from "@/context/message-window"
+import { dropMessageParts, dropSessionCaches } from "./session-cache"
+import { INACTIVE_MESSAGES_PER_SESSION, messageWindowHasNewerGap, messageWindowLimit } from "@/context/message-window"
 import { message as clean, sessionDiffs } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 
@@ -28,7 +27,6 @@ const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 //   GUI store 无界增长，三千万 token 级长会话把全部消息+parts 常驻内存，
 //   且 messageAgentColor/cleanupDroppedSessionCaches 每次事件全量扫描。
 //   历史消息可经 directory-sync 的 cursor 分页（loadMore）随时回拉，截断只影响内存缓存。
-const MAX_MESSAGES_PER_SESSION = 100
 
 // 260706 Red server.instance.disposed 之前无冷却地直接 push(directory) 重新 bootstrap——
 //   如果服务端因为某种原因反复 dispose 同一个目录的 instance（比如后台 npm 安装超时触发的
@@ -123,7 +121,7 @@ function cleanupSessionCaches(
   setSessionTodo?.(sessionID, undefined)
   setStore(
     produce((draft) => {
-      dropSessionCaches(draft, [sessionID])
+      dropSessionCaches(draft, [sessionID], { scanOrphans: true })
     }),
   )
 }
@@ -157,7 +155,7 @@ export function cleanupDroppedSessionCaches(
   }
   setStore(
     produce((draft) => {
-      dropSessionCaches(draft, dropped)
+      dropSessionCaches(draft, dropped, { scanOrphans: true })
     }),
   )
 }
@@ -380,30 +378,19 @@ export function applyDirectoryEvent(input: {
       const updated = input.store.message[info.sessionID]
       // 260913 Red 用户正在读旧历史（message-window 持有）时把上限放宽到有界的 HELD 值：
       // 否则每条流式消息都会 shift 掉最旧一条，把用户正在看的行从视口脚下抽走。
-      const cap = messageWindowLimit(input.directory, info.sessionID, MAX_MESSAGES_PER_SESSION)
+      const cap = messageWindowLimit(input.directory, info.sessionID, INACTIVE_MESSAGES_PER_SESSION)
       if (updated.length > cap) {
-        const oldest = updated[0]
-        batch(() => {
-          input.setStore(
-            "message",
-            info.sessionID,
-            produce((draft) => {
-              draft.shift()
-            }),
-          )
-          // 261009 Red 与 message.removed/loadMessages 的裁边路径对齐：丢消息时连流式
-          //   accum 一起清，别让 shift 路径成为唯一漏网的长会话泄漏点。
-          for (const part of input.store.part[oldest.id] ?? []) {
-            input.setStore("part_text_accum_delta", part.id, undefined!)
-          }
-          input.setStore(
-            "part",
-            produce((draft) => {
-              delete draft[oldest.id]
-            }),
-          )
-          input.setStore("message_trimmed", info.sessionID, true)
-        })
+        const removed = updated.slice(0, updated.length - cap)
+        input.setStore(
+          produce((draft) => {
+            draft.message[info.sessionID].splice(0, removed.length)
+            dropMessageParts(
+              draft,
+              removed.map((message) => message.id),
+            )
+            draft.message_trimmed[info.sessionID] = true
+          }),
+        )
       }
       break
     }

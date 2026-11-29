@@ -11,7 +11,7 @@ import type { ServerSyncContext } from "./server-sync"
 import { trackForegroundMessageLoad } from "./foreground-loads"
 import { fetchMessageGap } from "./reconnect"
 import type { Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
-import { SESSION_CACHE_LIMIT } from "./global-sync/session-cache"
+import { dropMessageParts, SESSION_CACHE_LIMIT } from "./global-sync/session-cache"
 import { message as clean, sessionDiffs } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
@@ -25,7 +25,9 @@ import {
 } from "./session-changes"
 import {
   HELD_MESSAGES_PER_SESSION,
+  INACTIVE_MESSAGES_PER_SESSION,
   capMessageWindow,
+  holdMessageWindow,
   messageWindowLimit,
   setMessageWindowNewerGap,
 } from "./message-window"
@@ -415,7 +417,7 @@ export const createDirSyncContext = (
           // 261009 Red 合并路径统一封顶：较旧页保留最旧边，其余方向保留最新边。
           const capped = capMessageWindow(
             merged,
-            HELD_MESSAGES_PER_SESSION,
+            messageWindowLimit(input.directory, input.sessionID, INACTIVE_MESSAGES_PER_SESSION),
             input.mode === "prepend" ? "older" : "newer",
           )
           const message = capped.messages
@@ -447,7 +449,7 @@ export const createDirSyncContext = (
               }
               if (input.mode !== "prepend") input.setStore("message_trimmed", input.sessionID, true)
             }
-            if (input.mode === "replace") input.setStore("message_trimmed", input.sessionID, false)
+            if (input.mode === "replace") input.setStore("message_trimmed", input.sessionID, capped.removed.length > 0)
             // 261009 Red 只由实际执行的旧页请求清标记；并发 join 到更新页的调用不能清掉它。
             if (olderRestored) input.setStore("message_trimmed", input.sessionID, false)
             for (const p of next.part) {
@@ -730,7 +732,10 @@ export const createDirSyncContext = (
                 : mergeSnapshotWindow({ current: old, fetched: next.session })
               // 261009 Red 回退合并窗口同样封 HELD 上限（older + fetched 理论可达双倍窗口），
               // 被裁的最旧消息清 parts 并标 message_trimmed，与 loadMessages 同语义。
-              const capped = capMessageWindow(merged.messages, HELD_MESSAGES_PER_SESSION)
+              const capped = capMessageWindow(
+                merged.messages,
+                messageWindowLimit(directory, sessionID, INACTIVE_MESSAGES_PER_SESSION),
+              )
               // 261009 Red 快照回退不能覆盖深层分页游标：合并窗口仍延伸到拉回窗口以下时，
               // 游标与 complete 留在原处（老窗口更深），只在拉回窗口就是全部时才前进，
               // 与 loadMessages refresh 的 keepCursor 语义一致。
@@ -773,7 +778,7 @@ export const createDirSyncContext = (
                     item.part.filter((part) => !SKIP_PARTS.has(part.type)),
                   )
                 }
-                setMeta("limit", key, Math.max(meta.limit[key] ?? 0, capped.messages.length, 200))
+                setMeta("limit", key, capped.messages.length)
                 setMeta("cursor", key, cursor)
                 setMeta("complete", key, complete)
                 setMeta("newer", key, newer)
@@ -781,7 +786,7 @@ export const createDirSyncContext = (
                 setSessionPrefetch({
                   directory,
                   sessionID,
-                  limit: Math.max(meta.limit[key] ?? 0, capped.messages.length, 200),
+                  limit: capped.messages.length,
                   cursor,
                   complete,
                   newer,
@@ -828,7 +833,7 @@ export const createDirSyncContext = (
                 current: store.message[sessionID] ?? [],
                 ids: messageIDs,
                 staged: pending,
-                limit: messageWindowLimit(directory, sessionID, Math.max(meta.limit[key] ?? 0, 200)),
+                limit: messageWindowLimit(directory, sessionID, INACTIVE_MESSAGES_PER_SESSION),
                 allowInsert: !meta.newer[key],
               })
               const retainedBefore = new Set(store.message[sessionID]?.map((item) => item.id) ?? [])
@@ -942,6 +947,44 @@ export const createDirSyncContext = (
         )
       },
       history: {
+        hold(sessionID: string) {
+          const [store, setStore] = current()
+          const key = keyFor(directory, sessionID)
+          const release = holdMessageWindow(directory, sessionID)
+          const shrink = () => {
+            release()
+            const cap = messageWindowLimit(directory, sessionID, INACTIVE_MESSAGES_PER_SESSION)
+            if (cap !== INACTIVE_MESSAGES_PER_SESSION) return
+            const messages = store.message[sessionID]
+            if (!messages || messages.length <= cap) return
+            const capped = capMessageWindow(messages, cap)
+            batch(() => {
+              setStore("message", sessionID, reconcile(capped.messages, { key: "id" }))
+              setStore(
+                produce((draft) => {
+                  dropMessageParts(
+                    draft,
+                    capped.removed.map((message) => message.id),
+                  )
+                  draft.message_trimmed[sessionID] = true
+                }),
+              )
+              if (meta.limit[key] !== undefined) setMeta("limit", key, capped.messages.length)
+              const prefetched = getSessionPrefetch(directory, sessionID)
+              if (prefetched) {
+                setSessionPrefetch({ ...prefetched, directory, sessionID, limit: capped.messages.length })
+              }
+            })
+          }
+          return () => {
+            // 保留在途分页的边界，写入结束才释放最后 reader；否则旧 before 页会跨过已裁掉的中段。
+            const pending = [inflight.get(key), inflightMessagePages.get(key), inflightCatchups.get(key)].filter(
+              (promise) => promise !== undefined,
+            )
+            if (pending.length === 0) return shrink()
+            return Promise.allSettled(pending).then(shrink)
+          }
+        },
         more(sessionID: string) {
           const store = current()[0]
           const key = keyFor(directory, sessionID)

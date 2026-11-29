@@ -11,7 +11,7 @@
 
 ## 决策
 
-- 封顶常量取 `HELD_MESSAGES_PER_SESSION`(400)：与 message-window 持有语义同源，≥ 首拉 200（否则首屏即裁），不引入持有/非持有行为分叉。超出裁最旧 + 标 `message_trimmed`（260904 回拉机制复用，`more()`/`loadMore()` 据此绕过 complete 往回拉）+ 清被裁消息的 parts。`loadMessages` 与快照回退两处合并点统一走 `capMessageWindow`。
+- 分页与快照合并统一走 `capMessageWindow`，裁边标 `message_trimmed`，并清被裁消息的 parts 与累积文本。首批固定使用 `HELD_MESSAGES_PER_SESSION`(400)；2026-11-29 改为按实际阅读者取 400 / 100，最后一个阅读者离开时也实际收缩，解决只改上限却不回收已有窗口的问题。历史回拉机制保留，见[GUI 内容生命周期](2026-11-29-gui-content-lifecycle.md)。
 - `MAX_DIR_STORES` 与 directory-sync `maxDirs` 30→10 同步降：这是 renderer 会话缓存、sidecar InstanceState、MCP 进程树的三重乘数；多项目来回切 10 个 LRU 也够。
 - 不复刻 5GB 现场拍 heap snapshot：本机 16GB 硬上限，复刻即打爆。以结构性诊断 + 定向测试代替；日常状态 snapshot 对照留待后续批次。
 

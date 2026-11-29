@@ -1,4 +1,4 @@
-import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
+import { createEffect, For, Match, on, onCleanup, Show, Switch, type JSX } from "solid-js"
 import { animate, type AnimationPlaybackControls } from "motion"
 import { useI18n } from "../context/i18n"
 import { createStore } from "solid-js/store"
@@ -94,7 +94,9 @@ export function BasicTool(props: BasicToolProps) {
   const open = () => state.open
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
-  const hasChildren = () => (props.defer ? "children" in props : props.children)
+  // Reading the children getter constructs its subtree, even when the panel is closed.
+  // Callers with optional content use hideDetails; only the mounted body reads children.
+  const hasChildren = () => "children" in props
 
   let cancelReady: (() => void) | undefined
 
@@ -114,10 +116,6 @@ export function BasicTool(props: BasicToolProps) {
 
   onCleanup(cancel)
 
-  onMount(() => {
-    if (props.defer && open()) scheduleReady(true)
-  })
-
   createEffect(() => {
     if (props.forceOpen) setState("open", true)
   })
@@ -125,17 +123,20 @@ export function BasicTool(props: BasicToolProps) {
   createEffect(
     on(
       open,
-      (value) => {
-        if (!props.defer) return
+      (value, previous) => {
         if (!value) {
           cancel()
-          setState("ready", false)
+          // Animated panels keep their one body until the close animation finishes.
+          if (!props.animated) setState("ready", false)
           return
         }
 
-        scheduleReady()
+        if (!props.defer) {
+          setState("ready", true)
+          return
+        }
+        if (!ready()) scheduleReady(previous === undefined)
       },
-      { defer: true },
     ),
   )
 
@@ -146,29 +147,37 @@ export function BasicTool(props: BasicToolProps) {
 
   createEffect(
     on(
-      open,
-      (isOpen) => {
+      [open, ready],
+      ([isOpen, isReady], previous) => {
         if (!props.animated || !contentRef) return
         heightAnim?.stop()
-        if (isOpen) {
-          contentRef.style.overflow = "hidden"
-          heightAnim = animate(contentRef, { height: "auto" }, SPRING)
-          void heightAnim.finished.then(() => {
-            if (!contentRef || !open()) return
+        heightAnim = undefined
+        if (!isReady) {
+          if (!isOpen) contentRef.style.height = "0px"
+          return
+        }
+        if (!previous && initialOpen) return
+        contentRef.style.overflow = "hidden"
+        const animation = animate(contentRef, { height: isOpen ? "auto" : "0px" }, SPRING)
+        heightAnim = animation
+        void animation.finished.then(() => {
+          // A reopen can interrupt closing; stale completions must not remove the body.
+          if (heightAnim !== animation || !contentRef) return
+          heightAnim = undefined
+          if (open()) {
             contentRef.style.overflow = "visible"
             contentRef.style.height = "auto"
-          })
-        } else {
-          contentRef.style.overflow = "hidden"
-          heightAnim = animate(contentRef, { height: "0px" }, SPRING)
-        }
+            return
+          }
+          setState("ready", false)
+        })
       },
-      { defer: true },
     ),
   )
 
   onCleanup(() => {
     heightAnim?.stop()
+    heightAnim = undefined
   })
 
   const handleOpenChange = (value: boolean) => {
@@ -290,7 +299,7 @@ export function BasicTool(props: BasicToolProps) {
             overflow: initialOpen ? "visible" : "hidden",
           }}
         >
-          <Show when={!props.defer || ready()}>{props.children}</Show>
+          <Show when={ready()}>{props.children}</Show>
         </div>
       </Show>
       <Show when={!props.animated && hasChildren() && !props.hideDetails}>
@@ -382,7 +391,7 @@ export function GenericTool(props: {
         subtitle: viewSummary(props.metadata) ?? label(props.input),
         args: args(props.input),
       }}
-      hideDetails={props.hideDetails}
+      hideDetails={props.hideDetails || (sections().length === 0 && !props.output?.trim())}
     >
       <Show when={sections().length > 0} fallback={<Show when={body()}>{renderBody(body())}</Show>}>
         <div data-component="tool-output" data-scrollable>

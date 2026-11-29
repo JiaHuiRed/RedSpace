@@ -46,7 +46,6 @@ import { createReconnectRefresh } from "@/context/reconnect"
 import { listenForGlobalReconnect } from "@/context/session-changes"
 import { useServerSync } from "@/context/server-sync"
 import { useGlobalSDK } from "@/context/global-sdk"
-import { holdMessageWindow } from "@/context/message-window"
 import { useLanguage } from "@/context/language"
 import { useLayout, workbenchDockWidth } from "@/context/layout"
 import { isPromptEqual, usePrompt } from "@/context/prompt"
@@ -789,15 +788,13 @@ export default function Page() {
   // 260923 Red 当前 mounted 会话常驻 hold（此前只在 userScrolled 时 hold）：默认 100 条
   //   上限下，长会话每进一条新消息就从头部 shift 一条，timeline row 前缀随之变化 →
   //   cache 失效 + Virtua 重估 + 底部锚定同时发生，白屏高风险；而「日常在底部聊天」
-  //   恰恰是最高频路径。mounted 即 held，离开时 release 自然回落到 100。仍以
+  //   恰恰是最高频路径。mounted 即 held，最后一个 reader 离开后由 history.hold 回收旧窗口。仍以
   //   HELD_MESSAGES_PER_SESSION 为界，不无界增长。userScrolled 场景被本 effect 覆盖
   //   （引用计数支持多方持有，无需再单独 hold）。
   createEffect(() => {
     const id = params.id
-    const directory = sdk.directory
     if (!id) return
-    const release = holdMessageWindow(directory, id)
-    onCleanup(release)
+    onCleanup(sync.session.history.hold(id))
   })
 
   const stopVcs = sdk.event.listen((evt) => {

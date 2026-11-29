@@ -310,8 +310,13 @@ describe("app session cache", () => {
     expect(store.goal.ses_1).toBeUndefined()
   })
 
-  test("dropSessionCaches clears message-backed parts", () => {
+  test("dropSessionCaches clears indexed parts without inspecting other sessions", () => {
     const m = msg("msg_1", "ses_1")
+    const retained = msg("msg_2", "ses_2")
+    const indexed = {
+      [m.id]: [part("prt_1", "ses_1", m.id)],
+      [retained.id]: [part("prt_2", "ses_2", retained.id)],
+    }
     const store: {
       session_status: Record<string, SessionStatus | undefined>
       session_diff: Record<string, SnapshotFileDiff[] | undefined>
@@ -329,17 +334,25 @@ describe("app session cache", () => {
       message_trimmed: {},
       todo: {},
       goal: {},
-      message: { ses_1: [m] },
-      part: { [m.id]: [part("prt_1", "ses_1", m.id)] },
+      message: { ses_1: [m], ses_2: [retained] },
+      part: new Proxy(indexed, {
+        ownKeys() {
+          throw new Error("indexed eviction must not scan all message parts")
+        },
+      }),
       permission: {},
       question: {},
-      part_text_accum_delta: {},
+      part_text_accum_delta: { prt_1: "removed", prt_2: "retained" },
     }
 
     dropSessionCaches(store, ["ses_1"])
 
     expect(store.message.ses_1).toBeUndefined()
     expect(store.part[m.id]).toBeUndefined()
+    expect(store.part_text_accum_delta.prt_1).toBeUndefined()
+    expect(store.message.ses_2).toEqual([retained])
+    expect(store.part[retained.id]).toEqual(indexed[retained.id])
+    expect(store.part_text_accum_delta.prt_2).toBe("retained")
   })
 
   // 261120 Red 伙伴 Chat 的历史栏只要标题/日期，相邻会话正文不该在打开一条时被顺带下载。

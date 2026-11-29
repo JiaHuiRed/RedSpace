@@ -1943,6 +1943,8 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   })
   // 260830 Red 思考链折叠：默认收起（折叠态固定一行高度，流式期间布局不抖动）
   const [expanded, setExpanded] = createSignal(false)
+  // 已完成正文首次展开后随虚拟行保留，反复折叠只改可见性；行卸载时照常释放。
+  const rendered = createMemo<boolean>((previous) => expanded() || (isDone() && previous), false)
   // 260811 Red 思考计时：流式期间每秒刷新已用时，结束后定格 end-start
   const [now, setNow] = createSignal(Date.now())
   onMount(() => {
@@ -1983,9 +1985,11 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
           </Show>
           <Icon name="chevron-down" size="small" classList={{ "reasoning-chevron": true, "is-open": expanded() }} />
         </button>
-        <Show when={expanded()}>
+        <Show when={rendered()}>
           {/* 260822 cc 同上（文本块那处的注释）：展开态下由 PacedMarkdown 承接流式更新 */}
-          <PacedMarkdown text={content()} cacheKey={part().id} streaming={streaming()} />
+          <div hidden={!expanded()}>
+            <PacedMarkdown text={content()} cacheKey={part().id} streaming={streaming() && !isDone()} />
+          </div>
         </Show>
       </div>
     </Show>
@@ -2059,6 +2063,7 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="photo"
+        hideDetails={props.hideDetails || !props.output}
         trigger={{
           title: i18n.t("ui.sessionReview.image.placeholder"),
           subtitle: filepath() ? getFilename(filepath()!) : "",
@@ -2085,6 +2090,7 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="bullet-list"
+        hideDetails={props.hideDetails || !props.output}
         trigger={{ title: i18n.t("ui.tool.list"), subtitle: getDirectory(props.input.path || "/") }}
       >
         <Show when={props.output}>
@@ -2110,6 +2116,7 @@ ToolRegistry.register({
           subtitle: getDirectory(props.input.path || "/"),
           args: props.input.pattern ? ["pattern=" + props.input.pattern] : [],
         }}
+        hideDetails={props.hideDetails || !props.output}
       >
         <Show when={props.output}>
           <div data-component="tool-output" data-scrollable>
@@ -2137,6 +2144,7 @@ ToolRegistry.register({
           subtitle: getDirectory(props.input.path || "/"),
           args,
         }}
+        hideDetails={props.hideDetails || !props.output}
       >
         <Show when={props.output}>
           <div data-component="tool-output" data-scrollable>
@@ -2213,6 +2221,7 @@ ToolRegistry.register({
           subtitle: query(),
           subtitleClass: "exa-tool-query",
         }}
+        hideDetails={props.hideDetails || urls(props.output).length === 0}
       >
         <ExaOutput output={props.output} />
       </BasicTool>
@@ -2806,6 +2815,7 @@ ToolRegistry.register({
         {...props}
         defaultOpen
         icon="checklist"
+        hideDetails={props.hideDetails || todos().length === 0}
         trigger={{
           title: i18n.t("ui.tool.todos"),
           subtitle: subtitle(),
@@ -2852,6 +2862,7 @@ ToolRegistry.register({
         {...props}
         defaultOpen={completed()}
         icon="bubble-5"
+        hideDetails={props.hideDetails || !completed()}
         trigger={{
           title: i18n.t("ui.tool.questions"),
           subtitle: subtitle(),

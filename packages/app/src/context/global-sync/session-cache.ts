@@ -85,17 +85,42 @@ type SessionCache = {
   part_text_accum_delta: Record<string, string | undefined>
 }
 
-export function dropSessionCaches(store: SessionCache, sessionIDs: Iterable<string>) {
+export function dropMessageParts(
+  store: Pick<SessionCache, "part" | "part_text_accum_delta">,
+  messageIDs: Iterable<string>,
+) {
+  for (const messageID of messageIDs) {
+    for (const part of store.part[messageID] ?? []) {
+      delete store.part_text_accum_delta[part.id]
+    }
+    delete store.part[messageID]
+  }
+}
+
+export function dropSessionCaches(
+  store: SessionCache,
+  sessionIDs: Iterable<string>,
+  options?: { scanOrphans?: boolean },
+) {
   const stale = new Set(Array.from(sessionIDs).filter(Boolean))
   if (stale.size === 0) return
 
-  for (const key of Object.keys(store.part)) {
-    const parts = store.part[key]
-    if (!parts?.some((part) => stale.has(part?.sessionID ?? ""))) continue
-    for (const part of parts) {
-      delete store.part_text_accum_delta[part.id]
+  const unindexed = new Set<string>()
+  for (const sessionID of stale) {
+    const messages = store.message[sessionID]
+    if (messages)
+      dropMessageParts(
+        store,
+        messages.map((message) => message.id),
+      )
+    if (!messages || options?.scanOrphans) unindexed.add(sessionID)
+  }
+  // 正常 LRU 淘汰沿会话自己的消息 ID 回收；只有缺失消息索引或显式孤儿清理才全扫。
+  if (unindexed.size > 0) {
+    for (const key of Object.keys(store.part)) {
+      if (!store.part[key]?.some((part) => unindexed.has(part?.sessionID ?? ""))) continue
+      dropMessageParts(store, [key])
     }
-    delete store.part[key]
   }
 
   for (const sessionID of stale) {

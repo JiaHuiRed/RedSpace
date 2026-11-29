@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test"
 import { QueryClient } from "@tanstack/solid-query"
 import { createRoot } from "solid-js"
 import { createStore, produce } from "solid-js/store"
-import type { Message, OpencodeClient, Session, SnapshotFileDiff } from "@redcode-ai/sdk/v2/client"
+import type { Message, OpencodeClient, Part, Session, SnapshotFileDiff } from "@redcode-ai/sdk/v2/client"
 import { createSessionCacheLedger, dropSessionCaches } from "./global-sync/session-cache"
+import { applyDirectoryEvent } from "./global-sync/event-reducer"
+import { clearSessionPrefetch } from "./global-sync/session-prefetch"
+import { clearMessageWindow, messageWindowLimit } from "./message-window"
 import { createDirSyncContext } from "./directory-sync"
 import { pathKey } from "@/utils/path-key"
 
@@ -20,7 +23,19 @@ const message = (index: number): Message =>
     model: { providerID: "openai", modelID: "gpt" },
   }) as Message
 
-function createHarness(options: { failFirstSnapshot?: boolean; diffData?: SnapshotFileDiff[] } = {}) {
+type PageQuery = { limit: number; before?: string; after?: string }
+
+const parts = (info: Message): Part[] => [
+  {
+    id: `prt_${info.id}`,
+    sessionID: info.sessionID,
+    messageID: info.id,
+    type: "text",
+    text: info.id,
+  },
+]
+
+function createHarness(options: { failFirstSnapshot?: boolean; diffData?: SnapshotFileDiff[]; history?: number } = {}) {
   const session = {
     id: sessionID,
     directory,
@@ -38,14 +53,14 @@ function createHarness(options: { failFirstSnapshot?: boolean; diffData?: Snapsh
     sessionTotal: 1,
     session_status: {},
     session_diff: {},
-    message_trimmed: {},
+    message_trimmed: {} as Record<string, boolean | undefined>,
     todo: {},
     goal: {},
     permission: {},
     question: {},
-    message: {},
-    part: {},
-    part_text_accum_delta: {},
+    message: {} as Record<string, Message[] | undefined>,
+    part: {} as Record<string, Part[] | undefined>,
+    part_text_accum_delta: {} as Record<string, string | undefined>,
     limit: 10,
   })
   const ledger = createSessionCacheLedger(pathKey)
@@ -69,6 +84,15 @@ function createHarness(options: { failFirstSnapshot?: boolean; diffData?: Snapsh
 
   const afterCalls: number[] = []
   const messageLimits: number[] = []
+  const pages: PageQuery[] = []
+  const history =
+    options.history === undefined
+      ? undefined
+      : Array.from({ length: options.history }, (_, index) => {
+          const info = message(index)
+          return { info, parts: parts(info) }
+        })
+  let nextPage: Promise<void> | undefined
   let messageCalls = 0
   let failSnapshot = options.failFirstSnapshot ?? false
   const client = {
@@ -79,12 +103,28 @@ function createHarness(options: { failFirstSnapshot?: boolean; diffData?: Snapsh
         return { data: { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: false } }
       },
       get: async () => ({ data: session }),
-      messages: async ({ limit }: { limit: number }) => {
+      messages: async (query: PageQuery) => {
+        const { limit, before, after } = query
         messageCalls++
         messageLimits.push(limit)
+        pages.push(query)
+        const pending = nextPage
+        nextPage = undefined
+        await pending
         if (failSnapshot) {
           failSnapshot = false
           throw new Error("snapshot failed")
+        }
+        if (history) {
+          const boundary = before ?? after
+          const index = boundary ? history.findIndex((item) => item.info.id === boundary) : history.length
+          const start = after ? index + 1 : Math.max(0, index - limit)
+          const end = after ? Math.min(history.length, start + limit) : index
+          const cursor = after ? end < history.length : start > 0
+          return {
+            data: history.slice(start, end),
+            response: { headers: new Headers(cursor ? { "x-next-cursor": "more" } : undefined) },
+          }
         }
         return {
           data: Array.from({ length: limit }, (_, index) => ({
@@ -107,7 +147,39 @@ function createHarness(options: { failFirstSnapshot?: boolean; diffData?: Snapsh
     context = createDirSyncContext(client, directory, globalSync, queryClient)
     return dispose
   })
-  return { context, dispose, store, afterCalls, messageCalls: () => messageCalls, messageLimits }
+  return {
+    context,
+    dispose() {
+      clearMessageWindow(directory, sessionID)
+      clearSessionPrefetch(directory, [sessionID])
+      dispose()
+      queryClient.clear()
+    },
+    store,
+    setStore,
+    afterCalls,
+    messageCalls: () => messageCalls,
+    messageLimits,
+    pages,
+    pausePage() {
+      const pending = Promise.withResolvers<void>()
+      nextPage = pending.promise
+      return () => pending.resolve()
+    },
+    append(index: number) {
+      const info = message(index)
+      const next = parts(info)
+      history?.push({ info, parts: next })
+      for (const event of [
+        { type: "message.updated", properties: { info } },
+        { type: "message.part.updated", properties: { part: next[0] } },
+      ]) {
+        applyDirectoryEvent({ event, store, setStore, directory, push() {}, loadLsp() {} } as unknown as Parameters<
+          typeof applyDirectoryEvent
+        >[0])
+      }
+    },
+  }
 }
 
 describe("directory sync cold journal initialization", () => {
@@ -119,7 +191,7 @@ describe("directory sync cold journal initialization", () => {
     expect(harness.afterCalls).toEqual([-1, 7])
     expect(harness.messageCalls()).toBe(1)
     expect(harness.messageLimits).toEqual([200])
-    expect((harness.store.message as Record<string, Message[] | undefined>)[sessionID]).toHaveLength(200)
+    expect(harness.store.message[sessionID]).toHaveLength(100)
     harness.dispose()
   })
 
@@ -138,7 +210,7 @@ describe("directory sync cold journal initialization", () => {
 
     expect(harness.afterCalls).toEqual([-1, -1])
     expect(harness.messageCalls()).toBe(2)
-    expect((harness.store.message as Record<string, Message[] | undefined>)[sessionID]).toHaveLength(200)
+    expect(harness.store.message[sessionID]).toHaveLength(100)
     harness.dispose()
   })
 
@@ -150,6 +222,98 @@ describe("directory sync cold journal initialization", () => {
 
     expect(harness.messageCalls()).toBe(1)
     expect(harness.afterCalls).toEqual([-1, 7, 7])
+    harness.dispose()
+  })
+})
+
+describe("directory sync inactive history", () => {
+  test("an inactive latest replacement can reload history trimmed from a complete response", async () => {
+    const harness = createHarness({ history: 150 })
+    await harness.context.session.sync(sessionID)
+    await harness.context.session.history.loadLatest(sessionID)
+    expect(harness.store.message[sessionID]).toHaveLength(100)
+    expect(harness.context.session.history.more(sessionID)).toBe(true)
+
+    const release = harness.context.session.history.hold(sessionID)
+    await harness.context.session.history.loadMore(sessionID, 50)
+    expect(harness.pages.at(-1)?.before).toBe("msg_050")
+    expect(harness.store.message[sessionID]?.map((item) => item.id)).toEqual(
+      Array.from({ length: 150 }, (_, index) => message(index).id),
+    )
+    expect(harness.context.session.history.more(sessionID)).toBe(false)
+    await release()
+    harness.dispose()
+  })
+
+  test("the last reader releases parts and old history remains reachable after live updates", async () => {
+    const harness = createHarness({ history: 400 })
+    const first = harness.context.session.history.hold(sessionID)
+    const last = harness.context.session.history.hold(sessionID)
+    await harness.context.session.sync(sessionID)
+    harness.setStore("part_text_accum_delta", { prt_msg_000: "old", prt_msg_399: "retained" })
+    expect(harness.store.message[sessionID]).toHaveLength(400)
+
+    await first()
+    expect(harness.store.message[sessionID]).toHaveLength(400)
+    await last()
+    expect(harness.store.message[sessionID]).toHaveLength(100)
+    expect(harness.store.message[sessionID]?.[0].id).toBe("msg_300")
+    expect(Object.keys(harness.store.part)).toHaveLength(100)
+    expect(harness.store.part.msg_000).toBeUndefined()
+    expect(harness.store.part_text_accum_delta.prt_msg_000).toBeUndefined()
+    expect(harness.store.part_text_accum_delta.prt_msg_399).toBe("retained")
+    expect(harness.context.session.history.more(sessionID)).toBe(true)
+    expect(messageWindowLimit(directory, sessionID, 100)).toBe(100)
+
+    harness.append(400)
+    expect(harness.store.message[sessionID]).toHaveLength(100)
+    expect(harness.store.message[sessionID]?.[0].id).toBe("msg_301")
+    expect(Object.keys(harness.store.part)).toHaveLength(100)
+
+    const release = harness.context.session.history.hold(sessionID)
+    await harness.context.session.history.loadMore(sessionID, 400)
+    expect(harness.pages.at(-1)?.before).toBe("msg_301")
+    expect(harness.store.message[sessionID]?.map((item) => item.id)).toEqual(
+      Array.from({ length: 400 }, (_, index) => message(index).id),
+    )
+    expect(harness.context.session.history.more(sessionID)).toBe(false)
+    expect(harness.context.session.history.newer(sessionID)).toBe(true)
+    await release()
+    harness.dispose()
+  })
+
+  test("a page already in flight finishes before release and both window gaps can be read back", async () => {
+    const harness = createHarness({ history: 600 })
+    const release = harness.context.session.history.hold(sessionID)
+    await harness.context.session.sync(sessionID)
+    const resume = harness.pausePage()
+    const loading = harness.context.session.history.loadMore(sessionID, 200)
+    const released = release()
+    expect(harness.store.message[sessionID]).toHaveLength(400)
+    resume()
+    await Promise.all([loading, released])
+
+    expect(harness.store.message[sessionID]?.map((item) => item.id)).toEqual(
+      Array.from({ length: 100 }, (_, index) => message(index + 300).id),
+    )
+    expect(Object.keys(harness.store.part)).toHaveLength(100)
+    expect(harness.context.session.history.more(sessionID)).toBe(true)
+    expect(harness.context.session.history.newer(sessionID)).toBe(true)
+
+    const again = harness.context.session.history.hold(sessionID)
+    await harness.context.session.history.loadMore(sessionID, 300)
+    expect(harness.pages.at(-1)?.before).toBe("msg_300")
+    expect(harness.store.message[sessionID]?.map((item) => item.id)).toEqual(
+      Array.from({ length: 400 }, (_, index) => message(index).id),
+    )
+    await harness.context.session.history.loadNewer(sessionID, 200)
+    expect(harness.pages.at(-1)?.after).toBe("msg_399")
+    expect(harness.store.message[sessionID]?.map((item) => item.id)).toEqual(
+      Array.from({ length: 400 }, (_, index) => message(index + 200).id),
+    )
+    expect(harness.context.session.history.newer(sessionID)).toBe(false)
+    expect(harness.context.session.history.more(sessionID)).toBe(true)
+    await again()
     harness.dispose()
   })
 })

@@ -41,6 +41,13 @@ describe("messageWindowLimit", () => {
     release()
   })
 
+  test("shares a Windows window between the route, sync context and event directory spellings", () => {
+    const release = holdMessageWindow("C:\\Work\\project\\", "ses_windows")
+    expect(messageWindowLimit("C:/Work/project", "ses_windows", BASE)).toBe(HELD_MESSAGES_PER_SESSION)
+    release()
+    expect(messageWindowLimit("C:/Work/project/", "ses_windows", BASE)).toBe(BASE)
+  })
+
   test("never lowers a fallback that is already above the held value", () => {
     const release = holdMessageWindow("/dir", "ses_wide")
     expect(messageWindowLimit("/dir", "ses_wide", HELD_MESSAGES_PER_SESSION + 50)).toBe(HELD_MESSAGES_PER_SESSION + 50)

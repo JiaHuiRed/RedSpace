@@ -269,30 +269,34 @@ export function Markdown(
       key: local.cacheKey,
       streaming: local.streaming ?? false,
     }),
-    async (src) => {
+    (src) => {
       if (isServer) return [fallback(src.text)]
       if (!src.text) return [] as string[]
 
       const base = src.key ?? checksum(src.text)
-      return Promise.all(
-        streamMarkdown(src.text, src.streaming, src.key).map(async (block, index) => {
-          const hash = blockChecksum(block)
-          const key = base ? `${base}:${index}:${block.mode}` : hash
+      const parsed = streamMarkdown(src.text, src.streaming, src.key).map((block, index) => {
+        const hash = blockChecksum(block)
+        const key = base ? `${base}:${index}:${block.mode}` : hash
 
-          if (key && hash) {
-            const cached = cache.get(key)
-            if (cached && cached.hash === hash) {
-              touch(key, cached)
-              return cached.html
-            }
+        if (key && hash) {
+          const cached = cache.get(key)
+          if (cached && cached.hash === hash) {
+            touch(key, cached)
+            return cached.html
           }
+        }
 
-          const next = await Promise.resolve(marked.parse(block.src, { highlight: !src.streaming }))
-          const safe = sanitize(next)
-          if (key && hash) touch(key, { hash, html: safe })
-          return safe
-        }),
-      ).catch(() => [fallback(src.text)] as string[])
+        return Promise.resolve()
+          .then(() => marked.parse(block.src, { highlight: !src.streaming }))
+          .then((next) => {
+            const safe = sanitize(next)
+            if (key && hash) touch(key, { hash, html: safe })
+            return safe
+          })
+      })
+      // 缓存全命中时同步交给 DOM，避免虚拟行重挂载先构造整篇纯文本、随后再替换一遍。
+      if (parsed.every((block) => typeof block === "string")) return parsed
+      return Promise.all(parsed).catch(() => [fallback(src.text)] as string[])
     },
     { initialValue: [fallback(local.text)] as string[] },
   )

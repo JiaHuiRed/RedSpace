@@ -894,20 +894,24 @@ describe("applyDirectoryEvent", () => {
   // 什么」，不知道内存里被砍过。不标 message_trimmed，一个已拉全的会话流式跑过 100 条之后
   // history.more() 会一口咬定没有更多，被砍掉的历史就再也拉不回来（directory-sync 的
   // more()/loadMore() 靠这个标记绕过 complete）。
-  test("marks message_trimmed when the per-session cap drops the oldest message", () => {
+  test("shrinks an oversized inactive window in one update and keeps history recoverable", () => {
     const sessionID = "ses_cap"
-    const seeded = Array.from({ length: 100 }, (_, i) => userMessage(`msg_${String(i).padStart(3, "0")}`, sessionID))
+    const seeded = Array.from({ length: 400 }, (_, i) => userMessage(`msg_${String(i).padStart(3, "0")}`, sessionID))
     const [store, setStore] = createStore(
       baseState({
         session: [rootSession({ id: sessionID })],
         message: { [sessionID]: seeded },
+        part: Object.fromEntries(
+          seeded.map((message) => [message.id, [textPart(`prt_${message.id}`, sessionID, message.id)]]),
+        ),
+        part_text_accum_delta: { prt_msg_000: "removed", prt_msg_399: "retained" },
       }),
     )
 
     expect(store.message_trimmed[sessionID]).toBeUndefined()
 
     applyDirectoryEvent({
-      event: { type: "message.updated", properties: { info: userMessage("msg_100", sessionID) } },
+      event: { type: "message.updated", properties: { info: userMessage("msg_400", sessionID) } },
       store,
       setStore,
       push() {},
@@ -916,7 +920,12 @@ describe("applyDirectoryEvent", () => {
     })
 
     expect(store.message[sessionID]).toHaveLength(100)
-    expect(store.message[sessionID][0].id).toBe("msg_001")
+    expect(store.message[sessionID][0].id).toBe("msg_301")
+    expect(store.part.msg_000).toBeUndefined()
+    expect(store.part.msg_300).toBeUndefined()
+    expect(store.part.msg_399).toHaveLength(1)
+    expect(store.part_text_accum_delta.prt_msg_000).toBeUndefined()
+    expect(store.part_text_accum_delta.prt_msg_399).toBe("retained")
     expect(store.message_trimmed[sessionID]).toBe(true)
   })
 
