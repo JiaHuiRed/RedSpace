@@ -41,7 +41,8 @@ const SUPPORTED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "
 //
 // 两者超限都不是报错：文件仍在那里，只是不内联。output 说明情况，模型可以换别的方式取。
 const MAX_IMAGE_FILE_BYTES = 32 * 1024 * 1024
-// 与 image.ts 的 MAX_BASE64_BYTES 同源。base64 每 3 字节编成 4 字符，反推磁盘上限。
+// PDF 保留 5MB：图片线（image.ts MAX_BASE64_BYTES）261129 已降到 4MB，但它靠的是
+// 缩放/重编码，PDF 原样透传、没有降级阶梯，两者不再同源。
 const MAX_PDF_BASE64_BYTES = 5 * 1024 * 1024
 const MAX_PDF_FILE_BYTES = Math.floor((MAX_PDF_BASE64_BYTES * 3) / 4)
 const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`

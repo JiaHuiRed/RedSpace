@@ -706,7 +706,7 @@ function unsupportedParts(msgs: ModelMessage[], model: Provider.Model): ModelMes
 // 映射到同一路径，请求体逐字节稳定。这一点是 260804 那次缓存事故（用时间戳命名
 // 导致命中率线性滑到 50% 且不自愈，见 savePartToTemp 上方注释）换来的教训，
 // 新写的淘汰路径不能重蹈。
-const DEFAULT_MAX_TOTAL_IMAGE_BASE64_BYTES = 24 * 1024 * 1024
+const DEFAULT_MAX_TOTAL_IMAGE_BASE64_BYTES = 12 * 1024 * 1024
 
 /** base64 载荷长度；拿不到字符串形态时返回 0（宁可少算也不解码整张图）。 */
 function base64LengthOf(part: unknown): number {

@@ -7,7 +7,11 @@ import { loadPhoton as loadPhotonModule } from "./photon"
 
 export { pngDimensions }
 
-const MAX_BASE64_BYTES = 5 * 1024 * 1024
+// 261129 Red 5MB → 4MB：单张上限是**每轮重传**的字节成本，不是一次性开销。窄带节点
+// 上行 70~85KB/s 时，一张 5MB 的图就是 60s+，而 decodes 后视觉 token 并不因此增加。
+// 4MB 仍远高于 2000×2000 照片 JPEG q80 的实际体积（300~600KB），透传闸门对常见截图
+// 逐字节不变；只有真正的大图会多降一档质量。
+const MAX_BASE64_BYTES = 4 * 1024 * 1024
 const MAX_WIDTH = 2000
 const MAX_HEIGHT = 2000
 // 260828 cc 尺寸规则从「长边盒子」改成「总像素预算 + 每边硬帽」。
