@@ -83,19 +83,22 @@ describe("Bus", () => {
       Effect.gen(function* () {
         const bus = yield* Bus.Service
         const received: number[] = []
-        const first = yield* Deferred.make<void>()
+        const receivedTwo = yield* Deferred.make<void>()
 
         const unsub = yield* bus.subscribeCallback(TestEvent.Ping, (evt) => {
           received.push(evt.properties.value)
-          if (evt.properties.value === 1) Deferred.doneUnsafe(first, Effect.void)
+          if (received.length === 2) Deferred.doneUnsafe(receivedTwo, Effect.void)
         })
         yield* bus.publish(TestEvent.Ping, { value: 1 })
-        yield* Deferred.await(first).pipe(Effect.timeout("2 seconds"))
-        yield* Effect.sync(unsub)
         yield* bus.publish(TestEvent.Ping, { value: 2 })
+        yield* Deferred.await(receivedTwo).pipe(Effect.timeout("2 seconds"))
+        expect(received).toEqual([1, 2])
+
+        yield* Effect.sync(unsub)
+        yield* bus.publish(TestEvent.Ping, { value: 3 })
         yield* Effect.sleep("10 millis")
 
-        expect(received).toEqual([1])
+        expect(received).toEqual([1, 2])
       }),
     )
   })
@@ -121,19 +124,21 @@ describe("Bus", () => {
     it.instance("receives all event types", () =>
       Effect.gen(function* () {
         const bus = yield* Bus.Service
-        const received: string[] = []
+        const received: Array<{ type: string; properties: unknown }> = []
         const done = yield* Deferred.make<void>()
 
         yield* bus.subscribeAllCallback((evt) => {
-          received.push(evt.type)
+          received.push({ type: evt.type, properties: evt.properties })
           if (received.length === 2) Deferred.doneUnsafe(done, Effect.void)
         })
         yield* bus.publish(TestEvent.Ping, { value: 1 })
         yield* bus.publish(TestEvent.Pong, { message: "hi" })
         yield* Deferred.await(done).pipe(Effect.timeout("2 seconds"))
 
-        expect(received).toContain("test.ping")
-        expect(received).toContain("test.pong")
+        expect(received).toEqual([
+          { type: "test.ping", properties: { value: 1 } },
+          { type: "test.pong", properties: { message: "hi" } },
+        ])
       }),
     )
   })
@@ -215,6 +220,7 @@ describe("Bus", () => {
       Effect.gen(function* () {
         const tmp = yield* tmpdirScoped()
         const received: string[] = []
+        const values: number[] = []
         const seen = yield* Deferred.make<void>()
         const disposed = yield* Deferred.make<void>()
 
@@ -222,7 +228,10 @@ describe("Bus", () => {
           const bus = yield* Bus.Service
           yield* bus.subscribeAllCallback((evt) => {
             received.push(evt.type)
-            if (evt.type === TestEvent.Ping.type) Deferred.doneUnsafe(seen, Effect.void)
+            if (evt.type === TestEvent.Ping.type) {
+              values.push(evt.properties.value)
+              Deferred.doneUnsafe(seen, Effect.void)
+            }
             if (evt.type === Bus.InstanceDisposed.type) Deferred.doneUnsafe(disposed, Effect.void)
           })
           yield* bus.publish(TestEvent.Ping, { value: 1 })
@@ -232,8 +241,8 @@ describe("Bus", () => {
         yield* Effect.promise(disposeAllInstances)
         yield* Deferred.await(disposed).pipe(Effect.timeout("2 seconds"))
 
-        expect(received).toContain("test.ping")
-        expect(received).toContain(Bus.InstanceDisposed.type)
+        expect(received).toEqual(["test.ping", Bus.InstanceDisposed.type])
+        expect(values).toEqual([1])
       }),
     )
   })

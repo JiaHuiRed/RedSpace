@@ -1540,7 +1540,7 @@ describe("tool.shell abort", () => {
 })
 
 describe("tool.shell truncation", () => {
-  it.live("truncates output exceeding line limit", () =>
+  it.live("truncates output exceeding line limit and saves the full output", () =>
     runIn(
       projectRoot,
       Effect.gen(function* () {
@@ -1552,6 +1552,15 @@ describe("tool.shell truncation", () => {
         mustTruncate(result)
         expect(result.output).toMatch(/\.\.\.output truncated\.\.\./)
         expect(result.output).toMatch(/Full output saved to:\s+\S+/)
+
+        const filepath = (result.metadata as { outputPath?: string }).outputPath
+        expect(filepath).toBeTruthy()
+
+        const saved = yield* (yield* AppFileSystem.Service).readFileString(filepath!)
+        const lines = saved.trim().split(/\r?\n/)
+        expect(lines.length).toBe(lineCount)
+        expect(lines[0]).toBe("1")
+        expect(lines[lineCount - 1]).toBe(String(lineCount))
       }),
     ),
   )
@@ -1582,29 +1591,6 @@ describe("tool.shell truncation", () => {
         })
         expect((result.metadata as { truncated?: boolean }).truncated).toBe(false)
         expect(result.output).toContain("1")
-      }),
-    ),
-  )
-
-  it.live("full output is saved to file when truncated", () =>
-    runIn(
-      projectRoot,
-      Effect.gen(function* () {
-        const lineCount = Truncate.MAX_LINES + 100
-        const result = yield* run({
-          command: fill("lines", lineCount),
-          description: "Generate lines for file check",
-        })
-        mustTruncate(result)
-
-        const filepath = (result.metadata as { outputPath?: string }).outputPath
-        expect(filepath).toBeTruthy()
-
-        const saved = yield* (yield* AppFileSystem.Service).readFileString(filepath!)
-        const lines = saved.trim().split(/\r?\n/)
-        expect(lines.length).toBe(lineCount)
-        expect(lines[0]).toBe("1")
-        expect(lines[lineCount - 1]).toBe(String(lineCount))
       }),
     ),
   )

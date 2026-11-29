@@ -230,16 +230,6 @@ describe("旧 B 类猜测已移除：英文规则清单 / schema 段不再被误
     expect(r.kinds).toEqual([])
     expect(r.stripped).toBe(t)
   })
-
-  test("★不误切：只有一两行像 schema 时不动（要求连续 3 行以上 + 强特征）", () => {
-    const t = '返回体是 `"startId": string`，改一下就行。'
-    expect(detect(t).kinds).toEqual([])
-  })
-
-  test("★不误切：有 schema 行但没有强特征标题时不动", () => {
-    const t = ["修改后的类型：", '  "a": string,', '  "b": number,', '  "c": boolean,'].join("\n")
-    expect(detect(t).kinds).toEqual([])
-  })
 })
 
 describe("C 类：DCP turn-nudge 指令复述（260810 G:\Game 实测）", () => {

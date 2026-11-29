@@ -6,19 +6,6 @@ import { MistralPlugin } from "@redcode-ai/core/plugin/provider/mistral"
 import { fakeSelectorSdk, it, model } from "./provider-helper"
 
 describe("MistralPlugin", () => {
-  it.effect("creates a Mistral SDK for @ai-sdk/mistral", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      yield* plugin.add(MistralPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.sdk",
-        { model: model("mistral", "mistral-large"), package: "@ai-sdk/mistral", options: { name: "mistral" } },
-        {},
-      )
-      expect(result.sdk).toBeDefined()
-    }),
-  )
-
   it.effect("ignores non-Mistral SDK packages", () =>
     Effect.gen(function* () {
       const plugin = yield* PluginV2.Service

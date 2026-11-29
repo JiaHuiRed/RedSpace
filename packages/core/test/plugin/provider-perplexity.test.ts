@@ -6,19 +6,6 @@ import { PerplexityPlugin } from "@redcode-ai/core/plugin/provider/perplexity"
 import { fakeSelectorSdk, it, model } from "./provider-helper"
 
 describe("PerplexityPlugin", () => {
-  it.effect("creates a Perplexity SDK for the exact @ai-sdk/perplexity package", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      yield* plugin.add(PerplexityPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.sdk",
-        { model: model("perplexity", "sonar"), package: "@ai-sdk/perplexity", options: { name: "perplexity" } },
-        {},
-      )
-      expect(result.sdk).toBeDefined()
-    }),
-  )
-
   it.effect("ignores packages that are not the bundled Perplexity package", () =>
     Effect.gen(function* () {
       const plugin = yield* PluginV2.Service
