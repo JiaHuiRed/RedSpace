@@ -9,7 +9,7 @@ const base = {
   providerID: "deepseek",
   modelID: "deepseek-chat",
   system: [] as string[],
-  tools: {} as Record<string, unknown>,
+  toolCosts: [],
   messages: [] as ModelMessage[],
 }
 
@@ -41,12 +41,12 @@ describe("context-snapshot.record", () => {
     const snapshot = record({
       ...base,
       system: ["a".repeat(400)],
-      tools: { read: { description: "b".repeat(400) } },
+      toolCosts: [{ name: "read", tokens: 110 }],
       messages: [{ role: "user", content: "c".repeat(400) }],
     })
     expect(snapshot.system.tokens).toBe(100)
     expect(snapshot.messages.tokens).toBe(100)
-    expect(snapshot.tools.tokens).toBeGreaterThan(100)
+    expect(snapshot.tools.tokens).toBe(110)
     expect(snapshot.total).toBe(snapshot.system.tokens + snapshot.tools.tokens + snapshot.messages.tokens)
   })
 
@@ -58,14 +58,14 @@ describe("context-snapshot.record", () => {
     expect(snapshot.system.segments.map((s) => s.label)).toEqual(["BIG BLOCK", "small"])
   })
 
-  test("工具按 schema 成本降序，只留最贵的 8 个", () => {
-    const tools: Record<string, unknown> = { cheap: { description: "x" } }
-    for (let i = 0; i < 10; i++) tools[`big${i}`] = { description: "y".repeat(100 * (i + 1)) }
-    const snapshot = record({ ...base, tools })
+  test("工具保留排名前 8 项，合计包含全部工具", () => {
+    const toolCosts = Array.from({ length: 11 }, (_, i) => ({ name: `tool${i}`, tokens: 11 - i }))
+    const snapshot = record({ ...base, toolCosts })
     expect(snapshot.tools.count).toBe(11)
+    expect(snapshot.tools.tokens).toBe(66)
     expect(snapshot.tools.top).toHaveLength(8)
-    expect(snapshot.tools.top[0]!.label).toBe("big9")
-    expect(snapshot.tools.top.at(-1)!.label).not.toBe("cheap")
+    expect(snapshot.tools.top[0]!.label).toBe("tool0")
+    expect(snapshot.tools.top.at(-1)!.label).toBe("tool7")
   })
 
   test("消息按角色归并，同角色多条累加", () => {
@@ -179,7 +179,7 @@ describe("context-snapshot 落盘", () => {
       ...base,
       sessionID,
       system: ["<env>\n  Platform: win32\n</env>"],
-      tools: { bash: { description: "run a command" } },
+      toolCosts: [{ name: "bash", tokens: 13 }],
       messages: [{ role: "user", content: "hello world" } as ModelMessage],
     })
     // 写入是 fire-and-forget，给它落地的机会
@@ -219,7 +219,7 @@ describe("context-snapshot CJK 加权估算", () => {
     const snapshot = record({
       ...base,
       system: ["中文"],
-      tools: { read: { description: "x" } },
+      toolCosts: [{ name: "read", tokens: 11 }],
       messages: [{ role: "user", content: "中文" }],
     })
     expect(snapshot.system.confidence).toBe("medium")
@@ -229,7 +229,7 @@ describe("context-snapshot CJK 加权估算", () => {
 
   test("落盘往返后 confidence 不丢", async () => {
     const sessionID = "ses_context_snapshot_confidence"
-    record({ ...base, sessionID, system: ["中文"], tools: { bash: { description: "x" } } })
+    record({ ...base, sessionID, system: ["中文"], toolCosts: [{ name: "bash", tokens: 11 }] })
     await new Promise((r) => setTimeout(r, 120))
     reset()
     const back = await Effect.runPromise(load(sessionID))

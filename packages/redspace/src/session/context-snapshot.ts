@@ -7,6 +7,7 @@ import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Token } from "@/util/token"
 import { countModelMessageContent, imageRequestTokens } from "./image-tokens"
 import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evictor"
+import type { ToolSchemaCost } from "./prefix-shape"
 
 // 260820 cc 上下文构成快照：把「这一刻发出去的请求由什么组成」记下来，供 UI 查看。
 //
@@ -41,10 +42,8 @@ import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evi
 // 写入是 fire-and-forget、错误全吞：快照是可有可无的观测数据，不该让写盘失败打断请求。
 // 逐 step 落盘没有另做 flush 合并——JSON 只有几 KB，紧接着就是一次几秒的 LLM 请求。
 //
-// 成本：system 段只多一次 CJK 正则匹配，免费；tools 每轮按工具序列化一次（PrefixShape.capture
-// 本就整体序列化一次，这里是同一批数据换成逐个）；messages 靠 WeakMap 按**对象引用**
-// 记忆——modelMsgs 的前缀是钉死的同一批对象（prompt.ts 的 stabilizedMsgs 直接展开缓存
-// 数组），所以稳态下只算新增的那几条，不是每轮全量。
+// 工具成本取自同一轮前缀诊断。messages 靠 WeakMap 按对象引用记忆；
+// prompt.ts 的 stabilizedMsgs 复用前缀对象，稳态下只估算新增消息。
 
 export const Segment = Schema.Struct({
   label: Schema.String.annotate({ description: "Human-readable name of this slice of the prompt" }),
@@ -148,7 +147,7 @@ export function record(input: {
   providerID: string
   modelID: string
   system: string[]
-  tools: Record<string, unknown>
+  toolCosts: ToolSchemaCost[]
   messages: ModelMessage[]
   now?: number
 }): Info {
@@ -158,13 +157,7 @@ export function record(input: {
     .sort(bySize)
   const systemTokens = segments.reduce((sum, item) => sum + item.tokens, 0)
 
-  const toolCosts = Object.keys(input.tools)
-    .map((name) => ({
-      label: name,
-      tokens: Token.estimateReporting(JSON.stringify({ name, def: input.tools[name] }) ?? ""),
-    }))
-    .sort(bySize)
-  const toolTokens = toolCosts.reduce((sum, item) => sum + item.tokens, 0)
+  const toolTokens = input.toolCosts.reduce((sum, item) => sum + item.tokens, 0)
 
   const roles = new Map<string, number>()
   let messageTotal = 0
@@ -181,7 +174,12 @@ export function record(input: {
     time: input.now ?? Date.now(),
     total: systemTokens + toolTokens + messageTotal,
     system: { tokens: systemTokens, confidence: "medium", segments },
-    tools: { count: toolCosts.length, tokens: toolTokens, confidence: "low", top: toolCosts.slice(0, TOP_TOOLS) },
+    tools: {
+      count: input.toolCosts.length,
+      tokens: toolTokens,
+      confidence: "low",
+      top: input.toolCosts.slice(0, TOP_TOOLS).map(({ name, tokens }) => ({ label: name, tokens })),
+    },
     messages: { count: input.messages.length, tokens: messageTotal, confidence: "medium", byRole },
   }
   store.set(input.sessionID, snapshot)

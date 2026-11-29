@@ -71,16 +71,6 @@ function firstSystemDifference(previous: PrefixShape, current: PrefixShape): Sys
   }
 }
 
-/**
- * 逐工具估算 schema 的 token 成本，从贵到便宜排序。取自 Reasonix 的 SchemaTokenCosts。
- * 纯诊断用途，不参与任何判定。
- */
-export function schemaCosts(tools: Record<string, unknown>): ToolSchemaCost[] {
-  return Object.keys(tools)
-    .map((name) => ({ name, tokens: Token.estimateReporting(JSON.stringify({ name, def: tools[name] }) ?? "") }))
-    .sort((a, b) => b.tokens - a.tokens)
-}
-
 // 260819 cc audit：原来是**全局单槽** `{ sessionID, shape }`，两个毛病，跟 5670d86 在
 // 前缀探针那边刚修掉的是同一对：
 //
@@ -109,31 +99,39 @@ export function reset() {
   evictor.clear()
 }
 
-function hash(data: unknown): string {
-  return crypto.createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16)
+function hash(json: string): string {
+  return crypto.createHash("sha256").update(json).digest("hex").slice(0, 16)
 }
 
-export function capture(system: string[], tools: Record<string, unknown>): PrefixShape {
-  const sortedKeys = Object.keys(tools).sort()
-  const toolDefs = sortedKeys.map((k) => ({ name: k, def: tools[k] }))
-  const shape = {
-    systemHash: hash(system),
-    toolsHash: hash(toolDefs),
-    toolSchemaTokens: Token.estimateReporting(JSON.stringify(toolDefs) ?? ""),
-    toolCount: sortedKeys.length,
+export function capture(system: string[], tools: Record<string, unknown>) {
+  const definitions = Object.fromEntries(
+    Object.entries(tools).map(([name, def]) => [name, JSON.stringify({ name, def })]),
+  )
+  // The prefix counts the full JSON array; the snapshot sums the separately rounded entries.
+  const json = `[${Object.keys(definitions)
+    .sort()
+    .map((name) => definitions[name])
+    .join(",")}]`
+  const toolCosts = Object.entries(definitions)
+    .map(([name, definition]) => ({ name, tokens: Token.estimateReporting(definition) }))
+    .sort((a, b) => b.tokens - a.tokens)
+  const shape: PrefixShape = {
+    systemHash: hash(JSON.stringify(system)),
+    toolsHash: hash(json),
+    toolSchemaTokens: Token.estimateReporting(json),
+    toolCount: toolCosts.length,
   }
   systemSections.set(shape, system)
-  return shape
+  return { shape, toolCosts }
 }
 
 const TOP_COSTS = 5
 
 export function diagnose(
-  shape: PrefixShape,
+  { shape, toolCosts }: ReturnType<typeof capture>,
   sessionID: SessionID,
   /** providerID/modelID —— 与 _caches.system 的分桶键同粒度，见上面 pfx 的注释 */
   modelKey: string,
-  tools?: Record<string, unknown>,
 ): PrefixDiagnostic {
   const key = `${sessionID}|${modelKey}`
   const prev = pfx.shapes.get(key)
@@ -146,8 +144,7 @@ export function diagnose(
   const reasons: string[] = []
   if (prev.systemHash !== shape.systemHash) reasons.push("system")
   if (prev.toolsHash !== shape.toolsHash) reasons.push("tools")
-  // 只在 tools 真的变了时才算逐工具成本 —— 这一步要序列化全部 schema，不必每轮都做
-  const topCosts = reasons.includes("tools") && tools ? schemaCosts(tools).slice(0, TOP_COSTS) : undefined
+  const topCosts = reasons.includes("tools") ? toolCosts.slice(0, TOP_COSTS) : undefined
   const systemDifference = reasons.includes("system") ? firstSystemDifference(prev, shape) : undefined
   return {
     changed: reasons.length > 0,

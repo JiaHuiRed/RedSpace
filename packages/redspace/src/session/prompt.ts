@@ -2564,13 +2564,13 @@ export const layer = Layer.effect(
           const format = stepSettings.user.format ?? { type: "text" as const }
           // injection-registry: structured-output
           if (format.type === "json_schema") system.push(STRUCTURED_OUTPUT_SYSTEM_PROMPT)
+          const prefix = PrefixShape.capture(system, sortedTools)
           // 260721 Red prefix shape diagnostic: detect system/tool change mid-session
           {
-            const shape = PrefixShape.capture(system, sortedTools as Record<string, unknown>)
-            const diag = PrefixShape.diagnose(shape, sessionID, modelKey, sortedTools as Record<string, unknown>)
+            const diag = PrefixShape.diagnose(prefix, sessionID, modelKey)
             if (diag.changed) {
               // 260729 Red 带上工具 schema 的 token 成本：前缀被打掉时最该知道的就是
-              // "谁在吃预算"。topCosts 只在 tools 真的变了时才算。
+              // "谁在吃预算"。topCosts 只在 tools 真的变了时记录。
               log.warn("prefix cache changed", {
                 reasons: diag.reasons,
                 step,
@@ -2647,7 +2647,7 @@ export const layer = Layer.effect(
             providerID: model.providerID,
             modelID: model.id,
             system,
-            tools: sortedTools as Record<string, unknown>,
+            toolCosts: prefix.toolCosts,
             messages: outgoing,
           })
           // 261010 Red 上次自动压缩失败（最后一条 summary assistant 带 error）时不再自动触发：

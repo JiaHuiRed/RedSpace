@@ -1509,7 +1509,7 @@ const scenarios: Scenario[] = [
             providerID: "exercise",
             modelID: "exercise-model",
             system: ["<env>", "a".repeat(40)],
-            tools: { read: { description: "read a file" } },
+            toolCosts: [{ name: "read", tokens: 14 }],
             messages: [{ role: "user", content: "hello context inspect" }],
           }),
         )

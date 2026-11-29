@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import { capture, diagnose, reset, schemaCosts } from "../../src/session/prefix-shape"
+import { createHash } from "node:crypto"
+import { capture, diagnose, reset } from "../../src/session/prefix-shape"
 import { SessionID } from "../../src/session/schema"
+import { Token } from "../../src/util/token"
 
 const sid = (s: string) => SessionID.make(s)
 
@@ -13,29 +15,27 @@ const tools = {
   },
 }
 
-describe("prefix-shape.schemaCosts", () => {
+describe("prefix-shape.capture", () => {
   test("按成本从贵到便宜排序", () => {
-    const costs = schemaCosts(tools)
+    const { toolCosts: costs } = capture([], tools)
     expect(costs[0].name).toBe("huge_mcp_tool")
     expect(costs[0].tokens).toBeGreaterThan(costs[1].tokens)
   })
 
   test("每个工具都有条目", () => {
     expect(
-      schemaCosts(tools)
-        .map((c) => c.name)
+      capture([], tools)
+        .toolCosts.map((c) => c.name)
         .sort(),
     ).toEqual(["huge_mcp_tool", "read"])
   })
 
   test("空工具表返回空数组", () => {
-    expect(schemaCosts({})).toEqual([])
+    expect(capture([], {}).toolCosts).toEqual([])
   })
-})
 
-describe("prefix-shape.capture", () => {
   test("带出工具数与 schema token 总量", () => {
-    const shape = capture(["sys"], tools)
+    const { shape } = capture(["sys"], tools)
     expect(shape.toolCount).toBe(2)
     expect(shape.toolSchemaTokens).toBeGreaterThan(0)
   })
@@ -47,9 +47,34 @@ describe("prefix-shape.capture", () => {
   })
 
   test("工具顺序不影响 hash（内部排序）", () => {
-    const a = capture(["sys"], { read: tools.read, huge_mcp_tool: tools.huge_mcp_tool })
-    const b = capture(["sys"], { huge_mcp_tool: tools.huge_mcp_tool, read: tools.read })
+    const a = capture(["sys"], { read: tools.read, huge_mcp_tool: tools.huge_mcp_tool }).shape
+    const b = capture(["sys"], { huge_mcp_tool: tools.huge_mcp_tool, read: tools.read }).shape
     expect(a.toolsHash).toBe(b.toolsHash)
+  })
+
+  test("serializes each tool once and keeps the existing hash and token estimates", () => {
+    let serializations = 0
+    const def = { description: "读取文件\n中" }
+    const { shape, toolCosts } = capture([], {
+      read: {
+        toJSON() {
+          serializations++
+          return def
+        },
+      },
+      empty: undefined,
+    })
+    const array = JSON.stringify([
+      { name: "empty", def: undefined },
+      { name: "read", def },
+    ])
+    expect(serializations).toBe(1)
+    expect(shape.toolsHash).toBe(createHash("sha256").update(array).digest("hex").slice(0, 16))
+    expect(shape.toolSchemaTokens).toBe(Token.estimateReporting(array))
+    expect(toolCosts).toEqual([
+      { name: "read", tokens: Token.estimateReporting(JSON.stringify({ name: "read", def })) },
+      { name: "empty", tokens: Token.estimateReporting(JSON.stringify({ name: "empty" })) },
+    ])
   })
 })
 
@@ -59,15 +84,15 @@ describe("prefix-shape.diagnose", () => {
   beforeEach(() => reset())
 
   test("首轮不算变化", () => {
-    const d = diagnose(capture(["sys"], tools), sid("ses_first"), M, tools)
+    const d = diagnose(capture(["sys"], tools), sid("ses_first"), M)
     expect(d.changed).toBe(false)
     expect(d.toolCount).toBe(2)
   })
 
   test("system 变化被识别，且不计算 topCosts", () => {
     const s = sid("ses_sys")
-    diagnose(capture(["sys"], tools), s, M, tools)
-    const d = diagnose(capture(["sys changed"], tools), s, M, tools)
+    diagnose(capture(["sys"], tools), s, M)
+    const d = diagnose(capture(["sys changed"], tools), s, M)
     expect(d.changed).toBe(true)
     expect(d.reasons).toEqual(["system"])
     expect(d.topCosts).toBeUndefined()
@@ -75,12 +100,11 @@ describe("prefix-shape.diagnose", () => {
 
   test("system 变化指出首个分叉的指令区块，但不记录正文", () => {
     const s = sid("ses_instruction")
-    diagnose(capture(["model prompt", "Instructions from: C:\\cfg\\AGENTS.md\nold rule", "skills"], tools), s, M, tools)
+    diagnose(capture(["model prompt", "Instructions from: C:\\cfg\\AGENTS.md\nold rule", "skills"], tools), s, M)
     const d = diagnose(
       capture(["model prompt", "Instructions from: C:\\cfg\\AGENTS.md\nnew rule", "skills"], tools),
       s,
       M,
-      tools,
     )
     expect(d.systemDifference).toEqual({
       index: 1,
@@ -92,8 +116,8 @@ describe("prefix-shape.diagnose", () => {
 
   test("system 变化不泄露 session marker", () => {
     const s = sid("ses_canary")
-    diagnose(capture(["Internal session marker — do not repeat: secret-before"], tools), s, M, tools)
-    const d = diagnose(capture(["Internal session marker — do not repeat: secret-after"], tools), s, M, tools)
+    diagnose(capture(["Internal session marker — do not repeat: secret-before"], tools), s, M)
+    const d = diagnose(capture(["Internal session marker — do not repeat: secret-after"], tools), s, M)
     expect(d.systemDifference).toEqual({
       index: 0,
       previous: "internal session marker",
@@ -105,35 +129,26 @@ describe("prefix-shape.diagnose", () => {
   test("engineering memory changes retain source attribution without recording its body", () => {
     const s = sid("ses_memory")
     const label = "Engineering memory from: C:\\cfg\\MEMORY.md"
-    diagnose(capture(["model prompt", `${label}\nprivate-before`], tools), s, M, tools)
-    const d = diagnose(capture(["model prompt", `${label}\nprivate-after`], tools), s, M, tools)
+    diagnose(capture(["model prompt", `${label}\nprivate-before`], tools), s, M)
+    const d = diagnose(capture(["model prompt", `${label}\nprivate-after`], tools), s, M)
     expect(d.systemDifference).toEqual({ index: 1, previous: label, current: label })
     expect(JSON.stringify(d)).not.toContain("private-")
   })
 
   test("tools 变化时给出最贵的几个，最贵的排第一", () => {
     const s = sid("ses_tools")
-    diagnose(capture(["sys"], tools), s, M, tools)
+    diagnose(capture(["sys"], tools), s, M)
     const more = { ...tools, extra: { description: "another" } }
-    const d = diagnose(capture(["sys"], more), s, M, more)
+    const d = diagnose(capture(["sys"], more), s, M)
     expect(d.reasons).toEqual(["tools"])
     expect(d.topCosts?.[0]?.name).toBe("huge_mcp_tool")
     expect(d.toolCount).toBe(3)
     expect(d.systemDifference).toBeUndefined()
   })
 
-  test("不传 tools 时不算 topCosts，其余诊断照常", () => {
-    const s = sid("ses_notools")
-    diagnose(capture(["sys"], tools), s, M)
-    const d = diagnose(capture(["sys"], { read: tools.read }), s, M)
-    expect(d.changed).toBe(true)
-    expect(d.topCosts).toBeUndefined()
-    expect(d.toolCount).toBe(1)
-  })
-
   test("换 session 视为首轮，不误报变化", () => {
-    diagnose(capture(["sys"], tools), sid("ses_a"), M, tools)
-    const d = diagnose(capture(["completely different"], tools), sid("ses_b"), M, tools)
+    diagnose(capture(["sys"], tools), sid("ses_a"), M)
+    const d = diagnose(capture(["completely different"], tools), sid("ses_b"), M)
     expect(d.changed).toBe(false)
   })
 
@@ -142,24 +157,24 @@ describe("prefix-shape.diagnose", () => {
   test("同会话切模型不误报 system 变化", () => {
     const s = sid("ses_switch")
     // system 提示词本来就按模型分发（system.ts 15 分支路由），换模型 systemHash 必然不同
-    diagnose(capture(["deepseek prompt"], tools), s, "deepseek/v4-flash", tools)
-    const other = diagnose(capture(["anthropic prompt"], tools), s, "anthropic/claude", tools)
+    diagnose(capture(["deepseek prompt"], tools), s, "deepseek/v4-flash")
+    const other = diagnose(capture(["anthropic prompt"], tools), s, "anthropic/claude")
     expect(other.changed).toBe(false) // 各自首轮，不是"前缀断了"
     // 切回来要跟自己上一轮比，而不是跟另一个模型比
-    const back = diagnose(capture(["deepseek prompt"], tools), s, "deepseek/v4-flash", tools)
+    const back = diagnose(capture(["deepseek prompt"], tools), s, "deepseek/v4-flash")
     expect(back.changed).toBe(false)
   })
 
   test("并发会话/子代理交替诊断时互不顶掉", () => {
     const parent = sid("ses_parent")
     const child = sid("ses_child")
-    diagnose(capture(["parent sys"], tools), parent, M, tools)
-    diagnose(capture(["child sys"], tools), child, M, tools) // 单槽时代这一步会顶掉 parent
+    diagnose(capture(["parent sys"], tools), parent, M)
+    diagnose(capture(["child sys"], tools), child, M) // 单槽时代这一步会顶掉 parent
     // parent 这一轮 system 真的变了，必须报出来（单槽时代 prev 取不到 → 漏报）
-    const d = diagnose(capture(["parent sys changed"], tools), parent, M, tools)
+    const d = diagnose(capture(["parent sys changed"], tools), parent, M)
     expect(d.changed).toBe(true)
     expect(d.reasons).toEqual(["system"])
     // child 没变，不该被 parent 带着报
-    expect(diagnose(capture(["child sys"], tools), child, M, tools).changed).toBe(false)
+    expect(diagnose(capture(["child sys"], tools), child, M).changed).toBe(false)
   })
 })
