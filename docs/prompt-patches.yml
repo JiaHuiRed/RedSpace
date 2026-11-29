@@ -63,11 +63,11 @@ patches:
     status: '261129 收窄到 Code，正文未改；独立的上下文压缩提醒仍供 Chat 使用。见 2026-11-29-chat-friend-first.md。'
 
   - id: step-compress-nudge
-    file: packages/opencode/src/session/prompt.ts
-    anchor: 'step 压缩指引块（providerID=stepfun 且非 step-5 才给）'
+    file: packages/redspace/src/session/prompt.ts
+    anchor: 'CONTEXT COMPRESSION（命中 Step 路由且排除 Step 5）'
     intent: step 3.x 长会话不主动压缩
     review_after: 2027-03-01
-    status: '不能按「无真实路径」删——explore 子代理=stepfun-step-plan/step-3.7-flash 仍在本机使用'
+    status: '仅在本轮工具表提供 compress、且本轮开关与权限允许调用时注入。未启用时整段减少 435 字节，约 108 个估算 token，模型缓存从该段位置开始变化。'
 
   - id: gpt-delta
     file: packages/redspace/src/session/prompt/gpt.md

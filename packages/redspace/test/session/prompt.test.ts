@@ -1768,9 +1768,6 @@ itColdResume.instance("cold resume restores pinned message bytes instead of repl
   ),
 )
 
-// 261118 Red 冷恢复前缀契约（上游 codex#62071 的意图，不照搬 additional_tools 机制）：
-// 进程内缓存丢失、磁盘 pin 保留时，续接首请求的 system 段与工具定义必须与上一进程
-// 逐字节一致——磁盘 pin 优先于现算，工具描述升级也不该打穿既有前缀。
 type WireBody = {
   messages: Array<Record<string, unknown>>
   tools?: Array<{ function?: { name?: string; description?: string } }>
@@ -1779,6 +1776,62 @@ const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
 
+for (const installed of [false, true])
+  it.instance(`Step compression guidance follows the wire tool list (compress installed: ${installed})`, () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => {
+        const config = providerCfg(url)
+        const model = config.provider.test.models["test-model"]
+        return {
+          ...config,
+          provider: {
+            test: {
+              ...config.provider.test,
+              models: {
+                "step-3.7-flash": { ...model, id: "step-3.7-flash" },
+                "step-5-preview": { ...model, id: "step-5-preview" },
+              },
+            },
+          },
+        }
+      })
+      if (installed) {
+        yield* writeText(
+          path.join(dir, ".redcode", "tool", "compress.ts"),
+          'export default { description: "Compress closed ranges", args: {}, execute: async () => "done" }',
+        )
+      }
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const allowed = yield* sessions.create({ title: "Step compression allowed" })
+      const denied = yield* sessions.create({
+        title: "Step compression denied",
+        permission: [{ permission: "compress", pattern: "*", action: "deny" }],
+      })
+      for (const [sessionID, modelID, tools, expectedTool, expectedPrompt] of [
+        [allowed.id, "step-3.7-flash", undefined, installed, installed],
+        [allowed.id, "step-3.7-flash", { compress: false }, false, false],
+        [denied.id, "step-3.7-flash", undefined, false, false],
+        [allowed.id, "step-5-preview", undefined, installed, false],
+      ] as const) {
+        yield* llm.text("Completed.")
+        yield* prompt.prompt({
+          sessionID,
+          model: { ...ref, modelID: ModelID.make(modelID) },
+          agent: "build",
+          tools,
+          parts: [{ type: "text", text: "Check compression guidance." }],
+        })
+        const body = wireBody((yield* llm.hits).at(-1)!)
+        expect(toolDescription(body, "compress") === "Compress closed ranges").toBe(expectedTool)
+        expect(JSON.stringify(body.messages).includes("▸ CONTEXT COMPRESSION (MUST follow")).toBe(expectedPrompt)
+      }
+    }),
+  )
+
+// 261118 Red 冷恢复前缀契约（上游 codex#62071 的意图，不照搬 additional_tools 机制）：
+// 进程内缓存丢失、磁盘 pin 保留时，续接首请求的 system 段与工具定义必须与上一进程
+// 逐字节一致——磁盘 pin 优先于现算，工具描述升级也不该打穿既有前缀。
 itColdResume.instance("cold resume keeps the pinned instruction and tool prefix intact", () =>
   Effect.gen(function* () {
     const pinDir = yield* Effect.promise(async () => {

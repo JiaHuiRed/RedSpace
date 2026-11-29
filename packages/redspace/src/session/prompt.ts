@@ -2424,7 +2424,13 @@ export const layer = Layer.effect(
           // （min 140k / max 220k）下不需要 MUST 级压迫，absoluteNudge 16k 收益档兜底。
           if (
             (model.providerID === "stepfun" || model.id.toLowerCase().includes("step")) &&
-            !model.id.toLowerCase().includes("step-5")
+            !model.id.toLowerCase().includes("step-5") &&
+            sortedTools.compress &&
+            switches.compress !== false &&
+            !Permission.disabled(
+              ["compress"],
+              Permission.merge(agent.permission, stepSettings.session.permission ?? []),
+            ).has("compress")
           ) {
             // injection-registry: anchor-compress-step
             system.push(
