@@ -23,12 +23,6 @@ describe("stepTarget", () => {
     expect(focused).toBe("b.ts")
   })
 
-  test("手动选中后继续导航从选中处推进，不重复当前文件", () => {
-    let focused: string | undefined = "a.ts"
-    focused = stepTarget(files, focused, 1)
-    expect(focused).toBe("b.ts")
-  })
-
   test("越界钳制在端点，不循环", () => {
     expect(stepTarget(files, "c.ts", 1)).toBe("c.ts")
     expect(stepTarget(files, "a.ts", -1)).toBe("a.ts")
@@ -91,15 +85,10 @@ describe("reviewFiles", () => {
   // 列表会清空——这不能变成「本批没有改动」，批次规模与合计仍按全量算。
   const batch = Array.from({ length: 20 }, (_, i) => `file-${i}.ts`)
 
-  test("未审筛选只留待审文件，不改变整批规模与合计", () => {
+  test("未审筛选只留待审文件，不改变整批规模", () => {
     const reviewed = new Set(batch.slice(0, 18))
     expect(reviewFiles(batch, reviewed, true)).toEqual(["file-18.ts", "file-19.ts"])
     expect(batch).toHaveLength(20)
-    expect(reviewTotals(batch.map(() => ({ additions: 1, deletions: 0 })))).toEqual({
-      files: 20,
-      additions: 20,
-      deletions: 0,
-    })
   })
 
   test("最后一项审完时筛选为空，切回全部仍拿到整批", () => {

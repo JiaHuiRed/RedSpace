@@ -40,7 +40,7 @@ describe("readPartText", () => {
   })
 
   test("returns trimmed part text when accum is undefined", () => {
-    expect(readPartText(undefined, { id: "part_1", text: "  hello  " })).toBe("hello")
+    expect(readPartText(undefined, { id: "part_1", text: "\n  hello\t \n" })).toBe("hello")
   })
 
   test("prefers accum value over part text when accum has a hit", () => {
@@ -53,10 +53,6 @@ describe("readPartText", () => {
 
   test("returns empty string for whitespace-only text", () => {
     expect(readPartText(undefined, { id: "part_1", text: "   \n\t  " })).toBe("")
-  })
-
-  test("trims leading and trailing whitespace", () => {
-    expect(readPartText(undefined, { id: "part_1", text: "\n  body  \n" })).toBe("body")
   })
 })
 

@@ -5,19 +5,6 @@ import { TogetherAIPlugin } from "@redcode-ai/core/plugin/provider/togetherai"
 import { fakeSelectorSdk, it, model } from "./provider-helper"
 
 describe("TogetherAIPlugin", () => {
-  it.effect("creates a TogetherAI SDK for @ai-sdk/togetherai", () =>
-    Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      yield* plugin.add(TogetherAIPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.sdk",
-        { model: model("togetherai", "model"), package: "@ai-sdk/togetherai", options: { name: "togetherai" } },
-        {},
-      )
-      expect(result.sdk).toBeDefined()
-    }),
-  )
-
   it.effect("matches the old bundled provider package exactly", () =>
     Effect.gen(function* () {
       const plugin = yield* PluginV2.Service

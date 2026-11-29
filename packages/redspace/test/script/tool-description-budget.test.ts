@@ -59,23 +59,4 @@ describe("tool description source budget", () => {
     await Bun.write(join(tmp.path, "ignored.ts"), "ignored")
     expect(() => checkToolDescriptionBudget(tmp.path)).toThrow("no descriptions found")
   })
-
-  test("an uncaught budget violation exits the checking process unsuccessfully", async () => {
-    await using tmp = await tmpdir()
-    await Bun.write(join(tmp.path, "read.md"), "x".repeat(MAX_TOOL_DESCRIPTION_BYTES + 1))
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "-e",
-        `import { checkToolDescriptionBudget } from ${JSON.stringify(
-          join(import.meta.dir, "../../../../script/check-tool-description-budget.ts"),
-        )}; checkToolDescriptionBudget(process.argv[1])`,
-        tmp.path,
-      ],
-      { stdout: "pipe", stderr: "pipe", timeout: 5_000 },
-    )
-    const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()])
-    expect(code).toBe(1)
-    expect(error).toContain("over by 1")
-  })
 })

@@ -1144,6 +1144,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         plugin: [pathToFileURL(pluginFile).href],
         skills: { paths: [skillRoot] },
       }
+      // 261127 Red No image provider or search_tools activation: both modes must expose image on their first request.
       yield* ensureDir(path.join(imported.profile.directory, ".git"))
       yield* writeConfig(imported.profile.directory, sharedConfig)
       yield* writeText(path.join(imported.profile.directory, ".redcode", "MEMORY.md"), "Engineering memory sentinel.")
@@ -1171,6 +1172,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
+        expect((wireBody({ body: requests[0] }).tools ?? []).map((tool) => tool.function?.name)).toContain("image")
         expect(toolDescription(wireBody({ body: requests[0] }), "companion_memory")).toBe(COMPANION_MEMORY_DESCRIPTION)
         for (const request of requests.slice(1, 4)) {
           expect((request.messages as unknown[])[0]).toEqual(prefix)
@@ -1257,6 +1259,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(wire).not.toContain("blue ribbon")
         expect(wire).not.toContain("silver thread")
         expect(wire).not.toContain("companion_memory")
+        expect((wireBody({ body: request }).tools ?? []).map((tool) => tool.function?.name)).toContain("image")
         expect(toolDescription(wireBody({ body: request }), "companion_memory")).toBeUndefined()
 
         const child = yield* sessions.create({ parentID: code.id })
@@ -1276,54 +1279,6 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("# Conversation")
         expect(childWire).not.toContain("companion_memory")
       }).pipe(provideInstance(codeDirectory))
-    }).pipe(
-      Effect.provideService(Companion.directory, path.join(directory, "companions")),
-      Effect.provideService(Soul.directory, path.join(directory, "souls")),
-    )
-  }),
-)
-
-// 261127 Red 图片工具常驻：全新 Code 与绑定伙伴主 Chat 的首轮 wire tools 都带 `image`，
-// 即使没有配置图片供应商、也没有 search_tools 激活。产物路径与无 base64 的断言另测。
-it.instance("first Code request keeps the image tool resident without an image provider", () =>
-  Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
-    const sessions = yield* Session.Service
-    const prompt = yield* SessionPrompt.Service
-    const session = yield* sessions.create({ title: "image wire code" })
-
-    yield* llm.text("ok")
-    yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Reply with OK." }] })
-
-    const names = (wireBody((yield* llm.hits)[0]!).tools ?? []).map((tool) => tool.function?.name)
-    expect(names).toContain("image")
-  }),
-)
-
-it.live("first Chat request keeps the image tool resident without an image provider", () =>
-  Effect.gen(function* () {
-    const directory = yield* tmpdirScoped()
-    const llm = yield* TestLLMServer
-    const source = path.join(directory, "archive")
-    yield* writeText(path.join(source, "workspace", "SOUL.md"), "# Mira\n\nA familiar companion.")
-
-    yield* Effect.gen(function* () {
-      const companions = yield* Companion.Service
-      const imported = yield* companions.importArchive({ source, id: "mira", name: "Mira" })
-      yield* ensureDir(path.join(imported.profile.directory, ".git"))
-      yield* writeConfig(imported.profile.directory, providerCfg(llm.url))
-      yield* Effect.gen(function* () {
-        const sessions = yield* Session.Service
-        const prompt = yield* SessionPrompt.Service
-        const chat = yield* sessions.create({ title: "image wire chat", mode: "chat", companionID: imported.profile.id })
-        yield* Effect.addFinalizer(() => sessions.remove(chat.id).pipe(Effect.orDie))
-
-        yield* llm.text("ok")
-        yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text: "Reply with OK." }] })
-
-        const names = (wireBody((yield* llm.hits)[0]!).tools ?? []).map((tool) => tool.function?.name)
-        expect(names).toContain("image")
-      }).pipe(provideInstance(imported.profile.directory))
     }).pipe(
       Effect.provideService(Companion.directory, path.join(directory, "companions")),
       Effect.provideService(Soul.directory, path.join(directory, "souls")),

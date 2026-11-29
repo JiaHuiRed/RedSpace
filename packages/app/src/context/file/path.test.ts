@@ -123,15 +123,13 @@ describe("encodeFilePath", () => {
     })
 
     test("should handle Linux path with all special chars", () => {
+      // PR #12424: #, ? and % must remain part of the encoded filename.
       const path = "/path/to/file#with?special%chars&more.txt"
       const result = encodeFilePath(path)
       const fileUrl = `file://${result}`
 
       expect(() => new URL(fileUrl)).not.toThrow()
-      expect(result).toContain("%23") // #
-      expect(result).toContain("%3F") // ?
-      expect(result).toContain("%25") // %
-      expect(result).toContain("%26") // &
+      expect(result).toBe("/path/to/file%23with%3Fspecial%25chars%26more.txt")
     })
   })
 
@@ -274,35 +272,6 @@ describe("encodeFilePath", () => {
       // Dots should be preserved (backend normalizes)
       expect(result).toContain("..")
       expect(result).toContain("/./")
-    })
-  })
-
-  describe("Regression tests for PR #12424", () => {
-    test("should handle file with # in name", () => {
-      const path = "/path/to/file#name.txt"
-      const result = encodeFilePath(path)
-      const fileUrl = `file://${result}`
-
-      expect(() => new URL(fileUrl)).not.toThrow()
-      expect(result).toBe("/path/to/file%23name.txt")
-    })
-
-    test("should handle file with ? in name", () => {
-      const path = "/path/to/file?name.txt"
-      const result = encodeFilePath(path)
-      const fileUrl = `file://${result}`
-
-      expect(() => new URL(fileUrl)).not.toThrow()
-      expect(result).toBe("/path/to/file%3Fname.txt")
-    })
-
-    test("should handle file with % in name", () => {
-      const path = "/path/to/file%name.txt"
-      const result = encodeFilePath(path)
-      const fileUrl = `file://${result}`
-
-      expect(() => new URL(fileUrl)).not.toThrow()
-      expect(result).toBe("/path/to/file%25name.txt")
     })
   })
 

@@ -29,20 +29,6 @@ function resetDeepInfraMock() {
 }
 
 describe("DeepInfraPlugin", () => {
-  it.effect("creates a DeepInfra SDK for @ai-sdk/deepinfra", () =>
-    Effect.gen(function* () {
-      resetDeepInfraMock()
-      const plugin = yield* PluginV2.Service
-      yield* plugin.add(DeepInfraPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.sdk",
-        { model: model("deepinfra", "model"), package: "@ai-sdk/deepinfra", options: { name: "deepinfra" } },
-        {},
-      )
-      expect(result.sdk).toBeDefined()
-    }),
-  )
-
   it.effect("passes the model provider ID as the bundled DeepInfra SDK name", () =>
     Effect.gen(function* () {
       resetDeepInfraMock()
