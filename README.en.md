@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/0.20.9/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/0.20.10/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedCode)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -10,7 +10,7 @@
 
 RedSpace is an AI workspace for the terminal and desktop. You can connect it to a model provider of your choice or use a local model.
 
-- **Code**: Ask the AI to explain code, edit files, or run tests in your project. You choose which actions need approval and can review the changes in the desktop app.
+- **Code**: Ask the AI to explain code, edit files, or run tests in your project. You choose which actions need approval, can review changes in the desktop workbench, and can insert skill commands into your draft from the Skills menu.
 - **Chat**: Talk with an AI companion that has its own personality and memory. It can remember your preferences across conversations and use tools when you need a hand.
 
 ## 🚀 Install and run

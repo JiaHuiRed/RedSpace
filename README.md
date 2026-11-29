@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/0.20.9/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/0.20.10/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedCode)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -10,7 +10,7 @@
 
 RedSpace 是一个 AI 工作区，在终端和桌面都能用。你可以接入自己的模型服务，也可以连接本地模型。
 
-- **Code**：在项目里让 AI 解释代码、修改文件或运行测试。你可以设置哪些操作需要先确认，也可以在桌面工作台查看具体改动。
+- **Code**：在项目里让 AI 解释代码、修改文件或运行测试。你可以设置哪些操作需要先确认，在桌面工作台查看具体改动，也可以从「技能」菜单将技能命令插入草稿。
 - **Chat**：和有自己性格的 AI 伙伴交谈。它可以记住你在以往对话里提过的偏好，也能按需调用工具。
 
 ## 🚀 安装与启动
