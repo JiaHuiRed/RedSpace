@@ -1141,7 +1141,7 @@ const scenarios: Scenario[] = [
         const directory = path.join(exerciseConfigDirectory, "souls")
         await fs.mkdir(directory, { recursive: true })
         const file = path.join(directory, "httpapi-update-alias.md")
-        await Bun.write(file, "---\nid: httpapi-update\nname: Preserved Name\n---\n\nOriginal body\n")
+        await fs.writeFile(file, "---\nid: httpapi-update\nname: Preserved Name\n---\n\nOriginal body\n")
         return file
       }),
     )
