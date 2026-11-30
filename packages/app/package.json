@@ -1,6 +1,6 @@
 {
   "name": "@redcode-ai/app",
-  "version": "0.20.10",
+  "version": "0.20.11",
   "description": "",
   "type": "module",
   "exports": {
