@@ -86,7 +86,11 @@ export interface Handle {
       attachments?: MessageV2.FilePart[]
     },
   ) => Effect.Effect<void>
-  readonly process: (streamInput: LLM.StreamInput, onResponse?: Effect.Effect<void>) => Effect.Effect<Result>
+  readonly process: (
+    streamInput: LLM.StreamInput,
+    onResponse?: Effect.Effect<void>,
+    rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
+  ) => Effect.Effect<Result>
   /** 261123 Red 真正下发给用户的第一个正文字片时刻（Date.now()）；首字延迟诊断只看这一个口径。 */
   readonly firstTextAt: number | undefined
   // 260728 Red 上一次 process() 从正文/思考链里打捞出的文本态工具调用（见 xml-tool-call.ts）
@@ -1498,12 +1502,14 @@ export const layer = Layer.effect(
       const process = Effect.fn("SessionProcessor.process")(function* (
         streamInput: LLM.StreamInput,
         onResponse?: Effect.Effect<void>,
+        rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
       ) {
         // 261122 Red 第二批：慢轮次摘要按 step 自身计，不把前几个 step 的时间算进来。
         const stepStartedAt = Date.now()
         slog.info("process")
         ctx.needsCompaction = false
         let responseReceived = false
+        let messages = streamInput.messages
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
         // 260728 Red 打捞只认本 step 真实注册的工具名，避免把讨论/日志里出现的
         // <tool_call> 字样当成真调用摘掉
@@ -1577,6 +1583,7 @@ export const layer = Layer.effect(
               // 261126 Red 普通回复与压缩摘要的实际请求都归属这个助手消息；重试不另建消息。
               const stream = llm.stream({
                 ...streamInput,
+                messages,
                 messageID: ctx.assistantMessage.id,
                 // 261129 Red uploading = 请求体开始上传（大请求在窄带上行时就是几十秒），
                 // awaiting = 响应头已到、等上游首 token。两者都只更新 phase，不碰计费。
@@ -1664,6 +1671,7 @@ export const layer = Layer.effect(
               ctx.leakPending = ""
               ctx.leakTripped = false
               ctx.leakScanner.reset()
+              if (rebuildHistoryAfterReferenceLoop) messages = yield* rebuildHistoryAfterReferenceLoop
             }
           }).pipe(
             Effect.onInterrupt(() =>

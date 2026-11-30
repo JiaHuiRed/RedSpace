@@ -1387,6 +1387,53 @@ it.live("session.processor releases an incomplete summary prefix on interrupted 
   ),
 )
 
+it.live("session.prompt removes native message references on echo recovery for the rest of the turn", () =>
+  provideTmpdirServer(
+    ({ llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Reference echo recovery" })
+        const input = { sessionID: chat.id, agent: "build", model: ref }
+        yield* llm.text("保留这条历史原文。")
+        const previous = yield* prompt.prompt({
+          ...input,
+          parts: [{ type: "text", text: "上一轮任务" }],
+        })
+        yield* llm.push(reply().text("[历史引用：msg_example]".repeat(3)).stop())
+        yield* llm.tool("context_read", { ref: previous.info.id })
+        yield* llm.text("任务继续完成。")
+        const result = yield* prompt.prompt({
+          ...input,
+          parts: [{ type: "text", text: "当前任务" }],
+        })
+        expect(result.parts.some((part) => part.type === "text" && part.text === "任务继续完成。")).toBe(true)
+        const history = yield* sessions.messages({ sessionID: chat.id })
+        const read = history.flatMap((message) => message.parts).find((part) => part.type === "tool" && part.tool === "context_read")
+        expect(read).toMatchObject({
+          state: {
+            status: "completed",
+            output: JSON.stringify({ ref: previous.info.id, offset: 0, text: "保留这条历史原文。" }),
+          },
+        })
+        yield* llm.text("新一轮正常回答。")
+        yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "新一轮任务" }] })
+        const requests = yield* llm.inputs
+        expect(requests).toHaveLength(5)
+        const [first, retry, followUp, nextTurn] = requests.slice(1).map((request) => JSON.stringify(request.messages))
+        const marker = `[History reference: ${previous.info.id}]`
+        expect(first?.includes(marker)).toBe(true)
+        for (const request of [retry, followUp]) {
+          expect(request?.includes("[History reference: ")).toBe(false)
+          expect(request?.includes("保留这条历史原文。")).toBe(true)
+          expect(request?.includes("当前任务")).toBe(true)
+        }
+        expect(nextTurn?.includes(marker)).toBe(true)
+      }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
+    { config: (url) => ({ ...providerCfg(url), compaction: { auto: false, native: { enabled: true } } }) },
+  ),
+)
+
 it.live("session.processor summary echo recovery retries the empty turn once and returns a real answer", () =>
   provideTmpdirServer(
     ({ llm }) =>

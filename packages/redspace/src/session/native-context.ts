@@ -50,6 +50,14 @@ export function annotate(messages: MessageV2.WithParts[], maxMessages: number): 
   })
 }
 
+export function withoutMessageReferences(messages: MessageV2.WithParts[]): MessageV2.WithParts[] {
+  return messages.map((message) => {
+    const referenceID = `prt_context_${message.info.id}`
+    const parts = message.parts.filter((part) => part.id !== referenceID || part.type !== "text" || !part.synthetic)
+    return parts.length === message.parts.length ? message : { ...message, parts }
+  })
+}
+
 export function assertExclusive(customToolIDs: string[]) {
   if (
     customToolIDs.some((id) =>

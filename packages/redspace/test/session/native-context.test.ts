@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { MessageV2 } from "../../src/session/message-v2"
-import { annotate, assertExclusive, summaryPrompt, selectAutomatic, planAutomatic, cleanReferenceEchoes } from "../../src/session/native-context"
+import {
+  annotate,
+  assertExclusive,
+  summaryPrompt,
+  selectAutomatic,
+  planAutomatic,
+  cleanReferenceEchoes,
+  withoutMessageReferences,
+} from "../../src/session/native-context"
 
 const sessionID = SessionID.make("ses_native_context")
 const messageID = MessageID.make("msg_native_context")
@@ -33,6 +41,28 @@ describe("native context boundary", () => {
     expect(annotate(first, 3)).toEqual(first)
     expect(message).toEqual(before)
     expect(() => annotate([message, message], 1)).toThrow("message budget")
+  })
+
+  test("reference recovery preserves archive summaries and literal user text", () => {
+    const anchorID = MessageID.make("msg_archive_anchor")
+    const summary: MessageV2.TextPart = {
+      id: PartID.make("prt_context_block_fixture"),
+      messageID: anchorID,
+      sessionID,
+      synthetic: true,
+      type: "text",
+      text: "[Historical context summary.]\n原文摘要",
+    }
+    const userText: MessageV2.TextPart = {
+      id: PartID.make("prt_user_example"),
+      messageID,
+      sessionID,
+      type: "text",
+      text: "[History reference: msg_example]",
+    }
+    const current = { ...message, parts: [userText] }
+    const archived = { ...history, info: { ...history.info, id: anchorID }, parts: [summary] }
+    expect(withoutMessageReferences(annotate([history, archived, current], 3))).toEqual([history, archived, current])
   })
 
   // 261014 Red 当前 user 轮的引用没有消费方（压缩边界本就保护它），却是模型按格式

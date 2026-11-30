@@ -90,6 +90,7 @@ import { LLMEvent } from "@redcode-ai/llm"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
+import { withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
 import * as ContextCompaction from "./context-compaction"
 import { usable as usableContext } from "./overflow"
@@ -1538,6 +1539,7 @@ export const layer = Layer.effect(
       // 261106 Red 上游把 tool call 吞掉时（见 output-loss.ts）只续跑一次：同一上游可能连续
       // 五轮都丢，无上限就是替供应商烧额度；续跑一次仍丢就落可见说明并正常退出。
       let outputLossRetried = false
+      let omitHistoryReferences = false
       // 260808 Red：整轮**什么都没产出**（连思考都没有）时纠正一次，同样只纠正一次防死循环
       let emptyTurnRetried = false
       let salvageRecoveries = 0
@@ -1569,6 +1571,7 @@ export const layer = Layer.effect(
         emptyTurnRetried = false
         salvageRecoveries = 0
         outputLossRetried = false
+        omitHistoryReferences = false
         turnStartUserID = undefined
         remindedUserIDs.clear()
       }
@@ -2269,6 +2272,7 @@ export const layer = Layer.effect(
               MessageV2.compareTime(m.info, turnStart) <= 0
             )
           })
+          const modelHistory = omitHistoryReferences ? withoutMessageReferences(visibleMsgs) : visibleMsgs
           const soulID = _caches.souls.has(sessionID)
             ? undefined
             : (yield* sessions.get(sessionID).pipe(Effect.orDie)).soul
@@ -2294,7 +2298,7 @@ export const layer = Layer.effect(
               : coldPin
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
-            MessageV2.toModelMessagesEffect(visibleMsgs, model, mediaOptions),
+            MessageV2.toModelMessagesEffect(modelHistory, model, mediaOptions),
             sessionSoul(sessionID, soulID, souls),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
@@ -2367,14 +2371,14 @@ export const layer = Layer.effect(
           // 261015 Red 拼接抽到 MessageV2.stitchModelMessages：它在主循环里没有测试碰得到，
           // 而 261007「净化被拼接撤销」的 bug 正出在这一段（审计 A01）。
           const sessionModelMsgs = _caches.modelMsgs.get(sessionID)
-          const stabilizedMsgs = MessageV2.stitchModelMessages(
-            sessionModelMsgs?.get(modelKey)?.messages,
-            modelMsgs,
-            sanitized,
-          )
-          const modelMsgsCache = { sessionID, modelKey, messages: [...stabilizedMsgs] }
-          if (sessionModelMsgs) sessionModelMsgs.set(modelKey, modelMsgsCache)
-          else _caches.modelMsgs.set(sessionID, new Map([[modelKey, modelMsgsCache]]))
+          const stabilizedMsgs = omitHistoryReferences
+            ? sanitized.messages
+            : MessageV2.stitchModelMessages(sessionModelMsgs?.get(modelKey)?.messages, modelMsgs, sanitized)
+          if (!omitHistoryReferences) {
+            const modelMsgsCache = { sessionID, modelKey, messages: [...stabilizedMsgs] }
+            if (sessionModelMsgs) sessionModelMsgs.set(modelKey, modelMsgsCache)
+            else _caches.modelMsgs.set(sessionID, new Map([[modelKey, modelMsgsCache]]))
+          }
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
           const mainCode = !chatMode && !stepSettings.session.parentID
@@ -2642,14 +2646,16 @@ export const layer = Layer.effect(
           const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]
           // 260820 cc 上下文构成快照，供 /session/:id/context-inspect 查看。与上面两个探针
           // 的区别：它们比对「跟上一轮比变了什么」，这个回答「现在窗口里装的是什么」。
-          ContextSnapshot.record({
-            sessionID,
-            providerID: model.providerID,
-            modelID: model.id,
-            system,
-            toolCosts: prefix.toolCosts,
-            messages: outgoing,
-          })
+          const recordContext = (messages: ModelMessage[]) =>
+            ContextSnapshot.record({
+              sessionID,
+              providerID: model.providerID,
+              modelID: model.id,
+              system,
+              toolCosts: prefix.toolCosts,
+              messages,
+            })
+          recordContext(outgoing)
           // 261010 Red 上次自动压缩失败（最后一条 summary assistant 带 error）时不再自动触发：
           // 失败通常是结构性原因（预算配错、窗口太小），重试只会反复堆失败任务；交还用户处置。
           if (nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed && nativeConfig.compaction?.auto !== false) {
@@ -2686,7 +2692,7 @@ export const layer = Layer.effect(
                 : -1
             const unreported =
               usageMessageIndex >= 0
-                ? yield* MessageV2.toModelMessagesEffect(visibleMsgs.slice(usageMessageIndex + 1), model, mediaOptions)
+                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, mediaOptions)
                 : undefined
             const plannedTokens =
               lastRealTokens > 0 && unreported
@@ -2754,6 +2760,16 @@ export const layer = Layer.effect(
                 yield* sessions.updateMessage({ ...fresh.info, delivery: "delivered" })
               }
             }),
+            nativeSpec.enabled && !omitHistoryReferences
+              ? Effect.gen(function* () {
+                  // 261130 Red 重试和本轮后续请求移除诱发复述的逐条编号，保留原文与压缩摘要。
+                  omitHistoryReferences = true
+                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, mediaOptions)
+                  const messages = [...MessageV2.sanitizeToolResultPairing(history).messages, ...requestTail]
+                  recordContext(messages)
+                  return messages
+                })
+              : undefined,
           )
           if (handle.stoppedByPermission) yield* state.markStopped(sessionID)
           // 260710 Red 注入后清空，下一轮只在 loopTracker 再次触发时才重新设置
