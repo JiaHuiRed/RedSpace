@@ -131,68 +131,42 @@ export function contextSource(messages: ReadonlyArray<Message>) {
     item.role === "assistant" && !item.summary && item.tokens.output > 0)
 }
 
-// 261011 Red 会话累计（Session total）优先读服务端会话行聚合：msg() 只是分页已
-// 加载子集，长会话下能比真实累计小一个数量级（本机现场 1.8 千万 vs 1.3 亿）。
-// 口径与 GUI session-context-metrics.ts 的 SessionAggregate 一致（260930 同款修复），
-// 命中率等比率仍按已加载消息算（聚合行没有 miss 分桶）。聚合缺失时退回子集累计。
 type TokenAggregate = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
 
-// 261028 Red 第三参并入子代理用量：元素是子会话行，从 session.children 端点拿全量
-// （sync.data.session 只是近期/有限条目，从列表求和会静默漏算老会话——261022 同款
-// 坑），行上带 projector 随 step-finish 维护的 token 聚合。与 GUI 模型按钮悬停的
-// 父+子成本桶同语义；命中率等比率仍只算本会话（子会话消息不在已加载集里）。
+const tokenTotal = (tokens: TokenAggregate) =>
+  tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
+
+// 总数和明细都优先读会话行聚合。Session.getUsage 把普通未命中记在 input，缓存写入单列。
+// 子代理只加进总数，主会话的各桶加上子代理小计即可对账。
 export function sessionUsage(
   messages: ReadonlyArray<Message>,
   aggregate?: { tokens?: TokenAggregate },
   subagents?: ReadonlyArray<{ tokens?: TokenAggregate }>,
 ) {
-  // 260612 Red session-aggregate cache rate (not last-turn-only which is always ~99%)
-  // 260614 Red: cache hit = read / (read + miss). For DeepSeek, cache.write=0
-  // so use cache.miss from metadata directly; fallback to write, then to input for other providers.
-  // 260707 Red fix: session.ts's DeepSeek cache-cap fallback (260705) can route the real
-  // miss/fresh tokens into cache.write instead of cache.miss depending on which raw metadata
-  // field the SDK response populated for a given step. miss and write never double-count the
-  // same tokens (tokens.cache.miss === tokens.input by construction in session.ts), so summing
-  // read+miss+write gives the true total instead of an either/or pick that silently drops
-  // whichever bucket the buggy path skipped — this was inflating hit% (e.g. 99% vs the real ~96%).
-  let sumRead = 0,
-    sumMiss = 0,
-    sumWrite = 0
-  let sessionTotalInput = 0,
-    sessionTotalOutput = 0,
-    sessionTotalReasoning = 0
-  for (const m of messages) {
-    if (m.role === "assistant") {
-      sumRead += m.tokens.cache.read
-      sumMiss += m.tokens.cache.miss ?? 0
-      sumWrite += m.tokens.cache.write
-      sessionTotalInput += m.tokens.input
-      sessionTotalOutput += m.tokens.output
-      sessionTotalReasoning += m.tokens.reasoning
+  const recorded = aggregate?.tokens
+  const own = recorded ?? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+  if (!recorded) {
+    for (const m of messages) {
+      if (m.role !== "assistant") continue
+      own.input += m.tokens.input
+      own.output += m.tokens.output
+      own.reasoning += m.tokens.reasoning
+      own.cache.read += m.tokens.cache.read
+      own.cache.write += m.tokens.cache.write
     }
   }
-  const ownTotal = aggregate?.tokens    ? aggregate.tokens.input +
-      aggregate.tokens.output +
-      aggregate.tokens.reasoning +
-      aggregate.tokens.cache.read +
-      aggregate.tokens.cache.write
-    : sessionTotalInput + sessionTotalOutput + sessionTotalReasoning + sumRead + sumWrite
   const subagentTotal = (subagents ?? []).reduce(
-    (sum, s) =>
-      sum +
-      (s.tokens
-        ? s.tokens.input + s.tokens.output + s.tokens.reasoning + s.tokens.cache.read + s.tokens.cache.write
-        : 0),
+    (sum, session) => sum + (session.tokens ? tokenTotal(session.tokens) : 0),
     0,
   )
   return {
-    output: sessionTotalOutput,
-    reasoning: sessionTotalReasoning,
-    cacheRead: sumRead,
-    cacheMiss: sumMiss,
-    cacheWrite: sumWrite,
-    cacheHit: sumRead > 0 ? (cacheHitPercent({ read: sumRead, miss: sumMiss, write: sumWrite }, 1) ?? null) : null,
-    sessionTotal: ownTotal + subagentTotal,
+    output: own.output,
+    reasoning: own.reasoning,
+    cacheRead: own.cache.read,
+    cacheMiss: own.input,
+    cacheWrite: own.cache.write,
+    cacheHit: own.cache.read > 0 ? (cacheHitPercent({ ...own.cache, miss: own.input }, 1) ?? null) : null,
+    sessionTotal: tokenTotal(own) + subagentTotal,
     subagentTotal,
   }
 }
@@ -412,8 +386,6 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
       <text fg={theme()?.textMuted}>
         Session total <span style={{ fg: tokenColor.total }}>{state().sessionTotal.toLocaleString()}</span>
       </text>
-      {/* 261028 Red 子代理并入后的拆分行：没有子代理时不占位。总数含子代理、命中率等
-          比率仍只算本会话（子会话消息不在已加载集里），两行放一起口径不会误读。 */}
       <Show when={state().subagentTotal > 0}>
         <text fg={theme()?.textMuted}>
           subagents <span style={{ fg: tokenColor.total }}>+{state().subagentTotal.toLocaleString()}</span>
@@ -440,14 +412,9 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
         </text>
       </Show>
       <Show when={state().cacheRead > 0 || state().cacheMiss > 0 || state().cacheWrite > 0}>
-        {/* 260826 Red 隐藏 in 行：DeepSeek 输入=命中+未命中恒等，in(末轮 input≈cache.miss) 恒 0 纯误导——
-            未命中总量 = cache.write + cache.miss（互斥双桶，read+miss+write 含全部输入），
-            直接显示 hit/miss 与 GUI 上下文面板、usage-dashboard v0.1.2 同语义 */}
         <text fg={theme()?.textMuted}>
           hit <span style={{ fg: tokenColor.cacheRead }}>{state().cacheRead.toLocaleString()}</span> / miss{" "}
-          <span style={{ fg: tokenColor.cacheWrite }}>
-            {(state().cacheWrite + (state().cacheMiss ?? 0)).toLocaleString()}
-          </span>
+          <span style={{ fg: tokenColor.cacheWrite }}>{(state().cacheMiss + state().cacheWrite).toLocaleString()}</span>
         </text>
       </Show>
      <text fg={theme()?.textMuted}>

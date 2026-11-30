@@ -179,7 +179,7 @@ describe("摘要请求与主会话用量分离", () => {
 
   // 261011 Red 现场：TUI 的 Session total 显示 1.8 千万，会话真实累计 1.3 亿——msg() 是分页
   // 已加载子集，只有服务端会话行聚合才是全量账。口径与 GUI session-context-metrics 同款。
-  test("会话累计优先用服务端会话行聚合（分页子集只覆盖已加载消息）", () => {
+  test("会话累计与明细都使用服务端聚合，不受分页影响", () => {
     const first = assistant("msg_first", 124000)
     const second = assistant("msg_second", 130000)
     const aggregate = {
@@ -187,13 +187,19 @@ describe("摘要请求与主会话用量分离", () => {
     }
     const usage = sessionUsage([first, second], aggregate)
     expect(usage.sessionTotal).toBe(500 + 2000 + 1000 + 130_000_000 + 1_500_000)
-    // 比率与明细仍按已加载消息算，不受聚合影响
-    expect(usage.output).toBe(200)
+    expect(usage).toMatchObject({
+      output: 2000,
+      reasoning: 1000,
+      cacheRead: 130_000_000,
+      cacheMiss: 500,
+      cacheWrite: 1_500_000,
+    })
   })
 
   test("聚合缺失（旧行或尚未回填）退回子集累计", () => {
     const first = assistant("msg_first", 124000)
-    expect(sessionUsage([first]).sessionTotal).toBe(124100)
+    delete first.tokens.cache.miss
+    expect(sessionUsage([first])).toMatchObject({ sessionTotal: 124100, cacheMiss: 124000, output: 100 })
     expect(sessionUsage([first], {}).sessionTotal).toBe(124100)
   })
 })
@@ -219,7 +225,10 @@ describe("子代理用量并入会话累计", () => {
      [row({ input: 400, output: 100, reasoning: 50, cache: { read: 2000, write: 200 } })],
    )
    expect(usage.subagentTotal).toBe(400 + 100 + 50 + 2000 + 200)
-   expect(usage.sessionTotal).toBe(100 + 50 + 0 + 800 + 100 + (400 + 100 + 50 + 2000 + 200))
+   expect(usage).toMatchObject({ output: 50, reasoning: 0, cacheRead: 800, cacheMiss: 100, cacheWrite: 100 })
+   expect(usage.sessionTotal).toBe(
+     usage.cacheRead + usage.cacheMiss + usage.cacheWrite + usage.output + usage.reasoning + usage.subagentTotal,
+   )
  })
 
  test("多个子代理累加，缺 tokens 的旧行计 0", () => {
