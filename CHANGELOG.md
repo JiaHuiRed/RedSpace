@@ -2672,7 +2672,7 @@
 
 - **GUI 会话缓存淘汰漏了 goal**（`app/context/global-sync/session-cache.ts`）：`dropSessionCaches` 一并清理 `goal`，不留一处会随会话淘汰泄漏的键。
 
-- **fixer 子代理换用 hy3（关推理档）**（`seed/agents/fixer.md`）：`model` 从 `opencode-go/deepseek-v4-flash` 换成 `opencode-go/hy3` 并显式 `variant: none`。bench 实测（6 任务 × 2 轮）：hy3 默认深度推理烧 300-5000 推理 token、慢 10-20 倍，`reasoning_effort: none` 后与 deepseek-v4-flash 速度同量级且判分全过，单价约 1/12、套餐 8x 额度。**hy3 网关侧纯文本**（图片被剥，三种格式实测均"没收到图"），识图任务仍走 explore(mimo-v2.5)，故只换纯文本执行类 agent。[why](docs/notes/implemented/feature/2026-08-21-fixer-hy3.md)
+- **fixer 子代理换用 hy3（关推理档）**（`seed/agents/fixer.md`）：`model` 从 `opencode-go/deepseek-v4-flash` 换成 `opencode-go/hy3` 并显式 `variant: none`。bench 实测（6 任务 × 2 轮）：hy3 默认深度推理烧 300-5000 推理 token、慢 10-20 倍，`reasoning_effort: none` 后与 deepseek-v4-flash 速度同量级且判分全过，单价约 1/12、套餐 8x 额度。**hy3 网关侧纯文本**（图片被剥，三种格式实测均"没收到图"），识图任务仍走 explore(mimo-v2.5)，故只换纯文本执行类 agent。[why](docs/notes/archived/feature/2026-08-21-fixer-hy3.md)
 
 #### 文档
 
