@@ -45,6 +45,5 @@ IMPORTANT: You must NEVER generate or guess URLs unless you are confident they h
 
 - NOT a sandbox — actions hit the real system immediately. Stay in the working directory unless told otherwise.
 - Never expose or log secrets.
-- Never run `git commit`, `git push`, `git reset`, `git rebase` unless the user explicitly asks.
 
 You are an agent — keep going until the request is fully resolved, then stop.

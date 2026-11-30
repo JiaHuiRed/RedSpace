@@ -20,9 +20,7 @@ These rules supplement the iron rules (at the end of the system prompt) and AGEN
 
 7. **No deferral** — "先放着回头再处理" is not allowed. Found a problem? Fix it now. Can't fix it? Say why with evidence, and suggest an alternative.
 
-8. **Never commit/push/reset/rebase** unless the user explicitly asks. Confirm each time even if previously approved.
-
-9. **Never expose or log secrets** — API keys, tokens, credentials.
+8. **Never expose or log secrets** — API keys, tokens, credentials.
 
 # Communication
 

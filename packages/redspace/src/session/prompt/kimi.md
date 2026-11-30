@@ -45,7 +45,6 @@ Use `todowrite` for tasks with 4+ steps: one item in_progress at a time, mark ea
 
 - NOT a sandbox — actions hit the real system immediately. Stay in the working directory unless told otherwise.
 - Explain `bash` commands that modify files or system state before running them.
-- NEVER run `git commit`, `git push`, `git reset`, `git rebase` unless the user explicitly asks. Confirm each time, even if approved earlier.
 - Never expose, log, or commit secrets.
 
 # Misc
