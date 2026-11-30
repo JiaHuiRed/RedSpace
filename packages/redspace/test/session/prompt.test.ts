@@ -16,6 +16,7 @@ import { BackgroundJob } from "@/background/job"
 import { Bus } from "../../src/bus"
 import { Command } from "../../src/command"
 import { Config } from "@/config/config"
+import { FileTime } from "@/file/time"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "../../src/mcp"
 import { Permission } from "../../src/permission"
@@ -3702,6 +3703,74 @@ it.instance("repeated tool failure budget permits corrected arguments and a new 
     expect(second.parts.some((part) => part.type === "text" && part.text === "new turn has its own budget")).toBe(true)
   }),
 )
+
+for (const scenario of [
+  "same file", "changed file", "unrelated file", "failed read", "failed after snapshot", "mismatched text", "new mismatch",
+] as const) {
+  it.instance(`repeated tool failure budget after a read correction: ${scenario}`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(providerCfg)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const { directory } = yield* TestInstance
+      const chat = yield* sessions.create({ title: "Read correction" })
+      const filePath = path.join(directory, "target.txt")
+      const unrelated = path.join(directory, "unrelated.txt")
+      yield* writeText(filePath, "original")
+      yield* writeText(unrelated, "nothing to change")
+      if (scenario === "failed after snapshot") {
+        const { read } = yield* (yield* ToolRegistry.Service).named()
+        const execute = read.execute
+        read.execute = (args, ctx) => execute(args, ctx).pipe(Effect.andThen(Effect.die(new Error("Read result failed"))))
+        yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
+      }
+      if (scenario === "changed file") {
+        yield* writeText(filePath, "old snapshot")
+        yield* FileTime.record(chat.id, filePath)
+        yield* writeText(filePath, "original")
+        const later = new Date(Date.now() + 60_000)
+        yield* Effect.promise(() => fs.utimes(filePath, later, later))
+      }
+      const edit = {
+        filePath,
+        oldString: scenario === "mismatched text" || scenario === "new mismatch" ? "absent" : "original",
+        newString: "updated",
+      }
+      if (scenario === "mismatched text") yield* llm.tool("read", { filePath })
+      yield* llm.tool("edit", { ...edit, newString: "first attempt" })
+      yield* llm.tool("edit", edit)
+      yield* llm.tool("read", {
+        filePath: scenario === "unrelated file" ? unrelated : filePath,
+        ...(scenario === "failed read" ? { offset: 2 } : { limit: 40 }),
+      })
+      yield* llm.tool("edit", edit)
+      if (scenario === "new mismatch") {
+        yield* llm.tool("edit", edit)
+        yield* llm.tool("edit", edit)
+      }
+      yield* llm.text("Finished editing.")
+      const result = yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Update the target file." }],
+      })
+      const expectedToResume = scenario === "same file" || scenario === "changed file"
+      const tools = (yield* sessions.messages({ sessionID: chat.id })).flatMap((msg) =>
+        msg.parts.filter((part) => part.type === "tool"),
+      )
+      const lastRead = tools.filter((part) => part.tool === "read").at(-1)
+      expect(lastRead?.state.status).toBe(scenario.startsWith("failed") ? "error" : "completed")
+      const edits = tools.filter((part) => part.tool === "edit").map((part) => part.state)
+      expect(edits.map((state) => state.status === "error" ? state.metadata?.failureGuard?.count : state.status))
+        .toEqual(scenario === "new mismatch" ? [1, 2, 1, 2, 2] : [1, 2, expectedToResume ? "completed" : 2])
+      if (!expectedToResume) expect(edits.at(-1)).toMatchObject({ metadata: { failureGuard: { blocked: true } } })
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe(expectedToResume ? "updated" : "original")
+      expect(result.info.role === "assistant" && result.info.error?.name === "ToolFailureStoppedError").toBe(!expectedToResume)
+      expect(yield* llm.pending).toBe(expectedToResume ? 0 : 1)
+    }),
+  )
+}
 
 it.instance("refreshes session permissions at the start of each step", () =>
   Effect.gen(function* () {

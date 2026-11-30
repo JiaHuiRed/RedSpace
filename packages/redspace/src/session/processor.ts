@@ -4,6 +4,7 @@ import * as Stream from "effect/Stream"
 import { Agent } from "@/agent/agent"
 import { Bus } from "@/bus"
 import { Config } from "@/config/config"
+import { FileReadRequiredError, FileTime } from "@/file/time"
 import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
@@ -70,7 +71,7 @@ export interface Handle {
   // 261113 Red 流内 n-gram 重复检测命中并停止本轮（正文或 reasoning 任一通道）：prompt.ts 据此把
   // 停止原因落成消息 error（task 子代理回执与通知靠它判失败），processor 自己不写 error。
   readonly stoppedByRepeatLoop?: boolean
-  readonly guardToolCall?: (name: string, input: unknown) => Effect.Effect<void>
+  readonly guardToolCall?: (callID: string, name: string, input: unknown) => Effect.Effect<void>
   readonly trackBackgroundShell?: (callID: string, exit: Promise<BackgroundShellExit>) => void
   readonly updateToolCall: (
     toolCallID: string,
@@ -321,6 +322,7 @@ export const layer = Layer.effect(
       }
       let aborted = false
       const shellExits = new Map<string, Promise<BackgroundShellExit>>()
+      const budgetChecks = new Map<string, { signature: string; decision: Effect.Effect<boolean> }>()
       // 261104 Red step-finish 已到的信号槽：process 每个 attempt 重建，handleEvent 收到
       //   step-finish 时完成——race 侧据此把「响应主体完成后的流静默」切到 idleAfterUsageMs 短窗。
       let stepFinishSeen: Deferred.Deferred<void> | undefined
@@ -335,6 +337,7 @@ export const layer = Layer.effect(
       const settleToolCall = Effect.fn("SessionProcessor.settleToolCall")(function* (toolCallID: string) {
         const done = ctx.toolcalls[toolCallID]?.done
         shellExits.delete(toolCallID)
+        budgetChecks.delete(toolCallID)
         delete ctx.toolcalls[toolCallID]
         if (done) yield* Deferred.succeed(done, undefined).pipe(Effect.ignore)
       })
@@ -499,7 +502,14 @@ export const layer = Layer.effect(
             input: match.part.state.input,
             error: reminder ? `${text}\n\n${reminder}` : text,
             metadata: {
-              failureGuard: { inputSignature, coreSignature, errorSignature, count, blocked },
+              failureGuard: {
+                inputSignature,
+                coreSignature,
+                errorSignature,
+                count,
+                blocked,
+                ...(error instanceof FileReadRequiredError ? { readRequiredPath: error.filePath } : {}),
+              },
             },
             time: { start: match.part.state.time.start, end: Date.now() },
           },
@@ -511,19 +521,35 @@ export const layer = Layer.effect(
         return true
       })
 
-      // 261015 Red 失败预算执行闸门：同轮同参同错累计到上限后，原样调用不再执行并结束本轮
-      // （不再发下一次模型请求）。决策与实测请求数见
-      // docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md
-      const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (name: string, input: unknown) {
-        if (ctx.assistantMessage.summary) return
-        const count = ToolFailureGuard.count({
+      const checkFailureBudget = Effect.fn("SessionProcessor.checkFailureBudget")(function* (inputSignature: string) {
+        const failures = ToolFailureGuard.exhausted({
           sessionID: ctx.sessionID,
           parentID: ctx.assistantMessage.parentID,
-          inputSignature: ToolFailureGuard.inputSignature(name, input),
+          inputSignature,
+          limit: failureLimit,
         })
-        if (count < failureLimit) return
+        for (const { readRequiredPath } of failures) {
+          if (!readRequiredPath || !(yield* Effect.isSuccess(FileTime.assert(ctx.sessionID, readRequiredPath)))) return true
+        }
+        return false
+      })
+
+      // SDK 可先执行 edit、后投递 tool-call；两个入口若各查一次，后者可能把本次写入误判成外部改动。
+      const exceedsToolFailureBudget = Effect.fnUntraced(function* (callID: string, name: string, input: unknown) {
+        const signature = ToolFailureGuard.inputSignature(name, input)
+        const known = budgetChecks.get(callID)
+        if (known?.signature === signature) return yield* known.decision
+        const decision = yield* Effect.cached(checkFailureBudget(signature))
+        budgetChecks.set(callID, { signature, decision })
+        return yield* decision
+      })
+
+      // 261130 Red 补读同一个文件能解除写前条件，工具执行时仍会在写锁内再次校验。
+      // 失败预算见 docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md。
+      const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown) {
+        if (ctx.assistantMessage.summary || !(yield* exceedsToolFailureBudget(callID, name, input))) return
         ctx.toolFailureStopped = true
-        slog.warn("tool.failure.budget", { tool: name, count, limit: failureLimit })
+        slog.warn("tool.failure.budget", { tool: name, limit: failureLimit })
         return yield* Effect.die(new Error(ToolFailureGuard.BLOCKED))
       })
 
@@ -869,11 +895,7 @@ export const layer = Layer.effect(
             }
 
             // 261015 Red 失败预算由执行入口拦截，不能再弹 doom_loop 让确认动作重开同一死循环。
-            if (ToolFailureGuard.count({
-              sessionID: ctx.sessionID,
-              parentID: ctx.assistantMessage.parentID,
-              inputSignature: ToolFailureGuard.inputSignature(value.name, input),
-            }) >= failureLimit) {
+            if (yield* exceedsToolFailureBudget(value.id, value.name, input)) {
               ctx.toolFailureStopped = true
               return
             }
@@ -1565,6 +1587,7 @@ export const layer = Layer.effect(
             yield* status.set(ctx.sessionID, { type: "busy", phase: "preparing" })
             if (compactionTiming) compactionTiming.attempts++
             for (let attempt = 0; attempt < 2; attempt++) {
+              budgetChecks.clear()
               ctx.referenceLoop = false
               ctx.referenceMarkers = 0
               // 261113 Red 每次 attempt 从头消费一条新流：上一 attempt 的重复命中标志不能带过来

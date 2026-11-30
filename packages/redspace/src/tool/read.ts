@@ -214,6 +214,8 @@ export const Parameters = WireParameters.mapFields((fields) => ({
 }))
 export const ReadJsonSchema = ToolJsonSchema.fromSchema(WireParameters)
 
+type ReadMetadata = { preview: string; truncated: boolean; loaded: string[]; readPath?: string }
+
 export const ReadTool = Tool.define(
   "read",
   Effect.gen(function* () {
@@ -509,12 +511,13 @@ export const ReadTool = Tool.define(
           }
         }
         const bytes = yield* fs.readFile(filepath)
-        yield* FileTime.record(ctx.sessionID, filepath)
+        const readPath = yield* FileTime.record(ctx.sessionID, filepath)
         const msg = isPdfAttachment(mime) ? "PDF read successfully" : "Image read successfully"
         return {
           title,
           output: msg,
           metadata: {
+            readPath,
             preview: msg,
             truncated: false,
             loaded: loaded.map((item) => item.filepath),
@@ -550,7 +553,7 @@ export const ReadTool = Tool.define(
 
       const fileTag = file.tag ?? (yield* fingerprint(filepath, encoding))
       // 260810 cc audit R2: 记录本会话读过此文件（含当前 mtime），write/edit 写前据此断言
-      yield* FileTime.record(ctx.sessionID, filepath)
+      const readPath = yield* FileTime.record(ctx.sessionID, filepath)
 
       let output = [`<path>${filepath}</path>`, `<type>file</type>`, `[${filepath}#${fileTag}]`, "<content>\n"].join(
         "\n",
@@ -614,6 +617,7 @@ export const ReadTool = Tool.define(
         title,
         output,
         metadata: {
+          readPath,
           preview: file.raw.slice(0, 20).join("\n"),
           truncated,
           loaded: loaded.map((item) => item.filepath),
@@ -625,7 +629,7 @@ export const ReadTool = Tool.define(
       description: DESCRIPTION,
       parameters: Parameters,
       jsonSchema: ReadJsonSchema,
-      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
+      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context): Effect.Effect<Tool.ExecuteResult<ReadMetadata>> =>
         run(params, ctx).pipe(Effect.orDie),
     }
   }),

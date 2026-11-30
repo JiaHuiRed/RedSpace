@@ -22,34 +22,62 @@ export function signature(text: string): string {
   return createHash("sha256").update(text).digest("hex")
 }
 
-export function count(input: {
+type ToolFailureScope = {
   sessionID: SessionID
   parentID: MessageID
-  inputSignature?: string
-  coreSignature?: string
-  errorSignature?: string
-}): number {
+}
+
+const failureCount = sql<number>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.count')`
+const inputFingerprint = sql<string>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.inputSignature')`
+const errorFingerprint = sql<string>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature')`
+const readRequiredPath = sql<string | null>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.readRequiredPath')`
+
+function failuresInTurn(scope: ToolFailureScope) {
+  return and(
+    eq(PartTable.session_id, scope.sessionID),
+    sql`json_extract(${MessageTable.data}, '$.parentID') = ${scope.parentID}`,
+    sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
+    sql`json_extract(${PartTable.data}, '$.state.status') = 'error'`,
+  )
+}
+
+export function count(input: ToolFailureScope & { coreSignature: string }): number {
   const row = Database.use((db) =>
     db.select({
-      count: sql<number>`coalesce(max(json_extract(${PartTable.data}, '$.state.metadata.failureGuard.count')), 0)`,
+      count: sql<number>`coalesce(max(${failureCount}), 0)`,
+    })
+      .from(PartTable)
+      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
+      .where(and(failuresInTurn(input), eq(errorFingerprint, input.coreSignature)))
+      .get(),
+  )
+  return row?.count ?? 0
+}
+
+export function exhausted(input: ToolFailureScope & { inputSignature: string; limit: number }) {
+  return Database.use((db) =>
+    db.selectDistinct({
+      // 只认失败后完成的同文件 Read；写工具也会刷新 FileTime，不能拿它当作补读凭据。
+      readRequiredPath: sql<string | null>`case when ${readRequiredPath} is not null and exists (
+        select 1 from message m join part r on r.message_id = m.id
+        where m.session_id = ${input.sessionID} and m.time_created >= ${MessageTable.time_created}
+          and json_extract(r.data, '$.tool') = 'read'
+          and json_extract(r.data, '$.state.status') = 'completed'
+          and json_extract(r.data, '$.state.metadata.readPath') = ${readRequiredPath}
+          and (json_extract(r.data, '$.state.time.end'), r.id)
+            > (json_extract(${PartTable.data}, '$.state.time.end'), ${PartTable.id})
+      ) then ${readRequiredPath} end`,
     })
       .from(PartTable)
       .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
       .where(and(
-        eq(PartTable.session_id, input.sessionID),
-        sql`json_extract(${MessageTable.data}, '$.parentID') = ${input.parentID}`,
-        sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
-        sql`json_extract(${PartTable.data}, '$.state.status') = 'error'`,
-        input.inputSignature === undefined ? undefined :
-          sql`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.inputSignature') = ${input.inputSignature}`,
-        input.coreSignature === undefined ? undefined :
-          sql`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature') = ${input.coreSignature}`,
-        input.errorSignature === undefined ? undefined :
-          sql`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.errorSignature') = ${input.errorSignature}`,
+        failuresInTurn(input),
+        eq(inputFingerprint, input.inputSignature),
+        sql`${failureCount} >= ${input.limit}`,
+        sql`coalesce(json_extract(${PartTable.data}, '$.state.metadata.failureGuard.blocked'), 0) = 0`,
       ))
-      .get(),
+      .all(),
   )
-  return row?.count ?? 0
 }
 
 export function interruptCount(input: {

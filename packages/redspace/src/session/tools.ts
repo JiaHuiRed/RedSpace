@@ -703,7 +703,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     tools[name] = {
       ...item,
       execute: async (args, options) => {
-        await run.promise(guard(name, Freeform.normalizeInput(name, args) ?? args))
+        await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
         return execute(args, options)
       },
     }

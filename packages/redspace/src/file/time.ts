@@ -186,6 +186,12 @@ async function stamp(filepath: string): Promise<Stamp | undefined> {
   return { mtime: stat.mtimeMs, hash: createHash("sha256").update(data).digest("hex").slice(0, 32) }
 }
 
+export class FileReadRequiredError extends Error {
+  constructor(readonly filePath: string, message: string) {
+    super(message)
+  }
+}
+
 export namespace FileTime {
   export const record = Effect.fn("FileTime.record")(function* (sessionID: string, filepath: string) {
     const value = yield* Effect.promise(() => stamp(filepath))
@@ -195,7 +201,8 @@ export namespace FileTime {
     dropped.delete(sessionID)
     touch(sessionID)
     const bucket = state.get(sessionID) ?? new Map<string, Stamp>()
-    bucket.set(key(filepath), value)
+    const target = key(filepath)
+    bucket.set(target, value)
     while (bucket.size > MAX_FILES) {
       const oldest = bucket.keys().next()
       if (oldest.done) break
@@ -204,14 +211,18 @@ export namespace FileTime {
     state.set(sessionID, bucket)
     pruneOnce()
     persist(sessionID)
+    return target
   })
 
   export const assert = Effect.fn("FileTime.assert")(function* (sessionID: string, filepath: string) {
     hydrate(sessionID)
     touch(sessionID)
-    const recorded = state.get(sessionID)?.get(key(filepath))
+    const target = key(filepath)
+    const recorded = state.get(sessionID)?.get(target)
     if (recorded === undefined) {
-      return yield* Effect.fail(new Error(`You must read file ${filepath} with the read tool before overwriting it.`))
+      return yield* Effect.fail(
+        new FileReadRequiredError(target, `You must read file ${filepath} with the read tool before overwriting it.`),
+      )
     }
 
     const current = yield* Effect.promise(() => mtime(filepath))
@@ -224,14 +235,15 @@ export namespace FileTime {
     if (recorded.hash) {
       const now = yield* Effect.promise(() => digest(filepath))
       if (now !== undefined && now === recorded.hash) {
-        state.get(sessionID)?.set(key(filepath), { mtime: current, hash: now })
+        state.get(sessionID)?.set(target, { mtime: current, hash: now })
         persist(sessionID)
         return
       }
     }
 
     return yield* Effect.fail(
-      new Error(
+      new FileReadRequiredError(
+        target,
         `File ${filepath} has been modified externally since it was last read ` +
           `(read at mtime ${new Date(recorded.mtime).toISOString()}, now ${new Date(current).toISOString()}). ` +
           `Read the file again before writing to it. If you only need to change part of it, ` +
