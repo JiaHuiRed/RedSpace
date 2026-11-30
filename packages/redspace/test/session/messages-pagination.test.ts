@@ -174,18 +174,6 @@ const addCompactionPart = Effect.fn("Test.addCompactionPart")(function* (
 })
 
 describe("MessageV2.page", () => {
-  it.instance("returns page result", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        yield* fill(sessionID, 2)
-
-        const result = yield* MessageV2.page({ sessionID, limit: 10 })
-        expect(result).toBeDefined()
-        expect(result.items).toBeArray()
-      }),
-    ),
-  )
-
   it.instance("pages backward with opaque cursors", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
@@ -210,17 +198,6 @@ describe("MessageV2.page", () => {
     ),
   )
 
-  it.instance("returns items in chronological order within a page", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 4)
-
-        const result = yield* MessageV2.page({ sessionID, limit: 4 })
-        expect(result.items.map((item) => item.info.id)).toEqual(ids)
-      }),
-    ),
-  )
-
   it.instance("returns empty items for session with no messages", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
@@ -241,15 +218,17 @@ describe("MessageV2.page", () => {
     }),
   )
 
-  it.instance("handles exact limit boundary", () =>
+  it.instance("returns the full ordered page without a cursor at or above the exact limit", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 3)
+        const ids = yield* fill(sessionID, 10)
 
-        const result = yield* MessageV2.page({ sessionID, limit: 3 })
-        expect(result.items.map((item) => item.info.id)).toEqual(ids)
-        expect(result.more).toBe(false)
-        expect(result.cursor).toBeUndefined()
+        for (const limit of [ids.length, 100]) {
+          const result = yield* MessageV2.page({ sessionID, limit })
+          expect(result.items.map((item) => item.info.id)).toEqual(ids)
+          expect(result.more).toBe(false)
+          expect(result.cursor).toBeUndefined()
+        }
       }),
     ),
   )
@@ -263,26 +242,6 @@ describe("MessageV2.page", () => {
         expect(result.items).toHaveLength(1)
         expect(result.items[0].info.id).toBe(ids[ids.length - 1])
         expect(result.more).toBe(true)
-      }),
-    ),
-  )
-
-  it.instance("hydrates multiple parts per message", () =>
-    withSession(({ session, sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        yield* session.updatePart({
-          id: PartID.ascending(),
-          sessionID,
-          messageID: id,
-          type: "text",
-          text: "extra",
-        })
-
-        const result = yield* MessageV2.page({ sessionID, limit: 10 })
-        expect(result.items).toHaveLength(1)
-        expect(result.items[0].parts).toHaveLength(2)
       }),
     ),
   )
@@ -316,59 +275,17 @@ describe("MessageV2.page", () => {
       }),
     ),
   )
-
-  it.instance("does not return messages from other sessions", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const a = yield* session.create({})
-      const b = yield* session.create({})
-      yield* fill(a.id, 3)
-      yield* fill(b.id, 2)
-
-      const resultA = yield* MessageV2.page({ sessionID: a.id, limit: 10 })
-      const resultB = yield* MessageV2.page({ sessionID: b.id, limit: 10 })
-      expect(resultA.items).toHaveLength(3)
-      expect(resultB.items).toHaveLength(2)
-      expect(resultA.items.every((item) => item.info.sessionID === a.id)).toBe(true)
-      expect(resultB.items.every((item) => item.info.sessionID === b.id)).toBe(true)
-
-      yield* session.remove(a.id)
-      yield* session.remove(b.id)
-    }),
-  )
-
-  it.instance("large limit returns all messages without cursor", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 10)
-
-        const result = yield* MessageV2.page({ sessionID, limit: 100 })
-        expect(result.items).toHaveLength(10)
-        expect(result.items.map((item) => item.info.id)).toEqual(ids)
-        expect(result.more).toBe(false)
-        expect(result.cursor).toBeUndefined()
-      }),
-    ),
-  )
 })
 
 describe("MessageV2.stream", () => {
-  it.instance("yields items newest first", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 5)
-
-        const items = Array.from(MessageV2.stream(sessionID))
-        expect(items.map((item) => item.info.id)).toEqual(ids.slice().reverse())
-      }),
-    ),
-  )
-
   // 261017 Red 原生压缩把过滤下推到分页层：整页都被覆盖时不能当成流结束。
-  it.instance("keeps paging when a whole page is filtered out", () =>
+  it.instance("streams newest first across pages even when one page is filtered out", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
         const ids = yield* fill(sessionID, 60)
+        const all = Array.from(MessageV2.stream(sessionID))
+        expect(all.map((item) => item.info.id)).toEqual(ids.toReversed())
+
         const hidden = new Set(ids.slice(-50))
 
         const items = Array.from(MessageV2.stream(sessionID, (info) => !hidden.has(info.id)))
@@ -406,152 +323,20 @@ describe("MessageV2.stream", () => {
     ),
   )
 
-  it.instance("yields single message", () =>
+  it.instance("yields a single message synchronously and then ends", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 1)
-
-        const items = Array.from(MessageV2.stream(sessionID))
-        expect(items).toHaveLength(1)
-        expect(items[0].info.id).toBe(ids[0])
-      }),
-    ),
-  )
-
-  it.instance("hydrates parts for each yielded message", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        yield* fill(sessionID, 3)
-
-        const items = Array.from(MessageV2.stream(sessionID))
-        for (const item of items) {
-          expect(item.parts).toHaveLength(1)
-          expect(item.parts[0].type).toBe("text")
-        }
-      }),
-    ),
-  )
-
-  it.instance("handles sets exceeding internal page size", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const ids = yield* fill(sessionID, 60)
-
-        const items = Array.from(MessageV2.stream(sessionID))
-        expect(items).toHaveLength(60)
-        expect(items[0].info.id).toBe(ids[ids.length - 1])
-        expect(items[59].info.id).toBe(ids[0])
-      }),
-    ),
-  )
-
-  it.instance("is a sync generator", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        yield* fill(sessionID, 1)
+        const [id] = yield* fill(sessionID, 1)
 
         const gen = MessageV2.stream(sessionID)
-        const first = gen.next()
-        // sync generator returns { value, done } directly, not a Promise
-        expect(first).toHaveProperty("value")
-        expect(first).toHaveProperty("done")
-        expect(first.done).toBe(false)
-      }),
-    ),
-  )
-})
-
-describe("MessageV2.parts", () => {
-  it.instance("returns parts for a message", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        const result = MessageV2.parts(id)
-        expect(result).toHaveLength(1)
-        expect(result[0].type).toBe("text")
-        expect((result[0] as MessageV2.TextPart).text).toBe("m0")
-      }),
-    ),
-  )
-
-  it.instance("returns empty array for message with no parts", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const id = yield* addUser(sessionID)
-
-        const result = MessageV2.parts(id)
-        expect(result).toEqual([])
-      }),
-    ),
-  )
-
-  it.instance("returns multiple parts in order", () =>
-    withSession(({ session, sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        yield* session.updatePart({
-          id: PartID.ascending(),
-          sessionID,
-          messageID: id,
-          type: "text",
-          text: "second",
-        })
-        yield* session.updatePart({
-          id: PartID.ascending(),
-          sessionID,
-          messageID: id,
-          type: "text",
-          text: "third",
-        })
-
-        const result = MessageV2.parts(id)
-        expect(result).toHaveLength(3)
-        expect((result[0] as MessageV2.TextPart).text).toBe("m0")
-        expect((result[1] as MessageV2.TextPart).text).toBe("second")
-        expect((result[2] as MessageV2.TextPart).text).toBe("third")
-      }),
-    ),
-  )
-
-  it.instance("returns empty for non-existent message id", () =>
-    Effect.gen(function* () {
-      yield* SessionNs.Service
-      const result = MessageV2.parts(MessageID.ascending())
-      expect(result).toEqual([])
-    }),
-  )
-
-  it.instance("parts contain sessionID and messageID", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        const result = MessageV2.parts(id)
-        expect(result[0].sessionID).toBe(sessionID)
-        expect(result[0].messageID).toBe(id)
+        expect(gen.next()).toMatchObject({ done: false, value: { info: { id } } })
+        expect(gen.next().done).toBe(true)
       }),
     ),
   )
 })
 
 describe("MessageV2.get", () => {
-  it.instance("returns message with hydrated parts", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        const result = yield* MessageV2.get({ sessionID, messageID: id })
-        expect(result.info.id).toBe(id)
-        expect(result.info.sessionID).toBe(sessionID)
-        expect(result.info.role).toBe("user")
-        expect(result.parts).toHaveLength(1)
-        expect((result.parts[0] as MessageV2.TextPart).text).toBe("m0")
-      }),
-    ),
-  )
-
   it.instance("fails with NotFoundError for non-existent message", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
@@ -559,43 +344,6 @@ describe("MessageV2.get", () => {
         const error = yield* Effect.flip(MessageV2.get({ sessionID, messageID }))
         expect(error).toBeInstanceOf(NotFoundError)
         expect(error.message).toBe(`Message not found: ${messageID}`)
-      }),
-    ),
-  )
-
-  it.instance("scopes by session id", () =>
-    Effect.gen(function* () {
-      const session = yield* SessionNs.Service
-      const a = yield* session.create({})
-      const b = yield* session.create({})
-      const [id] = yield* fill(a.id, 1)
-
-      const error = yield* Effect.flip(MessageV2.get({ sessionID: b.id, messageID: id }))
-      expect(error).toBeInstanceOf(NotFoundError)
-      expect(error.message).toBe(`Message not found: ${id}`)
-      const result = yield* MessageV2.get({ sessionID: a.id, messageID: id })
-      expect(result.info.id).toBe(id)
-
-      yield* session.remove(a.id)
-      yield* session.remove(b.id)
-    }),
-  )
-
-  it.instance("returns message with multiple parts", () =>
-    withSession(({ session, sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        yield* session.updatePart({
-          id: PartID.ascending(),
-          sessionID,
-          messageID: id,
-          type: "text",
-          text: "extra",
-        })
-
-        const result = yield* MessageV2.get({ sessionID, messageID: id })
-        expect(result.parts).toHaveLength(2)
       }),
     ),
   )
@@ -618,18 +366,6 @@ describe("MessageV2.get", () => {
         expect(result.info.role).toBe("assistant")
         expect(result.parts).toHaveLength(1)
         expect((result.parts[0] as MessageV2.TextPart).text).toBe("response")
-      }),
-    ),
-  )
-
-  it.instance("returns message with zero parts", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const id = yield* addUser(sessionID)
-
-        const result = yield* MessageV2.get({ sessionID, messageID: id })
-        expect(result.info.id).toBe(id)
-        expect(result.parts).toEqual([])
       }),
     ),
   )
@@ -1329,66 +1065,75 @@ describe("MessageV2.cursor", () => {
 })
 
 describe("MessageV2 consistency", () => {
-  it.instance("page hydration matches get for each message", () =>
-    withSession(({ sessionID }) =>
+  it.instance("hydrates ordered parts consistently across page, stream, get and parts", () =>
+    withSession(({ session, sessionID }) =>
       Effect.gen(function* () {
-        yield* fill(sessionID, 3)
+        const ids = yield* fill(sessionID, 3)
+        for (const text of ["second", "third"]) {
+          yield* session.updatePart({
+            id: PartID.ascending(),
+            sessionID,
+            messageID: ids[0],
+            type: "text",
+            text,
+          })
+        }
 
         const paged = yield* MessageV2.page({ sessionID, limit: 10 })
-        for (const item of paged.items) {
-          const got = yield* MessageV2.get({ sessionID, messageID: item.info.id as MessageID })
-          expect(got.info).toEqual(item.info)
-          expect(got.parts).toEqual(item.parts)
-        }
-      }),
-    ),
-  )
+        expect(paged.items.map((item) => item.info.id)).toEqual(ids)
+        expect(Array.from(MessageV2.stream(sessionID))).toEqual(paged.items.toReversed())
 
-  it.instance("parts from get match standalone parts call", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        const [id] = yield* fill(sessionID, 1)
-
-        const got = yield* MessageV2.get({ sessionID, messageID: id })
-        const standalone = MessageV2.parts(id)
-        expect(got.parts).toEqual(standalone)
-      }),
-    ),
-  )
-
-  it.instance("stream collects same messages as exhaustive page iteration", () =>
-    withSession(({ sessionID }) =>
-      Effect.gen(function* () {
-        yield* fill(sessionID, 7)
-
-        const streamed = Array.from(MessageV2.stream(sessionID))
-
-        const paged = [] as MessageV2.WithParts[]
-        let cursor: string | undefined
-        while (true) {
-          const result = yield* MessageV2.page({ sessionID, limit: 3, before: cursor })
-          for (let i = result.items.length - 1; i >= 0; i--) {
-            paged.push(result.items[i])
+        const expectedText = [["m0", "second", "third"], ["m1"], ["m2"]]
+        for (const [index, item] of paged.items.entries()) {
+          const messageID = ids[index]
+          expect(item.info).toMatchObject({ id: messageID, sessionID, role: "user" })
+          expect(item.parts).toHaveLength(expectedText[index].length)
+          for (const [partIndex, text] of expectedText[index].entries()) {
+            expect(item.parts[partIndex]).toMatchObject({ type: "text", text, sessionID, messageID })
           }
-          if (!result.more || !result.cursor) break
-          cursor = result.cursor
+          expect(yield* MessageV2.get({ sessionID, messageID })).toEqual(item)
+          expect(MessageV2.parts(messageID)).toEqual(item.parts)
         }
-
-        expect(streamed.map((m) => m.info.id)).toEqual(paged.map((m) => m.info.id))
       }),
     ),
   )
 
-  it.instance("filterCompacted of full stream returns same as Array.from when no compaction", () =>
+  it.instance("returns empty parts for a message without parts and for an unknown id", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
-        yield* fill(sessionID, 4)
+        const messageID = yield* addUser(sessionID)
+        const result = yield* MessageV2.get({ sessionID, messageID })
 
-        const filtered = MessageV2.filterCompacted(MessageV2.stream(sessionID))
-        const all = Array.from(MessageV2.stream(sessionID)).reverse()
-
-        expect(filtered.map((m) => m.info.id)).toEqual(all.map((m) => m.info.id))
+        expect(result.info.id).toBe(messageID)
+        expect(result.parts).toEqual([])
+        expect(MessageV2.parts(messageID)).toEqual([])
+        expect(MessageV2.parts(MessageID.ascending())).toEqual([])
       }),
+    ),
+  )
+
+  it.instance("scopes page and get to the requested session", () =>
+    withSession(({ sessionID: first }) =>
+      withSession(({ sessionID: second }) =>
+        Effect.gen(function* () {
+          const firstIDs = yield* fill(first, 3)
+          const secondIDs = yield* fill(second, 2)
+
+          const firstPage = yield* MessageV2.page({ sessionID: first, limit: 10 })
+          const secondPage = yield* MessageV2.page({ sessionID: second, limit: 10 })
+          expect(firstPage.items.every((item) => item.info.sessionID === first)).toBe(true)
+          expect(secondPage.items.every((item) => item.info.sessionID === second)).toBe(true)
+          expect(firstPage.items.map((item) => item.info.id)).toEqual(firstIDs)
+          expect(secondPage.items.map((item) => item.info.id)).toEqual(secondIDs)
+
+          const [messageID] = firstIDs
+          const error = yield* Effect.flip(MessageV2.get({ sessionID: second, messageID }))
+          expect(error).toBeInstanceOf(NotFoundError)
+          expect(error.message).toBe(`Message not found: ${messageID}`)
+          const result = yield* MessageV2.get({ sessionID: first, messageID })
+          expect(result.info.id).toBe(messageID)
+        }),
+      ),
     ),
   )
 })

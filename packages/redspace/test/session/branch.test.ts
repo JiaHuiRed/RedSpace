@@ -174,7 +174,7 @@ describe("session.branch.versions", () => {
           void a2b
           void a3b
         }),
-      { git: true },
+      { git: false },
     ),
   )
 
@@ -204,7 +204,7 @@ describe("session.branch.versions", () => {
           expect(groups[0]!.versions.map((v) => v.messageID)).toEqual([u1.id, u1b.id])
           expect(groups[0]!.current).toBe(u1b.id)
         }),
-      { git: true },
+      { git: false },
     ),
   )
 })
@@ -297,7 +297,7 @@ describe("session.branch.select", () => {
           yield* branch.select({ sessionID, messageID: u2b.id })
           expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1.id, a1.id, u2b.id, a2b.id].map(String))
         }),
-      { git: true },
+      { git: false },
     ),
   )
 
@@ -420,7 +420,7 @@ describe("session.branch.select", () => {
           yield* branch.select({ sessionID, messageID: u1b.id })
           expect((yield* ssn.get(sessionID)).cost).toBe(0)
         }),
-      { git: true },
+      { git: false },
     ),
   )
 
@@ -463,7 +463,7 @@ describe("session.branch.select", () => {
           expect(pending._tag).toBe("RevertPending")
           yield* ssn.clearRevert(sessionID)
         }),
-      { git: true },
+      { git: false },
     ),
   )
 })
