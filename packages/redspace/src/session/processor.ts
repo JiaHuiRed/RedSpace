@@ -134,7 +134,8 @@ const NGRAM_STOP_NOTICE =
   "\n\n[RedCode] 检测到模型输出在反复重复同一段内容，已停止本轮生成以避免继续消耗额度。任务若未完成，可直接续发消息继续。"
 
 // 261113 Red 用量估算按 UTF-8 字节计（约 4 字节/token），与 session/llm.ts 的流断估算同一口径。
-const byteLength = (text: string) => new TextEncoder().encode(text).length
+// Bun 的 Buffer.byteLength 对孤立代理码元计 2 字节，先按 TextEncoder 的口径替换成 U+FFFD。
+const byteLength = (text: string) => Buffer.byteLength(text.toWellFormed(), "utf8")
 
 // 261101 Red tool-input-delta 的推送节流：≥400ms 或缓冲 ≥2048 字符才推一条 PartDelta，
 // 避免每 token 一条事件（90 tok/s）把 bus/SSE 和前端 store 打爆；tool-input-end 兜底 flush 尾段。

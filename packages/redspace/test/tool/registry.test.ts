@@ -303,7 +303,18 @@ describe("tool.registry", () => {
       expect(enabled.metadata).toMatchObject({ enable: "ast_grep", activated: true })
 
       const after = yield* registry.tools({ ...model, agent: build, sessionID: ctx.sessionID })
-      expect(after.some((tool) => tool.id === "ast_grep")).toBe(true)
+      const astGrep = after.find((tool) => tool.id === "ast_grep")
+      if (!astGrep) throw new Error("ast_grep tool was not activated")
+
+      const { directory } = yield* TestInstance
+      yield* Effect.promise(() => Bun.write(path.join(directory, "main.ts"), "lookup(0)\n".repeat(155)))
+      yield* Effect.promise(() => Bun.write(path.join(directory, "other.ts"), "lookup(1)\n"))
+      const result = yield* astGrep.execute({ pattern: "lookup($VALUE)", include: "*.ts" }, ctx)
+      expect(result.metadata).toMatchObject({ matches: 156, replaced: 0, truncated: true })
+      expect(result.output.match(/^  Line /gm)).toHaveLength(150)
+      expect(result.output).toContain("Line 149:1: lookup(0)")
+      expect(result.output).not.toContain("Line 151:")
+      expect(result.output).toContain("Results truncated: showing 150 of 156 matches")
     }),
   )
 

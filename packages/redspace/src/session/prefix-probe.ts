@@ -101,7 +101,8 @@ export function record(input: ProbeInput): void {
       detail.push(`  ⚠ 前缀在第 ${at} 条断裂（共 ${fp.length} 条）`)
       detail.push(`      上一轮 ${prev[at]}`)
       detail.push(`      这一轮 ${fp[at]}`)
-      const tail = prev.slice(at).filter((x) => !fp.includes(x)).length
+      // Fingerprints include their index, so a match can only occur at the same position.
+      const tail = prev.slice(at).filter((x, i) => x !== fp[at + i]).length
       detail.push(`      断点之后上一轮有 ${tail} 条在本轮找不到同样的指纹`)
     }
   }

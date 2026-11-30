@@ -20,6 +20,7 @@ import type { SgRoot, SgNode } from "@ast-grep/napi"
 type AstGrepModule = typeof import("@ast-grep/napi")
 
 const MAX_LINE_LENGTH = 2000
+const MAX_SEARCH_RESULTS = 150
 
 /** Expand meta-variables ($NAME, $A, $$$) in a replacement string using captured node values */
 function expandReplaceTemplate(template: string, node: SgNode): string {
@@ -142,7 +143,7 @@ export const AstGrepTool = Tool.define(
       const ag = yield* getAg()
       let files: string[]
       const info = yield* fs.stat(dir).pipe(Effect.catch(() => Effect.succeed(undefined)))
-      if (!info) return { output: `Path not found: ${dir}`, matches: [] as SearchMatch[] }
+      if (!info) return { matches: [] as SearchMatch[], totalMatches: 0 }
       if (info.type === "Directory") {
         files = Glob.scanSync(includeGlob ?? "**/*", { cwd: dir, absolute: true, dot: true })
           .filter((f) => !!path.extname(f).toLowerCase())
@@ -151,9 +152,8 @@ export const AstGrepTool = Tool.define(
         files = [dir]
       }
 
-      if (files.length === 0) return { output: "No files matched.", matches: [] as SearchMatch[] }
-
-      const allMatches: SearchMatch[] = []
+      const matches: SearchMatch[] = []
+      let totalMatches = 0
       for (const file of files) {
         const stat = yield* fs.stat(file).pipe(Effect.catch(() => Effect.succeed(undefined)))
         if (!stat || stat.type !== "File") continue
@@ -172,20 +172,26 @@ export const AstGrepTool = Tool.define(
           const root = mod.parse(source.text)
           const config = mod.pattern(pattern)
           const nodes = root.root().findAll(config) as SgNode[]
-          for (const n of nodes) {
+          if (nodes.length === 0) continue
+          const resolved = AppFileSystem.resolve(file)
+          const shown = nodes.slice(0, MAX_SEARCH_RESULTS - matches.length)
+          for (const n of shown) {
             const r = n.range()
-            allMatches.push({
-              file: AppFileSystem.resolve(file),
+            const text = n.text()
+            matches.push({
+              file: resolved,
               line: r.start.line + 1,
               column: r.start.column + 1,
-              text: n.text().length > 120 ? n.text().slice(0, 120) + "..." : n.text(),
+              text: text.length > 120 ? text.slice(0, 120) + "..." : text,
             })
+            totalMatches++
           }
+          totalMatches += nodes.length - shown.length
         } catch {
           // skip per-file parse errors
         }
       }
-      return { output: "", matches: allMatches }
+      return { matches, totalMatches }
     })
 
     const replaceInFiles = Effect.fn("AstGrep.replace")(function* (
@@ -335,9 +341,14 @@ export const AstGrepTool = Tool.define(
           }
 
           // Search mode
-          const search = yield* searchInFiles(params.pattern, resolved, params.include, params.language, ctx)
-          const { matches } = search
-          if (matches.length === 0) {
+          const { matches, totalMatches } = yield* searchInFiles(
+            params.pattern,
+            resolved,
+            params.include,
+            params.language,
+            ctx,
+          )
+          if (totalMatches === 0) {
             return {
               title: params.pattern,
               metadata: { matches: 0, replaced: 0, truncated: false },
@@ -345,14 +356,12 @@ export const AstGrepTool = Tool.define(
             }
           }
 
-          const limit = 150
-          const truncated = matches.length > limit
-          const display = truncated ? matches.slice(0, limit) : matches
+          const truncated = totalMatches > MAX_SEARCH_RESULTS
           const lines: string[] = [
-            `Found ${matches.length} AST pattern matches${truncated ? ` (showing first ${limit})` : ""}`,
+            `Found ${totalMatches} AST pattern matches${truncated ? ` (showing first ${MAX_SEARCH_RESULTS})` : ""}`,
           ]
           let current = ""
-          for (const m of display) {
+          for (const m of matches) {
             if (current !== m.file) {
               if (current) lines.push("")
               current = m.file
@@ -362,12 +371,12 @@ export const AstGrepTool = Tool.define(
           }
           if (truncated) {
             lines.push("")
-            lines.push(`(Results truncated: showing ${limit} of ${matches.length} matches.)`)
+            lines.push(`(Results truncated: showing ${MAX_SEARCH_RESULTS} of ${totalMatches} matches.)`)
           }
 
           return {
             title: params.pattern,
-            metadata: { matches: matches.length, replaced: 0, truncated },
+            metadata: { matches: totalMatches, replaced: 0, truncated },
             output: lines.join("\n"),
           }
         }).pipe(Effect.orDie),

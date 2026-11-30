@@ -243,6 +243,12 @@ export const runSteerableTask = (
             // 261116 Red 父记录按 requestID 做幂等查找：父 prompt 已落库但返回失败时，
             // 重试更新原记录而不是再造一条。
             const findParentTrace = Effect.gen(function* () {
+              const hasTrace = MessageV2.hasTaskSteerTrace({
+                sessionID: input.parentSessionID,
+                taskSessionID: input.sessionID,
+                requestID,
+              })
+              if (!hasTrace) return undefined
               const messages = yield* input.sessions.messages({ sessionID: input.parentSessionID })
               for (const candidate of messages) {
                 const part = candidate.parts.find(

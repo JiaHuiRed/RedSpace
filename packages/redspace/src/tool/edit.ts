@@ -557,7 +557,7 @@ const HASH_MISMATCH_MAX_BYTES = 50 * 1024
 function renderCurrentFile(filePath: string, tag: string, content: string) {
   const lines = normalizeLineEndings(content).split("\n")
   const body = lines.map((line, i) => `${i + 1}: ${line}`).join("\n")
-  if (new TextEncoder().encode(body).length > HASH_MISMATCH_MAX_BYTES)
+  if (Buffer.byteLength(body.toWellFormed(), "utf8") > HASH_MISMATCH_MAX_BYTES)
     return `(File is ${lines.length} lines — too large to inline here. Re-read it to get the current content.)`
   return [`[${filePath}#${tag}]`, "<content>", body, `(End of file - total ${lines.length} lines)`, "</content>"].join(
     "\n",

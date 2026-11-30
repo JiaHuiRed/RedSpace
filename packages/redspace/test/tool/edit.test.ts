@@ -788,15 +788,14 @@ describe("tool.edit", () => {
       Effect.gen(function* () {
         const test = yield* TestInstance
         const filepath = path.join(test.directory, "huge.txt")
-        // 刚过 50KB 上限即可，别写超大文件——全量跑时的 I/O 会把邻居测试挤超时
-        const big = Array.from({ length: 1200 }, (_, i) => `${i}: ${"x".repeat(40)}`)
-        yield* put(filepath, big.join("\n"))
+        // 18,000 个汉字超过 50 KiB，但 UTF-16 长度仍在上限内。
+        yield* put(filepath, Array.from({ length: 450 }, () => "字".repeat(40)).join("\n"))
 
         const err = yield* fail({ input: `[${filepath}#0000]\nreplace 3..3:\n+ nope` })
 
         expect(err.message).toContain("Hash mismatch")
         expect(err.message).toContain("too large to inline")
-        expect(err.message).not.toContain("1: 0: xxxx")
+        expect(err.message).not.toContain("1: 字字字")
       }),
     )
 

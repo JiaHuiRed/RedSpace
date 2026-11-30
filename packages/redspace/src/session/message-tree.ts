@@ -16,7 +16,7 @@
 import type { MessageV2 } from "./message-v2"
 import type { MessageID } from "./schema"
 
-type WithInfo = { info: MessageV2.Info }
+type WithInfo = { info: Pick<MessageV2.Info, "id" | "role" | "parentID" | "selectedChildID"> }
 
 /**
  * 会话是否已物化树指针（存在任一显式树字段）。这也是 Phase 2 写入方的判定入口：

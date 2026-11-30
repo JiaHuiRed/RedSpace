@@ -50,10 +50,11 @@ describe("prefix-probe", () => {
   })
 
   test("真断裂时报出断点位置", async () => {
-    PrefixProbe.record(base())
-    PrefixProbe.record(base({ messages: [msg("hello"), msg("CHANGED")] }))
+    PrefixProbe.record(base({ messages: [msg("hello"), msg("moved"), msg("same"), msg("removed")] }))
+    PrefixProbe.record(base({ messages: [msg("hello"), msg("changed"), msg("same"), msg("moved"), msg("new")] }))
     await PrefixProbe.flush()
     const log = await readLog()
+    expect(log).toContain("断点之后上一轮有 2 条在本轮找不到同样的指纹")
     expect(log).toContain("前缀在第 1 条断裂")
   })
 

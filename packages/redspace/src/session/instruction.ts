@@ -26,7 +26,8 @@ const DEFAULT_INSTRUCTION_BUDGET = {
   fetchTimeoutMs: 5_000,
 } as const
 
-const bytes = (content: string) => new TextEncoder().encode(content).byteLength
+// 截断二分的前缀可能落在代理对中间，保留 TextEncoder 对孤立代理码元的字节计数。
+const bytes = (content: string) => Buffer.byteLength(content.toWellFormed(), "utf8")
 
 // 260929 Red 保留优先级与注入顺序是两个维度。顺序决定输出（也决定前缀缓存从哪里断），
 // 优先级决定超预算时谁先被丢。Soul 已独立于 Instruction 管理，不参与此来源预算。
@@ -73,15 +74,14 @@ const CUT_MARKER = "[…]"
 
 // 260929 Red 按字节数截断且不切坏多字节字符。直接 slice(length) 会把 CJK 的
 // 3 字节序列切成乱码，模型看到的是替换字符而不是指令；二分找最后一个不超限的
-// 字符边界，代价是 O(log n) 次编码，只在上限被击穿时走一次。
+// 字符边界，代价是 O(log n) 次字节计数，只在上限被击穿时走一次。
 const truncateToBytes = (text: string, limit: number) => {
-  const encoder = new TextEncoder()
-  if (encoder.encode(text).byteLength <= limit) return text
+  if (bytes(text) <= limit) return text
   let lo = 0
   let hi = text.length
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1
-    if (encoder.encode(text.slice(0, mid)).byteLength <= limit) lo = mid
+    if (bytes(text.slice(0, mid)) <= limit) lo = mid
     else hi = mid - 1
   }
   return text.slice(0, lo)

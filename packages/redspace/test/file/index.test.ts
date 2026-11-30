@@ -152,17 +152,28 @@ describe("file/index Filesystem patterns", () => {
   })
 
   describe("read() - binary content", () => {
-    it.instance("reads binary file via Filesystem.readArrayBuffer()", () =>
+    it.instance("preserves the bytes and content type of inline image and PDF previews", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
-        const binaryContent = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-        yield* Effect.promise(() => fs.writeFile(path.join(test.directory, "image.png"), binaryContent))
-
-        const result = yield* read("image.png")
-        expect(result.type).toBe("text")
-        expect(result.encoding).toBe("base64")
-        expect(result.mimeType).toBe("image/png")
-        expect(result.content).toBe(binaryContent.toString("base64"))
+        for (const preview of [
+          {
+            file: "image.png",
+            mimeType: "image/png",
+            type: "text",
+            bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          },
+          { file: "sample.pdf", mimeType: "application/pdf", type: "binary", bytes: Buffer.from("%PDF-1.7\n") },
+          { file: "image.ief", mimeType: "image/ief", type: "text", bytes: Buffer.from([0, 127, 128, 255]) },
+        ]) {
+          yield* Effect.promise(() => fs.writeFile(path.join(test.directory, preview.file), preview.bytes))
+          const result = yield* read(preview.file)
+          expect(result).toMatchObject({
+            type: preview.type,
+            encoding: "base64",
+            mimeType: preview.mimeType,
+            content: preview.bytes.toString("base64"),
+          })
+        }
       }),
     )
 

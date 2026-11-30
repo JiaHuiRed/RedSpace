@@ -81,13 +81,16 @@ export const GrepTool = Tool.define(
           })
           if (result.items.length === 0) return empty
 
-          const rows = result.items.map((item) => ({
-            path: AppFileSystem.resolve(
-              path.isAbsolute(item.path.text) ? item.path.text : path.join(cwd, item.path.text),
-            ),
-            line: item.line_number,
-            text: item.lines.text,
-          }))
+          const resolvedPaths = new Map<string, string>()
+          const rows = result.items.map((item) => {
+            const rawPath = item.path.text
+            let resolved = resolvedPaths.get(rawPath)
+            if (resolved === undefined) {
+              resolved = AppFileSystem.resolve(path.isAbsolute(rawPath) ? rawPath : path.join(cwd, rawPath))
+              resolvedPaths.set(rawPath, resolved)
+            }
+            return { path: resolved, line: item.line_number, text: item.lines.text }
+          })
           const times = new Map(
             (yield* Effect.forEach(
               [...new Set(rows.map((row) => row.path))],

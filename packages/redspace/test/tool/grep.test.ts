@@ -130,7 +130,10 @@ describe("tool.grep", () => {
   it.instance("finds matches in tmp instance", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
-      yield* Effect.promise(() => Bun.write(path.join(test.directory, "test.txt"), "line1\nline2\nline3"))
+      const first = path.join(test.directory, "first.txt")
+      const second = path.join(test.directory, "second.txt")
+      yield* Effect.promise(() => Bun.write(first, "line1\nline2\nline3"))
+      yield* Effect.promise(() => Bun.write(second, "other line"))
       const info = yield* GrepTool
       const grep = yield* info.init()
       const result = yield* grep.execute(
@@ -140,7 +143,10 @@ describe("tool.grep", () => {
         },
         ctx,
       )
-      expect(result.metadata.matches).toBeGreaterThan(0)
+      expect(result.metadata.matches).toBe(4)
+      const output = result.output.split(/[\r\n]+/).join("\n")
+      expect(output).toContain(`${AppFileSystem.resolve(first)}:\n  Line 1: line1\n  Line 2: line2\n  Line 3: line3`)
+      expect(output).toContain(`${AppFileSystem.resolve(second)}:\n  Line 1: other line`)
     }),
   )
 

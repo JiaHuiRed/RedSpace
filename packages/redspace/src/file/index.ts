@@ -542,7 +542,7 @@ export const layer = Layer.effect(
           }
           return {
             type: "text" as const,
-            content: Buffer.from(bytes).toString("base64"),
+            content: bytes.toString("base64"),
             mimeType: mime,
             encoding: "base64" as const,
           }
@@ -571,7 +571,7 @@ export const layer = Layer.effect(
         }
         return {
           type: "binary" as const,
-          content: Buffer.from(bytes).toString("base64"),
+          content: bytes.toString("base64"),
           mimeType: "application/pdf",
           encoding: "base64" as const,
         }
@@ -597,7 +597,7 @@ export const layer = Layer.effect(
         }
         return {
           type: "text" as const,
-          content: Buffer.from(bytes).toString("base64"),
+          content: bytes.toString("base64"),
           mimeType,
           encoding: "base64" as const,
         }

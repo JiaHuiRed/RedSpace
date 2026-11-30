@@ -3,8 +3,11 @@ import { Effect, Layer } from "effect"
 import { Storage } from "@/storage/storage"
 import { SessionSummary } from "@/session/summary"
 import { Session as SessionNs } from "@/session/session"
+import { markIslandRows, unmarkIslandRows } from "@/session/branch"
+import { MessageV2 } from "@/session/message-v2"
 import type { Snapshot } from "@/snapshot"
-import { SessionID } from "@/session/schema"
+import { MessageID, SessionID } from "@/session/schema"
+import { ModelID, ProviderID } from "@/provider/schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { testEffect } from "../lib/effect"
 
@@ -51,7 +54,54 @@ describe("SessionSummary.capPatches", () => {
 
 // 260904 cc A1 第 4 步：diff 端点 patch=false 只回元数据。TUI 进会话用它填 Files 侧栏，
 // 病态会话那份 33MB 的正文一个字节不传。
-const it = testEffect(Layer.mergeAll(SessionSummary.defaultLayer, Storage.defaultLayer))
+const it = testEffect(Layer.mergeAll(SessionSummary.defaultLayer, SessionNs.defaultLayer, Storage.defaultLayer))
+
+describe("SessionSummary.summarize", () => {
+  it.instance("refreshes only the visible user message on a linear or branched history", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const summary = yield* SessionSummary.Service
+      const { id: sessionID } = yield* session.create({})
+      const oldDiffs = [file("old.ts", "+old\n")]
+      const user = (created: number): MessageV2.User => ({
+        id: MessageID.ascending(),
+        sessionID,
+        role: "user",
+        time: { created },
+        agent: "default",
+        model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+        summary: { title: "title", diffs: oldDiffs },
+      })
+      const root = user(1)
+      const selected = user(2)
+      const sibling = user(3)
+      const read = (messageID: MessageID) => MessageV2.get({ sessionID, messageID })
+      const refresh = (messageID: MessageID) => summary.summarize({ sessionID, messageID })
+
+      yield* session.updateMessage(root)
+      yield* refresh(root.id)
+      expect((yield* read(root.id)).info).toMatchObject({ summary: { title: "title", diffs: [] } })
+
+      yield* session.updateMessage({ ...root, selectedChildID: selected.id })
+      yield* session.updateMessage({ ...selected, parentID: root.id })
+      yield* session.updateMessage({ ...sibling, parentID: root.id })
+      yield* refresh(sibling.id)
+      expect((yield* read(sibling.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
+
+      const island = [{ info: selected }]
+      markIslandRows(island)
+      yield* refresh(selected.id)
+      expect((yield* read(selected.id)).info).toMatchObject({ summary: { diffs: oldDiffs } })
+
+      unmarkIslandRows(island)
+      yield* refresh(selected.id)
+      expect((yield* read(selected.id)).info).toMatchObject({
+        parentID: root.id,
+        summary: { title: "title", diffs: [] },
+      })
+    }),
+  )
+})
 
 describe("SessionSummary.diff patch=false", () => {
   it.effect("strips patch bodies but keeps file metadata", () =>

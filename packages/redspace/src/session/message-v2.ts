@@ -1424,6 +1424,8 @@ export const lastUserAgent = Effect.fn("MessageV2.lastUserAgent")(function* (ses
   return row?.agent ?? undefined
 })
 
+const attachedMessage = sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
+
 export const page = Effect.fn("MessageV2.page")(function* (input: {
   sessionID: SessionID
   limit: number
@@ -1446,7 +1448,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
     // 261114 Red 2d 分岛（revert.cleanup 不再删行）：detached 是 cleanup 打的内部
     //   标记（裸 json_set，不进 Info schema），弃岛对所有标准读侧隐形——分页/
     //   流/上下文组装/GUI 分页统一走这里。版本切换器（Phase 3）读岛时绕过本原语。
-    sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
+    attachedMessage,
   )
   const rows = Database.use((db) =>
     db
@@ -1546,6 +1548,27 @@ export function parts(message_id: MessageID) {
     db.select().from(PartTable).where(eq(PartTable.message_id, message_id)).orderBy(PartTable.id).all(),
   )
   return rows.map(part)
+}
+
+export function hasTaskSteerTrace(input: { sessionID: SessionID; taskSessionID: SessionID; requestID: string }) {
+  return Database.use((db) =>
+    Boolean(
+      db
+        .select({ id: PartTable.id })
+        .from(MessageTable)
+        .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
+        .where(
+          and(
+            eq(MessageTable.session_id, input.sessionID),
+            sql`json_extract(${PartTable.data}, '$.type') = 'text'`,
+            sql`json_extract(${PartTable.data}, '$.metadata.task_steer_record.request_id') = ${input.requestID}`,
+            sql`json_extract(${PartTable.data}, '$.metadata.task_steer_record.task_session_id') = ${input.taskSessionID}`,
+          ),
+        )
+        .limit(1)
+        .get(),
+    ),
+  )
 }
 
 export function getPart(input: { sessionID: SessionID; messageID: MessageID; partID: PartID }) {
@@ -1677,6 +1700,34 @@ export const snapshotParts = Effect.fn("MessageV2.snapshotParts")(function* (ses
   }
   return out
 })
+
+export function getVisibleInfo(input: { sessionID: SessionID; messageID: MessageID }): Info | undefined {
+  return Database.use((db) => {
+    const attachedInSession = and(eq(MessageTable.session_id, input.sessionID), attachedMessage)
+    // Only read the branch links until we know which message to load.
+    const nodes = db
+      .select({
+        id: MessageTable.id,
+        role: sql<Info["role"]>`json_extract(${MessageTable.data}, '$.role')`,
+        parentID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.parentID')`,
+        selectedChildID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')`,
+      })
+      .from(MessageTable)
+      .where(attachedInSession)
+      .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
+      .all()
+      .map((row) => ({
+        info: { ...row, parentID: row.parentID ?? undefined, selectedChildID: row.selectedChildID ?? undefined },
+      }))
+    if (!visiblePath(nodes).some((node) => node.info.id === input.messageID)) return undefined
+    const row = db
+      .select()
+      .from(MessageTable)
+      .where(and(attachedInSession, eq(MessageTable.id, input.messageID)))
+      .get()
+    return row && info(row)
+  })
+}
 
 export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: SessionID; messageID: MessageID }) {
   const row = Database.use((db) =>
