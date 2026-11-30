@@ -65,6 +65,15 @@ const LEAK_ANCHORS = [
 const MAX_ANCHOR_LENGTH = 512
 const SUMMARY_RECORD = /\[(?:block:[^\]\n]{1,200}; sources:\s*msg_[^\]\n]{1,200}|Original (?:user text|assistant text|tool output); source:\s*msg_[^\]\n]{1,200})\]/
 
+// 261130 Red GLM-5.4 会翻译引用标签，等到 msg_ 才区分标记与中文正文。
+const LOCALIZED_REFERENCE_HEADS = ["历史参考", "历史记录参考", "历史引用"].flatMap((label) => [`[${label}:`, `[${label}：`])
+const LOCALIZED_REFERENCE_START = "(?:" + LOCALIZED_REFERENCE_HEADS.map((head) => "\\" + head).join("|") + ")[ \t]*msg_"
+const LOCALIZED_REFERENCE_ANCHOR = new RegExp(LOCALIZED_REFERENCE_START)
+const MESSAGE_REFERENCE_START = "(?:\\[(?:History|Historical) reference: msg_|" + LOCALIZED_REFERENCE_START + ")"
+const REFERENCE_END = "[^\\]\\n]*\\]"
+const MESSAGE_REFERENCE = new RegExp("^" + MESSAGE_REFERENCE_START + REFERENCE_END)
+const REPLAY_REFERENCE = new RegExp("(?:" + MESSAGE_REFERENCE_START + "|\\[ref: (?:msg_|prt_))" + REFERENCE_END, "g")
+
 class MarkdownCode {
   private ticks = 0
   private delimiter = ""
@@ -138,7 +147,13 @@ export class LeakAnchorScanner {
       if (candidate.includes("]") || candidate.includes("\n")) continue
       if (
         SUMMARY_BODY_ANCHORS.some((anchor) => anchor.startsWith(candidate) || candidate.startsWith(anchor)) ||
-        ["[History reference: ", "[Historical reference: "].some((anchor) => anchor.startsWith(candidate))
+        ["[History reference: ", "[Historical reference: "].some((anchor) => anchor.startsWith(candidate)) ||
+        (!this.summaryOnly &&
+          LOCALIZED_REFERENCE_HEADS.some(
+            (head) =>
+              head.startsWith(candidate) ||
+              (candidate.startsWith(head) && "msg_".startsWith(candidate.slice(head.length).trimStart())),
+          ))
       ) {
         this.pending = candidate.length
         break
@@ -148,6 +163,10 @@ export class LeakAnchorScanner {
     const anchors: readonly string[] = this.summaryOnly ? [SUMMARY_BODY_ANCHORS[0]] : LEAK_ANCHORS
     for (const anchor of anchors) {
       const at = window.indexOf(anchor)
+      if (at >= 0 && (start < 0 || at < start)) start = at
+    }
+    if (!this.summaryOnly) {
+      const at = window.search(LOCALIZED_REFERENCE_ANCHOR)
       if (at >= 0 && (start < 0 || at < start)) start = at
     }
     const record = SUMMARY_RECORD.exec(window)
@@ -213,22 +232,18 @@ export function summaryBodyAnchor(hold: string): string | undefined {
   return SUMMARY_BODY_ANCHORS.find((anchor) => hold.startsWith(anchor))
 }
 
+export function startsWithHistoryMessageReference(text: string): boolean {
+  return MESSAGE_REFERENCE.test(text)
+}
+
 const EMPTY: string[] = []
 
 // 261028 Red 仅净化回放副本里的引用回声，不改其他指令或代码示例。
 export function stripHistoryReferences(text: string): string {
-  if (
-    !text.includes("[History reference: msg_") &&
-    !text.includes("[Historical reference: msg_") &&
-    !text.includes("[ref: msg_") &&
-    !text.includes("[ref: prt_")
-  )
-    return text
+  if (text.search(REPLAY_REFERENCE) < 0) return text
   const code = new MarkdownCode()
   const masked = text.split("").map((char) => (code.feed(char) && char !== "\n" ? " " : char)).join("")
-  const matches = [
-    ...masked.matchAll(/\[(?:(?:History|Historical) reference: msg_|ref: (?:msg_|prt_))[^\]\n]*\]/g),
-  ]
+  const matches = [...masked.matchAll(REPLAY_REFERENCE)]
   for (const match of matches.reverse()) text = text.slice(0, match.index) + text.slice(match.index! + match[0].length)
   return text
 }
@@ -250,7 +265,10 @@ const OWN_BLOCKS: Array<[string, RegExp]> = [
 // 漏掉的这两种在 exe 上整楼复述。都是我们自己的注入、有明确起止，同 A 类整块剥。
   // 引用标记：每条历史消息一个，可能连续成百行，用全局替换一次吃干净。
   // 261110 Red 缩写形 "[ref: msg_…]" 同族，一并剥掉。
-  ["native-history-reference", /\[(?:(?:History|Historical) reference|ref): [^\n]*?\]\s*/g],
+  [
+    "native-history-reference",
+    new RegExp("(?:\\[(?:(?:History|Historical) reference|ref): |" + LOCALIZED_REFERENCE_START + ")[^\\n]*?\\]\\s*", "g"),
+  ],
 
   // 261106 Red 现场（ses_ffe5e553…）：模型在 native 压缩上下文里只回复
   // "[history truncated]"（5 tokens、finish=stop），任务实际未完成，用户看到一条

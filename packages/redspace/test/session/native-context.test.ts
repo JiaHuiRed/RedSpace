@@ -69,15 +69,16 @@ describe("native context boundary", () => {
 
   test("historical reference echoes are removed only from the outgoing assistant copy", () => {
     const marker = "[Historical reference: msg_001a180ffe3ca0015QYWW2GTomXHTT]"
+    const localized = "[历史记录参考：msg_example]"
     const assistant = {
       ...message,
       info: { ...message.info, role: "assistant" } as MessageV2.Assistant,
-      parts: [{ id: PartID.make("prt_echo"), sessionID, messageID, type: "text" as const, text: `正文${marker}${marker}后续 \`${marker}\`` }],
+      parts: [{ id: PartID.make("prt_echo"), sessionID, messageID, type: "text" as const, text: `正文${marker}${localized}后续 \`${localized}\`` }],
     } satisfies MessageV2.WithParts
-    const user: MessageV2.WithParts = { ...message, parts: [{ id: PartID.make("prt_user"), sessionID, messageID, type: "text", text: marker }] }
+    const user: MessageV2.WithParts = { ...message, parts: [{ id: PartID.make("prt_user"), sessionID, messageID, type: "text", text: localized }] }
     const before = structuredClone([assistant, user])
     const out = cleanReferenceEchoes([assistant, user])
-    expect(out[0]?.parts[0]).toMatchObject({ text: `正文后续 \`${marker}\`` })
+    expect(out[0]?.parts[0]).toMatchObject({ text: `正文后续 \`${localized}\`` })
     expect(out[1]).toBe(user)
     expect([assistant, user]).toEqual(before)
   })

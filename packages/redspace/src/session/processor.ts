@@ -1234,7 +1234,7 @@ export const layer = Layer.effect(
                 // 261028 Red 连续闭合的引用标记累计判复述循环；阈值对齐 NgramDetector 的 3 次
                 // 判定。已开始工具调用的 step 只剥离不触发（现场 13:34:07 标记串后紧跟真实
                 // edit 调用），避免砍掉在途工具。
-                if (/^\[(?:History|Historical) reference: msg_[^\]\n]*\]/.test(hold) && !ctx.toolsStarted) {
+                if (InstructionEcho.startsWithHistoryMessageReference(hold) && !ctx.toolsStarted) {
                   ctx.referenceMarkers++
                   if (ctx.referenceMarkers >= REFERENCE_LOOP_LIMIT) {
                     ctx.referenceLoop = true

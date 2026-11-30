@@ -126,6 +126,19 @@ test("Historical reference 改写形连续复述时剥离，代码引用保留",
   expect(hasLeakAnchor(`解释 \`${marker}\` 的格式。`)).toBe(false)
 })
 
+test("中文历史引用标记收尾时被剥离，正文与代码引用保留", () => {
+  const marker = "[历史参考：msg_one]"
+  const localized = "[历史记录参考: msg_two]"
+  const translated = "[历史引用: msg_three]"
+  const example = "[历史引用：上一节]"
+  const text = `正文${marker}${localized}${translated}${example} \`${translated}\``
+  const expected = `正文${example} \`${translated}\``
+  const result = detect(text)
+  expect(result.kinds).toContain("native-history-reference")
+  expect(result.stripped).toBe(expected)
+  expect(stripHistoryReferences(text)).toBe(expected)
+})
+
 test("[Context notice, not a user request] 逼近提醒被复述 —— 剥掉该段", () => {
 const t = [
 "[Context notice, not a user request] Context is approaching the 60000-token ceiling. Use compress for closed ranges when useful; preserve constraints, verification and unfinished work. Aim below 40000 tokens.",

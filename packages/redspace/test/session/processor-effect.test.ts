@@ -835,7 +835,7 @@ it.live("session.processor retries a reference repetition once", () =>
     ({ dir, llm }) =>
       Effect.gen(function* () {
         const { processors, session, provider } = yield* boot()
-        const marker = "[Historical reference: msg_001a180ffe3ca0015QYWW2GTomXHTT]"
+        const marker = "[历史记录参考：msg_example]"
         yield* llm.push(reply().text(marker.repeat(30)).stop(), reply().text("正常继续").stop())
         const chat = yield* session.create({})
         const parent = yield* user(chat.id, "hi")
@@ -1290,7 +1290,7 @@ it.live("session.processor records firstTextAt only when real body is delivered"
   ),
 )
 
-it.live("session.processor releases false summary prefixes and incomplete tails", () =>
+it.live("session.processor releases false prefixes and withholds history reference echoes", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
       Effect.gen(function* () {
@@ -1303,19 +1303,25 @@ it.live("session.processor releases false summary prefixes and incomplete tails"
         const chat = yield* session.create({})
         const parent = yield* user(chat.id, "test")
         const model = yield* provider.getModel(ref.providerID, ref.modelID)
-        for (const chunks of [
-          ["普通正文 [blo", "oper] 继续"],
-          ["普通正文 [block:example; sources: ...]", " 继续"],
-          ["普通正文 [blo"],
-          ["普通正文 [block:" + Array.from({ length: 130 }, (_, i) => i.toString(36).padStart(4, "0")).join(""), " 继续"],
-          ["正文 [History reference: msg_test]后续"],
-          ["正文 [Hist", "orical reference: msg_one][Historical reference: msg_two]", "后续"],
-          ["正文 [Histor", "y reference: msg_one][History reference: msg_two]", "后续"],
-          ["正文 [Historical reference", ": msg_one]", "后续"],
-          ["正文 [History ", "reference: msg_one]", "后续"],
-          ["正文 [Hist", "ogram] 后续"],
-          ["正文 `[Historical reference: msg_one]` 后续"],
-        ]) {
+        const longPrefix = "普通正文 [block:" + Array.from({ length: 130 }, (_, i) => i.toString(36).padStart(4, "0")).join("")
+        for (const [chunks, expected] of [
+          [["普通正文 [blo", "oper] 继续"], "普通正文 [blooper] 继续"],
+          [["普通正文 [block:example; sources: ...]", " 继续"], "普通正文 [block:example; sources: ...] 继续"],
+          [["普通正文 [blo"], "普通正文 [blo"],
+          [[longPrefix, " 继续"], `${longPrefix} 继续`],
+          [["正文 [History reference: msg_test]后续"], "正文 后续"],
+          [["正文 [Hist", "orical reference: msg_one][Historical reference: msg_two]", "后续"], "正文 后续"],
+          [["正文 [Histor", "y reference: msg_one][History reference: msg_two]", "后续"], "正文 后续"],
+          [["正文 [Historical reference", ": msg_one]", "后续"], "正文 后续"],
+          [["正文 [History ", "reference: msg_one]", "后续"], "正文 后续"],
+          [["正文 [Hist", "ogram] 后续"], "正文 [Histogram] 后续"],
+          [["正文 `[Historical reference: msg_one]` 后续"], "正文 `[Historical reference: msg_one]` 后续"],
+          [["正文 [历史", "参考：m", "sg_one]后续"], "正文 后续"],
+          [["正文 [历史记录参考：", "msg_one][历史参考: msg_two]", "后续"], "正文 后续"],
+          [["正文 [历史引", "用: m", "sg_one][历史引用：msg_two]", "后续"], "正文 后续"],
+          [["正文 [历史参考：", "上一节] 后续"], "正文 [历史参考：上一节] 后续"],
+          [["正文 `[历史记录参考：msg_one]` 后续"], "正文 `[历史记录参考：msg_one]` 后续"],
+        ] as const) {
           const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
           const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
           yield* llm.push(raw({
@@ -1332,7 +1338,6 @@ it.live("session.processor releases false summary prefixes and incomplete tails"
             user: parent, sessionID: chat.id, model, agent: agent(), system: [],
             messages: [{ role: "user" as const, content: "test" }], tools: {},
           })
-          const expected = chunks.join("").replace(/(?<!`)\[(?:History|Historical) reference: msg_(?:test|one|two)\](?!`)/g, "")
           expect(deltas.slice(start).join("")).toBe(expected)
           expect(MessageV2.parts(msg.id).find((part) => part.type === "text")?.text).toBe(expected)
         }
