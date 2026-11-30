@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { gunzipSync, inflateSync } from "node:zlib"
+import { get, type IncomingMessage } from "node:http"
+import { buffer } from "node:stream/consumers"
+import { deflateSync, gunzipSync, gzipSync, inflateSync } from "node:zlib"
 import * as Log from "@redcode-ai/core/util/log"
 import { Server } from "../../src/server/server"
 import { resetDatabase } from "../fixture/db"
@@ -33,7 +35,34 @@ function fatConfig() {
 
 describe("HttpApi compression", () => {
   describe("encodes responses", () => {
-    test("gzips JSON when Accept-Encoding includes gzip and body exceeds threshold", async () => {
+    test("applies the listener's compression level to gzip and deflate", async () => {
+      await using tmp = await tmpdir({ config: fatConfig() })
+      const listener = await Server.listen({ hostname: "127.0.0.1", port: 0, compressionLevel: 3 })
+      try {
+        for (const [encoding, compress, decompress] of [
+          ["gzip", gzipSync, gunzipSync],
+          ["deflate", deflateSync, inflateSync],
+        ] as const) {
+          const response = await new Promise<IncomingMessage>((resolve, reject) => {
+            get(
+              new URL("/config", listener.url),
+              { headers: { "x-redcode-directory": tmp.path, "accept-encoding": encoding } },
+              resolve,
+            ).on("error", reject)
+          })
+          const compressed = await buffer(response)
+          expect(response.statusCode).toBe(200)
+          expect(response.headers["content-encoding"]).toBe(encoding)
+          const decoded = decompress(compressed)
+          expect(compressed).toEqual(compress(decoded, { level: 3 }))
+          expect(compressed).not.toEqual(compress(decoded))
+        }
+      } finally {
+        await listener.stop(true)
+      }
+    })
+
+    test("gzips large JSON responses and keeps Content-Length consistent", async () => {
       await using tmp = await tmpdir({ config: fatConfig() })
       const response = await app().request("/config", {
         headers: { "x-redcode-directory": tmp.path, "accept-encoding": "gzip" },
@@ -45,6 +74,8 @@ describe("HttpApi compression", () => {
       const json = JSON.parse(new TextDecoder().decode(decompressed))
       expect(json).toMatchObject({ username: "compression-test-user" })
       expect(compressed.byteLength).toBeLessThan(decompressed.byteLength)
+      const declared = response.headers.get("content-length")
+      if (declared !== null) expect(Number(declared)).toBe(compressed.byteLength)
     })
 
     test("uses deflate when only deflate is acceptable", async () => {
@@ -67,34 +98,18 @@ describe("HttpApi compression", () => {
       })
       expect(response.headers.get("content-encoding")).toBe("gzip")
     })
-
-    test("does not include the original Content-Length when compressed", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
-      const response = await app().request("/config", {
-        headers: { "x-redcode-directory": tmp.path, "accept-encoding": "gzip" },
-      })
-      const compressed = new Uint8Array(await response.arrayBuffer())
-      const declared = response.headers.get("content-length")
-      // Either absent (transfer-encoding chunked) or matches the compressed length.
-      if (declared !== null) expect(Number(declared)).toBe(compressed.byteLength)
-    })
   })
 
   describe("skips", () => {
-    test("when no Accept-Encoding header is present", async () => {
+    test("when Accept-Encoding is absent or only allows unsupported encodings", async () => {
       await using tmp = await tmpdir({ config: fatConfig() })
-      const response = await app().request("/config", {
-        headers: { "x-redcode-directory": tmp.path },
-      })
-      expect(response.headers.get("content-encoding")).toBeNull()
-    })
+      const headers = new Headers({ "x-redcode-directory": tmp.path })
+      const absent = await app().request("/config", { headers })
+      expect(absent.headers.get("content-encoding")).toBeNull()
 
-    test("when Accept-Encoding only allows unsupported encodings", async () => {
-      await using tmp = await tmpdir({ config: fatConfig() })
-      const response = await app().request("/config", {
-        headers: { "x-redcode-directory": tmp.path, "accept-encoding": "br" },
-      })
-      expect(response.headers.get("content-encoding")).toBeNull()
+      headers.set("accept-encoding", "br")
+      const unsupported = await app().request("/config", { headers })
+      expect(unsupported.headers.get("content-encoding")).toBeNull()
     })
 
     test("when the response body is below the 1024-byte threshold", async () => {

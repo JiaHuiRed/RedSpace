@@ -32,44 +32,47 @@ function pathOf(url: string): string {
   return queryIndex === -1 ? url : url.slice(0, queryIndex)
 }
 
-export const compressionLayer = HttpRouter.middleware<{ handles: unknown }>()((effect) =>
-  Effect.gen(function* () {
-    const response = yield* effect
-    const request = yield* HttpServerRequest.HttpServerRequest
+export const compressionLayer = (level?: number) => {
+  const options = { level }
+  return HttpRouter.middleware<{ handles: unknown }>()((effect) =>
+    Effect.gen(function* () {
+      const response = yield* effect
+      const request = yield* HttpServerRequest.HttpServerRequest
 
-    if (request.method === "HEAD") return response
-    if (response.headers["content-encoding"]) return response
-    if (response.headers["transfer-encoding"]) return response
+      if (request.method === "HEAD") return response
+      if (response.headers["content-encoding"]) return response
+      if (response.headers["transfer-encoding"]) return response
 
-    const body = response.body
-    if (body._tag !== "Uint8Array") return response
-    if (body.body.byteLength < THRESHOLD_BYTES) return response
+      const body = response.body
+      if (body._tag !== "Uint8Array") return response
+      if (body.body.byteLength < THRESHOLD_BYTES) return response
 
-    const cacheControl = response.headers["cache-control"]
-    if (cacheControl && NO_TRANSFORM_REGEX.test(cacheControl)) return response
+      const cacheControl = response.headers["cache-control"]
+      if (cacheControl && NO_TRANSFORM_REGEX.test(cacheControl)) return response
 
-    const path = pathOf(request.url)
-    if (STREAMING_PATHS.has(path)) return response
-    if (request.method === "POST" && STREAMING_POST_REGEX.test(path)) return response
+      const path = pathOf(request.url)
+      if (STREAMING_PATHS.has(path)) return response
+      if (request.method === "POST" && STREAMING_POST_REGEX.test(path)) return response
 
-    const contentType = body.contentType
-    if (!COMPRESSIBLE_CONTENT_TYPE_REGEX.test(contentType)) return response
+      const contentType = body.contentType
+      if (!COMPRESSIBLE_CONTENT_TYPE_REGEX.test(contentType)) return response
 
-    const encoding = pickEncoding(request.headers["accept-encoding"])
-    if (!encoding) return response
+      const encoding = pickEncoding(request.headers["accept-encoding"])
+      if (!encoding) return response
 
-    // 260909 Red 换异步 zlib：gzipSync 5MB 级响应会在事件循环上阻塞 30-80ms，
-    // 同进程还在泵 SSE 心跳（阻塞超时误判的前科见 global-sdk.tsx 90s 兜底注释）。
-    // 压缩失败则退回原样返回，不因压缩挂掉请求。
-    const compressed = yield* Effect.tryPromise({
-      try: () => (encoding === "gzip" ? gzipAsync(body.body) : deflateAsync(body.body)),
-      catch: () => undefined,
-    }).pipe(Effect.catch(() => Effect.succeed(undefined)))
-    if (!compressed) return response
-    return HttpServerResponse.setHeader(
-      HttpServerResponse.setBody(response, HttpBody.uint8Array(compressed, contentType)),
-      "content-encoding",
-      encoding,
-    )
-  }),
-).layer
+      // 260909 Red 换异步 zlib：gzipSync 5MB 级响应会在事件循环上阻塞 30-80ms，
+      // 同进程还在泵 SSE 心跳（阻塞超时误判的前科见 global-sdk.tsx 90s 兜底注释）。
+      // 压缩失败则退回原样返回，不因压缩挂掉请求。
+      const compressed = yield* Effect.tryPromise({
+        try: () => (encoding === "gzip" ? gzipAsync(body.body, options) : deflateAsync(body.body, options)),
+        catch: () => undefined,
+      }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+      if (!compressed) return response
+      return HttpServerResponse.setHeader(
+        HttpServerResponse.setBody(response, HttpBody.uint8Array(compressed, contentType)),
+        "content-encoding",
+        encoding,
+      )
+    }),
+  ).layer
+}

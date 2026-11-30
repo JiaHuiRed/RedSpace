@@ -233,15 +233,15 @@ type RouteRequirements =
   | HttpRouter.Request<"GlobalRequires", never>
 
 export function createRoutes(
-  corsOptions?: CorsOptions,
+  options?: CorsOptions & { compressionLevel?: number },
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   return Layer.mergeAll(rootApiRoutes, eventApiRoutes, instanceRoutes, docRoute, uiRoute).pipe(
     Layer.provide([
       errorLayer,
-      compressionLayer,
+      compressionLayer(options?.compressionLevel),
       corsVaryFix,
       fenceLayer,
-      cors(corsOptions),
+      cors(options),
       Account.defaultLayer,
       Agent.defaultLayer,
       Auth.defaultLayer,
@@ -295,7 +295,7 @@ export function createRoutes(
       FetchHttpClient.layer,
       HttpServer.layerServices,
     ]),
-    Layer.provide(Layer.succeed(CorsConfig)(corsOptions)),
+    Layer.provide(Layer.succeed(CorsConfig)(options)),
     Layer.provide(InstanceLayer.layer),
     Layer.provide(Observability.layer),
   )

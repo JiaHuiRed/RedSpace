@@ -184,6 +184,7 @@ async function start(command: StartCommand) {
       username: "redcode",
       password: command.password,
       cors: ["oc://renderer"],
+      compressionLevel: 3,
     })
     mark("Server.listen (ready)")
     parentPort.postMessage({ type: "ready" })

@@ -78,6 +78,7 @@ type ServerApp = {
 type ListenOptions = CorsOptions & {
   port: number
   hostname: string
+  compressionLevel?: number
   mdns?: boolean
   mdnsDomain?: string
 }
