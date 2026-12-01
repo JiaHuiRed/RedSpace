@@ -8,12 +8,17 @@
 
 ---
 
-### [Unreleased]
+### [0.20.12] - 2026-12-01
 
-- **类型检查内存**：`script/typecheck.ts` 默认改走 TypeScript 5.x 增量缓存。tsgo 在这台机器上只快几秒，却提交约 24 GB 虚拟内存（TS5 约 4.3 GB），与游戏或大任务并行会触发 Windows 资源耗尽并关闭失去响应的程序。增量后热跑约 10 秒、冷跑约 134 秒；需要 tsgo 时设 `REDCODE_TYPECHECK_TSGO=1`。见[类型检查内存](docs/notes/implemented/bug-fix/2026-12-01-typecheck-memory.md)。
+- **提示词与派单**：本地改动的回报不再提已搁置的发布话题，删掉无条件进度播报。派单按调查与实现分开交代，explore 删去与权限层重复的只读禁令，execute 回传改动文件与实际检查。按 `estimateReporting`，default 减 7、gpt 加 45、conversation 加 14、task 加 58、explore 减 55、execute 加 10 个估算 token。系统文本从 default 的 Parallel 段起失效一次；暴露 task 的请求另因工具描述与 explore 简介变化。见 [提示词对照](docs/Visual/2026-12-01-prompt-diff.html)。
 - **Chat 相邻原话**：`session_query` 可按命中原话带出同一会话前后各最多两条原始消息，补足「还是第二个吧」这类回复的上下文。仅限同伙伴主 Chat，整包沿用原预算。加载新代码后新建 Chat 可用 `include_neighbors: true`，旧会话的工具快照不刷新。system 不变，工具声明缩短 2 字节（估算仍为 445 token）；新工具表从该声明的首处差异起可能重建缓存。见[伙伴历史召回](docs/notes/implemented/feature/2026-11-17-companion-session-recall.md#2026-12-01-精确锚点的相邻原话)。
-- **新项目记忆模板**：新播种的项目 `.redcode/MEMORY.md` 与全局 `~/.redcode/MEMORY.md` 模板改为「完整正文优先放文档，MEMORY 只留摘要与索引；没有文档承接的独立教训才入库双写」，替换 10 月底已废弃的「写索引必须同时入库，缺一不可」。只影响之后新播种的项目和机器，已有 MEMORY.md 不重写；新项目首轮前缀多 117 字节，约 30 个估算 token。见[播种模板对齐](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md)。
+- **类型检查内存**：`script/typecheck.ts` 默认改走 TypeScript 5.x 增量缓存。tsgo 在这台机器上只快几秒，却提交约 24 GB 虚拟内存（TS5 约 4.3 GB），与游戏或大任务并行会触发 Windows 资源耗尽并关闭失去响应的程序。增量后热跑约 10 秒、冷跑约 134 秒；需要 tsgo 时设 `REDCODE_TYPECHECK_TSGO=1`。见[类型检查内存](docs/notes/implemented/bug-fix/2026-12-01-typecheck-memory.md)。
+- **混元 Flash 假工具调用**：模型把调用写成正文并直接收尾时，只识别消息末尾连续、同命名空间的已注册工具，下一轮在历史末尾追加原生重发提示；无法确认整批时保留原文，不直接执行。固定前缀增量为 0，历史最早从泄漏正文尾部改变。36 项解析测试与 1 项本地 HTTP 会话回归通过。
 - **压缩摘要的图片占位符**：摘要请求对已被驱逐的历史图片改用与主请求相同的占位符和移除说明，不再因文案不同从第一张图起丢失前缀缓存；仍只摘要选中段、不带图、不多发字节。本机 11/30 两条样本此前只命中 system/tools 段约 25k，历史第 0 条即分叉，真实命中改善待含本改动的版本实测。见[摘要对齐已驱逐图片](docs/notes/implemented/feature/2026-10-10-native-compaction.md)。
+- **新项目记忆模板**：新播种的项目 `.redcode/MEMORY.md` 与全局 `~/.redcode/MEMORY.md` 模板改为「完整正文优先放文档，MEMORY 只留摘要与索引；没有文档承接的独立教训才入库双写」，替换 10 月底已废弃的「写索引必须同时入库，缺一不可」。只影响之后新播种的项目和机器，已有 MEMORY.md 不重写；新项目首轮前缀多 117 字节，约 30 个估算 token。见[播种模板对齐](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md)。
+- **docs_lookup 试点**：`seed/tool` 增加按需查工程决策与本地 Effect 声明的工具，需在工作区 `.redcode/tool` 显式 re-export 才启用；`sync-home` 仍只同步 `sqlite.ts`，默认安装的工具表与出站字节不变。协议回放覆盖文档命中、junction 越界、授权拒绝和版本核对。
+- **TUI 会话用量**：侧栏明细与总额统一读取会话聚合，未命中包含普通未缓存输入和缓存写入，子代理用量单列后计入总额；旧记录用已加载的消息兜底。
+- **热路径**：前缀诊断按位置比较指纹，摘要写回按消息 ID 重读并校验可见分支；Grep 单次搜索复用路径解析，ast_grep 只组装前 150 条详情；流式响应、指令预算和编辑提示按 UTF-8 直接计数；TUI 长会话跳转减少消息查找，桌面 sidecar 降低本地压缩开销。模型可见输出与固定前缀不变。
 
 ### [0.20.11] - 2026-11-30
 
