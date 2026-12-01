@@ -666,7 +666,13 @@ export const layer = Layer.effect(
         mark("conversion")
         // 261125 Red 摘要 head 必须与主请求逐字节一致：主请求不截断工具输出，
         // 这里传 maxChars 会让 head 从第一条长输出起失配，摘要请求命中不到历史缓存。
-        const modelMessages = yield* MessageV2.toModelMessagesEffect(head, model, { stripMedia: true })
+        // 261201 YuQi 已驱逐的图片同理：窗口按主请求看到的整段投影数，head 里被驱逐的图
+        // 换成主请求同款占位符。仍不带图、不多发字节（261104 边界不动）；窗口内未驱逐的图照旧 strip。
+        const modelMessages = yield* MessageV2.toModelMessagesEffect(head, model, {
+          ...MessageV2.mediaEvictionOptions(cfg.experimental),
+          stripMedia: true,
+          evictionInput: evictionScope(view),
+        })
         mark("request")
         requestStartedAt = checkpoint
         const messages = [...modelMessages, {
@@ -1028,7 +1034,12 @@ export const layer = Layer.effect(
       const msgs = structuredClone(selected.head)
       yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
       // 261125 Red 同上：head 与恢复轮逐字节一致，不能截断工具输出。
-      const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, { stripMedia: true })
+      // 261201 YuQi 已驱逐图片的占位符同上，窗口按整段历史数。
+      const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
+        ...MessageV2.mediaEvictionOptions(cfg.experimental),
+        stripMedia: true,
+        evictionInput: evictionScope(history),
+      })
       const ctx = yield* InstanceState.context
       const msg: MessageV2.Assistant = {
         id: MessageID.ascending(),
@@ -1374,6 +1385,17 @@ export const defaultLayer = Layer.suspend(() =>
   ),
 )
 
+// 261201 YuQi 图片驱逐窗口按主请求可见的历史数：排队与待领取输入主请求不发给模型，
+// 也不作压缩边界（planAutomatic 的 latestUser 同口径），数窗口时同样排除。
+function evictionScope(messages: MessageV2.WithParts[]) {
+  return messages.filter(
+    (message) =>
+      !(
+        message.info.role === "user" &&
+        (message.info.delivery === "queued" || message.info.delivery === "pending_steer")
+      ),
+  )
+}
 // 261014 Red 手动压缩不是结束当前任务；已完成/报错的轮次仍保持空闲。
 // 决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md
 function hasUnfinishedTurn(messages: MessageV2.WithParts[], parentID: MessageID) {

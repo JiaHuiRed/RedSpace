@@ -831,6 +831,16 @@ export interface UIMessagesWithTools {
   >
 }
 
+// 261201 YuQi evictionInput：图片驱逐窗口按哪段历史数。压缩摘要只序列化 head 子集，
+// 但主请求是按整段历史从尾部数保留窗口——只看 head 会把早已驱逐的图当成窗口内，
+// 占位符对不上，摘要请求从第一张图起失配。传整段投影即可逐字节对齐，不多发字节。
+export type ModelMessageOptions = {
+  stripMedia?: boolean
+  toolOutputMaxChars?: number
+  keepRecentMedia?: number
+  evictionInput?: WithParts[]
+}
+
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
 //   （工具附件）。只管 image/*——pdf 等非图片附件不占窗口也不驱逐。keepRecent 为空或负数
 //   时整体关闭（返回空集，回放逐字节与关闭前一致）。
@@ -863,7 +873,7 @@ function markEvictedMedia(input: WithParts[], keepRecent: number | undefined): S
 export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   input: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; keepRecentMedia?: number },
+  options?: ModelMessageOptions,
 ) {
   const result: UIMessage[] = []
   const toolNames = new Set<string>()
@@ -932,7 +942,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   //   一会话 15 张用户图 28MB + read 读图附件单条 3-4MB）。驱逐结算于冷缓存序列化点
   //   （会话启动/续接、模型切换、压缩边界——stitchModelMessages 的缓存前缀只认重建），
   //   不在轮中主动打缓存：一张图重读走缓存价，为驱逐提前 bust 一次是全量 miss，得不偿失。
-  const evictedMedia = markEvictedMedia(input, options?.keepRecentMedia)
+  const evictedMedia = markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
   // 261114 Red 跨天日期变更带内注入（决策 B）：system 尾部每轮只报「今天」（prompt.ts
   //   date-per-turn），跨零点/隔天续跑的会话里，模型对「前几轮发生在昨天」没有任何带内
   //   信号——部件时间戳不进上下文。相邻两轮 user 消息的本地日期不同时，在后一轮前插
@@ -1126,13 +1136,11 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const evictedHere = keptAttachments.length !== rawAttachments.length
             const fitted = ImageTokens.fitToolResult(
               {
-                text:
-                  part.state.time.compacted
-                    ? "[Old tool result content cleared]"
-                    : truncateToolOutput(part.state.output, options?.toolOutputMaxChars) +
-                      (evictedHere && !options?.stripMedia ? "\n[historical image attachment removed]" : ""),
-                attachments:
-                  part.state.time.compacted || options?.stripMedia ? [] : keptAttachments,
+                text: part.state.time.compacted
+                  ? "[Old tool result content cleared]"
+                  : truncateToolOutput(part.state.output, options?.toolOutputMaxChars) +
+                    (evictedHere ? "\n[historical image attachment removed]" : ""),
+                attachments: part.state.time.compacted || options?.stripMedia ? [] : keptAttachments,
               },
               model,
               { notice: BUDGET_NOTICE },
@@ -1297,7 +1305,7 @@ export function continuable(message: Assistant & { parts: Part[] }): boolean {
 export const toModelMessagesEffect = Effect.fnUntraced(function* (
   input: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; keepRecentMedia?: number },
+  options?: ModelMessageOptions,
 ) {
   const { messages, tools } = yield* toUIMessages(input, model, options)
   // 260706 Red: yield here so event loop can serve heartbeat + health check before next sync work
@@ -1314,10 +1322,18 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
   return result
 })
 
+// 261201 YuQi 主请求与压缩摘要共用同一份图片保留窗口口径（experimental.mediaEviction，
+// 默认开、窗口 5 张），两边各算各的会让驱逐结果漂移。
+export function mediaEvictionOptions(experimental: { mediaEviction?: { enabled?: boolean; keepRecent?: number } } | undefined) {
+  return experimental?.mediaEviction?.enabled === false
+    ? undefined
+    : { keepRecentMedia: experimental?.mediaEviction?.keepRecent ?? 5 }
+}
+
 export function toModelMessages(
   input: WithParts[],
   model: Provider.Model,
-  options?: { stripMedia?: boolean; toolOutputMaxChars?: number; keepRecentMedia?: number },
+  options?: ModelMessageOptions,
 ): Promise<ModelMessage[]> {
   return Effect.runPromise(toModelMessagesEffect(input, model, options).pipe(Effect.provide(EffectLogger.layer)))
 }

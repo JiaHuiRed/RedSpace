@@ -2279,9 +2279,7 @@ export const layer = Layer.effect(
           // 261024 Red 历史图片驱逐（experimental.mediaEviction，默认开、窗口 5 张）：
           //   结算于冷缓存序列化点（会话启动/续接、模型切换、压缩边界），轮中不主动打
           //   缓存——取舍见 message-v2.ts markEvictedMedia 注释。
-          const mediaEviction = (yield* config.get()).experimental?.mediaEviction
-          const mediaOptions =
-            mediaEviction?.enabled === false ? undefined : { keepRecentMedia: mediaEviction?.keepRecent ?? 5 }
+          const mediaOptions = MessageV2.mediaEvictionOptions((yield * config.get()).experimental)
           const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),

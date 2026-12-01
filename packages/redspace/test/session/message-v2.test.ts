@@ -2807,4 +2807,72 @@ describe("media eviction (keepRecentMedia)", () => {
     expect(flatText(out[0]?.content)).toContain("[Historical image removed: shot.png]")
     expect(hasFilePart(out[0]?.content)).toBe(true)
   })
+ test("evictionInput counts the window on the full history while serializing a head subset", async () => {
+   const full: MessageV2.WithParts[] = [
+     { info: userInfo("m-mev-u7"), parts: [imagePart("m-mev-u7", "p1", "old.png")] },
+     {
+       info: assistantInfo("m-mev-a7", "m-mev-u7"),
+       parts: [{ ...basePart("m-mev-a7", "t"), type: "text", text: "done" }] as MessageV2.Part[],
+     },
+     { info: userInfo("m-mev-u8"), parts: [imagePart("m-mev-u8", "p2", "new.png")] },
+   ]
+   const head = full.slice(0, 2)
+   // 只看 head：old.png 是最近一张，不会驱逐——摘要 head 单独数窗口就会这样错
+   const local = await MessageV2.toModelMessages(head, model, { keepRecentMedia: 1 })
+   expect(hasFilePart(local[0]?.content)).toBe(true)
+   // 按整段历史数：new.png 占了窗口，head 里的 old.png 已驱逐；strip 下也用主请求同款占位符
+   const scoped = await MessageV2.toModelMessages(head, model, {
+     keepRecentMedia: 1,
+     stripMedia: true,
+     evictionInput: full,
+   })
+   expect(flatText(scoped[0]?.content)).toContain("[Historical image removed: old.png]")
+   expect(hasFilePart(scoped[0]?.content)).toBe(false)
+   expect(flatText(scoped[0]?.content).some((t) => t.startsWith("[Attached"))).toBe(false)
+   // 与主请求（不 strip、同窗口）序列化整段历史的前缀逐字节一致
+   const main = await MessageV2.toModelMessages(full, model, { keepRecentMedia: 1 })
+   expect(JSON.stringify(scoped)).toBe(JSON.stringify(main.slice(0, scoped.length)))
+ })
+
+ test("evicted tool-result attachments keep the removal notice under stripMedia", async () => {
+   const assistantID = "m-mev-a8"
+   const toolPart = (pid: string, callID: string) =>
+     ({
+       ...basePart(assistantID, pid),
+       type: "tool",
+       callID,
+       tool: "read",
+       state: {
+         status: "completed",
+         input: { filePath: "x.png" },
+         output: "Image read successfully",
+         title: "Read",
+         metadata: {},
+         time: { start: 0, end: 1 },
+         attachments: [imagePart(assistantID, `${pid}-img`, `${callID}.png`)],
+       },
+     }) as MessageV2.Part
+   const full: MessageV2.WithParts[] = [
+     {
+       info: userInfo("m-mev-u9"),
+       parts: [{ ...basePart("m-mev-u9", "t"), type: "text", text: "compare" }] as MessageV2.Part[],
+     },
+     { info: assistantInfo(assistantID, "m-mev-u9"), parts: [toolPart("old", "call-1"), toolPart("new", "call-2")] },
+   ]
+   // 摘要口径：strip 带图，窗口按整段历史数（最近 1 张 = call-2）
+   const scoped = await MessageV2.toModelMessages(full, model, {
+     keepRecentMedia: 1,
+     stripMedia: true,
+     evictionInput: full,
+   })
+   const results = scoped.filter((m) => m.role === "tool").flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+   const old = JSON.stringify(results.find((r) => (r as { toolCallId?: string }).toolCallId === "call-1"))
+   const recent = JSON.stringify(results.find((r) => (r as { toolCallId?: string }).toolCallId === "call-2"))
+   // 已驱逐：主请求同款 notice，不带附件
+   expect(old).toContain("[historical image attachment removed]")
+   expect(old).not.toContain("file-data")
+   // 窗口内但被 strip：不带附件也没有 notice——这是与主请求的已知分叉点，留待决策
+   expect(recent).not.toContain("file-data")
+   expect(recent).not.toContain("[historical image attachment removed]")
+ })
 })

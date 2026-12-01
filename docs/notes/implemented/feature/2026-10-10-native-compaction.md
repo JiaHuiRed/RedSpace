@@ -282,6 +282,32 @@ native 与 legacy 共用 `hasUnfinishedTurn()`：排除当前标记、旧压缩�
 
 模型可见四问：① 模型输入不变，只修前缀复用的内存表示；② 固定前缀 0 增量；③ 快照不再携带消息，压缩仍只复用 system/tools，消息段按选段重建；④ 无新增注入项。
 
+## 2026-12-01：摘要请求对齐已驱逐图片的占位符
+
+### 复现与取证
+
+`5866d073`（11/25）去掉摘要 head 的工具输出截断后，本机摘要请求命中没有可观测变化。只读 `redcode.db`：11/25 之后 36 次摘要请求，windowed 18 次均值 9.7%，no-blocks 18 次均值 7.5%；换版后 11/30 两条 no-blocks 样本（gpt-6.2-astra 276k、gpt-6.2-sol 268k）仍只命中 system/tools 段约 25k。`flight_request.diagnostics.history` 对后者记 `firstDifference: 0`，历史第 0 条就分叉。该会话第 0 条用户消息带一张剪贴板截图：主请求按 `keepRecentMedia` 把它驱逐成 `[Historical image removed: clipboard]`，摘要路径 `stripMedia` 换成 `[Attached image/png: clipboard]`，两个占位符字面不同，其后全部失配。
+
+### 决策
+
+摘要 head 序列化图片时，驱逐窗口按主请求看到的整段投影视图数（`evictionInput`，排除 queued / pending_steer 输入，与 `planAutomatic` 的 latestUser 同口径）；已被驱逐的图使用主请求同款占位符与 `[historical image attachment removed]` 说明，窗口内未驱逐的图照旧 `stripMedia`。主请求与两条摘要路径共用 `MessageV2.mediaEvictionOptions` 读 `experimental.mediaEviction`。
+
+仍在 11/04 边界内：只摘要选中 `head`，不带图，不多发一个字节——被驱逐的图在两条路径里都是占位符，只是文案对齐。11/04 第 2 条「不为了消息段命中率扩大摘要范围或媒体输入」不动。
+
+### 未做的两块（需修订 11/04 决策，待拍板）
+
+- **head 内窗口内未驱逐的图**：主请求带真图，摘要仍 strip，从该图起失配。对齐要带图，撞「不扩大媒体输入」；收益限于 head 尾段。
+- **窗口化选段的前缀**：`floor > 0` 时主请求是 `[system][活跃块渲染][head]`，摘要是 `[system][head]`，system 之后即分叉，媒体对齐无效。对齐要把活跃块渲染按主请求格式补到摘要请求前面，撞「不扩大摘要范围」；11/25 之后 windowed 样本 18 次、均值 9.7% 是它的代价上限。
+
+### 取舍与模型可见四问
+
+1. 摘要请求里已被驱逐的用户图占位符由 `[Attached <mime>: <name>]` 变为 `[Historical image removed: <name>]`，工具结果里已驱逐的图片附件追加 `[historical image attachment removed]`；窗口内未驱逐的图、工具输出、摘要指令不变。
+2. 字节数近似不变（占位符文案只差几个字节），不新增固定前缀。
+3. 只影响摘要请求自身：首次压缩与合并全吞场景下，摘要请求可从 system/tools 段起继续命中到 head 内第一张未驱逐图之前；主请求前缀不动。
+4. 不新增注入项，摘要输入仍受 `usable()` 预算与选段约束。
+
+验证：`message-v2` 99 pass（新增 `evictionInput` 语义与「与主请求前缀逐字节一致」断言）、`compaction` 110 pass（新增摘要请求占位符用例；11/04 守门用例「excludes pinned media and history outside its incremental window」仍绿）、`context-compaction` 合计 226 pass；typecheck 通过。未重编，未用真实会话验证命中率；`firstDifference` 与 `cacheRead` 的变化待含本改动的版本跑出摘要请求后对照。
+
 ## 2026-11-06：摘要复用 provider 工具定义
 
 会话 `ses_ffe5e5153db4affecLVj0cNFq02H11` 的三次原生摘要均被 OpenAI 拒绝：`apply_patch` 的 function schema 是 string 而非 object。正常主请求发的是 `openai.custom` 工具；摘要剥离执行回调时同时丢掉 `type`、`id` 和 `args`，SDK 将剩下的 string schema 当作普通 function。失败没有提交压缩投影，后续普通请求仍可运行。

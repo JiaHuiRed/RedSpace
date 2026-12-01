@@ -285,10 +285,14 @@ function layer(result: "continue" | "compact") {
   )
 }
 
-function cfg(compaction?: Config.Info["compaction"], agent?: Config.Info["agent"]) {
+function cfg(
+  compaction?: Config.Info["compaction"],
+  agent?: Config.Info["agent"],
+  experimental?: Config.Info["experimental"],
+) {
   const base = Schema.decodeUnknownSync(Config.Info)({}) as Config.Info
   return TestConfig.layer({
-    get: () => Effect.succeed({ ...base, compaction, agent }),
+    get: () => Effect.succeed({ ...base, compaction, agent, ...(experimental ? { experimental } : {}) }),
   })
 }
 
@@ -1189,6 +1193,85 @@ describe("session.compaction.process", () => {
     }))
   })
 
+ itCompaction.instance("native summary reuses the main request's placeholder for evicted images", () => {
+   const responses = llm()
+   let captured: LLM.StreamInput | undefined
+   responses.push(
+     reply("Completed work retained.", (input) => {
+       captured = input
+     }),
+   )
+   return Effect.gen(function* () {
+     const ssn = yield* SessionNs.Service
+     const ctx = yield* TestInstance
+     const chat = yield* ssn.create({ title: "Summary evicted image placeholder" })
+     yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+     // 首条用户消息带图；窗口 1，它早被当前请求的新图挤出保留窗口
+     const first = yield* createUserMessage(chat.id, "Earlier task with a screenshot")
+     yield* ssn.updatePart({
+       id: PartID.ascending(),
+       messageID: first.id,
+       sessionID: chat.id,
+       type: "file",
+       mime: "image/png",
+       filename: "old.png",
+       url: "data:image/png;base64,Zm9v",
+     })
+     const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+     yield* ssn.updatePart({
+       id: PartID.ascending(),
+       messageID: done.id,
+       sessionID: chat.id,
+       type: "text",
+       text: "Completed implementation evidence. ".repeat(500),
+     })
+     const current = yield* createUserMessage(chat.id, "Current task with a fresh screenshot")
+     yield* ssn.updatePart({
+       id: PartID.ascending(),
+       messageID: current.id,
+       sessionID: chat.id,
+       type: "file",
+       mime: "image/png",
+       filename: "new.png",
+       url: "data:image/png;base64,YmFy",
+     })
+     yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+     const messages = yield* ssn.messages({ sessionID: chat.id })
+     expect(
+       yield* SessionCompaction.use.process({
+         parentID: messages.at(-1)!.info.id,
+         messages,
+         sessionID: chat.id,
+         auto: false,
+       }),
+     ).toBe("continue")
+     const wire = JSON.stringify(captured?.messages)
+     // 已驱逐的图用主请求同款占位符，不再是 strip 占位符
+     expect(wire).toContain("[Historical image removed: old.png]")
+     expect(wire).not.toContain("[Attached image/png: old.png]")
+     // 261104 边界不动：摘要请求仍不带图
+     expect(wire).not.toContain("Zm9v")
+     expect(wire).not.toContain("YmFy")
+   }).pipe(
+     withCompaction({
+       llm: responses.layer,
+       provider: wide(),
+       config: cfg(
+         {
+           native: {
+             enabled: true,
+             trigger_tokens: 60000,
+             target_tokens: 40000,
+             reminder_tokens: 54000,
+             summary_max_tokens: 1000,
+           },
+         },
+         undefined,
+         { mediaEviction: { keepRecent: 1 } },
+       ),
+     }),
+   )
+ })
   for (const native of [false, true]) {
     for (const unfinished of [false, true]) {
       itCompaction.instance(`${native ? "native" : "legacy"} manual compaction ${unfinished ? "resumes unfinished work" : "leaves finished work idle"}`, () => {
