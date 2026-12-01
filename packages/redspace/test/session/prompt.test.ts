@@ -1358,6 +1358,33 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
 )
 
 it.instance(
+  "recovers a hy4 text-form stop and runs only the native reissue",
+  () =>
+    Effect.gen(function* () {
+      const { llm, dir } = yield* useServerConfig(providerCfg)
+      const { prompt, sessions, chat } = yield* boot()
+      const file = path.join(dir, "sample.txt")
+      yield* writeText(file, "native read succeeded")
+      yield* llm.text(
+        `Checking.[read<arg_key:6124c78e>filePath</arg_key:6124c78e><arg_value:6124c78e>${file}</arg_value:6124c78e></tool_call:6124c78e></tool_calls:6124c78e>`,
+      )
+      yield* llm.tool("read", { filePath: file })
+      yield* llm.text("Done.")
+      yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text: "Read the sample." }] })
+
+      const requests = yield* llm.inputs
+      expect(requests).toHaveLength(3)
+      expect(JSON.stringify(requests[1].messages)).toContain("Re-issue these call(s)")
+      expect(JSON.stringify(requests[1].messages)).not.toContain("native read succeeded")
+      expect(JSON.stringify(requests[2].messages)).toContain("native read succeeded")
+      const parts = (yield* sessions.messages({ sessionID: chat.id })).flatMap((m) => m.parts)
+      expect(parts.filter((p) => p.type === "tool")).toMatchObject([{ tool: "read", state: { status: "completed" } }])
+      expect(parts.filter((p) => p.type === "text").map((p) => p.text)).toContain("Checking.")
+    }),
+  { config: cfg },
+)
+
+it.instance(
   "generates an automatic session title",
   () =>
     Effect.gen(function* () {

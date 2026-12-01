@@ -80,6 +80,42 @@ function trimValue(raw: string): string {
   return raw.replace(/^\r?\n/, "").replace(/\r?\n$/, "")
 }
 
+function namespacedArg(nsEsc: string, flags: "g" | "y") {
+  return new RegExp(
+    `<arg_key:${nsEsc}>\\s*([A-Za-z0-9_.-]{1,64})\\s*</arg_key:${nsEsc}>\\s*<arg_value:${nsEsc}>\\s*([\\s\\S]*?)\\s*</arg_value:${nsEsc}>`,
+    flags,
+  )
+}
+
+// 261201 YuQi hy4-flash 有时只写 `[工具名`，而两层闭合标签都在。没有开标签作锚，
+// 只收消息末尾完整、连续的一批；任何参数或工具不匹配，宁可保留原文也不请求重发。
+function bareCallSuffix(text: string, known?: ReadonlySet<string>): DetectResult | undefined {
+  const end = /<\/tool_calls:([A-Za-z0-9_.-]{1,64})>\s*$/.exec(text)
+  if (!end) return
+  const start = text.search(/\[[A-Za-z0-9_.-]{1,64}<arg_key:/)
+  if (start === -1 || start >= end.index) return
+  const ns = end[1]
+  const close = `</tool_call:${ns}>`
+  const body = text.slice(start, end.index).trimEnd()
+  if (!body.endsWith(close)) return
+
+  const arg = namespacedArg(ns.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "y")
+  const calls: ParsedCall[] = []
+  for (const item of body.slice(0, -close.length).split(close)) {
+    const open = /^\s*\[([A-Za-z0-9_.-]{1,64})(?=<arg_key:)/.exec(item)
+    if (!open || (known && !known.has(open[1]))) return
+    const params: Record<string, string> = {}
+    arg.lastIndex = open[0].length
+    while (arg.lastIndex < item.length) {
+      const field = arg.exec(item)
+      if (!field || /<\/?(?:arg_key|arg_value|tool_calls?):/.test(field[2])) return
+      params[field[1]] = trimValue(field[2])
+    }
+    calls.push({ name: open[1], params })
+  }
+  return { calls, stripped: text.slice(0, start).trimEnd() }
+}
+
 /**
  * 从一段文本里认出文本态工具调用。
  *
@@ -93,7 +129,11 @@ export function detect(text: string, known?: ReadonlySet<string>): DetectResult 
   const hasArgsForm = text.includes("<args>")
   const hasOrphanForm = text.includes("</tool_calls>")
   const hasNsForm = text.includes("<tool_calls:")
-  if (!hasFunctionForm && !hasArgsForm && !hasOrphanForm && !hasNsForm) return { calls: EMPTY, stripped: text }
+  if (!hasFunctionForm && !hasArgsForm && !hasOrphanForm && !hasNsForm) {
+    const bare = text.includes("</tool_calls:") && bareCallSuffix(text, known)
+    if (bare) return bare
+    return { calls: EMPTY, stripped: text }
+  }
 
   const calls: ParsedCall[] = []
   const cuts: Array<[number, number]> = []
@@ -116,10 +156,7 @@ export function detect(text: string, known?: ReadonlySet<string>): DetectResult 
     const callsBefore = calls.length
     const nsEsc = ns.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     const NS_CALL = new RegExp(`<tool_call:${nsEsc}>\\s*([A-Za-z0-9_.-]{1,64})`, "g")
-    const NS_ARG = new RegExp(
-      `<arg_key:${nsEsc}>\\s*([A-Za-z0-9_.-]{1,64})\\s*</arg_key:${nsEsc}>\\s*<arg_value:${nsEsc}>\\s*([\\s\\S]*?)\\s*</arg_value:${nsEsc}>`,
-      "g",
-    )
+    const NS_ARG = namespacedArg(nsEsc, "g")
     NS_CALL.lastIndex = 0
     for (let call = NS_CALL.exec(body); call !== null; call = NS_CALL.exec(body)) {
       const name = call[1]

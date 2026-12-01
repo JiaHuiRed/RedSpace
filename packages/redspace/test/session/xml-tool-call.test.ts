@@ -278,3 +278,44 @@ describe("detect —— 命名空间 <tool_calls:NS> 形状", () => {
     expect(out.stripped).toBe(text)
   })
 })
+
+describe("detect —— hy4-flash 消息末尾缺开头包裹", () => {
+  const arg = (key: string, value: string) =>
+    `<arg_key:6124c78e>${key}</arg_key:6124c78e><arg_value:6124c78e>${value}</arg_value:6124c78e>`
+  const close = "</tool_call:6124c78e>"
+  const end = "</tool_calls:6124c78e>"
+  const grep = `[grep${arg("pattern", "first")}${arg("path", "a.ts")}${close}`
+
+  test("两个连续 grep 按顺序恢复，各自保留参数", () => {
+    const text = `先查两处。${grep}[grep${arg("pattern", "second")}${arg("path", "b.ts")}${close}${end}`
+    expect(detect(text, TOOLS)).toEqual({
+      calls: [
+        { name: "grep", params: { pattern: "first", path: "a.ts" } },
+        { name: "grep", params: { pattern: "second", path: "b.ts" } },
+      ],
+      stripped: "先查两处。",
+    })
+  })
+
+  test("todowrite 的 JSON 数组保持原样", () => {
+    const todos = JSON.stringify([{ content: "检查样例", status: "pending", priority: "high" }])
+    const text = `开始改。[todowrite${arg("todos", todos)}${close}${end}`
+    expect(detect(text, TOOLS)).toEqual({ calls: [{ name: "todowrite", params: { todos } }], stripped: "开始改。" })
+  })
+
+  for (const [label, body] of [
+    ["不在消息末尾的示例", `${grep}${end}\n这是原始日志。`],
+    ["缺少外层闭合", grep],
+    ["缺少调用闭合", `[grep${arg("pattern", "first")}${end}`],
+    ["调用与外层闭合不同名", `${grep}</tool_calls:other>`],
+    ["参数的命名空间不匹配", `[grep${arg("path", "a.ts").replace("</arg_key:6124c78e>", "</arg_key:other>")}${close}${end}`],
+    ["参数值未闭合", `[grep${arg("path", "a.ts").replace("</arg_value:6124c78e>", "")}${close}${end}`],
+    ["未知工具混在批次中", `${grep}[unknown${arg("path", "b.ts")}${close}${end}`],
+    ["说明文字混在闭合标签之间", `${grep} 这条没有执行。${end}`],
+  ]) {
+    test(`${label}：不重试，不改写正文空白`, () => {
+      const text = `  诊断样本：\n\n\n${body}\n`
+      expect(detect(text, TOOLS)).toEqual({ calls: [], stripped: text })
+    })
+  }
+})
