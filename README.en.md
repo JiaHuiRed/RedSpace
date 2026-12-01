@@ -44,7 +44,7 @@ RedSpace uses the [MIT License](LICENSE).
 
 ## 💙 Acknowledgments
 
-RedSpace grew out of RedCode and retains code, copyright notices, and commit history from [OpenCode](https://github.com/anomalyco/opencode). Thank you to the contributors to both projects.
+RedSpace was previously named RedCode in this repository. It retains code, copyright notices, and commit history from [OpenCode](https://github.com/anomalyco/opencode). Thank you to the OpenCode contributors.
 
 <p align="center">
   <img src="docs/assets/chi-portrait.webp" height="180" alt="Chi, the project mascot">

@@ -1,6 +1,6 @@
 # 更新日志
 
-本文件记录 RedCode 的所有重要变更。
+本文件记录 RedSpace 的所有重要变更。
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
