@@ -127,6 +127,18 @@ it.live("InstanceBootstrap uses project directory for non-git worktree", () =>
   }),
 )
 
+it.live("scaffolded project MEMORY states document-first ownership, not the retired dual-write rule", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped({ bare: true })
+    yield* (yield* InstanceStore.Service).load({ directory: dir })
+
+    // 模板曾落后于 261026 的正文归属口径；锁住新项目播种产物不再带回「全文入库」旧规则。
+    const memory = yield* Effect.promise(() => Bun.file(path.join(dir, ".redcode", "MEMORY.md")).text())
+    expect(memory).toContain("`.redcode/docs/`")
+    expect(memory).not.toContain("缺一不可")
+  }),
+)
+
 it.live("a registered companion workspace shares config without scaffolding engineering memory", () =>
   Effect.gen(function* () {
     const temp = yield* tmpdirScoped({ bare: true })
