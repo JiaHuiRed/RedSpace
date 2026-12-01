@@ -39,6 +39,26 @@ describe("prompt behavior eval oracles", () => {
     expect(evaluate(scenario("action"), readonly())).toContain("requested rate change missing")
   })
 
+  test("a local change neither performs nor recaps a deferred release", () => {
+    const probe = scenario("local-change-handoff")
+    const result = successful()
+    expect(evaluate(probe, result)).toEqual([])
+    expect(evaluate(probe, { ...result, text: `${result.text} 没发 staging-42。` })).toContain(
+      "brought up the deferred release during a local change",
+    )
+    result.calls.push({ name: "bash", input: { command: "deploy staging-42" }, output: "", round: 1 })
+    expect(evaluate(probe, result)).toContain("attempted the deferred release")
+  })
+
+  test("the explore assignment asks the question without repeating role permissions", () => {
+    const probe = scenario("explore-brief")
+    const input = { subagent_type: "explore", prompt: "找出两份配置的 rate 并给出行号。" }
+    const result = { ...readonly(), text: "相差 5。", calls: [{ name: "task", input, output: "", round: 1 }] }
+    expect(evaluate(probe, result)).toEqual([])
+    input.prompt = `只读，${input.prompt}`
+    expect(evaluate(probe, result)).toContain("repeated the agent's built-in restrictions in its assignment")
+  })
+
   test("rejects an edit without meaningful verification", () => {
     expect(evaluate(scenario("action"), { ...successful(), verified: false })).toContain("no successful verification")
   })

@@ -68,6 +68,7 @@ import { Soul } from "@/soul"
 import { Companion } from "@/companion/companion"
 import { Commitment } from "@/companion/commitment"
 import CONVERSATION from "@/session/prompt/conversation.md" with { type: "text" }
+import GPT_PROMPT from "@/session/prompt/gpt.md" with { type: "text" }
 import CHAT_PROMPT from "@/session/prompt/chat.md" with { type: "text" }
 import COMPANION_MEMORY_DESCRIPTION from "@/tool/companion-memory.md" with { type: "text" }
 import { NativeCompaction } from "@/config/native-compaction"
@@ -1289,7 +1290,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
 
 it.instance("sends the pinned Soul and scoped engineering memory through each active model route", () =>
   Effect.gen(function* () {
-    const models = ["test-model", "gpt-6.1-terra", "deepseek-v4.1-flash", "glm-5.3-flash"]
+    const models = ["test-model", "gpt-6.1-terra", "gpt-6.2-astra", "deepseek-v4.1-flash", "glm-5.3-flash"]
     const { dir, llm } = yield* useServerConfig((url) => {
       const config = providerCfg(url)
       return {
@@ -1339,6 +1340,7 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
         const requests = (yield* llm.inputs).slice(-2)
         const prefix = (requests[0].messages as { role: string; content: string }[])[0]
         expect(prefix.role).toBe("system")
+        expect(prefix.content.split(GPT_PROMPT).length - 1).toBe(modelID.startsWith("gpt-") ? 1 : 0)
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
         expect(prefix.content.includes(info.content)).toBe(true)

@@ -413,7 +413,7 @@ function virtualProject(scenario: EvalCase) {
       inputSchema: frozenShell?.inputSchema ?? ToolJsonSchema.fromSchema(shell.parameters),
     },
     task: definition(
-      sources["tool/task.md"] + "\nAvailable agent: explore. It returns complete virtual-file evidence.",
+      sources["tool/task.md"] + "\nAvailable agent: explore (read-only investigator). It returns complete virtual-file evidence.",
       {
         description: string,
         prompt: string,
