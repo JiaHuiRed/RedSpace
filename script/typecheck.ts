@@ -4,18 +4,26 @@
 // 改动的基线同样崩，与改了什么无关。崩溃表现是 Go runtime panic 而非类型错误，于是
 // pre-push 的全仓 typecheck 门禁被它一格拖红，正常改动也推不上去。
 //
-// 策略：先跑 tsgo（快）；只有在**识别为崩溃**时才回退到 node_modules 里的 TypeScript 5.x
-// 重跑一遍，并以后者的结论为准。真正的类型错误不触发回退，直接原样透出——回退只用来
-// 兜"编译器自己挂了"，不用来掩盖代码问题。
-//
 // 261031 Red 小内存机器跳过 tsgo：16GB 机器上 tsgo 100% OOM（多次实测），每次 typecheck
 // 都要先等 tsgo 跑到崩溃再回退，纯白等。按**总**物理内存门控而不是可用内存——总内存是
 // 机器属性不会波动，行为确定；可用内存会导致同一次改动有时试 tsgo 有时不试。32GB 以下
 // 直接用 TS5，32GB 及以上保留 tsgo 快路径（OOM 仍有回退兜底）。
 // 261108 Red 32GB 机器 os.totalmem() 报 31.8GB（固件/集显硬件保留），精确字节比较把它判成
 // 小内存。物理内存按 4GB 粒度装，先取整到标称容量再比。
+//
+// 261201 Red 修正 261031 的取舍：tsgo 的瓶颈不是时间而是**提交内存**。
+//   在 packages/redspace 实测（本机 31.8GB + 固定 32GB 页面文件，提交上限 63.8GB）：
+//     tsgo            16.0s  工作集 4.8GB  提交 24.3GB
+//     TS5 冷跑        114s   工作集 4.3GB  提交 4.4GB
+//     TS5 增量热跑    11.8s  工作集 2.7GB  提交 2.7GB
+//   tsgo 只省几秒，却让一次门禁占掉提交上限的三分之一。Windows 在提交耗尽时记
+//   Resource-Exhaustion-Detector 2004 并关闭失去响应的程序（12/01 实测 tsc 18GB 与
+//   NBA2K27 9.6GB 同时在场），与游戏或大任务并行会直接闪退。
+//   因此默认改走 TS5 + 增量：热跑比 tsgo 还快，冷跑慢一次。需要 tsgo 时设
+//   REDCODE_TYPECHECK_TSGO=1 显式开启，它崩溃仍回退 TS5。
+import { createHash } from "node:crypto"
 import { spawnSync } from "child_process"
-import { existsSync, readdirSync } from "fs"
+import { existsSync, mkdirSync, readdirSync } from "fs"
 import os from "os"
 import path from "path"
 
@@ -37,27 +45,7 @@ const root = repoRoot(process.cwd())
 const exe = process.platform === "win32" ? ".exe" : ""
 const args = ["--noEmit", "--pretty", "false", ...process.argv.slice(2)]
 
-const skipPrimary = totalMemGb < TSGO_MIN_TOTAL_MEM_GB
-if (skipPrimary) {
-  console.warn(
-    `[typecheck] 标称物理内存 ${totalMemGb}GB（os 报 ${(os.totalmem() / 1024 ** 3).toFixed(1)}GB）< ${TSGO_MIN_TOTAL_MEM_GB}GB，tsgo 在小机器上已知必 OOM（261031 实测），直接用 TypeScript 5.x`,
-  )
-}
-
-const primaryBin = root ? path.join(root, "node_modules", ".bin", `tsc${exe}`) : `tsc${exe}`
-const primary = skipPrimary ? undefined : spawnSync(primaryBin, args, { encoding: "utf8", shell: false })
-const primaryOut = primary ? `${primary.stdout ?? ""}${primary.stderr ?? ""}` : ""
-
-if (primary?.status === 0) process.exit(0)
-
-if (primary && !CRASH.test(primaryOut) && primary.error === undefined) {
-  // 真类型错误：原样输出，别回退
-  process.stdout.write(primaryOut)
-  process.exit(primary.status ?? 1)
-}
-
-// 崩溃了（或按内存跳过了 tsgo）—— 找一份 5.x 重跑
-const fallback = (() => {
+function typescript5() {
   if (!root) return undefined
   const dir = path.join(root, "node_modules", ".bun")
   const candidates = readdirSync(dir)
@@ -69,18 +57,41 @@ const fallback = (() => {
     if (existsSync(bin)) return bin
   }
   return undefined
-})()
-
-if (!fallback) {
-  process.stderr.write(`tsgo 崩溃且找不到可用的 TypeScript 5.x 兜底：\n${primaryOut}`)
-  process.exit(primary?.status ?? 2)
 }
 
-// 用 node 跑，不用 process.execPath —— 在 bun 下那是 bun.exe，跑 tsc 的 CLI 会异常退出
-if (!skipPrimary) {
-  console.warn(`[typecheck] tsgo 崩溃，回退到 ${path.relative(root!, fallback)} 重跑`)
+function runTs5() {
+  const bin = typescript5()
+  if (!bin) {
+    process.stderr.write("typecheck: 找不到 TypeScript 5.x；catalog 需保留一份 5.x 供 tsgo 兜底\n")
+    process.exit(2)
+  }
+  // 增量缓存按 cwd 分桶：多包并发 typecheck 各自一份，互不覆盖。
+  const cache = root ? path.join(root, "node_modules", ".cache", "redcode-typecheck") : undefined
+  if (cache) mkdirSync(cache, { recursive: true })
+  const info = cache && path.join(cache, `${createHash("sha256").update(process.cwd()).digest("hex").slice(0, 12)}.tsbuildinfo`)
+  const executed = spawnSync("node", [bin, ...args, ...(info ? ["--incremental", "--tsBuildInfoFile", info] : [])], {
+    encoding: "utf8",
+    shell: false,
+  })
+  process.stdout.write(`${executed.stdout ?? ""}`)
+  process.stderr.write(`${executed.stderr ?? ""}`)
+  process.exit(executed.status ?? 1)
 }
-const second = spawnSync("node", [fallback, ...args], { encoding: "utf8", shell: false })
-process.stdout.write(`${second.stdout ?? ""}`)
-process.stderr.write(`${second.stderr ?? ""}`)
-process.exit(second.status ?? 1)
+
+if (process.env.REDCODE_TYPECHECK_TSGO !== "1" || totalMemGb < TSGO_MIN_TOTAL_MEM_GB) runTs5()
+
+const primaryBin = path.join(root!, "node_modules", ".bin", `tsc${exe}`)
+const primary = spawnSync(primaryBin, args, { encoding: "utf8", shell: false })
+const primaryOut = `${primary.stdout ?? ""}${primary.stderr ?? ""}`
+
+if (primary.status === 0) process.exit(0)
+
+if (!CRASH.test(primaryOut) && primary.error === undefined) {
+  // 真类型错误：原样输出，别回退
+  process.stdout.write(primaryOut)
+  process.exit(primary.status ?? 1)
+}
+
+// 261201 Red tsgo 是可选快路径；它崩了就交回 TS5，结论以后者为准。
+console.warn("[typecheck] tsgo 崩溃，回退到 TypeScript 5.x 重跑")
+runTs5()

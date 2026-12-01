@@ -10,6 +10,7 @@
 
 ### [Unreleased]
 
+- **类型检查内存**：`script/typecheck.ts` 默认改走 TypeScript 5.x 增量缓存。tsgo 在这台机器上只快几秒，却提交约 24 GB 虚拟内存（TS5 约 4.3 GB），与游戏或大任务并行会触发 Windows 资源耗尽并关闭失去响应的程序。增量后热跑约 10 秒、冷跑约 134 秒；需要 tsgo 时设 `REDCODE_TYPECHECK_TSGO=1`。见[类型检查内存](docs/notes/implemented/bug-fix/2026-12-01-typecheck-memory.md)。
 - **Chat 相邻原话**：`session_query` 可按命中原话带出同一会话前后各最多两条原始消息，补足「还是第二个吧」这类回复的上下文。仅限同伙伴主 Chat，整包沿用原预算。加载新代码后新建 Chat 可用 `include_neighbors: true`，旧会话的工具快照不刷新。system 不变，工具声明缩短 2 字节（估算仍为 445 token）；新工具表从该声明的首处差异起可能重建缓存。见[伙伴历史召回](docs/notes/implemented/feature/2026-11-17-companion-session-recall.md#2026-12-01-精确锚点的相邻原话)。
 - **新项目记忆模板**：新播种的项目 `.redcode/MEMORY.md` 与全局 `~/.redcode/MEMORY.md` 模板改为「完整正文优先放文档，MEMORY 只留摘要与索引；没有文档承接的独立教训才入库双写」，替换 10 月底已废弃的「写索引必须同时入库，缺一不可」。只影响之后新播种的项目和机器，已有 MEMORY.md 不重写；新项目首轮前缀多 117 字节，约 30 个估算 token。见[播种模板对齐](docs/notes/implemented/architecture/2026-10-19-memory-v4-batch-a-b.md)。
 - **压缩摘要的图片占位符**：摘要请求对已被驱逐的历史图片改用与主请求相同的占位符和移除说明，不再因文案不同从第一张图起丢失前缀缓存；仍只摘要选中段、不带图、不多发字节。本机 11/30 两条样本此前只命中 system/tools 段约 25k，历史第 0 条即分叉，真实命中改善待含本改动的版本实测。见[摘要对齐已驱逐图片](docs/notes/implemented/feature/2026-10-10-native-compaction.md)。
