@@ -1106,6 +1106,92 @@ it.live("companion continuity keeps the half of a turn that a memory call did no
   }),
 )
 
+it.live("companion Chat reads neighboring original choices after finding an exact history hit", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const llm = yield* TestLLMServer
+    yield* Effect.gen(function* () {
+      const { profile } = yield* (yield* Companion.Service).initialize()
+      yield* ensureDir(path.join(profile.directory, ".git"))
+      yield* writeConfig(profile.directory, providerCfg(llm.url))
+      yield* Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const earlier = yield* sessions.create({ title: "Two choices", mode: "chat", companionID: profile.id })
+        yield* Effect.addFinalizer(() => sessions.remove(earlier.id).pipe(Effect.orDie))
+        const choices = "第一个选山间木屋，第二个选海边灯塔。"
+        yield* llm.text(choices)
+        yield* prompt.prompt({
+          sessionID: earlier.id,
+          model: ref,
+          parts: [{ type: "text", text: "给我两个周末目的地吧。" }],
+        })
+        yield* llm.text("好，就这么定。")
+        yield* prompt.prompt({
+          sessionID: earlier.id,
+          model: ref,
+          parts: [{ type: "text", text: "还是第二个吧" }],
+        })
+        const history = yield* sessions.messages({ sessionID: earlier.id })
+        const anchor = history
+          .filter((message) => message.info.role === "user")
+          .flatMap((message) => message.parts)
+          .find((part) => part.type === "text" && part.text === "还是第二个吧")
+        if (!anchor) throw new Error("Expected the original choice message")
+        // Archived chats are searchable but are not injected by the new-chat continuity bootstrap.
+        yield* sessions.setArchived({ sessionID: earlier.id, time: Date.now() })
+
+        const next = yield* sessions.create({ title: "Recall the choice", mode: "chat", companionID: profile.id })
+        yield* Effect.addFinalizer(() => sessions.remove(next.id).pipe(Effect.orDie))
+        const start = (yield* llm.inputs).length
+        yield* llm.tool("session_query", { operation: "search", query: "还是第二个吧", role: "user" })
+        yield* llm.tool("session_query", {
+          operation: "read",
+          session_id: earlier.id,
+          part_id: anchor.id,
+          include_neighbors: true,
+        })
+        yield* llm.text("第二个是海边灯塔。")
+        yield* prompt.prompt({
+          sessionID: next.id,
+          model: ref,
+          parts: [{ type: "text", text: "我上次说还是第二个吧，选的是什么？" }],
+        })
+        const requests = (yield* llm.inputs).slice(start)
+        expect(requests).toHaveLength(3)
+        expect(JSON.stringify(requests[0].messages)).not.toContain("海边灯塔")
+        const search = (requests[1].messages as { role: string; content: string }[]).findLast(
+          (message) => message.role === "tool",
+        )
+        if (!search) throw new Error("Expected search evidence on the provider wire")
+        expect(JSON.parse(search.content).results).toContainEqual(
+          expect.objectContaining({ partID: anchor.id, role: "user", text: "还是第二个吧" }),
+        )
+        expect(JSON.stringify(requests[1].messages)).not.toContain("海边灯塔")
+        const read = (requests[2].messages as { role: string; content: string }[]).findLast(
+          (message) => message.role === "tool",
+        )
+        if (!read) throw new Error("Expected read evidence on the provider wire")
+        expect(read.content).toContain('"neighbors":')
+        expect(JSON.parse(read.content)).toMatchObject({
+          partID: anchor.id,
+          role: "user",
+          text: "还是第二个吧",
+          neighbors: expect.arrayContaining([expect.objectContaining({ role: "assistant", text: choices })]),
+        })
+        expect(JSON.stringify(requests[0].tools)).toContain("include_neighbors")
+        for (const request of requests.slice(1)) {
+          expect((request.messages as unknown[])[0]).toEqual((requests[0].messages as unknown[])[0])
+          expect(request.tools).toEqual(requests[0].tools)
+        }
+      }).pipe(provideInstance(profile.directory))
+    }).pipe(
+      Effect.provideService(Companion.directory, path.join(directory, "companions")),
+      Effect.provideService(Soul.directory, path.join(directory, "souls")),
+    )
+  }),
+)
+
 it.live("companion Chat recalls history, selectively saves a memory, and keeps Code separate", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()

@@ -12,6 +12,7 @@ import { MessageTable, PartTable, SessionTable } from "@/session/session.sql"
 import { ProviderID, ModelID } from "@/provider/schema"
 import * as Database from "@/storage/db"
 import { Parameters, resolve, run, SessionQueryTool } from "@/tool/session-query"
+import { Token } from "@/util/token"
 import * as Tool from "@/tool/tool"
 import * as Truncate from "@/tool/truncate"
 import { TestInstance } from "../fixture/fixture"
@@ -65,6 +66,47 @@ function query(args: typeof Parameters.Type, directory = "*", options = limits) 
     run(
       db,
       resolve({ ...args, directory: args.directory ?? directory }, directory, current, options),
+      new AbortController().signal,
+    ),
+  )
+}
+
+function chat(sessionID: SessionID, companionID: string) {
+  Database.use((db) =>
+    db
+      .update(SessionTable)
+      .set({ mode: "chat", companion_id: companionID })
+      .where(eq(SessionTable.id, sessionID))
+      .run(),
+  )
+}
+
+function context(sessionID: SessionID, permissions: string[] = []) {
+  return {
+    sessionID,
+    messageID: MessageID.ascending(),
+    agent: "build",
+    abort: new AbortController().signal,
+    messages: [],
+    metadata: () => Effect.void,
+    ask: (request) =>
+      Effect.sync(() => {
+        permissions.push(`${request.permission}:${request.patterns[0]}`)
+      }),
+  } satisfies Tool.Context
+}
+
+function readWithNeighbors(sessionID: SessionID, partID: PartID, options = limits, directory = "*") {
+  return Database.use((db) =>
+    run(
+      db,
+      resolve(
+        { operation: "read", session_id: sessionID, part_id: partID, include_neighbors: true },
+        directory,
+        current,
+        options,
+        "mira",
+      ),
       new AbortController().signal,
     ),
   )
@@ -476,6 +518,265 @@ describe("session_query", () => {
     }),
   )
 
+  // 261201 Red 第 2 项：bound main Chat 的 read 可以围绕精确锚点读前后各两条原始消息。
+  // 验收场景：旧对话里助手给两个选项，下一条用户说「还是第二个吧」；新会话搜到后要能读回选项。
+  it.instance("reads up to two original messages before and after a bound main Chat anchor", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const caller = yield* sessions.create({})
+      const earlier = yield* sessions.create({})
+      chat(caller.id, "mira")
+      chat(earlier.id, "mira")
+      const before2 = yield* add(earlier.id, 1, "更早的一句")
+      const before1 = yield* add(earlier.id, 2, "选项一：银色丝线。选项二：金色缎带。", "assistant")
+      const anchor = yield* add(earlier.id, 3, "还是第二个吧")
+      const after1 = yield* add(earlier.id, 4, "好，那就金色缎带。", "assistant")
+      const after2 = yield* add(earlier.id, 5, "谢谢")
+      const beyond = yield* add(earlier.id, 6, "不客气", "assistant")
+      const tool = yield* Tool.init(yield* SessionQueryTool)
+      const permissions: string[] = []
+      const ctx = context(caller.id, permissions)
+      const found = JSON.parse((yield* tool.execute({ operation: "search", query: "还是第二个吧" }, ctx)).output)
+      expect(found.results.map((hit: { partID: string }) => hit.partID)).toEqual([anchor.partID])
+      const read = JSON.parse(
+        (yield* tool.execute(
+          {
+            operation: "read",
+            session_id: earlier.id,
+            part_id: anchor.partID,
+            role: "user",
+            after: 3,
+            before: 4,
+            include_neighbors: true,
+          },
+          ctx,
+        )).output,
+      )
+      expect(permissions).toEqual(["session_query:companion:mira", "session_query:companion:mira"])
+      expect(read).toMatchObject({
+        sessionID: earlier.id,
+        messageID: anchor.messageID,
+        partID: anchor.partID,
+        role: "user",
+        createdAt: 3,
+        offset: 0,
+        text: "还是第二个吧",
+        neighborsTruncated: false,
+      })
+      expect(read.nextOffset).toBeUndefined()
+      expect(read.neighbors.map((part: { partID: string }) => part.partID)).toEqual(
+        [before2, before1, after1, after2].map((row) => row.partID),
+      )
+      expect(read.neighbors[1]).toMatchObject({
+        messageID: before1.messageID, role: "assistant", createdAt: 2, offset: 0, text: "选项一：银色丝线。选项二：金色缎带。",
+      })
+      expect(JSON.stringify(read)).not.toContain(beyond.partID)
+      const plain = JSON.parse(
+        (yield* tool.execute({ operation: "read", session_id: earlier.id, part_id: anchor.partID }, ctx)).output,
+      )
+      expect(plain).not.toHaveProperty("neighbors")
+      expect(plain).not.toHaveProperty("neighborsTruncated")
+      expect(plain.text).toBe("还是第二个吧")
+    }),
+  )
+
+  // 261201 Red：邻居按消息数取，不是按 part 数；同一时间戳按 message ID 破平局，
+  // 同一消息里的多个 text part 全部保留并按 part ID 升序。
+  it.instance("orders neighbors by message time and ID and counts messages instead of parts", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const caller = yield* sessions.create({})
+      const earlier = yield* sessions.create({})
+      chat(caller.id, "mira")
+      chat(earlier.id, "mira")
+      const first = yield* add(earlier.id, 10, "同刻第一句")
+      const second = yield* add(earlier.id, 10, "同刻第二句", "assistant")
+      const anchor = yield* add(earlier.id, 10, "同刻锚点")
+      const fourth = yield* add(earlier.id, 10, "同刻第四句", "assistant")
+      const fifth = yield* add(earlier.id, 10, "同刻第五句")
+      const extra = yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: second.messageID,
+        sessionID: earlier.id,
+        type: "text",
+        text: "同刻第二句的第二分片",
+      })
+      const tool = yield* Tool.init(yield* SessionQueryTool)
+      const read = JSON.parse(
+        (yield* tool.execute(
+          { operation: "read", session_id: earlier.id, part_id: anchor.partID, include_neighbors: true },
+          context(caller.id),
+        )).output,
+      )
+      expect(read.neighbors.map((neighbor: { partID: string }) => neighbor.partID)).toEqual([
+        first.partID,
+        second.partID,
+        extra.id,
+        fourth.partID,
+        fifth.partID,
+      ])
+    }),
+  )
+
+  // 261201 Red：邻居不放宽目录/伙伴/会话/分支约束，role/after/before 只过滤锚点。
+  it.instance("refuses neighbor reads outside the bound main Chat and keeps neighbors within companion scope", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const caller = yield* sessions.create({})
+      const earlier = yield* sessions.create({})
+      const foreign = yield* sessions.create({})
+      const other = yield* sessions.create({})
+      const code = yield* sessions.create({})
+      const child = yield* sessions.create({ parentID: caller.id })
+      for (const session of [caller, earlier, child]) chat(session.id, "mira")
+      chat(foreign.id, "other")
+      chat(other.id, "mira")
+      const before = yield* add(earlier.id, 1, "mira 的前一句")
+      const anchor = yield* add(earlier.id, 2, "mira 的锚点")
+      const after = yield* add(earlier.id, 3, "mira 的后一句", "assistant")
+      const foreignRow = yield* add(foreign.id, 2, "别人的锚点")
+      const otherBefore = yield* add(other.id, 1, "别人的前一句")
+      const otherAfter = yield* add(other.id, 3, "别人的后一句", "assistant")
+      const codeRow = yield* add(code.id, 2, "Code 的锚点")
+      const tool = yield* Tool.init(yield* SessionQueryTool)
+      const ctx = context(caller.id)
+      const synthetic = yield* add(earlier.id, 4, "注入的提醒")
+      const ignored = yield* add(earlier.id, 5, "被忽略的文本")
+      const summary = yield* add(earlier.id, 6, "摘要回声", "assistant")
+      Database.use((db) => {
+        db.update(PartTable)
+          .set({ data: sql`json_set(${PartTable.data}, '$.synthetic', true)` })
+          .where(eq(PartTable.id, synthetic.partID))
+          .run()
+        db.update(PartTable)
+          .set({ data: sql`json_set(${PartTable.data}, '$.ignored', true)` })
+          .where(eq(PartTable.id, ignored.partID))
+          .run()
+        db.update(MessageTable)
+          .set({ data: sql`json_set(${MessageTable.data}, '$.summary', true)` })
+          .where(eq(MessageTable.id, summary.messageID))
+          .run()
+      })
+      const toolPart = yield* sessions.updatePart({
+        id: PartID.ascending(),
+        messageID: before.messageID,
+        sessionID: earlier.id,
+        type: "tool",
+        callID: "neighbor-tool",
+        tool: "companion_memory",
+        state: {
+          status: "completed",
+          input: {},
+          output: "工具结果",
+          title: "",
+          metadata: {},
+          time: { start: 1, end: 2 },
+        },
+      })
+      const args = { operation: "read" as const, session_id: earlier.id, part_id: anchor.partID, include_neighbors: true }
+      const read = JSON.parse((yield* tool.execute(args, ctx)).output)
+      expect(read.neighbors.map((neighbor: { partID: string }) => neighbor.partID)).toEqual([before.partID, after.partID])
+      expect(JSON.stringify(read)).not.toContain(otherAfter.partID)
+      const denied = yield* tool.execute(args, {
+        ...ctx,
+        ask: () => Effect.die(new Error("personal history denied")),
+      }).pipe(Effect.exit)
+      expect(denied._tag).toBe("Failure")
+      const rejected = [
+        { args: { operation: "read" as const, session_id: foreign.id, part_id: foreignRow.partID }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: otherBefore.partID }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: PartID.make("prt_missing") }, ctx },
+        { args: { operation: "read" as const, session_id: code.id, part_id: codeRow.partID }, ctx: context(code.id) },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: anchor.partID }, ctx: context(child.id) },
+        { args: { operation: "search" as const, query: "mira" }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: synthetic.partID }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: ignored.partID }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: summary.partID }, ctx },
+        { args: { operation: "read" as const, session_id: earlier.id, part_id: toolPart.id }, ctx },
+      ]
+      for (const item of rejected) {
+        const exit = yield* tool
+          .execute({ ...item.args, include_neighbors: true }, item.ctx)
+          .pipe(Effect.exit)
+        expect(exit._tag).toBe("Failure")
+      }
+    }),
+  )
+
+  // 261201 Red：整包字节/token 预算共享，锚点优先；邻居放不下显式标 truncated，
+  // 每个截断 text 的 nextOffset 仍是码点偏移。scanLimit 卡住邻居扫描时同样标记。
+  it.instance("shares one output budget between anchor and neighbors and marks budget or scan truncation", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const caller = yield* sessions.create({})
+      const earlier = yield* sessions.create({})
+      chat(caller.id, "mira")
+      chat(earlier.id, "mira")
+      const before2 = yield* add(earlier.id, 1, "更早前文😀".repeat(200), "assistant")
+      const before1 = yield* add(earlier.id, 2, "前文😀".repeat(400), "assistant")
+      const anchor = yield* add(earlier.id, 3, "锚点")
+      const after1 = yield* add(earlier.id, 4, "后文😀".repeat(400), "assistant")
+      const after2 = yield* add(earlier.id, 5, "更后后文😀".repeat(200), "assistant")
+      const budget = NativeCompaction.resolve({ read_max_bytes: 1024, read_max_tokens: 256 })
+      const read = yield* readWithNeighbors(earlier.id, anchor.partID, budget)
+      if (!("neighbors" in read) || !read.neighbors) throw new Error("Expected neighbor read result")
+      expect(Buffer.byteLength(JSON.stringify(read))).toBeLessThanOrEqual(1024)
+      expect(read.text).toBe("锚点")
+      expect(read.neighborsTruncated).toBe(true)
+      expect(read.neighbors.length).toBeGreaterThan(0)
+      expect(read.neighbors.length).toBeLessThan(4)
+      for (const neighbor of read.neighbors) {
+        expect(neighbor.text).not.toContain("\uFFFD")
+        expect(neighbor.offset).toBe(0)
+        if (neighbor.nextOffset !== undefined) {
+          expect(neighbor.nextOffset).toBe(neighbor.offset + Array.from(neighbor.text).length)
+        }
+      }
+
+      // 很长的锚点先保住自己（可截断），邻居全部放不下也不吞预算错误。
+      const long = yield* add(earlier.id, 6, "长锚点".repeat(400))
+      const squeezed = yield* readWithNeighbors(earlier.id, long.partID, budget)
+      if (!("neighbors" in squeezed) || !squeezed.neighbors) throw new Error("Expected neighbor read result")
+      expect(Buffer.byteLength(JSON.stringify(squeezed))).toBeLessThanOrEqual(1024)
+      expect(squeezed.text.length).toBeGreaterThan(0)
+      expect("长锚点".repeat(400).startsWith(squeezed.text)).toBe(true)
+      expect(squeezed.nextOffset).toBe(Array.from(squeezed.text).length)
+      expect(squeezed.neighborsTruncated).toBe(true)
+
+      const tiny = NativeCompaction.resolve({ read_max_bytes: 64, read_max_tokens: 16 })
+      const exit = yield* readWithNeighbors(earlier.id, anchor.partID, tiny).pipe(Effect.exit)
+      expect(exit._tag).toBe("Failure")
+
+      // Both directions spend the same scan budget; the nearest preceding choice comes first.
+      const scan = NativeCompaction.resolve({ max_messages: 1 })
+      const limited = yield* readWithNeighbors(earlier.id, anchor.partID, scan)
+      if (!("neighbors" in limited) || !limited.neighbors) throw new Error("Expected neighbor read result")
+      expect(limited.neighbors.map((neighbor) => neighbor.partID)).toEqual([before1.partID])
+      expect(limited.neighborsTruncated).toBe(true)
+      expect(JSON.stringify(limited)).not.toContain(before2.partID)
+      expect(JSON.stringify(limited)).not.toContain(after1.partID)
+      expect(JSON.stringify(limited)).not.toContain(after2.partID)
+    }),
+  )
+
+  it.instance("marks a single sliced neighbor and observes a tighter token budget than the byte budget", () =>
+    Effect.gen(function* () {
+      const session = yield* (yield* Session.Service).create({})
+      chat(session.id, "mira")
+      const previous = yield* add(session.id, 1, "a".repeat(9000), "assistant")
+      const anchor = yield* add(session.id, 2, "choice")
+      for (const budget of [limits, NativeCompaction.resolve({ read_max_bytes: 8192, read_max_tokens: 220 })]) {
+        const result = yield* readWithNeighbors(session.id, anchor.partID, budget)
+        expect(result).toMatchObject({
+          text: "choice",
+          neighborsTruncated: true,
+          neighbors: [expect.objectContaining({ partID: previous.partID, nextOffset: expect.any(Number) })],
+        })
+        expect(Token.estimate(JSON.stringify(result))).toBeLessThanOrEqual(budget.readMaxTokens)
+      }
+    }),
+  )
+
   // 261122 Red 第三批：session_id 仍受目录作用域约束（跨目录需显式传目录），
   // HTTP 端点改为传入会话记录的目录，让请求头形态不再参与比较。
   test("validates required fields, time bounds, literal queries and cursor scope", () => {
@@ -493,5 +794,19 @@ describe("session_query", () => {
     expect(() => resolve({ operation: "search", query: "x", cursor }, ".", current, limits)).toThrow(
       "different search filters",
     )
+    expect(() => resolve({ operation: "search", query: "x", include_neighbors: true }, ".", current, limits)).toThrow(
+      "only available for read",
+    )
+    expect(() =>
+      resolve(
+        { operation: "read", session_id: current, part_id: PartID.make("prt_anchor"), include_neighbors: true },
+        ".",
+        current,
+        limits,
+      ),
+    ).toThrow("bound main Chat")
+    expect(() =>
+      resolve({ operation: "search", query: "x", include_neighbors: false }, ".", current, limits),
+    ).not.toThrow()
   })
 })
