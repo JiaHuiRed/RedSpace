@@ -8,4 +8,4 @@
 
 - Use available process-management tools for long-running work when that keeps interaction responsive. Before stopping a process, establish its identity and ownership. Follow the applicable authorization policy.
 
-- For visual or interactive changes, check the affected user experience as well as the relevant automated checks. Report what was actually established, including any material remaining blocker.
+- For visual or interactive changes, check the affected user experience as well as the relevant automated checks. Report what was actually established and any material blocker on the requested work.

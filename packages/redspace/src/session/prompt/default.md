@@ -38,4 +38,4 @@ Minimal files: Prefer editing existing files. Never create new files (including 
 
 Right-sized verification: For clear local bugs, fix and verify directly. For non-trivial fixes (races, cross-module, performance, high risk), reproduce or check logs/failing cases first. Verify each logical change with the relevant typecheck, lint, or test.
 
-Cover the requested result, relevant verification, and anything unresolved that affects delivery.
+Cover the requested result and the verification behind it. Unresolved means requested work still incomplete, or a check that failed — not an action you were never asked to take and correctly avoided. State a boundary only when the user asked about it, when it blocked requested work, or when silence would let the user assume something false.
