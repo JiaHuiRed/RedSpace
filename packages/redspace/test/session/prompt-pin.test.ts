@@ -161,6 +161,19 @@ describe("prompt-pin", () => {
     expect(JSON.stringify(pin!.messages)).toBe(JSON.stringify(Object.fromEntries(parts)))
   })
 
+  // 261202 图片驱逐结算跨进程保留：重开后必须沿用同一批 part key，不能按新尾部重数。
+  test("驱逐集合往返：冷恢复读回同一批 part key", async () => {
+    PromptPin.save({ sessionID: "ses_e", tools: defs(), mcpGuide: undefined, evicted: ["prt_a", "prt_b"] })
+    await PromptPin.flush()
+    expect(PromptPin.load("ses_e")?.evicted).toEqual(["prt_a", "prt_b"])
+  })
+
+  test("没有驱逐集合时字段不出现", async () => {
+    PromptPin.save({ sessionID: "ses_e", tools: defs(), mcpGuide: undefined })
+    await PromptPin.flush()
+    expect(PromptPin.load("ses_e")?.evicted).toBeUndefined()
+  })
+
   test("没有消息快照时字段不出现（旧调用方行为不变）", async () => {
     PromptPin.save({ sessionID: "ses_m", tools: defs(), mcpGuide: undefined })
     await PromptPin.flush()

@@ -1986,6 +1986,7 @@ export const layer = Layer.effect(
           messages: new Map(Object.entries(diskMessages?.messages ?? {})),
           transformed: new Set(diskMessages?.transformed),
           nativeRevision,
+          evicted: new Set(diskMessages?.evicted ?? []),
         }
         _caches.msgPin.set(sessionID, pinnedMessages)
 
@@ -2280,6 +2281,17 @@ export const layer = Layer.effect(
           //   结算于冷缓存序列化点（会话启动/续接、模型切换、压缩边界），轮中不主动打
           //   缓存——取舍见 message-v2.ts markEvictedMedia 注释。
           const mediaOptions = MessageV2.mediaEvictionOptions((yield * config.get()).experimental)
+
+          // 261202 图片驱逐跨进程结算：冷恢复沿用 pin 里的集合，只把本轮新滑出窗口的图并进去。
+          // 重开后按当前历史尾部重数会换掉同一张图的去留（实测同一会话重启首轮 62% vs 98%）：
+          // 关前用的是进程内缓存的列表，恢复后是从库里全量重建的列表，长度一变驱逐集合就变。
+          const evictedBefore = pinnedMessages.evicted.size
+          if (mediaOptions) {
+            for (const id of MessageV2.markEvictedMedia(modelHistory, mediaOptions.keepRecentMedia))
+              pinnedMessages.evicted.add(id)
+          }
+          const evictedChanged = pinnedMessages.evicted.size > evictedBefore
+          const evictionOptions = mediaOptions && { ...mediaOptions, evictedMedia: pinnedMessages.evicted }
           const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
@@ -2296,7 +2308,7 @@ export const layer = Layer.effect(
               : coldPin
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
-            MessageV2.toModelMessagesEffect(modelHistory, model, mediaOptions),
+            MessageV2.toModelMessagesEffect(modelHistory, model, evictionOptions),
             sessionSoul(sessionID, soulID, souls),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
@@ -2342,7 +2354,7 @@ export const layer = Layer.effect(
             cachedSystem.companionRevision = companionRevision
           }
           // 261122 Red 冷组装和消息更新只写一次，把同一轮的系统段、工具和历史一起替换。
-          if (!cachedSystem || newlyPinned > 0) {
+          if (!cachedSystem || newlyPinned > 0 || evictedChanged) {
             const tools = _caches.tools.get(sessionID)?.defs
             if (tools)
               PromptPin.save({
@@ -2353,6 +2365,7 @@ export const layer = Layer.effect(
                 messages: pinnedMessages.messages,
                 transformed: pinnedMessages.transformed,
                 nativeRevision,
+                evicted: [...pinnedMessages.evicted],
               })
           }
           // 261007 Red tool-result 配对净化：steer 场景下单侧缓存拼接曾让同一批 tool-result

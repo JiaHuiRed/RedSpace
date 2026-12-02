@@ -839,12 +839,14 @@ export type ModelMessageOptions = {
   toolOutputMaxChars?: number
   keepRecentMedia?: number
   evictionInput?: WithParts[]
+  /** 已结算的驱逐集合；传入后不再重算，避免重启改变同一段历史的序列化。 */
+  evictedMedia?: ReadonlySet<string>
 }
 
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
 //   （工具附件）。只管 image/*——pdf 等非图片附件不占窗口也不驱逐。keepRecent 为空或负数
 //   时整体关闭（返回空集，回放逐字节与关闭前一致）。
-function markEvictedMedia(input: WithParts[], keepRecent: number | undefined): Set<string> {
+export function markEvictedMedia(input: WithParts[], keepRecent: number | undefined): Set<string> {
   if (keepRecent === undefined || keepRecent < 0) return new Set()
   const evicted = new Set<string>()
   let seen = 0
@@ -942,7 +944,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   //   一会话 15 张用户图 28MB + read 读图附件单条 3-4MB）。驱逐结算于冷缓存序列化点
   //   （会话启动/续接、模型切换、压缩边界——stitchModelMessages 的缓存前缀只认重建），
   //   不在轮中主动打缓存：一张图重读走缓存价，为驱逐提前 bust 一次是全量 miss，得不偿失。
-  const evictedMedia = markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
+  const evictedMedia =
+    options?.evictedMedia ?? markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
   // 261114 Red 跨天日期变更带内注入（决策 B）：system 尾部每轮只报「今天」（prompt.ts
   //   date-per-turn），跨零点/隔天续跑的会话里，模型对「前几轮发生在昨天」没有任何带内
   //   信号——部件时间戳不进上下文。相邻两轮 user 消息的本地日期不同时，在后一轮前插

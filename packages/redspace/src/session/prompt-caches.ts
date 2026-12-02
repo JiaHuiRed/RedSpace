@@ -21,6 +21,9 @@ type MessagePinCache = {
   messages: Map<string, unknown[]>
   transformed: Set<string>
   nativeRevision?: string
+  /** 261202 图片驱逐结算：一张图被判驱逐后固定下来，冷恢复沿用，不在重开后按新的
+   *  尾部重数——重数会让同一段历史换个序列化，把整条前缀打断。 */
+  evicted: Set<string>
 }
 type ModelMessagesCache = { sessionID: string; modelKey: string; messages: ModelMessage[] }
 type ToolCache = { sessionID: string; defs: Map<string, { description: string; inputSchema: unknown }> }

@@ -50,6 +50,8 @@ export interface Pin {
   transformed?: string[]
   /** 快照对应的 native compaction 版本；不匹配时整份消息快照作废。 */
   nativeRevision?: string
+  /** 已结算的图片驱逐 part key。冷恢复原样沿用，不再按当前历史尾部重数。 */
+  evicted?: string[]
 }
 
 // 261029 Red 路径可覆盖（测试隔离）：每次取值而非模块加载时定，照 prefix-probe 的模式
@@ -100,6 +102,7 @@ export function load(sessionID: string): Pin | undefined {
       else if (!Object.values(parsed.messages).every((parts) => Array.isArray(parts))) delete parsed.messages
     }
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
+    if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
     return parsed
   } catch {
     // 损坏的 pin 直接弃用：下次冷组装会用新内容覆盖它
@@ -168,6 +171,7 @@ export function save(input: {
   messages?: Map<string, unknown[]>
   transformed?: ReadonlySet<string>
   nativeRevision?: string
+  evicted?: readonly string[]
 }): void {
   const pin: Pin = {
     version: VERSION,
@@ -180,6 +184,7 @@ export function save(input: {
     ...(input.system && isSystemPin(input.system) ? { system: input.system } : {}),
     ...(input.messages ? packMessages(input.messages, input.transformed) : {}),
     ...(input.nativeRevision !== undefined ? { nativeRevision: input.nativeRevision } : {}),
+    ...(input.evicted?.length ? { evicted: [...input.evicted] } : {}),
   }
   writes++
   // 261029 Red prune 判定在入队时定格：队列任务运行时再读全局会拿到终值，

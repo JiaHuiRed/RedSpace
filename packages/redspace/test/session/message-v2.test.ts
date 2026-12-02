@@ -2750,6 +2750,35 @@ describe("media eviction (keepRecentMedia)", () => {
     expect(hasFilePart(out[1]?.content)).toBe(true)
   })
 
+  // 261202 跨进程驱逐结算：恢复后再按当前历史尾部重数，会让关前保住的图在重开后消失，
+  // 同一段历史的序列化整段变化，前缀缓存从那里断开。沿用已结算集合即可保持稳定。
+  test("reuses a settled eviction set instead of recounting after the tail grows", async () => {
+    const base: MessageV2.WithParts[] = [
+      { info: userInfo("m-mev-r1"), parts: [imagePart("m-mev-r1", "p1", "a.png")] },
+      { info: userInfo("m-mev-r2"), parts: [imagePart("m-mev-r2", "p2", "b.png")] },
+    ]
+    const settled = MessageV2.markEvictedMedia(base, 1)
+    expect([...settled]).toEqual(["prt_p1"])
+
+    const grown: MessageV2.WithParts[] = [
+      ...base,
+      { info: userInfo("m-mev-r3"), parts: [imagePart("m-mev-r3", "p3", "c.png")] },
+    ]
+
+    // 现数窗口 1：a 和 b 都要给新图让位
+    const recounted = await MessageV2.toModelMessages(grown, model, { keepRecentMedia: 1 })
+    expect(flatText(recounted[1]?.content)).toContain("[Historical image removed: b.png]")
+
+    // 沿用已结算集合：只有 a 被驱逐，b 留在原位，重开前后一致
+    const reused = await MessageV2.toModelMessages(grown, model, {
+      keepRecentMedia: 1,
+      evictedMedia: settled,
+    })
+    expect(flatText(reused[0]?.content)).toContain("[Historical image removed: a.png]")
+    expect(flatText(reused[1]?.content).some((t) => t.includes("Historical image removed"))).toBe(false)
+    expect(hasFilePart(reused[1]?.content)).toBe(true)
+  })
+
   test("evicts old tool-result image attachments and says so in the output", async () => {
     const assistantID = "m-mev-a"
     const toolPart = (pid: string, callID: string) =>

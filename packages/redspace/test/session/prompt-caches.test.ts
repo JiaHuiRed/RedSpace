@@ -29,6 +29,7 @@ function seed(sessionID: string) {
     sessionID,
     messages: new Map([["m1", [{ type: "text", text: "hi" }]]]),
     transformed: new Set(),
+    evicted: new Set(),
   })
   PromptCaches.modelMsgs.set(
     sessionID,
