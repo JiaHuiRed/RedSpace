@@ -65,6 +65,29 @@ test("finds current project evidence, observes edits, and keeps private or redir
   ).rejects.toThrow("read permission denied")
 })
 
+test("ranks the version named in the query ahead of a filename that sorts first", async () => {
+  await using tmp = await tmpdir()
+  const older = "docs/notes/implemented/a-cache.md"
+  const newer = "docs/notes/implemented/z-cache.md"
+  await Bun.write(path.join(tmp.path, older), "# 参数\n\nEngine-7.1-Nova 缓存说明。")
+  await Bun.write(path.join(tmp.path, newer), "# 参数\n\nEngine-7.2-Nova 缓存说明。")
+  const firstNote = async (query: string) => {
+    const result = output(await lookup.execute({ query }, context(tmp.path)))
+    return result.slice(result.indexOf("\n\n") + 2, result.indexOf("\n\n") + 82)
+  }
+
+  // 同分时文件名把旧版排在前面，写明确版本就该压过它。
+  for (const query of ["7.2nova 缓存", "7.2 nova 缓存", "engine-7.2-nova 缓存"]) {
+    expect(await firstNote(query)).toStartWith(newer)
+  }
+  // 不写版本就维持原排序，不替用户挑版本。
+  expect(await firstNote("nova 缓存")).toStartWith(older)
+
+  // 7.20 不是 7.2：只找到其他版本时保留真实出处，不冒充精确命中。
+  await Bun.write(path.join(tmp.path, newer), "# 参数\n\nEngine-7.20-Nova 缓存说明。")
+  expect(await firstNote("7.2 nova 缓存")).toStartWith(older)
+})
+
 test("selects the exact locked Effect declaration and reports a mismatch without returning it", async () => {
   await using tmp = await tmpdir()
   await Bun.write(path.join(tmp.path, "bun.lock"), '{"packages":{"effect":["effect@4.0.5", ""],},}')

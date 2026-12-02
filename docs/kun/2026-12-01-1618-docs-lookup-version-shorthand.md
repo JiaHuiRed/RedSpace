@@ -1,8 +1,10 @@
 # docs_lookup：保留口语查询里的版本号
 
-状态：提案。基线：`9cad47d`。复放了源码的分词、单文档命中与同状态排序；未跑完整工具或付费模型。
+状态：已实施（261202）。基线：`9cad47d`。复放了源码的分词、单文档命中与同状态排序；未跑完整工具或付费模型。
 
-问「7.2nova 缓存」，想查的是 7.2，不是随便一篇 Nova 笔记。当前试点分词有时会把版本切碎，最后由文件名决定先看到哪一版。**先把它做成现有试点的一条负样本；完整工具复现后，再改项目文档排序。**
+实施：`seed/tool/docs_lookup.ts` 给命中标 `versionMatch`——版本号取 `\d+(?:\.\d+)+`，前后加边界，`7.20` 不算 `7.2`；排序时该标记排在 `rank` 之前，只在 `source: "project"` 生效，`queryTerms` 未改动。测试见 `packages/redspace/test/tool/docs-lookup.test.ts`「ranks the version named in the query ahead of a filename that sorts first」。
+
+问「7.2nova 缓存」，想查的是 7.2，不是随便一篇 Nova 笔记。当前试点分词有时会把版本切碎，最后由文件名决定先看到哪一版。**已按下方最小改法落地，负样本保留在测试里。**
 
 ## 可复放的基线
 

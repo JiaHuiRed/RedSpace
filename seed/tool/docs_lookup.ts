@@ -17,7 +17,7 @@ const NOTE_STATUS = /^(?:docs\/notes\/)(implemented|proposed|rejected|archived)\
 const HISTORY_QUERY = /历史|旧版|旧方案|否决|histor(?:y|ical)|archived|rejected/iu
 
 type Candidate = { file: string; label: string; status?: string }
-type Hit = Candidate & { heading: string; line: number; end: number; text: string; score: number }
+type Hit = Candidate & { heading: string; line: number; end: number; text: string; score: number; versionMatch?: boolean }
 
 const slash = (value: string) => value.split(path.sep).join("/")
 const exists = (file: string) =>
@@ -126,6 +126,18 @@ function scoreText(value: string, phrase: string, terms: string[]) {
   const lower = value.toLowerCase()
   if (lower.includes(phrase)) return 16 + terms.length
   return terms.reduce((total, word) => total + (lower.includes(word) ? (/^[a-z]/u.test(word) ? 3 : 1) : 0), 0)
+}
+
+// A version named in the query must beat a filename that merely sorts first. Boundaries keep
+// 7.20 from being read as 7.2, and unversioned queries keep their current order untouched.
+const VERSION = /\d+(?:\.\d+)+/gu
+
+function requestedVersions(query: string) {
+  return [...new Set(query.match(VERSION) ?? [])]
+}
+
+function mentionsVersion(text: string, version: string) {
+  return new RegExp(`(?<![\\d.])${version.replaceAll(".", "\\.")}(?![\\d.])`, "u").test(text)
 }
 
 function excerptAt(lines: string[], index: number, declaration: boolean) {
@@ -258,6 +270,7 @@ export default tool({
       )
     const hits: Hit[] = []
     let partial = false
+    const wanted = source === "project" ? requestedVersions(query) : []
     for (const candidate of files) {
       ctx.abort.throwIfAborted()
       const info = await stat(candidate.file)
@@ -267,7 +280,7 @@ export default tool({
       }
       const text = await readFile(candidate.file, { encoding: "utf8", signal: ctx.abort })
       const hit = bestHit(candidate, text, query, qualified?.[2])
-      if (hit) hits.push(hit)
+      if (hit) hits.push(wanted.some((version) => mentionsVersion(text, version)) ? { ...hit, versionMatch: true } : hit)
     }
 
     const history = HISTORY_QUERY.test(query)
@@ -275,7 +288,12 @@ export default tool({
       if (hit.status === "archived" || hit.status === "rejected") return hit.score + (history ? 12 : -12)
       return hit.score + (!history && hit.status === "implemented" ? 12 : 0)
     }
-    hits.sort((a, b) => rank(b) - rank(a) || a.label.localeCompare(b.label))
+    hits.sort(
+      (a, b) =>
+        Number(b.versionMatch === true) - Number(a.versionMatch === true) ||
+        rank(b) - rank(a) ||
+        a.label.localeCompare(b.label),
+    )
     const { output, count } = render(hits, selected.version, partial)
     return {
       title: source === "effect" ? `Effect ${selected.version}` : "Project documentation",
