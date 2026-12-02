@@ -590,7 +590,10 @@ export const defaultLayer = Layer.suspend(() =>
 //
 // 挂起率与任务重量强相关：7 步的任务 8 次挂 1 次，13–24 步的任务 4 次挂 3 次 ——
 // 长会话正是日常形态，所以这条值得单独修。
-export const FIRST_EVENT_TIMEOUT = Duration.seconds(75)
+// 261202 Red 75→90：劣质代理下大请求（长上下文带图）首字节常在 75–90 秒之间，
+// 原门限把本可以成功的请求判死；90 秒仍远小于 reasoningStall 默认 300 秒。
+export const FIRST_EVENT_TIMEOUT_MS = 90_000
+export const FIRST_EVENT_TIMEOUT = Duration.millis(FIRST_EVENT_TIMEOUT_MS)
 
 // 首事件之后，两个事件之间允许的最大静默。推理模型在思考段可能长时间不吐字，
 // 所以给得比首事件更宽；它要挡的是"永远不再来"，不是"来得慢"。
@@ -604,7 +607,7 @@ const WATCHDOG_TICK = Duration.seconds(5)
 export class FirstEventTimeoutError extends Error {
   readonly _tag = "FirstEventTimeoutError"
   constructor() {
-    super("LLM 请求 75 秒内未收到首个响应事件（网络挂起或网关无响应），已中断")
+    super(`LLM 请求 ${FIRST_EVENT_TIMEOUT_MS / 1000} 秒内未收到首个响应事件（网络挂起或网关无响应），已中断`)
     this.name = "FirstEventTimeoutError"
   }
 }

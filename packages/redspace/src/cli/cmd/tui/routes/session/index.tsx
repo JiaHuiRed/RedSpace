@@ -42,6 +42,7 @@ import type {
 } from "@redcode-ai/sdk/v2"
 import { useLocal } from "@tui/context/local"
 import { Locale } from "@/util/locale"
+import { FIRST_EVENT_TIMEOUT_MS } from "@/session/llm"
 import type { Tool } from "@/tool/tool"
 import type { ReadTool } from "@/tool/read"
 import type { WriteTool } from "@/tool/write"
@@ -2301,6 +2302,8 @@ export function UserMessage(props: {
 // 之间的这段空窗，实时显示已等待秒数。DeepSeek high 档服务端 reasoning 可长达 1-2 分钟不吐字，
 // 这段既不计入 reasoning duration（part.time.start 从首个 reasoning delta 才起算）也无任何反馈，
 // 界面全静止看着像卡死——这里补上实时计时，让「漫长等待」可见。
+// 261202 Red：原文案只有「等待模型响应 · 秒数」，用户分不清是在等首字节、在重试还是已经卡死。
+// 现在写明阶段、超时上限与重试进度；重试状态从 session_status 读，与底部状态栏同源。
 // 261013 Red 压缩摘要不进普通消息列表，输入区常驻显示当前尝试、模型与耗时。
 export function CompactingIndicator(props: { sessionID: string }) {
   const sync = useSync()
@@ -2332,15 +2335,30 @@ export function CompactingIndicator(props: { sessionID: string }) {
   )
 }
 
-function WaitingForModel(props: { start: number; label?: string }) {
+function WaitingForModel(props: { start: number; label?: string; sessionID?: string }) {
   const { theme } = useTheme()
+  const sync = useSync()
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 1000)
   onCleanup(() => clearInterval(timer))
   const elapsed = createMemo(() => Locale.duration(Math.max(0, now() - props.start)))
+  const retry = createMemo(() => {
+    const status = props.sessionID ? sync.data.session_status[props.sessionID] : undefined
+    return status?.type === "retry" ? status : undefined
+  })
+  const text = createMemo(() => {
+    if (props.label) return `${props.label} · ${elapsed()}`
+    const r = retry()
+    if (!r) {
+      const limit = `${Math.round(FIRST_EVENT_TIMEOUT_MS / 1000)}s`
+      return `等待上游首字节 · 已等 ${elapsed()} · ${limit} 无响应将中断重试`
+    }
+    const wait = Math.max(0, Math.round((r.next - now()) / 1000))
+    return `${r.message} · 第 ${r.attempt} 次${wait > 0 ? ` · ${wait}s 后重发` : ""} · 已等 ${elapsed()}`
+  })
   return (
     <box paddingLeft={3} marginTop={1} flexShrink={0}>
-      <Spinner color={theme.textMuted}>{(props.label ?? "等待模型响应") + " · " + elapsed()}</Spinner>
+      <Spinner color={theme.textMuted}>{text()}</Spinner>
     </box>
   )
 }
@@ -2484,7 +2502,7 @@ export function AssistantMessage(props: {
         </box>
       </Show>
       <Show when={props.parts.length === 0 && !props.message.time.completed && !props.message.error}>
-        <WaitingForModel start={props.message.time.created} />
+        <WaitingForModel start={props.message.time.created} sessionID={props.message.sessionID} />
       </Show>
       <Show when={props.parts.some((x) => x.type === "tool" && x.tool === "task")}>
         <box paddingTop={1} paddingLeft={3}>
