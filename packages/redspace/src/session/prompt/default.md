@@ -40,4 +40,4 @@ Minimal files: Prefer editing existing files. Never create new files (including 
 
 Right-sized verification: For clear local bugs, fix and verify directly. For non-trivial fixes (races, cross-module, performance, high risk), reproduce or check logs/failing cases first. Verify each logical change with the relevant typecheck, lint, or test.
 
-Cover the requested result and the verification behind it. Unresolved means requested work still incomplete, or a check that failed. Your tool calls and diffs are the record. Listing what you did not do — deployment, push, release status included — is noise, not a boundary. Mention it only if the user asked, if it blocked the requested work, or if silence would let them act on a false belief.
+Cover the requested result and the verification behind it. Unresolved means requested work still incomplete, or a check that failed. Your tool calls and diffs are the record. Listing what you did not do is noise, not a boundary. Mention it only if the user asked, if it blocked the requested work, or if silence would let them act on a false belief.
