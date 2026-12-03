@@ -135,6 +135,47 @@ description: Skill for dirs test.
     ),
   )
 
+  // 261203 Karina 同名 skill 的胜出者必须只由发现顺序决定。此前解析与赋值在同一次
+  // 并发 forEach 里，谁后读完谁覆盖，同一个仓库两次启动可能拿到不同副本。
+  it.live("resolves duplicate skill names by discovery order, not by read timing", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Promise.all([
+              // 发现顺序：configDirs（.redcode）在前，配置 skills.paths 在后。
+              Bun.write(
+                path.join(dir, ".redcode", "skill", "dup-skill", "SKILL.md"),
+                `---
+name: dup-skill
+description: Config dir copy.
+---
+`,
+              ),
+              Bun.write(
+                path.join(dir, "extra-skills", "dup-skill", "SKILL.md"),
+                `---
+name: dup-skill
+description: Extra path copy.
+---
+`,
+              ),
+            ]),
+          )
+
+          const skill = yield* Skill.Service
+          // 两份都必须被发现，否则这条用例证明不了覆盖顺序。
+          const dirs = yield* skill.dirs()
+          expect(dirs).toContain(path.join(dir, ".redcode", "skill", "dup-skill"))
+          expect(dirs).toContain(path.join(dir, "extra-skills", "dup-skill"))
+
+          const item = yield* skill.get("dup-skill")
+          expect(item?.description).toBe("Extra path copy.")
+        }),
+      { git: true, config: { skills: { paths: ["extra-skills"] } } },
+    ),
+  )
+
   it.live("discovers multiple skills from .redcode/skill/ directory", () =>
     provideTmpdirInstance(
       (dir) =>
