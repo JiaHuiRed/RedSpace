@@ -106,6 +106,14 @@ import type {
   GlobalEventResponses,
   GlobalHealthErrors,
   GlobalHealthResponses,
+  GlobalReminderActionErrors,
+  GlobalReminderActionResponses,
+  GlobalReminderAnnounceErrors,
+  GlobalReminderAnnounceResponses,
+  GlobalReminderCreateErrors,
+  GlobalReminderCreateResponses,
+  GlobalReminderListErrors,
+  GlobalReminderListResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
   InstanceDisposeErrors,
@@ -643,6 +651,102 @@ export class Config extends HeyApiClient {
   }
 }
 
+export class Reminder extends HeyApiClient {
+  public list<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalReminderListResponses, GlobalReminderListErrors, ThrowOnError>({
+      url: "/global/reminder",
+      ...options,
+    })
+  }
+
+  public create<ThrowOnError extends boolean = false>(
+    parameters?: {
+      text?: string
+      schedule?:
+        | {
+            kind: "once"
+            at: number
+          }
+        | {
+            kind: "weekly"
+            weekday: number
+            hour: number
+            minute: number
+            zone: string
+          }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "body", key: "text" },
+            { in: "body", key: "schedule" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      GlobalReminderCreateResponses,
+      GlobalReminderCreateErrors,
+      ThrowOnError
+    >({
+      url: "/global/reminder",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  public action<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+      action?: "pause" | "resume" | "run" | "delete"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "id" },
+            { in: "body", key: "action" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      GlobalReminderActionResponses,
+      GlobalReminderActionErrors,
+      ThrowOnError
+    >({
+      url: "/global/reminder/{id}/action",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  public announce<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).post<
+      GlobalReminderAnnounceResponses,
+      GlobalReminderAnnounceErrors,
+      ThrowOnError
+    >({ url: "/global/reminder/announce", ...options })
+  }
+}
+
 export class Global extends HeyApiClient {
   /**
    * Get health
@@ -707,6 +811,11 @@ export class Global extends HeyApiClient {
   private _config?: Config
   get config(): Config {
     return (this._config ??= new Config({ client: this.client }))
+  }
+
+  private _reminder?: Reminder
+  get reminder(): Reminder {
+    return (this._reminder ??= new Reminder({ client: this.client }))
   }
 }
 

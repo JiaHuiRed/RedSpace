@@ -26,6 +26,7 @@ import { OpenApi } from "effect/http-api"
 import { TestLLMServer } from "../../lib/llm-server"
 import { Database } from "../../../src/storage/db"
 import { ContextSnapshot } from "../../../src/session/context-snapshot"
+import { Reminder } from "../../../src/reminder/reminder"
 import { Companion } from "../../../src/companion/companion"
 import { ProjectID } from "../../../src/project/schema"
 import { FlightRequestTable } from "../../../src/session/flight-request.sql"
@@ -76,6 +77,65 @@ function stepPart(sessionID: string, messageID: string, data: object) {
 }
 
 const scenarios: Scenario[] = [
+  http.protected
+    .get("/global/reminder", "global.reminder.list")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      array(body.reminders)
+      array(body.history)
+    }),
+  http.protected
+    .post("/global/reminder", "global.reminder.create")
+    .global()
+    .mutating()
+    .at((ctx) => ({
+      path: "/global/reminder",
+      headers: ctx.headers(),
+      body: {
+        text: "Exercise reminder",
+        schedule: { kind: "once", at: Date.now() + 60000 },
+      },
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.text === "Exercise reminder", "created reminder text")
+    }),
+  http.protected
+    .post("/global/reminder/{id}/action", "global.reminder.action")
+    .global()
+    .mutating()
+    .seeded(() =>
+      Effect.sync(() =>
+        Reminder.create(
+          {
+            text: "Run now",
+            schedule: { kind: "once", at: Date.now() + 60000 },
+          },
+          Date.now(),
+        )!,
+      ),
+    )
+    .at((ctx) => ({ path: `/global/reminder/${ctx.state.id}/action`, headers: ctx.headers(), body: { action: "run" } }))
+    .json(200, (body) => {
+      check(body === true, "manual run accepted")
+    }),
+  http.protected
+    .post("/global/reminder/announce", "global.reminder.announce")
+    .global()
+    .mutating()
+    .seeded(() =>
+      Effect.sync(() => {
+        const now = Date.now()
+        Reminder.create({ text: "Delivered once", schedule: { kind: "once", at: now - 1 } }, now - 2)
+        Reminder.tick(now)
+      }),
+    )
+    .at((ctx) => ({ path: "/global/reminder/announce", headers: ctx.headers() }))
+    .json(200, (body) => {
+      array(body)
+      check(body.length === 1, "only one pending announcement")
+    }),
   http.protected
     .post("/companion", "companion.create")
     .mutating()

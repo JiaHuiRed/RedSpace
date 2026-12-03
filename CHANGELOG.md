@@ -8,6 +8,10 @@
 
 ---
 
+### [Unreleased]
+
+- **定时提醒**：桌面与 Web 支持一次性和每周提醒、暂停、恢复、立即运行及送达记录。服务重启后合并错过的轮次，多客户端只弹一次；纯提醒不调用模型。见[定时提醒](docs/notes/implemented/feature/2026-12-03-scheduled-reminders.md)。
+
 ### [0.20.12] - 2026-12-01
 
 - **提示词与派单**：本地改动的回报不再提已搁置的发布话题，删掉无条件进度播报。派单按调查与实现分开交代，explore 删去与权限层重复的只读禁令，execute 回传改动文件与实际检查。按 `estimateReporting`，default 减 7、gpt 加 45、conversation 加 14、task 加 58、explore 减 55、execute 加 10 个估算 token。系统文本从 default 的 Parallel 段起失效一次；暴露 task 的请求另因工具描述与 explore 简介变化。见 [提示词对照](docs/Visual/2026-12-01-prompt-diff.html)。
