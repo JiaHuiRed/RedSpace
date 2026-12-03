@@ -1827,6 +1827,9 @@ export default function Page() {
       await halt(input.sessionID)
         .then(() => sdk.client.session.revert(input))
         .then((result) => {
+          // 261203 YuQi SDK 默认不抛错，409/500 以 { error } 解析成功返回；
+          // 旧逻辑只认 result.data，失败时乐观回滚不回退、不提示。
+          if (result.error) throw result.error
           if (result.data) merge(result.data)
         })
         .catch((err) => {
@@ -1875,6 +1878,7 @@ export default function Page() {
 
       await task
         .then((result) => {
+          if (result.error) throw result.error
           if (result.data) merge(result.data)
         })
         .catch((err) => {

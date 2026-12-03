@@ -32,10 +32,23 @@ export function formatServerError(error: unknown, translate?: Translator, fallba
   const resourceMessage =
     parseReadableResourceError(error, translate) ?? parseReadableResourceError(unwrapped, translate)
   if (resourceMessage) return resourceMessage
+  // 261203 YuQi 服务端 typed error 统一是 { name, data: { message } }。此前只有 config/provider
+  // 两种特例被解析，SessionBusy 这类都掉到「Unknown error」——撤销撞 409 时用户看不到原因。
+  const named = namedErrorMessage(unwrapped)
+  if (named) return named
   if (error instanceof Error && error.message) return error.message
   if (typeof error === "string" && error) return error
   if (fallback) return fallback
   return tr(translate, "error.chain.unknown", "Unknown error")
+}
+
+function namedErrorMessage(error: unknown) {
+  if (typeof error !== "object" || error === null || !("data" in error)) return
+  const data = error.data
+  if (typeof data !== "object" || data === null || !("message" in data)) return
+  const message = data.message
+  if (typeof message !== "string" || !message) return
+  return message
 }
 
 function unwrapNamedError(error: unknown): unknown {
