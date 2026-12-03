@@ -281,21 +281,12 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* 261115 Red UX-16：全批已审的收尾态 */
-  [data-slot="session-review-reviewed-progress"][data-done] {
-    color: var(--syntax-success, var(--text-strong));
+  /* 261115 Red A-UX-04：全批审完的收尾汇总（文件数 + 增删行合计）。
+     261203 YuQi：唯一完成卡置于滚动区外，不随长列表滚走；外层继承宿主容器内边距。 */
+  [data-slot="session-review-complete-wrap"] {
+    flex-shrink: 0;
   }
 
-  [data-slot="session-review-all-reviewed"] {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 64px 0;
-    font-size: var(--font-size-base, 13px);
-    color: var(--text-weak);
-  }
-
-  /* 261115 Red A-UX-04：全批审完的收尾汇总（文件数 + 增删行合计）。 */
   [data-slot="session-review-complete"] {
     display: flex;
     align-items: center;

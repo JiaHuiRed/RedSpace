@@ -343,21 +343,20 @@ export function CompanionChatFrame(props: {
         <button
           type="button"
           class="companion-search"
-          aria-pressed={ui.archived}
           onClick={() => setUI({ archived: !ui.archived, query: "", submitted: "" })}
         >
           <Icon name="archive" />
-          {language.t("home.sessions.archived.toggle")}
+          {language.t(ui.archived ? "home.sessions.archived.back" : "home.sessions.archived.toggle")}
         </button>
         <nav class="companion-history" aria-label={language.t("chat.recent")}>
           <Show when={ui.submitted && contents.isError}>
             <button type="button" onClick={() => void contents.refetch()}>
-              {language.t("common.retry")}
+              {language.t("chat.ui.retrySearch")}
             </button>
           </Show>
           <Show when={list().isError && !list().isFetchNextPageError}>
             <button type="button" onClick={() => void list().refetch()}>
-              {language.t("common.retry")}
+              {language.t("chat.ui.retryHistory")}
             </button>
           </Show>
           <For each={history()}>

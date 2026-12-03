@@ -906,7 +906,12 @@ export function Session() {
           return
         }
         if (!kv.get("share_consent", false)) {
-          const ok = await DialogConfirm.show(dialog, "Share Session", "Are you sure you want to share it?")
+          const ok = await DialogConfirm.show(
+            dialog,
+            "分享当前会话？",
+            "会话消息（含工具输出）、文件变更和相关模型信息会上传到分享服务，后续更新也会同步。分享成功后会复制链接，拿到链接的人可能看到这些内容。",
+            { confirm: "分享会话", cancel: "取消" },
+          )
           if (ok !== true) return
           kv.set("share_consent", true)
         }
@@ -985,7 +990,7 @@ export function Session() {
         if (!selectedModel) {
           toast.show({
             variant: "warning",
-            message: "连接 Provider to summarize this session",
+            message: "请先连接供应商并选择模型，再压缩此会话",
             duration: 3000,
           })
           return
@@ -1010,7 +1015,7 @@ export function Session() {
       // 260814 Red busy_enter 切换:steer=插话(中途消息下个 step 送达)/queue=排队(等本轮结束)
       // 写回走 PATCH /global/config(patchJsonc 只动这一个键),changed 时 server dispose
       // 全部 instance 强制重载——立即生效,无需重启。详见 MANUAL 7.3 与 docs/notes/ 的 busy-enter note。
-      title: `繁忙时消息: ${(sync.data.config.busy_enter ?? "steer") === "steer" ? "插话(立即送达)" : "排队(等本轮结束)"} → 切换`,
+      title: `繁忙时消息：${(sync.data.config.busy_enter ?? "steer") === "steer" ? "插话（下个模型步骤送达）" : "排队（等本轮结束）"} → 切换`,
       value: "config.busyEnter",
       category: "Config",
       slash: {
@@ -1022,7 +1027,7 @@ export function Session() {
         const label = (value: "steer" | "queue") =>
           value === "queue"
             ? "排队:繁忙时发的消息等本轮结束后作为新一轮输入"
-            : "插话:繁忙时发的消息在下个工具调用后立即送达模型"
+            : "插话：消息在下个模型步骤送达，不打断当前调用"
         const update = await sdk.client.config.update({ config: { busy_enter: next } }).then(
           (result) => ({ error: result.error ? errorMessage(result.error) : undefined }),
           (error) => ({ error: errorMessage(error) }),

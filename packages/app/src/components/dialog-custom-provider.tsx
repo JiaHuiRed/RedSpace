@@ -200,8 +200,7 @@ export function DialogCustomProvider(props: Props) {
       showToast({
         variant: "success",
         icon: "circle-check",
-        title: language.t("provider.connect.toast.connected.title", { provider: result.name }),
-        description: language.t("provider.connect.toast.connected.description", { provider: result.name }),
+        title: language.t("provider.custom.save.saved", { provider: result.name }),
       })
       if (shadowedByConfig) {
         showToast({

@@ -932,7 +932,7 @@ const main = Effect.gen(function* () {
     const reportPath = writeCrashReport("sidecar startup failed", { error: message })
     dialog.showErrorBox(
       "RedSpace 启动失败",
-      `服务进程未能启动：${message}\n\n${reportPath ? `诊断报告：${reportPath}\n\n` : ""}请重启 RedCode 重试；若反复出现，请在反馈里附上这条原因。`,
+      `服务进程未能启动：${message}\n\n${reportPath ? `诊断报告：${reportPath}\n\n` : ""}请重新打开 RedSpace 重试；若反复出现，请在反馈里附上这条原因。`,
     )
     app.quit()
     return

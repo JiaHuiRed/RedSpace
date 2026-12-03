@@ -159,7 +159,6 @@ async function openSession(page: Page) {
     .filter({ hasText: new RegExp(fixture.project.name, "i") })
     .click()
   await page.goto(`/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
-  await expect(page.getByRole("textbox", { name: /Ask anything/i })).toBeVisible()
   await page.locator('[data-system-tab="context"]').click()
   await expect(page.getByTestId("flight-recorder-toggle")).toBeVisible()
 }
@@ -228,5 +227,54 @@ test.describe("smoke: flight recorder", () => {
     await expect(page.getByTestId("flight-recorder-row")).toHaveCount(stepPage1.length + stepPage2.length)
 
     expect(errors).toEqual([])
+  })
+
+  test("Chinese sidebar shows the session totals and distinguishes both recorder entries", async ({ page }) => {
+    const parent = {
+      ...fixture.sessions[0]!,
+      tokens: { input: 400, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+    }
+    const child = {
+      ...parent,
+      id: "ses_smoke_child",
+      parentID: parent.id,
+      tokens: { input: 80, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+    }
+    await mockRedCodeServer(page, {
+      sessions: [parent, ...fixture.sessions.slice(1)],
+      provider: fixture.provider,
+      directory: fixture.directory,
+      project: fixture.project,
+      pageMessages,
+    })
+    await page.route(
+      (url) => url.pathname === `/session/${parent.id}/children`,
+      (route) => route.fulfill({ json: [child] }),
+    )
+    await configureSmokePage(page, fixture.directory)
+    await page.addInitScript(() => {
+      localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    })
+    await openSession(page)
+
+    const totals = page.locator('[aria-controls="session-context-context-details"]')
+    await expect(totals).toContainText("600")
+    if ((await totals.getAttribute("aria-expanded")) === "false") await totals.click()
+    const details = page.locator("#session-context-context-details")
+    for (const [label, value] of [["总 token", "600"], ["本会话用量", "500"], ["子代理用量", "100"]] as const) {
+      await expect(details.getByText(label, { exact: true }).locator("..")).toContainText(value)
+    }
+
+    const sessionToggle = page.getByTestId("flight-recorder-toggle")
+    await expect(sessionToggle).toHaveAccessibleName(/飞行记录仪\s*展开/)
+    await expect(sessionToggle).toHaveAttribute("aria-expanded", "false")
+    await page.getByRole("button", { name: "打开项目飞行记录仪", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "飞行记录仪", exact: true })
+    await expect(dialog.getByTestId("flight-recorder-global-scope")).toContainText(fixture.project.name)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden()
+    await expect(sessionToggle).toHaveAttribute("aria-expanded", "false")
+    await sessionToggle.click()
+    await expect(page.getByTestId("flight-recorder-panel")).toBeVisible()
   })
 })

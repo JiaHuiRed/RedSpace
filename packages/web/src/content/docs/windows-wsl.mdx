@@ -1,11 +1,11 @@
 ---
 title: Windows (WSL)
-description: Run RedCode on Windows using WSL for the best experience.
+description: Run RedSpace on Windows using WSL.
 ---
 
 import { Steps } from "@astrojs/starlight/components"
 
-While RedCode can run directly on Windows, we recommend using [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install) for the best experience. WSL provides a Linux environment that works seamlessly with RedCode's features.
+RedSpace is tested on Windows 10 and 11. If you prefer a Linux environment, you can run it from a source checkout inside [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install).
 
 :::tip[Why WSL?]
 WSL offers better file system performance, full terminal support, and compatibility with development tools that RedCode relies on.
@@ -21,22 +21,25 @@ WSL offers better file system performance, full terminal support, and compatibil
 
    If you haven't already, [install WSL](https://learn.microsoft.com/en-us/windows/wsl/install) using the official Microsoft guide.
 
-2. **Install RedCode in WSL**
+2. **Set up RedSpace in WSL**
 
-   Once WSL is set up, open your WSL terminal and install RedCode using one of the [installation methods](/docs/).
-
-   ```bash
-   curl -fsSL https://redcode.dev/install | bash
-   ```
-
-3. **Use RedCode from WSL**
-
-   Navigate to your project directory (access Windows files via `/mnt/c/`, `/mnt/d/`, etc.) and run RedCode.
+   Install Git, Node.js 24, and Bun 1.3.14 inside WSL, then clone the repository and install its dependencies:
 
    ```bash
-   cd /mnt/c/Users/YourName/project
-   redcode
+   git clone https://github.com/JiaHuiRed/RedCode.git
+   cd RedCode
+   bun install
    ```
+
+3. **Run RedSpace from WSL**
+
+   From the repository root, start the TUI:
+
+   ```bash
+   bun dev
+   ```
+
+   Open the project you want to work on from the TUI.
 
 </Steps>
 
@@ -46,10 +49,10 @@ WSL offers better file system performance, full terminal support, and compatibil
 
 If you prefer using the RedCode Desktop app but want to run the server in WSL:
 
-1. **Start the server in WSL** with `--hostname 0.0.0.0` to allow external connections:
+1. **Start the server in WSL** with `--hostname 0.0.0.0` to allow external connections. Run it from the repository root:
 
    ```bash
-   redcode serve --hostname 0.0.0.0 --port 4096
+   bun dev serve --hostname 0.0.0.0 --port 4096
    ```
 
 2. **Connect the Desktop app** to `http://localhost:4096`
@@ -59,11 +62,11 @@ If `localhost` does not work in your setup, connect using the WSL IP address ins
 :::
 
 :::caution
-When using `--hostname 0.0.0.0`, set `OPENCODE_SERVER_PASSWORD` to secure the server.
+When using `--hostname 0.0.0.0`, set `REDCODE_SERVER_PASSWORD` to use a fixed password. If it is not set, RedSpace generates a random password for that launch and prints it in the terminal; use it when connecting. The username defaults to `redcode`; set `REDCODE_SERVER_USERNAME` to change it. Setting the password variable to an empty string makes RedSpace refuse to listen on a non-loopback address.
 :::
 
 ```bash
-OPENCODE_SERVER_PASSWORD=your-password redcode serve --hostname 0.0.0.0
+REDCODE_SERVER_PASSWORD=your-password bun dev serve --hostname 0.0.0.0
 ```
 
 ---
@@ -75,7 +78,7 @@ For the best web experience on Windows:
 1. **Run `redcode web` in the WSL terminal** rather than PowerShell:
 
    ```bash
-   redcode web --hostname 0.0.0.0
+   bun dev web --hostname 0.0.0.0
    ```
 
 2. **Access from your Windows browser** at `http://localhost:<port>` (RedCode prints the URL)
@@ -95,18 +98,20 @@ WSL can access all your Windows files through the `/mnt/` directory:
 Example:
 
 ```bash
-cd /mnt/c/Users/YourName/Documents/project
-redcode
+cd ~/RedCode
+bun dev
 ```
 
+Open a project stored on a Windows drive from the TUI, for example `/mnt/c/Users/YourName/Documents/project`.
+
 :::tip
-For the smoothest experience, consider cloning/copying your repo into the WSL filesystem (for example under `~/code/`) and running RedCode there.
+For the smoothest experience, keep the RedSpace source checkout in the WSL filesystem (for example `~/RedCode`).
 :::
 
 ---
 
 ## Tips
 
-- Keep RedCode running in WSL for projects stored on Windows drives - file access is seamless
-- Use VS Code's [WSL extension](https://code.visualstudio.com/docs/remote/wsl) alongside RedCode for an integrated development workflow
-- Your RedCode config and sessions are stored within the WSL environment at `~/.local/share/redcode/`
+- Keep the RedSpace checkout inside WSL; projects on Windows drives remain accessible under `/mnt/`
+- Use VS Code's [WSL extension](https://code.visualstudio.com/docs/remote/wsl) alongside RedSpace for an integrated development workflow
+- Your RedSpace config and sessions are stored within the WSL environment at `~/.redcode/`

@@ -9,7 +9,6 @@ import {
   handleNotificationClick,
   isDeepLinkListenerReady,
   loadLocaleDict,
-  normalizeLocale,
   type Locale,
   type Platform,
   PlatformProvider,
@@ -24,7 +23,7 @@ import { createEffect, createResource, createSignal, onCleanup, onMount, Show } 
 import { render } from "solid-js/web"
 import pkg from "../../package.json"
 import type { SidecarState } from "../preload/types"
-import { initI18n, t } from "./i18n"
+import { initI18n, localeFromStored, setLocale, t } from "./i18n"
 import { platformFetch } from "./fetch"
 import { notifyDesktop } from "./notifications"
 import { checkUpdateForWindow, installUpdateForWindow } from "./update-bridge"
@@ -142,7 +141,15 @@ const createPlatform = (): Platform => {
     const createStorage = (name: string) => {
       const api: AsyncStorage = {
         getItem: (key: string) => window.api.storeGet(name, key),
-        setItem: (key: string, value: string) => window.api.storeSet(name, key, value),
+        setItem: async (key: string, value: string) => {
+          await window.api.storeSet(name, key, value)
+          // App 的语言设置与外壳共用这个 store；写入成功后同步外壳字典，
+          // 本机 sidecar 名等文本随切语种更新。
+          if (name === "RedCode.global.dat" && key === "language") {
+            const next = localeFromStored(value)
+            if (next) setLocale(next)
+          }
+        },
         removeItem: (key: string) => window.api.storeDelete(name, key),
         clear: () => window.api.storeClear(name),
         key: async (index: number) => (await window.api.storeKeys(name))[index],
@@ -185,6 +192,7 @@ const createPlatform = (): Platform => {
         title: opts?.title ?? t("desktop.dialog.chooseFile"),
         accept: opts?.accept ?? ACCEPTED_FILE_TYPES,
         extensions: opts?.extensions ?? ACCEPTED_FILE_EXTENSIONS,
+        filterName: t("desktop.dialog.filterFiles"),
       })
       return handleWslPicker(result)
     },
@@ -392,13 +400,9 @@ render(() => {
   const platform = createPlatform()
   const [windowConfig] = createResource(() => window.api.getWindowConfig().catch(() => ({ updaterEnabled: false })))
   const loadLocale = async () => {
-    const current = await platform.storage?.("redcode.global.dat").getItem("language")
-    const legacy = current ? undefined : await platform.storage?.().getItem("language.v1")
-    const raw = current ?? legacy
-    if (!raw) return
-    const locale = raw.match(/"locale"\s*:\s*"([^"]+)"/)?.[1]
-    if (!locale) return
-    const next = normalizeLocale(locale)
+    // 与外壳共用一次读取：current（RedCode.global.dat）+ legacy（default.dat），
+    // 避免大小写/旧键在两处解析出不同语种。
+    const next = await initI18n()
     if (next !== "en") await loadLocaleDict(next)
     return next satisfies Locale
   }
@@ -419,7 +423,10 @@ render(() => {
     const data = sidecar()
     if (!data) return []
     const server: ServerConnection.Sidecar = {
-      displayName: "Local Server",
+      // 260903 YuQi 本机 sidecar 名跟随界面语言；getter 让 App 切语种后列表与标题同步。
+      get displayName() {
+        return t("desktop.server.local")
+      },
       type: "sidecar",
       variant: "base",
       http: {

@@ -437,16 +437,10 @@ export const SessionReview = (props: SessionReviewProps) => {
         </div>
         <div data-slot="session-review-actions">
           <Show when={hasFiles() && props.onToggleReviewed}>
-            {/* 261115 Red UX-16：进度按全部文件计（筛选只收窄列表，不改变进度语义）；
-                全批已审时给出收尾状态而不是悬着的 N/N。 */}
-            <div
-              data-slot="session-review-reviewed-progress"
-              data-done={allReviewed() ? "" : undefined}
-            >
-              {allReviewed()
-                ? i18n.t("ui.sessionReview.reviewed.done")
-                : `${reviewedSet().size}/${allFiles().length}`}
-            </div>
+            {/* 261115 Red UX-16：进度按全部文件计；完成后由收尾卡承载。 */}
+            <Show when={!allReviewed()}>
+              <div data-slot="session-review-reviewed-progress">{`${reviewedSet().size}/${allFiles().length}`}</div>
+            </Show>
             <RadioGroup
               options={["all", "unreviewed"] as const}
               current={unreviewedOnly() ? "unreviewed" : "all"}
@@ -513,6 +507,32 @@ export const SessionReview = (props: SessionReviewProps) => {
         </div>
       </div>
 
+      {/* 261116 Red B07 / 261203 YuQi：唯一收尾卡放在滚动区外——未审筛选清空后
+          仍承载整批规模与复查入口，长列表停在顶部时也不会被列表底部挡住。 */}
+      <Show when={allReviewed()}>
+        <div data-slot="session-review-complete-wrap" class={props.classes?.container}>
+          <div data-slot="session-review-complete">
+            <span data-slot="session-review-complete-title">
+              {i18n.t("ui.sessionReview.complete.title", { count: totals().files })}
+            </span>
+            <span data-slot="session-review-complete-stats">
+              <span data-slot="session-review-complete-add">+{totals().additions}</span>
+              <span data-slot="session-review-complete-del">−{totals().deletions}</span>
+            </span>
+            <Show when={unreviewedOnly()}>
+              <Button
+                size="small"
+                variant="secondary"
+                data-slot="session-review-review-all"
+                onClick={() => setUnreviewedOnly(false)}
+              >
+                {i18n.t("ui.sessionReview.reviewAll")}
+              </Button>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
       <ScrollView
         data-slot="session-review-scroll"
         viewportRef={(el) => {
@@ -529,13 +549,9 @@ export const SessionReview = (props: SessionReviewProps) => {
           <Show
             when={hasDiffs()}
             fallback={
-              // 261115 Red UX-16：未审筛选把列表清空 ≠ 没有改动——给出本批完成状态，
+              // 261115 Red UX-16：未审筛选把列表清空 ≠ 没有改动，完成态由唯一收尾卡承载；
               // 只有真没有 diff 时才落回宿主的 empty。
-              allFiles().length > 0 ? (
-                <div data-slot="session-review-all-reviewed">{i18n.t("ui.sessionReview.reviewed.allDone")}</div>
-              ) : (
-                props.empty
-              )
+              allFiles().length === 0 ? props.empty : undefined
             }
           >
             <div class="pb-6">
@@ -817,29 +833,6 @@ export const SessionReview = (props: SessionReviewProps) => {
                   }}
                 </For>
               </Accordion>
-            </div>
-          </Show>
-          {/* 261116 Red B07：收尾汇总与复查入口放在筛选分支之外——未审筛选清空后
-              列表为空，但整批文件数与增删合计仍要留在眼前。 */}
-          <Show when={allReviewed()}>
-            <div data-slot="session-review-complete">
-              <span data-slot="session-review-complete-title">
-                {i18n.t("ui.sessionReview.complete.title", { count: totals().files })}
-              </span>
-              <span data-slot="session-review-complete-stats">
-                <span data-slot="session-review-complete-add">+{totals().additions}</span>
-                <span data-slot="session-review-complete-del">−{totals().deletions}</span>
-              </span>
-              <Show when={unreviewedOnly()}>
-                <Button
-                  size="small"
-                  variant="secondary"
-                  data-slot="session-review-review-all"
-                  onClick={() => setUnreviewedOnly(false)}
-                >
-                  {i18n.t("ui.sessionReview.reviewAll")}
-                </Button>
-              </Show>
             </div>
           </Show>
         </div>

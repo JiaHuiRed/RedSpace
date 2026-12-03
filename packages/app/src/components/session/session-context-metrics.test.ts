@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@redcode-ai/sdk/v2/client"
-import { contextUsageTier, findLastCompaction, getSessionContextMetrics } from "./session-context-metrics"
+import {
+  contextUsageTier,
+  findLastCompaction,
+  getSessionContextMetrics,
+  sessionTokenTotals,
+} from "./session-context-metrics"
 
 describe("contextUsageTier", () => {
   test.each([
@@ -263,6 +268,39 @@ describe("费用币种与全量聚合", () => {
 
     expect(metrics.costBuckets).toBeUndefined()
     expect(metrics.costCurrency).toBe("CNY")
+  })
+})
+
+// 261203 Red GUI Context 胶囊折叠摘要与展开 stats 共用 sessionTokenTotals：本会话读会话行
+// 聚合（全量账），子代理读 session.children 全量行。回归钉住两者相加，以及聚合缺失时不
+// 拿子代理单独冒充总量（已加载消息子集不参与总量）。
+describe("sessionTokenTotals", () => {
+  const aggregate = {
+    tokens: { input: 1_000, output: 500, reasoning: 0, cache: { read: 10_000, write: 0 } },
+  }
+  const children = [
+    { tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 200, write: 0 } } },
+    { tokens: { input: 10, output: 5, reasoning: 5, cache: { read: 20, write: 10 } } },
+    {},
+  ]
+
+  test("子代理行并入合计，本会话仍用会话行聚合而不是已加载消息", () => {
+    const messages = [assistant("a1", { input: 10, output: 10, reasoning: 0, read: 0, write: 0 }, 0)]
+    const ctx = getSessionContextMetrics(messages, [], aggregate).context!
+    expect(ctx.total).toBe(11_500) // 不是已加载消息的 20
+    expect(sessionTokenTotals(ctx.total, children)).toEqual({
+      session: 11_500,
+      subagent: 400,
+      total: 11_900,
+    })
+  })
+
+  test("没有子代理行时合计就是本会话", () => {
+    expect(sessionTokenTotals(1_234, [])).toEqual({ session: 1_234, subagent: 0, total: 1_234 })
+  })
+
+  test("本会话聚合缺失时 total 保持 undefined，不把子代理单独当成总量", () => {
+    expect(sessionTokenTotals(undefined, children)).toEqual({ session: undefined, subagent: 400, total: undefined })
   })
 })
 

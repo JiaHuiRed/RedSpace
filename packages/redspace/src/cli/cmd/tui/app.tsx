@@ -1044,9 +1044,9 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
 
     const choice = await DialogConfirm.show(
       dialog,
-      `Update Available`,
-      `A new release v${version} is available. Would you like to update now?`,
-      "skip",
+      "发现新版本",
+      `RedSpace v${version} 可用。现在更新吗？更新完成后需要重新打开应用。`,
+      { confirm: "立即更新", cancel: "跳过此版本" },
     )
 
     if (choice === false) {
@@ -1058,7 +1058,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
 
     toast.show({
       variant: "info",
-      message: `Updating to v${version}...`,
+      message: `正在更新到 v${version}…`,
       duration: 30000,
     })
 
@@ -1067,8 +1067,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     if (result.error || !result.data?.success) {
       toast.show({
         variant: "error",
-        title: "Update Failed",
-        message: "更新失败",
+        message: `未能更新到 v${version}`,
         duration: 10000,
       })
       return
@@ -1076,8 +1075,8 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
 
     await DialogAlert.show(
       dialog,
-      "Update Complete",
-      `Successfully updated to RedCode v${result.data.version}. Please restart the application.`,
+      "更新完成",
+      `已更新到 RedSpace v${result.data.version}。确认后应用会退出，请重新打开。`,
     )
 
     void exit()

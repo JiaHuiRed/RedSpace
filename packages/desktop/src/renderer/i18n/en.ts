@@ -6,6 +6,9 @@ export const dict = {
   "desktop.dialog.chooseFolder": "Choose a folder",
   "desktop.dialog.chooseFile": "Choose a file",
   "desktop.dialog.saveFile": "Save file",
+  "desktop.dialog.filterFiles": "Files",
+
+  "desktop.server.local": "Local Server",
 
   "desktop.sidecar.failed": "The server process stopped and automatic recovery gave up.",
   "desktop.sidecar.retry": "Retry",

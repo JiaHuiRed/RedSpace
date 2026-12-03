@@ -129,6 +129,11 @@ test("imported companion retries a deleted first-chat session and resumes the re
   await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
   await expect(page.locator('[data-action="prompt-soul"]')).toHaveCount(0)
 
+  const showArchived = page.getByRole("button", { name: "Show archived sessions", exact: true })
+  await showArchived.click()
+  await page.getByRole("button", { name: "Back to unarchived sessions", exact: true }).click()
+  await expect(showArchived).toBeVisible()
+
   await page.reload()
   await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
   await page.keyboard.press("Control+Shift+s")

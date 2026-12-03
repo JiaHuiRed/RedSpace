@@ -1,4 +1,5 @@
 import * as i18n from "@solid-primitives/i18n"
+import { createSignal } from "solid-js"
 
 // 260810 cc 语种裁剪：与 app 层 language.tsx 同步收缩到中/日/英三语（哥哥拍板），
 // 历史配置里的 zht 在 parseLocale 降级到 zh。
@@ -80,34 +81,50 @@ function build(locale: Locale): Dictionary {
   return base
 }
 
-const state = {
-  locale: detectLocale(),
-  dict: base as Dictionary,
-  init: undefined as Promise<Locale> | undefined,
+// 260903 YuQi 语言切换要能反映到外壳文本（本机 sidecar 名等）：字典跟着 locale
+//   signal 读，t() 在 Solid 的响应式作用域里即可跟随 App 切换，不必重启窗口。
+const dictionaries: Record<Locale, Dictionary> = {
+  en: build("en"),
+  zh: build("zh"),
+  ja: build("ja"),
 }
 
-state.dict = build(state.locale)
+const [locale, setLocaleSignal] = createSignal<Locale>(detectLocale())
 
-const translate = i18n.translator(() => state.dict, i18n.resolveTemplate)
+const translate = i18n.translator(() => dictionaries[locale()], i18n.resolveTemplate)
 
 export function t(key: keyof Dictionary, params?: Record<string, string | number>) {
   return translate(key, params)
 }
 
+export function setLocale(next: Locale) {
+  setLocaleSignal(next)
+}
+
+// App 的语言设置与桌面外壳共用 RedCode.global.dat 的 language 键；
+// 首次安装/旧版本还可能有 default.dat 里的 language.v1。
+export function localeFromStored(value: unknown): Locale | null {
+  return pickLocale(parseStored(value))
+}
+
+async function readStoredLocale(): Promise<Locale | null> {
+  const current = await window.api.storeGet("RedCode.global.dat", "language").catch(() => null)
+  const currentLocale = localeFromStored(current)
+  if (currentLocale) return currentLocale
+  // 与 Persist.global 的迁移顺序一致：当前值为空或无法解析时才看 legacy。
+  const legacy = await window.api.storeGet("default.dat", "language.v1").catch(() => null)
+  return localeFromStored(legacy)
+}
+
+let init: Promise<Locale> | undefined
+
 export function initI18n(): Promise<Locale> {
-  const cached = state.init
-  if (cached) return cached
+  if (init) return init
 
-  const promise = (async () => {
-    const raw = await window.api.storeGet("redcode.global.dat", "language").catch(() => null)
-    const value = parseStored(raw)
-    const next = pickLocale(value) ?? state.locale
-
-    state.locale = next
-    state.dict = build(next)
+  init = (async () => {
+    const next = (await readStoredLocale()) ?? locale()
+    setLocale(next)
     return next
-  })().catch(() => state.locale)
-
-  state.init = promise
-  return promise
+  })().catch(() => locale())
+  return init
 }

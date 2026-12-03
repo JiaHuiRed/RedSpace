@@ -121,8 +121,8 @@ redcode attach http://10.20.30.40:4096
 | <nobr><code>{"--continue"}</code></nobr> | `-c`  | Continue the last session                                                 |
 | <nobr><code>{"--session"}</code></nobr>  | `-s`  | Session ID to continue                                                    |
 | <nobr><code>{"--fork"}</code></nobr>     |       | Fork the session when continuing (use with `--continue` or `--session`)   |
-| <nobr><code>{"--password"}</code></nobr> | `-p`  | Basic auth password (defaults to `OPENCODE_SERVER_PASSWORD`)              |
-| <nobr><code>{"--username"}</code></nobr> | `-u`  | Basic auth username (defaults to `OPENCODE_SERVER_USERNAME` or `redcode`) |
+| <nobr><code>{"--password"}</code></nobr> | `-p`  | Basic auth password (defaults to `REDCODE_SERVER_PASSWORD`)              |
+| <nobr><code>{"--username"}</code></nobr> | `-u`  | Basic auth username (defaults to `REDCODE_SERVER_USERNAME` or `redcode`) |
 
 ---
 
@@ -374,8 +374,8 @@ redcode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--format"}</code></nobr>                       |       | Format: default (formatted) or json (raw JSON events)                     |
 | <nobr><code>{"--title"}</code></nobr>                        |       | Title for the session (uses truncated prompt if no value provided)        |
 | <nobr><code>{"--attach"}</code></nobr>                       |       | Attach to a running redcode server (e.g., http://localhost:4096)          |
-| <nobr><code>{"--password"}</code></nobr>                     | `-p`  | Basic auth password (defaults to `OPENCODE_SERVER_PASSWORD`)              |
-| <nobr><code>{"--username"}</code></nobr>                     | `-u`  | Basic auth username (defaults to `OPENCODE_SERVER_USERNAME` or `redcode`) |
+| <nobr><code>{"--password"}</code></nobr>                     | `-p`  | Basic auth password (defaults to `REDCODE_SERVER_PASSWORD`)              |
+| <nobr><code>{"--username"}</code></nobr>                     | `-u`  | Basic auth username (defaults to `REDCODE_SERVER_USERNAME` or `redcode`) |
 | <nobr><code>{"--dir"}</code></nobr>                          |       | Directory to run in, or path on the remote server when attaching          |
 | <nobr><code>{"--port"}</code></nobr>                         |       | Port for the local server (defaults to random port)                       |
 | <nobr><code>{"--variant"}</code></nobr>                      |       | Model variant (provider-specific reasoning effort)                        |
@@ -392,7 +392,7 @@ Start a headless RedCode server for API access. Check out the [server docs](/doc
 redcode serve
 ```
 
-This starts an HTTP server that provides API access to redcode functionality without the TUI interface. Set `OPENCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`).
+This starts an HTTP server that provides API access to redcode functionality without the TUI interface. Set `REDCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`); a non-loopback bind without it generates a temporary password for that launch.
 
 #### Flags
 
@@ -505,7 +505,7 @@ Start a headless RedCode server with a web interface.
 redcode web
 ```
 
-This starts an HTTP server and opens a web browser to access RedCode through a web interface. Set `OPENCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`).
+This starts an HTTP server and opens a web browser to access RedCode through a web interface. Set `REDCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`); a non-loopback bind without it generates a temporary password for that launch.
 
 #### Flags
 
@@ -700,8 +700,8 @@ RedCode can be configured using environment variables.
 | `OPENCODE_FAKE_VCS`                   | string  | Fake VCS provider for testing purposes           |
 | `OPENCODE_CLIENT`                     | string  | Client identifier (defaults to `cli`)            |
 | `OPENCODE_ENABLE_EXA`                 | boolean | Enable Exa web search tools                      |
-| `OPENCODE_SERVER_PASSWORD`            | string  | Enable basic auth for `serve`/`web`              |
-| `OPENCODE_SERVER_USERNAME`            | string  | Override basic auth username (default `redcode`) |
+| `REDCODE_SERVER_PASSWORD`            | string  | Basic auth password for `serve`/`web`; non-loopback binds generate a temporary password when unset |
+| `REDCODE_SERVER_USERNAME`            | string  | Override basic auth username (default `redcode`) |
 | `OPENCODE_MODELS_URL`                 | string  | Custom URL for fetching models configuration     |
 
 ---

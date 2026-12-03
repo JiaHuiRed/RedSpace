@@ -72,6 +72,8 @@ const en = {
   "chat.ui.new": "New chat",
   "chat.ui.search": "Search chats",
   "chat.ui.searchBody": "Search message contents",
+  "chat.ui.retrySearch": "Retry message search",
+  "chat.ui.retryHistory": "Reload conversations",
   "chat.ui.options": "Conversation options",
   // 261121 Red Chat 首页时段问候（哥哥要求）：Chat 是生活区，文案比 Code 的新建会话页
   // 更生活化；分档与 greeting.ts 的 greetingBucket 一致（5–11 早 / 11–13 午 / 13–18 下午 /
@@ -220,6 +222,8 @@ const zh: Record<keyof typeof en, string> = {
   "chat.ui.new": "新对话",
   "chat.ui.search": "搜索对话",
   "chat.ui.searchBody": "搜索聊天内容",
+  "chat.ui.retrySearch": "重试内容搜索",
+  "chat.ui.retryHistory": "重新加载会话列表",
   "chat.ui.options": "对话选项",
   // 261121 Red Chat 首页时段问候（哥哥要求）：Chat 是生活区，文案比 Code 的新建会话页
   // 更生活化；分档与 greeting.ts 的 greetingBucket 一致（5–11 早 / 11–13 午 / 13–18 下午 /
@@ -364,6 +368,8 @@ const ja: Record<keyof typeof en, string> = {
   "chat.ui.new": "新しい会話",
   "chat.ui.search": "会話を検索",
   "chat.ui.searchBody": "メッセージの内容を検索",
+  "chat.ui.retrySearch": "メッセージ検索を再試行",
+  "chat.ui.retryHistory": "会話一覧を再読み込み",
   "chat.ui.options": "会話のオプション",
   // 261121 Red Chat 首页の時間帯挨拶：Chat は生活区なので、Code の新規セッション頁より
   // 生活寄りの文面に。分档は greeting.ts の greetingBucket と同じ（5–11 朝 / 11–13 昼 /

@@ -9,7 +9,7 @@ import { useServerSync } from "@/context/server-sync"
 import { useProviders } from "@/hooks/use-providers"
 import { useSessionLayout } from "@/context/session-layout"
 import { same } from "@/utils/same"
-import { getSessionContextMetrics } from "./session-context-metrics"
+import { getSessionContextMetrics, sessionTokenTotals } from "./session-context-metrics"
 import { createSessionContextFormatter } from "./session-context-format"
 
 // 260921 Red 从 session-context-tab.tsx 迁出。Context tab 的摘要行与展开明细共用一份数据，
@@ -182,15 +182,11 @@ export function useSessionContextSummaries() {
   // 261028 Red 子代理 token 并入「总 token」（与 childCost 同源同行）：子代理用量按会话行
   // 记账（projectors.ts 的 applyUsage 按 part 所属 session 增量），面板此前只显示父会话
   // 自身。与 TUI 侧边栏 Session total 同语义；命中率等比率没有子会话消息可算，仍只算本会话。
- const childTokens = createMemo(() => {
-   let sum = 0
-   for (const s of childRows()) {
-     const t = s.tokens
-     if (!t) continue
-     sum += t.input + t.output + t.reasoning + t.cache.read + t.cache.write
-   }
-   return sum
- })
+  // 261203 Red 本会话、子代理、合计只在这里合成，折叠胶囊与展开 stats 共用同一份结果。
+  const tokenTotals = createMemo(() => sessionTokenTotals(ctx()?.total, childRows()))
+  const sessionTokens = () => tokenTotals().session
+  const subagentTokens = () => tokenTotals().subagent
+  const totalTokens = () => tokenTotals().total
 
   const cost = createMemo(() => {
     const m = metrics()
@@ -214,7 +210,9 @@ export function useSessionContextSummaries() {
     counts,
     metrics,
     cost,
-    childTokens,
+    sessionTokens,
+    subagentTokens,
+    totalTokens,
     ctx,
     formatter,
     inspectData: () => inspect.data,
@@ -224,7 +222,7 @@ export function useSessionContextSummaries() {
         `${counts().all.toLocaleString(language.intl())} ${language.t("context.stats.messages")}`,
         // 261028 Red 累计 token 并入子代理（与 childCost 同语义）。ctx 缺失（本会话还没有
         // assistant 消息）时保持「—」，不把 0 捏造成有效总量。
-        formatter().number(ctx()?.total == null ? undefined : ctx()!.total + childTokens()),
+        formatter().number(totalTokens()),
         ctx()?.cacheHit != null
           ? `${language.t("context.stats.turnCacheHit")} ${formatter().percent(ctx()!.cacheHit!)}`
           : undefined,
@@ -292,17 +290,24 @@ export function useCapsuleSummaryGroups(summaries: ReturnType<typeof useSessionC
   // 消息数由「原始消息」行唯一承载，避免重复。
   // 261028 Red 总量并入子代理，并单列一行子代理用量（与 TUI 侧边栏 subagents 行同语义）：
   // 没有子代理时不占位。命中率等比率没有子会话消息可算，仍只覆盖本会话。
+  // 261203 Red 有子代理用量时再拆出本会话行，三行同源于 tokenTotals。
   const contextDetails = createMemo<CapsuleSummaryDetail[]>(() => {
-    const current = ctx()
     const f = formatter()
-    const child = summaries.childTokens()
+    const session = summaries.sessionTokens()
+    const subagent = summaries.subagentTokens()
     const details: CapsuleSummaryDetail[] = [
       {
         label: language.t("context.stats.totalTokens"),
-        value: f.number(current?.total == null ? undefined : current.total + child),
+        value: f.number(summaries.totalTokens()),
       },
     ]
-    if (child > 0) details.push({ label: language.t("context.stats.subagentTokens"), value: f.number(child) })
+    // 261203 Red 有子代理用量时拆出本会话与子代理两行；没有时不占位，避免和合计行重复。
+    if (subagent > 0) {
+      details.push(
+        { label: language.t("context.stats.sessionTokens"), value: f.number(session) },
+        { label: language.t("context.stats.subagentTokens"), value: f.number(subagent) },
+      )
+    }
     return details
   })
 
@@ -326,7 +331,12 @@ export function useCapsuleSummaryGroups(summaries: ReturnType<typeof useSessionC
       },
       {
         label: language.t("context.stats.turnCacheHit"),
-        value: turnHit == null ? "—" : current?.stalled ? `${f.percent(turnHit)} · 缓存未延伸` : f.percent(turnHit),
+        value:
+          turnHit == null
+            ? "—"
+            : current?.stalled
+              ? `${f.percent(turnHit)} · ${language.t("context.stats.cacheNotExtended")}`
+              : f.percent(turnHit),
       },
     ]
   })
@@ -391,7 +401,7 @@ export function useCapsuleSummaryGroups(summaries: ReturnType<typeof useSessionC
         icon: "brain",
         label: language.t("context.summary.title"),
         // 261028 Red 折叠态总量同样并入子代理，与详情行「总 token」同一个数
-        value: formatter().compact(ctx()?.total == null ? undefined : ctx()!.total + summaries.childTokens()),
+        value: formatter().compact(summaries.totalTokens()),
         defaultExpanded: true,
         details: contextDetails(),
       },

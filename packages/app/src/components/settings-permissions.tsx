@@ -112,7 +112,11 @@ export const SettingsPermissions: Component = () => {
         options={options()}
         current={options().find((option) => option.value === level(key))}
         value={(option) => option.value}
-        label={(option) => option.label}
+        label={(option) =>
+          key === "*" && option.value === INHERIT
+            ? language.t("settings.permissions.action.restoreDefault")
+            : option.label
+        }
         onSelect={(option) => option && save(key, option.value)}
         variant="secondary"
         size="small"

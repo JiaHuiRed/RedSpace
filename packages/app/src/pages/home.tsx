@@ -499,25 +499,39 @@ export default function Home(props: { initialDirectory?: string }) {
                   <div class="flex size-12 items-center justify-center rounded-full bg-v2-background-bg-deep">
                     <IconV2 name="edit" size="large" class="text-v2-text-text-muted" />
                   </div>
-                  <div class="flex flex-col items-center gap-1 text-center">
-                    <div class="text-14-normal font-medium text-v2-text-text-base">
-                      {language.t(state.archived ? "home.sessions.archived.empty" : "home.sessions.empty")}
-                    </div>
-                    <Show when={!state.archived}>
-                      <div class="text-12-regular text-v2-text-text-muted">{language.t("command.session.new")}</div>
-                    </Show>
+                  <div class="text-center text-14-normal font-medium text-v2-text-text-base">
+                    {language.t(
+                      search()
+                        ? "home.sessions.search.empty"
+                        : state.archived
+                          ? "home.sessions.archived.empty"
+                          : "home.sessions.empty",
+                    )}
                   </div>
-                  {/* 归档视图为空时不提示"新建会话"——那不是这个视图该做的事 */}
-                  <Show when={!state.archived}>
+                  <Show
+                    when={search()}
+                    fallback={
+                      <Show when={!state.archived}>
+                        <ButtonV2
+                          data-action="home-new-session-empty"
+                          variant="primary"
+                          size="normal"
+                          icon="edit"
+                          class="mt-2"
+                          onClick={openNewSession}
+                        >
+                          {language.t("command.session.new")}
+                        </ButtonV2>
+                      </Show>
+                    }
+                  >
                     <ButtonV2
-                      data-action="home-new-session-empty"
-                      variant="primary"
-                      size="normal"
-                      icon="edit"
-                      class="mt-2"
-                      onClick={openNewSession}
+                      onClick={() => {
+                        setState("search", "")
+                        queueMicrotask(() => searchInputRef?.focus())
+                      }}
                     >
-                      {language.t("command.session.new")}
+                      {language.t("home.sessions.search.clear")}
                     </ButtonV2>
                   </Show>
                 </div>
@@ -624,10 +638,10 @@ function HomeProjectColumn(props: {
   const platform = usePlatform()
   const server = useServer()
 
-  // 261123 Karina 项目列表分组：最近常用 + 全部折叠。
+  // 261123 Karina 项目列表分组：最近常用 + 浏览和搜索。
   // 顺序直接沿用 server.projects 的 touch 冒泡（最近打开在前），不新增数据源。
   // 三条边界：选中项掉出前 5 时强制补位（选中态已有品牌描边，不再加「当前」标签）；
-  // 展开后不重复前 5；项目 ≤5 时整个分组隐藏。
+  // 展开后不重复已显示的项目；搜索时仍查全部。
   const [projectsExpanded, setProjectsExpanded] = createSignal(readProjectsExpanded())
   const [projectSearch, setProjectSearch] = createSignal("")
   let workspaceToggle: HTMLButtonElement | undefined
@@ -654,7 +668,7 @@ function HomeProjectColumn(props: {
   const expandedProjects = createMemo(() =>
     query() ? props.projects.filter((project) => displayName(project).toLocaleLowerCase().includes(query())) : rest(),
   )
-  // 261122 Red 第三批：键盘（或鼠标）激活「全部项目」里的条目后，选中态会让它补位到
+  // 261122 Red 第三批：键盘（或鼠标）激活工作区浏览区里的条目后，选中态会让它补位到
   // 「最近常用」，原按钮随分组迁移卸载，焦点掉回 body。重排后把焦点交给同一项目的新
   // 按钮；用户已经点去别处时不抢（判据见 home-focus.ts）。
   const restoreProjectFocus = (worktree: string) => {
@@ -783,7 +797,7 @@ function HomeProjectColumn(props: {
               aria-controls="home-all-workspaces"
               onClick={toggleProjectsExpanded}
             >
-              <span>{props.language.t("home.projects.all")}</span>
+              <span>{props.language.t("home.projects.browse")}</span>
               <span class="shrink-0 rounded-full bg-v2-overlay-simple-overlay-hover px-1.5 text-[10px] tabular-nums">
                 {props.projects.length}
               </span>

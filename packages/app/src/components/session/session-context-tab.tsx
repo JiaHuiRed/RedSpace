@@ -451,7 +451,9 @@ export function SessionContextTab(
   // 260809 Red 输入 token 为 0 时用中性色——浅色主题下 syntax-string 是橙红，零值看着像报错
   const inputTokensColor = createMemo(() => (ctx()?.input ? "var(--syntax-string)" : undefined))
 
-  const stats = [
+  // 261203 Red 展开 stats 与折叠胶囊共用同一份总量：本会话（会话行聚合）+ 子代理
+  // （session.children 全量行）。有子代理时拆出本会话/子代理两行，没有时不占位。
+  const stats = createMemo(() => [
     { label: "context.stats.session", value: () => info()?.title ?? params.id ?? "—" },
     { label: "context.stats.sessionID", value: () => params.id ?? "—", color: "var(--syntax-property)" },
     {
@@ -463,16 +465,31 @@ export function SessionContextTab(
     { label: "context.stats.model", value: modelLabel, color: "var(--syntax-string)" },
     {
       label: "context.stats.totalTokens",
-      value: () => formatter().number(ctx()?.total),
+      value: () => formatter().number(summaries.totalTokens()),
       color: "var(--syntax-success)",
     },
+    ...(summaries.subagentTokens() > 0
+      ? [
+          {
+            label: "context.stats.sessionTokens",
+            value: () => formatter().number(summaries.sessionTokens()),
+            color: "var(--syntax-info)",
+          },
+          {
+            label: "context.stats.subagentTokens",
+            value: () => formatter().number(summaries.subagentTokens()),
+            color: "var(--syntax-warning)",
+          },
+        ]
+      : []),
     // 260821 Red：删除「上下文窗口」字段——输入框 tooltip 已显示窗口占用率，右侧重复。
     // 260822 cc 「上下文限制」与「使用率」也一并删掉，分工彻底切开：
     //   **窗口口径归输入框那个圆圈**（占用/上限/百分比 + 首字延迟 + 解码速率，都是"当下这一轮"），
     //   **会话账本归这里**（累计用量、构成、成本、元数据）。
     // 这两格原本就是 tooltip 第一行 `51,572 / 256,000 · 20%` 的分母与百分比，一字不差。
     // 腾出的位置换成两条同样"数据早就在线上、但从没显示过"的压缩机制字段（见下）。
-    // 上面 totalTokens 那行仍是会话累计，标签本来就对，不动。
+    // 261203 Red totalTokens 那行现在是「本会话 + 子代理」合计（与折叠胶囊同源），
+    // 本会话自身的累计在上面 sessionTokens 行，有子代理用量时才出现。
     { label: "context.stats.inputTokens", value: () => formatter().number(ctx()?.input), color: inputTokensColor() },
     {
       label: "context.stats.outputTokens",
@@ -539,7 +556,7 @@ export function SessionContextTab(
       value: () => formatter().time(ctx()?.message.time.created),
       color: "var(--syntax-constant)",
     },
-  ] satisfies { label: string; value: () => JSX.Element; color?: string }[]
+  ] satisfies { label: string; value: () => JSX.Element; color?: string }[])
 
   let scroll: HTMLDivElement | undefined
   let frame: number | undefined
@@ -640,7 +657,7 @@ export function SessionContextTab(
                 expandedContent={
                   group().id === "context" ? (
                     <div class="grid grid-cols-1 @[32rem]:grid-cols-2 gap-4">
-                      <For each={stats}>
+                      <For each={stats()}>
                         {(stat) => (
                           <Stat
                             label={language.t(stat.label as Parameters<typeof language.t>[0])}

@@ -69,6 +69,13 @@ type Metrics = {
  costBuckets: { cny: number; usd: number } | undefined
   context: Context | undefined
 }
+export type TokenAggregate = {
+  input: number
+  output: number
+  reasoning: number
+  cache: { read: number; write: number }
+}
+
 /**
  * 260930 Red 服务端会话行聚合（projectors 随每条消息写入/回退增量维护）。
  * 费用与累计 token 是全量账；前端 sync.data.message 只是已加载子集（分页窗口），
@@ -76,14 +83,27 @@ type Metrics = {
  */
 export type SessionAggregate = {
   cost?: number
-  tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
- // 260930 Red 服务端 projector 按 part 的 currency 分桶写入；双双为 undefined = 未回填的旧行。
- costCny?: number
- costUsd?: number
+  tokens?: TokenAggregate
+  // 260930 Red 服务端 projector 按 part 的 currency 分桶写入；双双为 undefined = 未回填的旧行。
+  costCny?: number
+  costUsd?: number
 }
 
-const tokenTotal = (msg: AssistantMessage) => {
-  return msg.tokens.input + msg.tokens.output + msg.tokens.reasoning + msg.tokens.cache.read + msg.tokens.cache.write
+const tokenTotal = (tokens: TokenAggregate) => {
+  return tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
+}
+
+/**
+ * 261203 Red 会话总量 = 本会话累计（会话行聚合，全量账）+ 子代理用量（session.children
+ * 全量行）。子代理按自己的会话行记账，父会话聚合不含它们；折叠胶囊与展开 stats 都走这里，
+ * 否则两处各算一份后漂移。本会话聚合缺失时 total 保持 undefined，不把子代理单独当成总量。
+ */
+export function sessionTokenTotals(session: number | undefined, subagents: ReadonlyArray<{ tokens?: TokenAggregate }>) {
+  let subagent = 0
+  for (const row of subagents) {
+    if (row.tokens) subagent += tokenTotal(row.tokens)
+  }
+  return { session, subagent, total: session == null ? undefined : session + subagent }
 }
 
 // 260923 Red 单趟遍历：原实现 totalCost / lastAssistantWithTokens / agg / lastAssistantWithSpeed /
@@ -121,7 +141,7 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
       if (entry) entry.cost += m.cost
       else costByModel.set(key, { cost: m.cost, currency })
     }
-    if (tokenTotal(m) > 0) tokenMessage = m
+    if (tokenTotal(m.tokens) > 0) tokenMessage = m
     if (m.time.firstChunk && m.time.completed && m.tokens.output + m.tokens.reasoning > 0) speedMessage = m
     agg.input += m.tokens.input ?? 0
     agg.output += m.tokens.output ?? 0

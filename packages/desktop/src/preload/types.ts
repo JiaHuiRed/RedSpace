@@ -101,6 +101,7 @@ export type ElectronAPI = {
     defaultPath?: string
     accept?: string[]
     extensions?: string[]
+    filterName?: string
   }) => Promise<string | string[] | null>
   saveFilePicker: (opts?: { title?: string; defaultPath?: string }) => Promise<string | null>
   openLink: (url: string) => void

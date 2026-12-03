@@ -18,11 +18,11 @@ redcode web
 This starts a local server on `127.0.0.1` with a random available port and automatically opens RedCode in your default browser.
 
 :::caution
-If `OPENCODE_SERVER_PASSWORD` is not set, the server will be unsecured. This is fine for local use but should be set for network access.
+If `REDCODE_SERVER_PASSWORD` is not set, loopback use stays unauthenticated. When binding to a non-loopback address such as `--hostname 0.0.0.0`, RedCode generates a random password for that launch and prints it in the terminal; set the variable to pin a password.
 :::
 
 :::tip[Windows Users]
-For the best experience, run `redcode web` from [WSL](/docs/windows-wsl) rather than PowerShell. This ensures proper file system access and terminal integration.
+For the best experience, run `bun dev web` from [WSL](/docs/windows-wsl) rather than PowerShell. This ensures proper file system access and terminal integration.
 :::
 
 ---
@@ -80,13 +80,13 @@ redcode web --cors https://example.com
 
 ### Authentication
 
-To protect access, set a password using the `OPENCODE_SERVER_PASSWORD` environment variable:
+To protect access, set a password using the `REDCODE_SERVER_PASSWORD` environment variable:
 
 ```bash
-OPENCODE_SERVER_PASSWORD=secret redcode web
+REDCODE_SERVER_PASSWORD=secret redcode web
 ```
 
-The username defaults to `redcode` but can be changed with `OPENCODE_SERVER_USERNAME`.
+The username defaults to `redcode` but can be changed with `REDCODE_SERVER_USERNAME`. On a non-loopback bind, leaving the password unset generates a random password for that launch; setting it to an empty string refuses to listen.
 
 ---
 

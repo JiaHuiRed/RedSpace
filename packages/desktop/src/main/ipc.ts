@@ -28,9 +28,9 @@ import type { PetHostClient } from "@redcode-ai/ui/pet-host-client"
 import { getMainWindows, getPinchZoomEnabled, openExternalURL, setPinchZoomEnabled, setTitlebar, updateTitlebar } from "./windows"
 import { openPathChecked } from "./path-actions"
 
-const pickerFilters = (ext?: string[]) => {
+const pickerFilters = (ext?: string[], name?: string) => {
   if (!ext || ext.length === 0) return undefined
-  return [{ name: "Files", extensions: ext }]
+  return [{ name: name ?? "Files", extensions: ext }]
 }
 
 // 261106 Red IPC payload 上限（注入项必须有硬上限）：渲染层进来的东西在入口处限量，
@@ -210,13 +210,20 @@ export function registerIpcHandlers(deps: Deps) {
     "open-file-picker",
     async (
       _event: IpcMainInvokeEvent,
-      opts?: { multiple?: boolean; title?: string; defaultPath?: string; accept?: string[]; extensions?: string[] },
+      opts?: {
+        multiple?: boolean
+        title?: string
+        defaultPath?: string
+        accept?: string[]
+        extensions?: string[]
+        filterName?: string
+      },
     ) => {
       const result = await dialog.showOpenDialog({
         properties: ["openFile", ...(opts?.multiple ? ["multiSelections" as const] : [])],
         title: opts?.title ?? "Choose a file",
         defaultPath: opts?.defaultPath,
-        filters: pickerFilters(opts?.extensions),
+        filters: pickerFilters(opts?.extensions, opts?.filterName),
       })
       if (result.canceled) return null
       return opts?.multiple ? result.filePaths : result.filePaths[0]

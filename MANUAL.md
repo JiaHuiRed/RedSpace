@@ -77,6 +77,8 @@ TUI 的编译产物名为 `redcode.exe`。只复制这个文件时，后面的 C
 4. 加载配置、MCP 服务器与 skill 技能
 5. 启动 TUI/GUI 界面
 
+`seed/command/` 里的 slash 命令不会在启动时自动装载。全新 home 从源码启动后，要用的命令需要手动复制到 `~/.redcode/command/`，见[第 8 节](#8-内置命令)。不要直接运行 `script/sync-home.bat` 来补命令——它还会合并和改写本机配置与其他共享资源。
+
 界面打开后，如果还没有可用模型，按 [2.1 添加 AI 模型](#21-添加-ai-模型) 配好再发第一条消息。
 
 ---
@@ -527,7 +529,7 @@ token、缓存读写与命中率、花费。
 | ------------------ | --------------------------------------------------------------------------------------------------- |
 | `/goal <目标>`     | 钉住会话目标，防止 AI 跑题（见 [8.1](#81-钉住的目标钉了之后在哪看)）                                |
 | `/goal clear`      | 清掉当前目标                                                                                        |
-| `/goal done`       | 标为完成，自动归档教训                                                                              |
+| `/goal done`       | 仅把当前目标标为完成并停止自动续跑；不写记忆、不生成总结或交付物（见 [8.1](#81-钉住的目标钉了之后在哪看)） |
 | `/soul [ID]`       | 在 TUI 的 Code 会话里选默认 Soul：省略 ID 时打开选择器，指定 ID 时直接选择。只影响新会话，见 [5.2](#52-选择-soul) |
 | `/chat`            | 选择并进入一个伙伴的 Chat，续接该伙伴的会话（TUI）                                                  |
 | `/code`            | 选择开发工作区，回到 Code（TUI）                                                                    |
@@ -549,10 +551,22 @@ token、缓存读写与命中率、花费。
 
 命令文件位于 `seed/command/` 和 `~/.redcode/command/`，纯文本，可以自己添加或修改；`/soul`、`/chat`、`/code`、`/new`、`/busy-enter`、`/compact`、`/pending` 是内置入口，不在命令文件里。
 
+全新 home 从源码启动时，`seed/command/` 不会自动生效。按需把要用的文件复制到 `~/.redcode/command/`，重启 RedSpace 后可用（命令配置随实例缓存，同进程新开会话不保证重新读盘）；已有同名命令不要覆盖：
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.redcode\command" | Out-Null
+if (-not (Test-Path "$HOME\.redcode\command\goal.md")) {
+  Copy-Item seed\command\goal.md "$HOME\.redcode\command\goal.md"
+}
+```
+
+不要用 `script/sync-home.bat` 来补命令：它还会合并和改写本机配置与其他共享资源。
+
 ### 8.1 钉住的目标：钉了之后在哪看
 
 目标不是纯 prompt 引导，是落库状态——钉住之后每轮都会注入系统提示，直到 `/goal done` 或
-`/goal clear`。落库依赖 `goal_set` / `goal_done` / `goal_clear` 三个工具，而它们默认关闭：
+`/goal clear`。`/goal done` 只把状态改成「已完成」并停止自动续跑，不会写记忆、生成总结或
+交付任何文件。落库依赖 `goal_set` / `goal_done` / `goal_clear` 三个工具，而它们默认关闭：
 需要环境变量 `REDCODE_ENABLE_GOAL_TOOLS=true`（不是配置文件项）。工具没开时 `/goal`
 仍会把目标写进本轮提示词，但不会持久化，换会话/重启就丢。
 
