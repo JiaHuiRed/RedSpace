@@ -8,6 +8,14 @@
 
 ---
 
+### [0.20.13] - 2026-12-03
+
+- **撤销失败不再静默**：TUI 消息菜单的 Revert 与会话命令 `/undo` 同口径——会话忙时先中断再撤销，检查返回错误，成功后才把原消息填回草稿；此前请求响应被 `void` 丢弃，409 时界面无反馈且草稿被覆盖。GUI 的 undo/redo 与消息回滚 mutation 同样只认 `result.data`，SDK 默认不抛错导致失败静默通过；现在显式检查 `result.error`，失败回滚乐观状态并提示。服务端 typed error 的 `data.message` 统一进入错误文案，`SessionBusyError` 不再显示为 Unknown error。验证：`packages/redspace`、`packages/app` typecheck 通过，`server-errors` 单测 13 pass。
+- **TUI 文件 diff**：Files 侧栏此前只有文件名与增删数，diff viewer 只能从命令面板 `/diff` 打开。现在点击文件行打开单文件 patch 弹窗（xlarge，行级 diff 着色，Esc 关闭），侧栏增加「点击文件看 diff」提示与「全部 ›」入口，后者直接进入现有 diff viewer 的 `last-turn` 模式。xlarge 弹窗顶距从 1/4 屏上移到 1/8 屏。验证：`packages/redspace` typecheck 通过。
+- **TUI 等待提示**：等待首字节的提示写明阶段与门限，首事件超时放宽到 90 秒；此前只显示已等秒数，用户分不清是在等首字节、重试还是已经卡死。
+- **会话与工具**：归档切换不再被会话变化重置；VCS diff 补齐暂存后又还原的改动；MCP 逐服务器记录连接耗时；同名 skill 按发现顺序确定覆盖；`docs_lookup` 优先返回查询里点名的版本；图片驱逐集合跨进程固定，重开不再重算历史。
+- **提示词与文案**：交付口径改为证据优先，去掉与 AGENTS 重复的具体场景，收敛边界复述槽位；多端文案巡检并校准交互口径。
+- **文档**：补记共同所有权稀释责任、负面指令归零与交付槽位收窄；合并本地构建交接与 `docs_lookup` 版本号提案。
 ### [0.20.12] - 2026-12-01
 
 - **提示词与派单**：本地改动的回报不再提已搁置的发布话题，删掉无条件进度播报。派单按调查与实现分开交代，explore 删去与权限层重复的只读禁令，execute 回传改动文件与实际检查。按 `estimateReporting`，default 减 7、gpt 加 45、conversation 加 14、task 加 58、explore 减 55、execute 加 10 个估算 token。系统文本从 default 的 Parallel 段起失效一次；暴露 task 的请求另因工具描述与 explore 简介变化。见 [提示词对照](docs/Visual/2026-12-01-prompt-diff.html)。
