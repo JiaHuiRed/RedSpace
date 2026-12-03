@@ -93,7 +93,8 @@ test("Chat renames, archives and restores conversations, and switches partner fr
   await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
   await expect(page).toHaveURL(/\/chat\?companion=Luna$/)
   await expect(nav.getByRole("link", { name: "Deployment notes" })).toHaveCount(0)
-  const archived = rail.getByRole("button", { name: "Show archived sessions" })
+  // 261203 按钮文案随归档态变化，按 data-action 定位才不会被名字变化打断。
+  const archived = rail.locator('[data-action="toggle-archived"]')
   await archived.click()
   await action("Deployment notes").click()
   await page.getByRole("menuitem", { name: "Unarchive" }).click()

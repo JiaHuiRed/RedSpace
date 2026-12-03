@@ -270,7 +270,13 @@ export function CompanionChatFrame(props: {
   createEffect(() => {
     void props.session?.id
     void props.profile?.id
-    setUI({ drawer: false, query: "", submitted: "", search: false, menu: false, archived: false })
+    setUI({ drawer: false, query: "", submitted: "", search: false, menu: false })
+  })
+  // 261203 Karina 归档视图只跟伙伴走：切到归档视图后当前会话不在列表里，props.session
+  // 会变成 undefined，跟着会话 id 重置会把刚切过去的视图弹回未归档。
+  createEffect(() => {
+    void props.profile?.id
+    setUI("archived", false)
   })
   const settings = async () => {
     setUI("menu", false)
@@ -343,6 +349,8 @@ export function CompanionChatFrame(props: {
         <button
           type="button"
           class="companion-search"
+          data-action="toggle-archived"
+          aria-pressed={ui.archived}
           onClick={() => setUI({ archived: !ui.archived, query: "", submitted: "" })}
         >
           <Icon name="archive" />
