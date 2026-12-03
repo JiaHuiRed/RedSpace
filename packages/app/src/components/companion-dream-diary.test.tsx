@@ -112,8 +112,16 @@ function mount() {
         })
       }
       if (url.pathname === "/companion/qiuqiu") {
-        if (request.method === "PATCH") writes.push(await request.json())
-        return json({ profile, paths: { directory: profile.directory }, dream: { phase: "off" } })
+        const body =
+          request.method === "PATCH"
+            ? ((await request.json()) as { dreamModel?: { providerID: string; modelID: string } })
+            : undefined
+        if (body) writes.push(body)
+        return json({
+          profile,
+          paths: { directory: profile.directory },
+          dream: body?.dreamModel ? { phase: "awake", model: body.dreamModel } : { phase: "off" },
+        })
       }
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`)
     }) as typeof fetch,
@@ -235,17 +243,16 @@ test("reads dreams newest first, jumps to oldest, pages and never auto-loads rem
     // 详情与正文各取一次，正文取完即止，没有轮询。
     expect(mounted.calls.filter((call) => call === "GET /companion/qiuqiu/dreams").length).toBe(1)
 
-    // 独立的做梦模型选择：不依赖主会话之后是否换模型。
+    // 独立的做梦模型选择：选中的瞬间就落盘并开启，不依赖弹窗重建或手动点开启。
     await until(() => (document.querySelector<HTMLSelectElement>('select[aria-label="Dream model"]')?.options.length ?? 0) >= 2)
     const dreamModel = document.querySelector<HTMLSelectElement>('select[aria-label="Dream model"]')!
     dreamModel.value = "test:other"
     dreamModel.dispatchEvent(new Event("change", { bubbles: true }))
-    button("Let Qiuqiu dream").click()
     await until(() => mounted.writes.length === 1)
-    expect((mounted.writes[0] as { dreamModel?: unknown }).dreamModel).toEqual({
-      providerID: "test",
-      modelID: "other",
-    })
+    expect(mounted.writes[0]).toEqual({ dreamModel: { providerID: "test", modelID: "other" } })
+    // 服务端确认后梦境随之开启，下拉保持新选择而不是被会话模型顶回去。
+    await until(() => dreamModel.value === "test:other")
+    expect(dreamModel.value).toBe("test:other")
   } finally {
     mounted.dispose()
   }

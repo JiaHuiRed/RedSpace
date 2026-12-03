@@ -322,6 +322,9 @@ export function CompanionDreamDiary(props: { profile: CompanionInfo; model?: Dre
       void queryClient.invalidateQueries({ queryKey: ["companion", sdk.url, "list"] })
     } catch (error) {
       setToggleError(errorMessage(error, language.t("chat.dreams.toggleFailed")))
+      // 保存没落盘就不要让下拉假装成功；回到服务端当前模型，避免重建弹窗时又被会话模型兜底。
+      const current = dreamModel()
+      setChoice(current ? modelKey(current) : "")
     } finally {
       setBusy(false)
     }
@@ -338,10 +341,10 @@ export function CompanionDreamDiary(props: { profile: CompanionInfo; model?: Dre
     await save(next ? model! : null)
   }
 
-  // 已开启时换模型立即生效（会重置她的清醒计时）；关闭时只改待用选择。
+  // 选中即保存：后端没有「有模型但关闭」的状态，关闭时只改本地下拉会在弹窗重建时被
+  // 会话模型顶掉，看起来像选择被强制刷新。换模型会重置她的清醒计时。
   const pick = async (key: string) => {
     setChoice(key)
-    if (!enabled()) return
     const model = parseModel(key)
     if (model) await save(model)
   }
@@ -364,14 +367,21 @@ export function CompanionDreamDiary(props: { profile: CompanionInfo; model?: Dre
                   <select
                     aria-label={language.t("chat.dreams.modelLabel")}
                     class="min-w-0 max-w-[18rem] rounded border border-border-weak-base bg-background-base px-2 py-1 text-12-regular"
-                    value={choice()}
                     disabled={busy()}
                     onChange={(event) => void pick(event.currentTarget.value)}
                   >
                     <Show when={!choice()}>
-                      <option value="">{language.t("chat.dreams.modelPlaceholder")}</option>
+                      <option value="" selected={!choice()}>
+                        {language.t("chat.dreams.modelPlaceholder")}
+                      </option>
                     </Show>
-                    <For each={options()}>{(option) => <option value={option.key}>{option.label}</option>}</For>
+                    <For each={options()}>
+                      {(option) => (
+                        <option value={option.key} selected={option.key === choice()}>
+                          {option.label}
+                        </option>
+                      )}
+                    </For>
                   </select>
                 </label>
                 <Button size="small" variant="secondary" disabled={busy()} onClick={() => void toggle()}>
