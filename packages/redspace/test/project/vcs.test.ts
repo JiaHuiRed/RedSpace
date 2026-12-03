@@ -228,6 +228,37 @@ describe("Vcs diff", () => {
     { git: true },
   )
 
+  // 261203 Karina 暂存后又改回 HEAD：git diff HEAD 看不到差异，但 commit 交的是暂存内容。
+  // 这一条只验「不漏」，不区分展示层级；分组显示要等契约确定。
+  it.instance(
+    "diff('git') keeps staged changes that the working tree restored",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        yield* write(path.join(test.directory, "file.txt"), "original\n")
+        yield* git(test.directory, ["add", "."])
+        yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "add file"])
+        yield* write(path.join(test.directory, "file.txt"), "staged\n")
+        yield* git(test.directory, ["add", "file.txt"])
+        yield* write(path.join(test.directory, "file.txt"), "original\n")
+
+        // 前提：工作树确实回到 HEAD，普通 diff 为空——否则这条用例证明不了补齐逻辑。
+        const plain = yield* Git.Service.use((service) =>
+          service.run(["diff", "HEAD", "--", "."], { cwd: test.directory }),
+        )
+        expect(plain.stdout.toString("utf8").trim()).toBe("")
+
+        const vcs = yield* init()
+        const diff = yield* vcs.diff("git")
+        const item = diff.find((entry) => entry.file === "file.txt")
+        expect(item?.status).toBe("modified")
+        expect(item?.patch).toContain("+staged")
+        expect(item?.additions).toBe(1)
+        expect(item?.deletions).toBe(1)
+      }),
+    { git: true },
+  )
+
   it.instance(
     "diff('git') handles special filenames",
     () =>

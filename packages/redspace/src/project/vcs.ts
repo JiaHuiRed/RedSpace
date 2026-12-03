@@ -107,9 +107,14 @@ const batchPatches = Effect.fnUntraced(function* (git: Git.Interface, cwd: strin
   if (list.length === 0) return emptyBatch()
 
   const untracked = list.filter((item) => item.code === "??").map((item) => item.file)
-  const [tracked, untrackedPatch] = yield* Effect.all(
+  const trackedCount = list.length - untracked.length
+  const [tracked, staged, untrackedPatch] = yield* Effect.all(
     [
       git.patchAll(cwd, ref, { context: PATCH_CONTEXT_LINES, maxOutputBytes: MAX_TOTAL_PATCH_BYTES }),
+      // 261203 Karina index 与工作树合并取：暂存后又改回 HEAD 的文件只在 --cached 里有内容。
+      trackedCount > 0
+        ? git.patchAll(cwd, ref, { context: PATCH_CONTEXT_LINES, maxOutputBytes: MAX_TOTAL_PATCH_BYTES, staged: true })
+        : Effect.succeed(undefined),
       untracked.length > 0
         ? git.patchUntrackedBatch(cwd, untracked, {
             context: PATCH_CONTEXT_LINES,
@@ -117,9 +122,10 @@ const batchPatches = Effect.fnUntraced(function* (git: Git.Interface, cwd: strin
           })
         : Effect.succeed(undefined),
     ],
-    { concurrency: 2 },
+    { concurrency: 3 },
   )
   if (tracked.truncated) log.warn("batched patch exceeded byte limit", { max: MAX_TOTAL_PATCH_BYTES })
+  if (staged?.truncated) log.warn("batched staged patch exceeded byte limit", { max: MAX_TOTAL_PATCH_BYTES })
   if (untrackedPatch?.truncated)
     log.warn("batched untracked patch exceeded byte limit", { max: MAX_TOTAL_PATCH_BYTES })
   if (untracked.length > 0 && !untrackedPatch)
@@ -127,8 +133,12 @@ const batchPatches = Effect.fnUntraced(function* (git: Git.Interface, cwd: strin
 
   const patches = new Map<string, string>()
   const trackedCapped = collectPatches(tracked, patches)
+  // 工作树侧已有的文件不再叠加：同一文件两份 diff 拼在一起会让读者以为改了两处。
+  const stagedPatches = new Map<string, string>()
+  const stagedCapped = staged ? collectPatches(staged, stagedPatches) : false
+  for (const [file, patch] of stagedPatches) if (!patches.has(file)) patches.set(file, patch)
   const untrackedCapped = untrackedPatch ? collectPatches(untrackedPatch, patches) : false
-  return { patches, capped: trackedCapped || untrackedCapped }
+  return { patches, capped: trackedCapped || stagedCapped || untrackedCapped }
 })
 
 const nativePatch = Effect.fnUntraced(function* (
@@ -144,6 +154,17 @@ const nativePatch = Effect.fnUntraced(function* (
   if (!result.truncated && result.text) return result.text
 
   if (result.truncated) log.warn("patch exceeded byte limit", { file: item.file, max: MAX_PATCH_BYTES })
+  // 261203 Karina 工作树已还原、index 仍有改动时 git diff HEAD 为空，但 commit 交的是暂存内容。
+  // 只在未截断的空结果上回退，截断说明预算已用尽，再试一次只会重复花钱。
+  if (!result.truncated && item.code !== "??" && ref) {
+    const staged = yield* git.patch(cwd, ref, item.file, {
+      context: PATCH_CONTEXT_LINES,
+      maxOutputBytes: MAX_PATCH_BYTES,
+      staged: true,
+    })
+    if (!staged.truncated && staged.text) return staged.text
+    if (staged.truncated) log.warn("staged patch exceeded byte limit", { file: item.file, max: MAX_PATCH_BYTES })
+  }
   return emptyPatch(item.file)
 })
 
@@ -214,11 +235,17 @@ const diffAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: str
   const [list, stats, extra] = yield* Effect.all([git.diff(cwd, ref), git.stats(cwd, ref), git.status(cwd)], {
     concurrency: 3,
   })
-  const merged = merge(
-    list,
-    extra.filter((item) => item.code === "??"),
-  )
-  return yield* files(git, cwd, ref, merged, nums(stats), yield* batchPatches(git, cwd, ref, merged))
+  // 261203 Karina merge 先出现者优先：list 里的项保留 diff 的 name-status code；
+  // status 里有、diff 里没有的项才补进来（未跟踪文件，以及暂存后又改回 HEAD 的文件）。
+  const merged = merge(list, extra)
+  const map = nums(stats)
+  // git diff HEAD 的 numstat 看不到 index-only 改动，只给补进来的文件查一次暂存统计。
+  if (merged.some((item) => item.code !== "??" && !map.has(item.file))) {
+    for (const [file, value] of nums(yield* git.stats(cwd, ref, { staged: true }))) {
+      if (!map.has(file)) map.set(file, value)
+    }
+  }
+  return yield* files(git, cwd, ref, merged, map, yield* batchPatches(git, cwd, ref, merged))
 })
 
 const track = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string | undefined) {
@@ -392,7 +419,21 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
         const [hasHead, status] = yield* Effect.all([git.hasHead(ctx.directory), git.status(ctx.directory)], {
           concurrency: 2,
         })
-        const tracked = hasHead ? (yield* git.patchAll(ctx.directory, "HEAD")).text : ""
+        // 261203 Karina 与 diff 同口径：工作树 patch 为主，index-only 的块补在后面。
+        const [worktreePatch, stagedPatch] = hasHead
+          ? yield* Effect.all(
+              [git.patchAll(ctx.directory, "HEAD"), git.patchAll(ctx.directory, "HEAD", { staged: true })],
+              { concurrency: 2 },
+            )
+          : [undefined, undefined]
+        const trackedChunks = new Map<string, string>()
+        if (worktreePatch) collectPatches(worktreePatch, trackedChunks)
+        if (stagedPatch) {
+          const stagedChunks = new Map<string, string>()
+          collectPatches(stagedPatch, stagedChunks)
+          for (const [file, chunk] of stagedChunks) if (!trackedChunks.has(file)) trackedChunks.set(file, chunk)
+        }
+        const tracked = [...trackedChunks.values()].join("")
         const untrackedFiles = status.filter((item) => item.code === "??").map((item) => item.file)
         const batch =
           untrackedFiles.length > 0

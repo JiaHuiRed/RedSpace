@@ -105,6 +105,8 @@ export type Patch = {
 export interface PatchOptions {
   readonly context?: number
   readonly maxOutputBytes?: number
+  /** 比 index 而非工作树（`git diff --cached`）。暂存后又改回 HEAD 的文件只能靠它取到内容。 */
+  readonly staged?: boolean
 }
 
 export interface Result {
@@ -144,7 +146,7 @@ export interface Interface {
   ) => Effect.Effect<{ text: string; truncated: boolean }>
   readonly status: (cwd: string) => Effect.Effect<Item[]>
   readonly diff: (cwd: string, ref: string) => Effect.Effect<Item[]>
-  readonly stats: (cwd: string, ref: string) => Effect.Effect<Stat[]>
+  readonly stats: (cwd: string, ref: string, options?: PatchOptions) => Effect.Effect<Stat[]>
   readonly patch: (cwd: string, ref: string, file: string, options?: PatchOptions) => Effect.Effect<Patch>
   readonly patchAll: (cwd: string, ref: string, options?: PatchOptions) => Effect.Effect<Patch>
   readonly patchUntracked: (cwd: string, file: string, options?: PatchOptions) => Effect.Effect<Patch>
@@ -329,9 +331,22 @@ export const layer = Layer.effect(
       })
     })
 
-    const stats = Effect.fn("Git.stats")(function* (cwd: string, ref: string) {
+    const stats = Effect.fn("Git.stats")(function* (cwd: string, ref: string, options?: PatchOptions) {
       return nuls(
-        yield* text(["diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", ref, "--", "."], { cwd }),
+        yield* text(
+          [
+            "diff",
+            ...(options?.staged ? ["--cached"] : []),
+            "--no-ext-diff",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            ref,
+            "--",
+            ".",
+          ],
+          { cwd },
+        ),
       ).flatMap((item) => {
         const a = item.indexOf("\t")
         const b = item.indexOf("\t", a + 1)
@@ -354,7 +369,18 @@ export const layer = Layer.effect(
 
     const patch = Effect.fn("Git.patch")(function* (cwd: string, ref: string, file: string, options?: PatchOptions) {
       const result = yield* run(
-        ["--literal-pathspecs", "diff", "--patch", "--no-ext-diff", "--no-renames", `--unified=${options?.context ?? 3}`, ref, "--", file],
+        [
+          "--literal-pathspecs",
+          "diff",
+          ...(options?.staged ? ["--cached"] : []),
+          "--patch",
+          "--no-ext-diff",
+          "--no-renames",
+          `--unified=${options?.context ?? 3}`,
+          ref,
+          "--",
+          file,
+        ],
         { cwd, maxOutputBytes: options?.maxOutputBytes },
       )
       return { text: result.truncated ? "" : result.text(), truncated: result.truncated } satisfies Patch
@@ -362,7 +388,17 @@ export const layer = Layer.effect(
 
     const patchAll = Effect.fn("Git.patchAll")(function* (cwd: string, ref: string, options?: PatchOptions) {
       const result = yield* run(
-        ["diff", "--patch", "--no-ext-diff", "--no-renames", `--unified=${options?.context ?? 3}`, ref, "--", "."],
+        [
+          "diff",
+          ...(options?.staged ? ["--cached"] : []),
+          "--patch",
+          "--no-ext-diff",
+          "--no-renames",
+          `--unified=${options?.context ?? 3}`,
+          ref,
+          "--",
+          ".",
+        ],
         { cwd, maxOutputBytes: options?.maxOutputBytes },
       )
       return { text: result.text(), truncated: result.truncated } satisfies Patch
