@@ -1,6 +1,6 @@
 # 秋秋在 RedSpace 的心跳、梦境与 Chat 入口
 
-状态为 proposed。Chat 首页阅读已有梦境的入口已实现，见 `packages/app/src/components/companion-dream-diary.tsx`。下表中的后台行为属于待实现范围。
+状态为 proposed。Chat 首页阅读已有梦境的入口已实现，见 `packages/app/src/components/companion-dream-diary.tsx`。桌面按实际在线时间入睡、单篇梦境生成与按日期阅读已在 2026-12-03 实现，见 [伙伴梦境](../implemented/feature/2026-12-03-companion-dream-clock.md)；下表中的心跳投递、深睡整理与长期记忆晋升仍属待实现范围。
 
 ## 对齐哪一版行为
 

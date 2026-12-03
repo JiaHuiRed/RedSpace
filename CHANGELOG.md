@@ -8,6 +8,12 @@
 
 ---
 
+### [Unreleased]
+
+- **Chat 微信接力**：在桌面伙伴会话的右上角选「连接微信」，用自己的微信扫码，即可从 ClawBot 私聊继续这段对话。只回手机这一问的最终正文；切换桌面标签不换绑，退出桌面后需重新扫码。见[连接步骤和边界](docs/notes/implemented/feature/2026-12-01-weixin-companion-chat.md)。
+- **梦境日记**：桌面伙伴会话的「梦境日记」改为按篇阅读：按月份筛选、上一篇/下一篇、一键最早/最新，正文按 Markdown 渲染；旧 OpenClaw 时间戳和新版日期标题都按日归档，不再整份纯文本滚到底，也不把注释和文档标题当正文。见[梦境时钟](docs/notes/implemented/feature/2026-12-03-companion-dream-clock.md)。
+- **在线梦境**：在梦境日记里可选当前会话模型开启做梦，默认关闭。按 RedSpace 实际在线时间累计：最小化或切到 Code 继续计时，退出、关机和系统睡眠暂停，恢复后不补离线空档；连续 30 分钟没有你的消息即显示入睡，累计在线满 2.5 小时后才会在空闲时写一篇虚构的梦。每位伙伴滚动 24 小时最多一次付费生成；只取该轮原文与对应完成回复，不读记忆文件，梦不进入事实记忆。
+
 ### [0.20.13] - 2026-12-03
 
 - **撤销失败不再静默**：TUI 消息菜单的 Revert 与会话命令 `/undo` 同口径——会话忙时先中断再撤销，检查返回错误，成功后才把原消息填回草稿；此前请求响应被 `void` 丢弃，409 时界面无反馈且草稿被覆盖。GUI 的 undo/redo 与消息回滚 mutation 同样只认 `result.data`，SDK 默认不抛错导致失败静默通过；现在显式检查 `result.error`，失败回滚乐观状态并提示。服务端 typed error 的 `data.message` 统一进入错误文案，`SessionBusyError` 不再显示为 Unknown error。验证：`packages/redspace`、`packages/app` typecheck 通过，`server-errors` 单测 13 pass。

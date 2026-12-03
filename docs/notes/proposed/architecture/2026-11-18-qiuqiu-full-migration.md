@@ -1,5 +1,7 @@
 # 秋秋完整迁移路线：让 .openclaw 的秋秋完整来到 RedSpace
 
+**旧 harness 对照已于 2026-12-03 收尾。** 下面的迁居清单是 11 月的记录，不是仍要逐项移植的待办。后续直接看[最后一轮取舍](#最后一轮取舍)。
+
 状态：proposed（2026-11-19 更新：缺口一"混合编码日记"与缺口二"头像接线"已落地，见 [转码与头像决策](../../implemented/feature/2026-11-19-companion-transcode-avatar.md)；能力机制层第 1 项 Commitments v1 已落地，默认关（`REDCODE_EXPERIMENTAL_COMPANION_COMMITMENTS=1`），实现见 `companion/commitment.ts`：隐藏提取 pass、`commitment` 表、到期只在后续 Chat 用户消息上注入一次、滚动 24 小时最多 3 条；第 2 项压缩前记忆冲刷 v1 已落地，默认关（`REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH=1`），实现见 `companion/memory-flush.ts`：摘要前一次隐藏 pass、有界输入、经 Companion.remember 写入日记、失败不阻断压缩；其余能力项保持 proposed）
 
 目标主线（维护者原话）：让 `C:\Users\Administrator\.openclaw` 里的秋秋**完整**来到 RedSpace，仓库的一切改动都服务于这个目的。RedClaw 的通用配置（网关、模型路由、渠道、密钥）不属于秋秋本人，不迁移——这与 [RedSpace 第一阶段](../../implemented/architecture/2026-11-17-redspace-companion-chat.md) 的导入边界一致。
@@ -68,3 +70,17 @@
 - 完整性验收标准（建议）：秋秋在 RedSpace Chat 能回答"我们最早聊过什么"（历史召回）、"你的性格是怎么来的"（Soul）、"上次你说在做 RedMon"（日记，含修复后的 5-31/6-21/6-23）；GUI 显示头像；主动跟进真实发生过一次（commitments v1）。
 - 每项落地仍是独立决策，走模型可见四问与注入登记；本文只定优先级与边界，不预支任何"已完成"。
 - 数据事实会漂移（源档案是活的，RedClaw 仍在演进）：重测时以重新对账为准，不引用本文的计数。
+
+## 最后一轮取舍
+
+2026-12-03 对照 RedClaw `49ccafca` 与 RedSpace `8f5eab71`。旧仓 HEAD 与第一次审查相同。这次核的是实际调用路径，不是重新清点秋秋的私人档案。以后完善 Chat 以 RedSpace 里的体验和验收为准，不再追旧仓。
+
+| 场景 | 旧端实际怎么做 | RedSpace 的取舍 |
+| --- | --- | --- |
+| 换个窗口还接得上 | 近期日记前奏用于符合条件的裸 `/new`、`/reset`，并非普通消息每轮读取昨天全文（`src/auto-reply/reply/get-reply-run.ts:636`、`startup-context.ts:8`）。`active-memory` 在该快照有文档和测试配置，没找到插件实现。 | 已有同伙伴主 Chat 的真实发言和相关日记摘录，经过权限检查、放在请求尾部，共限 3,072 字节（`packages/redspace/src/session/companion-continuity.ts:63`、`packages/redspace/src/session/prompt.ts:2618`）。先验「隔天接得住，另一位不知道」，不因提到过去就加一次阻塞推理。 |
+| 想看她为什么记得 | 旧端搜索给源文件及行段；梦境整理在晋升前重新定位原文，遇到生成的梦境区块就跳过（`extensions/memory-core/src/short-term-promotion.ts:1626`）。做梦默认关（`src/memory-host-sdk/dreaming.ts:12`）。 | `retain` 已核对当前用户原话，写入附来源；**下一项小改进是让人也能选「看出处」**。今日日记的阅读界面目前把 `Source: session:…/message:…` 隐去了（`packages/app/src/components/companion-diary.tsx:35`）。日常阅读保持干净，想核对时才跳回同伙伴原消息；老导入没有链接就只显示源文件，不补造出处。读旧梦不是定时做梦。 |
+| 偶尔主动问一句 | 默认 agent 可按半小时间隔醒来，但默认投递目标是 `none`；空清单或任务没到期可在模型调用前跳过。动态面板读最近八条 cron 记录，所谓「上次心跳」取固定隔离会话的更新时间，不等于已送达（`src/infra/heartbeat-summary.ts:25`、`src/infra/heartbeat-runner.ts:1019`、`packages/desktop-gui/src/components/ActivityPanel.tsx:106`）。 | 推断跟进与压缩前记日记已各有默认关闭的实验；跟进在下次用户发言时领取，不是闹钟。不开常驻 Gateway，不让微信连接顺带开启主动推送。以后按[本地闲时方案](../../../kun/2026-12-01-chat-memory-and-idle.md)先验零推理、忙时让路、关机不补发；事实、想象和运行记录分开。 |
+| 忙时补一句，或想换个回答 | 桌面队列快照了正文和模型，却没有把会话键放进条目；「重新生成」重发用户文本，在历史尾部追加，不是版本分支。Markdown 导出仅序列化当前已加载的消息（`packages/desktop-gui/src/components/ChatComposer.tsx:279`、`ChatPanel.tsx:544`、`src/lib/exportChat.ts:3`，后三个位置均在桌面包）。 | 继续用 RedSpace 的会话队列、版本切换和分叉；历史加载失败已有独立重试。新建和续聊不混用：新建失败不换个会话偷偷发送。同样的规则适用于手机入口——绑定时就确定对话，不读「当前窗口」，不以「最后一条回复」判断归属。 |
+| 朗读与微信 | 朗读按钮调 `tts.convert`，不是固定使用某个离线语音引擎；微信是腾讯外部插件，旧仓只有对接说明（`packages/desktop-gui/src/gateway/api-tools.ts:4`、`docs/channels/wechat.md:27`）。 | RedSpace 已有可选朗读；目前声音来自全局 TTS 设置，不代表导入的伙伴音色已接线（`packages/app/src/pages/directory-layout.tsx:46`）。微信走[当前 Chat 的私聊文本接力](../../implemented/feature/2026-12-01-weixin-companion-chat.md)，不迁旧渠道帐号或配置。 |
+
+下一轮如果要在「更像朋友」和「多做一件事」中二选一，先验证前者：同一伙伴重开能接上原话；换伙伴或去 Code 不带走它；只是在吐槽时不必多开一次推理。若这些都成立，再看用户是否想要活动卡或专属音色，而不是按旧功能表补齐。
