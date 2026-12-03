@@ -248,6 +248,7 @@ const createPlatform = (): Platform => {
 
     recordFatalRendererError: (error) => window.api.recordFatalRendererError(error),
 
+    weixinChat: window.api.weixinChat,
     getMobileGatewayStatus: () => window.api.getMobileGatewayStatus(),
     startMobileGateway: (host, directory, sessionID) => window.api.startMobileGateway(host, directory, sessionID),
     refreshMobileGatewayPairingCode: () => window.api.refreshMobileGatewayPairingCode(),

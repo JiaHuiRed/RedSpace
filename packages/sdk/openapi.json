@@ -11179,7 +11179,7 @@
             }
           }
         },
-        "description": "Update current conversation names, user notes or introduction state without replacing memories or the bound Soul. Names may remain unset. userName changes only the managed preferred-name field; it cannot be combined with a complete user document. State changes only when explicitly supplied.",
+        "description": "Update names, user notes, introduction state or the optional desktop dream model. Names may remain unset. userName cannot be combined with a complete user document. An explicit dreamModel enables dreams for this companion; null disables them. Omitted settings do not change.",
         "summary": "Update companion settings",
         "requestBody": {
           "content": {
@@ -11194,6 +11194,92 @@
           {
             "lang": "js",
             "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.companion.update({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/companion/{id}/dreams": {
+      "get": {
+        "tags": ["companion"],
+        "operationId": "companion.dreams",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["content"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "UnknownError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownError1"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read this companion's bounded, complete dream diary without starting a model or changing its sleep clock.",
+        "summary": "Read the companion's dream diary",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.companion.dreams({\n  ...\n})"
           }
         ]
       }
@@ -27557,6 +27643,78 @@
             },
             "required": ["directory", "user", "identity", "memory", "soul"],
             "additionalProperties": false
+          },
+          "dream": {
+            "type": "object",
+            "properties": {
+              "phase": {
+                "type": "string",
+                "enum": ["off", "awake", "resting", "dreaming"]
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "providerID": {
+                    "type": "string"
+                  },
+                  "modelID": {
+                    "type": "string"
+                  }
+                },
+                "required": ["providerID", "modelID"],
+                "additionalProperties": false
+              },
+              "onlineMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "idleMs": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "lastAttemptAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "lastDreamAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "lastResult": {
+                "type": "string",
+                "enum": ["written", "interrupted", "unavailable", "empty", "failed"]
+              }
+            },
+            "required": ["phase", "onlineMs", "idleMs"],
+            "additionalProperties": false
           }
         },
         "required": ["profile", "user", "companionName", "userName", "paths"],
@@ -27577,6 +27735,19 @@
           "introduction": {
             "type": "string",
             "enum": ["available", "active", "paused", "complete"]
+          },
+          "dreamModel": {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string"
+              },
+              "modelID": {
+                "type": "string"
+              }
+            },
+            "required": ["providerID", "modelID"],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

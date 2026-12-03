@@ -79,6 +79,7 @@ import { makeShared } from "./prompt/shared"
 import { sessionSoul, sessionTitlePrefix } from "./soul"
 import * as Soul from "@/soul"
 import { Companion } from "@/companion/companion"
+import { recordDreamActivity } from "@/companion/dream-state"
 import { Commitment } from "@/companion/commitment"
 import { companionContinuity, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
@@ -344,6 +345,30 @@ export const layer = Layer.effect(
         time: { start: now, end: now },
         ...(input.metadata ? { metadata: input.metadata } : {}),
       })
+    })
+
+    // 261203 Red Companion dream clock: only a real, visible user turn wakes her. Synthetic
+    // injections (noReply tasks, compaction notes) cannot be mistaken for company, and retries of
+    // the same message are absorbed by the source table's (companion, message) key. A ledger
+    // failure must never fail the send itself, so it is reported as a defect-free no-op.
+    const noteCompanionActivity = Effect.fnUntraced(function* (
+      session: Session.Info,
+      message: MessageV2.WithParts,
+    ) {
+      const companionID = session.companionID
+      if (!companionID) return
+      const visible = message.parts.some(
+        (part) => part.type === "text" && !part.synthetic && part.text.trim().length > 0,
+      )
+      if (!visible) return
+      yield* Effect.try(() =>
+        recordDreamActivity({
+          companionID,
+          sessionID: session.id,
+          messageID: message.info.id,
+          createdAt: message.info.time.created,
+        }),
+      ).pipe(Effect.catch(() => Effect.void))
     })
 
     // 261109 Karina RC-05 收尾验证：本轮有 patch part 才算「改了什么」；子会话不跑
@@ -1431,6 +1456,7 @@ export const layer = Layer.effect(
       yield* revert.cleanup(session)
       const message = yield* createUserMessage(input)
       yield* sessions.touch(input.sessionID)
+      if (!input.noReply && isCompanionChat(session)) yield* noteCompanionActivity(session, message)
 
       // 261108 Red 审计 RC-NEW-01：tools 开关不再写回 session.permission。
       // 旧实现把 enabled=false 转成持久 deny，之后 enabled=true 因为「已有同名规则」被跳过，

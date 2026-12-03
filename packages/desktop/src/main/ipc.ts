@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path"
 import { BrowserWindow, Notification, app, dialog, ipcMain as electronIpcMain, shell } from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
+import type { WeixinChatBridge, WeixinChatTarget } from "@redcode-ai/app/weixin-chat"
 import type { DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
 
 import type {
@@ -63,6 +64,7 @@ type Deps = {
   openLogDirectory: (kind: "desktop" | "server") => Promise<void>
   saveGuiDiagnostics: (payload: string) => string | undefined
   recordFatalRendererError: (error: FatalRendererError) => Promise<void> | void
+  weixinChat: WeixinChatBridge
   getMobileGatewayStatus: () => MobileGatewayStatus
   startMobileGateway: (host: string, directory: string, sessionID: string) => Promise<MobileGatewayStartInfo>
   refreshMobileGatewayPairingCode: () => Promise<MobileGatewayStartInfo>
@@ -154,6 +156,18 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("record-fatal-renderer-error", (_event: IpcMainInvokeEvent, error: FatalRendererError) =>
     deps.recordFatalRendererError(error),
   )
+  const chatWindow = (event: IpcMainInvokeEvent) => {
+    const source = BrowserWindow.fromWebContents(event.sender)
+    if (!source || !getMainWindows().includes(source) || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("WeChat pairing is only available in the desktop chat window")
+    return deps.weixinChat
+  }
+  ipcMain.handle("weixin-chat:status", (event) => chatWindow(event).status())
+  ipcMain.handle("weixin-chat:start", (event, target: WeixinChatTarget) =>
+    chatWindow(event).start({ directory: target.directory, sessionID: target.sessionID, companionID: target.companionID }),
+  )
+  ipcMain.handle("weixin-chat:pin", (event, id: string, code: string) => chatWindow(event).pin(id, code))
+  ipcMain.handle("weixin-chat:stop", (event, id: string) => chatWindow(event).stop(id))
   ipcMain.handle("get-mobile-gateway-status", () => deps.getMobileGatewayStatus())
   ipcMain.handle(
     "start-mobile-gateway",

@@ -2,6 +2,7 @@ import { createSimpleContext } from "@redcode-ai/ui/context"
 import type { AsyncStorage, SyncStorage } from "@solid-primitives/storage"
 import type { Accessor } from "solid-js"
 import type { DesktopMenuAction } from "../desktop-menu"
+import type { WeixinChatBridge } from "../weixin-chat"
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
 import { ServerConnection } from "./server"
 
@@ -162,6 +163,9 @@ export type Platform = {
 
   /** Record a fatal renderer error in platform logs (desktop only) */
   recordFatalRendererError?(error: FatalRendererErrorLog): Promise<void>
+
+  /** Pair WeChat with one existing companion conversation on the desktop sidecar. */
+  weixinChat?: WeixinChatBridge
 
   /** Manage the explicitly enabled mobile companion Gateway (desktop only) */
   getMobileGatewayStatus?(): Promise<MobileGatewayStatus>

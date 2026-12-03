@@ -969,6 +969,16 @@ const scenarios: Scenario[] = [
       check(typeof body.paths.soul === "string", "settings return the actual registry path")
     }),
   http.protected
+    .get("/companion/{id}/dreams", "companion.dreams")
+    .seeded(() =>
+      Companion.Service.use((service) => service.initialize()).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie),
+    )
+    .at((ctx) => ({ path: route("/companion/{id}/dreams", { id: ctx.state.profile.id }), headers: ctx.headers() }))
+    .json(200, (body) => {
+      object(body)
+      check(body.content === "" && !body.path, "a new companion has no dream diary")
+    }),
+  http.protected
     .patch("/companion/{id}", "companion.update")
     .mutating()
     .seeded(() =>

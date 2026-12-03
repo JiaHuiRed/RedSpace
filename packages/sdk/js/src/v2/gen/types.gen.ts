@@ -4456,6 +4456,18 @@ export type CompanionDetails = {
     memory: string
     soul: string
   }
+  dream?: {
+    phase: "off" | "awake" | "resting" | "dreaming"
+    model?: {
+      providerID: string
+      modelID: string
+    }
+    onlineMs: number | "Infinity" | "-Infinity" | "NaN"
+    idleMs: number | "Infinity" | "-Infinity" | "NaN"
+    lastAttemptAt?: number | "Infinity" | "-Infinity" | "NaN"
+    lastDreamAt?: number | "Infinity" | "-Infinity" | "NaN"
+    lastResult?: "written" | "interrupted" | "unavailable" | "empty" | "failed"
+  }
 }
 
 export type CompanionUpdateInput = {
@@ -4463,6 +4475,10 @@ export type CompanionUpdateInput = {
   user?: string
   userName?: string
   introduction?: "available" | "active" | "paused" | "complete"
+  dreamModel?: {
+    providerID: string
+    modelID: string
+  }
 }
 
 export type CompanionInitializeResult = {
@@ -10093,6 +10109,48 @@ export type CompanionUpdateResponses = {
 }
 
 export type CompanionUpdateResponse = CompanionUpdateResponses[keyof CompanionUpdateResponses]
+
+export type CompanionDreamsData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: never
+  url: "/companion/{id}/dreams"
+}
+
+export type CompanionDreamsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * ConflictError
+   */
+  409: ConflictError
+  /**
+   * UnknownError
+   */
+  500: UnknownError1
+}
+
+export type CompanionDreamsError = CompanionDreamsErrors[keyof CompanionDreamsErrors]
+
+export type CompanionDreamsResponses = {
+  /**
+   * Success
+   */
+  200: {
+    path?: string
+    content: string
+  }
+}
+
+export type CompanionDreamsResponse = CompanionDreamsResponses[keyof CompanionDreamsResponses]
 
 export type CompanionImportData = {
   body?: CompanionImportInput

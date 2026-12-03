@@ -66,6 +66,8 @@ import {
   mobileGatewaySessionInScope,
   type MobileGatewayStartInfo,
 } from "./mobile-gateway"
+import { createWeixinChat } from "./weixin-chat"
+import { createWeixinSession } from "./weixin-session"
 import { createPetHostClient } from "@redcode-ai/ui/pet-host-client"
 import { PET_HOST_INSTALL_FILE, petHostSpawnCommand, writePetStateJson } from "@redcode-ai/ui/pet-host-files"
 import { isPetHostArgv, runPetHost } from "./pet-host"
@@ -87,6 +89,7 @@ let mobileGateway: ReturnType<typeof createMobileGateway> | undefined
 let mobileGatewayInfo: MobileGatewayStartInfo | undefined
 let mobileGatewayStartGeneration = 0
 let mobileGatewayStarting = false
+let weixinChat: ReturnType<typeof createWeixinChat> | undefined
 // 260706 Red 排查 GUI 内存诊断：定期把 app.getAppMetrics() 按进程类型/PID 打到日志里，
 //   下次复现"打开对话飙到 7G"时能直接看是哪个真实进程（渲染/utility/GPU）在涨，而不是靠猜。
 let metricsInterval: NodeJS.Timeout | undefined
@@ -249,6 +252,7 @@ async function stopMobileGateway() {
 
 /** 只停进程，不碰 supervisor 的恢复判断 —— supervisor 自己的重试走这条。 */
 async function stopCurrentSidecar() {
+  disposeWeixinChat()
   await stopMobileGateway()
   if (!server) return
   const current = server
@@ -309,6 +313,9 @@ const supervisor = createSidecarSupervisor({
       },
     })
     server = listener
+    weixinChat = createWeixinChat(
+      createWeixinSession({ url: `http://${cfg.hostname}:${cfg.port}`, username: "redcode", password: cfg.password }),
+    )
     sidecarPid = listener.pid
     sidecarStartedAt = Date.now()
     hookSidecarCleanup()
@@ -392,8 +399,15 @@ function refreshMobileGatewayPairingCode() {
   return info
 }
 
+// The binding belongs to this sidecar, not to a tab or a future process reusing the same port.
+function disposeWeixinChat() {
+  weixinChat?.dispose()
+  weixinChat = undefined
+}
+
 /** 只负责退出后的日志与清理；推动恢复是 sidecar-supervisor 的事（按代次去重）。 */
 function handleSidecarExit(code: number) {
+  disposeWeixinChat()
   const aliveMs = sidecarStartedAt === undefined ? undefined : Date.now() - sidecarStartedAt
   sidecarStartedAt = undefined
   writeLog("utility", "sidecar exited", { code, aliveMs }, "warn")
@@ -726,6 +740,20 @@ const main = Effect.gen(function* () {
       // 260929 Red 渲染层 fatal 也落诊断报告（error boundary 捕到的顶部异常），不只是日志
       const reportPath = writeCrashReport("fatal renderer error", { ...error })
       writeLog("renderer", "fatal renderer error", { ...error, reportPath }, "error")
+    },
+    weixinChat: {
+      status: async () => weixinChat?.status() ?? { phase: "idle" },
+      start: async (target) => {
+        if (!weixinChat) throw new Error("The desktop sidecar is not ready")
+        return weixinChat.start(target)
+      },
+      pin: async (id, code) => {
+        if (!weixinChat) throw new Error("WeChat pairing has ended")
+        await weixinChat.pin(id, code)
+      },
+      stop: async (id) => {
+        await weixinChat?.stop(id)
+      },
     },
     getMobileGatewayStatus: () => getMobileGatewayStatus(),
     startMobileGateway: (host, directory, sessionID) => startMobileGateway(host, directory, sessionID),

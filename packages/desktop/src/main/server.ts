@@ -9,7 +9,7 @@ import { waitForSidecarHealth } from "./server-health"
 
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { app, session, utilityProcess } from "electron"
+import { app, powerMonitor, session, utilityProcess } from "electron"
 import type { Details } from "electron"
 import { DEFAULT_SERVER_URL_KEY, WSL_ENABLED_KEY } from "./constants"
 import { getUserShell, loadShellEnv } from "./shell-env"
@@ -97,6 +97,20 @@ export async function spawnLocalServer(
   let exited = false
   let exitCode: number | undefined
   const exit = defer<number>()
+  // 261203 Red 桌面端梦境整理只跟随系统挂起/恢复，不读输入空闲、焦点或窗口状态。
+  //   fork 后立刻注册：子进程在 worker 就绪前也要记住初始挂起状态，等 startDesktopDreams
+  //   启动时一次性带上；退出/启动失败/主动停止时移除监听。
+  //   这里记最新状态供 ready 后补投一次，避免 owner 在收到第一个 tick 前没有确定的电源状态。
+  let powerSuspended = false
+  const stopDreamPower = watchDreamPower((suspended) => {
+    powerSuspended = suspended
+    if (exited) return
+    try {
+      child.postMessage({ type: "dream-power", suspended })
+    } catch {
+      // 子进程可能正好退出；退出事件会移除监听，下一次 spawn 重新注册
+    }
+  })
 
   const onProcessGone = (_event: unknown, details: Details) => {
     if (details.type !== "Utility" || details.name !== SIDECAR_SERVICE_NAME) return
@@ -105,6 +119,7 @@ export async function spawnLocalServer(
 
   app.on("child-process-gone", onProcessGone)
   child.once("exit", (code) => {
+    stopDreamPower()
     exited = true
     exitCode = code
     app.off("child-process-gone", onProcessGone)
@@ -176,6 +191,7 @@ export async function spawnLocalServer(
       needsMigration: options.needsMigration,
     })
   }).catch(async (error) => {
+    stopDreamPower()
     if (!exited) {
       // 260913 Red 启动失败也要等待 tree kill，避免孙进程成孤儿
       try {
@@ -192,6 +208,16 @@ export async function spawnLocalServer(
     throw error
   })
 
+  // 261203 Red sidecar 已 ready：补投一次当前电源状态，owner 在首个 tick 前就有确定值。
+  //   通常这里是「醒着」；只有启动途中真的捕获到 suspend 才为 true，恢复事件会照常把它翻回来。
+  if (!exited) {
+    try {
+      child.postMessage({ type: "dream-power", suspended: powerSuspended })
+    } catch {
+      // 与监听器内同理：子进程刚退出时投递失败，退出事件已完成清理
+    }
+  }
+
   const url = `http://${hostname}:${port}`
   const waitUntilHealthy = (options: { timeoutMs?: number } = {}) =>
     waitForSidecarHealth({
@@ -207,6 +233,7 @@ export async function spawnLocalServer(
     listener: {
       stop: () => {
         if (stopping) return stopping
+        stopDreamPower()
         if (exited) return Promise.resolve()
         child.postMessage({ type: "stop" })
         stopping = (async () => {
@@ -294,6 +321,25 @@ async function resolveSystemProxyUrl(): Promise<string | undefined> {
     // 解析失败就当无代理、直连，与原行为一致
   }
   return undefined
+}
+
+/**
+ * 把系统挂起/恢复转成 sidecar 的私有梦境电源命令。
+ *
+ * 261203 Red 只监听 suspend/resume：桌面端梦境整理不能依赖输入空闲、焦点、键盘或窗口可见性。
+ * 每次 spawn 注册一份，调用方在进程退出、启动失败或主动 stop 时调用返回的函数移除；
+ * app 未 ready 时 powerMonitor 不可用，直接返回空清理函数。
+ */
+export function watchDreamPower(send: (suspended: boolean) => void) {
+  if (!app.isReady()) return () => {}
+  const onSuspend = () => send(true)
+  const onResume = () => send(false)
+  powerMonitor.on("suspend", onSuspend)
+  powerMonitor.on("resume", onResume)
+  return () => {
+    powerMonitor.off("suspend", onSuspend)
+    powerMonitor.off("resume", onResume)
+  }
 }
 
 function delay(ms: number) {

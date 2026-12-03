@@ -82,7 +82,8 @@ function flushCompileCache() {
 }
 
 type StopCommand = { type: "stop" }
-type SidecarCommand = StartCommand | StopCommand
+type DreamPowerCommand = { type: "dream-power"; suspended: boolean }
+type SidecarCommand = StartCommand | StopCommand | DreamPowerCommand
 
 type SidecarMessage =
   | { type: "sqlite"; progress: { type: "InProgress"; value: number } | { type: "Done" } }
@@ -97,6 +98,11 @@ type ParentPort = {
 
 type Listener = {
   stop(close?: boolean): void | Promise<void>
+}
+
+type DesktopDreams = {
+  setSuspended(value: boolean): void
+  stop(): Promise<void>
 }
 
 const parentPort = getParentPort()
@@ -137,12 +143,24 @@ process.on("beforeExit", (code) => {
 })
 
 let listener: Listener | undefined
+let desktopDreams: DesktopDreams | undefined
+// start 之前到达的电源事件只更新这个值，等 startDesktopDreams 构造时作为初始状态交出。
+let powerSuspended: boolean | undefined
 
 parentPort.on("message", (event) => {
   const command = parseCommand(event.data)
   if (!command) return
   if (command.type === "stop") {
     void stop()
+    return
+  }
+  if (command.type === "dream-power") {
+    powerSuspended = command.suspended
+    try {
+      desktopDreams?.setSuspended(command.suspended)
+    } catch (error) {
+      console.warn("failed to update desktop dreams power state", error)
+    }
     return
   }
   void start(command)
@@ -158,7 +176,7 @@ async function start(command: StartCommand) {
     useSystemCertificates()
     useEnvProxy()
     enableCompileCache(command.userDataPath)
-    const { Database, JsonMigration, Log, Server } = await import("virtual:redcode-server")
+    const { Database, JsonMigration, Log, Server, startDesktopDreams } = await import("virtual:redcode-server")
     mark("import virtual:redcode-server")
     await Log.init({ level: "WARN" })
 
@@ -176,6 +194,15 @@ async function start(command: StartCommand) {
       })
       parentPort.postMessage({ type: "sqlite", progress: { type: "Done" } })
       mark("migration")
+    }
+
+    // 261203 Red 在 Server.listen 之前启动梦境整理：listen 之后出现的前台状态才算“有活动”，
+    //   晚启动会漏掉第一批。构造是同步注册，不阻塞启动；构造失败只记日志，不挡服务。
+    try {
+      desktopDreams = startDesktopDreams(powerSuspended)
+      mark("startDesktopDreams")
+    } catch (error) {
+      console.warn("failed to start desktop dreams", error)
     }
 
     listener = await Server.listen({
@@ -211,6 +238,13 @@ async function stop() {
     await listener?.stop()
   } finally {
     listener = undefined
+    // 261203 Red 梦境整理是附属能力：停止失败只记日志，不能挡住 stopped 回执与进程退出。
+    try {
+      await desktopDreams?.stop()
+    } catch (error) {
+      console.warn("failed to stop desktop dreams", error)
+    }
+    desktopDreams = undefined
     parentPort.postMessage({ type: "stopped" })
     setImmediate(() => process.exit(0))
   }
@@ -265,8 +299,12 @@ function useEnvProxy() {
 
 function parseCommand(value: unknown): SidecarCommand | undefined {
   if (!value || typeof value !== "object") return
-  const command = value as Partial<StartCommand | StopCommand>
+  const command = value as Partial<StartCommand | StopCommand | DreamPowerCommand>
   if (command.type === "stop") return { type: "stop" }
+  if (command.type === "dream-power") {
+    if (typeof command.suspended !== "boolean") return
+    return { type: "dream-power", suspended: command.suspended }
+  }
   if (command.type !== "start") return
   if (typeof command.hostname !== "string") return
   if (typeof command.port !== "number") return

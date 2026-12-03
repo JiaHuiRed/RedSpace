@@ -28,6 +28,26 @@ export class InitializeResult extends Schema.Class<InitializeResult>("CompanionI
   created: Schema.Boolean,
 }) {}
 
+export const DreamModelRef = Schema.Struct({ providerID: Schema.String, modelID: Schema.String })
+
+// Mirrors dream-state's DreamStatus. Kept as a Struct so Details can carry the live clock without a
+// second class hierarchy; the service fills it from dreamStatus(id).
+export const DreamInfo = Schema.Struct({
+  phase: Schema.Literals(["off", "awake", "resting", "dreaming"]),
+  model: Schema.optional(DreamModelRef),
+  onlineMs: Schema.Number,
+  idleMs: Schema.Number,
+  lastAttemptAt: Schema.optional(Schema.Number),
+  lastDreamAt: Schema.optional(Schema.Number),
+  lastResult: Schema.optional(Schema.Literals(["written", "interrupted", "unavailable", "empty", "failed"])),
+})
+
+export const DreamDiary = Schema.Struct({
+  path: Schema.optional(Schema.String),
+  content: Schema.String,
+})
+export type DreamDiary = Schema.Schema.Type<typeof DreamDiary>
+
 export class Details extends Schema.Class<Details>("CompanionDetails")({
   profile: Info,
   user: Schema.String,
@@ -43,6 +63,7 @@ export class Details extends Schema.Class<Details>("CompanionDetails")({
     memory: Schema.String,
     soul: Schema.String,
   }),
+  dream: Schema.optional(DreamInfo),
 }) {}
 
 export class UpdateInput extends Schema.Class<UpdateInput>("CompanionUpdateInput")({
@@ -50,6 +71,8 @@ export class UpdateInput extends Schema.Class<UpdateInput>("CompanionUpdateInput
   user: Schema.optional(Schema.String),
   userName: Schema.optional(Schema.String),
   introduction: Schema.optional(Introduction),
+  // Omitted leaves the dream clock untouched; null disables dreams; a value enrolls that model.
+  dreamModel: Schema.optional(Schema.NullOr(DreamModelRef)),
 }) {}
 
 export class ImportInput extends Schema.Class<ImportInput>("CompanionImportInput")({
@@ -154,6 +177,13 @@ export class RememberInput extends Schema.Class<RememberInput>("CompanionRemembe
 export class RememberResult extends Schema.Class<RememberResult>("CompanionRememberResult")({
   path: Schema.String,
   created: Schema.Boolean,
+}) {}
+
+export class AppendDreamInput extends Schema.Class<AppendDreamInput>("CompanionAppendDreamInput")({
+  id: Schema.String,
+  runID: Schema.String,
+  text: Schema.String,
+  now: Schema.Number,
 }) {}
 
 export class CompanionInvalidInput extends Schema.TaggedError<CompanionInvalidInput>()("CompanionInvalidInput", {

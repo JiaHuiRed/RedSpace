@@ -52,6 +52,17 @@ export const CompanionApi = HttpApi.make("companion").add(
           description: "Read companion profile, user notes and the actual registry Soul path.",
         }),
       ),
+      HttpApiEndpoint.get("dreams", "/companion/:id/dreams", {
+        params: { id: Schema.String },
+        success: Companion.DreamDiary,
+        error: [InvalidRequestError, ConflictError, ApiNotFoundError, UnknownError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "companion.dreams",
+          summary: "Read the companion's dream diary",
+          description: "Read this companion's bounded, complete dream diary without starting a model or changing its sleep clock.",
+        }),
+      ),
       HttpApiEndpoint.patch("update", "/companion/:id", {
         params: { id: Schema.String },
         payload: Companion.UpdateInput,
@@ -62,7 +73,7 @@ export const CompanionApi = HttpApi.make("companion").add(
           identifier: "companion.update",
           summary: "Update companion settings",
           description:
-            "Update current conversation names, user notes or introduction state without replacing memories or the bound Soul. Names may remain unset. userName changes only the managed preferred-name field; it cannot be combined with a complete user document. State changes only when explicitly supplied.",
+            "Update names, user notes, introduction state or the optional desktop dream model. Names may remain unset. userName cannot be combined with a complete user document. An explicit dreamModel enables dreams for this companion; null disables them. Omitted settings do not change.",
         }),
       ),
       HttpApiEndpoint.post("import", "/companion/import", {

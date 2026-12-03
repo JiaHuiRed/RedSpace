@@ -13,11 +13,15 @@ import { Mark } from "@redcode-ai/ui/logo"
 import { useDialog } from "@redcode-ai/ui/context/dialog"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useServerSync } from "@/context/server-sync"
+import { usePlatform } from "@/context/platform"
+import { useServer } from "@/context/server"
 import { notifyServerError } from "@/utils/notify-error"
 import { useLanguage } from "@/context/language"
 import { Persist, persisted } from "@/utils/persist"
 import { companionSessions, newConversationHref } from "@/utils/product-mode"
+import type { WeixinChatTarget } from "@/weixin-chat"
 import { CompanionDreamDiary } from "./companion-dream-diary"
+import { WeixinChatDialog } from "./weixin-chat-dialog"
 import { SoulAvatar } from "./soul-avatar"
 import "./companion-chat-frame.css"
 
@@ -146,6 +150,8 @@ export function CompanionChatFrame(props: {
   const navigate = useNavigate()
   const cache = useQueryClient()
   const sync = useServerSync()
+  const platform = usePlatform()
+  const server = useServer()
   const [rail, setRail] = persisted(Persist.global("chat.sidebar"), createStore({ collapsed: false }))
   const [ui, setUI] = createStore({
     search: false,
@@ -161,6 +167,25 @@ export function CompanionChatFrame(props: {
     const id = props.profile?.id ?? props.session?.companionID
     const directory = props.profile?.directory ?? props.session?.directory
     return id && directory ? { id, directory } : undefined
+  }
+  // 261203 WeChat relay targets the conversation open in this window. It only exists for a
+  // desktop sidecar on the local base server, and only while the selected session is the
+  // companion's main, unarchived Chat conversation; drafts, remote servers and Code never bind.
+  const weixinTarget = (): { target: WeixinChatTarget; companionName: string; sessionTitle: string } | undefined => {
+    const profile = props.profile
+    const session = props.session
+    const current = server.current
+    if (!profile || !session) return
+    if (platform.platform !== "desktop" || !platform.weixinChat) return
+    if (current?.type !== "sidecar" || current.variant !== "base") return
+    if (session.mode !== "chat" || session.companionID !== profile.id) return
+    if (session.directory !== profile.directory) return
+    if (session.parentID || session.time.archived !== undefined) return
+    return {
+      target: { directory: session.directory, sessionID: session.id, companionID: profile.id },
+      companionName: profile.name,
+      sessionTitle: session.title,
+    }
   }
   const archives = useCompanionHistory(() => (ui.archived ? owner() : undefined), true)
   const list = () => (ui.archived ? archives : props.history)
@@ -506,6 +531,27 @@ export function CompanionChatFrame(props: {
                 </select>
               </Show>
               {props.options}
+              <Show when={weixinTarget()}>
+                {(entry) => (
+                  <button
+                    type="button"
+                    data-testid="weixin-chat-entry"
+                    onClick={() => {
+                      const value = entry()
+                      setUI("menu", false)
+                      dialog.show(() => (
+                        <WeixinChatDialog
+                          target={value.target}
+                          companionName={value.companionName}
+                          sessionTitle={value.sessionTitle}
+                        />
+                      ))
+                    }}
+                  >
+                    {language.t("chat.weixin.entry")}
+                  </button>
+                )}
+              </Show>
               <Show when={props.profile}>
                 {(profile) => (
                   <button
@@ -513,7 +559,16 @@ export function CompanionChatFrame(props: {
                     onClick={() => {
                       const owner = profile()
                       setUI("menu", false)
-                      dialog.show(() => <CompanionDreamDiary profile={owner} />)
+                      dialog.show(() => (
+                        <CompanionDreamDiary
+                          profile={owner}
+                          model={
+                            props.session?.model
+                              ? { providerID: props.session.model.providerID, modelID: props.session.model.id }
+                              : undefined
+                          }
+                        />
+                      ))
                     }}
                   >
                     {language.t("chat.dreams.title")}

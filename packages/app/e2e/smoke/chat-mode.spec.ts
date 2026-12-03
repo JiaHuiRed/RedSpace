@@ -294,17 +294,27 @@ test("read imported dreams on demand, retry a failed read and switch companions"
     if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
     if (url.pathname.endsWith("/prompt_async")) modelRequests++
     if (url.pathname === "/companion") return json(route, [first, second])
-    const owner = [first, second].find((item) => url.pathname === "/companion/" + item.id)
-    if (owner) return json(route, { profile: owner, paths: { directory: owner.directory } })
-    if (url.pathname === "/file" && url.searchParams.get("path") === ".") {
-      return json(route, url.searchParams.get("directory") === first.directory ? [{ name: "dreams.md", type: "file" }] : [])
-    }
-    if (url.pathname === "/file/content" && url.searchParams.get("path") === "dreams.md") {
-      reads.push(url.searchParams.get("directory")!)
+    if (url.pathname === "/companion/dreamer/dreams") {
+      reads.push("dreamer")
       if (reads.length === 1)
         return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" }, body: "Offline" })
-      return json(route, { type: "text", content: "# Dream diary\nI dreamt of a silver boat." })
+      return json(route, {
+        content: [
+          "# Dream Diary",
+          "",
+          "## 2026-09-29",
+          "",
+          "I dreamt of a silver boat.",
+          "",
+          "## 2026-11-02",
+          "",
+          "I met a fox in the rain.",
+        ].join("\n"),
+      })
     }
+    if (url.pathname === "/companion/friend/dreams") return json(route, { content: "" })
+    const owner = [first, second].find((item) => url.pathname === "/companion/" + item.id)
+    if (owner) return json(route, { profile: owner, paths: { directory: owner.directory }, dream: { phase: "off" } })
     return route.fallback()
   })
   await page.goto("/chat?companion=dreamer")
@@ -316,7 +326,10 @@ test("read imported dreams on demand, retry a failed read and switch companions"
   const diary = page.getByRole("dialog", { name: "Dream diary" })
   await expect(diary.getByRole("alert")).toBeVisible()
   await diary.getByRole("button", { name: "Retry" }).click()
-  await expect(diary.getByRole("article")).toContainText("I dreamt of a silver boat.")
+  await expect(diary.getByTestId("dream-entry")).toContainText("I met a fox in the rain.")
+  await expect(diary.getByTestId("dream-entry")).not.toContainText("# Dream Diary")
+  await diary.getByRole("button", { name: "Oldest" }).click()
+  await expect(diary.getByTestId("dream-entry")).toContainText("I dreamt of a silver boat.")
   await diary.getByRole("button", { name: "Close" }).click()
   await page.getByRole("button", { name: "Conversation options" }).click()
   await page.locator('[data-component="chat-home"] select').first().selectOption(second.id)
@@ -325,7 +338,7 @@ test("read imported dreams on demand, retry a failed read and switch companions"
   await open.click()
   await expect(diary).toContainText("No dream entries yet.")
   await expect(diary).not.toContainText("silver boat")
-  expect(reads).toEqual([first.directory, first.directory])
+  expect(reads).toEqual(["dreamer", "dreamer"])
   expect(modelRequests).toBe(0)
 })
 

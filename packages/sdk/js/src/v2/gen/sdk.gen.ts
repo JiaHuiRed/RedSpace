@@ -30,6 +30,8 @@ import type {
   CompanionCreateErrors,
   CompanionCreateInput,
   CompanionCreateResponses,
+  CompanionDreamsErrors,
+  CompanionDreamsResponses,
   CompanionGetErrors,
   CompanionGetResponses,
   CompanionImportErrors,
@@ -5279,7 +5281,7 @@ export class Companion extends HeyApiClient {
   /**
    * Update companion settings
    *
-   * Update current conversation names, user notes or introduction state without replacing memories or the bound Soul. Names may remain unset. userName changes only the managed preferred-name field; it cannot be combined with a complete user document. State changes only when explicitly supplied.
+   * Update names, user notes, introduction state or the optional desktop dream model. Names may remain unset. userName cannot be combined with a complete user document. An explicit dreamModel enables dreams for this companion; null disables them. Omitted settings do not change.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -5308,6 +5310,25 @@ export class Companion extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Read the companion's dream diary
+   *
+   * Read this companion's bounded, complete dream diary without starting a model or changing its sleep clock.
+   */
+  public dreams<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "id" }] }])
+    return (options?.client ?? this.client).get<CompanionDreamsResponses, CompanionDreamsErrors, ThrowOnError>({
+      url: "/companion/{id}/dreams",
+      ...options,
+      ...params,
     })
   }
 

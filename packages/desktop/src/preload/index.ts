@@ -105,6 +105,12 @@ const api: ElectronAPI = {
   openLogDirectory: (kind) => ipcRenderer.invoke("open-log-directory", kind),
   saveGuiDiagnostics: (payload: string) => ipcRenderer.invoke("save-gui-diagnostics", payload),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  weixinChat: {
+    status: () => ipcRenderer.invoke("weixin-chat:status"),
+    start: (target) => ipcRenderer.invoke("weixin-chat:start", target),
+    pin: (id, code) => ipcRenderer.invoke("weixin-chat:pin", id, code),
+    stop: (id) => ipcRenderer.invoke("weixin-chat:stop", id),
+  },
   getMobileGatewayStatus: () => ipcRenderer.invoke("get-mobile-gateway-status"),
   startMobileGateway: (host, directory, sessionID) =>
     ipcRenderer.invoke("start-mobile-gateway", host, directory, sessionID),
