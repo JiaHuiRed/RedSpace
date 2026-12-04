@@ -68,7 +68,7 @@ export function adapterState() {
 }
 
 // 260803 Red byte counters feed the interrupted-stream usage estimate in llm.ts.
-const byteLength = (text: string) => Buffer.byteLength(text, "utf8")
+const byteLength = (text: string) => Buffer.byteLength(text.toWellFormed(), "utf8")
 
 function finishReason(value: string | undefined): FinishReason {
   return Schema.is(FinishReason)(value) ? value : "unknown"
