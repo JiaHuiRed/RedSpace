@@ -83,6 +83,41 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/LLM
 
 export const use = serviceUse(Service)
 
+// Scrub only known credential values in model content, never transport authentication.
+function credentialRedactor(values: unknown[]) {
+  const keys = [
+    ...new Set(
+      values.flatMap((value) => {
+        if (typeof value !== "string") return []
+        const key = value.trim()
+        // Avoid replacing short, commonly occurring strings or the OAuth SDK placeholder.
+        return key.length >= 8 && key !== Auth.OAUTH_DUMMY_KEY ? [key] : []
+      }),
+    ),
+  ].sort((a, b) => b.length - a.length)
+  if (keys.length === 0) return <T>(value: T) => value
+  const pattern = new RegExp(keys.map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g")
+  const text = (value: string) => value.replace(pattern, "[REDACTED]")
+  function redact<T>(value: T): T {
+    if (typeof value === "string") return text(value) as T
+    if (Array.isArray(value)) {
+      const items = value.map(redact)
+      return items.some((item, index) => item !== value[index]) ? (items as T) : value
+    }
+    // Attachment payloads can be URLs or byte arrays. Leave non-JSON objects intact.
+    if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value
+    let changed = false
+    const entries = Object.entries(value).map(([key, item]) => {
+      const name = text(key)
+      const next = redact(item)
+      changed ||= name !== key || next !== item
+      return [name, next]
+    })
+    return changed ? (Object.fromEntries(entries) as T) : value
+  }
+  return redact
+}
+
 const live: Layer.Layer<
   Service,
   never,
@@ -122,15 +157,17 @@ const live: Layer.Layer<
 
       const tResolveStart = performance.now()
 
-      const [language, cfg, item, info] = yield* Effect.all(
+      const [language, cfg, item, credentials, providers] = yield* Effect.all(
         [
           provider.getLanguage(input.model),
           config.get(),
           provider.getProvider(input.model.providerID),
-          auth.get(input.model.providerID),
+          auth.all(),
+          provider.list(),
         ],
         { concurrency: "unbounded" },
       )
+      const info = credentials[input.model.providerID]
       const toolInputGuard = ConfigToolInputGuard.resolve(cfg.experimental?.toolInputGuard)
 
       const tResolveEnd = performance.now()
@@ -151,6 +188,22 @@ const live: Layer.Layer<
         flags,
         isWorkflow,
       })
+      const redact = credentialRedactor([
+        ...Object.values(credentials).flatMap((credential) => {
+          if (credential.type === "oauth") return [credential.access, credential.refresh]
+          return [credential.type === "api" ? credential.key : credential.token]
+        }),
+        ...Object.values(cfg.provider ?? {}).map((entry) => entry.options?.apiKey),
+        ...Object.values(providers).flatMap((entry) => [
+          entry.key,
+          entry.options.apiKey,
+          ...entry.env.map((name) => process.env[name]),
+        ]),
+      ])
+      const messages = redact(prepared.messages)
+      const options = prepared.params.options
+      const instructions = redact(options.instructions)
+      const providerOptions = instructions === options.instructions ? options : { ...options, instructions }
 
       const tPrepEnd = performance.now()
       l.info("llm.setup", {
@@ -182,7 +235,7 @@ const live: Layer.Layer<
           approvalHandler?: (approvalTools: { name: string; args: string }[]) => Promise<{ approved: boolean }>
         }
         workflowModel.sessionID = input.sessionID
-        workflowModel.systemPrompt = prepared.system.join("\n")
+        workflowModel.systemPrompt = redact(prepared.system.join("\n"))
         workflowModel.toolExecutor = async (toolName, argsJson, _requestID) => {
           const t = prepared.tools[toolName]
           if (!t || !t.execute) {
@@ -198,12 +251,12 @@ const live: Layer.Layer<
             })
             const output = typeof result === "string" ? result : (result?.output ?? JSON.stringify(result))
             return {
-              result: output,
-              metadata: typeof result === "object" ? result?.metadata : undefined,
-              title: typeof result === "object" ? result?.title : undefined,
+              result: redact(output),
+              metadata: typeof result === "object" ? redact(result?.metadata) : undefined,
+              title: typeof result === "object" ? redact(result?.title) : undefined,
             }
           } catch (e: any) {
-            return { result: "", error: e.message ?? String(e) }
+            return { result: "", error: redact(e.message ?? String(e)) }
           }
         }
 
@@ -309,14 +362,14 @@ const live: Layer.Layer<
           provider: item,
           auth: info,
           llmClient,
-          messages: prepared.messages,
+          messages,
           tools: prepared.tools,
           toolChoice: input.toolChoice,
           temperature: prepared.params.temperature,
           topP: prepared.params.topP,
           topK: prepared.params.topK,
           maxOutputTokens: prepared.params.maxOutputTokens,
-          providerOptions: prepared.params.options,
+          providerOptions,
           headers: prepared.headers,
           abort: input.abort,
           observeRequest: requestEvidence.capture,
@@ -439,7 +492,7 @@ const live: Layer.Layer<
           temperature: prepared.params.temperature,
           topP: prepared.params.topP,
           topK: prepared.params.topK,
-          providerOptions: ProviderTransform.providerOptions(input.model, prepared.params.options),
+          providerOptions: ProviderTransform.providerOptions(input.model, providerOptions),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== LLMAISDK.INVALID_TOOL_CALL),
           tools: prepared.tools,
           toolChoice: input.toolChoice,
@@ -452,7 +505,7 @@ const live: Layer.Layer<
           // AI SDK 6.x 检测到 system role 会 console.warn，显式置 true 关掉告警。
           // 260711 Red 全局共用的 {role: "system"} 模式，保持 HTTP 请求体结构稳定
           allowSystemInMessages: true,
-          messages: msgs,
+          messages: msgs === messages ? msgs : redact(msgs),
           model: wrapLanguageModel({
             model: language,
             middleware: [
@@ -486,7 +539,7 @@ const live: Layer.Layer<
         })
       return {
         type: "ai-sdk" as const,
-        result: withContinuation(streamOnce, prepared.messages, input.model),
+        result: withContinuation(streamOnce, messages, input.model),
         evidence: requestEvidence,
         flight,
         toolInputGuard,
