@@ -8,6 +8,7 @@ import PROMPT_GEMINI from "./prompt/gemini.md" with { type: "text" }
 import PROMPT_GPT from "./prompt/gpt.md" with { type: "text" }
 import PROMPT_KIMI from "./prompt/kimi.md" with { type: "text" }
 import PROMPT_MIMO from "./prompt/mimo.md" with { type: "text" }
+import PROMPT_MINIMAX from "./prompt/minimax.md" with { type: "text" }
 import PROMPT_TRINITY from "./prompt/trinity.md" with { type: "text" }
 import PROMPT_GLM from "./prompt/glm.md" with { type: "text" }
 import PROMPT_HY from "./prompt/hy.md" with { type: "text" }
@@ -73,8 +74,10 @@ export function provider(model: Provider.Model) {
   if (model.api.id.toLowerCase().includes("deepseek")) return withDefaultPrompt(PROMPT_DEEPSEEK)
   // 260922 Red MiMo v2.6 继承公共基线，mimo.md 只保留模型专属执行 Delta。
   if (model.api.id.toLowerCase().includes("mimo")) return withDefaultPrompt(PROMPT_MIMO)
-  // 261013 Red minimax.md 已删——哥哥确认不再用该模型。原先独立成文件是为了后续单独调优，
-  // 现在直接落兜底 default.md。不要再为它造专属档，除非有新的实测证据。
+  // 261204 Red MiniMax M4 恢复专属 Delta（261013 删除时留下条件：除非有新的实测证据）。
+  // M4 官方文档确认思考常开、effort 默认 max、interleaved thinking 是跨工具轮的上下文记忆，
+  // 因此按公共基线 + Delta 恢复：只收敛思考与工具结果的使用，不重建旧版整份提示词。
+  if (model.api.id.toLowerCase().includes("minimax")) return withDefaultPrompt(PROMPT_MINIMAX)
   // 260818 Red 本地 Qwen3.8 27B（ollama）专属提示词。原先必须排在 ollama 通用路由之前，
   // 261013 通用 ollama.md 已删（不再跑本地模型），这条现在是唯一的 ollama-provider 路由。
   if (model.providerID.toLowerCase().includes("ollama") && model.api.id.toLowerCase().includes("qwen"))
