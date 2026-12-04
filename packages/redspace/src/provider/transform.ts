@@ -1441,7 +1441,7 @@ export function variants(model: Provider.Model): Record<string, Record<string, a
   const id = model.id.toLowerCase()
 
   // 模型族特判（跨 provider 的全局规则，在 npm 分派前执行）——glm/kimi/grok 按版本
-  // 判定是否给档位，minimax/k2p/qwen/big-pickle 整个家族不给档位。
+  // 判定是否给档位；minimax 只放行 M4（档位是 effort），其余 minimax/k2p/qwen/big-pickle 不给。
   if (
     model.api.id.toLowerCase().includes("minimax-m3") &&
     ["@ai-sdk/anthropic", "@ai-sdk/openai-compatible"].includes(model.api.npm)
@@ -1450,6 +1450,19 @@ export function variants(model: Provider.Model): Record<string, Record<string, a
       none: { thinking: { type: "disabled" } },
       thinking: { thinking: { type: "adaptive" } },
     }
+  }
+
+  // 261204 Red MiniMax M4（opencode-go 实测）：官方思考不可关闭，reasoning_effort
+  // 接受 low/medium/high/xhigh/max；同一道题 max 约是 low 的 2.2 倍 reasoning tokens，
+  // 五档请求全部 200，是真实分档。Anthropic 兼容协议把同一档位发进 output_config.effort
+  // （@ai-sdk/anthropic 的 effort 字段，SDK 侧映射见 dist/index.js 4042-4046），
+  // OpenAI 兼容仍走 reasoning_effort。
+  if (id.includes("minimax-m4")) {
+    const efforts = ["low", "medium", "high", "xhigh", "max"]
+    if (model.api.npm === "@ai-sdk/openai-compatible") return effortVariants(efforts)
+    if (model.api.npm === "@ai-sdk/anthropic")
+      return Object.fromEntries(efforts.map((effort) => [effort, { effort }]))
+    return {}
   }
 
   // 260827 cc claude 经 openai-compatible 中转接入时不给推理档位。Anthropic 的 API 里
