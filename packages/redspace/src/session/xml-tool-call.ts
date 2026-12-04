@@ -116,6 +116,22 @@ function bareCallSuffix(text: string, known?: ReadonlySet<string>): DetectResult
   return { calls, stripped: text.slice(0, start).trimEnd() }
 }
 
+// 261204 Red DeepSeek V4.1 Flash: one line of bracket notation followed only by DSML closing tags.
+// Only recover the observed suffix, not complete DSML examples or a fragment inside prose.
+function dsmlCallSuffix(text: string, known?: ReadonlySet<string>): DetectResult | undefined {
+  const tail = /^\[([A-Za-z0-9_.-]{1,64})((?:[ \t]+[A-Za-z0-9_.-]{1,64}="[^"<>\r\n]{0,512}"){1,8})<\/｜DSML｜ parameter>\s*<\/｜DSML｜ invoke>\s*<\/｜DSML｜ calls>\s*$/m
+  // The regex runs only on the bounded tail; ^ may match a line within it, but the match must end at EOF.
+  const start = Math.max(0, text.length - 8192)
+  const match = tail.exec(text.slice(start))
+  if (!match || start + match.index + match[0].length !== text.length || !known?.has(match[1])) return
+  const index = start + match.index
+  if (index > 0 && text[index - 1] !== "\n") return
+  const args = [...match[2].matchAll(/([A-Za-z0-9_.-]+)="([^"]*)"/g)]
+  const params = Object.fromEntries(args.map(([, key, value]) => [key, value]))
+  if (Object.keys(params).length !== args.length) return
+  return { calls: [{ name: match[1], params }], stripped: text.slice(0, index).trimEnd() }
+}
+
 /**
  * 从一段文本里认出文本态工具调用。
  *
@@ -124,6 +140,10 @@ function bareCallSuffix(text: string, known?: ReadonlySet<string>): DetectResult
  *              传 undefined 表示不做名字校验（仅供单测用）。
  */
 export function detect(text: string, known?: ReadonlySet<string>): DetectResult {
+  if (text.includes("</｜DSML｜ calls>")) {
+    const dsml = dsmlCallSuffix(text, known)
+    if (dsml) return dsml
+  }
   // 快路径：绝大多数轮次不含这些标签，不要为此扫全文
   const hasFunctionForm = text.includes("<function=")
   const hasArgsForm = text.includes("<args>")

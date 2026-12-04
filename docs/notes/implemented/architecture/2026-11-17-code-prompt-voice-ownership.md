@@ -67,3 +67,9 @@ GLM 专属段仅规定推理语言和收敛，没有找到直接限制正文关�
 按 LF 源文本及 `Token.estimateReporting` 计，主 Code 的 default / GPT / Conversation 三段合计约增 52 tokens；`task.md` 约增 58，explore 正文约减 55，execute 正文约增 10。均为静态替换，没有新动态输入。系统文本从 default 的并行派单句起变化；暴露 task 的请求还会变更工具描述和 explore 的工种简介，具体缓存命中取决于供应商的序列化顺序。
 
 Astra 的真实模型评测使用虚拟工具：本地修改样本只报数值变化与验证结果。第一版派单仍多写“只读检查”；修改 task 说明后，复测实收「查出 east.json 和 west.json 的 rate 值及对应行号。」另以新建 Code 会话发往本地测试服务，检查 Astra 专属段只出现一次、工具调用后的下一步仍一致。
+
+## 12 月 4 日：DeepSeek 固定前缀第一轮去重
+
+真实 Code 请求的 Flight Recorder 样本中，system 序列化为 50,931 字节；73 个工具声明为 75,977 字节。工具表与两份 AGENTS、两份工程 MEMORY、模型 Delta、MCP/技能清单、Soul 与相处契约分开盘点，不能把模型 Delta 当作整段前缀。
+
+`deepseek.md` 删去 `Use the common prompt, repository instructions, tool contracts, and soul.` 和 `Once evidence is sufficient, converge and act instead of extending deliberation or investigation.`：前者是运行时装配，后者已有 `default.md` 的 `Converge on evidence`。保留推理语言、验证失败后的回溯及范围规则，未改 AGENTS、MEMORY、工具声明或段落顺序。删除固定文本 175 字节（约 44 个估算 token），只在 DeepSeek 路由从 Delta 的首个变化处一次性重建缓存；没有新增动态前缀。用本地兼容端点接收 DeepSeek 路由的 Code 请求，核对去重与保留项；不据此推断真实模型上的任务完成率。

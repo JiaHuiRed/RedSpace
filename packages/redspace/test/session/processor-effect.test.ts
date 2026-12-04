@@ -1464,6 +1464,50 @@ it.live("session.processor summary echo recovery retries the empty turn once and
   ),
 )
 
+it.live("DeepSeek resends a leaked DSML read through the native tool channel", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const filePath = path.join(dir, "redcode.json")
+        const chat = yield* sessions.create({ title: "DSML recovery" })
+        yield* llm.text(
+          `[read filePath="${filePath}" offset="1" limit="2"</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>`,
+        )
+        yield* llm.tool("read", { filePath, offset: 1, limit: 2 })
+        yield* llm.text("read complete")
+
+        const result = yield* prompt.prompt({
+          sessionID: chat.id,
+          model: { ...ref, modelID: ModelID.make("deepseek-v4.1-flash") },
+          agent: "build",
+          parts: [{ type: "text", text: "Read the first two lines of redcode.json" }],
+        })
+        const requests = yield* llm.inputs
+        expect(requests).toHaveLength(3)
+        const first = JSON.stringify(requests[0].messages)
+        expect(first.match(/Converge on evidence:/g)).toHaveLength(1)
+        expect(first).toContain("Keep exposed reasoning compact and in Simplified Chinese.")
+        expect(first).not.toContain("Once evidence is sufficient, converge and act")
+        const second = JSON.stringify(requests[1].messages)
+        expect(second).toContain("Re-issue these call(s) now using the native tool-call mechanism")
+        expect(second).toContain("offset: 1")
+        expect(second).not.toContain("DSML")
+        const parts = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) => message.parts)
+        expect(parts.filter((part) => part.type === "tool").map((part) => part.state.status)).toEqual(["completed"])
+        expect(result.parts.some((part) => part.type === "text" && part.text === "read complete")).toBe(true)
+      }).pipe(Effect.provide(SessionPrompt.defaultLayer)),
+    {
+      config: (url) => {
+        const base = providerCfg(url).provider.test
+        const model = { ...base.models["test-model"], id: "deepseek-v4.1-flash" }
+        return { provider: { test: { ...base, models: { [model.id]: model } } } }
+      },
+    },
+  ),
+)
+
 it.live("session.processor effect tests stop after token overflow requests compaction", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
@@ -1694,6 +1738,94 @@ it.live("session.processor effect tests retry recognized structured json errors"
     { config: (url) => providerCfg(url) },
   ),
 )
+
+for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repeated EOF"] as const) {
+  it.live(`handles a missing finish reason after ${scenario}`, () =>
+    provideTmpdirServer(
+      ({ dir, llm }) =>
+        Effect.gen(function* () {
+          const { processors, session, provider } = yield* boot()
+          const head = { id: "chatcmpl-test", object: "chat.completion.chunk" }
+          const chunks: unknown[] = [{ ...head, choices: [{ delta: { reasoning_content: "checking" } }] }]
+          if (scenario === "truncated tool" || scenario === "valid tool") {
+            chunks.push(
+              {
+                ...head,
+                choices: [{
+                  delta: {
+                    tool_calls: [
+                      { index: 0, id: "call_probe", type: "function", function: { name: "probe", arguments: "" } },
+                    ],
+                  },
+                }],
+              },
+              {
+                ...head,
+                choices: [{
+                  delta: {
+                    tool_calls: [
+                      { index: 0, function: { arguments: scenario === "valid tool" ? '{"value":"complete"}' : '{"value":' } },
+                    ],
+                  },
+                }],
+              },
+            )
+          }
+          yield* llm.push(raw({ chunks }))
+          if (scenario === "repeated EOF") yield* llm.push(raw({ chunks }))
+          yield* llm.text("recovered")
+
+          const chat = yield* session.create({})
+          const parent = yield* user(chat.id, "check")
+          const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+          const model = yield* provider.getModel(ref.providerID, ref.modelID)
+          const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+          let executions = 0
+          const result = yield* handle.process({
+            user: parent,
+            sessionID: chat.id,
+            model,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "check" }],
+            tools: {
+              probe: tool({
+                inputSchema: z.object({ value: z.string() }),
+                execute: async () => {
+                  executions++
+                  return { title: "probe", output: "executed", metadata: {} }
+                },
+              }),
+            },
+          })
+
+          const parts = MessageV2.parts(msg.id)
+          // This SDK defers execution until a model-call-end that permits it. Still preserve
+          // valid calls on EOF; only explicit invalid calls can override the replay guard.
+          expect(executions).toBe(0)
+          if (scenario === "valid tool") {
+            expect(result).toBe("stop")
+            expect(yield* llm.calls).toBe(1)
+            expect(parts.some((part) => part.type === "tool")).toBe(true)
+            expect(handle.message.error?.data).toMatchObject({ message: "模型响应在收到结束标记前中断。" })
+            return
+          }
+          if (scenario === "repeated EOF") {
+            expect(result).toBe("stop")
+            expect(yield* llm.calls).toBe(2)
+            expect(handle.message.error?.data).toMatchObject({ message: "模型响应在收到结束标记前中断。" })
+            return
+          }
+          expect(result).toBe("continue")
+          expect(yield* llm.calls).toBe(2)
+          expect(parts.some((part) => part.type === "tool")).toBe(false)
+          expect(parts.some((part) => part.type === "text" && part.text === "recovered")).toBe(true)
+          expect(handle.message.error).toBeUndefined()
+        }),
+      { config: (url) => providerCfg(url) },
+    ),
+  )
+}
 
 it.live("session.processor effect tests publish retry status updates", () =>
   provideTmpdirServer(

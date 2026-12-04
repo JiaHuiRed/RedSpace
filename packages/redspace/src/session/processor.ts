@@ -10,6 +10,7 @@ import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import * as Session from "./session"
 import { LLM } from "./llm"
+import { MissingFinishReasonError } from "./llm/ai-sdk"
 import { MessageV2 } from "./message-v2"
 import { isOverflow } from "./overflow"
 import { PartID } from "./schema"
@@ -1580,6 +1581,7 @@ export const layer = Layer.effect(
             ctx.currentText = undefined
             ctx.reasoningMap = {}
             ctx.toolcalls = {}
+            ctx.toolsStarted = false
             // 260728 Red 重试会从头重跑，上一次打捞的结果一并作废
             ctx.salvaged = []
             // 261129 Red 出站阶段回调来自 AI SDK 中间件的 Promise 上下文，经 bridge
@@ -1714,7 +1716,25 @@ export const layer = Layer.effect(
               SessionRetry.policy({
                 provider: input.model.providerID,
                 parse,
-                toolsStarted: () => ctx.toolsStarted,
+                toolsStarted: (error) => {
+                  if (!(error instanceof MissingFinishReasonError)) return ctx.toolsStarted
+                  const unexecuted = error.unexecutedCalls
+                  if (!unexecuted) return true
+                  if (!ctx.toolsStarted) return false
+                  // Only calls the SDK rejected before dispatch can override the tool-part guard.
+                  const calls = MessageV2.parts(ctx.assistantMessage.id).filter(
+                    (part): part is MessageV2.ToolPart => part.type === "tool" && !baseline.has(part.id),
+                  )
+                  return (
+                    calls.length === 0 ||
+                    calls.some(
+                      (part) =>
+                        part.state.status !== "error" ||
+                        part.metadata?.providerExecuted === true ||
+                        !unexecuted.has(part.callID),
+                    )
+                  )
+                },
                 set: (info) => {
                   return status.set(ctx.sessionID, {
                     type: "retry",
