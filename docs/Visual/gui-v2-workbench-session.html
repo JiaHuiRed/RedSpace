@@ -59,9 +59,20 @@
   .row .tail { margin-left:auto; flex:none; color:var(--faint); font-size:11px; }
   .row span:first-of-type { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #scrim { display:none; }
-  #main { grid-area:main; min-width:0; min-height:0; overflow:auto; container-type:inline-size; }
-  #browser-view { grid-area:main; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--paper); }
-  .browser-bar { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:8px clamp(8px,1.5vw,22px); border-bottom:1px solid var(--line); background:var(--solid); }
+  #workspace { grid-area:main; min-width:0; min-height:0; display:flex; flex-wrap:wrap; align-content:flex-start; container:workspace / inline-size; --side-share:50%; }
+  #main { width:100%; height:100%; min-width:0; min-height:0; overflow:auto; container-type:inline-size; }
+  #workspace[data-pane]>#main { width:calc(100% - var(--side-share)); }
+  #inspector { position:relative; width:var(--side-share); height:100%; min-width:0; min-height:0; display:flex; flex-direction:column; border-left:1px solid var(--line); background:var(--paper); }
+  .side-head { flex:none; min-width:0; height:58px; display:flex; align-items:center; gap:10px; padding:0 12px 0 18px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .side-head>div { flex:1; min-width:0; } .side-head h2 { font-size:14px; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  #side-kind { color:var(--muted); font-size:11px; } #side-symbol { display:grid; place-items:center; color:var(--muted); }
+  #divider { position:absolute; z-index:3; top:0; bottom:0; left:-4px; width:8px; cursor:col-resize; touch-action:none; }
+  #divider::after { content:""; position:absolute; width:2px; inset:0 auto 0 3px; background:transparent; }
+  #divider:hover::after,#divider:focus-visible::after,#workspace[data-drag] #divider::after { background:var(--blue); }
+  #workspace[data-drag] { user-select:none; } #workspace[data-drag] iframe { pointer-events:none; }
+  .rail-btn[aria-pressed="true"] { background:var(--hover); color:var(--ink); }
+  #browser-view { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; container:inline-browser / inline-size; }
+  .browser-bar { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:7px 10px; border-bottom:1px solid var(--line); background:var(--solid); }
   .browser-location { min-width:0; flex:1; display:flex; align-items:center; gap:8px; padding:6px 10px; margin-inline:4px; border-radius:7px; background:var(--tile); }
   .browser-location span { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .browser-location .i { color:var(--faint); width:14px; }
@@ -76,7 +87,15 @@
   .artifact:hover { background:var(--hover); }
   .artifact .open-hint { display:inline-flex; align-items:center; gap:3px; color:var(--muted); }
   .artifact .open-hint .i { width:11px; height:11px; }
-  @media(max-width:650px) { .browser-location { flex:1 0 100%; order:1; margin:2px 0 0; } .browser-bar [data-act="choose-html"] { margin-left:auto; } }
+  @container inline-browser (max-width:380px) { .browser-location { flex:1 0 100%; order:1; margin:2px 0 0; } .browser-bar [data-act="choose-html"] { margin-left:auto; } }
+  @container workspace (max-width:740px) {
+    #workspace[data-pane]>#main { width:100%; height:calc(100% - var(--side-share)); }
+    #inspector { width:100%; height:var(--side-share); border-left:0; border-top:1px solid var(--line); }
+    .side-head { height:40px; padding-inline:10px; gap:6px; }
+    .side-head>div { display:flex; align-items:baseline; gap:7px; } #side-kind { flex:none; }
+    #divider { inset:-4px 0 auto; width:auto; height:8px; cursor:row-resize; }
+    #divider::after { inset:3px 0 auto; width:auto; height:2px; }
+  }
   .stage { display:grid; grid-template-columns:minmax(0,1fr) clamp(296px,26%,380px); grid-template-areas:"compose usage" "board board";
     align-items:start; gap:40px 24px; width:100%; padding:clamp(22px,3.4vh,42px) clamp(18px,2vw,44px) 54px; }
   .hero { grid-area:compose; width:min(var(--compose),100%); justify-self:center; min-width:0; padding:8px clamp(0px,1vw,18px) 0; }
@@ -222,6 +241,16 @@
     .capsule-zone { width:min(385px,calc(100% - 16px)); top:8px; right:8px; }
     .capsule { height:min(375px,56dvh); background:var(--solid); }
   }
+  #workspace[data-pane] .thread-body { padding-inline-end:0; }
+  #workspace[data-pane] :is(.capsule-zone,.cap-shade) { display:none; }
+  #workspace[data-pane] .capsule-entry { display:inline-flex; flex:none; }
+  #workspace[data-pane] :is(.scroll,.dock-wrap) { padding-inline:clamp(10px,3cqw,30px); }
+  @container workspace (max-width:740px) {
+    #workspace[data-pane] .thread-head { min-height:38px; padding-block:3px; }
+    #workspace[data-pane] .dock-wrap { padding-block:4px; }
+    #workspace[data-pane] .dock-note { display:none; }
+    #workspace[data-pane] .dock textarea { height:40px; min-height:36px; }
+  }
   .attached { color:var(--muted); font-size:12px; padding:2px 3px 5px; }
   dialog { color:var(--ink); background:var(--solid); border:1px solid var(--line); border-radius:16px; box-shadow:0 20px 74px #0005; padding:0; }
   dialog::backdrop { background:#14121d78; }
@@ -286,13 +315,18 @@
 <div id="app">
   <header id="bar"><button class="brand" data-act="home" aria-label="RedSpace 首页"><span class="brandmark" aria-hidden="true">R</span>RedSpace <span class="badge">V2</span></button><span id="where"></span><button class="review quiet" data-act="review" aria-haspopup="dialog">原型选项 <small>· 示例数据</small></button></header>
   <nav id="rail" aria-label="导航"></nav><button id="scrim" data-act="sidebar" aria-label="收起侧栏"></button>
-  <main id="main"></main>
-  <section id="browser-view" aria-label="内置浏览器" hidden>
-    <header class="browser-bar" aria-label="浏览器工具栏"></header>
-    <div id="browser-stage"></div>
-    <footer id="browser-note" class="browser-foot" role="status"></footer>
-    <input id="html-file" type="file" accept=".html,.htm,text/html" aria-label="打开本地 HTML" hidden>
-  </section>
+  <div id="workspace"><main id="main"></main>
+    <aside id="inspector" aria-label="右侧工作区" hidden>
+      <div id="divider" role="separator" tabindex="0" aria-label="调整两个区域的大小" aria-controls="main inspector" aria-orientation="vertical" aria-valuemin="40" aria-valuemax="60"></div>
+      <header class="side-head"><span id="side-symbol"></span><div><span id="side-kind"></span><h2 id="side-title"></h2></div><button class="icon" data-act="side-close" title="收起辅助栏" aria-label="收起辅助栏"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+      <section id="browser-view" aria-label="内置浏览器" hidden>
+        <header class="browser-bar" aria-label="浏览器工具栏"></header>
+        <div id="browser-stage"></div>
+        <footer id="browser-note" class="browser-foot" role="status"></footer>
+        <input id="html-file" type="file" accept=".html,.htm,text/html" aria-label="打开本地 HTML" hidden>
+      </section>
+    </aside>
+  </div>
 </div>
 <div id="pop" role="dialog" hidden></div><div id="notice" role="status" hidden></div>
 <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择本地头像" hidden>
@@ -354,22 +388,22 @@
   const S=Object.assign({page:"home",mode:"code",project:"RedCode",thread:"",rail:false,theme:"harbor",width:780,
     greeting:"晚上好呀，收工前还想做点什么？",range:"all",usageTab:"overview",fold:false,archive:false,query:"",
     provider:"OpenAI",model:"GPT-6.2 Astra",effort:2,agent:"RedMind",tree:"main",soul:"雨琦",side:false,fileTab:"changes",capTab:"context",planOpen:false,
-    drafts:{},extras:{},attachments:{},skill:"",sent:{},serial:0,toolOpen:false,layout:"yuqi",userAvatar:"",userName:"Red"},JSON.parse($("#snapshot").textContent))
+    drafts:{},extras:{},attachments:{},skill:"",sent:{},serial:0,toolOpen:false,layout:"yuqi",userAvatar:"",userName:"Red",sideShare:50},JSON.parse($("#snapshot").textContent))
   const data=()=>names[projects.indexOf(S.project)].map((title,i)=>({id:S.project+":"+i,title,lane:["working","attention","idle","idle","idle"][i],date:["今天","今天","今天","昨天","12-03"][i]}))
   const records=()=>[...(S.extras[S.project]||[]),...data()]
   const conversation=()=>S.mode==="chat" ? {id:"chat",title:"和雨琦聊聊"} :
     records().find(r=>r.id===S.thread) || {id:S.thread,title:S.thread==="archive"?"旧版输入区的间距":"工作台首页与对话布局"}
   const draftKey=()=>S.mode==="chat"?"chat":S.page==="home"?"new:"+S.project:conversation().id
   let trigger=null, type="", browse=S.provider, tipTimer
-  const main=$("#main"),pop=$("#pop"),browser=$("#browser-view")
+  const main=$("#main"),pop=$("#pop"),workspace=$("#workspace"),inspector=$("#inspector"),browser=$("#browser-view")
   function note(text){ clearTimeout(tipTimer); $("#notice").textContent=text; $("#notice").hidden=false; tipTimer=setTimeout(()=>$("#notice").hidden=true,2000) }
   function close(refocus=false){ pop.hidden=true; pop.replaceChildren(); type=""; if(trigger){ trigger.setAttribute("aria-expanded","false"); if(refocus&&trigger.isConnected)trigger.focus({preventScroll:true}) } trigger=null }
-  function attrs(){ document.documentElement.dataset.theme=S.theme; document.documentElement.style.setProperty("--compose",S.width+"px"); $("#app").dataset.expanded=String(S.rail); $("#where").textContent=!browser.hidden?"浏览器":S.mode==="chat"?"Chat":"Code" }
+  function attrs(){ document.documentElement.dataset.theme=S.theme; document.documentElement.style.setProperty("--compose",S.width+"px"); $("#app").dataset.expanded=String(S.rail); $("#where").textContent=S.mode==="chat"?"Chat":"Code" }
   function rail(){
-    const link=(act,ic,label,on=false)=>`<button class="rail-btn ${on?"active":""}" data-act="${act}" title="${label}" aria-label="${label}" ${act==="sidebar"?`aria-expanded="${S.rail}"`:on?'aria-current="page"':""}>${I(ic)}<span class="rail-text">${label}</span></button>`
+    const link=(act,ic,label,on=false)=>`<button class="rail-btn ${on?"active":""}" data-act="${act}" title="${label}" aria-label="${label}" ${act==="sidebar"?`aria-expanded="${S.rail}"`:act==="browser"?`aria-pressed="${!browser.hidden}" aria-controls="inspector"`:on?'aria-current="page"':""}>${I(ic)}<span class="rail-text">${label}</span></button>`
     const rows=records().slice(0,4).map(r=>btn("session",r.id,r.title,I("chat")+`<span>${E(r.title)}</span>`)).join("")
-    $("#rail").innerHTML=link("sidebar","menu",S.rail?"收起侧栏":"展开侧栏")+link("code","code","工作区",browser.hidden&&S.mode==="code")+link("chat","chat","伙伴",browser.hidden&&S.mode==="chat")+
-      '<div class="rule"></div>'+link("new","new","新建会话")+link("recent","list","最近会话")+link("browser","globe","浏览器",!browser.hidden)+
+    $("#rail").innerHTML=link("sidebar","menu",S.rail?"收起侧栏":"展开侧栏")+link("code","code","工作区",S.mode==="code")+link("chat","chat","伙伴",S.mode==="chat")+
+      '<div class="rule"></div>'+link("new","new","新建会话")+link("recent","list","最近会话")+link("browser","globe","浏览器")+
       `<div id="railMore"><div class="caption">最近会话</div>${S.mode==="chat"?btn("chat","","和雨琦聊聊",I("chat")+"和雨琦聊聊"):rows}<div class="caption">${S.mode==="chat"?"伙伴":"项目目录"}</div>${S.mode==="chat"?btn("chat","","雨琦",'<span class="soul">琦</span>雨琦'):projects.map(p=>btn("project",p,p,I("folder")+`<span>${p}</span>${p===S.project?'<span class="tail">当前</span>':""}`)).join("")}</div><div class="rail-foot">${link("settings","gear","设置")}</div>`
   }
   const chip=(act,ic,text,label)=>`<button class="chip" data-act="${act}" title="${E(label||text)}" aria-haspopup="dialog">${I(ic)}<span>${E(text)}</span>${I("down","chev")}</button>`
@@ -455,7 +489,7 @@
   const sampleTools=[["读取","session-reader.tsx"],["读取","message-timeline.tsx"],["检查","选区回归"]]
   const samplePage={name:"选区回放.html",text:()=>$("#reading-demo").innerHTML}
   const hasSamplePage=()=>S.mode==="code"&&S.thread==="RedCode:0"
-  const artifact=()=>`<button class="artifact" data-act="preview-html" title="在当前窗口预览 ${samplePage.name}">${I("file")}${samplePage.name}<span class="open-hint">预览${I("right")}</span></button>`
+  const artifact=()=>`<button class="artifact" data-act="preview-html" aria-controls="inspector" title="在侧栏预览 ${samplePage.name}">${I("file")}${samplePage.name}<span class="open-hint">预览${I("panel")}</span></button>`
   const samplePlan=["定位更新的段落","验证选区与复制","确认大屏阅读手感"]
   const isNewThread=()=>conversation().id.startsWith("demo-")
   function questionText(){
@@ -530,7 +564,7 @@
       ${isChat?"":'<button class="cap-shade" data-act="cap-toggle" tabindex="-1" aria-label="关闭胶囊"></button><aside id="capsule-zone" class="capsule-zone" aria-label="会话工具区"></aside>'}</div></section>`
   }
   function render(){ close(); attrs(); rail(); main.innerHTML=S.page==="home"?home():thread(); arrangeThread(); paintCapsule(); main.scrollTop=0; if(S.page!=="home"&&(S.sent[conversation().id]||[]).length){const el=$(".scroll");el.scrollTop=el.scrollHeight} }
-  function showPage(page,mode=S.mode){ if(!browser.hidden)closeBrowser(false);S.page=page; S.mode=mode; if(matchMedia("(max-width:820px)").matches)S.rail=false; render() }
+  function showPage(page,mode=S.mode){ closeSide(false);visits.splice(1);visit=0;S.page=page; S.mode=mode; if(matchMedia("(max-width:820px)").matches)S.rail=false; render() }
   function openHome(){ S.mode="code"; showPage("home") }
   function enter(id){ S.thread=id; S.toolOpen=false; showPage("session","code") }
   function send(){
@@ -541,21 +575,56 @@
   }
   // Only file handles live in window history; neither a running frame nor the selected document is exported.
   const visits=[null],browserStage=$("#browser-stage"),browserBar=$(".browser-bar"),browserNote=$("#browser-note")
-  let visit=0,pageURL="",browserFrom
+  let visit=0,pageURL="",sideFrom
+  const divider=$("#divider"),stacked=()=>workspace.clientWidth<=740
+  function share(value){
+    S.sideShare=Math.max(40,Math.min(60,Math.round(value)))
+    workspace.style.setProperty("--side-share",S.sideShare+"%")
+    divider.setAttribute("aria-valuenow",S.sideShare);divider.setAttribute("aria-orientation",stacked()?"horizontal":"vertical")
+  }
+  divider.addEventListener("pointerdown",e=>{if(e.button!==0)return;e.preventDefault();divider.setPointerCapture(e.pointerId);workspace.dataset.drag=""})
+  divider.addEventListener("pointermove",e=>{
+    if(!divider.hasPointerCapture(e.pointerId))return
+    const r=workspace.getBoundingClientRect();share(100*(stacked()?(r.bottom-e.clientY)/r.height:(r.right-e.clientX)/r.width))
+  })
+  divider.addEventListener("lostpointercapture",()=>delete workspace.dataset.drag)
+  divider.addEventListener("dblclick",()=>share(50))
+  divider.addEventListener("keydown",e=>{
+    const less=stacked()?"ArrowDown":"ArrowRight",more=stacked()?"ArrowUp":"ArrowLeft"
+    if(e.key!==less&&e.key!==more)return;e.preventDefault();share(S.sideShare+(e.key===more?2:-2))
+  })
+  const paneSize=new ResizeObserver(()=>divider.setAttribute("aria-orientation",stacked()?"horizontal":"vertical"))
+  function showSide(kind,category,glyph,from){
+    if(from&&!inspector.contains(from))sideFrom=from
+    if(inspector.hidden){
+      if(S.rail&&matchMedia("(max-width:820px)").matches){S.rail=false;attrs();rail()}
+      inspector.hidden=false;share(S.sideShare);paneSize.observe(workspace)
+    }
+    workspace.dataset.pane=kind;browser.hidden=kind!=="browser"
+    $("#side-symbol").innerHTML=I(glyph);$("#side-kind").textContent=category
+    $('#rail [data-act="browser"]').setAttribute("aria-pressed",String(!browser.hidden))
+  }
+  function closeSide(restore=true){
+    if(inspector.hidden)return
+    releasePage();paneSize.disconnect();inspector.hidden=true;browser.hidden=true;delete workspace.dataset.pane
+    $('#rail [data-act="browser"]').setAttribute("aria-pressed","false")
+    if(restore)(sideFrom?.isConnected?sideFrom:$("textarea",main))?.focus({preventScroll:true})
+    sideFrom=null
+  }
   function releasePage(){
     browserStage.replaceChildren()
     if(pageURL){URL.revokeObjectURL(pageURL);pageURL=""}
   }
   async function loadBrowserPage(){
     releasePage()
-    const doc=visits[visit],backTo=S.page==="home"?"返回首页":"返回对话"
+    const doc=visits[visit]
     if(!browserBar.childElementCount)browserBar.innerHTML=icon("browser-back","back","后退到上一个文件")+icon("browser-forward","right","前进到下一个文件")+icon("browser-reload","reload","重载预览")+
-      `<div class="browser-location">${I("globe")}<span id="browser-location" aria-live="polite"></span></div><button class="chip soft" data-act="choose-html">${I("folder")}打开 HTML</button><button class="quiet" data-act="browser-close">${I("close")}<span></span></button>`
+      `<div class="browser-location">${I("folder")}<span id="browser-location"></span></div><button class="chip soft" data-act="choose-html">${I("plus")}打开 HTML</button>`
     $('[data-act="browser-back"]',browserBar).disabled=visit===0
     $('[data-act="browser-forward"]',browserBar).disabled=visit===visits.length-1
     $('[data-act="browser-reload"]',browserBar).disabled=!doc
-    $('[data-act="browser-close"] span',browserBar).textContent=backTo
-    $("#browser-location").textContent=doc?(doc===samplePage?"会话产物 / ":"本地文件 / ")+doc.name:"文件预览"
+    $("#side-title").textContent=doc?.name||"文件预览"
+    $("#browser-location").textContent=doc?(doc===samplePage?"会话产物":"本地文件"):"本地预览"
     if(!doc){
       browserStage.innerHTML=`<div class="browser-welcome">${I("globe")}<h2>在这里看 HTML</h2><p>打开一个单文件网页，或者先试试这份会话产物。</p>${artifact()}</div>`
       browserNote.textContent="预览留在当前窗口。";return
@@ -573,22 +642,14 @@
     browserNote.textContent="单文件预览 · 不加载外部资源或同目录文件"
   }
   function openBrowser(doc,from){
-    if(browser.hidden){
-      browserFrom=from;main.hidden=true;browser.hidden=false
-      if(matchMedia("(max-width:820px)").matches)S.rail=false
-      attrs();rail()
-    }
+    const reuse=!browser.hidden&&(!doc||doc===visits[visit])
+    showSide("browser","网页预览","globe",from)
     if(doc&&doc!==visits[visit]){
       visits.splice(visit+1);visits.push(doc)
       if(visits.length>9)visits.splice(1,1)
       visit=visits.length-1
     }
-    loadBrowserPage();$('[data-act="browser-close"]',browserBar).focus({preventScroll:true})
-  }
-  function closeBrowser(restore=true){
-    releasePage();browser.hidden=true;main.hidden=false
-    if(restore){attrs();rail();(browserFrom?.isConnected?browserFrom:$('#rail [data-act="browser"]')).focus({preventScroll:true})}
-    browserFrom=null
+    if(!reuse)loadBrowserPage()
   }
   $("#html-file").addEventListener("change",e=>{
     const file=e.target.files[0];e.target.value="";if(!file)return
@@ -638,9 +699,11 @@
   }
   function exportHTML(){
     const clone=document.documentElement.cloneNode(true)
-    clone.querySelector("#snapshot").textContent=JSON.stringify(S).replace(/</g,"\\u003c")
-    for(const id of ["main","rail","icons","pop","notice","prefs-content","browser-stage","browser-note"])clone.querySelector("#"+id).replaceChildren()
-    clone.querySelector(".browser-bar").replaceChildren();clone.querySelector("#browser-view").hidden=true;clone.querySelector("#main").hidden=false
+    const pane=browser.hidden?null:visits[visit]===samplePage?"sample":"browser"
+    clone.querySelector("#snapshot").textContent=JSON.stringify({...S,pane}).replace(/</g,"\\u003c")
+    for(const id of ["main","rail","icons","pop","notice","prefs-content","browser-stage","browser-note","side-kind","side-title","side-symbol"])clone.querySelector("#"+id).replaceChildren()
+    clone.querySelector(".browser-bar").replaceChildren();clone.querySelector("#browser-view").hidden=true;clone.querySelector("#inspector").hidden=true
+    delete clone.querySelector("#workspace").dataset.pane
     clone.querySelector("#prefs").removeAttribute("open")
     clone.querySelector("#pop").hidden=true;clone.querySelector("#notice").hidden=true;clone.querySelector(".review").removeAttribute("aria-expanded")
     const url=URL.createObjectURL(new Blob(["<!doctype html>\n",clone.outerHTML],{type:"text/html;charset=utf-8"}))
@@ -656,12 +719,12 @@
     if(!pop.contains(el))close()
     switch(a){
       case "home":openHome();break
-      case "code":if(!browser.hidden&&S.mode==="code")closeBrowser();else openHome();break
-      case "chat":if(!browser.hidden&&S.mode==="chat")closeBrowser();else showPage("session","chat");break
-      case "browser":if(browser.hidden)openBrowser(null,el);break
+      case "code":openHome();break
+      case "chat":showPage("session","chat");break
+      case "browser":if(browser.hidden)openBrowser(null,el);else closeSide();break
       case "preview-html":openBrowser(samplePage,el);break
       case "choose-html":$("#html-file").click();break
-      case "browser-close":closeBrowser();break
+      case "side-close":closeSide();break
       case "browser-back":visit--;loadBrowserPage();break
       case "browser-forward":visit++;loadBrowserPage();break
       case "browser-reload":loadBrowserPage();break
@@ -687,7 +750,7 @@
       case "usage-tab":S.usageTab=v;$(".usage").innerHTML=usage();break
       case "fold":S.fold=!S.fold;$(".usage").innerHTML=usage();break
       case "archive":S.archive=!S.archive;render();break
-      case "cap-toggle":S.side=!S.side;sizeCapsule(!wide.matches&&!S.side?".capsule-entry":`#ct-${S.capTab}`);break
+      case "cap-toggle":if(!inspector.hidden){closeSide(false);S.side=!wide.matches}else S.side=!S.side;sizeCapsule(!wide.matches&&!S.side?".capsule-entry":`#ct-${S.capTab}`);break
       case "cap-tab":if(v===S.capTab){if(wide.matches){S.side=!S.side;sizeCapsule()}}else{S.capTab=v;paintCapsule(`#ct-${v}`)}break
       case "cap-files":S.capTab="review";S.fileTab="files";paintCapsule('#ct-review');break
       case "file-tab":S.fileTab=v;paintCapsule(`[data-act="file-tab"][data-value="${v}"]`);break
@@ -698,7 +761,7 @@
       case "pref-page":prefPage=v;settingsContent();$('.prefs-nav [aria-current]').focus();break
       case "avatar":$($("#prefs").open?"#prefs-avatar-file":"#avatar-file").click();break
       case "clear-avatar":updateAvatar("");settingsContent();break
-      case "layout":S.layout=v;if(S.page==="home")enter(data()[0].id);else{if(!browser.hidden)closeBrowser();arrangeThread();close(true)}break
+      case "layout":S.layout=v;if(S.page==="home")enter(data()[0].id);else{arrangeThread();close(true)}break
       case "theme":S.theme=v;attrs();$("#prefs").querySelectorAll('[data-act="theme"]').forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===v)));break
       case "go-preview":if(v==="home")openHome();else if(v==="chat")showPage("session","chat");else enter(data()[2].id);break
       case "export":exportHTML();break
@@ -718,7 +781,7 @@
     if(e.isComposing||e.keyCode===229)return
     if((e.ctrlKey||e.metaKey)&&e.key===","){e.preventDefault();if(!$("#prefs").open)openSettings();return}
     if($("#prefs").open)return
-    if(!browser.hidden&&pop.hidden){if(e.key==="Escape")closeBrowser();return}
+    if(e.key==="Escape"&&!inspector.hidden&&pop.hidden&&!S.rail){closeSide();return}
     if(e.key==="Escape"&&pop.hidden&&S.side&&$("#capsule-zone")&&!wide.matches){S.side=false;sizeCapsule(".capsule-entry");return}
     if(e.target.matches?.(".cap-tabs [role=tab]")&&["ArrowRight","ArrowLeft","Home","End"].includes(e.key)){
       e.preventDefault();const tabs=[...e.target.parentElement.children],i=tabs.indexOf(e.target),n=tabs.length
@@ -737,7 +800,7 @@
     return true
   }
   window.addEventListener("hashchange",previewLink)
-  if(!previewLink())render()
+  if(!previewLink()){render();if(S.pane==="sample"||S.pane==="browser")openBrowser(S.pane==="sample"?samplePage:null,$('#rail [data-act="browser"]'))}
 })()
 </script>
 </body>
