@@ -1,3 +1,5 @@
+import type { ModelKey } from "@/context/models"
+
 export const popularProviders = [
   "opencode-go",
   "anthropic",
@@ -43,12 +45,45 @@ export function sortGroupsRecentFirst<T extends RecentModelItem>(
   }
 }
 
-/**
- * 261121 Red 供应商飞出层的「最近使用」分组：模型最近记录逐条取供应商 ID，去重保序。
- * 解析不到的条目（模型已下线等）静默跳过——recency 推导不该比主列表更响。
- */
-export function recentProviderIDs(recent: readonly ({ provider: { id: string } } | undefined)[]): string[] {
-  return [...new Set(recent.flatMap((model) => model ? [model.provider.id] : []))]
+export const RECENT_LIMIT = 5
+
+/** 全局时间顺序不变，但各供应商分别淘汰自己的旧记录。沿用旧存档的 ModelKey[]。 */
+export function recordRecentModel(history: readonly ModelKey[], picked: ModelKey): ModelKey[] {
+  const seen = new Set([picked.modelID])
+  return [
+    picked,
+    ...history.filter(({ providerID, modelID }) => {
+      if (providerID !== picked.providerID) return true
+      if (seen.has(modelID) || seen.size >= RECENT_LIMIT) return false
+      seen.add(modelID)
+      return true
+    }),
+  ]
+}
+
+export function recentProviderIDs(history: readonly ModelKey[], connected: ReadonlySet<string>, current?: string) {
+  const ids = new Set<string>()
+  if (current && connected.has(current)) ids.add(current)
+  for (const { providerID } of history) {
+    if (connected.has(providerID)) ids.add(providerID)
+    if (ids.size === RECENT_LIMIT) break
+  }
+  return [...ids]
+}
+
+export function recentModelsFirst<T extends { id: string }>(
+  visible: T[],
+  history: readonly ModelKey[],
+  providerID: string,
+  current?: ModelKey,
+) {
+  const byID = new Map(visible.map((m) => [m.id, m]))
+  const picks = current?.providerID === providerID ? [current, ...history] : history
+  const recent = picks.flatMap((key) => {
+    const model = key.providerID === providerID && byID.get(key.modelID)
+    return model ? [model] : []
+  })
+  return mergeRecentItems(recent, visible, (model) => model.id)
 }
 
 /** 供应商飞出层的「全部供应商」排序：常用清单在前列表内保持相对顺序，其余按名称。 */

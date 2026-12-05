@@ -9,8 +9,8 @@ import {
   selectedEffortIndex,
 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
 import { useLanguage } from "@/context/language"
-import type { ModelKey, useModels } from "@/context/models"
-import { isFreeModel, popularFirstProviders, recentProviderIDs } from "@/utils/model-picker"
+import { type ModelKey, useModels } from "@/context/models"
+import { isFreeModel, popularFirstProviders, recentModelsFirst, recentProviderIDs } from "@/utils/model-picker"
 import "./model-effort-picker.css"
 
 type PickerProvider = { id: string; name: string; source?: string }
@@ -19,7 +19,6 @@ interface ModelEffortPickerProps {
   /** 弹层开合。打开那一刻浏览态重置为当前模型的供应商（或第一个可用供应商）。 */
   open: () => boolean
   providers: () => PickerProvider[]
-  recentModels: () => readonly ({ provider: { id: string } } | undefined)[]
   catalog: Pick<ReturnType<typeof useModels>, "list" | "visible">
   currentModel: () => ModelKey | undefined
   onModelSelect: (model: ModelKey) => void
@@ -48,6 +47,7 @@ interface ModelEffortPickerProps {
  */
 export const ModelEffortPicker: Component<ModelEffortPickerProps> = (props) => {
   const language = useLanguage()
+  const models = useModels()
   const [browse, setBrowse] = createSignal("")
   const [flyout, setFlyout] = createSignal(false)
   // 261121 Red 方案③：飞出层固定贴右侧、宽 248px——弹层靠近屏幕右缘（分屏/窄窗/
@@ -71,7 +71,9 @@ export const ModelEffortPicker: Component<ModelEffortPickerProps> = (props) => {
   }
 
   const providers = createMemo(() => popularFirstProviders(props.providers()))
-  const recentIDs = createMemo(() => recentProviderIDs(props.recentModels()))
+  const recentIDs = createMemo(() =>
+    recentProviderIDs(models.recent.history(), new Set(providers().map((p) => p.id)), props.currentModel()?.providerID),
+  )
 
   // 打开即重置浏览态：当前模型的供应商优先，没有就落第一个可用供应商。
   createEffect(() => {
@@ -123,6 +125,7 @@ export const ModelEffortPicker: Component<ModelEffortPickerProps> = (props) => {
     setBrowse(id)
     setFlyout(false)
     setPanelProviders(false)
+    if (modelListRef) modelListRef.scrollTop = 0
     modelListRef?.focus({ preventScroll: true })
   }
 
@@ -130,9 +133,10 @@ export const ModelEffortPicker: Component<ModelEffortPickerProps> = (props) => {
   const browseModels = createMemo(() => {
     const providerID = browse()
     if (!providerID) return []
-    return props.catalog
+    const visible = props.catalog
       .list()
       .filter((model) => model.provider.id === providerID && props.catalog.visible({ providerID, modelID: model.id }))
+    return recentModelsFirst(visible, models.recent.history(), providerID, props.currentModel())
   })
   const current = () => props.currentModel()
 
