@@ -12,6 +12,7 @@ import { ProjectPanel } from "./project-panel"
 import { SessionMessageContent } from "./session-content"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
+import { sessionView, type SessionViewState } from "./session-view"
 import {
   newDraftAttemptKey,
   newDraftFilesKey,
@@ -70,6 +71,10 @@ type SendAttempt = { text: string; messageID: string; partID: string; files?: re
 type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
 
 const AT_BOTTOM_PX = 24
+// 滚动停下这么久后记一次锚行；卸载前再补一次。
+const ANCHOR_MS = 150
+// 恢复锚行最多前插这些页（窗口上限 400 条：首屏 40 + 每页 80）。
+const RESTORE_PAGES = 6
 const DRAFT_STORAGE = "RedCode.gui-v2.reader.draft.v1"
 // 一次只保留一份未确认发送：按下发送即把原文从编辑框移到这里，确认后按 ID 清除。
 const UNCONFIRMED_STORAGE = "RedCode.gui-v2.reader.unconfirmed.v1"
@@ -209,10 +214,17 @@ function sendParts(attempt: SendAttempt) {
 
 type Anchor = { id: string; contentTop: number }
 
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
 export function SessionReader(props: SessionReaderProps) {
+  // 阅读意图、锚行与展开状态存在组件外：离开再回来时恢复（审计 F02）。新建草稿没有历史，不记。
+  const view = props.draft || !props.sessionID ? undefined : sessionView(props.serverKey, props.directory, props.sessionID)
   // 视口只由这里滚动：stick=true 表示跟尾部；用户上翻后变为 false，流式增长不拉回。
   // feed 只读取这个既有意图：满窗读历史时保住已有行，标 newer，等显式回底再换尾窗。
-  let stick = true
+  let stick = view?.follow ?? true
+  // 上次离开时在读历史：首屏就绪后把保存的锚行放回原偏移。用户滚动或「回最新」会取消它。
+  let restoreTarget = stick ? undefined : view?.anchor
+  let restoreRun: object | undefined
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
   // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。
@@ -252,11 +264,12 @@ export function SessionReader(props: SessionReaderProps) {
   let draft = initialDraft
   let draftDirty = false
   let draftTimer: ReturnType<typeof setTimeout> | undefined
-  const [stuck, setStuck] = createSignal(true)
+  const [stuck, setStuck] = createSignal(stick)
   let firstReady = false
   let autoFocused = false
   let lastTop = 0
   let disposed = false
+  let anchorTimer: ReturnType<typeof setTimeout> | undefined
   // 每次显式“回最新”都递增；在途前插不得用旧锚点覆盖新的阅读意图。
   let readGeneration = 0
   let followFrame: number | undefined
@@ -319,15 +332,31 @@ export function SessionReader(props: SessionReaderProps) {
     })
   }
 
+  // 跟随意图的唯一写入口：视口变量、按钮状态与组件外的视图状态一起更新。
+  function setFollowing(next: boolean) {
+    stick = next
+    if (view) view.follow = next
+    if (stuck() !== next) setStuck(next)
+  }
+
+  function followLatest() {
+    setFollowing(true)
+    // 一个同步贴底 + 一次布局后校正；没有嵌套 rAF。
+    followNow()
+    scheduleFollow()
+  }
+
   function onScroll() {
     const element = viewport
     if (!element) return
     const top = element.scrollTop
+    // 恢复期间的滚动一律当作用户接管：不再把视口搬去旧锚点。
+    restoreRun = undefined
     // 程序化滚动的目标是同步更新 lastTop，这里只认用户造成的位移方向。
-    if (top < lastTop - 2) stick = false
-    else if (atBottom(element)) stick = true
-    if (stuck() !== stick) setStuck(stick)
+    if (top < lastTop - 2) setFollowing(false)
+    else if (atBottom(element)) setFollowing(true)
     lastTop = top
+    scheduleAnchor()
   }
 
   function visibleAnchor() {
@@ -348,6 +377,54 @@ export function SessionReader(props: SessionReaderProps) {
     return anchor ? { id: anchor.id, contentTop: anchor.contentTop } : undefined
   }
 
+  function findRow(id: string) {
+    const element = viewport
+    return element
+      ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find(
+          (row) => row.dataset.rowId === id,
+        )
+      : undefined
+  }
+
+  // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
+  function rememberAnchor() {
+    const element = viewport
+    if (!view || !element?.isConnected || stick) return
+    const anchor = anchorRow()
+    if (anchor) view.anchor = { id: anchor.id, offset: anchor.contentTop - element.scrollTop }
+  }
+
+  function scheduleAnchor() {
+    if (!view || anchorTimer !== undefined) return
+    anchorTimer = setTimeout(() => {
+      anchorTimer = undefined
+      if (!disposed) rememberAnchor()
+    }, ANCHOR_MS)
+  }
+
+  // 上次在读历史：把锚行放回原偏移。它不在首屏窗口时按需前插旧页，找到为止；
+  // 窗口到顶或这条消息已不在会话里，就退回跟随最新，不做循环补偿。
+  async function restoreReading(target: NonNullable<SessionViewState["anchor"]>) {
+    const element = viewport
+    const run = {}
+    restoreRun = run
+    for (let page = 0; ; page++) {
+      await nextFrame()
+      if (disposed || restoreRun !== run || !element) return
+      const node = findRow(target.id)
+      if (node) {
+        restoreRun = undefined
+        element.scrollTop = node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
+        lastTop = element.scrollTop
+        return
+      }
+      if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
+      await feed.loadOlder()
+    }
+    if (disposed || restoreRun !== run) return
+    followLatest()
+  }
+
   async function loadOlder() {
     if (feed.loadingOlder || !feed.more || feed.status !== "ready") return
     const element = viewport
@@ -355,8 +432,8 @@ export function SessionReader(props: SessionReaderProps) {
     const anchor = anchorRow()
     const generation = readGeneration
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
-    stick = false
-    setStuck(false)
+    restoreRun = undefined
+    setFollowing(false)
 
     try {
       await feed.loadOlder()
@@ -389,6 +466,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function jumpLatest() {
     const generation = ++readGeneration
+    restoreRun = undefined
     if (feed.newer) {
       try {
         await feed.loadLatest()
@@ -398,11 +476,7 @@ export function SessionReader(props: SessionReaderProps) {
       }
     }
     if (disposed || generation !== readGeneration) return
-    stick = true
-    setStuck(true)
-    // 一个同步贴底 + 一次布局后校正；没有嵌套 rAF。
-    followNow()
-    scheduleFollow()
+    followLatest()
   }
 
   function clearDraftTimer() {
@@ -887,6 +961,9 @@ export function SessionReader(props: SessionReaderProps) {
     const rows = feed.rows
     if (status !== "ready" || rows.length === 0 || firstReady) return
     firstReady = true
+    const target = restoreTarget
+    restoreTarget = undefined
+    if (target) return void restoreReading(target)
     // 首开落在尾部：同步贴底一次，下一次布局后的校正由 ResizeObserver 或这里排队。
     followNow()
     scheduleFollow()
@@ -932,14 +1009,21 @@ export function SessionReader(props: SessionReaderProps) {
           })
     observer?.observe(element)
     if (content) observer?.observe(content)
-    const onPageHide = () => flushDraft()
+    const onPageHide = () => {
+      rememberAnchor()
+      flushDraft()
+    }
     window.addEventListener("pagehide", onPageHide)
     onCleanup(() => {
+      // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
+      rememberAnchor()
       disposed = true
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       followFrame = undefined
+      if (anchorTimer !== undefined) clearTimeout(anchorTimer)
+      anchorTimer = undefined
       clearDraftTimer()
       // 卸载时补一次写入；输入事件可能还在防抖窗口里。
       flushDraft()
@@ -1012,6 +1096,7 @@ export function SessionReader(props: SessionReaderProps) {
                         client={props.client}
                         directory={props.directory}
                         sessionID={liveSessionID!}
+                        view={view}
                       />
                     )}
                   </For>

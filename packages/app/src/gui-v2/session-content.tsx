@@ -9,8 +9,9 @@ import type {
   ToolState,
 } from "@redcode-ai/sdk/v2/client"
 import { Markdown } from "@redcode-ai/ui/markdown"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import type { SessionFeedRow } from "./session-feed"
+import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
 import { TurnUsage } from "./turn-usage"
 import "./session-content.css"
@@ -157,15 +158,15 @@ function PlainText(props: { text: string }) {
   )
 }
 
-function ReasoningFold(props: { part: ReasoningPart; streaming: boolean }) {
-  const [open, setOpen] = createSignal(false)
+function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: SessionViewState }) {
+  const { open, toggle } = foldState(props.view, props.part.id, false)
   return (
     <div class="session-reader-fold" data-slot="reasoning">
       <button
         type="button"
         class="session-reader-toggle"
         aria-expanded={open()}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         <span class="session-reader-fold-label">{t("reader.reasoning")}</span>
         <span class="session-reader-chevron" aria-hidden="true">
@@ -309,17 +310,38 @@ function AttachmentReference(props: {
   )
 }
 
+// 折叠状态归属用户的视图状态（审计 F02）：离开再回来沿用上次的开合，没有记录时用组件默认值。
+function foldState(view: SessionViewState | undefined, partID: string, fallback: boolean) {
+  const [open, setOpen] = createSignal(view?.expanded.get(partID) ?? fallback)
+  // 用户点开或收起才记账；组件自己改默认值（运行中失败）不算用户操作。
+  const toggle = () =>
+    setOpen((value) => {
+      const next = !value
+      if (view) setPartExpanded(view, partID, next)
+      return next
+    })
+  return { open, setOpen, toggle }
+}
+
 function ToolFold(props: {
   part: ToolPart
   client: OpencodeClient
   directory: string
   sessionID: string
+  view?: SessionViewState
 }) {
-  const [open, setOpen] = createSignal(props.part.state.status === "error")
+  const { open, setOpen, toggle } = foldState(props.view, props.part.id, props.part.state.status === "error")
 
-  createEffect(() => {
-    if (props.part.state.status === "error") setOpen(true)
-  })
+  // 本次视图里运行中才失败的卡片默认展开；恢复回来的开合是用户的显式操作，不再覆盖。
+  createEffect(
+    on(
+      () => props.part.state.status,
+      (status) => {
+        if (status === "error") setOpen(true)
+      },
+      { defer: true },
+    ),
+  )
 
   const state = () => props.part.state
   const status = () => state().status
@@ -351,7 +373,7 @@ function ToolFold(props: {
         type="button"
         class="session-reader-toggle"
         aria-expanded={open()}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         <span class="session-reader-tool-name">{props.part.tool}</span>
         <Show when={title()}>
@@ -423,6 +445,7 @@ function PartBlock(props: {
   client: OpencodeClient
   directory: string
   sessionID: string
+  view?: SessionViewState
 }) {
   const part = props.part
   switch (part.type) {
@@ -433,10 +456,16 @@ function PartBlock(props: {
         <PlainText text={part.text} />
       )
     case "reasoning":
-      return <ReasoningFold part={part} streaming={streaming(props.info)} />
+      return <ReasoningFold part={part} streaming={streaming(props.info)} view={props.view} />
     case "tool":
       return (
-        <ToolFold part={part} client={props.client} directory={props.directory} sessionID={props.sessionID} />
+        <ToolFold
+          part={part}
+          client={props.client}
+          directory={props.directory}
+          sessionID={props.sessionID}
+          view={props.view}
+        />
       )
     case "file":
       return (
@@ -463,6 +492,8 @@ export type SessionMessageContentProps = {
   client: OpencodeClient
   directory: string
   sessionID: string
+  // 会话的视图状态：折叠开合记在这里，阅读器卸载后保留。
+  view?: SessionViewState
 }
 
 export function SessionMessageContent(props: SessionMessageContentProps) {
@@ -495,6 +526,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
                 client={props.client}
                 directory={props.directory}
                 sessionID={props.sessionID}
+                view={props.view}
               />
             )}
           </For>

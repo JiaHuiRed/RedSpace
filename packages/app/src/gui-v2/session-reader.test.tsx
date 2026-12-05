@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test"
+import { beforeEach, expect, spyOn, test } from "bun:test"
 import type { Event, Message, OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -6,6 +6,7 @@ import { render } from "solid-js/web"
 import * as realFeed from "./session-feed"
 import type { SessionFeed, SessionFeedError, SessionFeedRow } from "./session-feed"
 import { readerDraftKey, readerUnconfirmedKey, SessionReader, type SessionReaderProps } from "./session-reader"
+import { clearSessionViews, sessionView } from "./session-view"
 import {
   newDraftAttemptKey,
   newDraftFilesKey,
@@ -299,6 +300,61 @@ function resetReaderStorage() {
   localStorage.removeItem(readerUnconfirmedKey(serverKey, directory, sessionID))
 }
 
+// 视图状态按进程记忆，同一个会话键在整个文件里反复挂载；每例从干净的记忆开始，
+// 需要跨挂载恢复的用例在一次测试里自己挂两次。
+beforeEach(() => clearSessionViews())
+
+// 阅读位置需要可量的几何：行矩形 = 内容坐标 - 视口滚动，视口固定内容高 1000、可视高 300。
+// happy-dom 的布局全是 0，这里按 data-slot 临时接管这三个量，测完还原。
+function mockGeometry(tops: Record<string, [top: number, height: number]>) {
+  const proto = HTMLElement.prototype
+  const original = (name: string) =>
+    Object.getOwnPropertyDescriptor(proto, name) ?? Object.getOwnPropertyDescriptor(Element.prototype, name)!
+  // 记下原定义是否就在 HTMLElement.prototype 上，还原时才不会把原型自己的访问器删掉。
+  const local = (name: string) => !!Object.getOwnPropertyDescriptor(proto, name)
+  const rect = original("getBoundingClientRect")
+  const height = original("scrollHeight")
+  const client = original("clientHeight")
+  const heightHere = local("scrollHeight")
+  const clientHere = local("clientHeight")
+  const box = (top: number, px: number) =>
+    ({ top, bottom: top + px, left: 0, right: 0, width: 0, height: px, x: 0, y: top }) as DOMRect
+  const viewportOf = (element: HTMLElement) => element.closest('[data-slot="viewport"]') as HTMLElement | null
+  Object.defineProperty(proto, "getBoundingClientRect", {
+    configurable: true,
+    value(this: HTMLElement) {
+      const slot = this.dataset.slot
+      if (slot === "viewport") return box(0, 300)
+      const shape = slot === "row" ? tops[this.dataset.rowId!] : undefined
+      if (!shape) return rect.value.call(this)
+      return box(shape[0] - (viewportOf(this)?.scrollTop ?? 0), shape[1])
+    },
+  })
+  const sized = (descriptor: PropertyDescriptor, px: number) => ({
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.dataset.slot === "viewport" ? px : descriptor.get!.call(this)
+    },
+  })
+  Object.defineProperty(proto, "scrollHeight", sized(height, 1000))
+  Object.defineProperty(proto, "clientHeight", sized(client, 300))
+  const entry = proto as unknown as Record<string, unknown>
+  return () => {
+    if (heightHere) Object.defineProperty(proto, "scrollHeight", height)
+    else delete entry.scrollHeight
+    if (clientHere) Object.defineProperty(proto, "clientHeight", client)
+    else delete entry.clientHeight
+    Object.defineProperty(proto, "getBoundingClientRect", rect)
+  }
+}
+
+const scroll = (viewport: HTMLElement, top: number) => {
+  viewport.scrollTop = top
+  viewport.dispatchEvent(new Event("scroll"))
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 test("passes the viewport's stick intent to the feed", async () => {
   const view = await mount(fakeFeed({ rows }))
   try {
@@ -401,6 +457,154 @@ test("the newer gap is explicit and clears through loadLatest", async () => {
     expect(view.root.querySelector('[data-slot="newer"]')).toBeNull()
   } finally {
     view.dispose()
+  }
+})
+
+test("fold state and reading intent survive leaving and reopening the session", async () => {
+  const first = await mount(fakeFeed({ rows }))
+  const reasoningToggle = first.root.querySelector(
+    '[data-slot="reasoning"] .session-reader-toggle',
+  ) as HTMLButtonElement
+  reasoningToggle.click()
+  await Promise.resolve()
+  const viewport = first.root.querySelector('[data-slot="viewport"]') as HTMLDivElement
+  Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 })
+  Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 300 })
+  scroll(viewport, 500)
+  scroll(viewport, 200)
+  expect(lastFeedOptions?.following?.()).toBe(false)
+  first.dispose()
+
+  const second = await mount(fakeFeed({ rows }))
+  try {
+    // 上翻读历史的意图被带回：新阅读器一开始就不追尾。
+    expect(lastFeedOptions?.following?.()).toBe(false)
+    expect(second.root.querySelector('[data-slot="reasoning"]')?.textContent).toContain("REASONING_BODY")
+    // 没被动过的工具仍是默认收起。
+    expect(second.root.querySelector('[data-slot="tool-output"]')).toBeNull()
+
+    // 回到底部后离开，下一次再打开就恢复跟随。
+    const secondViewport = second.root.querySelector('[data-slot="viewport"]') as HTMLDivElement
+    Object.defineProperty(secondViewport, "scrollHeight", { configurable: true, value: 1000 })
+    Object.defineProperty(secondViewport, "clientHeight", { configurable: true, value: 300 })
+    scroll(secondViewport, 700)
+    expect(lastFeedOptions?.following?.()).toBe(true)
+    expect(sessionView(serverKey, directory, sessionID).follow).toBe(true)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a failed tool the user collapsed stays collapsed after reopening", async () => {
+  const failed: Row = {
+    info: message("msg_failed", "assistant"),
+    parts: [
+      {
+        id: "part_failed",
+        sessionID,
+        messageID: "msg_failed",
+        type: "tool",
+        callID: "call_2",
+        tool: "bash",
+        state: { status: "error", error: "FAILED_OUTPUT", input: {}, time: { start: 1, end: 2 } },
+      } as unknown as Part,
+    ],
+  }
+  const first = await mount(fakeFeed({ rows: [failed] }))
+  // 失败的工具默认展开；用户收起是显式操作。
+  expect(first.root.querySelector('[data-slot="tool-output"]')?.textContent).toContain("FAILED_OUTPUT")
+  ;(first.root.querySelector('[data-slot="tool"] .session-reader-toggle') as HTMLButtonElement).click()
+  await Promise.resolve()
+  expect(first.root.querySelector('[data-slot="tool-output"]')).toBeNull()
+  first.dispose()
+
+  const second = await mount(fakeFeed({ rows: [failed] }))
+  try {
+    expect(second.root.querySelector('[data-slot="tool-output"]')).toBeNull()
+    ;(second.root.querySelector('[data-slot="tool"] .session-reader-toggle') as HTMLButtonElement).click()
+    await Promise.resolve()
+    expect(second.root.querySelector('[data-slot="tool-output"]')?.textContent).toContain("FAILED_OUTPUT")
+  } finally {
+    second.dispose()
+  }
+})
+
+test("reopening puts the first visible row back at its offset instead of jumping to the bottom", async () => {
+  const geometry = mockGeometry({ msg_a: [0, 100], msg_b: [100, 100], msg_c: [200, 800] })
+  const history = [row("msg_a", "user", "A_TEXT"), row("msg_b", "user", "B_TEXT"), row("msg_c", "assistant", "C_TEXT")]
+  try {
+    const first = await mount(fakeFeed({ rows: history }))
+    scroll(first.root.querySelector('[data-slot="viewport"]') as HTMLDivElement, 600)
+    expect(lastFeedOptions?.following?.()).toBe(false)
+    // 滚动停下后记锚点：C 行的顶在视口上方 400px。
+    await sleep(220)
+    expect(sessionView(serverKey, directory, sessionID).anchor).toEqual({ id: "msg_c", offset: -400 })
+    first.dispose()
+
+    const second = await mount(fakeFeed({ rows: history }))
+    try {
+      expect(lastFeedOptions?.following?.()).toBe(false)
+      await waitFor(
+        () => (second.root.querySelector('[data-slot="viewport"]') as HTMLDivElement).scrollTop === 600,
+        "the saved reading position",
+      )
+    } finally {
+      second.dispose()
+    }
+  } finally {
+    geometry()
+  }
+})
+
+test("an anchor outside the first window loads older pages until it is found", async () => {
+  const geometry = mockGeometry({ msg_old: [0, 100], msg_new: [100, 900] })
+  const seed = () =>
+    fakeFeed({
+      rows: [row("msg_new", "user", "NEW_TEXT", 10)],
+      more: true,
+      older: [row("msg_old", "user", "OLD_TEXT", 1)],
+    })
+  try {
+    const first = await mount(seed())
+    ;(first.root.querySelector('[data-slot="older"]') as HTMLButtonElement).click()
+    await waitForText(first.root, "OLD_TEXT")
+    scroll(first.root.querySelector('[data-slot="viewport"]') as HTMLDivElement, 50)
+    await sleep(220)
+    expect(sessionView(serverKey, directory, sessionID).anchor).toEqual({ id: "msg_old", offset: -50 })
+    first.dispose()
+
+    const second = await mount(seed())
+    try {
+      expect(lastFeedOptions?.following?.()).toBe(false)
+      await waitFor(
+        () => (second.root.querySelector('[data-slot="viewport"]') as HTMLDivElement).scrollTop === 50,
+        "the restored row inside the loaded older page",
+      )
+      expect(second.root.querySelector('[data-row-id="msg_old"]')).not.toBeNull()
+    } finally {
+      second.dispose()
+    }
+  } finally {
+    geometry()
+  }
+})
+
+test("an anchor for a message that is gone falls back to following the latest", async () => {
+  const geometry = mockGeometry({ msg_a: [0, 1000] })
+  try {
+    Object.assign(sessionView(serverKey, directory, sessionID), { follow: false, anchor: { id: "msg_gone", offset: 0 } })
+    const view = await mount(fakeFeed({ rows: [row("msg_a", "user", "A_TEXT")] }))
+    try {
+      await waitFor(() => lastFeedOptions?.following?.() === true, "the fallback to the latest")
+      await waitFor(
+        () => (view.root.querySelector('[data-slot="viewport"]') as HTMLDivElement).scrollTop > 0,
+        "the viewport at the tail",
+      )
+    } finally {
+      view.dispose()
+    }
+  } finally {
+    geometry()
   }
 })
 
