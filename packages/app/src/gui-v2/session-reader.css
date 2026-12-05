@@ -548,15 +548,15 @@
   border-radius: 8px;
   background: var(--v2-background-bg-layer-01);
 }
-.gui-v2-model-picker .gui-v2-agent-popover {
+.gui-v2-model-picker .gui-v2-choice-popover {
   width: min(230px, calc(100vw - 72px));
   padding: 10px;
 }
-.gui-v2-agent-list {
+.gui-v2-choice-list {
   display: grid;
   gap: 2px;
 }
-.gui-v2-agent-list button {
+.gui-v2-choice-list button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -571,13 +571,13 @@
   text-align: start;
   cursor: pointer;
 }
-.gui-v2-agent-list button[aria-pressed="true"] {
+.gui-v2-choice-list button[aria-pressed="true"] {
   background: var(--v2-background-bg-layer-01);
 }
-.gui-v2-agent-list button:hover {
+.gui-v2-choice-list button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
-.gui-v2-agent-list button:focus-visible {
+.gui-v2-choice-list button:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
 }
 .gui-v2-effort {
@@ -675,14 +675,6 @@
   .session-reader-draft {
     min-height: 48px;
   }
-}
-
-.gui-v2-delivery {
-  max-width: 100%;
-  background: var(--v2-background-bg-base);
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: 12px;
 }
 
 .session-reader-send:disabled {

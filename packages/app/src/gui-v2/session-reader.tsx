@@ -13,7 +13,7 @@ import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { SessionMessageContent } from "./session-content"
-import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
+import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
@@ -1351,16 +1351,7 @@ export function SessionReader(props: SessionReaderProps) {
             />
           </Show>
           <Show when={running()}>
-            <select
-              class="gui-v2-delivery"
-              aria-label={t("reader.followup")}
-              data-slot="busy-delivery"
-              value={busyDelivery()}
-              onChange={(e) => setBusyDelivery(e.currentTarget.value === "queue" ? "queue" : "steer")}
-            >
-              <option value="steer">{t("reader.steer")}</option>
-              <option value="queue">{t("reader.queue")}</option>
-            </select>
+            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
           </Show>
           <p class="session-reader-hint">{t("reader.draft.hint")}</p>
           <button

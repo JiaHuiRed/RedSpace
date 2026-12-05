@@ -1359,9 +1359,15 @@ test("while running, the selected follow-up is queued on the original backend wi
   try {
     feed.pushEvent({ id: "evt_busy", type: "session.status", properties: { sessionID, status: { type: "busy" } } })
     await waitFor(() => !!view.root.querySelector('[data-slot="busy-delivery"]'), "server busy")
-    const picker = view.root.querySelector<HTMLSelectElement>('[data-slot="busy-delivery"]')!
-    picker.value = "queue"
-    picker.dispatchEvent(new Event("change", { bubbles: true }))
+    const picker = view.root.querySelector<HTMLElement>('summary[data-slot="busy-delivery"]')!
+    picker.click()
+    await waitFor(() => !!view.root.querySelector('[data-delivery="queue"]'), "delivery choices")
+    expect(view.root.querySelector('[data-delivery="steer"]')?.getAttribute("aria-pressed")).toBe("true")
+    view.root.querySelector<HTMLButtonElement>('[data-delivery="queue"]')!.click()
+    expect(picker.textContent).toContain("After this turn")
+    expect(view.root.querySelector('[data-delivery="queue"]')).toBeNull()
+    expect(document.activeElement === picker).toBe(true)
+    expect(prompts).toHaveLength(0)
     typeDraft(view.root, "after the current task")
     sendButton(view.root).click()
     await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "queued message receipt")

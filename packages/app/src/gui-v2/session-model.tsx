@@ -15,7 +15,7 @@ import { t } from "./strings"
 export type ModelSelection = { providerID: string; modelID: string }
 type Group = { id: string; name: string; models: { id: string; name: string; variants: string[] }[] }
 
-function pickerLayer(load: () => void) {
+function pickerLayer(load?: () => void) {
   const [open, setOpen] = createSignal(false)
   let details!: HTMLDetailsElement
   function close(refocus = false) {
@@ -43,7 +43,7 @@ function pickerLayer(load: () => void) {
     },
     onToggle() {
       setOpen(details.open)
-      if (details.open) load()
+      if (details.open) load?.()
     },
     onKeyDown(event: KeyboardEvent) {
       if (!details.open || event.key !== "Escape") return
@@ -312,7 +312,7 @@ export function SessionAgentPicker(props: {
         <span class="gui-v2-model-name">{name()}</span>
       </summary>
       <Show when={picker.open()}>
-        <Capsule class="gui-v2-model-popover gui-v2-agent-popover" attach="floating" title={t("reader.agent")}>
+        <Capsule class="gui-v2-model-popover gui-v2-choice-popover" attach="floating" title={t("reader.agent")}>
           <Show when={state.status === "error"}>
             <span role="alert">{t("reader.agentError")}</span>
             <button type="button" class="gui-v2-button" onClick={() => void load()}>
@@ -323,7 +323,7 @@ export function SessionAgentPicker(props: {
             <span role="status">{t("loading")}</span>
           </Show>
           <Show when={state.status === "ready"}>
-            <div data-slot="session-agent" class="gui-v2-agent-list" role="group" aria-label={t("reader.agent")}>
+            <div data-slot="session-agent" class="gui-v2-choice-list" role="group" aria-label={t("reader.agent")}>
               <button type="button" data-agent-id="" aria-pressed={!props.agent} onClick={() => choose(undefined)}>
                 {t("reader.agentDefault")}
                 <Show when={!props.agent}>
@@ -347,6 +347,67 @@ export function SessionAgentPicker(props: {
               </For>
             </div>
           </Show>
+        </Capsule>
+      </Show>
+    </details>
+  )
+}
+
+export function SessionDeliveryPicker(props: {
+  value: "steer" | "queue"
+  onSelect: (value: "steer" | "queue") => void
+}) {
+  const picker = pickerLayer()
+  const title = t("reader.followup")
+  const choices = ["steer", "queue"] as const
+
+  return (
+    <details
+      ref={picker.ref}
+      class="gui-v2-model gui-v2-model-picker"
+      onToggle={(event) => {
+        picker.onToggle()
+        if (event.currentTarget.open)
+          event.currentTarget.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return picker.onKeyDown(event)
+        event.preventDefault()
+        if (!event.currentTarget.open) {
+          event.currentTarget.open = true
+          return
+        }
+        const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-delivery]")
+        // Two choices: previous and next both move to the other row.
+        buttons[document.activeElement === buttons[0] ? 1 : 0]?.focus()
+      }}
+    >
+      <summary data-slot="busy-delivery" title={title} aria-label={`${title}: ${t(`reader.${props.value}`)}`}>
+        <Icon name={props.value === "steer" ? "arrow-undo-down" : "chevron-double-right"} />
+        <span class="gui-v2-model-name">{t(`reader.${props.value}`)}</span>
+      </summary>
+      <Show when={picker.open()}>
+        <Capsule class="gui-v2-model-popover gui-v2-choice-popover" attach="floating" title={title}>
+          <div class="gui-v2-choice-list" role="group" aria-label={title}>
+            <For each={choices}>
+              {(value) => (
+                <button
+                  type="button"
+                  data-delivery={value}
+                  aria-pressed={props.value === value}
+                  onClick={() => {
+                    props.onSelect(value)
+                    picker.close(true)
+                  }}
+                >
+                  {t(`reader.${value}`)}
+                  <Show when={props.value === value}>
+                    <Icon name="check" />
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
         </Capsule>
       </Show>
     </details>
