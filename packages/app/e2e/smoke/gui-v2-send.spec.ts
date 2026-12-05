@@ -55,6 +55,7 @@ test("the actual sparkle slider is mounted only while open and commits the model
   await expect(slider).toHaveCount(0)
   // 悬停即读真实供应商额度；点开同一弹层仍能看到这份快照（触屏路径）。
   await page.locator('[data-action="choose-model"]').hover()
+  await expect(page.locator(".gui-v2-model-quota-hint [data-slot=model-quota]")).toBeVisible()
   await expect(page.locator(".gui-v2-model-quota-hint [data-slot=model-quota]")).toContainText("12%")
   await page.locator('[data-action="choose-model"]').click()
   await expect(page.locator(".gui-v2-mep-popover [data-slot=model-quota]")).toContainText("12%")

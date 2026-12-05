@@ -30,6 +30,14 @@
 }
 
 /* 悬停/聚焦直读额度：只在弹层收起时出现，触屏点击走弹层底部同一份额度面板。 */
+.gui-v2-model-anchor {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 780px) {
+  .gui-v2-model-anchor { position: static; }
+}
 .gui-v2-model-quota-hint {
   position: absolute;
   z-index: 6;

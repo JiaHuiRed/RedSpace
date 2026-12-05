@@ -281,6 +281,7 @@ export function SessionModelPicker(props: {
   })
 
   return (
+    <div class="gui-v2-model-anchor">
     <details
       ref={picker.ref}
       class="gui-v2-model gui-v2-model-picker"
@@ -310,11 +311,6 @@ export function SessionModelPicker(props: {
           </span>
         </Show>
       </summary>
-      <Show when={quotaHint() && !picker.open()}>
-        <div class="gui-v2-model-quota-hint" role="tooltip">
-          <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
-        </div>
-      </Show>
       <Show when={picker.open()}>
         <Capsule attach="floating" class="gui-v2-model-popover gui-v2-mep-popover" title={t("reader.model")}>
           <Show
@@ -360,6 +356,12 @@ export function SessionModelPicker(props: {
         </Capsule>
       </Show>
     </details>
+    <Show when={quotaHint() && !picker.open()}>
+      <div class="gui-v2-model-quota-hint" role="tooltip">
+        <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
+      </div>
+    </Show>
+    </div>
   )
 }
 
