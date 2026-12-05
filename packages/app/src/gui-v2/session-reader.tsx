@@ -26,7 +26,7 @@ import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { SessionMessageContent } from "./session-content"
-import { buildReaderTurns } from "./reader-insights"
+import { createReaderTurns } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
@@ -273,7 +273,7 @@ export function SessionReader(props: SessionReaderProps) {
         networkGeneration: () => props.desktop?.networkGeneration,
       })
     : EMPTY_FEED
-  const turns = createMemo(() => buildReaderTurns(feed.rows))
+  const turns = createReaderTurns(() => feed.rows)
   const endings = createMemo(
     () =>
       new Map(
@@ -325,6 +325,8 @@ export function SessionReader(props: SessionReaderProps) {
   let lastTop = 0
   let disposed = false
   let anchorTimer: ReturnType<typeof setTimeout> | undefined
+  let settledAnchor: { node: HTMLElement; offset: number } | undefined
+  let prepending = false
   // 每次显式“回最新”都递增；在途前插不得用旧锚点覆盖新的阅读意图。
   let readGeneration = 0
   let followFrame: number | undefined
@@ -405,8 +407,11 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     if (!element || props.desktop?.displayActive === false) return
     const top = element.scrollTop
-    // 恢复期间的滚动一律当作用户接管：不再把视口搬去旧锚点。
-    restoreRun = undefined
+    if (Math.abs(top - lastTop) > 1) {
+      settledAnchor = undefined
+      // 用户动了位置才接管；观察器与显式补偿导致的 scroll 事件不是新的阅读意图。
+      restoreRun = undefined
+    }
     // 程序化滚动的目标是同步更新 lastTop，这里只认用户造成的位移方向。
     if (top < lastTop - 2) setFollowing(false)
     else if (atBottom(element)) setFollowing(true)
@@ -458,13 +463,16 @@ export function SessionReader(props: SessionReaderProps) {
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
   function rememberAnchor() {
     const element = viewport
-    if (!view || !element?.isConnected || !element.clientHeight || stick || restoreRun) return
-    const anchor = anchorRow()
-    if (anchor) view.anchor = { id: anchor.id, offset: anchor.contentTop - element.scrollTop }
+    if (!element?.isConnected || !element.clientHeight || stick || restoreRun) return
+    const anchor = visibleAnchor()
+    if (!anchor) return
+    const offset = anchor.contentTop - element.scrollTop
+    settledAnchor = { node: anchor.node, offset }
+    if (view) view.anchor = { id: anchor.id, offset }
   }
 
   function scheduleAnchor() {
-    if (!view || anchorTimer !== undefined) return
+    if (anchorTimer !== undefined) return
     anchorTimer = setTimeout(() => {
       anchorTimer = undefined
       if (!disposed) rememberAnchor()
@@ -485,6 +493,7 @@ export function SessionReader(props: SessionReaderProps) {
         restoreRun = undefined
         element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
         lastTop = element.scrollTop
+        rememberAnchor()
         return
       }
       if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
@@ -514,7 +523,7 @@ export function SessionReader(props: SessionReaderProps) {
   )
 
   async function loadOlder() {
-    if (feed.loadingOlder || !feed.more || feed.status !== "ready") return
+    if (prepending || feed.loadingOlder || !feed.more || feed.status !== "ready") return
     const element = viewport
     const before = element ? { scrollTop: element.scrollTop, height: element.scrollHeight } : undefined
     const anchor = anchorRow()
@@ -522,15 +531,18 @@ export function SessionReader(props: SessionReaderProps) {
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
     restoreRun = undefined
     setFollowing(false)
+    prepending = true
 
     try {
       await feed.loadOlder()
     } catch {
+      prepending = false
       // feed 自己负责错误态；分页失败时保留当前画面，不制造未处理拒绝。
       return
     }
 
     requestAnimationFrame(() => {
+      prepending = false
       if (disposed || !element) return
       // 用户可能在请求期间继续滚动，或已点“回最新”。后者以新意图为准，旧补偿作废。
       if (generation !== readGeneration || stick) return
@@ -549,6 +561,7 @@ export function SessionReader(props: SessionReaderProps) {
         element.scrollTop = element.scrollHeight - (before.height - current)
       }
       lastTop = element.scrollTop
+      rememberAnchor()
     })
   }
 
@@ -748,15 +761,13 @@ export function SessionReader(props: SessionReaderProps) {
     const moveText = next.trim().length > 0 && !readDraft(targetDraftKey)
     const nextFiles = attachments.files()
     const moveFiles = nextFiles.length > 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
-    if (moveText) {
-      writeDraft(targetDraftKey, next)
+    if (moveText && writeDraft(targetDraftKey, next, false)) {
       writeDraft(draftKey, "")
       draft = ""
       draftDirty = false
       clearDraftTimer()
     }
-    if (moveFiles) {
-      writeDraftFiles(targetFilesKey, nextFiles)
+    if (moveFiles && writeDraftFiles(targetFilesKey, nextFiles, false)) {
       attachments.replace([])
     }
     props.draft?.onCreated(target)
@@ -1160,6 +1171,7 @@ export function SessionReader(props: SessionReaderProps) {
         const after = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
         element.scrollTop += after - before
         lastTop = element.scrollTop
+        rememberAnchor()
       })
       onCleanup(release)
     }
@@ -1169,8 +1181,23 @@ export function SessionReader(props: SessionReaderProps) {
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(() => {
-            // 观察常驻内容包装层与视口：流式加长、字体回流、输入框变高都走同一个调度器。
-            if (stick) scheduleFollow()
+            if (stick) return scheduleFollow()
+            // The browser's scroll anchor is disabled. Preserve the settled reading row
+            // when an image/font/stream expands above it, not when only the tail grows.
+            const anchor = settledAnchor
+            if (
+              !anchor?.node.isConnected ||
+              restoreRun ||
+              prepending ||
+              disposed ||
+              props.desktop?.displayActive === false ||
+              Math.abs(element.scrollTop - lastTop) > 1
+            )
+              return
+            const offset = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
+            if (Math.abs(offset - anchor.offset) < 1) return
+            element.scrollTop += offset - anchor.offset
+            lastTop = element.scrollTop
           })
     observer?.observe(element)
     if (content) observer?.observe(content)
@@ -1271,22 +1298,23 @@ export function SessionReader(props: SessionReaderProps) {
                 </div>
                 <MarkedProvider deferMedia>
                   <For each={feed.rows}>
-                    {(row) => (
-                      <>
-                        <SessionMessageContent
-                          row={row}
-                          client={props.client}
-                          directory={props.directory}
-                          sessionID={liveSessionID!}
-                          view={view}
-                          assistant={assistant()}
-                          source={feed.source}
-                        />
-                        <Show when={endings().get(row.info.id)}>
-                          {(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}
-                        </Show>
-                      </>
-                    )}
+                    {(row) => {
+                      const ending = createMemo(() => endings().get(row.info.id))
+                      return (
+                        <>
+                          <SessionMessageContent
+                            row={row}
+                            client={props.client}
+                            directory={props.directory}
+                            sessionID={liveSessionID!}
+                            view={view}
+                            assistant={assistant()}
+                            source={feed.source}
+                          />
+                          <Show when={ending()}>{(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}</Show>
+                        </>
+                      )
+                    }}
                   </For>
                 </MarkedProvider>
                 <Show when={feed.newer}>

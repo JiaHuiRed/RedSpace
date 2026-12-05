@@ -108,6 +108,27 @@ describe("createEventBatch", () => {
     expect(texts).toEqual({ x: "X2", y: "Y1Y2" })
   })
 
+  test("a replacement snapshot stays after intervening part events", () => {
+    const batch = createEventBatch()
+    batch.push("d", updated("x", "X1"))
+    batch.push("d", updated("y", "Y1"))
+    batch.push("d", updated("x", "X2"))
+    expect(drain(batch).map((event) => event.at)).toEqual([1, 2])
+  })
+
+  test("part recreation does not move a snapshot across removal or swallow older deltas", () => {
+    const batch = createEventBatch()
+    batch.push("d", updated("p1", "A"))
+    batch.push("d", delta("p1", "B"))
+    batch.push("d", {
+      type: "message.part.removed",
+      properties: { sessionID: "s1", messageID: "m1", partID: "p1" },
+    } as Event)
+    batch.push("d", updated("p1", "C"))
+    batch.push("d", delta("p1", "D"))
+    expect(drain(batch).map((event) => event.at)).toEqual([0, 1, 2, 3, 4])
+  })
+
   test("跨 flush 边界不丢不重", () => {
     const batch = createEventBatch()
     batch.push("d", updated("p1", "A"))

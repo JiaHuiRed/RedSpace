@@ -401,6 +401,36 @@ test("native display restoration keeps a historical row after its geometry chang
   }
 })
 
+test("a settled reading row holds its offset during asynchronous content growth", async () => {
+  const tops: Record<string, [number, number]> = { msg_before: [0, 240], msg_here: [240, 760] }
+  const restore = mockGeometry(tops)
+  const previousObserver = globalThis.ResizeObserver
+  let resize: (() => void) | undefined
+  globalThis.ResizeObserver = class {
+    constructor(callback: () => void) {
+      resize = callback
+    }
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  } as unknown as typeof ResizeObserver
+  const view = await mount(fakeFeed({ rows: [row("msg_before", "user", "A"), row("msg_here", "user", "B")] }))
+  try {
+    const viewport = view.root.querySelector<HTMLElement>('[data-slot="viewport"]')!
+    scroll(viewport, 260)
+    await sleep(170)
+    tops.msg_before = [0, 360]
+    tops.msg_here = [360, 760]
+    resize?.()
+    expect(viewport.scrollTop).toBe(380)
+    expect(lastFeedOptions?.following?.()).toBe(false)
+  } finally {
+    view.dispose()
+    restore()
+    globalThis.ResizeObserver = previousObserver
+  }
+})
+
 test("passes the viewport's stick intent to the feed", async () => {
   const view = await mount(fakeFeed({ rows }))
   try {

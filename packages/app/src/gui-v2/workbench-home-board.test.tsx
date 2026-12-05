@@ -45,7 +45,7 @@ function question(id: string, sessionID: string): QuestionRequest {
 }
 
 function createStream() {
-  const queue: { payload: SdkEvent }[] = []
+  const queue: { payload: SdkEvent; directory?: string }[] = []
   let notify: (() => void) | undefined
   let closed = false
   const stream = (async function* () {
@@ -59,8 +59,8 @@ function createStream() {
   })()
   return {
     response: { stream },
-    push(payload: SdkEvent) {
-      queue.push({ payload })
+    push(payload: SdkEvent, directory?: string) {
+      queue.push({ payload, directory })
       notify?.()
       notify = undefined
     },
@@ -295,6 +295,53 @@ test("answering one of two permissions for the same session keeps it in attentio
   await waitFor(() => !!document.querySelector('[data-lane="idle"] [data-session-id="ses_1"]'), "leaves attention")
 })
 
+test("initial snapshot and live replies roll a sibling worktree's child activity up to the root", async () => {
+  const sibling = "D:/other-worktree"
+  const root = session("ses_root", "Root task")
+  const child = session("ses_child", "Child task", { directory: sibling, parentID: root.id })
+  const stream = createStream()
+  const client = {
+    session: {
+      list: async () => ({ data: [root] }),
+      get: async ({ sessionID }: { sessionID: string }) => ({ data: sessionID === child.id ? child : root }),
+      status: async (params: { directory: string }) => ({
+        data: params.directory === sibling ? { [child.id]: { type: "busy" } } : {},
+      }),
+    },
+    permission: {
+      list: async (params: { directory: string }) => ({
+        data: params.directory === sibling ? [permission("per_child", child.id)] : [],
+      }),
+    },
+    question: { list: async () => ({ data: [] }) },
+    global: {
+      event: async (options?: { signal?: AbortSignal }) => {
+        options?.signal?.addEventListener("abort", () => stream.close(), { once: true })
+        return stream.response
+      },
+    },
+  } as unknown as OpencodeClient
+  cleanups.push(
+    render(
+      () => <WorkbenchBoard client={client} projectID={projectID} directory={directory} directories={[sibling]} />,
+      document.body,
+    ),
+  )
+  const lane = (name: string) => document.querySelector(`[data-lane="${name}"] [data-session-id="${root.id}"]`)
+  await waitFor(() => !!lane("attention"), "child approval reaches the root")
+  stream.push(
+    {
+      id: "child_reply",
+      type: "permission.replied",
+      properties: { sessionID: child.id, requestID: "per_child", reply: "once" },
+    } as SdkEvent,
+    sibling,
+  )
+  await waitFor(() => !!lane("working"), "reply leaves the child running")
+  stream.push({ id: "child_idle", type: "session.idle", properties: { sessionID: child.id } } as SdkEvent, sibling)
+  await waitFor(() => !!lane("idle"), "child finished")
+})
+
 test("a snapshot in flight cannot overwrite sessions or statuses that arrived while it was pending", async () => {
   const secondList = Promise.withResolvers<{ data: Session[] }>()
   const secondStatus = Promise.withResolvers<{ data: Record<string, SessionStatus> }>()
@@ -325,10 +372,8 @@ test("a snapshot in flight cannot overwrite sessions or statuses that arrived wh
   mount(client)
   await waitFor(() => !!document.querySelector('[data-session-id="ses_1"]'), "initial row")
 
-  // 第一次连接与首拉并行被跳过，第二次模拟重连补拉（preserve）。
+  // The first SSE connection must fetch again: its subscription did not protect the initial snapshot.
   stream.push({ id: "connected-1", type: "server.connected", properties: {} } as unknown as SdkEvent)
-  await Bun.sleep(20)
-  stream.push({ id: "connected-2", type: "server.connected", properties: {} } as unknown as SdkEvent)
   await waitFor(() => listCalls === 2 && statusCalls === 2, "refresh in flight")
 
   // 快照尚未返回时，新会话与新状态先到。

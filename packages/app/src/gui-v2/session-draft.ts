@@ -1,4 +1,5 @@
 import { pathKey } from "@/utils/path-key"
+import { readDraftValue, writeDraftValue } from "./draft-storage"
 import { readComposerFiles, type ComposerFile } from "./composer-files"
 
 // V2 新建会话在真实首发前只是本地草稿：
@@ -52,44 +53,19 @@ export type DraftIdentity = {
 }
 
 export function readDraftText(key: string) {
-  try {
-    if (typeof localStorage === "undefined") return ""
-    return localStorage.getItem(key) ?? ""
-  } catch {
-    // 隐私模式或禁用存储时按空草稿启动，输入本身不受影响。
-    return ""
-  }
+  return readDraftValue(key)
 }
 
-export function writeDraftText(key: string, value: string) {
-  try {
-    if (typeof localStorage === "undefined") return false
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
-    return true
-  } catch {
-    // 配额或安全限制只影响草稿恢复，不能阻断用户继续输入。
-    return false
-  }
+export function writeDraftText(key: string, value: string, fallback = true) {
+  return writeDraftValue(key, value, fallback)
 }
 
 export function readDraftFiles(key: string, directory: string): ComposerFile[] {
-  try {
-    if (typeof localStorage === "undefined") return []
-    return readComposerFiles(localStorage.getItem(key), directory)
-  } catch {
-    return []
-  }
+  return readComposerFiles(readDraftValue(key), directory)
 }
 
-export function writeDraftFiles(key: string, files: readonly ComposerFile[]) {
-  try {
-    if (typeof localStorage === "undefined") return
-    if (files.length > 0) localStorage.setItem(key, JSON.stringify(files))
-    else localStorage.removeItem(key)
-  } catch {
-    // 只影响刷新恢复；不阻断本次发送。
-  }
+export function writeDraftFiles(key: string, files: readonly ComposerFile[], fallback = true) {
+  return writeDraftValue(key, files.length ? JSON.stringify(files) : "", fallback)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

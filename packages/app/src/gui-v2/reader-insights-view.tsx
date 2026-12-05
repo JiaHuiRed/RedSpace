@@ -10,7 +10,7 @@ import type {
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
 import {
-  buildReaderTurns,
+  createReaderTurns,
   contextUsageTier,
   loadReaderProviders,
   readerCumulativeUsage,
@@ -582,7 +582,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const rows = () => readerRows(props)
   const context = createMemo(() => readerContextView(rows(), providers()))
   const cumulative = createMemo(() => readerCumulativeUsage(sessionInfo(), children(), context().costCurrency))
-  const turns = createMemo(() => buildReaderTurns(rows()))
+  const turns = createReaderTurns(rows)
   const planProgress = createMemo(() => readerPlanProgress(todos()))
   const planVisible = () => readerGoalVisible(goal()) || todos().length > 0
   const quotaPeak = createMemo(() => readerQuotaPeak(quotas()))

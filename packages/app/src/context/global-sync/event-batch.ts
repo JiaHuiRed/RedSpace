@@ -4,14 +4,16 @@ import type { Event } from "@redcode-ai/sdk/v2/client"
 // 抽出便于事件回放测试；delta 与快照的先后按**到达序**比较——旧实现把「同批出现过
 // 快照的 Part」的所有 delta 整批跳过，连最后一次快照之后到达的增量也一起吃掉
 // （updated(A), updated(AB), delta(C) 会丢成 AB）。
-export type QueuedEvent = { directory: string; payload: Event; at: number }
+export type QueuedEvent = { directory: string; payload: Event; at: number; epoch?: number; replaced?: boolean }
 
-const deltaKey = (directory: string, messageID: string, partID: string) => `${directory}:${messageID}:${partID}`
+const deltaKey = (directory: string, messageID: string, partID: string, epoch = 0) =>
+  `${epoch}:${directory}:${messageID}:${partID}`
 
 export function createEventBatch() {
   let active: QueuedEvent[] = []
   let spare: QueuedEvent[] = []
   let arrival = 0
+  let epoch = 0
   const coalesced = new Map<string, number>()
   // 每个 Part 最近一次完整快照的到达序；只有到达时刻早于它的 delta 才视为被快照覆盖。
   const snapshotAt = new Map<string, number>()
@@ -21,41 +23,56 @@ export function createEventBatch() {
     if (payload.type === "lsp.updated") return `lsp.updated:${directory}`
     if (payload.type === "message.part.updated") {
       const part = payload.properties.part
-      return `message.part.updated:${directory}:${part.messageID}:${part.id}`
+      return `message.part.updated:${deltaKey(directory, part.messageID, part.id, epoch)}`
     }
   }
 
   const push = (directory: string, payload: Event) => {
+    // A deletion/reset ends the lifecycle. A later snapshot cannot cover earlier deltas
+    // across that boundary, even if the server reuses the same part ID.
+    switch (payload.type) {
+      case "message.removed":
+      case "message.part.removed":
+      case "session.deleted":
+      case "global.disposed":
+      case "server.instance.disposed":
+      case "server.connected":
+        epoch++
+    }
     const k = key(directory, payload)
     const at = arrival++
     if (k) {
       const i = coalesced.get(k)
       if (i !== undefined) {
-        active[i] = { directory, payload, at }
-        if (payload.type === "message.part.updated") {
-          const part = payload.properties.part
-          snapshotAt.set(deltaKey(directory, part.messageID, part.id), at)
+        if (payload.type === "message.part.updated") active[i].replaced = true
+        else {
+          active[i] = { directory, payload, at }
+          return
         }
-        return
       }
       coalesced.set(k, active.length)
     }
     if (payload.type === "message.part.updated") {
       const part = payload.properties.part
-      snapshotAt.set(deltaKey(directory, part.messageID, part.id), at)
+      snapshotAt.set(deltaKey(directory, part.messageID, part.id, epoch), at)
     }
-    active.push({ directory, payload, at })
+    active.push({ directory, payload, at, epoch })
   }
 
   const pull = () => {
     if (active.length === 0) return
     const events = active
+    // Compact in place so a replacement is emitted at its real arrival position.
+    let next = 0
+    for (const event of events) if (!event.replaced) events[next++] = event
+    events.length = next
     const snapshots = snapshotAt.size > 0 ? new Map(snapshotAt) : undefined
     active = spare
     spare = events
     active.length = 0
     coalesced.clear()
     snapshotAt.clear()
+    epoch = 0
     return { events, snapshots }
   }
 
@@ -69,7 +86,7 @@ export function createEventBatch() {
 export const isSupersededDelta = (event: QueuedEvent, snapshots: Map<string, number> | undefined) => {
   if (!snapshots || event.payload.type !== "message.part.delta") return false
   const props = event.payload.properties
-  const at = snapshots.get(deltaKey(event.directory, props.messageID, props.partID))
+  const at = snapshots.get(deltaKey(event.directory, props.messageID, props.partID, event.epoch))
   return at !== undefined && event.at < at
 }
 

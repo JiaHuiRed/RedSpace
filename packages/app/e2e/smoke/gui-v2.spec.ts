@@ -679,3 +679,24 @@ test("re-entering an existing session uses the server row identity, not the stal
     variant: "max",
   })
 })
+
+test("reading a historical row stays anchored when content above it expands", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const viewport = page.locator('[data-slot="viewport"]')
+  const rows = viewport.locator('[data-slot="row"]')
+  const reading = rows.nth(4)
+  await expect(reading).toBeAttached()
+  await reading.evaluate((row) => {
+    const viewport = row.closest<HTMLElement>('[data-slot="viewport"]')!
+    viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + 12
+  })
+  // The reader saves its anchor after scroll settles, then observes a later layout change.
+  await page.waitForTimeout(220)
+  const offset = () => reading.evaluate((row) =>
+    row.getBoundingClientRect().top - row.closest('[data-slot="viewport"]')!.getBoundingClientRect().top,
+  )
+  const before = await offset()
+  await rows.first().evaluate((row) => { (row as HTMLElement).style.paddingBottom = "220px" })
+  await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThan(2)
+})

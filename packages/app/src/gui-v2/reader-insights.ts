@@ -1,3 +1,4 @@
+import { createMemo, mapArray, type Accessor } from "solid-js"
 import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import type {
   AssistantMessage,
@@ -358,8 +359,10 @@ function readerUserText(row: SessionFeedRow): string {
  * 一个 user 后面可能跟着多个 assistant step（工具、再思考、最终回复都各是一条
  * assistant），轮末耗时与工具次数必须跨全部 step 计算。
  */
-export function buildReaderTurns(rows: readonly SessionFeedRow[]): ReaderTurn[] {
-  const bucketByUser = new Map<string, { user: SessionFeedRow; assistants: SessionFeedRow[] }>()
+type ReaderTurnBucket = { user: SessionFeedRow; assistants: SessionFeedRow[] }
+
+function groupReaderTurns(rows: readonly SessionFeedRow[]) {
+  const bucketByUser = new Map<string, ReaderTurnBucket>()
   const order: string[] = []
   for (const row of rows) {
     if (row.info.role !== "user") continue
@@ -371,53 +374,80 @@ export function buildReaderTurns(rows: readonly SessionFeedRow[]): ReaderTurn[] 
     bucketByUser.get(row.info.parentID)?.assistants.push(row)
   }
 
-  return order.flatMap((userID) => {
-    const bucket = bucketByUser.get(userID)
-    if (!bucket) return []
-    const { user, assistants } = bucket
-    const info = user.info as UserMessage
-    const steps = assistants.map((row) => row.info as AssistantMessage)
-    const tools: ReaderTurnTool[] = []
-    for (const row of assistants) {
-      for (const part of row.parts) {
-        if (part.type !== "tool") continue
-        const tool = readerTool(part)
-        if (tool) tools.push(tool)
+  return { order, bucketByUser }
+}
+
+function summarizeReaderTurn(bucket: ReaderTurnBucket): ReaderTurn {
+  const { user, assistants } = bucket
+  const info = user.info as UserMessage
+  const steps = assistants.map((row) => row.info as AssistantMessage)
+  const tools: ReaderTurnTool[] = []
+  for (const row of assistants) {
+    for (const part of row.parts) {
+      if (part.type !== "tool") continue
+      const tool = readerTool(part)
+      if (tool) tools.push(tool)
+    }
+  }
+  const completed = steps
+    .map((step) => step.time.completed)
+    .filter((value): value is number => typeof value === "number")
+  const finish = steps.at(-1)?.finish
+  // tool-calls 之后引擎还会再跑一步；这不是终态，不能提前给整轮耗时。
+  const complete =
+    steps.length > 0 && steps.every((step) => typeof step.time.completed === "number") && finish !== "tool-calls"
+  const running = !complete
+  const durationMs = complete ? Math.max(0, Math.max(...completed) - info.time.created) : undefined
+  let model: ReaderTurn["model"]
+  for (const step of steps) {
+    if (step.modelID && step.providerID) {
+      model = {
+        providerID: step.providerID,
+        modelID: step.modelID,
+        ...(step.variant ? { variant: step.variant } : {}),
       }
     }
-    const completed = steps.map((step) => step.time.completed).filter((value): value is number => typeof value === "number")
-    const finish = steps.at(-1)?.finish
-    // tool-calls 之后引擎还会再跑一步；这不是终态，不能提前给整轮耗时。
-    const complete =
-      steps.length > 0 &&
-      steps.every((step) => typeof step.time.completed === "number") &&
-      finish !== "tool-calls"
-    const running = !complete
-    const durationMs = complete ? Math.max(0, Math.max(...completed) - info.time.created) : undefined
-    let model: ReaderTurn["model"]
-    for (const step of steps) {
-      if (step.modelID && step.providerID) {
-        model = {
-          providerID: step.providerID,
-          modelID: step.modelID,
-          ...(step.variant ? { variant: step.variant } : {}),
-        }
-      }
-    }
-    return [
-      {
-        user: info,
-        assistants: steps,
-        tools,
-        durationMs,
-        complete,
-        running,
-        finish,
-        model,
-        text: readerUserText(user),
-      },
-    ]
-  })
+  }
+  return {
+    user: info,
+    assistants: steps,
+    tools,
+    durationMs,
+    complete,
+    running,
+    finish,
+    model,
+    text: readerUserText(user),
+  }
+}
+
+export function buildReaderTurns(rows: readonly SessionFeedRow[]): ReaderTurn[] {
+  const { order, bucketByUser } = groupReaderTurns(rows)
+  return order.map((id) => summarizeReaderTurn(bucketByUser.get(id)!))
+}
+
+/** Keep completed turn summaries stable when a different turn's tool state changes. */
+export function createReaderTurns(rows: Accessor<readonly SessionFeedRow[]>) {
+  const groups = createMemo(() => groupReaderTurns(rows()))
+  const summaries = mapArray(
+    () => groups().order,
+    (id) => {
+      const bucket = createMemo(() => groups().bucketByUser.get(id), undefined, {
+        equals: (a, b) =>
+          a === b ||
+          (!!a &&
+            !!b &&
+            a.user === b.user &&
+            a.assistants.length === b.assistants.length &&
+            a.assistants.every((step, i) => step === b.assistants[i])),
+      })
+      return createMemo(() => {
+        const value = bucket()
+        return value && summarizeReaderTurn(value)
+      })
+    },
+  )
+  return createMemo(() => summaries().flatMap((summary) => summary() ?? []))
 }
 
 /** 父组件给 TurnUsage/轮末统计定位：只有该轮最后一条 assistant 才挂整轮统计。 */

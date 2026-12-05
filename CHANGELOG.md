@@ -10,6 +10,7 @@
 
 ### [Unreleased]
 
+- **GUI V2 稳定性**：修复事件合批错序、项目看板漏报工作树和子任务状态、首连同步空窗、异步内容撑开时的阅读漂移和草稿交接丢失；减少正文事件与活动轮统计对历史阅读的影响。见[审计整改](docs/notes/implemented/bug-fix/2026-12-05-gui-v2-audit-followup.md)。
 - **定时提醒**：桌面与 Web 支持一次性和每周提醒、暂停、恢复、立即运行及送达记录。服务重启后合并错过的轮次，多客户端只弹一次；纯提醒不调用模型。见[定时提醒](docs/notes/implemented/feature/2026-12-03-scheduled-reminders.md)。
 
 ### [1.0.0] - 2026-12-06
