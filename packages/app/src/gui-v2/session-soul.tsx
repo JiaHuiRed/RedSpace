@@ -15,6 +15,10 @@ import "./session-soul.css"
  *   The picker applies the same filter from `companion.list`.
  * - When `soul` is omitted, the server chooses the default (or first eligible Soul).
  *   The UI shows "Server default" instead of guessing an identity it cannot guarantee.
+ * - A draft may still hold a Soul that is no longer selectable (deleted or now bound
+ *   to a companion). When the eligible roster is empty, the "Server default" row
+ *   stays reachable so the stale choice can be cleared explicitly; the unavailable
+ *   note remains until the user clears it, and a locked session never gets that path.
  *
  * Draft mode (no `sessionID`) is local only: `onChange` is a synchronous host write and
  * the host passes the resulting `current` to the first `session.create`. This component
@@ -393,61 +397,57 @@ export function SessionSoul(props: SessionSoulProps) {
                     </p>
                   }
                 >
-                  <Show
-                    when={eligible().length > 0}
-                    fallback={
-                      <p class="gui-v2-soul-note" data-slot="soul-empty" role="status">
-                        {copy.empty}
-                      </p>
-                    }
-                  >
-                    <div class="gui-v2-soul-list" role="listbox" aria-label={copy.listLabel} onKeyDown={onListKeyDown}>
-                      <button
-                        type="button"
-                        class="gui-v2-soul-option"
-                        role="option"
-                        data-soul-default=""
-                        aria-selected={props.current === undefined}
-                        onClick={() => choose(undefined)}
-                      >
-                        <span class="gui-v2-soul-default-mark" aria-hidden="true">
-                          <DefaultIcon />
+                  <div class="gui-v2-soul-list" role="listbox" aria-label={copy.listLabel} onKeyDown={onListKeyDown}>
+                    <button
+                      type="button"
+                      class="gui-v2-soul-option"
+                      role="option"
+                      data-soul-default=""
+                      aria-selected={props.current === undefined}
+                      onClick={() => choose(undefined)}
+                    >
+                      <span class="gui-v2-soul-default-mark" aria-hidden="true">
+                        <DefaultIcon />
+                      </span>
+                      <span class="gui-v2-soul-option-body">
+                        <span class="gui-v2-soul-option-name">{copy.defaultLabel}</span>
+                      </span>
+                      <Show when={props.current === undefined}>
+                        <span class="gui-v2-soul-check" aria-hidden="true">
+                          ✓
                         </span>
-                        <span class="gui-v2-soul-option-body">
-                          <span class="gui-v2-soul-option-name">{copy.defaultLabel}</span>
-                        </span>
-                        <Show when={props.current === undefined}>
-                          <span class="gui-v2-soul-check" aria-hidden="true">
-                            ✓
-                          </span>
-                        </Show>
-                      </button>
-                      <For each={eligible()}>
-                        {(soul) => (
-                          <button
-                            type="button"
-                            class="gui-v2-soul-option"
-                            role="option"
-                            data-soul-id={soul.id}
-                            aria-selected={props.current === soul.id}
-                            onClick={() => choose(soul.id)}
-                          >
-                            <SoulMark soul={soul} />
-                            <span class="gui-v2-soul-option-body">
-                              <span class="gui-v2-soul-option-name">{soul.displayName || soul.name}</span>
-                              <Show when={soul.description}>
-                                <span class="gui-v2-soul-option-description">{soul.description}</span>
-                              </Show>
-                            </span>
-                            <Show when={props.current === soul.id}>
-                              <span class="gui-v2-soul-check" aria-hidden="true">
-                                ✓
-                              </span>
+                      </Show>
+                    </button>
+                    <For each={eligible()}>
+                      {(soul) => (
+                        <button
+                          type="button"
+                          class="gui-v2-soul-option"
+                          role="option"
+                          data-soul-id={soul.id}
+                          aria-selected={props.current === soul.id}
+                          onClick={() => choose(soul.id)}
+                        >
+                          <SoulMark soul={soul} />
+                          <span class="gui-v2-soul-option-body">
+                            <span class="gui-v2-soul-option-name">{soul.displayName || soul.name}</span>
+                            <Show when={soul.description}>
+                              <span class="gui-v2-soul-option-description">{soul.description}</span>
                             </Show>
-                          </button>
-                        )}
-                      </For>
-                    </div>
+                          </span>
+                          <Show when={props.current === soul.id}>
+                            <span class="gui-v2-soul-check" aria-hidden="true">
+                              ✓
+                            </span>
+                          </Show>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                  <Show when={eligible().length === 0}>
+                    <p class="gui-v2-soul-note" data-slot="soul-empty" role="status">
+                      {copy.empty}
+                    </p>
                   </Show>
                 </Show>
               }

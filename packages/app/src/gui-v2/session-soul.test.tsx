@@ -194,6 +194,8 @@ test("an existing session is locked to its pinned Soul and explains why", async 
     await open(view.root)
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-locked"]'), "lock explanation")
     expect(view.root.querySelector("[data-soul-id]")).toBeNull()
+    // A locked session never exposes the draft's clear/change row.
+    expect(defaultOption(view.root)).toBeNull()
     const locked = view.root.querySelector('[data-slot="soul-locked"]')!
     expect(locked.getAttribute("data-soul-bound-id")).toBe("karina")
     expect(locked.textContent?.length).toBeGreaterThan(20)
@@ -212,6 +214,8 @@ test("a locked session without a stored Soul stays unbound and cannot be changed
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-locked"]'), "lock explanation")
     expect(view.root.querySelector('[data-slot="soul-locked"]')!.getAttribute("data-soul-bound-id")).toBe("")
     expect(view.root.querySelector("[data-soul-id]")).toBeNull()
+    // A locked session never exposes the draft's clear/change row.
+    expect(defaultOption(view.root)).toBeNull()
   } finally {
     view.dispose()
   }
@@ -317,6 +321,50 @@ test("an empty selectable roster stays explicit instead of inventing an identity
     await open(view.root)
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-empty"]'), "empty state")
     expect(view.root.querySelector("[data-soul-id]")).toBeNull()
+    // The default row is the only option, and it is already the server default.
+    expect(defaultOption(view.root)).not.toBeNull()
+    expect(defaultOption(view.root)!.getAttribute("aria-selected")).toBe("true")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a stale draft Soul stays clearable when the eligible roster is empty", async () => {
+  const [current, setCurrent] = createSignal<string | undefined>("ghost")
+  const changes: Array<string | undefined> = []
+  const view = mount(() => (
+    <SessionSoul
+      client={fakeClient({ souls: [], companions: [] })}
+      current={current()}
+      onChange={(id) => {
+        changes.push(id)
+        setCurrent(id)
+      }}
+    />
+  ))
+  try {
+    await waitFor(() => trigger(view.root).textContent?.includes("ghost") ?? false, "stale identity")
+    await open(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-slot="soul-empty"]'), "empty roster")
+    // The stale identity is called out and is not silently replaced while the draft is open.
+    expect(view.root.querySelector('[data-slot="soul-unavailable"]')).not.toBeNull()
+    expect(option(view.root, "ghost")).toBeNull()
+    // Same default row and list keyboard path as a populated roster.
+    await waitFor(() => document.activeElement === defaultOption(view.root), "default row focus")
+    expect(defaultOption(view.root)!.getAttribute("aria-selected")).toBe("false")
+
+    defaultOption(view.root)!.click()
+    await waitFor(() => current() === undefined, "cleared stale Soul")
+    expect(changes).toEqual([undefined])
+    expect(soulRoot(view.root).getAttribute("data-soul-current")).toBe("")
+    expect(popover(view.root)).toBeNull()
+
+    // Reopening an empty roster now shows the server default with no stale warning.
+    await open(view.root)
+    await waitFor(() => !!defaultOption(view.root), "default row after clearing")
+    expect(defaultOption(view.root)!.getAttribute("aria-selected")).toBe("true")
+    expect(view.root.querySelector('[data-slot="soul-unavailable"]')).toBeNull()
+    expect(view.root.querySelector('[data-slot="soul-empty"]')).not.toBeNull()
   } finally {
     view.dispose()
   }
