@@ -5,6 +5,7 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
+import { setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 
 const directory = "D:/gui-v2-content-test"
 const sessionID = "ses_content_test"
@@ -108,6 +109,32 @@ test("remote images and raw html never load; a click opens the deferred preview"
     expect(view.root.querySelector('[data-slot="image-preview"]')).toBeNull()
   } finally {
     view.dispose()
+  }
+})
+
+test("the user's current avatar and name update in place and open the profile settings directly", () => {
+  const saved = workspaceProfile.data()
+  const view = mount(row(base("me", "user"), [textPart("me", "text", "Keep this text")]))
+  const text = view.root.querySelector('[data-slot="text"]')
+  let section: string | undefined
+  const listen = (e: Event) => {
+    section = (e as CustomEvent).detail.section
+  }
+  window.addEventListener("gui-v2:settings", listen)
+  try {
+    const avatar = "data:image/png;base64,AA=="
+    setWorkspaceProfile({ displayName: "山", avatar })
+    expect(view.root.querySelector(".session-reader-role")?.textContent).toBe("山")
+    expect(view.root.querySelector('[data-slot="avatar-image"]')?.getAttribute("src")).toBe(avatar)
+    view.root.querySelector<HTMLButtonElement>('[data-action="edit-user-profile"]')!.click()
+    expect(section).toBe("general")
+    setWorkspaceProfile({ displayName: "山", avatar: "" })
+    expect(view.root.querySelector('[data-slot="avatar-image"]')).toBeNull()
+    expect(view.root.querySelector('[data-slot="text"]') === text).toBe(true)
+  } finally {
+    view.dispose()
+    setWorkspaceProfile(saved)
+    window.removeEventListener("gui-v2:settings", listen)
   }
 })
 
@@ -389,10 +416,7 @@ test("a failed preview can be retried in one step from the same button", async (
     await waitFor(() => !!view.root.querySelector('[data-action="preview-attachment"]'), "attachment reference")
     const button = view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!
     button.click()
-    await waitFor(
-      () => view.root.querySelector(".session-content-attachment-error") !== null,
-      "failed preview state",
-    )
+    await waitFor(() => view.root.querySelector(".session-content-attachment-error") !== null, "failed preview state")
     expect(calls).toBe(1)
 
     button.click()
@@ -473,9 +497,7 @@ test("a completed row parses once and remounts from the block cache instead of r
       parses++
       return parse(...args)
     }
-    return (
-      <SessionMessageContent row={props.row} client={client} directory={directory} sessionID={sessionID} />
-    )
+    return <SessionMessageContent row={props.row} client={client} directory={directory} sessionID={sessionID} />
   }
 
   const renderRow = (target: HTMLElement) =>

@@ -9,11 +9,16 @@ import type {
   ToolState,
 } from "@redcode-ai/sdk/v2/client"
 import { Markdown } from "@redcode-ai/ui/markdown"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
-import type { SessionFeedRow } from "./session-feed"
+import { Avatar } from "@redcode-ai/ui/avatar"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
+import type { SessionEventSource, SessionFeedRow } from "./session-feed"
+import { WorkspaceInspector } from "./workspace-split"
+import { childSessionID } from "./child-session-id"
+import { toolHtmlPreviewTargets } from "./html-preview-path"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
 import { TurnUsage } from "./turn-usage"
+import { workspaceProfile } from "./workspace-settings-profile"
 import "./session-content.css"
 
 // 只补这个组件新增的文案；已有 reader.* 键继续走 strings.ts。
@@ -24,6 +29,9 @@ const local = {
     previewLoading: "Loading preview…",
     previewFailed: "Preview unavailable.",
     previewClose: "Close preview",
+    profile: "Edit your profile",
+    openChild: "Open subagent",
+    openHtml: "Preview HTML",
   },
   zh: {
     image: "图片",
@@ -31,6 +39,9 @@ const local = {
     previewLoading: "正在加载预览…",
     previewFailed: "无法加载预览。",
     previewClose: "关闭预览",
+    profile: "编辑我的头像和显示名",
+    openChild: "查看子代理",
+    openHtml: "预览网页",
   },
   ja: {
     image: "画像",
@@ -38,6 +49,9 @@ const local = {
     previewLoading: "プレビューを読み込み中…",
     previewFailed: "プレビューを読み込めませんでした。",
     previewClose: "プレビューを閉じる",
+    profile: "プロフィールを編集",
+    openChild: "サブエージェントを表示",
+    openHtml: "HTML をプレビュー",
   },
 } satisfies Record<GuiV2Locale, Record<string, string>>
 
@@ -121,12 +135,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
   }
 
   return (
-    <div
-      class="session-reader-text"
-      data-slot="text"
-      data-markdown=""
-      onClick={previewable}
-    >
+    <div class="session-reader-text" data-slot="text" data-markdown="" onClick={previewable}>
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
       <Show when={image()}>
         {(current) => (
@@ -324,7 +333,11 @@ function ToolFold(props: {
   directory: string
   sessionID: string
   view?: SessionViewState
+  source?: SessionEventSource
 }) {
+  const inspector = useContext(WorkspaceInspector)
+  const child = () => inspector && props.source && childSessionID(props.part)
+  const pages = createMemo(() => (inspector ? toolHtmlPreviewTargets(props.directory, props.part) : []))
   const { open, setOpen, toggle } = foldState(props.view, props.part.id, props.part.state.status === "error")
 
   // 本次视图里运行中才失败的卡片默认展开；恢复回来的开合是用户的显式操作，不再覆盖。
@@ -363,24 +376,63 @@ function ToolFold(props: {
   }
 
   return (
-    <div class="session-reader-fold" data-slot="tool" data-status={status()}>
-      <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
-        <span class="session-reader-tool-name">{props.part.tool}</span>
-        <Show when={title()}>
-          <span class="session-reader-tool-title">{title()}</span>
-        </Show>
-        <Show when={attachments().length > 0}>
-          <span class="session-reader-tool-count">
-            {t("reader.tool.attachments")}: {attachments().length}
+    <div class="session-reader-fold" data-slot="tool" data-part-id={props.part.id} data-status={status()}>
+      <div class="gui-v2-tool-head">
+        <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
+          <span class="session-reader-tool-name">{props.part.tool}</span>
+          <Show when={title()}>
+            <span class="session-reader-tool-title">{title()}</span>
+          </Show>
+          <Show when={attachments().length > 0}>
+            <span class="session-reader-tool-count">
+              {t("reader.tool.attachments")}: {attachments().length}
+            </span>
+          </Show>
+          <span class="session-reader-status" data-status={status()}>
+            {statusLabel(status())}
           </span>
+          <span class="session-reader-chevron" aria-hidden="true">
+            ▸
+          </span>
+        </button>
+        <Show when={child()}>
+          {(id) => (
+            <button
+              type="button"
+              class="gui-v2-tool-open"
+              data-action="open-child-session"
+              onClick={() =>
+                inspector!.child({
+                  directory: props.directory,
+                  parentID: props.sessionID,
+                  childID: id(),
+                  source: props.source!,
+                  title: title(),
+                })
+              }
+            >
+              {text("openChild")} ↗
+            </button>
+          )}
         </Show>
-        <span class="session-reader-status" data-status={status()}>
-          {statusLabel(status())}
-        </span>
-        <span class="session-reader-chevron" aria-hidden="true">
-          ▸
-        </span>
-      </button>
+      </div>
+      <Show when={pages().length}>
+        <div class="gui-v2-tool-pages">
+          <For each={pages()}>
+            {(target) => (
+              <button
+                type="button"
+                class="gui-v2-tool-open"
+                data-action="open-html-preview"
+                title={target.path}
+                onClick={() => inspector!.html(props.directory, target)}
+              >
+                {text("openHtml")} · {target.path.split("/").at(-1)}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={open()}>
         <div class="session-reader-fold-body">
           <Show when={input()}>
@@ -436,6 +488,7 @@ function PartBlock(props: {
   directory: string
   sessionID: string
   view?: SessionViewState
+  source?: SessionEventSource
 }) {
   const part = props.part
   switch (part.type) {
@@ -455,6 +508,7 @@ function PartBlock(props: {
           directory={props.directory}
           sessionID={props.sessionID}
           view={props.view}
+          source={props.source}
         />
       )
     case "file":
@@ -482,11 +536,22 @@ export type SessionMessageContentProps = {
   client: OpencodeClient
   directory: string
   sessionID: string
+  assistant?: { name: string; src?: string }
+  source?: SessionEventSource
   // 会话的视图状态：折叠开合记在这里，阅读器卸载后保留。
   view?: SessionViewState
 }
 
 export function SessionMessageContent(props: SessionMessageContentProps) {
+  const user = () => props.row.info.role === "user"
+  const name = () =>
+    user() ? workspaceProfile.displayName() || t("reader.user") : props.assistant?.name || t("reader.assistant")
+  const image = () => (user() ? workspaceProfile.avatar() : props.assistant?.src)
+  const avatar = () => (
+    <Show when={image()} keyed fallback={<Avatar fallback={name()} />}>
+      {(src) => <Avatar src={src} fallback={name()} />}
+    </Show>
+  )
   const parts = createMemo(() => props.row.parts.filter(visible))
   // provider 失败可能只留下 assistant 行上的 error，没有可显示的 part；不能因此整行空白。
   const error = createMemo(() => {
@@ -502,9 +567,26 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
         data-role={props.row.info.role}
       >
         <header class="session-reader-row-head">
-          <span class="session-reader-role">
-            {props.row.info.role === "user" ? t("reader.user") : t("reader.assistant")}
-          </span>
+          <Show when={!user()}>
+            <span class="gui-v2-byline-avatar" aria-hidden="true">
+              {avatar()}
+            </span>
+          </Show>
+          <span class="session-reader-role">{name()}</span>
+          <Show when={user()}>
+            <button
+              type="button"
+              class="gui-v2-byline-avatar"
+              data-action="edit-user-profile"
+              aria-label={text("profile")}
+              title={text("profile")}
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
+              }
+            >
+              {avatar()}
+            </button>
+          </Show>
           <TurnUsage message={props.row.info} />
         </header>
         <div class="session-reader-row-body">
@@ -517,6 +599,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
                 directory={props.directory}
                 sessionID={props.sessionID}
                 view={props.view}
+                source={props.source}
               />
             )}
           </For>

@@ -1,0 +1,82 @@
+.gui-v2-split {
+  position: relative;
+  grid-area: main;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container: gui-v2-split / inline-size;
+}
+.gui-v2-split > .gui-v2-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.gui-v2-split[data-pane] .gui-v2-main[data-reader] {
+  padding-inline: clamp(8px, 2cqw, 28px);
+}
+.gui-v2-side {
+  position: relative;
+  display: flex;
+  flex: 0 0 var(--side-share);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-base);
+}
+.gui-v2-side-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  font-size: 13px;
+}
+.gui-v2-side-title b {
+  flex: none;
+}
+.gui-v2-side-title span {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gui-v2-side-title button {
+  width: 32px;
+  height: 32px;
+  margin-inline-start: auto;
+  padding: 0;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+}
+.gui-v2-side > [data-component="resize-handle"] {
+  z-index: 3;
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.gui-v2-side > [data-component="resize-handle"]:is(:hover, :focus-visible) {
+  outline: 0;
+  background: linear-gradient(90deg, transparent 3px, var(--v2-border-border-focus) 3px 5px, transparent 5px);
+}
+.gui-v2-split[data-stacked] {
+  flex-direction: column;
+}
+.gui-v2-split[data-stacked] > .gui-v2-side {
+  border-inline-start: 0;
+  border-top: 1px solid var(--v2-border-border-base);
+}
+.gui-v2-side > [data-direction="vertical"] {
+  inset: -4px 0 auto;
+  width: auto;
+  height: 8px;
+  cursor: row-resize;
+}
+.gui-v2-side > [data-direction="vertical"]:is(:hover, :focus-visible) {
+  background: linear-gradient(transparent 3px, var(--v2-border-border-focus) 3px 5px, transparent 5px);
+}

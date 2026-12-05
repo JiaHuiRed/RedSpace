@@ -59,6 +59,9 @@
   gap: 14px;
   min-width: 0;
 }
+.session-reader-stream:has(.session-reader-row) {
+  margin-block-start: auto;
+}
 
 .session-reader-state {
   margin: 0;
@@ -160,7 +163,7 @@
 .session-reader-row[data-role="user"] .session-reader-row-body {
   padding: 10px 12px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: 14px 14px 5px 14px;
   background: var(--v2-background-bg-layer-01);
 }
 

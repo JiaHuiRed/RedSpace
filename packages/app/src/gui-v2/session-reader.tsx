@@ -1,18 +1,33 @@
 import type { OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  useContext,
+  type JSX,
+} from "solid-js"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
+import { WorkspaceInspector } from "./workspace-split"
+import { workspaceAssistant } from "./workspace-settings-profile"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { SessionMessageContent } from "./session-content"
+import { buildReaderTurns } from "./reader-insights"
+import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
 import { sessionView, type SessionViewState } from "./session-view"
@@ -49,6 +64,9 @@ export type SessionReaderProps = {
   directory: string
   // 新建草稿没有会话 ID；真实首发送才创建会话。`new` 是路由占位，不能当 sessionID 使用。
   sessionID?: string
+  session?: Session
+  companionName?: string
+  homeContext?: () => JSX.Element
   serverKey: string
   mode?: "code" | "chat"
   writeAttachment?: WriteAttachment
@@ -241,6 +259,12 @@ export function SessionReader(props: SessionReaderProps) {
   let restoreRun: object | undefined
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
+  const inspector = useContext(WorkspaceInspector)
+  let review: (() => void) | undefined
+  const assistant = createMemo(() => {
+    const identity = workspaceAssistant(props.soul)
+    return props.companionName ? { ...identity, name: props.companionName } : identity
+  })
   // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。
   const liveSessionID = props.draft ? undefined : props.sessionID
   const feed: SessionFeed = liveSessionID
@@ -249,12 +273,25 @@ export function SessionReader(props: SessionReaderProps) {
         networkGeneration: () => props.desktop?.networkGeneration,
       })
     : EMPTY_FEED
-  if (props.onTitleChange && liveSessionID)
+  const turns = createMemo(() => buildReaderTurns(feed.rows))
+  const endings = createMemo(
+    () =>
+      new Map(
+        turns().flatMap((turn) => {
+          const end = turn.assistants.at(-1)
+          return end && !turn.running ? [[end.id, turn] as const] : []
+        }),
+      ),
+  )
+  const [latestSession, setLatestSession] = createSignal(props.session)
+  if (liveSessionID)
     onCleanup(
       feed.subscribe((event) => {
         if (event.type !== "session.updated") return
         const { info } = event.properties
-        if (info.id === liveSessionID && info.title) props.onTitleChange?.(info.id, info.title)
+        if (info.id !== liveSessionID) return
+        if (info.title) props.onTitleChange?.(info.id, info.title)
+        if (props.session) setLatestSession(info)
       }),
     )
   // 新建草稿按 server + mode + owner + 精确目录分桶；已有会话仍按 server + 目录 + 会话分桶，
@@ -400,6 +437,22 @@ export function SessionReader(props: SessionReaderProps) {
     return element
       ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find((row) => row.dataset.rowId === id)
       : undefined
+  }
+
+  function jumpToRow(messageID: string, partID?: string) {
+    const row = findRow(messageID)
+    if (!row || !viewport) return
+    readGeneration++
+    restoreRun = undefined
+    restoreTarget = undefined
+    setFollowing(false)
+    const tool =
+      partID && [...row.querySelectorAll<HTMLElement>("[data-part-id]")].find((el) => el.dataset.partId === partID)
+    if (tool) tool.querySelector<HTMLButtonElement>('.session-reader-toggle[aria-expanded="false"]')?.click()
+    const target = tool || row
+    viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    lastTop = viewport.scrollTop
+    rememberAnchor()
   }
 
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
@@ -1143,6 +1196,14 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   const hasRows = () => feed.rows.length > 0
+  const soulPicker = () => (
+    <SessionSoul
+      client={props.client}
+      sessionID={liveSessionID ?? prepared()?.id}
+      current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
+      onChange={chooseSoul}
+    />
+  )
 
   return (
     <section
@@ -1152,7 +1213,15 @@ export function SessionReader(props: SessionReaderProps) {
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
       <Show when={props.mode === "code" && liveSessionID}>
-        <ProjectPanel client={props.client} directory={props.directory} sessionID={liveSessionID!} />
+        <ProjectPanel
+          client={props.client}
+          directory={props.directory}
+          sessionID={liveSessionID!}
+          onPreview={inspector && ((target) => inspector.html(props.directory, target))}
+          registerReview={(open) => {
+            review = open
+          }}
+        />
       </Show>
       <div class="session-reader-stage">
         <div
@@ -1203,13 +1272,20 @@ export function SessionReader(props: SessionReaderProps) {
                 <MarkedProvider deferMedia>
                   <For each={feed.rows}>
                     {(row) => (
-                      <SessionMessageContent
-                        row={row}
-                        client={props.client}
-                        directory={props.directory}
-                        sessionID={liveSessionID!}
-                        view={view}
-                      />
+                      <>
+                        <SessionMessageContent
+                          row={row}
+                          client={props.client}
+                          directory={props.directory}
+                          sessionID={liveSessionID!}
+                          view={view}
+                          assistant={assistant()}
+                          source={feed.source}
+                        />
+                        <Show when={endings().get(row.info.id)}>
+                          {(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}
+                        </Show>
+                      </>
                     )}
                   </For>
                 </MarkedProvider>
@@ -1253,6 +1329,18 @@ export function SessionReader(props: SessionReaderProps) {
           <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
             {t("reader.latest")}
           </button>
+        </Show>
+        <Show when={props.mode === "code" && props.session && liveSessionID}>
+          <ReaderCapsules
+            client={props.client}
+            directory={props.directory}
+            sessionID={liveSessionID!}
+            session={latestSession()}
+            feed={feed}
+            busy={running()}
+            onJump={jumpToRow}
+            onReview={() => review?.()}
+          />
         </Show>
       </div>
       <Show when={liveSessionID}>
@@ -1325,17 +1413,10 @@ export function SessionReader(props: SessionReaderProps) {
           <Show when={props.writeAttachment}>
             <ComposerFilesButton files={attachments} />
           </Show>
-          <Show when={props.mode === "code"}>
-            <SessionSoul
-              client={props.client}
-              // 真实会话或有 prepared 的草稿：Soul 已绑定，只读展示服务端事实。
-              sessionID={liveSessionID ?? prepared()?.id}
-              current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
-              onChange={chooseSoul}
-            />
-          </Show>
+          <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
           <SessionModelPicker
             client={props.client}
+            feed={feed}
             directory={props.directory}
             serverKey={props.serverKey}
             initialModel={props.draft ? storedIdentity?.model : props.model}
@@ -1353,7 +1434,19 @@ export function SessionReader(props: SessionReaderProps) {
           <Show when={running()}>
             <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
           </Show>
-          <p class="session-reader-hint">{t("reader.draft.hint")}</p>
+          <Show
+            when={props.session && liveSessionID}
+            fallback={<p class="session-reader-hint">{t("reader.draft.hint")}</p>}
+          >
+            <ReaderContextUsage
+              client={props.client}
+              directory={props.directory}
+              sessionID={liveSessionID!}
+              session={latestSession()}
+              feed={feed}
+              busy={running()}
+            />
+          </Show>
           <button
             type="button"
             class="gui-v2-button session-reader-send"
@@ -1434,6 +1527,14 @@ export function SessionReader(props: SessionReaderProps) {
           )}
         </Show>
       </div>
+      <Show when={props.homeContext}>
+        {(context) => (
+          <div class="workbench-home-context">
+            {soulPicker()}
+            {context()()}
+          </div>
+        )}
+      </Show>
     </section>
   )
 }

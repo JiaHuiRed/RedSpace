@@ -5,6 +5,83 @@
  */
 
 /* markdown 容器不能继承 .session-reader-text 的 pre-wrap：软换行会变成可见断行。 */
+.gui-v2-byline-avatar {
+  display: inline-grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 50%;
+  background: var(--workbench-tint, var(--v2-background-bg-layer-02));
+  color: var(--workbench-accent, var(--v2-text-text-base));
+  font: 600 13px/1 inherit;
+}
+button.gui-v2-byline-avatar {
+  cursor: pointer;
+}
+.gui-v2-tool-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.gui-v2-tool-head > .session-reader-toggle {
+  flex: 1;
+  min-width: 0;
+}
+.gui-v2-tool-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px 6px;
+}
+.gui-v2-tool-open {
+  flex: none;
+  padding: 5px 9px;
+  margin-inline-end: 5px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  color: var(--v2-state-fg-info);
+  background: var(--v2-background-bg-base);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gui-v2-tool-open:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.gui-v2-tool-open:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+.gui-v2-byline-avatar:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+.gui-v2-byline-avatar > [data-component="avatar"] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.gui-v2-byline-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.session-reader-row-head .session-reader-role {
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.session-reader-list > .session-reader-row[data-role="user"] {
+  align-self: flex-end;
+  max-width: 88%;
+}
+.session-reader-row[data-role="user"] .session-reader-row-head {
+  justify-content: flex-end;
+}
 .session-reader-text[data-markdown] {
   white-space: normal;
 }
@@ -35,11 +112,17 @@
   line-height: 1.4;
 }
 
-.session-reader-text[data-markdown] [data-component="markdown"] > [data-slot="markdown-block"]:first-child > :first-child {
+.session-reader-text[data-markdown]
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:first-child
+  > :first-child {
   margin-top: 0;
 }
 
-.session-reader-text[data-markdown] [data-component="markdown"] > [data-slot="markdown-block"]:last-child > :last-child {
+.session-reader-text[data-markdown]
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:last-child
+  > :last-child {
   margin-bottom: 0;
 }
 
