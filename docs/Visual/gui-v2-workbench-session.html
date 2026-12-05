@@ -141,7 +141,8 @@
   .reply details { justify-self:start; max-width:100%; border:1px solid var(--line); border-radius:7px; font-size:12px; background:var(--tile); }
   .reply summary { padding:5px 10px; cursor:pointer; color:var(--muted); }
   .reply details p { padding:4px 10px 8px; color:var(--muted); }
-  .reply-actions { font-size:11px; color:var(--faint); }
+  .reply-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px 7px; color:var(--faint); font-size:12px; font-variant-numeric:tabular-nums; }
+  .reply-actions span+span::before { content:"·"; margin-right:7px; color:var(--muted); }
   .thread[data-layout="yuqi"] .messages { min-height:100%; align-content:end; gap:clamp(18px,2.2vh,28px); }
   .thread[data-layout="yuqi"] .date { display:flex; align-items:center; justify-content:center; gap:9px; }
   .thread[data-layout="yuqi"] .date::before,.thread[data-layout="yuqi"] .date::after { content:""; width:24px; height:1px; background:var(--line); }
@@ -150,9 +151,60 @@
   .dock-wrap { flex:none; padding:8px clamp(14px,4vw,70px) 18px; }
   .dock .composer textarea { height:52px; }
   .dock-note { color:var(--faint); text-align:center; font-size:10.5px; margin-top:5px; }
-  .file-panel { width:min(32%,340px); flex:none; min-width:0; overflow:auto; padding:13px; border-left:1px solid var(--line); background:var(--panel); }
-  .file-panel .panel-head { justify-content:space-between; margin-bottom:14px; }
-  .file-panel pre { overflow:auto; font:12px/1.8 ui-monospace,monospace; color:var(--green); }
+  .capsule-zone { position:absolute; top:12px; right:12px; z-index:2; display:flex; flex-direction:column; align-items:flex-end; gap:12px; width:min(320px,calc(100% - 24px)); max-height:calc(100% - 24px); pointer-events:none; }
+  .capsule,.plan-capsule { width:100%; min-width:0; min-height:0; overflow:hidden; pointer-events:auto; border:1px solid var(--line); background:color-mix(in srgb,var(--solid) 95%,transparent); box-shadow:var(--shadow); }
+  .capsule { display:flex; flex-direction:column; height:clamp(240px,28vh,320px); padding:9px; border-radius:24px; }
+  .cap-bar,.cap-tabs { display:flex; align-items:center; gap:2px; min-width:0; }
+  .cap-bar { flex:none; padding-bottom:7px; border-bottom:1px solid var(--line); }
+  .cap-tabs { flex:1; }
+  .cap-tabs button { flex:1; min-height:30px; padding:3px; border-radius:8px; color:var(--muted); white-space:nowrap; font-size:12px; }
+  .cap-tabs button[aria-selected="true"] { background:var(--hover); color:var(--ink); font-weight:600; }
+  .cap-tabs button[aria-selected="true"]::before { content:""; display:inline-block; width:4px; height:4px; margin:0 4px 2px 0; border-radius:50%; background:var(--accent); }
+  .cap-tabs button:hover,.cap-summary summary:hover,.plan-capsule summary:hover { background:var(--tile); }
+  .cap-bar>.icon { width:27px; height:28px; }
+  .cap-page { min-height:0; overflow:auto; padding:6px 3px; }
+  .cap-summary,.cap-file { font-size:12px; }
+  .cap-summary summary,.cap-file summary,.plan-capsule summary { list-style:none; display:flex; align-items:center; gap:7px; cursor:pointer; }
+  .cap-summary summary,.cap-file summary { padding:5px 6px; min-height:28px; border-radius:5px; }
+  .cap-summary summary .i { width:14px; height:14px; color:var(--muted); }
+  .cap-summary .metric,.plan-progress { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .cap-summary .metric { color:var(--muted); }
+  .cap-summary.primary { margin-bottom:3px; padding:1px 0 5px; border-bottom:1px solid var(--line); }
+  .cap-summary.primary summary { font-weight:600; }
+  .cap-summary.primary .metric { font-size:20px; color:var(--ink); letter-spacing:-.04em; line-height:1.25; }
+  .cap-summary.primary small { margin-left:4px; font-size:10px; font-weight:450; letter-spacing:0; color:var(--faint); }
+  .cap-summary summary>.chev,.plan-capsule summary>.chev { width:10px; height:10px; opacity:.72; }
+  .cap-summary[open] summary>.chev,.plan-capsule[open] summary>.chev { transform:rotate(180deg); }
+  .token-bar { display:inline-flex; vertical-align:middle; width:48px; height:5px; margin-right:6px; border-radius:3px; overflow:hidden; gap:1px; }
+  .token-bar i:nth-child(1) { flex:60; background:var(--blue); } .token-bar i:nth-child(2) { flex:24; background:var(--amber); } .token-bar i:nth-child(3) { flex:200; background:var(--green); }
+  .cap-summary p,.cap-file p { margin:1px 8px 6px 27px; color:var(--muted); overflow-wrap:anywhere; }
+  .cap-file pre { margin:4px 0 4px 12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.7 ui-monospace,monospace; color:var(--muted); }
+  .cap-file .added { color:var(--green); }
+  .cap-page .segments { width:fit-content; margin-bottom:5px; }
+  .cap-page .empty { padding:9px; }
+  .plan-capsule { width:min(100%,320px); border-radius:17px; overflow:auto; }
+  .plan-capsule summary { padding:9px 13px; font-size:12px; }
+  .plan-capsule summary .i { width:15px; } .plan-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .plan-progress,.plan-label { color:var(--muted); font-size:11px; white-space:nowrap; }
+  .plan-progress { display:inline-flex; align-items:center; gap:6px; }
+  .plan-progress::before { content:""; width:22px; height:3px; background:linear-gradient(to right,var(--green) 66.7%,var(--line) 66.7%); border-radius:4px; }
+  .plan-list { display:grid; gap:6px; padding:6px 10px 12px; margin:0; list-style:none; font-size:12px; }
+  .plan-list li { display:flex; gap:8px; align-items:center; }
+  .plan-list i { width:16px; text-align:center; color:var(--green); font-style:normal; } .plan-list li:last-child i { color:var(--amber); }
+  .cap-shade { display:none; }
+  @media (min-width:1280px) {
+    .capsule-entry { display:none; }
+    .thread-body:has(.capsule-zone) { padding-inline-end:348px; }
+    .thread-body[data-cap-open="true"] { padding-inline-end:448px; }
+    .thread-body[data-cap-open="true"] .capsule-zone { width:420px; }
+    .thread-body[data-cap-open="true"] .capsule { height:min(62dvh,calc(100dvh - 260px)); }
+  }
+  @media (max-width:1279px) {
+    .thread-body:not([data-cap-open="true"]) .capsule-zone { display:none; }
+    .thread-body[data-cap-open="true"] .cap-shade { display:block; position:absolute; inset:0; z-index:1; background:#15101a32; }
+    .capsule-zone { width:min(385px,calc(100% - 16px)); top:8px; right:8px; }
+    .capsule { height:min(375px,56dvh); background:var(--solid); }
+  }
   .attached { color:var(--muted); font-size:12px; padding:2px 3px 5px; }
   dialog { color:var(--ink); background:var(--solid); border:1px solid var(--line); border-radius:16px; box-shadow:0 20px 74px #0005; padding:0; }
   dialog::backdrop { background:#14121d78; }
@@ -188,7 +240,7 @@
   .export { display:flex; align-items:center; justify-content:center; gap:7px; width:100%; min-height:32px; border-radius:7px; background:var(--ink); color:var(--paper); font-weight:550; }
   #notice { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); z-index:15; background:var(--solid); border:1px solid var(--line); border-radius:8px; padding:6px 12px; color:var(--muted); font-size:12px; }
   @container (max-width:900px) { .stage { grid-template-columns:1fr; grid-template-areas:"compose" "usage" "board"; gap:24px; } .usage { width:min(100%,540px); justify-self:center; } }
-  @container (max-width:650px) { .lanes { grid-template-columns:1fr; } .stage { padding:18px 12px 32px; } .hero { padding-inline:0; } .file-panel { position:absolute; inset:0 0 0 auto; width:min(88%,340px); z-index:2; background:var(--solid); } .thread-head .project-name,.search kbd { display:none; } .thread-head { gap:4px; } .card { min-height:39px; } .search { width:45%; } }
+  @container (max-width:650px) { .lanes { grid-template-columns:1fr; } .stage { padding:18px 12px 32px; } .hero { padding-inline:0; } .thread-head .project-name,.search kbd { display:none; } .thread-head { gap:4px; } .card { min-height:39px; } .search { width:45%; } }
   @media (max-width:820px) { :root { --rail:46px; } #app[data-expanded="true"] { grid-template-columns:var(--rail) minmax(0,1fr); } #app[data-expanded="true"] #rail { width:min(var(--rail-open),calc(100vw - 38px)); background:var(--solid); } #app[data-expanded="true"] #scrim { display:block; grid-area:main; z-index:3; background:#100d174f; } #rail { padding-inline:4px; } .rail-btn { padding-inline:9px; } }
   @media (max-width:520px) { #bar { padding-inline:9px; gap:7px; } .review small { display:none; } .compose-tools { gap:3px; } .chip,.quiet { padding-inline:4px; } .usage { padding:9px; } .stat { padding:4px; } .stat span { font-size:10px; } .scroll,.dock-wrap { padding-inline:10px; } .thread-head .panel-label { display:none; } }
   @media (prefers-reduced-transparency:reduce) { :root { --panel:var(--solid); --dock:var(--solid); } }
@@ -242,7 +294,9 @@
     clock:"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 5v7l4 2",download:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     close:"m6 6 12 12M18 6 6 18",paperclip:"m9 15 7-7a2 2 0 0 0-3-3l-8 8a4 4 0 0 0 6 6L21 9",
     gear:"m9 3 .6-1h4.8l.6 2.4 1.5.9 2.5-.7 2.2 3.8-1.8 1.8v2.9l1.8 1.8-2.2 3.8-2.5-.7-1.5.9-.6 2.4H9.6L9 19l-1.6-.9-2.4.7L2.8 15l1.8-1.8v-2.9L2.8 8.5 5 4.7l2.4.7L9 4.4z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0",
-    sun:"M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"
+    sun:"M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2",
+    expand:"M4 10V4h6m4 16h6v-6M4 4l6 6m10 10-6-6",shrink:"M10 4v6H4m10 10v-6h6M4 4l6 6m10 10-6-6",
+    plan:"m3 6 2 2 4-5m2 4h10M3 14l2 2 4-5m2 4h10"
   }
   $("#icons").innerHTML=Object.entries(paths).map(([k,d])=>`<symbol id="i-${k}" viewBox="0 0 24 24"><path d="${d}"/></symbol>`).join("")
   const I = (k,cls="")=>`<svg class="i ${cls}" aria-hidden="true"><use href="#i-${k}"/></svg>`
@@ -260,7 +314,7 @@
   ]
   const S=Object.assign({page:"home",mode:"code",project:"RedCode",thread:"",rail:false,theme:"harbor",width:780,
     greeting:"晚上好呀，收工前还想做点什么？",range:"all",usageTab:"overview",fold:false,archive:false,query:"",
-    provider:"OpenAI",model:"GPT-6.2 Astra",effort:2,agent:"RedMind",tree:"main",soul:"雨琦",side:false,fileTab:"changes",
+    provider:"OpenAI",model:"GPT-6.2 Astra",effort:2,agent:"RedMind",tree:"main",soul:"雨琦",side:false,fileTab:"changes",capTab:"context",planOpen:false,
     drafts:{},extras:{},attachments:{},skill:"",sent:{},serial:0,toolOpen:false,layout:"yuqi",userAvatar:"",userName:"Red"},JSON.parse($("#snapshot").textContent))
   const data=()=>names[projects.indexOf(S.project)].map((title,i)=>({id:S.project+":"+i,title,lane:["working","attention","idle","idle","idle"][i],date:["今天","今天","今天","昨天","12-03"][i]}))
   const records=()=>[...(S.extras[S.project]||[]),...data()]
@@ -357,20 +411,82 @@
     const log=$(".reply details",el),answer=$(".reply .answer",el)
     if(log&&answer){ if(S.layout==="yuqi")answer.after(log);else answer.before(log) }
   }
+  const wide=matchMedia("(min-width:1280px)")
+  const capTabs={review:"审查",context:"上下文",outline:"轮次",plan:"计划",status:"状态"}
+  const sampleTools=[["读取","session-reader.tsx"],["读取","message-timeline.tsx"],["检查","选区回归"]]
+  const samplePlan=["定位更新的段落","验证选区与复制","确认大屏阅读手感"]
+  const isNewThread=()=>conversation().id.startsWith("demo-")
+  function questionText(){
+    const index=data().findIndex(r=>r.id===conversation().id)
+    return S.project==="RedCode"&&index>=0?examples[index][0]:`一起看看「${conversation().title}」吧。`
+  }
+  function planItems(){return `<ul class="plan-list">${samplePlan.map((s,i)=>`<li><i>${i<2?"✓":"◷"}</i>${s}</li>`).join("")}</ul>`}
+  const capRow=(glyph,label,value,detail,kind)=>`<details class="cap-summary ${kind||""}"><summary>${I(glyph)}${label}<span class="metric">${kind==="composition"?'<span class="token-bar" aria-hidden="true"><i></i><i></i><i></i></span>':""}${E(value)}${kind==="primary"&&value!=="—"?"<small>tokens</small>":""}</span>${I("down","chev")}</summary><p>${E(detail)}</p></details>`
+  function capsuleContent(tab,hasPlan){
+    const fresh=isNewThread(),sent=S.sent[conversation().id]||[]
+    if(tab==="context")return [
+      ["model","上下文",fresh?"—":"28.4k",fresh?"尚未请求模型":"本会话 28.4k tokens，子代理 0","primary"],
+      ["check","缓存命中",fresh?"—":"94.2%",fresh?"没有本轮用量":"上次请求 · 26.7k tokens 命中"],
+      ["list","总成本",fresh?"¥0.00":"¥0.18",fresh?"本地演示不计费":"本会话 ¥0.18，子代理 ¥0.00"],
+      ["clock","套餐额度",fresh?"—":"12%","5 小时窗口 · 示例额度"],
+      ["sliders","估算构成",fresh?"—":"28.4k",fresh?"尚无快照":"系统 6.0k　工具 2.4k　消息 20.0k",fresh?"":"composition"],
+      ["chat","原始消息",(fresh?0:2)+sent.length*2+" 条",`演示对话 ${(fresh?0:1)+sent.length} 轮`]
+    ].map(row=>capRow(...row)).join("")
+    if(tab==="outline")return [...(fresh?[]:[questionText()]),...sent].map((text,i)=>btn("turn-jump",i,text,`<small class="caption">${String(i+1).padStart(2,"0")}</small><span>${E(text)}</span>`)).join("")
+    if(tab==="plan")return hasPlan?planItems():'<p class="empty">这段会话没有计划。</p>'
+    if(tab==="status")return [["code","服务","本地演示","当前没有连接服务。"],["sliders","MCP","未连接","预览稿不启动工具。"],["file","LSP","未连接","预览稿不读取项目。"],["model","插件","未加载","当前使用离线示例。"]].map(row=>capRow(...row)).join("")
+    const tail=fresh?'<p class="empty">这段会话没有文件变更。</p>':S.fileTab==="files"?
+      `<details class="cap-file" open><summary>${I("folder")} src</summary><p>session-reader.tsx<br>message-timeline.tsx</p></details>`:
+      `<details class="cap-file" open><summary>${I("file")} session-reader.tsx <span class="tail added">+1</span></summary><pre>  保存所选段落\n<span class="added">+ 仅更新仍在生成的正文</span></pre></details>`
+    return `<div class="segments">${option("file-tab","changes","变更",S.fileTab)}${option("file-tab","files","文件",S.fileTab)}</div>${tail}`
+  }
+  function sizeCapsule(focus){
+    const openButton=$("#capsule-zone [data-act=cap-toggle]")
+    if(!openButton)return
+    const label=wide.matches?(S.side?"收起胶囊":"展开胶囊"):"关闭会话胶囊"
+    openButton.title=label;openButton.setAttribute("aria-label",label)
+    $("use",openButton).setAttribute("href","#i-"+(wide.matches?(S.side?"shrink":"expand"):"close"))
+    $(".thread-body").dataset.capOpen=String(S.side)
+    $(".capsule-entry").setAttribute("aria-expanded",String(S.side))
+    if(focus)$(focus)?.focus({preventScroll:true})
+  }
+  function paintCapsule(focus){
+    const zone=$("#capsule-zone");if(!zone)return
+    const hasPlan=S.thread==="RedCode:0"
+    if(S.capTab==="plan"&&wide.matches)S.capTab="context"
+    if(zone.dataset.wide!==String(wide.matches)){
+      zone.dataset.wide=String(wide.matches)
+      const tabs=Object.entries(capTabs).filter(([id])=>id!=="plan"||!wide.matches)
+      zone.innerHTML=`<section class="capsule" aria-label="会话胶囊"><div class="cap-bar"><div class="cap-tabs" role="tablist" aria-label="会话工具">${tabs.map(([id,name])=>`<button id="ct-${id}" role="tab" aria-controls="cap-content" data-act="cap-tab" data-value="${id}">${name}</button>`).join("")}</div>
+      ${icon("cap-files","plus","查看会话文件")}${icon("cap-toggle","expand","展开胶囊")}</div>
+      <div id="cap-content" class="cap-page" role="tabpanel" tabindex="0"></div></section>
+      ${wide.matches&&hasPlan?`<details class="plan-capsule" ${S.planOpen?"open":""}><summary>${I("plan")}<span class="plan-label">计划</span><span class="plan-title">保住长回复的选区</span><span class="plan-progress">2 / 3</span>${I("down","chev")}</summary>${planItems()}</details>`:""}`
+    }
+    zone.querySelectorAll("[role=tab]").forEach(tab=>{const active=tab.dataset.value===S.capTab;tab.setAttribute("aria-selected",String(active));tab.tabIndex=active?0:-1})
+    const content=$("#cap-content");content.setAttribute("aria-labelledby",`ct-${S.capTab}`);content.innerHTML=capsuleContent(S.capTab,hasPlan)
+    sizeCapsule(focus)
+  }
+  wide.addEventListener("change",()=>paintCapsule())
+  function turnMeta(who,model,seconds,tools){
+    const duration=seconds<60?`${seconds}秒`:`${Math.floor(seconds/60)}分 ${seconds%60}秒`
+    return `<footer class="reply-actions" aria-label="本轮统计">${[who,model,duration,`${tools.length} 次工具调用`].filter(Boolean).map(s=>`<span>${E(s)}</span>`).join("")}</footer>`
+  }
+  function localTurn(text){
+    return userTurn(text)+`<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b></div><p class="answer">收到，这条消息只留在本地演示里。</p>${turnMeta("本地演示",null,0,[])}</article>`
+  }
   function thread(){
     const c=conversation(),isChat=S.mode==="chat",idx=data().findIndex(r=>r.id===c.id),isNew=c.id.startsWith("demo-")
     const example=isChat?["小宋，今天先歇会儿？","行啊，哥。今天剩下的那点代码不会长腿跑掉。你是想聊两句，还是先去吃口热的？"]:
       S.project==="RedCode"&&idx>=0?examples[idx]:[`一起看看「${c.title}」吧。`,"先把想改的地方说清楚，再决定怎么做。你可以在下面接着写。"]
-    const turns=(S.sent[c.id]||[]).map(userTurn).join("")
+    const turns=(S.sent[c.id]||[]).map(localTurn).join("")
     return `<section class="thread"><header class="thread-head">${icon("home","back","返回工作台")}<span class="project-name caption">${isChat?"伙伴":E(S.project)} /</span><h1>${E(c.title)}</h1>
-      ${isChat?"":`<button class="quiet" data-act="panel" aria-label="工程面板" aria-expanded="${S.side}">${I("panel")}<span class="panel-label">工程面板</span></button>`}</header><div class="thread-body"><div class="conversation"><div class="scroll"><div class="messages"><div class="date">今天</div>
+      ${isChat?"":`<button class="quiet capsule-entry" data-act="cap-toggle" aria-label="会话胶囊" aria-controls="capsule-zone" aria-expanded="${S.side}" title="会话胶囊">${I("panel")}<span>胶囊</span></button>`}</header><div class="thread-body"><div class="conversation"><div class="scroll"><div class="messages"><div class="date">今天</div>
       ${isNew?"":`${userTurn(example[0])}<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b> <span>19:42</span></div>
-      ${isChat?"":`<details ${S.toolOpen?"open":""}><summary>查看了 2 个文件</summary><p>home.tsx<br>session-reader.tsx</p></details>`}<p class="answer">${E(example[1])}</p>${isChat?"":'<span class="reply-actions">RedMind · GPT-6.2 Astra</span>'}</article>`}${turns}</div></div>
+      ${isChat?"":`<details ${S.toolOpen?"open":""}><summary>执行记录</summary><p>${sampleTools.map(([verb,name])=>`${verb}　${E(name)}`).join("<br>")}</p></details>`}<p class="answer">${E(example[1])}</p>${turnMeta(isChat?null:"RedMind","GPT-6.2 Astra",isChat?8:138,isChat?[]:sampleTools)}</article>`}${turns}</div></div>
       <div class="dock-wrap"><div class="dock">${composer()}<p class="dock-note">Enter 发送 · Shift+Enter 换行</p></div></div></div>
-      ${!isChat&&S.side?`<aside class="file-panel"><div class="panel-head"><b>工程面板</b>${icon("panel","close","关闭工程面板")}</div><div class="segments">${option("file-tab","files","文件",S.fileTab)}${option("file-tab","changes","变更",S.fileTab)}</div>
-      <p class="caption" style="margin:14px 0 5px">${S.fileTab==="files"?"示例文件树":"工作树差异 · 示例"}</p>${S.fileTab==="files"?`<details open><summary>src</summary><p>${I("file")} home.tsx</p><p>${I("file")} session-reader.tsx</p></details>`:`<p>${I("file")} home.tsx</p><pre>  &lt;Workbench&gt;\n+   &lt;HomeCompose /&gt;\n+   &lt;HomeUsage /&gt;\n+   &lt;SessionBoard /&gt;\n  &lt;/Workbench&gt;</pre>`}</aside>`:""}</div></section>`
+      ${isChat?"":'<button class="cap-shade" data-act="cap-toggle" tabindex="-1" aria-label="关闭胶囊"></button><aside id="capsule-zone" class="capsule-zone" aria-label="会话工具区"></aside>'}</div></section>`
   }
-  function render(){ close(); attrs(); rail(); main.innerHTML=S.page==="home"?home():thread(); arrangeThread(); main.scrollTop=0; if(S.page!=="home"&&(S.sent[conversation().id]||[]).length){const el=$(".scroll");el.scrollTop=el.scrollHeight} }
+  function render(){ close(); attrs(); rail(); main.innerHTML=S.page==="home"?home():thread(); arrangeThread(); paintCapsule(); main.scrollTop=0; if(S.page!=="home"&&(S.sent[conversation().id]||[]).length){const el=$(".scroll");el.scrollTop=el.scrollHeight} }
   function showPage(page,mode=S.mode){ S.page=page; S.mode=mode; if(matchMedia("(max-width:820px)").matches)S.rail=false; render() }
   function openHome(){ S.mode="code"; showPage("home") }
   function enter(id){ S.thread=id; S.toolOpen=false; showPage("session","code") }
@@ -462,8 +578,11 @@
       case "usage-tab":S.usageTab=v;$(".usage").innerHTML=usage();break
       case "fold":S.fold=!S.fold;$(".usage").innerHTML=usage();break
       case "archive":S.archive=!S.archive;render();break
-      case "panel":S.side=!S.side;render();break
-      case "file-tab":S.fileTab=v;render();break
+      case "cap-toggle":S.side=!S.side;sizeCapsule(!wide.matches&&!S.side?".capsule-entry":`#ct-${S.capTab}`);break
+      case "cap-tab":if(v===S.capTab){if(wide.matches){S.side=!S.side;sizeCapsule()}}else{S.capTab=v;paintCapsule(`#ct-${v}`)}break
+      case "cap-files":S.capTab="review";S.fileTab="files";paintCapsule('#ct-review');break
+      case "file-tab":S.fileTab=v;paintCapsule(`[data-act="file-tab"][data-value="${v}"]`);break
+      case "turn-jump":if(!wide.matches){S.side=false;sizeCapsule(".capsule-entry")}document.querySelectorAll(".user-turn")[Number(v)]?.scrollIntoView({block:"start"});break
       case "review":review(el);break
       case "settings":openSettings();break
       case "prefs-close":$("#prefs").close();break
@@ -484,12 +603,17 @@
     if(el.id==="display-name"){S.userName=el.value;document.querySelectorAll(".user-turn").forEach(turn=>{turn.setAttribute("aria-label",myName()+" 的发言");$(".byline b",turn).textContent=myName()});if(!S.userAvatar)updateAvatar("")}
     if(el.id==="effort"){S.effort=Number(el.value);$("#effortValue").textContent=levels[S.effort];el.setAttribute("aria-valuetext",levels[S.effort]);$('button[data-act="model"] span').textContent=levels[S.effort]}
   })
-  document.addEventListener("toggle",e=>{if(e.target.matches?.(".reply details"))S.toolOpen=e.target.open},true)
+  document.addEventListener("toggle",e=>{if(!e.target.isConnected)return;if(e.target.matches?.(".reply details"))S.toolOpen=e.target.open;if(e.target.matches?.(".plan-capsule"))S.planOpen=e.target.open},true)
   pop.addEventListener("mouseover",e=>{if(e.target.closest('[data-act="providers"]'))providers(false)})
   document.addEventListener("keydown",e=>{
     if(e.isComposing||e.keyCode===229)return
     if((e.ctrlKey||e.metaKey)&&e.key===","){e.preventDefault();if(!$("#prefs").open)openSettings();return}
     if($("#prefs").open)return
+    if(e.key==="Escape"&&pop.hidden&&S.side&&$("#capsule-zone")&&!wide.matches){S.side=false;sizeCapsule(".capsule-entry");return}
+    if(e.target.matches?.(".cap-tabs [role=tab]")&&["ArrowRight","ArrowLeft","Home","End"].includes(e.key)){
+      e.preventDefault();const tabs=[...e.target.parentElement.children],i=tabs.indexOf(e.target),n=tabs.length
+      S.capTab=tabs[e.key==="Home"?0:e.key==="End"?n-1:(i+(e.key==="ArrowRight"?1:n-1))%n].dataset.value;paintCapsule(`#ct-${S.capTab}`);return
+    }
     if(e.key==="Escape"){if(!pop.hidden){if($("#providerZone")?.children.length){$("#providerZone").replaceChildren();$("#modelBody").hidden=false;$('[data-act="providers"]').focus()}else close(true)}else if(S.rail){S.rail=false;attrs();rail();$('#rail [data-act="sidebar"]').focus()}return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&S.page==="home"){e.preventDefault();close();$(".search input").focus()}
     if(e.key==="Enter"&&!e.shiftKey&&e.target.matches("textarea")){e.preventDefault();send()}
