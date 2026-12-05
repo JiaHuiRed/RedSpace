@@ -1,0 +1,466 @@
+/*
+ * V2 首页会话看板。结构与视觉沿用 V1 pages/home-kanban.tsx + home-workbench.css：
+ * 三列网格、列容器、卡片底、hover 抬起。V2 独立入口不加载 V1 index.css / Tailwind，
+ * 所以把同一套配方按 V2 token 写成普通 CSS，并限定在 .workbench-home-board-view 内。
+ */
+
+.workbench-home-board-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.workbench-home-board-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workbench-home-board-header h2 {
+  margin: 0;
+  color: var(--v2-text-text-base);
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.workbench-home-board-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(44%, 312px);
+  min-width: 0;
+}
+
+.workbench-home-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-icon-icon-muted);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.workbench-home-search:focus-within {
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: 0 0 0 1px var(--v2-border-border-focus);
+}
+
+.workbench-home-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+  outline: 0;
+}
+
+.workbench-home-search input::placeholder {
+  color: var(--v2-text-text-faint);
+}
+
+.workbench-home-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.workbench-home-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--v2-background-bg-deep);
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.workbench-home-search-clear:hover {
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+}
+
+.workbench-home-icon-button:hover {
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-icon-button[aria-pressed="true"] {
+  background: var(--v2-background-bg-deep);
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-icon-button:focus-visible,
+.workbench-home-search-clear:focus-visible,
+.workbench-home-card-action:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.workbench-home-board-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}
+
+.workbench-home-board-alert span {
+  flex: 1;
+  min-width: 0;
+}
+
+.workbench-home-board-empty {
+  margin: 0;
+  padding: 32px 12px;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.workbench-home-board-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workbench-home-board-skeleton span {
+  height: 44px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  animation: workbench-home-board-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes workbench-home-board-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-home-board-skeleton span {
+    animation: none;
+  }
+}
+
+/* 与 V1 home-workbench.css 的 .home-board-grid 同形：三列，空闲列跨两行。 */
+.home-board-grid {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    "working attention idle"
+    "images images idle";
+  grid-template-rows: auto 1fr;
+}
+
+.home-board-lane[data-lane="working"] {
+  grid-area: working;
+}
+
+.home-board-lane[data-lane="attention"] {
+  grid-area: attention;
+}
+
+.home-board-lane[data-lane="idle"] {
+  grid-area: idle;
+}
+
+.home-board-lane {
+  min-width: 0;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 12px;
+  padding: 7px;
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 86%, transparent);
+  box-shadow: inset 0 1px var(--v2-alpha-light-10);
+}
+
+.workbench-home-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  flex: none;
+}
+
+.workbench-home-lane-head i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--v2-icon-icon-muted);
+}
+
+.workbench-home-lane-head i[data-tone="working"] {
+  background: var(--v2-icon-icon-info);
+}
+
+.workbench-home-lane-head i[data-tone="attention"] {
+  background: var(--v2-icon-icon-warning);
+}
+
+.workbench-home-lane-head span {
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  font-weight: 530;
+}
+
+.workbench-home-lane-head b {
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-weight: 440;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-home-lane-rows {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+  grid-auto-rows: min-content;
+  padding: 2px;
+}
+
+.workbench-home-lane-empty {
+  margin: 0;
+  padding: 2px 6px;
+  color: var(--v2-text-text-faint);
+  font-size: 12px;
+  font-weight: 440;
+}
+
+.workbench-home-lane-hidden {
+  margin: 0;
+  padding: 2px 6px 4px;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-weight: 440;
+}
+
+/* 卡片底与 V1 home-workbench.css 一致：边框 + layer-02→layer-01 渐变 + raised 阴影。 */
+.workbench-home-board-view [data-component="kanban-card"] {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: linear-gradient(155deg, var(--v2-background-bg-layer-02), var(--v2-background-bg-layer-01));
+  box-shadow:
+    inset 0 1px var(--v2-alpha-light-10),
+    var(--v2-elevation-button-neutral);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.workbench-home-board-view [data-component="kanban-card"]:hover:not(:active) {
+  transform: translateY(-1px);
+  box-shadow: var(--v2-elevation-raised);
+}
+
+.workbench-home-board-view [data-component="kanban-card"]:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 4px var(--v2-alpha-dark-20);
+}
+
+.workbench-home-board-view [data-component="kanban-card"]:focus-within {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-home-board-view [data-component="kanban-card"] {
+    transition: none;
+  }
+  .workbench-home-board-view [data-component="kanban-card"]:hover:not(:active),
+  .workbench-home-board-view [data-component="kanban-card"]:active {
+    transform: none;
+  }
+}
+
+.workbench-home-card-link {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 2px 6px 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.workbench-home-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.workbench-home-card-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--v2-icon-icon-info);
+}
+
+.workbench-home-card-dot[data-tone="attention"] {
+  background: var(--v2-icon-icon-warning);
+}
+
+.workbench-home-card-title-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  font-weight: 530;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-home-card-badge {
+  flex: none;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 3px;
+  padding: 0 4px;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  font-weight: 530;
+  line-height: 1.5;
+}
+
+.workbench-home-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.workbench-home-card-date {
+  margin-left: auto;
+  flex: none;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-home-card-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-icon-icon-muted);
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+.workbench-home-card-action:hover {
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+  opacity: 1;
+}
+
+.workbench-home-card-action:disabled {
+  cursor: progress;
+  opacity: 0.4;
+}
+
+.workbench-home-card-action [data-slot="icon-svg"] {
+  width: 14px;
+  height: 14px;
+}
+
+@container (max-width: 850px) {
+  .home-board-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "working attention"
+      "idle idle"
+      "images images";
+    grid-template-rows: auto;
+  }
+  .home-board-lane[data-lane="idle"] .workbench-home-lane-rows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 500px) {
+  .home-board-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "working"
+      "attention"
+      "idle"
+      "images";
+  }
+  .home-board-lane[data-lane="idle"] .workbench-home-lane-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 560px) {
+  .workbench-home-board-header {
+    flex-wrap: wrap;
+  }
+  .workbench-home-board-tools {
+    width: 100%;
+  }
+}
