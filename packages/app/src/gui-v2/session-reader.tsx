@@ -8,6 +8,7 @@ import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
+import type { RegisterHandoff } from "./handoff"
 import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
@@ -43,6 +44,7 @@ import "./session-reader.css"
 
 export type SessionReaderProps = {
   desktop?: DesktopLifecycle
+  registerHandoff?: RegisterHandoff
   client: OpencodeClient
   directory: string
   // 新建草稿没有会话 ID；真实首发送才创建会话。`new` 是路由占位，不能当 sessionID 使用。
@@ -1049,6 +1051,28 @@ export function SessionReader(props: SessionReaderProps) {
 
   onMount(() => {
     if (draftElement) props.onEditorReady?.(draftElement)
+    if (props.registerHandoff)
+      onCleanup(
+        props.registerHandoff(() => {
+          flushDraft()
+          const files = attachments.files()
+          const savedFiles = files.length ? readDraftFiles(attachmentsKey, props.directory) : []
+          const pending = unconfirmed()
+          const stored = readUnconfirmed(unconfirmedKey, props.directory)
+          const sessionID = liveSessionID ?? prepared()?.id
+          return {
+            hasDraft: !!draft || files.length > 0 || attachments.busy(),
+            hasUnconfirmed: !!(pending || stored),
+            saved:
+              !draftDirty &&
+              (!draft || readDraft(draftKey) === draft) &&
+              !attachments.busy() &&
+              files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
+              (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
+            session: sessionID ? { directory: props.directory, sessionID } : undefined,
+          }
+        }),
+      )
     // 上次未确认的发送单独存着；刷新后按稳定 ID 对账一次，失败/未知都交给显式操作。
     const stored = readUnconfirmed(unconfirmedKey, props.directory)
     if (stored) void reconcileUnconfirmed(stored)
@@ -1274,7 +1298,9 @@ export function SessionReader(props: SessionReaderProps) {
                 const start = field.selectionStart
                 field.value = field.value.slice(0, start) + value + field.value.slice(field.selectionEnd)
                 field.setSelectionRange(start + value.length, start + value.length)
-                field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }))
+                field.dispatchEvent(
+                  new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }),
+                )
               }
             }
             void attachments.add(files)

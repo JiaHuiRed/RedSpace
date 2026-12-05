@@ -234,3 +234,163 @@ test("pending decisions and stopping stay with the selected session and never re
   ])
   await expect(page).toHaveURL(new RegExp(`v2\\.html#code/.+/${session.id}$`))
 })
+
+test("a new draft typed before the debounce crosses the V1 handoff back to the same route and text", async ({ page }) => {
+  test.setTimeout(120_000)
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const draft = `handoff draft ${crypto.randomUUID()}`
+  await page.goto(`/v2.html#code/${fixture.project.id}/new`)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  await expect(editor).toBeVisible()
+
+  // No wait for the 200ms draft debounce: fill and ask to return immediately.
+  await editor.fill(draft)
+  const origin = new URL(page.url()).hash
+  const dialog = page.locator('[data-slot="v2-handoff"]')
+  await page.locator('[data-action="return-v1"]').click()
+  await expect(dialog).toBeVisible()
+  await dialog.locator('[data-action="handoff-stay"]').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`/v2\\.html#code/${fixture.project.id}/new$`))
+  await expect(editor).toHaveValue(draft)
+
+  await page.locator('[data-action="return-v1"]').click()
+  await expect(dialog).toBeVisible()
+  await page.evaluate(() => {
+    const original = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === "RedCode.gui-v2.handoff.v1") {
+        Storage.prototype.setItem = original
+        throw new DOMException("Fixture quota", "QuotaExceededError")
+      }
+      return original.call(this, key, value)
+    }
+  })
+  await dialog.locator('[data-action="handoff-return"]').click()
+  await expect(dialog.locator('[data-slot="handoff-failed"]')).toBeVisible()
+  await expect(editor).toHaveValue(draft)
+  await dialog.locator('[data-action="handoff-return"]').click()
+  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible({ timeout: 30_000 })
+  const notice = page.locator('[data-slot="v2-handoff-notice"]')
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+
+  await notice.locator('button[data-action="handoff-back-to-v2"]').click()
+  await expect(page).toHaveURL(new RegExp(`/v2\\.html#code/${fixture.project.id}/new$`))
+  const restored = page.locator('textarea[data-slot="draft"]')
+  await expect(restored).toBeVisible()
+  await expect(restored).toHaveValue(draft)
+  expect(new URL(page.url()).hash).toBe(origin)
+})
+
+test("an accepted send with an unknown receipt reconciles its original IDs through V1 without another POST", async ({ page }) => {
+  test.setTimeout(120_000)
+  const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
+  const isAPI = (path: string) => (url: URL) =>
+    url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(isAPI(`/session/${session.id}`), (r) =>
+    r.fulfill({ json: { ...session, agent: "plan", model: { providerID: "fixture", id: "old", variant: "high" } } }),
+  )
+  await page.route(isAPI("/config/providers"), (r) =>
+    r.fulfill({
+      json: { providers: [{ id: "other", name: "Other", models: { small: { id: "small", name: "Small" } } }] },
+    }),
+  )
+  type Body = { messageID: string; parts: Array<{ id: string; type: string; text?: string }> }
+  const posts: Body[] = []
+  await page.route(isAPI(`/session/${session.id}/prompt_async`), (r) => {
+    posts.push(r.request().postDataJSON())
+    return r.fulfill({ status: 204 })
+  })
+  const lookups: Array<{ url: URL; route: Route }> = []
+  await page.route(
+    (url: URL) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") &&
+      url.pathname.startsWith(`/session/${session.id}/message/`),
+    (route) => {
+      lookups.push({ url: new URL(route.request().url()), route })
+    },
+  )
+
+  await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  const send = page.locator('[data-action="send-message"]')
+  await expect(editor).toBeVisible()
+  const sent = `accepted ${crypto.randomUUID()}`
+  await editor.fill(sent)
+  await editor.press("Enter")
+  await expect.poll(() => posts.length).toBe(1)
+  const accepted = posts[0]!
+  const part = accepted.parts[0]!
+  expect(part).toMatchObject({ type: "text", text: sent })
+
+  // The command was accepted (204) but the receipt lookup stays unanswered.
+  await expect.poll(() => lookups.length).toBe(1)
+  expect(lookups[0]!.url.pathname).toBe(`/session/${session.id}/message/${accepted.messageID}`)
+  await expect(send).toBeDisabled()
+
+  // Type the next draft and return immediately; both the stored send and the
+  // in-memory draft must be reported as handoff facts.
+  const next = `next draft ${crypto.randomUUID()}`
+  await editor.fill(next)
+  await page.locator('[data-action="return-v1"]').click()
+  const dialog = page.locator('[data-slot="v2-handoff"]')
+  await expect(dialog).toBeVisible()
+  await dialog.locator('[data-action="handoff-return"]').click()
+  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible({ timeout: 30_000 })
+  const notice = page.locator('[data-slot="v2-handoff-notice"]')
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+  await notice.locator('button[data-action="handoff-back-to-v2"]').click()
+  await expect(page).toHaveURL(new RegExp(`/v2\\.html#code/${fixture.project.id}/${session.id}$`))
+  const restored = page.locator('textarea[data-slot="draft"]')
+  await expect(restored).toHaveValue(next)
+  expect(posts).toHaveLength(1)
+
+  // The remounted reader reconciles the same stable message; a different part
+  // must not count as its receipt.
+  await expect.poll(() => lookups.length).toBeGreaterThanOrEqual(2)
+  const wrong = lookups.at(-1)!
+  expect(wrong.url.pathname).toBe(`/session/${session.id}/message/${accepted.messageID}`)
+  await wrong.route.fulfill({
+    json: {
+      info: { id: accepted.messageID, role: "user", sessionID: session.id },
+      parts: [
+        {
+          id: "prt_not_the_original",
+          sessionID: session.id,
+          messageID: accepted.messageID,
+          type: "text",
+          text: sent,
+        },
+      ],
+    },
+  })
+  await expect(send).toBeDisabled()
+  await expect(restored).toHaveValue(next)
+
+  // A reload starts one more reconciliation; the exact original part confirms
+  // the send, clears the unconfirmed slot and keeps the next draft.
+  await page.reload()
+  await expect(restored).toHaveValue(next)
+  await expect.poll(() => lookups.length).toBeGreaterThanOrEqual(3)
+  const exact = lookups.at(-1)!
+  expect(exact.url.pathname).toBe(`/session/${session.id}/message/${accepted.messageID}`)
+  await exact.route.fulfill({
+    json: {
+      info: { id: accepted.messageID, role: "user", sessionID: session.id },
+      parts: [{ id: part.id, sessionID: session.id, messageID: accepted.messageID, type: "text", text: sent }],
+    },
+  })
+  await expect(send).toBeEnabled()
+  await expect(restored).toHaveValue(next)
+  expect(posts).toHaveLength(1)
+})
+
+test("a verified session with no local work returns directly to the same V1 session", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
+  await page.locator('[data-action="return-v1"]').click()
+  await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`), { timeout: 30_000 })
+  await expect(page.locator('[data-slot="v2-handoff-notice"]')).toHaveCount(0)
+})

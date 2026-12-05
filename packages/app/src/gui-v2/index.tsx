@@ -18,6 +18,8 @@ import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
+import { writeGuiV2Handoff, type ReaderHandoff } from "./handoff"
+import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
@@ -318,6 +320,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
   const [railOpen, setRailOpen] = createSignal(false)
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
+  // 返回 V1 只交接当前视图：Reader 上报同步事实（含未落盘输入），有内容先确认，
+  // 没内容保持原来的一步返回。
+  let readHandoff: (() => ReaderHandoff) | undefined
+  const [handoff, setHandoff] = createSignal<ReaderHandoff>()
+  const [handoffFailed, setHandoffFailed] = createSignal(false)
   let holdReader: ((change: () => void) => void) | undefined
   const resizeRail = (expanded: boolean) => {
     if (expanded === railOpen()) return
@@ -458,12 +465,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
 
   createEffect(
-    on(() => props.networkGeneration, () => {
-      if (status() !== "unauthorized") retry()
-    }, { defer: true }),
+    on(
+      () => props.networkGeneration,
+      () => {
+        if (status() !== "unauthorized") retry()
+      },
+      { defer: true },
+    ),
   )
 
   function applyLocation() {
+    setHandoff(undefined)
     const next = workspaceLink(location.hash).location
     const changed = mode() !== next.mode
     // 草稿首发后转入真实会话：近期列表这时才有这一行。先记下再改路由。
@@ -495,7 +507,45 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (current.status === "ready") startLoad(current.client)
   }
 
+  // F15：没有当前草稿/未确认发送时保持原来的一步返回；有内容先确认，
+  // 凭条只存 locator，原稿仍留在 V2，不迁移、不清空、不重发。
+  function returnToV1(confirmed = false) {
+    const current = route()
+    const facts = readHandoff?.()
+    if (!facts || !current.ownerID || !current.sessionID) {
+      writeGuiV2Handoff()
+      props.onReturn()
+      return
+    }
+    const hasLocal = facts.hasDraft || facts.hasUnconfirmed
+    if (hasLocal && !confirmed) {
+      setHandoffFailed(false)
+      setHandoff(facts)
+      return
+    }
+    const slip =
+      facts.session || hasLocal
+        ? {
+            serverKey: props.serverKey,
+            mode: current.mode,
+            ownerID: current.ownerID,
+            routeSessionID: current.sessionID,
+            session: facts.session,
+            ...(!hasLocal && facts.session ? { openSession: true as const } : {}),
+          }
+        : undefined
+    if (!facts.saved || !writeGuiV2Handoff(slip)) {
+      setHandoff(facts)
+      setHandoffFailed(true)
+      return
+    }
+    setHandoff(undefined)
+    props.onReturn()
+  }
+
   onMount(() => {
+    // 已经回到 V2，上一次的 V1 提示凭条完成使命；若草稿仍在，下次返回会重新生成。
+    writeGuiV2Handoff()
     window.addEventListener("hashchange", applyLocation)
     connect()
     onCleanup(() => {
@@ -531,12 +581,22 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <span class="gui-v2-header-context">{title()}</span>
           </div>
           <div class="gui-v2-header-end">
-            <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => props.onReturn()}>
+            <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
               {t("return")}
             </button>
             {props.windowControls}
           </div>
         </header>
+        <Show when={handoff()}>
+          {(data) => (
+            <GuiV2HandoffPrompt
+              pending={data()}
+              failed={handoffFailed()}
+              onStay={() => setHandoff(undefined)}
+              onReturn={() => returnToV1(true)}
+            />
+          )}
+        </Show>
         <WorkspaceRail
           expanded={railOpen()}
           setExpanded={resizeRail}
@@ -695,6 +755,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                       onUnauthorized={() => setList({ status: "unauthorized" })}
                       onSessionMissing={forgetSession}
                       onSessionTitle={(id, title) => setRetitled({ id, title })}
+                      registerHandoff={(read) => {
+                        readHandoff = read
+                        return () => {
+                          if (readHandoff === read) readHandoff = undefined
+                        }
+                      }}
                     />
                   )}
                 </Show>
