@@ -740,10 +740,24 @@ test.describe("model picker on narrow windows", () => {
     const modelsList = menu.locator(".mep-model-list")
     await expect(modelsList).toBeFocused()
     await expect(menu.getByText("Alpha", { exact: true })).toBeVisible()
+    await menu.getByText("Beta", { exact: true }).click()
+    await expect(homeModel).toContainText("Beta")
+    await homeModel.click()
     await menu.locator(".mep-provider-row").click()
     await panel.getByText("Otherco", { exact: true }).click()
     await expect(menu.getByText("Gamma", { exact: true })).toBeVisible()
     await menu.getByText("Gamma", { exact: true }).click()
+    await expect(homeModel).toContainText("Gamma")
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.reload()
+    await expect(homeModel).toContainText("Gamma")
+    await homeModel.click()
+    await menu.locator(".mep-provider-row").click()
+    const flyout = menu.locator(".mep-flyout")
+    await expect(flyout.locator(".mep-fly-row .p-name").first()).toHaveText("Otherco")
+    await flyout.getByText("Studio", { exact: true }).click()
+    await expect(modelsList.locator(".m-name")).toHaveText(["Beta", "Alpha"])
     await expect(homeModel).toContainText("Gamma")
   })
 })
@@ -856,4 +870,116 @@ test("a Chat selection appends once to the selected project's existing Code draf
   await expect(editor.locator('[data-type="quote"]')).toHaveCount(1)
   await expect(editor).toContainText("Check the current layout.")
   expect(submissions).toEqual([])
+})
+
+// 261204 Fatfish G01/M0 基线：V1 顶栏真实点击 Code → Chat → Code → Chat（首次/热切各一次）。
+// 证据是同文档内的 rAF DOM 计数（顶栏/main/旧主体/目标/splash），不是像素或合成器帧；
+// 只聚合 click 之后的采样帧，时长从 click 事件到首个可见/可编辑帧，不设机器时限。
+test("the top-bar Chat switch renders and unlocks the companion home on a cold and a hot entry", async ({ page }) => {
+  const profile = {
+    id: "mode-switch-friend",
+    name: "Mode Switch Friend",
+    soulID: "mode-switch-soul",
+    directory: fixture.directory,
+    createdAt: 1700000000000,
+    files: 1,
+    warnings: [],
+    timezone: "UTC",
+    introduction: "complete",
+  }
+  await page.addInitScript((directory) => {
+    localStorage.setItem(
+      "RedCode.global.dat:server",
+      JSON.stringify({ projects: { local: [{ worktree: directory, expanded: true }] } }),
+    )
+  }, fixture.directory)
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url())
+    if (url.port !== serverPort) return route.fallback()
+    if (url.pathname === "/companion") return route.fulfill({ json: [profile] })
+    if (url.pathname === `/companion/${profile.id}`)
+      return route.fulfill({ json: { profile, paths: { directory: profile.directory } } })
+    return route.fallback()
+  })
+
+  const mode = page.locator('[data-component="product-mode-switch"]')
+  const selectors = {
+    chat: { body: '[data-component="chat-home"]', input: '[data-action="chat-first-message"]' },
+    code: { body: '[data-component="home-dashboard"]', input: '[data-component="home-compose-section"] [data-component="prompt-input"]' },
+  }
+  const switchMode = async (kind: "chat" | "code", label: string) => {
+    const { body, input } = selectors[kind]
+    const old = selectors[kind === "chat" ? "code" : "chat"].body
+    const link = mode.locator(`[data-mode="${kind}"]`)
+    const observer = await link.evaluateHandle(
+      (element, { body, input, old }) => {
+        const metrics = {
+          frames: 0, visibleMs: null as number | null, editableMs: null as number | null,
+          gapFrames: 0, gapSplashFrames: 0, splashVisibleFrames: 0, titlebarAbsentFrames: 0, mainAbsentFrames: 0,
+        }
+        const visible = (el: Element | null) => {
+          if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
+          const box = el.getBoundingClientRect()
+          return box.width > 0 && box.height > 0
+        }
+        const result = new Promise<typeof metrics>((done) => {
+          element.addEventListener("click", () => {
+            const click = performance.now()
+            const sample = () => {
+              const elapsed = Math.round(performance.now() - click)
+              const target = visible(document.querySelector(body))
+              const splash = visible(document.querySelector("[data-splash-surface]"))
+              const editor = document.querySelector<HTMLElement>(input)
+              const editable = editor instanceof HTMLTextAreaElement ? !editor.disabled && !editor.readOnly
+                : editor?.isContentEditable && editor.getAttribute("aria-disabled") !== "true"
+              metrics.frames++
+              if (!document.querySelector('[data-frost-surface="titlebar"]')) metrics.titlebarAbsentFrames++
+              if (!document.querySelector('[data-frost-surface="main"]')) metrics.mainAbsentFrames++
+              if (splash) metrics.splashVisibleFrames++
+              if (!target && !visible(document.querySelector(old))) {
+                metrics.gapFrames++
+                if (splash) metrics.gapSplashFrames++
+              }
+              if (target) metrics.visibleMs ??= elapsed
+              if (target && editable && visible(editor)) metrics.editableMs = elapsed
+              if (metrics.editableMs !== null || metrics.frames === 600) return done(metrics)
+              requestAnimationFrame(sample)
+            }
+            requestAnimationFrame(sample)
+          }, { capture: true, once: true })
+        })
+        return { result }
+      }, { body, input, old },
+    )
+    await link.click()
+    // The JSHandle belongs to the pre-click document: a full navigation cannot pass this read.
+    const summary = await observer.evaluate((state) => state.result)
+    await observer.dispose()
+    expect(summary.editableMs).not.toBeNull()
+    await expect(page.locator(body)).toBeVisible()
+    await expect(page.locator(old)).toHaveCount(0)
+    await expect(link).toHaveAttribute("aria-current", "page")
+    const editor = page.locator(input)
+    await editor.fill(`mode baseline ${label}`)
+    if (kind === "chat") await expect(editor).toHaveValue(`mode baseline ${label}`)
+    else await expect(editor).toHaveText(`mode baseline ${label}`)
+    return { label, ...summary }
+  }
+
+  await page.goto("/")
+  await expect(page.locator(selectors.code.input)).toBeVisible()
+  let documents = 0
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++
+  })
+
+  const cold = await switchMode("chat", "cold-chat")
+  const back = await switchMode("code", "back-code")
+  const hot = await switchMode("chat", "hot-chat")
+  expect(documents).toBe(0)
+  const report = { cold, back, hot }
+  console.log(`[mode-switch] ${JSON.stringify(report)}`)
+  test.info().annotations.push({ type: "mode-switch-baseline", description: JSON.stringify(report) })
 })
