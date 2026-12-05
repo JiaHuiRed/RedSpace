@@ -1,7 +1,19 @@
 import type { FileContent, FileNode, OpencodeClient, VcsFileDiff } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, createUniqueId, For, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { copyText } from "@redcode-ai/ui/clipboard"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+} from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
-import { projectT, type ProjectPanelKey } from "./project-panel.strings"
+import { projectT, projectWindow, type ProjectPanelKey } from "./project-panel.strings"
 import "./project-panel.css"
 
 export type ProjectPanelProps = {
@@ -33,27 +45,65 @@ const STATUS_LABEL: Record<NonNullable<VcsFileDiff["status"]>, ProjectPanelKey> 
   modified: "changes.modified",
 }
 
-function diffRows(patch: string) {
-  // 逐行分类：只有首个 @@ 之前才可能是文件头，避免把正文里恰好以 --- / +++ 开头的行当头部。
-  let inHunk = false
-  return patch.split("\n").map((line) => {
-    if (line.startsWith("@@")) {
-      inHunk = true
-      return { line, kind: "hunk" }
-    }
-    if (!inHunk) {
-      if (line.startsWith("+++ ") || line.startsWith("--- ")) return { line, kind: "file" }
-      return { line, kind: "meta" }
-    }
-    if (line.startsWith("\\")) return { line, kind: "meta" }
-    if (line.startsWith("+")) return { line, kind: "add" }
-    if (line.startsWith("-")) return { line, kind: "del" }
-    return { line, kind: "context" }
-  })
+const DIFF_PAGE_LINES = 400
+
+type DiffKind = "hunk" | "file" | "meta" | "add" | "del" | "context"
+type DiffLine = { line: string; kind: DiffKind }
+
+// 逐行分类：只有首个 @@ 之前才可能是文件头，避免把正文里恰好以 --- / +++ 开头的行当头部。
+function diffKind(line: string, inHunk: boolean): DiffKind {
+  if (line.startsWith("@@")) return "hunk"
+  if (!inHunk) return line.startsWith("+++ ") || line.startsWith("--- ") ? "file" : "meta"
+  if (line.startsWith("\\")) return "meta"
+  if (line.startsWith("+")) return "add"
+  if (line.startsWith("-")) return "del"
+  return "context"
 }
 
-// 工作区 patch 由服务端 vcs.diff 生成，这里只做行分类，不重算、不拼接正文。
+// 行数与 hunk 存在性一次扫描得出：只数换行、不切行，大 patch 也不提前建行对象。
+function scanPatch(patch: string) {
+  let lines = 1
+  let hasHunk = false
+  let at = 0
+  for (;;) {
+    if (!hasHunk && patch.startsWith("@@", at)) hasHunk = true
+    const newline = patch.indexOf("\n", at)
+    if (newline === -1) return { lines, hasHunk }
+    lines += 1
+    at = newline + 1
+  }
+}
+
+// 只构造当前页的行对象：页前的行只跳过换行与 "@@" 前缀，不切片、不建对象。
+function diffWindow(patch: string, page: number, total: number) {
+  const start = Math.min(page * DIFF_PAGE_LINES, Math.max(0, total - 1))
+  const rows: DiffLine[] = []
+  let at = 0
+  let index = 0
+  let inHunk = false
+  while (index < start) {
+    if (!inHunk && patch.startsWith("@@", at)) inHunk = true
+    const newline = patch.indexOf("\n", at)
+    if (newline === -1) break
+    at = newline + 1
+    index += 1
+  }
+  while (index < total && index < start + DIFF_PAGE_LINES) {
+    const newline = patch.indexOf("\n", at)
+    const end = newline === -1 ? patch.length : newline
+    const line = patch.slice(at, end)
+    rows.push({ line, kind: diffKind(line, inHunk) })
+    if (line.startsWith("@@")) inHunk = true
+    if (newline === -1) break
+    at = newline + 1
+    index += 1
+  }
+  return { rows, start }
+}
+
+// 工作区 patch 由服务端 vcs.diff 生成，这里只做行分类与分段，不重算、不拼接正文。
 type ReadingOffset = { top: number }
+type DiffOffset = ReadingOffset & { page: number }
 
 function restoreOffset(node: HTMLElement, position: ReadingOffset) {
   queueMicrotask(() => {
@@ -61,25 +111,106 @@ function restoreOffset(node: HTMLElement, position: ReadingOffset) {
   })
 }
 
-function DiffBody(props: { patch?: string; position: ReadingOffset }) {
-  const rows = createMemo(() => diffRows(props.patch ?? ""))
-  const hunks = createMemo(() => rows().some((row) => row.kind === "hunk"))
+function DiffBody(props: { patch?: string; position: DiffOffset }) {
+  const patch = () => props.patch ?? ""
+  const shape = createMemo(() => scanPatch(patch()))
+  const pages = createMemo(() => Math.max(1, Math.ceil(shape().lines / DIFF_PAGE_LINES)))
+  const initial = Math.min(Math.max(props.position.page, 0), pages() - 1)
+  props.position.page = initial
+  const [page, setPage] = createSignal(initial)
+  const segment = createMemo(() => diffWindow(patch(), page(), shape().lines))
+  const bounded = () => shape().lines > DIFF_PAGE_LINES
+  const [copyState, setCopyState] = createSignal<"idle" | "copied" | "error">("idle")
+  let pre: HTMLPreElement | undefined
+  let copyTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    if (copyTimer) clearTimeout(copyTimer)
+  })
+
+  function goToPage(target: number) {
+    const next = Math.min(Math.max(target, 0), pages() - 1)
+    if (next === page()) return
+    props.position.page = next
+    props.position.top = 0
+    setPage(next)
+    if (pre) pre.scrollTop = 0
+  }
+
+  async function copyPatch() {
+    const copied = await copyText(patch()).catch(() => false)
+    if (copyTimer) clearTimeout(copyTimer)
+    setCopyState(copied ? "copied" : "error")
+    if (copied) copyTimer = setTimeout(() => setCopyState("idle"), 2000)
+  }
+
   return (
     <Show
-      when={hunks()}
+      when={shape().hasHunk}
       fallback={
         <p class="gui-v2-project-state" data-slot="diff-empty">
           {projectT("changes.emptyPatch")}
         </p>
       }
     >
+      <Show when={bounded()}>
+        <div class="gui-v2-project-diffnav" data-slot="diff-window">
+          <span class="gui-v2-project-diffrange">
+            {projectWindow(segment().start + 1, segment().start + segment().rows.length, shape().lines)}
+          </span>
+          <span class="gui-v2-project-diffpager">
+            <button
+              type="button"
+              data-action="project-panel-diff-first"
+              disabled={page() === 0}
+              onClick={() => goToPage(0)}
+            >
+              {projectT("changes.first")}
+            </button>
+            <button
+              type="button"
+              data-action="project-panel-diff-prev"
+              disabled={page() === 0}
+              onClick={() => goToPage(page() - 1)}
+            >
+              {projectT("changes.prev")}
+            </button>
+            <button
+              type="button"
+              data-action="project-panel-diff-next"
+              disabled={page() === pages() - 1}
+              onClick={() => goToPage(page() + 1)}
+            >
+              {projectT("changes.next")}
+            </button>
+            <button
+              type="button"
+              data-action="project-panel-diff-last"
+              disabled={page() === pages() - 1}
+              onClick={() => goToPage(pages() - 1)}
+            >
+              {projectT("changes.last")}
+            </button>
+          </span>
+          <button type="button" data-action="project-panel-diff-copy" onClick={() => void copyPatch()}>
+            {projectT(copyState() === "copied" ? "changes.copied" : "changes.copy")}
+          </button>
+          <Show when={copyState() === "error"}>
+            <span class="gui-v2-project-copyfail" data-slot="diff-copy-error" role="alert">
+              {projectT("changes.copyFailed")}
+            </span>
+          </Show>
+        </div>
+      </Show>
       <pre
         class="gui-v2-project-pre gui-v2-project-diff"
         data-slot="diff"
-        ref={(el) => restoreOffset(el, props.position)}
+        ref={(el) => {
+          pre = el
+          restoreOffset(el, props.position)
+        }}
         onScroll={(event) => (props.position.top = event.currentTarget.scrollTop)}
       >
-        <For each={rows()}>
+        <For each={segment().rows}>
           {(row) => (
             <span class="gui-v2-project-diff-line" data-kind={row.kind}>
               {row.line || " "}
@@ -288,7 +419,7 @@ function FileView(props: { file: FileState; position: ReadingOffset; onRetry: (p
 
 function ChangesView(props: {
   changes: ChangesState
-  position: ReadingOffset
+  position: DiffOffset
   scope: ChangeScope
   onScope: (scope: ChangeScope) => void
   onRefresh: () => void
@@ -431,7 +562,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   let fileSeq = 0
   let changesSeq = 0
   const filePosition = { top: 0 }
-  const diffPosition = { top: 0 }
+  const diffPosition: DiffOffset = { top: 0, page: 0 }
 
   const owns = (signal: AbortSignal) => !disposed && controller.signal === signal && !signal.aborted
 
@@ -560,7 +691,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function selectChange(path: string) {
-    if (path !== state.changes.selected) diffPosition.top = 0
+    if (path !== state.changes.selected) {
+      diffPosition.top = 0
+      diffPosition.page = 0
+    }
     setState("changes", "selected", path)
   }
 
@@ -602,6 +736,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
         setState("file", "path", undefined)
         setState("changes", "selected", undefined)
         filePosition.top = diffPosition.top = 0
+        diffPosition.page = 0
         if (state.open) loadTab()
       },
       { defer: true },
@@ -701,6 +836,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 setState("scope", scope)
                 setState("changes", { items: [], selected: undefined })
                 diffPosition.top = 0
+                diffPosition.page = 0
                 loadChanges()
               }}
               onRefresh={loadChanges}

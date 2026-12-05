@@ -37,6 +37,14 @@ const en = {
   "changes.hint": "Git working tree only. This session's snapshots are separate.",
   "changes.none": "Select a changed file.",
   "changes.emptyPatch": "No line changes to display.",
+  "changes.window": "Showing lines {start}–{end} of {total}. This is a partial view.",
+  "changes.first": "First",
+  "changes.prev": "Prev",
+  "changes.next": "Next",
+  "changes.last": "Last",
+  "changes.copy": "Copy full patch",
+  "changes.copied": "Copied",
+  "changes.copyFailed": "Copy failed. Retry.",
   "changes.added": "Added",
   "changes.deleted": "Deleted",
   "changes.modified": "Modified",
@@ -80,6 +88,14 @@ const zh: Record<ProjectPanelKey, string> = {
   "changes.hint": "仅显示 Git 工作区；本会话的快照另计。",
   "changes.none": "选择一个变更文件。",
   "changes.emptyPatch": "没有可显示的行级变更。",
+  "changes.window": "仅显示第 {start}–{end} 行，共 {total} 行。这是局部视图。",
+  "changes.first": "首页",
+  "changes.prev": "上一页",
+  "changes.next": "下一页",
+  "changes.last": "末页",
+  "changes.copy": "复制完整 patch",
+  "changes.copied": "已复制",
+  "changes.copyFailed": "复制失败，请重试。",
   "changes.added": "新增",
   "changes.deleted": "删除",
   "changes.modified": "修改",
@@ -121,6 +137,14 @@ const ja: Record<ProjectPanelKey, string> = {
   "changes.hint": "Git の作業ツリーのみ。このセッションのスナップショットとは別です。",
   "changes.none": "変更されたファイルを選択してください。",
   "changes.emptyPatch": "表示できる行の変更はありません。",
+  "changes.window": "全 {total} 行中 {start}–{end} 行のみ表示しています（部分表示）。",
+  "changes.first": "先頭",
+  "changes.prev": "前へ",
+  "changes.next": "次へ",
+  "changes.last": "末尾",
+  "changes.copy": "完全な patch をコピー",
+  "changes.copied": "コピーしました",
+  "changes.copyFailed": "コピーに失敗しました。再試行してください。",
   "changes.added": "追加",
   "changes.deleted": "削除",
   "changes.modified": "変更",
@@ -130,4 +154,11 @@ const dictionaries: Record<"en" | "zh" | "ja", Record<ProjectPanelKey, string>> 
 
 export function projectT(key: ProjectPanelKey) {
   return dictionaries[guiV2Locale][key]
+}
+
+export function projectWindow(start: number, end: number, total: number) {
+  return dictionaries[guiV2Locale]["changes.window"]
+    .replace("{start}", String(start))
+    .replace("{end}", String(end))
+    .replace("{total}", String(total))
 }

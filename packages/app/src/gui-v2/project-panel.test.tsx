@@ -27,6 +27,15 @@ function node(name: string, path: string, type: "file" | "directory", ignored = 
   return { name, path, absolute: `${directory}\\${path}`, type, ignored }
 }
 
+function generatedPatch(lines: number, tail: string) {
+  const header = ["diff --git a/big.ts b/big.ts", "--- a/big.ts", "+++ b/big.ts", `@@ -0,0 +1,${lines} @@`]
+  const body = Array.from({ length: lines }, (_, index) => {
+    const n = String(index + 1).padStart(5, "0")
+    return `+row ${n} ${index === lines - 1 ? tail : "data"}`
+  })
+  return [...header, ...body].join("\n")
+}
+
 const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel"]')!
 
 // 路径里带反斜杠时不能直接塞进 CSS 属性选择器（\a 会被当成转义）。
@@ -175,6 +184,110 @@ test("shows working tree changes from vcs.diff and never substitutes session sna
   document.querySelector<HTMLButtonElement>('[data-action="project-panel-change"][data-path="new.txt"]')!.click()
   await waitFor(() => !!document.querySelector('[data-slot="diff-empty"]'))
   expect(document.querySelector('[data-slot="diff"]')).toBeNull()
+})
+
+test("bounds a large patch to one page, pages to the end, restores the page and copies the full patch", async () => {
+  const big = generatedPatch(1200, "W4-BIG-PATCH-TAIL")
+  const small = "diff --git a/small.ts b/small.ts\n--- a/small.ts\n+++ b/small.ts\n@@ -1 +1,2 @@\n-old\n+new\n+extra"
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs/diff") {
+      return Response.json([
+        { file: "big.ts", patch: big, additions: 1200, deletions: 0, status: "modified" },
+        { file: "small.ts", patch: small, additions: 2, deletions: 1, status: "modified" },
+      ])
+    }
+    return Response.json([])
+  })
+
+  const execCommand = document.execCommand
+  document.execCommand = () => false
+  const clipboard = navigator.clipboard
+  let written: string | undefined
+  let denied = false
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        if (denied) throw Error("clipboard denied")
+        written = text
+      },
+    },
+  })
+
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  const lines = () => document.querySelectorAll<HTMLElement>('[data-slot="diff"] .gui-v2-project-diff-line')
+  const range = () => document.querySelector('[data-slot="diff-window"]')?.textContent ?? ""
+  const button = (action: string) => document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!
+  try {
+    toggle().click()
+    document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+    await waitFor(() => !!row("project-panel-change", "big.ts"))
+    row("project-panel-change", "big.ts")!.click()
+
+    // 首屏只构造一页（400 行），并明确标注只是局部视图。
+    await waitFor(() => lines().length === 400)
+    expect(range()).toContain("Showing lines 1–400 of 1204. This is a partial view.")
+    expect(lines()[0]!.textContent).toBe("diff --git a/big.ts b/big.ts")
+    expect(lines()[399]!.textContent).toContain("+row 00396 data")
+    expect(button("project-panel-diff-first").disabled).toBe(true)
+    expect(button("project-panel-diff-prev").disabled).toBe(true)
+
+    button("project-panel-diff-next").click()
+    await waitFor(() => range().includes("401–800"))
+    expect(lines().length).toBe(400)
+    expect(lines()[0]!.textContent).toContain("+row 00397 data")
+
+    button("project-panel-diff-last").click()
+    await waitFor(() => range().includes("1201–1204"))
+    expect(lines().length).toBe(4)
+    expect(lines()[3]!.textContent).toContain("W4-BIG-PATCH-TAIL")
+    expect(button("project-panel-diff-next").disabled).toBe(true)
+    expect(button("project-panel-diff-last").disabled).toBe(true)
+
+    // 复制失败可恢复：错误提示留在原地，再次点击成功复制完整原始 patch（含换行）。
+    denied = true
+    button("project-panel-diff-copy").click()
+    await waitFor(() => !!document.querySelector('[data-slot="diff-copy-error"]'))
+    expect(written).toBeUndefined()
+    expect(button("project-panel-diff-copy").textContent).toBe("Copy full patch")
+    denied = false
+    button("project-panel-diff-copy").click()
+    await waitFor(() => button("project-panel-diff-copy").textContent === "Copied")
+    expect(written).toBe(big)
+    expect(written!.split("\n")).toHaveLength(1204)
+
+    // 同一文件重开面板：选中与页码一起恢复。
+    toggle().click()
+    expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+    toggle().click()
+    await waitFor(() => lines().length === 4)
+    expect(range()).toContain("1201–1204")
+    expect(row("project-panel-change", "big.ts")!.getAttribute("aria-current")).toBe("true")
+
+    // 换文件回到第一页，且小 patch 保持原样：不出现翻页/复制控件。
+    row("project-panel-change", "small.ts")!.click()
+    await waitFor(() => lines().length === 7)
+    expect(document.querySelector('[data-slot="diff-window"]')).toBeNull()
+    row("project-panel-change", "big.ts")!.click()
+    await waitFor(() => range().includes("1–400") && lines().length === 400)
+
+    // 换来源同样不串页码：回到工作区后重新选中大文件从第一页开始。
+    button("project-panel-diff-next").click()
+    await waitFor(() => range().includes("401–800"))
+    const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+    scope.value = "session"
+    scope.dispatchEvent(new Event("change", { bubbles: true }))
+    await waitFor(() => !!document.querySelector('[data-slot="changes-empty"]'))
+    scope.value = "worktree"
+    scope.dispatchEvent(new Event("change", { bubbles: true }))
+    await waitFor(() => !!row("project-panel-change", "big.ts"))
+    row("project-panel-change", "big.ts")!.click()
+    await waitFor(() => range().includes("1–400") && lines().length === 400)
+  } finally {
+    document.execCommand = execCommand
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard })
+  }
 })
 
 test("reports an empty working tree honestly", async () => {
@@ -511,4 +624,111 @@ test("refresh keeps the change list and selection; a vanished file loses selecti
   document.querySelector<HTMLButtonElement>('[data-action="project-panel-retry-changes"]')!.click()
   await waitFor(() => !document.querySelector('[data-action="project-panel-retry-changes"]'))
   expect(row("project-panel-change", "src/c.ts")!.getAttribute("aria-current")).toBe("true")
+})
+
+test("reopening on the changes tab and switching to files still reloads the tree and the selected file", async () => {
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/file") {
+      const path = url.searchParams.get("path")
+      if (path === "") return Response.json([node("src", "src", "directory"), node("README.md", "README.md", "file")])
+      if (path === "src") return Response.json([node("app.ts", "src\\app.ts", "file")])
+      return Response.json([])
+    }
+    if (url.pathname === "/file/content") {
+      return Response.json({ type: "text", content: `text:${url.searchParams.get("path")}` })
+    }
+    if (url.pathname === "/vcs/diff") {
+      return Response.json([{ file: "README.md", additions: 1, deletions: 0, status: "modified" }])
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  await waitFor(() => !!row("project-panel-file", "README.md"))
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-dir"][data-path="src"]')!.click()
+  await waitFor(() => !!row("project-panel-file", "src\\app.ts"))
+  row("project-panel-file", "src\\app.ts")!.click()
+  await waitFor(
+    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
+  )
+
+  // 关闭前停在变更页：关闭只放掉目录与正文，tab、展开与选中留给下次打开。
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "README.md"))
+  toggle().click()
+  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+
+  const before = requests.length
+  toggle().click()
+  await waitFor(() => !!row("project-panel-change", "README.md"))
+  // 重开先落在变更页，再转文件页：树与选中文件都要重新按当前目标加载。
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!.click()
+  await waitFor(() => !!row("project-panel-file", "src\\app.ts"))
+  await waitFor(
+    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
+  )
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-action="project-panel-dir"][data-path="src"]')!
+      .getAttribute("aria-expanded"),
+  ).toBe("true")
+  expect(row("project-panel-file", "src\\app.ts")!.getAttribute("aria-current")).toBe("true")
+  const after = requests.slice(before)
+  expect(after.filter((url) => url.pathname === "/file").map((url) => url.searchParams.get("path"))).toEqual([
+    "",
+    "src",
+  ])
+  expect(after.filter((url) => url.pathname === "/file/content").map((url) => url.searchParams.get("path"))).toEqual([
+    "src\\app.ts",
+  ])
+})
+
+test("switching the change source never carries a same-named selection across", async () => {
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs/diff") {
+      return Response.json([
+        {
+          file: "shared.ts",
+          patch: "diff --git a/shared.ts b/shared.ts\n@@ -1 +1 @@\n-old\n+new\n",
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ])
+    }
+    if (url.pathname === "/session/ses_one/diff") {
+      return Response.json([{ file: "shared.ts", additions: 2, deletions: 0, status: "modified" }])
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "shared.ts"))
+  row("project-panel-change", "shared.ts")!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="diff"]'))
+  expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBe("true")
+
+  // 同名文件出现在另一来源：旧选中必须清掉，不能借同名继续挂着。
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  scope.value = "session"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+2") === true)
+  expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBeNull()
+  expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
+  expect(document.querySelector('[data-slot="diff"]')).toBeNull()
+
+  // 切回工作区同样不恢复旧选中。
+  scope.value = "worktree"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+1") === true)
+  expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBeNull()
+  expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
+  expect(document.querySelector('[data-slot="diff"]')).toBeNull()
 })

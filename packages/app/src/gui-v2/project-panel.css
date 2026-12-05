@@ -442,6 +442,66 @@
   color: var(--v2-text-text-faint);
 }
 
+.gui-v2-project-diffnav {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-diffrange {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-project-diffpager {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.gui-v2-project-diffnav button {
+  padding: 1px 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.gui-v2-project-diffnav button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-diffnav button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gui-v2-project-diffnav button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-project-copyfail {
+  flex: none;
+  color: var(--v2-state-fg-danger);
+}
+
 @media (min-width: 760px) {
   .gui-v2-project-files {
     flex-direction: row;
