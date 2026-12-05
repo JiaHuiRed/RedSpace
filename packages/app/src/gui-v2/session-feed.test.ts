@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { clearMessageWindow } from "@/context/message-window"
@@ -37,6 +37,7 @@ function createStream(signal: AbortSignal) {
   const queue: StreamEvent[] = []
   let wake: (() => void) | undefined
   let closed = false
+  let consumed = 0
   const notify = () => {
     wake?.()
     wake = undefined
@@ -48,6 +49,7 @@ function createStream(signal: AbortSignal) {
   const stream = (async function* () {
     while (!closed && !signal.aborted) {
       if (queue.length > 0) {
+        consumed++
         yield queue.shift()!
         continue
       }
@@ -58,6 +60,9 @@ function createStream(signal: AbortSignal) {
   })()
   return {
     stream,
+    get consumed() {
+      return consumed
+    },
     push(directory: string, payload: Event) {
       queue.push({ directory, payload })
       notify()
@@ -236,6 +241,27 @@ function sessionError(id: string, target: string, message: string) {
 }
 
 describe("createSessionFeed", () => {
+  test("a buffered burst for other directories gives queued tasks a turn before it drains", async () => {
+    const info = message("ses_feed", "msg_burst", "assistant", 1)
+    const part = textPart("ses_feed", info.id, "prt_burst", "before")
+    const harness = setup({ messages: async () => page([{ info, parts: [part] }]) })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      const stream = harness.stream()!
+      let time = performance.now()
+      using clock = spyOn(performance, "now").mockImplementation(() => ++time)
+      for (let i = 0; i < 100; i++) stream.push("/elsewhere", partDelta(info.id, part.id, "!"))
+      stream.push("/gui-v2/session-feed", partUpdated({ ...part, text: "updated" } as Part))
+      stream.push("/gui-v2/session-feed", partDelta(info.id, part.id, "+delta"))
+      await new Promise((done) => setTimeout(done, 0))
+      expect(stream.consumed).toBeGreaterThan(0)
+      expect(stream.consumed).toBeLessThan(100)
+      await waitFor(() => harness.feed.rows[0]?.parts.some((p) => p.type === "text" && p.text === "updated+delta") === true)
+    } finally {
+      harness.dispose()
+    }
+  })
+
   test("takes the watermark before the display window and applies the initial page in time order", async () => {
     const journal = createJournal()
     journal.advance(7)

@@ -37,6 +37,7 @@ const INITIAL_LIMIT = 40
 const OLDER_LIMIT = 80
 const LATEST_LIMIT = 200
 const FLUSH_MS = 16
+const STREAM_YIELD_MS = 8
 const RECONNECT_BASE_MS = 256
 const RECONNECT_MAX_MS = 2000
 
@@ -849,8 +850,17 @@ export function createSessionFeed(
           signal: attempt.signal,
           sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
         })
+        let sliceStart: number | undefined
         for await (const event of events.stream) {
           if (disposed) break
+          // A single SSE buffer can keep producing microtasks, even for other directories.
+          const now = performance.now()
+          sliceStart ??= now
+          if (now - sliceStart >= STREAM_YIELD_MS) {
+            await new Promise<void>((resume) => setTimeout(resume, 0))
+            if (disposed) break
+            sliceStart = performance.now()
+          }
           if (event.payload.type === "server.connected") {
             // 每次都补：首次覆盖「快照响应之后、订阅真正建立之前」的持久更新，重连复用同一 journal。
             requestCatchUp()
