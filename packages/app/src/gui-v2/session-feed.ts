@@ -79,6 +79,8 @@ type FeedState = {
 }
 
 type Page = { rows: SessionFeedRow[]; cursor?: string }
+// 原始页：归一化统一放到最终 flush 之后，删除集合此时才是完整的（F07）。
+type RawPage = { data: { info: Message; parts: Part[] }[]; cursor?: string }
 
 type ReadLease = { signal: AbortSignal; isCurrent(): boolean; end(): void }
 
@@ -430,7 +432,7 @@ export function createSessionFeed(
     before?: string
     after?: string
     signal: AbortSignal
-  }): Promise<Page> => {
+  }): Promise<RawPage> => {
     const result = await client.session.messages(
       {
         sessionID,
@@ -444,7 +446,7 @@ export function createSessionFeed(
       { signal: input.signal, throwOnError: true },
     )
     return {
-      rows: normalizePage(result.data),
+      data: result.data ?? [],
       cursor: result.response.headers.get("x-next-cursor") ?? undefined,
     }
   }
@@ -469,7 +471,7 @@ export function createSessionFeed(
             { sessionID, messageID, view: "display", attachments: "reference" },
             { signal, throwOnError: true },
           )
-          return { info: cleanMessage(result.data.info), parts: normalizeParts(result.data.parts, messageID) }
+          return { info: result.data.info, parts: result.data.parts }
         } catch (error) {
           if (isSessionChangeNotFound(error)) return
           throw error
@@ -478,8 +480,8 @@ export function createSessionFeed(
       after: async (after, pageLimit) => {
         const page = await fetchPage({ limit: pageLimit, after, signal })
         return {
-          session: page.rows.map((row) => row.info),
-          part: page.rows.map((row) => ({ id: row.info.id, part: row.parts })),
+          session: page.data.map((item) => item.info),
+          part: page.data.map((item) => ({ id: item.info.id, part: item.parts })),
           cursor: page.cursor,
           complete: !page.cursor,
         }
@@ -553,10 +555,8 @@ export function createSessionFeed(
   // 保留窗口快照：从现窗口里仍存活的第一条往后读，避免把最新页跨缺口拼进来。
   const commitRetained = (retained: NonNullable<Awaited<ReturnType<typeof fetchRetained>>>) => {
     const partsByID = new Map(retained.part.map((item) => [item.id, item.part]))
-    const fetched = retained.session.map((info) => ({
-      info: cleanMessage(info),
-      parts: normalizeParts(partsByID.get(info.id), info.id),
-    }))
+    // 复用 normalizePage 的最终边界：sessionID、去重、删除集合与 part 归一化都只过一次。
+    const fetched = normalizePage(retained.session.map((info) => ({ info, parts: partsByID.get(info.id) ?? [] })))
     const fetchedByID = new Set(fetched.map((row) => row.info.id))
     const last = fetched.at(-1)?.info
     const next = [...fetched]
@@ -601,7 +601,11 @@ export function createSessionFeed(
       flush()
       if (!active() || !lease.isCurrent() || disposed) throw abortError()
       if (loaded.retained) commitRetained(loaded.kept)
-      else commitLatest(loaded.latest, retained ? "replace" : mode)
+      else
+        commitLatest(
+          { rows: normalizePage(loaded.latest.data), cursor: loaded.latest.cursor },
+          retained ? "replace" : mode,
+        )
       hasSnapshot = true
       setState("status", "ready")
     } finally {
@@ -766,9 +770,11 @@ export function createSessionFeed(
         if (!lease.isCurrent() || disposed) return
         flush()
         if (!lease.isCurrent() || disposed) return
+        // 归一化放在第二次 flush 之后：删除事件可能是在页面读取期间才进入批次的（F07）。
+        const rows = normalizePage(page.data)
         const existing = new Set(state.rows.map((row) => row.info.id))
         const next = [...state.rows]
-        for (const row of page.rows) if (!existing.has(row.info.id)) next.push(row)
+        for (const row of rows) if (!existing.has(row.info.id)) next.push(row)
         next.sort(byRowTime)
         const capped = capWindow(next, "older")
         commitRows(capped.rows)

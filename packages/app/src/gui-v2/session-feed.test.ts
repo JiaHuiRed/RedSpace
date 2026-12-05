@@ -19,6 +19,11 @@ type StreamEvent = { directory: string; payload: Event }
 
 const flushTick = () => new Promise((resolve) => setTimeout(resolve, 40))
 
+// 只推进微任务：让 SSE 事件进入 16ms 批次，但不触发 flush 定时器。
+const settleMicrotasks = async (turns = 32) => {
+  for (let index = 0; index < turns; index++) await Promise.resolve()
+}
+
 async function waitFor(assertion: () => boolean, timeout = 3000) {
   const started = Date.now()
   while (Date.now() - started < timeout) {
@@ -209,6 +214,14 @@ function partDelta(messageID: string, partID: string, delta: string) {
 
 function messageRemoved(messageID: string) {
   return event({ id: `evt_${messageID}`, type: "message.removed", properties: { sessionID: "ses_feed", messageID } })
+}
+
+function partRemoved(messageID: string, partID: string) {
+  return event({
+    id: `evt_rm_${partID}`,
+    type: "message.part.removed",
+    properties: { sessionID: "ses_feed", messageID, partID },
+  })
 }
 
 function sessionError(id: string, target: string, message: string) {
@@ -476,6 +489,213 @@ describe("createSessionFeed", () => {
     expect(ids).toEqual([...ids].sort((a, b) => a.localeCompare(b)))
     expect(harness.feed.more).toBe(true)
 
+    harness.dispose()
+  })
+
+  test("filters a message removed in the queued batch from the in-flight latest page", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let resolvePage!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let pageStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      pageStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: () => {
+        pageStarted()
+        return new Promise((resolve) => {
+          resolvePage = resolve
+        })
+      },
+    })
+
+    await started
+    const removed = { info: message("ses_feed", "msg_removed", "assistant", 100), parts: [] }
+    const kept = { info: message("ses_feed", "msg_kept", "assistant", 200), parts: [] }
+    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_removed"))
+    await settleMicrotasks()
+    resolvePage(page([removed, kept]))
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_kept"])
+    harness.dispose()
+  })
+
+  test("filters a part removed in the queued batch from the in-flight latest page", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let resolvePage!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let pageStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      pageStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: () => {
+        pageStarted()
+        return new Promise((resolve) => {
+          resolvePage = resolve
+        })
+      },
+    })
+
+    await started
+    const info = message("ses_feed", "msg_1", "assistant", 100)
+    harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_1", "prt_gone"))
+    await settleMicrotasks()
+    resolvePage(
+      page([
+        {
+          info,
+          parts: [textPart("ses_feed", "msg_1", "prt_gone", "gone"), textPart("ses_feed", "msg_1", "prt_kept", "kept")],
+        },
+      ]),
+    )
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(harness.feed.rows[0]!.parts.map((part) => part.id)).toEqual(["prt_kept"])
+    harness.dispose()
+  })
+
+  test("filters messages and parts removed in the queued batch from a new older row", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const history: Row[] = Array.from({ length: 100 }, (_, index) => ({
+      info: message("ses_feed", `msg_${String(index).padStart(3, "0")}`, index % 2 === 0 ? "user" : "assistant", 100 + index),
+      parts: [],
+    }))
+    let resolveOlder!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let olderStarted!: () => void
+    const older = new Promise<void>((resolve) => {
+      olderStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (query) => {
+        if (query.before === "msg_060") {
+          olderStarted()
+          return new Promise((resolve) => {
+            resolveOlder = resolve
+          })
+        }
+        return page(history.slice(60), "older")
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready" && harness.feed.more)
+    const loading = harness.feed.loadOlder()
+    await older
+    const gone = textPart("ses_feed", "msg_021", "prt_gone", "gone")
+    const kept = textPart("ses_feed", "msg_021", "prt_kept", "kept")
+    const olderRows = history
+      .slice(20, 61)
+      .map((row) => (row.info.id === "msg_021" ? { info: row.info, parts: [gone, kept] } : row))
+    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_040"))
+    harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_021", "prt_gone"))
+    await settleMicrotasks()
+    resolveOlder(page(olderRows, "older2"))
+    await loading
+
+    const ids = harness.feed.rows.map((row) => row.info.id)
+    expect(ids).not.toContain("msg_040")
+    expect(ids).toContain("msg_021")
+    const row = harness.feed.rows.find((entry) => entry.info.id === "msg_021")!
+    expect(row.parts.map((part) => part.id)).toEqual(["prt_kept"])
+    harness.dispose()
+  })
+
+  test("does not re-add a message removed in the queued batch when a retained snapshot lands", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history: Row[] = Array.from({ length: 502 }, (_, index) => ({
+      info: message(
+        "ses_feed",
+        `msg_${String(index + 1).padStart(3, "0")}`,
+        (index + 1) % 2 === 0 ? "assistant" : "user",
+        100 + index,
+      ),
+      parts: [],
+    }))
+    let reset = false
+    let resolveFirst!: (row: Row | undefined) => void
+    let firstStarted!: () => void
+    const firstRead = new Promise<void>((resolve) => {
+      firstStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => {
+        if (reset && query.after !== "-1") {
+          reset = false
+          const cursor = Number(query.after)
+          return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+        }
+        return journal.page(query)
+      },
+      messages: async (query) => {
+        if (query.before) return page(history.slice(40, 101), "older2")
+        if (query.after) return page(history.slice(41, 151), "older2")
+        return page(history.slice(100, 500), "older")
+      },
+      message: (messageID) => {
+        if (messageID !== "msg_041") return undefined
+        firstStarted()
+        return new Promise<Row | undefined>((resolve) => {
+          resolveFirst = resolve
+        })
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    await harness.feed.loadOlder()
+    await waitFor(() => harness.feed.newer)
+
+    reset = true
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await firstRead
+    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_150"))
+    await settleMicrotasks()
+    resolveFirst(history.find((row) => row.info.id === "msg_041"))
+    await settleMicrotasks(200)
+
+    const ids = harness.feed.rows.map((row) => row.info.id)
+    expect(ids).not.toContain("msg_150")
+    expect(ids).toContain("msg_041")
+    harness.dispose()
+  })
+
+  test("keeps a message and part whose valid update lands after the removal in the same batch", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let resolvePage!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let pageStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      pageStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: () => {
+        pageStarted()
+        return new Promise((resolve) => {
+          resolvePage = resolve
+        })
+      },
+    })
+
+    await started
+    const info = message("ses_feed", "msg_1", "assistant", 100)
+    const part = textPart("ses_feed", "msg_1", "prt_1", "fresh")
+    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_1"))
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(info))
+    harness.stream()!.push("/gui-v2/session-feed", partRemoved("msg_1", "prt_1"))
+    harness.stream()!.push("/gui-v2/session-feed", partUpdated(part))
+    await settleMicrotasks()
+    resolvePage(page([{ info, parts: [part] }]))
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+    expect(harness.feed.rows[0]!.parts.map((item) => item.id)).toEqual(["prt_1"])
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "fresh" })
     harness.dispose()
   })
 
