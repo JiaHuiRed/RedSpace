@@ -1,9 +1,13 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { LanguageProvider, useLanguage } from "@/context/language"
+import { PlatformProvider } from "@/context/platform"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
+import { WorkspaceSettings } from "./workspace-settings"
+import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { t } from "./strings"
 import "./workspace-rail.css"
 
@@ -153,6 +157,21 @@ function RecentLinks(props: RailProps & { recents: Recents }) {
 }
 
 export function WorkspaceRail(props: RailProps) {
+  // The rail chrome and the settings island share the main app's platform
+  // store and three-locale language context. Keeping them here (instead of
+  // inside the dialog) also lets the always-visible browser entry use the
+  // existing i18n keys.
+  return (
+    <PlatformProvider value={workspaceSettingsPlatform()}>
+      <LanguageProvider>
+        <RailBody {...props} />
+      </LanguageProvider>
+    </PlatformProvider>
+  )
+}
+
+function RailBody(props: RailProps) {
+  const language = useLanguage()
   const [choosing, setChoosing] = createSignal(false)
   const [browseID, setBrowseID] = createSignal<string>()
   // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
@@ -291,6 +310,20 @@ export function WorkspaceRail(props: RailProps) {
             <Icon name="bullet-list" />
             <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
           </button>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-browser"
+            aria-label={language.t("file.view.browser")}
+            title={language.t("file.view.browser")}
+            onClick={() => {
+              if (narrow() && props.expanded) close()
+              window.dispatchEvent(new Event("gui-v2:open-browser"))
+            }}
+          >
+            <Icon name="layout-right" />
+            <span class="gui-v2-rail-label">{language.t("file.view.browser")}</span>
+          </button>
         </nav>
         <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
           <Show when={props.expanded}>
@@ -353,6 +386,13 @@ export function WorkspaceRail(props: RailProps) {
             </div>
           </Show>
         </div>
+        <WorkspaceSettings
+          client={props.client}
+          expanded={props.expanded}
+          closeRail={() => {
+            if (narrow() && props.expanded) close()
+          }}
+        />
       </aside>
       <Show when={props.expanded}>
         <button type="button" tabindex="-1" class="gui-v2-rail-scrim" aria-label={t("rail.collapse")} onClick={close} />

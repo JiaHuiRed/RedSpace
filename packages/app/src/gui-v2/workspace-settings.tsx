@@ -1,0 +1,543 @@
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
+import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
+import { useLanguage } from "@/context/language"
+import { SettingsProvider, useSettings } from "@/context/settings"
+import { resolveSoulAvatar } from "@/utils/soul-avatar"
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import {
+  SIDEBAR_SCHEMES,
+  setWorkspaceAppearanceState,
+  setWorkspaceThemeState,
+  workspaceAppearance,
+  workspaceSettingsActions,
+  workspaceTheme,
+  type SidebarScheme,
+} from "./workspace-settings-state"
+import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
+import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
+import "./workspace-settings.css"
+
+export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models"
+
+const SETTINGS_SECTIONS = [
+  { value: "general", label: "settings.tab.general", icon: "settings-gear" },
+  { value: "appearance", label: "settings.general.section.appearance", icon: "photo" },
+  { value: "providers", label: "settings.providers.title", icon: "providers" },
+  { value: "models", label: "settings.models.title", icon: "models" },
+] as const
+
+const SCHEME_LABELS = {
+  system: "theme.scheme.system",
+  light: "theme.scheme.light",
+  dark: "theme.scheme.dark",
+} as const
+
+type SettingsDetail = { section?: string; action?: string }
+
+function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSettingsSection {
+  const value = detail?.section
+  if (value === "providers" || value === "models" || value === "appearance" || value === "general") return value
+  return "general"
+}
+
+// The rail is mounted by the shell in every state, so one island owns the real
+// V1 preference storage for the whole V2 window: the same settings.v3 key and
+// media file, the same theme keys, and the same theme CSS application. It does
+// not mount the V1 app, its router or its event stream.
+export function WorkspaceSettings(props: {
+  client?: OpencodeClient
+  expanded: boolean
+  closeRail: () => void
+}) {
+  const [section, setSection] = createSignal<WorkspaceSettingsSection>()
+  const [connectIntent, setConnectIntent] = createSignal(false)
+
+  const open = (target: WorkspaceSettingsSection, connect = false) => {
+    props.closeRail()
+    setConnectIntent(connect)
+    setSection(target)
+  }
+
+  onMount(() => {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<SettingsDetail | undefined>).detail
+      open(sectionFromDetail(detail), detail?.section === "providers" && detail?.action === "connect")
+    }
+    window.addEventListener("gui-v2:settings", listener)
+    onCleanup(() => window.removeEventListener("gui-v2:settings", listener))
+  })
+
+  // PlatformProvider + LanguageProvider are mounted once around the whole rail
+  // (workspace-rail.tsx), so the rail chrome and this island share the same V1
+  // language and persistence without a second store. Only the preference and
+  // theme providers stay local to the island.
+  return (
+    <>
+      <RailSettingsFoot expanded={props.expanded} onOpen={open} />
+      <SettingsProvider>
+        <ThemeProvider defaultTheme="oc-2">
+          <SettingsBridge />
+          <Show when={section()}>
+            {(current) => (
+              <SettingsDialog
+                section={current()}
+                client={props.client}
+                connectIntent={connectIntent()}
+                onConnectHandled={() => setConnectIntent(false)}
+                onNavigate={setSection}
+                onClose={() => setSection(undefined)}
+              />
+            )}
+          </Show>
+        </ThemeProvider>
+      </SettingsProvider>
+    </>
+  )
+}
+
+// Mirrors the real V1 stores into module signals. Everything the always-visible
+// rail foot renders comes from those signals; only this bridge and the dialog
+// touch the contexts.
+function SettingsBridge() {
+  const settings = useSettings()
+  const theme = useTheme()
+
+  createEffect(() => {
+    setWorkspaceProfile({
+      displayName: settings.userProfile.displayName(),
+      avatar: settings.userProfile.avatar(),
+    })
+  })
+
+  createEffect(() => {
+    // Functional update: reading the same signal inside this effect would make
+    // it depend on its own write and re-run forever.
+    setWorkspaceThemeState((current) => ({
+      ...current,
+      scheme: theme.colorScheme(),
+      themeId: theme.themeId(),
+    }))
+  })
+
+  createEffect(() => {
+    setWorkspaceAppearanceState({
+      chatBackground: settings.appearance.chatBackground(),
+      homeBackground: settings.appearance.homeBackground(),
+      wallpaperDim: settings.appearance.wallpaperDim(),
+    })
+  })
+
+  // The resolver reads the real store inside the caller's reactive scope, so
+  // transcript rows update when a soul avatar changes. A bound soul without a
+  // saved image keeps its id and never borrows the global assistant avatar.
+  onMount(() => {
+    workspaceSettingsActions.setScheme = (next) => theme.setColorScheme(next)
+    workspaceSettingsActions.setTheme = (id) => theme.setTheme(id)
+    workspaceSettingsActions.loadThemes = () => {
+      if (workspaceTheme().themes.length) return
+      setWorkspaceThemeState({
+        ...workspaceTheme(),
+        themes: theme.ids().map((id) => ({ id, name: theme.name(id) })),
+      })
+    }
+    workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
+    workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
+    workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
+    workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
+    workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
+    setWorkspaceAssistantResolver((id, soul) => {
+      if (!id && !soul?.id) {
+        return {
+          name: settings.assistantProfile.displayName() || "AI",
+          src: settings.assistantProfile.avatar() || undefined,
+        }
+      }
+      return resolveSoulAvatar(id ?? soul?.id, soul, settings.personalization.soulAvatar)
+    })
+  })
+
+  onCleanup(() => {
+    setWorkspaceAssistantResolver(undefined)
+    workspaceSettingsActions.setScheme = () => {}
+    workspaceSettingsActions.setTheme = () => {}
+    workspaceSettingsActions.loadThemes = () => {}
+    workspaceSettingsActions.setDisplayName = () => {}
+    workspaceSettingsActions.setAvatar = () => {}
+    workspaceSettingsActions.setChatBackground = () => {}
+    workspaceSettingsActions.setHomeBackground = () => {}
+    workspaceSettingsActions.setWallpaperDim = () => {}
+  })
+
+  return null
+}
+
+function RailSettingsFoot(props: {
+  expanded: boolean
+  onOpen: (section: WorkspaceSettingsSection, connect?: boolean) => void
+}) {
+  const language = useLanguage()
+  const [schemeOpen, setSchemeOpen] = createSignal(false)
+  const schemeTitle = () => language.t("settings.general.row.colorScheme.title")
+  return (
+    <div class="gui-v2-rail-foot">
+      <Show
+        when={props.expanded}
+        fallback={
+          <div class="gui-v2-rail-foot-quick">
+            <button
+              type="button"
+              class="gui-v2-rail-control"
+              data-action="rail-providers"
+              aria-label={language.t("settings.providers.title")}
+              title={language.t("settings.providers.title")}
+              onClick={() => props.onOpen("providers")}
+            >
+              <Icon name="providers" />
+            </button>
+            <div class="gui-v2-rail-scheme-anchor">
+              <button
+                type="button"
+                class="gui-v2-rail-control"
+                data-action="rail-scheme"
+                aria-label={schemeTitle()}
+                title={schemeTitle()}
+                aria-expanded={schemeOpen()}
+                onClick={() => setSchemeOpen((open) => !open)}
+              >
+                <Icon name="photo" />
+              </button>
+              <Show when={schemeOpen()}>
+                <div class="gui-v2-rail-scheme-popover" role="dialog" aria-label={schemeTitle()}>
+                  <SchemeStrip vertical onPick={() => setSchemeOpen(false)} />
+                </div>
+              </Show>
+            </div>
+          </div>
+        }
+      >
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-providers"
+          aria-label={language.t("settings.providers.title")}
+          title={language.t("settings.providers.title")}
+          onClick={() => props.onOpen("providers")}
+        >
+          <Icon name="providers" />
+          <span class="gui-v2-rail-label">{language.t("settings.providers.title")}</span>
+        </button>
+        <SchemeStrip />
+      </Show>
+      <button
+        type="button"
+        class="gui-v2-rail-control gui-v2-rail-settings"
+        data-action="open-settings"
+        aria-label={language.t("settings.title")}
+        title={language.t("settings.title")}
+        onClick={() => props.onOpen("general")}
+      >
+        <Icon name="settings-gear" />
+        <span class="gui-v2-rail-label">{language.t("settings.title")}</span>
+      </button>
+    </div>
+  )
+}
+
+function SchemeStrip(props: { vertical?: boolean; onPick?: () => void }) {
+  const language = useLanguage()
+  return (
+    <div
+      class="gui-v2-scheme-strip"
+      data-orientation={props.vertical ? "vertical" : "horizontal"}
+      role="group"
+      aria-label={language.t("settings.general.row.colorScheme.title")}
+    >
+      <For each={SIDEBAR_SCHEMES}>
+        {(item) => (
+          <button
+            type="button"
+            data-value={item}
+            aria-pressed={workspaceTheme().scheme === item}
+            title={language.t(SCHEME_LABELS[item])}
+            onClick={() => {
+              workspaceSettingsActions.setScheme(item)
+              props.onPick?.()
+            }}
+          >
+            <i class="gui-v2-scheme-swatch" data-value={item} aria-hidden="true" />
+            <span>{language.t(SCHEME_LABELS[item])}</span>
+          </button>
+        )}
+      </For>
+    </div>
+  )
+}
+
+function SettingsDialog(props: {
+  section: WorkspaceSettingsSection
+  client?: OpencodeClient
+  connectIntent: boolean
+  onConnectHandled: () => void
+  onNavigate: (section: WorkspaceSettingsSection) => void
+  onClose: () => void
+}) {
+  const language = useLanguage()
+  let dialog!: HTMLDialogElement
+  onMount(() => {
+    if (!dialog.open) dialog.showModal()
+  })
+  return (
+    <dialog
+      ref={dialog}
+      class="gui-v2-settings"
+      aria-labelledby="gui-v2-settings-title"
+      onClose={() => props.onClose()}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dialog.close()
+      }}
+    >
+      <header class="gui-v2-settings-head">
+        <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        <button
+          type="button"
+          class="gui-v2-settings-icon-button"
+          aria-label={language.t("common.close")}
+          title={language.t("common.close")}
+          onClick={() => dialog.close()}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <div class="gui-v2-settings-layout">
+        <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>
+          <For each={SETTINGS_SECTIONS}>
+            {(item) => (
+              <button
+                type="button"
+                data-section={item.value}
+                aria-current={props.section === item.value ? "page" : undefined}
+                onClick={() => props.onNavigate(item.value)}
+              >
+                <Icon name={item.icon} />
+                <span>{language.t(item.label)}</span>
+              </button>
+            )}
+          </For>
+        </nav>
+        <section class="gui-v2-settings-content">
+          <Switch>
+            <Match when={props.section === "general"}>
+              <GeneralSection />
+            </Match>
+            <Match when={props.section === "appearance"}>
+              <AppearanceSection />
+            </Match>
+            <Match when={props.section === "providers"}>
+              <ProvidersSection
+                client={props.client}
+                connectIntent={props.connectIntent}
+                onConnectHandled={props.onConnectHandled}
+              />
+            </Match>
+            <Match when={props.section === "models"}>
+              <ModelsSection client={props.client} />
+            </Match>
+          </Switch>
+        </section>
+      </div>
+    </dialog>
+  )
+}
+
+function GeneralSection() {
+  const language = useLanguage()
+  const [error, setError] = createSignal<string>()
+  let fileInput: HTMLInputElement | undefined
+  const readAvatar = (file: File | undefined) => {
+    if (!file) return
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      setError(language.t("common.requestFailed"))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        workspaceSettingsActions.setAvatar(reader.result)
+        setError(undefined)
+      }
+    }
+    reader.onerror = () => setError(language.t("common.requestFailed"))
+    reader.readAsDataURL(file)
+  }
+  const name = () => workspaceProfile.displayName()
+  return (
+    <div class="gui-v2-settings-section">
+      <h3>{language.t("settings.tab.general")}</h3>
+      <label class="gui-v2-settings-field">
+        <span>{language.t("settings.general.row.displayName.title")}</span>
+        <input
+          type="text"
+          maxlength="32"
+          value={name()}
+          placeholder={language.t("settings.general.row.displayName.placeholder")}
+          spellcheck={false}
+          onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
+        />
+        <small>{language.t("settings.general.row.displayName.description")}</small>
+      </label>
+      <div class="gui-v2-settings-row">
+        <span>{language.t("settings.general.row.avatar.title")}</span>
+        <div class="gui-v2-settings-avatar-row">
+          <span class="gui-v2-settings-avatar" aria-hidden="true">
+            <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
+              {(src) => <img src={src()} alt="" />}
+            </Show>
+          </span>
+          <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
+            {language.t("settings.general.action.upload")}
+          </button>
+          <Show when={workspaceProfile.avatar()}>
+            <button
+              type="button"
+              class="gui-v2-settings-link"
+              onClick={() => workspaceSettingsActions.setAvatar("")}
+            >
+              {language.t("settings.general.action.remove")}
+            </button>
+          </Show>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            hidden
+            aria-label={language.t("settings.general.action.upload")}
+            onChange={(event) => {
+              readAvatar(event.currentTarget.files?.[0])
+              event.currentTarget.value = ""
+            }}
+          />
+        </div>
+      </div>
+      <Show when={error()}>
+        {(message) => (
+          <p class="gui-v2-settings-note" data-tone="warn" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+      <p class="gui-v2-settings-hint">{language.t("settings.general.row.avatar.description")}</p>
+    </div>
+  )
+}
+
+function AppearanceSection() {
+  const language = useLanguage()
+  onMount(() => workspaceSettingsActions.loadThemes())
+  return (
+    <div class="gui-v2-settings-section">
+      <h3>{language.t("settings.general.section.appearance")}</h3>
+      <div class="gui-v2-settings-row">
+        <span>{language.t("settings.general.row.colorScheme.title")}</span>
+        <SchemeStrip />
+      </div>
+      <label class="gui-v2-settings-field">
+        <span>{language.t("settings.general.row.theme.title")}</span>
+        <select
+          value={workspaceTheme().themeId}
+          onChange={(event) => workspaceSettingsActions.setTheme(event.currentTarget.value)}
+        >
+          <For each={workspaceTheme().themes}>
+            {(theme) => <option value={theme.id}>{theme.name}</option>}
+          </For>
+        </select>
+        <small>{language.t("settings.general.row.theme.description")}</small>
+      </label>
+      <ImageRow
+        label={language.t("settings.general.row.chatBackground.title")}
+        value={workspaceAppearance().chatBackground}
+        onPick={(value) => workspaceSettingsActions.setChatBackground(value)}
+        onRemove={() => workspaceSettingsActions.setChatBackground("")}
+      />
+      <ImageRow
+        label={language.t("settings.general.row.homeBackground.title")}
+        value={workspaceAppearance().homeBackground}
+        onPick={(value) => workspaceSettingsActions.setHomeBackground(value)}
+        onRemove={() => workspaceSettingsActions.setHomeBackground("")}
+      />
+      <label class="gui-v2-settings-field">
+        <span>{language.t("settings.general.row.wallpaperDim.title")}</span>
+        <span class="gui-v2-settings-range">
+          <input
+            type="range"
+            min="0"
+            max="60"
+            step="2"
+            value={workspaceAppearance().wallpaperDim}
+            onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
+          />
+          <output>{workspaceAppearance().wallpaperDim}%</output>
+        </span>
+        <small>{language.t("settings.general.row.wallpaperDim.description")}</small>
+      </label>
+    </div>
+  )
+}
+
+function ImageRow(props: { label: string; value: string; onPick: (value: string) => void; onRemove: () => void }) {
+  const language = useLanguage()
+  const [error, setError] = createSignal<string>()
+  let fileInput: HTMLInputElement | undefined
+  const pick = (file: File | undefined) => {
+    if (!file) return
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      setError(language.t("common.requestFailed"))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        props.onPick(reader.result)
+        setError(undefined)
+      }
+    }
+    reader.onerror = () => setError(language.t("common.requestFailed"))
+    reader.readAsDataURL(file)
+  }
+  return (
+    <div class="gui-v2-settings-row">
+      <span>{props.label}</span>
+      <div class="gui-v2-settings-avatar-row">
+        <Show when={props.value}>
+          {(src) => <img class="gui-v2-settings-wall-thumb" src={src()} alt="" />}
+        </Show>
+        <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
+          {language.t("settings.general.action.upload")}
+        </button>
+        <Show when={props.value}>
+          <button type="button" class="gui-v2-settings-link" onClick={() => props.onRemove()}>
+            {language.t("settings.general.action.remove")}
+          </button>
+        </Show>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          hidden
+          aria-label={language.t("settings.general.action.upload")}
+          onChange={(event) => {
+            pick(event.currentTarget.files?.[0])
+            event.currentTarget.value = ""
+          }}
+        />
+        <Show when={error()}>
+          {(message) => (
+            <small class="gui-v2-settings-note" data-tone="warn" role="alert">
+              {message()}
+            </small>
+          )}
+        </Show>
+      </div>
+    </div>
+  )
+}
