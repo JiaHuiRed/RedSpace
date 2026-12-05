@@ -346,3 +346,186 @@ test("a saved draft below a project remains reachable outside the recent window"
   expect(document.querySelectorAll("[data-draft-session-id]")).toHaveLength(1)
   expect(document.querySelector('[data-session-id="ses_saved"]')).toBeNull()
 })
+
+// 打开事件流但不送任何事件：reader 挂上后保持空闲，测试只关心导航。
+function openStream(url: URL) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start() {},
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  )
+}
+
+function panelState() {
+  return document.querySelector("main .gui-v2-panel")?.getAttribute("data-state")
+}
+
+test("a revisited mode shows its directory from the snapshot and keeps it when the refresh fails", async () => {
+  let projectReads = 0
+  let fail!: () => void
+  let release!: () => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      // 之后每次刷新都挂起，由测试决定失败还是成功。
+      return new Promise<Response>((resolve, reject) => {
+        fail = () => reject(new TypeError("network down"))
+        release = () => resolve(Response.json([project]))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session") return Response.json([])
+    return Response.json([])
+  })
+  resetHash("#code")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${project.id}"]`))
+  go("#chat")
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${companion.id}"]`))
+  expect(projectReads).toBe(1)
+
+  go("#code")
+  // 刷新还没回来：旧快照直接接管主体，同步可见，不经过清空的加载态。
+  expect(document.querySelector(`[data-entry-id="${project.id}"]`)).not.toBeNull()
+  expect(panelState()).toBe("refreshing")
+  expect(document.querySelector('main [data-state="loading"]')).toBeNull()
+  expect(document.querySelector('main [data-action="retry"]')).toBeNull()
+  await waitFor(() => projectReads === 2)
+
+  // 刷新失败：列表还在，失败与重试只出现在它上方。
+  fail()
+  await waitFor(() => panelState() === "stale")
+  expect(document.querySelector(`[data-entry-id="${project.id}"]`)).not.toBeNull()
+  expect(document.querySelector('main [data-state="empty"]')).toBeNull()
+  document.querySelector<HTMLButtonElement>('main [data-action="retry"]')!.click()
+  await waitFor(() => projectReads === 3)
+  release()
+  await waitFor(() => panelState() === "ready")
+  expect(document.querySelector('main [data-action="retry"]')).toBeNull()
+})
+
+test("a workspace missing from the snapshot waits for the refresh before it is reported unavailable", async () => {
+  let projectReads = 0
+  let finish!: () => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      return new Promise<Response>((resolve) => {
+        finish = () => resolve(Response.json([project]))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    return Response.json([])
+  })
+  resetHash("#code")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${project.id}"]`))
+  go("#chat")
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${companion.id}"]`))
+
+  go("#code/proj_gone/ses_gone")
+  // 快照里没有它，但刷新还没确认：不能直接判成已删除。
+  await waitFor(() => panelState() === "refreshing" && projectReads === 2)
+  expect(document.querySelector('main [role="alert"]')).toBeNull()
+  expect(document.querySelector('main [data-action="retry"]')).toBeNull()
+  finish()
+  await waitFor(() => (document.querySelector('main [role="alert"]')?.textContent ?? "").includes("no longer available"))
+})
+
+test("a directory refresh does not remount the session view; only a real identity change does", async () => {
+  let projectReads = 0
+  let finishRefresh!: (rows: unknown[]) => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      return new Promise<Response>((resolve) => {
+        finishRefresh = (rows) => resolve(Response.json(rows))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/ses_beta") return Response.json(sessions[1])
+    return Response.json([])
+  })
+  resetHash("#code/proj_nav/ses_alpha")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
+  go("#chat/comp_nav")
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav companion"))
+
+  // 回到 Code：目录刷新挂起，旧快照让同一个会话立即出现。
+  go("#code/proj_nav/ses_alpha")
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]') && projectReads === 2)
+  const editor = document.querySelector('textarea[data-slot="draft"]')
+
+  // 刷新带回同一工作区的新资料：只更新标题，编辑框还是同一个节点。
+  finishRefresh([{ ...project, name: "Renamed project" }])
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Renamed project"))
+  expect(document.querySelector('textarea[data-slot="draft"]') === editor).toBe(true)
+
+  // 换到同工作区的另一个会话才是真正的身份切换。
+  go("#code/proj_nav/ses_beta")
+  await waitFor(() => (document.querySelector("main h1")?.textContent ?? "") === "Beta plan")
+  expect(document.querySelector('textarea[data-slot="draft"]') !== editor).toBe(true)
+})
+
+test("recent links keep their rows across session switches and a collapsed rail", async () => {
+  let holdLists = false
+  const pending: Array<() => void> = []
+  let railReads = 0
+  const client = clientFor((url) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session" && url.searchParams.get("limit") === "12") {
+      railReads++
+      if (!holdLists) return Response.json(sessions)
+      return new Promise<Response>((resolve) => {
+        pending.push(() => resolve(Response.json(sessions)))
+      })
+    }
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/ses_beta") return Response.json(sessions[1])
+    return Response.json([])
+  })
+  resetHash("#code/proj_nav/ses_alpha")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!
+  toggle().click()
+  await waitFor(() => !!document.querySelector('[data-rail-session="ses_beta"]'))
+  expect(railReads).toBe(1)
+  const alpha = document.querySelector('[data-rail-session="ses_alpha"]')
+  const box = document.querySelector("[data-slot=rail-recents]")
+
+  // 同一工作区内切会话：近期行不重取也不消失，只更新选中项。
+  go("#code/proj_nav/ses_beta")
+  await waitFor(() => document.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current") === "page")
+  // DOM 节点只比身份：失败时不要把整个节点打进日志。
+  expect(document.querySelector('[data-rail-session="ses_alpha"]') === alpha).toBe(true)
+  expect(document.querySelector("[data-slot=rail-recents]") === box).toBe(true)
+  expect(railReads).toBe(1)
+
+  // 收起时这一段卸载（不取历史）；再展开先显示记住的行，重取在后台进行。
+  holdLists = true
+  toggle().click()
+  await waitFor(() => document.querySelectorAll("[data-rail-session]").length === 0)
+  toggle().click()
+  await waitFor(() => railReads === 2)
+  const recents = () => document.querySelector("[data-slot=rail-recents]")
+  expect(recents()?.getAttribute("aria-busy")).toBe("true")
+  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]')?.textContent).toContain("Alpha notes")
+  expect(recents()?.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current")).toBe("page")
+  const relinked = recents()?.querySelector('[data-rail-session="ses_alpha"]')
+  holdLists = false
+  for (const resolve of pending.splice(0)) resolve()
+  await waitFor(() => recents()?.getAttribute("aria-busy") === "false")
+  // 刷新带回新一批 row 对象：链接按会话 ID 复用，不重建节点。
+  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]') === relinked).toBe(true)
+})

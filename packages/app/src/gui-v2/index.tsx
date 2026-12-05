@@ -21,6 +21,7 @@ import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import {
   WorkspaceSessions,
+  isNewSessionRoute,
   responseStatus,
   workspaceHref,
   workspaceLink,
@@ -89,9 +90,32 @@ function forgetLastPlace(serverKey: string) {
   }
 }
 
-type ListState = { status: "loading" | "error" | "unauthorized" } | { status: "ready"; items: WorkspaceEntry[] }
+// 有缓存时后台刷新（refreshing）或刷新失败（stale）都保留旧内容：切模式不清空主体，
+// 失败只在负责请求的区域提示。首次加载、彻底失败和 401 才没有可显示的列表。
+type ListState =
+  | { status: "loading" | "error" | "unauthorized" }
+  | { status: "ready" | "refreshing" | "stale"; items: WorkspaceEntry[] }
 
 type ConnectionState = { status: "loading" } | { status: "ready"; client: OpencodeClient } | { status: "error" }
+
+function ListFailure(props: { onRetry: () => void }) {
+  return (
+    <div class="gui-v2-state" data-state="error" role="alert">
+      <p class="gui-v2-message">{t("error.list")}</p>
+      <button class="gui-v2-button" data-action="retry" type="button" onClick={props.onRetry}>
+        {t("retry")}
+      </button>
+    </div>
+  )
+}
+
+function Loading() {
+  return (
+    <p class="gui-v2-state" data-state="loading" role="status">
+      {t("loading")}
+    </p>
+  )
+}
 
 function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[] }) {
   const [query, setQuery] = createSignal("")
@@ -284,6 +308,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   )
   const [connection, setConnection] = createSignal<ConnectionState>({ status: "loading" })
   const [list, setList] = createSignal<ListState>({ status: "loading" })
+  // 近期列表的版本：草稿首发转入真实会话后递增，侧栏据此补上这一行；普通会话间切换不重取。
+  const [recentsVersion, setRecentsVersion] = createSignal(0)
+  // 按 server + 模式保留最后一份目录快照，切回时先显示它再后台刷新。只在窗口内存里，
+  // 每个作用域一份；不跨 server 复用，也不写进浏览器存储。
+  const catalogs = new Map<string, WorkspaceEntry[]>()
+  const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
   const [railOpen, setRailOpen] = createSignal(false)
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
   let holdReader: ((change: () => void) => void) | undefined
@@ -305,8 +335,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const empty = createMemo(() => t(mode() === "code" ? "empty.code" : "empty.chat"))
   const items = createMemo(() => {
     const current = list()
-    return current.status === "ready" ? current.items : []
+    return "items" in current ? current.items : []
   })
+  // 列表里有可显示的内容（可能是正在刷新或刷新失败的旧快照）。
+  const loaded = () => "items" in list()
   const status = createMemo(() => list().status)
   const folderHandle = () =>
     route().mode === "code" && route().sessionID?.startsWith("new:") ? route().sessionID : undefined
@@ -319,14 +351,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (folderHandle() && !draftDirectory()) return
     return items().find((item) => item.id === route().ownerID)
   })
+  // 工作区实例按稳定的业务身份交接：目录刷新换了对象、标题变了都不重挂编辑框；
+  // 只有模式、owner 或目录真的换了才换实例。
+  const ownerKey = createMemo(() => {
+    const current = owner()
+    return current ? `${mode()}\n${current.id}\n${current.directory}` : undefined
+  })
   // 「继续上次」只在当前模式首页展示：同模式先用已加载列表确认 owner 还在；
   // 另一模式无法用当前列表验证，只显示模式名，点击后仍由服务端判定。
   const resumeTarget = createMemo(() => {
     const place = resume()
     if (!place || route().ownerID) return
     if (place.mode !== mode()) return { place, title: t(place.mode === "code" ? "mode.code" : "mode.chat") }
-    if (status() !== "ready") return
+    // 刷新中的旧快照还不能判定 owner 已删除：有它就先显示，等权威列表回来再定去留。
     const item = items().find((candidate) => candidate.id === place.ownerID)
+    if (!item && status() !== "ready" && status() !== "stale") return
     return item ? { place, title: item.title } : undefined
   })
 
@@ -361,12 +400,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     return !disposed && active === run && !run.controller.signal.aborted && mode() === target
   }
 
-  function startLoad(client: OpencodeClient) {
+  // 先按快照切换目录状态，再在后台刷新；没有 client 时只切状态（连接未就绪时切模式），
+  // 等连接回来 accept() 再刷新。
+  function startLoad(client?: OpencodeClient) {
     active?.controller.abort()
     const run = { controller: new AbortController() }
     active = run
     const target = mode()
-    setList({ status: "loading" })
+    const key = catalogKey(target)
+    const cached = catalogs.get(key)
+    setList(cached ? { status: "refreshing", items: cached } : { status: "loading" })
+    if (!client) return
 
     const request =
       target === "code"
@@ -375,11 +419,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     void request.then(
       (next) => {
         if (!owns(target, run)) return
+        catalogs.set(key, next)
         setList({ status: "ready", items: next })
       },
       (error: unknown) => {
         if (!owns(target, run)) return
-        setList({ status: responseStatus(error) === 401 ? "unauthorized" : "error" })
+        const failed = responseStatus(error) === 401 ? "unauthorized" : "error"
+        // 刷新失败不清空仍有效的内容，失败与重试留在负责请求的区域。401 例外：
+        // 旧内容读不了也发不出，回到登录。
+        setList(cached && failed === "error" ? { status: "stale", items: cached } : { status: failed })
       },
     )
   }
@@ -410,11 +458,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   function applyLocation() {
     const next = workspaceLink(location.hash).location
     const changed = mode() !== next.mode
+    // 草稿首发后转入真实会话：近期列表这时才有这一行。先记下再改路由。
+    const created = isNewSessionRoute(route().sessionID) && !!next.sessionID && !isNewSessionRoute(next.sessionID)
     batch(() => {
-      if (changed) {
-        active?.controller.abort()
-        setList({ status: "loading" })
-      }
       setRoute(next)
       setPlace(
         next.mode,
@@ -423,12 +469,13 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       // 用户主动选了位置，「继续上次」入口完成使命，不再纠缠。
       if (next.ownerID) setResume(undefined)
     })
+    if (created) setRecentsVersion((n) => n + 1)
     if (next.ownerID) {
       const place = storedPlace(next.mode, next.ownerID, next.sessionID)
       if (place) writeLastPlace(props.serverKey, place)
     }
-    const current = client()
-    if (changed && current) startLoad(current)
+    // 换模式用目标模式的快照立即接管主体，旧请求由 startLoad 撤销。
+    if (changed) startLoad(client())
   }
 
   function retry() {
@@ -490,7 +537,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           items={items()}
           owner={owner()}
           sessionID={route().sessionID}
-          client={status() === "ready" && (!route().ownerID || owner()) ? client() : undefined}
+          version={recentsVersion()}
+          client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
           retitled={retitled()}
         />
         <main
@@ -501,7 +549,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         >
           <div class="gui-v2-content">
             <Show
-              when={owner()}
+              when={ownerKey()}
               keyed
               fallback={
                 <>
@@ -561,12 +609,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                       </section>
                     }
                   >
-                    <section class="gui-v2-panel" data-state={status()} aria-busy={status() === "loading"}>
+                    <section
+                      class="gui-v2-panel"
+                      data-state={status()}
+                      aria-busy={status() === "loading" || status() === "refreshing"}
+                    >
                       <Switch>
                         <Match when={status() === "loading"}>
-                          <p class="gui-v2-state" data-state="loading" role="status">
-                            {t("loading")}
-                          </p>
+                          <Loading />
                         </Match>
                         <Match when={status() === "unauthorized"}>
                           <div class="gui-v2-state">
@@ -585,26 +635,33 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           </div>
                         </Match>
                         <Match when={status() === "error"}>
-                          <div class="gui-v2-state" data-state="error" role="alert">
-                            <p class="gui-v2-message">{t("error.list")}</p>
-                            <button class="gui-v2-button" data-action="retry" type="button" onClick={retry}>
-                              {t("retry")}
-                            </button>
-                          </div>
+                          <ListFailure onRetry={retry} />
                         </Match>
-                        <Match when={status() === "ready" && route().ownerID}>
-                          <div class="gui-v2-state" role="alert">
-                            {t("sessions.ownerMissing")}
-                            <a href={workspaceHref(mode())}>{title()}</a>
-                          </div>
+                        {/* 路由指向的工作区还不在快照里：刷新确认完仍没有才是已删除；快照过期时先报失败。 */}
+                        <Match when={route().ownerID && status() === "stale"}>
+                          <ListFailure onRetry={retry} />
                         </Match>
-                        <Match when={status() === "ready" && items().length === 0}>
-                          <p class="gui-v2-state" data-state="empty">
-                            {empty()}
-                          </p>
+                        <Match when={route().ownerID}>
+                          <Show when={status() === "ready"} fallback={<Loading />}>
+                            <div class="gui-v2-state" role="alert">
+                              {t("sessions.ownerMissing")}
+                              <a href={workspaceHref(mode())}>{title()}</a>
+                            </div>
+                          </Show>
                         </Match>
-                        <Match when={status() === "ready"}>
-                          <WorkspaceDirectory mode={mode()} items={items()} />
+                        <Match when={loaded()}>
+                          {/* 旧快照刷新失败：列表照常可用，失败与重试留在列表上方。 */}
+                          <Show when={status() === "stale"}>
+                            <ListFailure onRetry={retry} />
+                          </Show>
+                          <Show
+                            when={items().length === 0}
+                            fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
+                          >
+                            <p class="gui-v2-state" data-state="empty">
+                              {empty()}
+                            </p>
+                          </Show>
                         </Match>
                       </Switch>
                     </section>
@@ -612,14 +669,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 </>
               }
             >
-              {(item) => (
+              {(_key) => (
                 <Show when={client()} keyed>
                   {(sdk) => (
                     <WorkspaceSessions
                       client={sdk}
                       serverKey={props.serverKey}
                       mode={mode()}
-                      owner={item}
+                      owner={owner()!}
                       sessionID={folderHandle() ? "new" : route().sessionID}
                       draftDirectory={draftDirectory()}
                       writeAttachment={props.writeAttachment}

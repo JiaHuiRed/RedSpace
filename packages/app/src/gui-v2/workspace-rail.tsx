@@ -21,88 +21,136 @@ type RailProps = {
   sessionID?: string
   client?: OpencodeClient
   retitled?: { id: string; title: string }
+  // 近期列表的版本：草稿首发转入真实会话后由外壳递增；普通会话间切换不变，不重取列表。
+  version?: number
 }
 
-function RecentLinks(props: RailProps) {
-  const [list, setList] = createSignal<Session[] | "loading" | "error">("loading")
+// 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
+const RECENT_SCOPES = 16
+
+type Recents = {
+  remembered(scope: string): Session[] | undefined
+  remember(scope: string, rows: Session[]): void
+}
+
+// 由常驻的 WorkspaceRail 持有：收起再展开、切走再回来时先显示它，再后台刷新。
+// 只存行投影（每份最多 12 行），不随会话数增长。
+function createRecents(): Recents {
+  const rows = new Map<string, Session[]>()
+  return {
+    remembered: (scope) => rows.get(scope),
+    remember(scope, next) {
+      rows.delete(scope)
+      rows.set(scope, next)
+      if (rows.size > RECENT_SCOPES) rows.delete(rows.keys().next().value!)
+    },
+  }
+}
+
+function RecentLinks(props: RailProps & { recents: Recents }) {
+  // rows 是这一作用域可显示的行（刷新期间与失败后都保留）；state 只说明最近一次请求。
+  const [rows, setRows] = createSignal<Session[]>()
+  const [state, setState] = createSignal<"loading" | "ready" | "error">("loading")
   const [retry, setRetry] = createSignal(0)
+  // 作用域 = client + 模式 + owner 身份。外壳的 mode/owner/client 都直接读 route()，而 on([])
+  // 不比较新旧值，被读到的信号一变就重跑：所以先收进按值去重的 memo。当前会话切换、
+  // owner 对象刷新都不改变作用域，近期行不重取也不重建，只有选中项更新。
+  const scope = createMemo(
+    () => `${props.client ? "" : "!"}|${props.mode}|${props.owner?.id ?? ""}|${props.owner?.directory ?? ""}`,
+  )
+  const version = createMemo(() => props.version ?? 0)
+  const mode = createMemo(() => props.mode)
   createEffect(
-    on([() => props.client, () => props.mode, () => props.owner, () => props.sessionID, retry], () => {
-      const { client, mode, owner } = props
-      if (!client) return void setList("loading")
+    on([scope, version, retry], () => {
+      const { client, owner } = props
+      const target = mode()
+      const key = scope()
+      if (!client) return void setRows(undefined)
       const controller = new AbortController()
       const options = { signal: controller.signal, throwOnError: true } as const
       const query = { roots: true, withUserMessages: true, limit: 12 }
       const request =
-        mode === "code" && owner
+        target === "code" && owner
           ? client.session.list({ ...query, directory: owner.directory, scope: "project" }, options)
           : client.experimental.session.list(
               {
                 ...query,
-                mode,
+                mode: target,
                 ...(owner ? { directory: owner.directory, companionID: owner.id } : {}),
               },
               options,
             )
-      setList("loading")
+      setRows(props.recents.remembered(key))
+      setState("loading")
       onCleanup(() => controller.abort())
       void request.then(
         ({ data }) => {
-          if (!controller.signal.aborted) setList(data ?? [])
+          if (controller.signal.aborted) return
+          const next = data ?? []
+          props.recents.remember(key, next)
+          setRows(next)
+          setState("ready")
         },
         () => {
-          if (!controller.signal.aborted) setList("error")
+          // 刷新失败保留已有行，只把重试留在旁边。
+          if (!controller.signal.aborted) setState("error")
         },
       )
     }),
   )
-  const rows = createMemo(() => {
-    const all = list()
-    if (!Array.isArray(all)) return []
+  const visible = createMemo(() => {
+    const all = rows()
+    const target = mode()
+    if (!all) return []
     const owners = new Map(props.items.map((item) => [item.id, item]))
     return all.flatMap((row) => {
       if (
         row.parentID ||
         row.time?.archived != null ||
         !row.directory ||
-        (row.mode === "chat") !== (props.mode === "chat")
+        (row.mode === "chat") !== (target === "chat")
       )
         return []
-      const owner = owners.get(props.mode === "chat" ? (row.companionID ?? "") : row.projectID)
+      const owner = owners.get(target === "chat" ? (row.companionID ?? "") : row.projectID)
       if (!owner || (props.owner && owner.id !== props.owner.id)) return []
-      if (props.mode === "chat" && pathKey(row.directory) !== pathKey(owner.directory)) return []
+      if (target === "chat" && pathKey(row.directory) !== pathKey(owner.directory)) return []
       return [{ row, owner }]
     })
   })
+  // 行按会话 ID 复用：后台刷新换了一批 row 对象，链接节点不重建，悬停与选中状态不断。
+  const byID = createMemo(() => new Map(visible().map((item) => [item.row.id, item] as const)))
   const title = (row: Session) => {
     const raw = props.retitled?.id === row.id ? props.retitled.title : row.title
     return sessionDisplayTitle(raw)
   }
   return (
-    <div class="gui-v2-rail-recents" data-slot="rail-recents">
-      <Show when={list() === "loading"}>
+    <div class="gui-v2-rail-recents" data-slot="rail-recents" data-state={state()} aria-busy={state() === "loading"}>
+      <Show when={state() === "loading" && !rows()}>
         <span role="status">{t("loading")}</span>
       </Show>
-      <Show when={list() === "error"}>
+      <Show when={state() === "error"}>
         <button type="button" class="gui-v2-rail-retry" title={t("error.list")} onClick={() => setRetry((n) => n + 1)}>
           {t("retry")}
         </button>
       </Show>
-      <Show when={Array.isArray(list())}>
-        <For each={rows()} fallback={<p class="gui-v2-rail-note">{t("sessions.empty")}</p>}>
-          {({ row, owner }) => (
-            <a
-              href={workspaceHref(props.mode, owner.id, row.id)}
-              data-rail-session={row.id}
-              aria-current={row.id === props.sessionID ? "page" : undefined}
-              title={`${owner.title} / ${title(row)}`}
-            >
-              <span class="gui-v2-rail-row-title">{title(row)}</span>
-              <Show when={!props.owner}>
-                <small>{owner.title}</small>
-              </Show>
-            </a>
-          )}
+      <Show when={rows()}>
+        <For each={[...byID().keys()]} fallback={<p class="gui-v2-rail-note">{t("sessions.empty")}</p>}>
+          {(id) => {
+            const item = () => byID().get(id)!
+            return (
+              <a
+                href={workspaceHref(mode(), item().owner.id, id)}
+                data-rail-session={id}
+                aria-current={id === props.sessionID ? "page" : undefined}
+                title={`${item().owner.title} / ${title(item().row)}`}
+              >
+                <span class="gui-v2-rail-row-title">{title(item().row)}</span>
+                <Show when={!props.owner}>
+                  <small>{item().owner.title}</small>
+                </Show>
+              </a>
+            )
+          }}
         </For>
       </Show>
     </div>
@@ -112,6 +160,8 @@ function RecentLinks(props: RailProps) {
 export function WorkspaceRail(props: RailProps) {
   const [choosing, setChoosing] = createSignal(false)
   const [browseID, setBrowseID] = createSignal<string>()
+  // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
+  const recents = createRecents()
   let aside!: HTMLElement
   let toggle!: HTMLButtonElement
   let historyHeading: HTMLHeadingElement | undefined
@@ -255,7 +305,7 @@ export function WorkspaceRail(props: RailProps) {
                   {props.owner?.title || t("sessions.recent")}
                 </h2>
                 <Show when={props.client}>
-                  <RecentLinks {...props} />
+                  <RecentLinks {...props} recents={recents} />
                 </Show>
               </div>
             </Show>
@@ -299,7 +349,7 @@ export function WorkspaceRail(props: RailProps) {
                     </div>
                     <Show when={!choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
                       <div class="gui-v2-rail-branch" data-rail-branch={item.id}>
-                        <RecentLinks {...props} owner={item} />
+                        <RecentLinks {...props} owner={item} recents={recents} />
                       </div>
                     </Show>
                   </div>
