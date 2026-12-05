@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="harbor">
+<html lang="zh-CN" data-theme="oc-2" data-color-scheme="system">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,17 +7,14 @@
 <title>RedSpace · 首页与对话布局稿</title>
 <style>
   :root {
-    color-scheme: dark; --ink:#f5eff2; --muted:#d2c7d0; --faint:#b8acba; --line:#ffffff21;
-    --paper:#18161e; --panel:#211e2bce; --dock:#201d27e0; --solid:#2b2732; --tile:#ffffff09;
-    --hover:#ffffff12; --accent:#ff8390; --shadow:0 8px 24px #09071032, inset 0 1px #ffffff0d;
-    --blue:#89adfb; --amber:#e7b86f; --green:#7ccc98; --compose:780px; --rail:54px; --rail-open:252px;
+    color-scheme:light; --paper:#f8f8f8; --surface:#fcfcfc; --input:#f8f8f8; --ink:#171717; --muted:#6f6f6f; --blue:#0445e6; --green:#0abe00;
+    --panel:var(--surface); --solid:var(--surface); --dock:var(--input); --faint:color-mix(in srgb,var(--muted) 86%,var(--ink));
+    --tile:color-mix(in srgb,var(--ink) 4%,transparent); --hover:color-mix(in srgb,var(--ink) 9%,transparent); --line:color-mix(in srgb,var(--ink) 16%,transparent);
+    --accent:var(--blue); --amber:#966a21; --shadow:0 4px 16px #16162912,inset 0 1px #ffffff24; --compose:780px; --rail:54px; --rail-open:252px;
     font:14px/1.55 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
   }
-  html[data-theme="light"] { color-scheme:light; --ink:#27272c; --muted:#585862; --faint:#686873;
-    --paper:#fbfbfc; --panel:#fff; --dock:#fff; --solid:#fff; --tile:#f4f4f6; --hover:#2020380a;
-    --line:#24243920; --accent:#b62c48; --shadow:0 4px 16px #1616290a,inset 0 1px #fff;
-    --blue:#496dac; --amber:#966a21; --green:#358055; }
-  html[data-theme="night"] { --paper:#17171a; --panel:#202023; --dock:#222225; --solid:#28282d; --muted:#c5c5ca; --faint:#a3a3ae; }
+  html[data-mode="dark"] { color-scheme:dark; --amber:#e7b86f; --shadow:0 8px 24px #09071042,inset 0 1px #ffffff0d; }
+  html:not([data-wallpaper="none"]) { --panel:color-mix(in srgb,var(--surface) 92%,transparent); --dock:color-mix(in srgb,var(--input) 94%,transparent); }
   * { box-sizing:border-box; }
   [hidden] { display:none!important; }
   body { margin:0; background:var(--paper); color:var(--ink); }
@@ -31,8 +28,10 @@
   .icon { width:30px; height:30px; flex:none; display:inline-grid; place-items:center; border-radius:7px; color:var(--muted); }
   .icon:hover,.quiet:hover,.chip:hover,.row:hover,.rail-btn:hover { background:var(--hover); color:var(--ink); }
   .muted { color:var(--muted); }
-  .wall { position:fixed; pointer-events:none; inset:0; width:100%; height:100%; }
-  html:not([data-theme="harbor"]) .wall { display:none; }
+  .wall,#user-wall,#wall-veil { position:fixed; pointer-events:none; inset:0; width:100%; height:100%; object-fit:cover; }
+  html:not([data-wallpaper="sample"]) .wall,html:not([data-wallpaper="custom"]) #user-wall,html[data-wallpaper="none"] #wall-veil { display:none; }
+  #wall-veil { background:rgb(0 0 0 / var(--wall-dim,18%)); }
+  html:not([data-wallpaper="none"])[data-mode="light"] #app { background:color-mix(in srgb,var(--paper) 80%,transparent); }
   #app { isolation:isolate; height:100dvh; display:grid; grid-template:"head head" 48px "rail main" minmax(0,1fr) / var(--rail) minmax(0,1fr); }
   #app[data-expanded="true"] { grid-template-columns:var(--rail-open) minmax(0,1fr); }
   #bar { grid-area:head; display:flex; align-items:center; gap:12px; padding:0 16px; min-width:0; border-bottom:1px solid var(--line); background:var(--panel); }
@@ -66,7 +65,9 @@
   .theme-strip button { display:inline-flex; flex:1; align-items:center; justify-content:center; gap:5px; min-height:27px; border:1px solid transparent; border-radius:6px; color:var(--muted); font-size:12px; }
   .theme-strip button[aria-pressed="true"] { border-color:var(--line); background:var(--solid); color:var(--ink); }
   .swatch { width:12px; height:12px; border:1px solid #86818c; border-radius:50%; background:#f7f7f7; }
-  [data-value="harbor"] .swatch { background:linear-gradient(160deg,#553e60,#b48779); } [data-value="night"] .swatch { background:#24232a; }
+  [data-value="system"] .swatch { background:linear-gradient(90deg,#f7f7f7 50%,#24232a 50%); } [data-value="dark"] .swatch { background:#24232a; }
+  .supplier-list { max-height:min(26dvh,170px); overflow:auto; scrollbar-width:thin; }
+  .row[aria-current="page"] { background:var(--hover); color:var(--ink); }
   .rail-foot .theme-strip { margin:0 3px 6px; }
   #pop .rail-heading { margin:0 0 5px; }
   #supplier-dialog { width:min(450px,calc(100vw - 24px)); }
@@ -170,6 +171,9 @@
   .compact-actions .primary { background:var(--ink); color:var(--paper); }
   .chip,.quiet { display:inline-flex; align-items:center; gap:5px; max-width:100%; min-height:28px; padding:4px 7px; border-radius:6px; color:var(--muted); font-size:12px; }
   .chip strong { font-weight:550; color:var(--ink); }
+  .compose-options [data-act="model"] { min-width:0; max-width:min(100%,280px); }
+  .compose-options [data-act="model"] strong { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .compose-options [data-act="model"] span { flex:none; }
   .chip .i,.context .i { width:14px; height:14px; }
   .chip .chev { width:10px; height:10px; }
   .chip.soft { box-shadow:inset 0 0 0 1px var(--line); }
@@ -214,7 +218,7 @@
   .card strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; font-size:13px; }
   .card small { margin-left:auto; color:var(--faint); font-size:10.5px; white-space:nowrap; }
   .thread { height:100%; display:flex; flex-direction:column; min-width:0; min-height:0; }
-  [data-theme="harbor"] .thread { background:linear-gradient(180deg,#241b2a66,#211d2ad9); }
+  html:not([data-wallpaper="none"]) .thread { background:linear-gradient(180deg,color-mix(in srgb,var(--paper) 48%,transparent),color-mix(in srgb,var(--paper) 78%,transparent)); }
   .thread-head { min-height:58px; display:flex; align-items:center; gap:8px; padding:8px clamp(12px,3vw,42px); border-bottom:1px solid var(--line); }
   .thread-head h1 { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .thread-head .quiet:last-child { margin-left:auto; white-space:nowrap; }
@@ -323,6 +327,13 @@
   .pref-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:12px 0; border-top:1px solid var(--line); }
   .pref-row input { width:min(100%,175px); background:var(--tile); border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
   .pref-row .user-avatar { width:38px; height:38px; }
+  .palette-list { width:min(100%,210px); font-size:13px; }
+  .palette-list summary { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:5px 9px; cursor:pointer; background:var(--tile); border:1px solid var(--line); border-radius:7px; }
+  .palette-list>div { margin-top:4px; max-height:140px; overflow-y:auto; }
+  .palette-list button[aria-pressed="true"] { color:var(--ink); background:var(--hover); }
+  .wall-tools { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+  .wall-thumb { width:34px; height:27px; object-fit:cover; background:var(--paper); border:1px solid var(--line); border-radius:5px; }
+  .pref-row .wall-range { width:min(164px,40vw); padding:0; accent-color:var(--blue); }
   @media (max-width:520px) { .prefs-layout { grid-template-columns:1fr; grid-template-rows:auto minmax(0,1fr); } .prefs-nav { flex-direction:row; padding:5px; border-right:0; border-bottom:1px solid var(--line); } .prefs-nav .row { justify-content:center; } }
   #pop { position:fixed; z-index:12; background:var(--solid); border:1px solid var(--line); border-radius:12px; padding:8px; width:min(292px,calc(100vw - 16px)); box-shadow:0 12px 38px #0004; font-size:13px; }
   #pop h2 { font-size:14px; font-weight:650; } #pop .rule { margin:6px 2px; }
@@ -352,7 +363,7 @@
 </head>
 <body>
 <!-- Offline illustration, not the user's wallpaper. Layout follows Code Home's confirmed 780 / 380 / 1280 px regions. -->
-<svg class="wall" aria-hidden="true" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
   <defs>
     <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#3c3546"/><stop offset=".38" stop-color="#755665"/><stop offset=".7" stop-color="#a26f66"/><stop offset="1" stop-color="#d49a79"/></linearGradient>
     <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#8e747b"/><stop offset=".43" stop-color="#625765"/><stop offset="1" stop-color="#343744"/></linearGradient>
@@ -360,7 +371,7 @@
     <pattern id="ripples" width="130" height="27" patternUnits="userSpaceOnUse"><path d="M0 4q20 2 45 0m31 0h32m-98 11q26-2 58 0m25 4h18" fill="none" stroke="#ebc6b7" opacity=".13" stroke-width="1.2"/></pattern>
     <g id="boat"><path d="M0 1q24 5 51 0l-6 6H8Z" fill="#2d303a"/><path d="M25 0v-19m-17 18 16-15L41 0" fill="none" stroke="#30303a" stroke-width="1.2"/></g>
     <g id="pole"><path d="m0 5 2-62 2 62Z" fill="#393440"/></g>
-  </defs>
+    <symbol id="wall-scene" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
   <path fill="url(#sky)" d="M0 0h1600v536H0z"/><ellipse cx="814" cy="470" rx="330" ry="135" fill="url(#sunlight)"/><circle cx="814" cy="477" r="11" fill="#f5c69b"/>
   <path d="M0 505q120-41 204-16t174 10q88-21 165-6t168 1q95-16 162-6t218-3q93-20 172-6t182-9l155 12v54H0Z" fill="#786674"/>
   <path d="M0 519q162-22 284-8t294-2 311-1 252-3 219-7 240 0v39H0Z" fill="#655963"/>
@@ -368,7 +379,10 @@
   <g opacity=".85"><use href="#boat" x="136" y="595"/><use href="#boat" transform="translate(87 646) scale(1.5)"/><use href="#boat" transform="translate(1210 562) scale(.65)"/><use href="#boat" x="1440" y="602"/><use href="#boat" transform="translate(1300 655) scale(1.7)"/></g>
   <g opacity=".75"><use href="#pole" x="28" y="624"/><use href="#pole" x="55" y="619"/><use href="#pole" x="69" y="621"/><use href="#pole" x="107" y="618"/><use href="#pole" x="140" y="622"/><use href="#pole" x="212" y="624"/><use href="#pole" x="256" y="622"/><use href="#pole" x="321" y="617"/><use href="#pole" x="1389" y="617"/><use href="#pole" x="1442" y="617"/><use href="#pole" x="1463" y="618"/><use href="#pole" x="1488" y="617"/><use href="#pole" x="1533" y="620"/><use href="#pole" x="1567" y="619"/></g>
   <path d="M0 968q185-39 405-7t365-11q184-28 350-8t480-15v73H0Z" fill="#2d2d37"/><path d="M0 0h1600v1000H0z" fill="#181420" opacity=".37"/>
+    </symbol>
+  </defs>
 </svg>
+<svg class="wall" aria-hidden="true"><use href="#wall-scene" width="100%" height="100%"/></svg><img id="user-wall" alt=""><div id="wall-veil" aria-hidden="true"></div>
 <svg aria-hidden="true" width="0" height="0" style="position:absolute"><defs id="icons"></defs></svg>
 <div id="app">
   <header id="bar"><button class="brand" data-act="home" aria-label="RedSpace 首页"><span class="brandmark" aria-hidden="true">R</span>RedSpace <span class="badge">V2</span></button><span id="where"></span><button class="review quiet" data-act="review" aria-haspopup="dialog">原型选项 <small>· 示例数据</small></button></header>
@@ -393,6 +407,7 @@
 <dialog id="prefs" aria-labelledby="prefs-title"><header class="dialog-head"><h2 id="prefs-title">设置</h2><button class="icon" data-act="prefs-close" aria-label="关闭设置">✕</button></header>
   <div class="prefs-layout"><nav class="prefs-nav" aria-label="设置分类"></nav><section id="prefs-content"></section></div>
   <input id="prefs-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择本地头像" hidden>
+  <input id="wallpaper-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="选择本地壁纸" hidden>
 </dialog>
 <dialog id="supplier-dialog" aria-labelledby="supplier-title">
   <header class="dialog-head"><h2 id="supplier-title">添加供应商</h2><button class="icon" data-act="supplier-cancel" aria-label="关闭供应商编辑器">✕</button></header>
@@ -451,7 +466,48 @@
     {id:"DeepSeek",name:"DeepSeek",models:["DeepSeek V4.1","DeepSeek V4.1 Flash"]},
     {id:"MiniMax",name:"MiniMax",models:["MiniMax M4"]}
   ]
-  const themes=[["harbor","晚港"],["light","浅色"],["night","深色"]]
+  const schemes=[["system","跟随系统"],["light","浅色"],["dark","深色"]]
+  // Offline projection of V1 DEFAULT_THEMES via resolveThemeVariant: background, surface, input, text, secondary text, interactive, success.
+  const palettes=[
+    ["oc-2","OC-2","#f8f8f8 #fcfcfc #f8f8f8 #171717 #6F6F6F #0445e6 #0ABE00","#121212 #151515 #151515 #EDEDED #A0A0A0 #c0d4fb #089b00"],
+    ["amoled","AMOLED","#f1f1f1 #fcfcfc #f1f1f1 #010101 #0a0a0a #5806e6 #20e679","#000000 #000000 #000000 #ffffff #ffffff #d9cafc #2bbd69"],
+    ["aura","Aura","#f6f3fe #fcfcfc #f6f3fe #170e28 #271f39 #986af4 #56e093","#0b0a10 #0e0d13 #0e0d13 #fdfdfd #edecee #d7cbff #14bb8e"],
+    ["ayu","Ayu","#fdfbf5 #fcfcfc #fdfbf5 #2b3540 #3d4752 #269ec2 #77db92","#060a0f #080d12 #080d12 #fbfbfc #d6dae0 #96dfff #3fa707"],
+    ["carbonfox","Carbonfox","#eeeeee #fcfcfc #eeeeee #070707 #151515 #105ae6 #75dc88","#222222 #252525 #252525 #fefefe #f2f4f8 #bcd5fe #1c9545"],
+    ["catppuccin","Catppuccin","#f7e6e2 #fcfcfc #f7e6e2 #2a2c46 #3c3e58 #6578fe #75de60","#0f0f1d #121220 #121220 #fafbfe #cdd6f5 #c9d0fe #69aa2f"],
+    ["catppuccin-frappe","Catppuccin Frappe","#dfe0e3 #fcfcfc #dfe0e3 #7e87ab #939cc0 #7c97e5 #a3d283","#1b1e2e #1e2131 #1e2131 #fafbfe #c8d2f9 #c3d3fc #69aa2f"],
+    ["catppuccin-macchiato","Catppuccin Macchiato","#dddde1 #fcfcfc #dddde1 #8189aa #969ebf #75a0f9 #9bd389","#131526 #161829 #161829 #fafbfe #cbd4f8 #bfd4fe #61b242"],
+    ["cobalt2","Cobalt2","#ffffff #fcfcfc #ffffff #021c2d #102d41 #045cb8 #71de74","#041f32 #062335 #062335 #ffffff #ffffff #b9d6fb #4dbd19"],
+    ["cursor","Cursor","#fcfcfc #fcfcfc #fcfcfc #050505 #131313 #0e5b8b #6fdaad","#0e0e0e #111111 #111111 #fcfcfc #e4e4e4 #54eee9 #078146"],
+    ["dracula","Dracula","#f9f9f4 #fcfcfc #f9f9f4 #0c0b1a #1b1b2b #7358f7 #49e28b","#0f1019 #12131c #12131c #fefefe #f8f8f2 #dcc8fe #09c04e"],
+    ["everforest","Everforest","#fdf8e8 #fcfcfc #fdf8e8 #334048 #46535b #839511 #b8cf3b","#181f25 #1a2228 #1a2228 #fbfaf7 #daccaf #bce575 #779a2c"],
+    ["flexoki","Flexoki","#fffcf3 #fcfcfc #fffcf3 #040303 #100f0f #10539c #b0d060","#090808 #0c0a0a #0c0a0a #fbfaf9 #d2d1c7 #b3d8fb #67771c"],
+    ["github","GitHub","#ffffff #fcfcfc #ffffff #0e1319 #1e2329 #0c5fc5 #76dc88","#05080e #070b11 #070b11 #fafbfc #ccd4dc #b7d7fd #1a9132"],
+    ["gruvbox","Gruvbox","#fcf5d7 #fcfcfc #fcf5d7 #211d1b #322e2c #075b6b #cbc664","#181818 #1b1b1a #1b1b1a #fdfbf7 #ecdbb0 #a7e3cd #8e9019"],
+    ["kanagawa","Kanagawa","#f4ede3 #fcfcfc #f4ede3 #34231a #46352c #174664 #aad079","#101018 #13131b #13131b #fcfbf8 #ddd8b9 #c0d4fc #68960e"],
+    ["lucent-orng","Lucent Orng","#fef7f3 #fcfcfc #fef7f3 #090909 #181818 #e14d17 #9ec3fa","#1a0c08 #1d0f0b #1d0f0b #fdfdfd #eeeeee #fdc4b3 #1277e2"],
+    ["material","Material","#fafafa #fcfcfc #fafafa #0d191f #1e2a30 #24a2aa #a7d26a","#131e23 #162126 #162126 #fdffff #efffff #ace4fc #83b21b"],
+    ["matrix","Matrix","#f0f5ed #fcfcfc #f0f5ed #08180c #19291c #11a7f4 #3ae562","#040704 #050a05 #050a05 #f1fff5 #6ffd99 #aadafe #21be60"],
+    ["mercury","Mercury","#ffffff #fcfcfc #ffffff #1b1b29 #2c2c3a #3844de #79d9a3","#0b0b14 #0e0e17 #0e0e17 #fcfcfc #dddde5 #c4d2fd #16a167"],
+    ["monokai","Monokai","#fdf9ef #fcfcfc #fdf9ef #140e04 #241e13 #b867fe #6fdf6a","#161712 #191a15 #191a15 #fefefe #f8f8f2 #d8cbfb #7faf20"],
+    ["nightowl","Night Owl","#f1f1f1 #fcfcfc #f1f1f1 #232234 #343346 #2f66e0 #5dd8cd","#010a15 #020d18 #020d18 #fbfcfd #d6deec #c0d4fc #8faf28"],
+    ["nord","Nord","#eef1f5 #fcfcfc #eef1f5 #141a26 #252b37 #4a76ac #9bcccb","#191e29 #1c212c #1c212c #fcfdfe #e5e9f0 #8be3fb #71994a"],
+    ["one-dark","One Dark","#fafafa #fcfcfc #fafafa #1d1f27 #2e3038 #2b68f4 #81da7e","#161920 #181b22 #181b22 #f8f9fa #bac1cf #afd9fe #5e9f14"],
+    ["onedarkpro","One Dark Pro","#f6f7f9 #fcfcfc #f6f7f9 #131722 #232833 #467ff5 #7ada99","#0f131a #11151c #11151c #f8f9fa #bac1cf #afd9fe #5e9f14"],
+    ["redcode","RedCode","#f1efea #faf9f6 #f2eeea #282a30 #626973 #a41d17 #76db8e","#17191d #202329 #191c20 #ece9e2 #adb3bc #fcc4bb #0ab24b"],
+    ["orng","Orng","#ffffff #fcfcfc #ffffff #090909 #181818 #e14d17 #9ec3fa","#050505 #070707 #070707 #fdfdfd #eeeeee #fdc4b3 #1277e2"],
+    ["osaka-jade","Osaka Jade","#f8f7e4 #fcfcfc #f8f7e4 #020b07 #0f1a16 #249d85 #8fd4a4","#06100c #08130e #08130e #fafaf5 #cace9e #6aece0 #0a8141"],
+    ["palenight","Palenight","#fafafa #fcfcfc #fafafa #121526 #222637 #3162f9 #a7d26a","#161929 #181b2c #181b2c #f8f8fc #b6bcdf #c0d4fc #83b21b"],
+    ["rosepine","Rose Pine","#fbf5ef #fcfcfc #fbf5ef #332d53 #454066 #136a89 #86ccec","#0c0a16 #0f0d19 #0f0d19 #fcfcfe #e0def5 #8be4f3 #0c7699"],
+    ["shadesofpurple","Shades of Purple","#f8effe #fcfcfc #f8effe #210f3d #32224f #7242fb #35e29f","#0e051d #110820 #110820 #fefeff #f5f0fe #dfc8fb #0eb67d"],
+    ["solarized","Solarized","#fdf8e8 #fcfcfc #fdf8e8 #2e444b #41575e #0c80c8 #b7cf44","#011820 #021a22 #021a22 #f6f8f8 #a9b8b8 #cad0fe #66751b"],
+    ["synthwave84","Synthwave '84","#fafafa #fcfcfc #fafafa #110e1f #211e30 #1aafc5 #71de74","#151222 #191525 #191525 #ffffff #ffffff #82fefb #2bbb84"],
+    ["tokyonight","Tokyonight","#e5e6ea #fcfcfc #e5e6ea #0f1638 #1f284a #006fea #abcf89","#0d0e17 #10111a #10111a #f9faff #c4cefb #c0d4fc #6ba503"],
+    ["vercel","Vercel","#ffffff #fcfcfc #ffffff #070707 #161616 #0767dd #7ddb7e","#000000 #000000 #000000 #fdfdfd #ededed #b6d7fc #148434"],
+    ["vesper","Vesper","#f1f1f1 #fcfcfc #f1f1f1 #040404 #101010 #fdb77c #68d9bd","#080808 #0b0b0b #0b0b0b #ffffff #ffffff #fed6b6 #10ba9b"],
+    ["yuqi","Yuqi","#f7f3ff #f0eafb #fcf9ff #302d41 #444155 #bd294a #8ed2b6","#181225 #2b2040 #2b2040 #f8f1ff #e9e0f3 #ff6b87 #3ab081"],
+    ["zenburn","Zenburn","#fffff4 #fcfcfc #fffff4 #222222 #333333 #4d7689 #9bd29a","#262626 #292929 #292929 #fcfcfa #dcdccb #6deaf0 #4e8050"]
+  ]
   const levels=["低","中","高","极高"]
   const projects=["RedCode","RedMon","RedMind"]
   const worktrees=[{id:"main",name:"主工作树",branch:"master"},{id:"workbench-preview",name:"预览工作树",branch:"workbench-preview"}]
@@ -460,7 +516,7 @@
     ["水面反光的渲染对比","挑一张新的关卡封面","海港场景的色调","整理角色待机动画","补一条存档回归"],
     ["整理本周的笔记","给标签起个名字","从日记回到同一条草稿","回顾周末的阅读清单","整理索引"]
   ]
-  const S=Object.assign({page:"home",mode:"code",project:"RedCode",thread:"",rail:false,theme:"harbor",width:780,
+  const S=Object.assign({page:"home",mode:"code",project:"RedCode",thread:"",rail:false,colorScheme:"system",themeId:"oc-2",homeBackground:"sample",chatBackground:"sample",wallpaperDim:18,width:780,
     greeting:"晚上好呀，收工前还想做点什么？",range:"all",usageTab:"overview",fold:false,archive:false,query:"",
     catalog:sampleCatalog,provider:"OpenAI",model:"GPT-6.2 Astra",effort:2,agent:"RedMind",tree:"main",soul:"雨琦",side:false,fileTab:"changes",capTab:"context",planOpen:false,
     drafts:{},extras:{},attachments:{},skill:"",sent:{},compactions:{},serial:0,toolOpen:false,layout:"yuqi",userAvatar:"",userName:"Red",sideShare:50},JSON.parse($("#snapshot").textContent))
@@ -474,19 +530,36 @@
   const recentDocs=[],endpoints=new Map()
   const providerByID=id=>S.catalog.find(p=>p.id===id)
   const supplierRows=()=>S.catalog.map(p=>btn("supplier-edit",p.id,`编辑 ${p.name}`,`${I("plug")}<span class="provider-name">${E(p.name)}</span><small>${p.models.length} 个模型</small>`,"provider-row")).join("")
-  const supplierLinks=()=>`<div class="rail-heading">供应商${icon("supplier-add","plus","添加供应商")}</div>${supplierRows()}`
-  const themeStrip=()=>`<div class="theme-strip" role="group" aria-label="切换外观">${themes.map(([id,name])=>`<button data-act="theme" data-value="${id}" aria-pressed="${S.theme===id}"><i class="swatch" aria-hidden="true"></i>${name}</button>`).join("")}</div>`
+  const supplierLinks=()=>`<div class="rail-heading">供应商${icon("supplier-add","plus","添加供应商")}</div><div class="supplier-list">${supplierRows()}</div>`
+  const schemeStrip=()=>`<div class="theme-strip" role="group" aria-label="配色方案">${schemes.map(([id,name])=>`<button data-act="scheme" data-value="${id}" aria-pressed="${S.colorScheme===id}"><i class="swatch" aria-hidden="true"></i>${name}</button>`).join("")}</div>`
   const recentLinks=()=>recentDocs.map((doc,i)=>btn("recent-html",i,`侧栏打开 ${doc.name}`,`${I("file")}<span>${E(doc.name)}</span>`)).join("")
   const fileLinks=()=>`${recentDocs.length?'<div class="rail-heading">最近文件</div>'+recentLinks():""}`
   function note(text){ clearTimeout(tipTimer); $("#notice").textContent=text; $("#notice").hidden=false; tipTimer=setTimeout(()=>$("#notice").hidden=true,2000) }
   function close(refocus=false){ pop.hidden=true; pop.replaceChildren(); type=""; if(trigger){ trigger.setAttribute("aria-expanded","false"); if(refocus&&trigger.isConnected)trigger.focus({preventScroll:true}) } trigger=null }
-  function attrs(){ document.documentElement.dataset.theme=S.theme; document.documentElement.style.setProperty("--compose",S.width+"px"); $("#app").dataset.expanded=String(S.rail); $("#where").textContent=S.mode==="chat"?"Chat":"Code" }
+  const systemDark=matchMedia("(prefers-color-scheme: dark)")
+  const palette=()=>palettes.find(([id])=>id===S.themeId)||palettes[0]
+  let lastPalette=""
+  function applyColors(){
+    const root=document.documentElement,m=S.colorScheme==="system"?(systemDark.matches?"dark":"light"):S.colorScheme,p=palette(),key=p[0]+":"+m
+    root.dataset.colorScheme=S.colorScheme;root.dataset.mode=m;root.dataset.theme=p[0]
+    if(lastPalette===key)return
+    lastPalette=key
+    const values=p[m==="light"?2:3].split(" ")
+    ;["--paper","--surface","--input","--ink","--muted","--blue","--green"].forEach((token,i)=>root.style.setProperty(token,values[i]))
+  }
+  systemDark.addEventListener("change",()=>{if(S.colorScheme==="system")applyColors()})
+  function applyBackground(){
+    const root=document.documentElement,src=S.page==="home"?S.homeBackground:S.chatBackground,picture=$("#user-wall")
+    root.dataset.wallpaper=!src?"none":src==="sample"?"sample":"custom";root.style.setProperty("--wall-dim",S.wallpaperDim+"%")
+    if(root.dataset.wallpaper==="custom"){if(picture.getAttribute("src")!==src)picture.src=src}else picture.removeAttribute("src")
+  }
+  function attrs(){ applyColors();applyBackground();document.documentElement.style.setProperty("--compose",S.width+"px"); $("#app").dataset.expanded=String(S.rail); $("#where").textContent=S.mode==="chat"?"Chat":"Code" }
   function rail(){
     const link=(act,ic,label,on=false,menu="")=>`<button class="rail-btn ${on?"active":""}" data-act="${act}" title="${label}" aria-label="${label}" ${menu?`data-rail-menu="${menu}" aria-haspopup="dialog"`:""} ${act==="sidebar"?`aria-expanded="${S.rail}"`:act==="browser"?`aria-pressed="${!browser.hidden}" aria-controls="inspector"`:on?'aria-current="page"':""}>${I(ic)}<span class="rail-text">${label}</span></button>`
-    const rows=records().slice(0,4).map(r=>btn("session",r.id,r.title,I("chat")+`<span>${E(r.title)}</span>`)).join("")
+    const rows=records().slice(0,4).map(r=>`<button class="row" data-act="session" data-value="${E(r.id)}" title="${E(r.title)}" ${S.page==="session"&&r.id===S.thread?'aria-current="page"':""}>${I("chat")}<span>${E(r.title)}</span></button>`).join("")
     $("#rail").innerHTML=link("sidebar","menu",S.rail?"收起侧栏":"展开侧栏")+link("code","code","工作区",S.mode==="code")+link("chat","chat","伙伴",S.mode==="chat")+
-      '<div class="rule"></div>'+link("new","new","新建会话")+link("recent","list","最近会话")+link("browser","globe","浏览器",false,"files")+
-      `<div id="railMore"><div id="rail-suppliers">${supplierLinks()}</div><div class="caption">最近会话</div><div id="rail-sessions">${S.mode==="chat"?btn("chat","","和雨琦聊聊",I("chat")+"和雨琦聊聊"):rows}</div><div id="rail-files">${fileLinks()}</div><div class="caption">${S.mode==="chat"?"伙伴":"项目目录"}</div>${S.mode==="chat"?btn("chat","","雨琦",'<span class="soul">琦</span>雨琦'):projects.map(p=>btn("project",p,p,I("folder")+`<span>${p}</span>${p===S.project?'<span class="tail">当前</span>':""}`)).join("")}</div><div class="rail-foot">${S.rail?themeStrip():link("rail-menu","plug","供应商管理",false,"suppliers")+link("rail-menu","sun","切换外观",false,"appearance")}${link("settings","gear","设置")}</div>`
+      '<div class="rule"></div>'+link("new","new","新建会话")+(S.rail?"":link("recent","list","最近会话"))+link("browser","globe","浏览器",false,"files")+
+      `<div id="railMore"><div id="rail-suppliers">${supplierLinks()}</div><div class="caption">最近会话</div><div id="rail-sessions">${S.mode==="chat"?btn("chat","","和雨琦聊聊",I("chat")+"和雨琦聊聊"):rows}</div><div id="rail-files">${fileLinks()}</div><div class="caption">${S.mode==="chat"?"伙伴":"项目目录"}</div>${S.mode==="chat"?btn("chat","","雨琦",'<span class="soul">琦</span>雨琦'):projects.map(p=>btn("project",p,p,I("folder")+`<span>${p}</span>${p===S.project?'<span class="tail">当前</span>':""}`)).join("")}</div><div class="rail-foot">${S.rail?schemeStrip():link("rail-menu","plug","供应商管理",false,"suppliers")+link("rail-menu","sun","切换配色方案",false,"appearance")}${link("settings","gear","设置")}</div>`
   }
   const chip=(act,ic,text,label)=>`<button class="chip" data-act="${act}" title="${E(label||text)}" aria-haspopup="dialog">${I(ic)}<span>${E(text)}</span>${I("down","chev")}</button>`
   const quotaWindows={OpenAI:[["5 小时",12],["7 天",8]]}
@@ -872,7 +945,7 @@
   }
   function railMenu(el,focus){
     const key=el.dataset.railMenu
-    const html=key==="suppliers"?supplierLinks():key==="appearance"?'<div class="rail-heading">外观</div>'+themeStrip():
+    const html=key==="suppliers"?supplierLinks():key==="appearance"?'<div class="rail-heading">配色方案</div>'+schemeStrip():
       `${recentDocs.length?fileLinks():'<div class="rail-heading">本地网页</div>'}${btn("sidebar-open-html","","打开本地 HTML",I("folder")+" 打开本地 HTML…")}`
     show(el,"rail-"+key,html,el.getAttribute("aria-label"),focus)
   }
@@ -914,9 +987,34 @@
   })
   const prefPages={general:["通用","gear"],appearance:["外观","sun"],shortcuts:["快捷键","sliders"]}
   let prefPage="general"
+  function backgroundRow(key,name){
+    const value=S[key],thumb=value==="sample"?'<svg class="wall-thumb" aria-hidden="true"><use href="#wall-scene" width="100%" height="100%"/></svg>':value?`<img class="wall-thumb" alt="" src="${E(value)}">`:'<i class="wall-thumb" aria-label="无壁纸"></i>'
+    return `<div class="pref-row"><span>${name}</span><div class="wall-tools">${thumb}${btn("wall-pick",key,`选择${name}`,"选择图片","chip soft")}${value?btn("wall-remove",key,`移除${name}`,"移除","quiet"):btn("wall-sample",key,"恢复示例背景","用示例","quiet")}</div></div>`
+  }
+  function appearanceRows(){
+    return `<div class="pref-row"><span>配色方案</span>${schemeStrip()}</div><div class="pref-row"><span>主题</span><details class="palette-list"><summary aria-label="选择主题">${E(palette()[1])}${I("down","chev")}</summary><div>${palettes.map(([id,name])=>`<button class="row" data-act="palette" data-value="${id}" aria-pressed="${S.themeId===id}">${E(name)}</button>`).join("")}</div></details></div>
+      ${backgroundRow("chatBackground","聊天背景")}${backgroundRow("homeBackground","主页背景")}<label class="pref-row">壁纸遮罩 <span><input class="wall-range" id="wall-dim" type="range" min="0" max="60" step="2" value="${S.wallpaperDim}"> <output id="wall-percent">${S.wallpaperDim}%</output></span></label><p id="wall-error" role="status"></p>`
+  }
+  const wallJobs=new Map()
+  function setWall(key,value){
+    wallJobs.delete(key);S[key]=value;applyBackground()
+    if($("#prefs").open&&prefPage==="appearance"){settingsContent();$(`[data-act="wall-pick"][data-value="${key}"]`)?.focus({preventScroll:true})}
+  }
+  $("#wallpaper-file").addEventListener("change",e=>{
+    const key=e.target.dataset.value,file=e.target.files[0];e.target.value="";if(!file)return
+    const report=()=>{if($("#wall-error"))$("#wall-error").textContent="无法打开图片，请选 PNG、JPEG、WebP 或 GIF。"}
+    const job=Symbol();wallJobs.set(key,job)
+    if(!["image/png","image/jpeg","image/webp","image/gif"].includes(file.type)){report();return}
+    const reader=new FileReader()
+    reader.onload=async()=>{const image=new Image();image.src=reader.result
+      try{await image.decode()}catch{if(wallJobs.get(key)===job)report();return}
+      if(wallJobs.get(key)===job)setWall(key,reader.result)
+    }
+    reader.onerror=()=>{if(wallJobs.get(key)===job)report()};reader.readAsDataURL(file)
+  })
   function settingsContent(){
     $(".prefs-nav").innerHTML=Object.entries(prefPages).map(([id,[name,glyph]])=>`<button class="row" data-act="pref-page" data-value="${id}" ${id===prefPage?'aria-current="page"':""}>${I(glyph)}${name}</button>`).join("")
-    $("#prefs-content").innerHTML=`<h3>${prefPages[prefPage][0]}</h3>`+(prefPage==="general"?`<label class="pref-row">显示名称<input id="display-name" maxlength="32" value="${E(S.userName)}"></label><div class="pref-row"><span>我的头像</span><button class="user-avatar" data-act="avatar" title="选择本地图片" aria-label="更换我的头像">${avatarArt()}</button></div>${S.userAvatar?btn("clear-avatar","","恢复示例头像","恢复示例头像","quiet"):""}`:prefPage==="appearance"?`<div class="pref-row"><span>界面主题</span>${themeStrip()}</div>`:
+    $("#prefs-content").innerHTML=`<h3>${prefPages[prefPage][0]}</h3>`+(prefPage==="general"?`<label class="pref-row">显示名称<input id="display-name" maxlength="32" value="${E(S.userName)}"></label><div class="pref-row"><span>我的头像</span><button class="user-avatar" data-act="avatar" title="选择本地图片" aria-label="更换我的头像">${avatarArt()}</button></div>${S.userAvatar?btn("clear-avatar","","恢复示例头像","恢复示例头像","quiet"):""}`:prefPage==="appearance"?appearanceRows():
       [["打开设置","Ctrl+,"],["搜索会话（首页）","Ctrl+K"],["发送 / 换行","Enter / Shift+Enter"],["关闭浮层","Esc"]].map(([name,key])=>`<div class="pref-row">${name}<kbd>${key}</kbd></div>`).join(""))+'<p class="caption" style="margin-top:16px">此处只修改本地演示稿。</p>'
   }
   function openSettings(){close();settingsContent();if(!$("#prefs").open)$("#prefs").showModal()}
@@ -926,7 +1024,7 @@
       <span class="caption">对话排版</span><div class="segments">${option("layout","classic","上一稿",S.layout)}${option("layout","yuqi","小宋提案",S.layout)}</div>
       <label class="caption" for="width">输入区最大宽度 · <output id="px">${S.width}</output> px</label><input class="tune" id="width" type="range" min="600" max="900" step="10" value="${S.width}">
       <label class="caption" for="hello">首页问候语</label><input id="hello" style="background:var(--tile);border:1px solid var(--line);border-radius:5px;padding:5px" value="${E(S.greeting)}"></div>
-      <div class="rule"></div><button class="export" data-act="export">${I("download")} 导出当前 HTML</button><p class="review-note">导出保留布局、草稿和头像。浏览器里手选的文件不会打包。</p>`,"原型选项")
+      <div class="rule"></div><button class="export" data-act="export">${I("download")} 导出当前 HTML</button><p class="review-note">导出包含布局、草稿、头像及选作壁纸的图片。不含预览文件和供应商接口地址。</p>`,"原型选项")
   }
   function exportHTML(){
     const clone=document.documentElement.cloneNode(true)
@@ -934,6 +1032,7 @@
     clone.querySelector("#snapshot").textContent=JSON.stringify({...S,pane}).replace(/</g,"\\u003c")
     for(const id of ["main","rail","icons","pop","notice","quick-hint","prefs-content","browser-stage","browser-note","side-kind","side-title","side-symbol","child-view"])clone.querySelector("#"+id).replaceChildren()
     clone.querySelector("#quick-hint").hidden=true
+    clone.querySelector("#user-wall").removeAttribute("src")
     const child=clone.querySelector("#child-view");child.hidden=true;delete child.dataset.id;delete child.dataset.key
     clone.querySelector(".browser-bar").replaceChildren();clone.querySelector("#browser-view").hidden=true;clone.querySelector("#inspector").hidden=true
     delete clone.querySelector("#workspace").dataset.pane
@@ -1007,7 +1106,11 @@
       case "avatar":$($("#prefs").open?"#prefs-avatar-file":"#avatar-file").click();break
       case "clear-avatar":updateAvatar("");settingsContent();break
       case "layout":S.layout=v;if(S.page==="home")enter(data()[0].id);else{arrangeThread();close(true)}break
-      case "theme":S.theme=v;attrs();document.querySelectorAll('[data-act="theme"]').forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===v)));if(type==="rail-appearance")close();break
+      case "scheme":S.colorScheme=v;applyColors();document.querySelectorAll('[data-act="scheme"]').forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.value===v)));if(type==="rail-appearance")close();break
+      case "palette":S.themeId=v;applyColors();settingsContent();$(".palette-list summary").focus({preventScroll:true});break
+      case "wall-pick":$("#wallpaper-file").dataset.value=v;$("#wallpaper-file").click();break
+      case "wall-remove":setWall(v,"");break
+      case "wall-sample":setWall(v,"sample");break
       case "go-preview":if(v==="home")openHome();else if(v==="chat")showPage("session","chat");else enter(data()[2].id);break
       case "export":exportHTML();break
     }
@@ -1017,6 +1120,7 @@
     if(el.id==="child-input"){S.drafts[childView.dataset.key]=el.value;$('[data-act="child-send"]').disabled=!el.value.trim()}
     if(el.matches(".search input")){S.query=el.value;$(".lanes").innerHTML=lanes()}
     if(el.id==="width"){S.width=Number(el.value);attrs();$("#px").value=S.width}
+    if(el.id==="wall-dim"){S.wallpaperDim=Number(el.value);applyBackground();$("#wall-percent").value=S.wallpaperDim+"%"}
     if(el.id==="hello"){S.greeting=el.value;if($(".greeting"))$(".greeting").textContent=S.greeting}
     if(el.id==="display-name"){S.userName=el.value;document.querySelectorAll(".user-turn").forEach(turn=>{turn.setAttribute("aria-label",myName()+" 的发言");$(".byline b",turn).textContent=myName()});if(!S.userAvatar)updateAvatar("")}
     if(el.id==="effort"){S.effort=Number(el.value);$("#effortValue").textContent=levels[S.effort];el.setAttribute("aria-valuetext",levels[S.effort]);updateModelChip()}
