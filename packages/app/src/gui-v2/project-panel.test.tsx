@@ -356,3 +356,159 @@ test("Escape closes the panel only from inside it and returns focus to the toggl
   expect(document.activeElement).toBe(toggle())
   expect(draft.value).toBe("draft text")
 })
+
+test("reopening keeps the tab, expanded folders and selected file while reloading their content", async () => {
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/file") {
+      const path = url.searchParams.get("path")
+      if (path === "") return Response.json([node("src", "src", "directory"), node("README.md", "README.md", "file")])
+      if (path === "src") return Response.json([node("app.ts", "src\\app.ts", "file")])
+      return Response.json([])
+    }
+    if (url.pathname === "/file/content") {
+      return Response.json({ type: "text", content: `text:${url.searchParams.get("path")}` })
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  await waitFor(() => !!row("project-panel-file", "README.md"))
+  const folder = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel-dir"][data-path="src"]')!
+  folder().click()
+  await waitFor(() => !!row("project-panel-file", "src\\app.ts"))
+  row("project-panel-file", "src\\app.ts")!.click()
+  await waitFor(
+    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
+  )
+
+  const pre = document.querySelector<HTMLElement>('[data-slot="file-text"]')!
+  pre.scrollTop = 81
+  pre.dispatchEvent(new Event("scroll"))
+  toggle().click()
+  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+
+  // 再打开：位置跟着列表回来（展开的文件夹、选中的文件），重内容按当前视图重读。
+  const before = requests.length
+  toggle().click()
+  await waitFor(() => folder()?.getAttribute("aria-expanded") === "true")
+  await waitFor(
+    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
+  )
+  expect(row("project-panel-file", "src\\app.ts")!.getAttribute("aria-current")).toBe("true")
+  expect(document.querySelector('[data-slot="file-text"]')?.scrollTop).toBe(81)
+  const after = requests.slice(before)
+  expect(after.filter((url) => url.pathname === "/file").map((url) => url.searchParams.get("path"))).toEqual([
+    "",
+    "src",
+  ])
+  expect(after.filter((url) => url.pathname === "/file/content").map((url) => url.searchParams.get("path"))).toEqual([
+    "src\\app.ts",
+  ])
+})
+
+test("reopening on the changes tab keeps the scope and restores a selection that is still listed", async () => {
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/session/ses_one/diff") {
+      return Response.json([
+        { file: "from-this-session.txt", additions: 2, deletions: 1, status: "modified" },
+        { file: "other.txt", additions: 0, deletions: 1, status: "deleted" },
+      ])
+    }
+    if (url.pathname === "/vcs/diff") {
+      return Response.json([{ file: "from-worktree.txt", additions: 0, deletions: 1 }])
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "from-worktree.txt"))
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  scope.value = "session"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
+  row("project-panel-change", "from-this-session.txt")!.click()
+
+  toggle().click()
+  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  toggle().click()
+  // 直接落回变更页与会话来源，不退回工作区；选中在列表回来后恢复。
+  expect(document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!.value).toBe("session")
+  await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
+  expect(row("project-panel-change", "from-this-session.txt")!.getAttribute("aria-current")).toBe("true")
+  expect(requests.filter((url) => url.pathname === "/vcs/diff")).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === "/session/ses_one/diff")).toHaveLength(2)
+})
+
+test("refresh keeps the change list and selection; a vanished file loses selection and a failed refresh keeps the list", async () => {
+  let listed = [
+    { file: "src/a.ts", additions: 1, deletions: 1, status: "modified" },
+    { file: "new.txt", additions: 3, deletions: 0, status: "added" },
+  ]
+  let mode: "ok" | "hold" | "fail" = "ok"
+  const held: Array<(response: Response) => void> = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs/diff") {
+      if (mode === "hold") return new Promise<Response>((resolve) => held.push(resolve))
+      if (mode === "fail") return new Response(null, { status: 500 })
+      return Response.json(listed)
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => document.querySelectorAll('[data-action="project-panel-change"]').length === 2)
+  row("project-panel-change", "src/a.ts")!.click()
+  const refresh = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-changes"]')!
+
+  // 刷新挂起：旧列表与选中留在原处，不闪成加载态。
+  mode = "hold"
+  refresh().click()
+  expect(refresh().disabled).toBe(true)
+  expect(document.querySelectorAll('[data-action="project-panel-change"]').length).toBe(2)
+  expect(row("project-panel-change", "src/a.ts")!.getAttribute("aria-current")).toBe("true")
+  await waitFor(() => held.length === 1)
+
+  row("project-panel-change", "new.txt")!.click()
+  held.shift()!(Response.json(listed))
+  await waitFor(() => !refresh().disabled)
+  expect(row("project-panel-change", "new.txt")!.getAttribute("aria-current")).toBe("true")
+  row("project-panel-change", "src/a.ts")!.click()
+  refresh().click()
+  await waitFor(() => held.length === 1)
+
+  // 新列表里没有它：解除选中，回到未选择提示。
+  listed = [
+    { file: "new.txt", additions: 3, deletions: 0, status: "added" },
+    { file: "src/c.ts", additions: 0, deletions: 2, status: "deleted" },
+  ]
+  for (const resolve of held.splice(0)) resolve(Response.json(listed))
+  await waitFor(() => !!row("project-panel-change", "src/c.ts") && !row("project-panel-change", "src/a.ts"))
+  expect(row("project-panel-change", "new.txt")!.getAttribute("aria-current")).toBeNull()
+  expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
+
+  // 刷新失败：错误与重试在列表上方，列表和选中都还在。
+  row("project-panel-change", "src/c.ts")!.click()
+  mode = "fail"
+  refresh().click()
+  await waitFor(() => !!document.querySelector('[data-action="project-panel-retry-changes"]'))
+  expect(document.querySelectorAll('[data-action="project-panel-change"]').length).toBe(2)
+  expect(row("project-panel-change", "src/c.ts")!.getAttribute("aria-current")).toBe("true")
+
+  // 重试成功后仍选中之前的文件。
+  mode = "ok"
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-retry-changes"]')!.click()
+  await waitFor(() => !document.querySelector('[data-action="project-panel-retry-changes"]'))
+  expect(row("project-panel-change", "src/c.ts")!.getAttribute("aria-current")).toBe("true")
+})

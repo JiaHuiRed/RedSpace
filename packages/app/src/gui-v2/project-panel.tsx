@@ -53,7 +53,15 @@ function diffRows(patch: string) {
 }
 
 // 工作区 patch 由服务端 vcs.diff 生成，这里只做行分类，不重算、不拼接正文。
-function DiffBody(props: { patch?: string }) {
+type ReadingOffset = { top: number }
+
+function restoreOffset(node: HTMLElement, position: ReadingOffset) {
+  queueMicrotask(() => {
+    if (node.isConnected) node.scrollTop = position.top
+  })
+}
+
+function DiffBody(props: { patch?: string; position: ReadingOffset }) {
   const rows = createMemo(() => diffRows(props.patch ?? ""))
   const hunks = createMemo(() => rows().some((row) => row.kind === "hunk"))
   return (
@@ -65,7 +73,12 @@ function DiffBody(props: { patch?: string }) {
         </p>
       }
     >
-      <pre class="gui-v2-project-pre gui-v2-project-diff" data-slot="diff">
+      <pre
+        class="gui-v2-project-pre gui-v2-project-diff"
+        data-slot="diff"
+        ref={(el) => restoreOffset(el, props.position)}
+        onScroll={(event) => (props.position.top = event.currentTarget.scrollTop)}
+      >
         <For each={rows()}>
           {(row) => (
             <span class="gui-v2-project-diff-line" data-kind={row.kind}>
@@ -188,7 +201,7 @@ function Folder(props: FolderProps) {
   )
 }
 
-function FileView(props: { file: FileState; onRetry: (path: string) => void }) {
+function FileView(props: { file: FileState; position: ReadingOffset; onRetry: (path: string) => void }) {
   const content = () => (props.file.status === "ready" ? props.file.content : undefined)
   const encoded = () => {
     const value = content()
@@ -257,7 +270,12 @@ function FileView(props: { file: FileState; onRetry: (path: string) => void }) {
                 </p>
               }
             >
-              <pre class="gui-v2-project-pre" data-slot="file-text">
+              <pre
+                class="gui-v2-project-pre"
+                data-slot="file-text"
+                ref={(el) => restoreOffset(el, props.position)}
+                onScroll={(event) => (props.position.top = event.currentTarget.scrollTop)}
+              >
                 {value.content}
               </pre>
             </Show>
@@ -270,12 +288,16 @@ function FileView(props: { file: FileState; onRetry: (path: string) => void }) {
 
 function ChangesView(props: {
   changes: ChangesState
+  position: ReadingOffset
   scope: ChangeScope
   onScope: (scope: ChangeScope) => void
   onRefresh: () => void
   onSelect: (path: string) => void
 }) {
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
+  // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
+  const initialLoad = () =>
+    props.changes.status === "idle" || (props.changes.status === "loading" && props.changes.items.length === 0)
   return (
     <>
       <div class="gui-v2-project-subhead" data-slot="changes-head">
@@ -300,7 +322,7 @@ function ChangesView(props: {
       </div>
       <p class="gui-v2-project-hint">{projectT(props.scope === "session" ? "changes.sessionHint" : "changes.hint")}</p>
       <Switch>
-        <Match when={props.changes.status === "idle" || props.changes.status === "loading"}>
+        <Match when={initialLoad()}>
           <p class="gui-v2-project-state" role="status">
             {projectT("changes.loading")}
           </p>
@@ -324,7 +346,7 @@ function ChangesView(props: {
           </p>
         </Match>
       </Switch>
-      <Show when={props.changes.status === "ready" && props.changes.items.length > 0}>
+      <Show when={props.changes.status !== "idle" && props.changes.items.length > 0}>
         <div class="gui-v2-project-changes" data-slot="changes-list">
           <ul class="gui-v2-project-changelist">
             <For each={props.changes.items}>
@@ -376,7 +398,7 @@ function ChangesView(props: {
                     </span>
                   </div>
                   <Show when={props.scope === "worktree"}>
-                    <DiffBody patch={item.patch} />
+                    <DiffBody patch={item.patch} position={props.position} />
                   </Show>
                 </>
               )}
@@ -408,6 +430,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
   const dirSeq = new Map<string, number>()
   let fileSeq = 0
   let changesSeq = 0
+  const filePosition = { top: 0 }
+  const diffPosition = { top: 0 }
 
   const owns = (signal: AbortSignal) => !disposed && controller.signal === signal && !signal.aborted
 
@@ -419,7 +443,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
     void props.client.file.list({ directory: props.directory, path }, { signal, throwOnError: true }).then(
       (result) => {
         if (!owns(signal) || dirSeq.get(path) !== seq) return
-        setState("tree", path, { status: "ready", entries: result.data ?? [] })
+        const entries = result.data ?? []
+        setState("tree", path, { status: "ready", entries })
+        for (const node of entries) {
+          if (node.type === "directory" && state.expanded[node.path] && !state.tree[node.path]) loadDir(node.path)
+        }
       },
       () => {
         if (!owns(signal) || dirSeq.get(path) !== seq) return
@@ -429,6 +457,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function readFile(path: string) {
+    if (path !== state.file.path) filePosition.top = 0
     const signal = controller.signal
     const seq = ++fileSeq
     setState("file", { status: "loading", path, content: undefined })
@@ -449,7 +478,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function loadChanges() {
     const signal = controller.signal
     const seq = ++changesSeq
-    setState("changes", { status: "loading", items: [], selected: undefined })
+    setState("changes", "status", "loading")
     const options = { signal, throwOnError: true } as const
     // The session endpoint has no single-file patch projection. Don't download an entire
     // multi-megabyte snapshot just to list filenames, or substitute the current worktree patch.
@@ -462,29 +491,46 @@ export function ProjectPanel(props: ProjectPanelProps) {
     void result.then(
       (items) => {
         if (!owns(signal) || seq !== changesSeq) return
-        setState("changes", { status: "ready", items })
+        // 用户在刷新期间也能切换文件，以提交时的选择为准。
+        const selected = state.changes.selected
+        setState("changes", {
+          status: "ready",
+          items,
+          selected: items.some((item) => item.file === selected) ? selected : undefined,
+        })
       },
       () => {
         if (!owns(signal) || seq !== changesSeq) return
-        setState("changes", { status: "error", items: [] })
+        // 失败只换状态：已有的列表与选中留在原处，重试成功后再按路径恢复。
+        setState("changes", "status", "error")
       },
     )
   }
 
-  function resetData() {
+  // 关闭面板只放下重内容（目录、正文、变更列表）；tab、来源、展开与选中是轻量位置，
+  // 留给下次打开。换了目录或会话才连位置一起清。
+  function releaseContent() {
     dirSeq.clear()
     fileSeq++
     changesSeq++
     setState("tree", reconcile({}))
-    setState("expanded", reconcile({}))
-    setState("file", { status: "idle", path: undefined, content: undefined })
-    setState("changes", { status: "idle", items: [], selected: undefined })
+    setState("file", { status: "idle", content: undefined })
+    setState("changes", { status: "idle", items: [] })
+  }
+
+  function loadTab() {
+    if (state.tab === "changes") {
+      if (state.changes.status === "idle") loadChanges()
+    } else if (!state.tree[""]) {
+      loadDir("")
+      if (state.file.path) readFile(state.file.path)
+    }
   }
 
   function openPanel() {
     if (state.open) return
-    setState({ open: true, tab: "files", scope: "worktree" })
-    loadDir("")
+    setState("open", true)
+    loadTab()
   }
 
   function closePanel(refocus = false) {
@@ -492,7 +538,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     controller.abort()
     controller = new AbortController()
     setState("open", false)
-    resetData()
+    releaseContent()
     if (refocus) toggleRef?.focus()
   }
 
@@ -504,9 +550,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function selectTab(tab: Tab) {
     if (state.tab === tab) return
     setState("tab", tab)
-    if (!state.open) return
-    if (tab === "files" && !state.tree[""]) loadDir("")
-    if (tab === "changes" && state.changes.status === "idle") loadChanges()
+    if (state.open) loadTab()
   }
 
   function toggleDir(path: string) {
@@ -516,6 +560,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function selectChange(path: string) {
+    if (path !== state.changes.selected) diffPosition.top = 0
     setState("changes", "selected", path)
   }
 
@@ -552,10 +597,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
         // 目标一换就撤销上一目标的所有在途请求与缓存；仍打开时按当前视图重新取。
         controller.abort()
         controller = new AbortController()
-        resetData()
-        if (!state.open) return
-        if (state.tab === "files") loadDir("")
-        else loadChanges()
+        releaseContent()
+        setState("expanded", reconcile({}))
+        setState("file", "path", undefined)
+        setState("changes", "selected", undefined)
+        filePosition.top = diffPosition.top = 0
+        if (state.open) loadTab()
       },
       { defer: true },
     ),
@@ -635,7 +682,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 />
               </nav>
               <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>
-                <FileView file={state.file} onRetry={readFile} />
+                <FileView file={state.file} position={filePosition} onRetry={readFile} />
               </div>
             </div>
           </div>
@@ -648,9 +695,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
           >
             <ChangesView
               changes={state.changes}
+              position={diffPosition}
               scope={state.scope}
               onScope={(scope) => {
                 setState("scope", scope)
+                setState("changes", { items: [], selected: undefined })
+                diffPosition.top = 0
                 loadChanges()
               }}
               onRefresh={loadChanges}
