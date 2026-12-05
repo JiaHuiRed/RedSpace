@@ -9,6 +9,7 @@ const emptyList = new Set([
   "/formatter",
   "/permission",
   "/question",
+  "/provider/quota",
   "/vcs/status",
   "/vcs/diff",
   // 261013 Red soul 列表未 mock 时会吃到下方兜底的 {}，组件里 soulList.data?.find

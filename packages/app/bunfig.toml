@@ -1,3 +1,6 @@
 [test]
 root = "./src"
 preload = ["./happydom.ts", "./solid-jsx-preload.ts"]
+
+[loader]
+".svg" = "file"
