@@ -162,12 +162,7 @@ function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: 
   const { open, toggle } = foldState(props.view, props.part.id, false)
   return (
     <div class="session-reader-fold" data-slot="reasoning">
-      <button
-        type="button"
-        class="session-reader-toggle"
-        aria-expanded={open()}
-        onClick={toggle}
-      >
+      <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
         <span class="session-reader-fold-label">{t("reader.reasoning")}</span>
         <span class="session-reader-chevron" aria-hidden="true">
           ▸
@@ -369,12 +364,7 @@ function ToolFold(props: {
 
   return (
     <div class="session-reader-fold" data-slot="tool" data-status={status()}>
-      <button
-        type="button"
-        class="session-reader-toggle"
-        aria-expanded={open()}
-        onClick={toggle}
-      >
+      <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
         <span class="session-reader-tool-name">{props.part.tool}</span>
         <Show when={title()}>
           <span class="session-reader-tool-title">{title()}</span>

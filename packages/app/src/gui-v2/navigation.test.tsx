@@ -432,7 +432,9 @@ test("a workspace missing from the snapshot waits for the refresh before it is r
   expect(document.querySelector('main [role="alert"]')).toBeNull()
   expect(document.querySelector('main [data-action="retry"]')).toBeNull()
   finish()
-  await waitFor(() => (document.querySelector('main [role="alert"]')?.textContent ?? "").includes("no longer available"))
+  await waitFor(() =>
+    (document.querySelector('main [role="alert"]')?.textContent ?? "").includes("no longer available"),
+  )
 })
 
 test("a directory refresh does not remount the session view; only a real identity change does", async () => {

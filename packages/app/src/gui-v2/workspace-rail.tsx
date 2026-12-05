@@ -104,12 +104,7 @@ function RecentLinks(props: RailProps & { recents: Recents }) {
     if (!all) return []
     const owners = new Map(props.items.map((item) => [item.id, item]))
     return all.flatMap((row) => {
-      if (
-        row.parentID ||
-        row.time?.archived != null ||
-        !row.directory ||
-        (row.mode === "chat") !== (target === "chat")
-      )
+      if (row.parentID || row.time?.archived != null || !row.directory || (row.mode === "chat") !== (target === "chat"))
         return []
       const owner = owners.get(target === "chat" ? (row.companionID ?? "") : row.projectID)
       if (!owner || (props.owner && owner.id !== props.owner.id)) return []

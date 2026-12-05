@@ -218,7 +218,8 @@ const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() 
 
 export function SessionReader(props: SessionReaderProps) {
   // 阅读意图、锚行与展开状态存在组件外：离开再回来时恢复（审计 F02）。新建草稿没有历史，不记。
-  const view = props.draft || !props.sessionID ? undefined : sessionView(props.serverKey, props.directory, props.sessionID)
+  const view =
+    props.draft || !props.sessionID ? undefined : sessionView(props.serverKey, props.directory, props.sessionID)
   // 视口只由这里滚动：stick=true 表示跟尾部；用户上翻后变为 false，流式增长不拉回。
   // feed 只读取这个既有意图：满窗读历史时保住已有行，标 newer，等显式回底再换尾窗。
   let stick = view?.follow ?? true
@@ -380,9 +381,7 @@ export function SessionReader(props: SessionReaderProps) {
   function findRow(id: string) {
     const element = viewport
     return element
-      ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find(
-          (row) => row.dataset.rowId === id,
-        )
+      ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find((row) => row.dataset.rowId === id)
       : undefined
   }
 

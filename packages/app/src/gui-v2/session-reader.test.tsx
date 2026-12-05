@@ -592,7 +592,10 @@ test("an anchor outside the first window loads older pages until it is found", a
 test("an anchor for a message that is gone falls back to following the latest", async () => {
   const geometry = mockGeometry({ msg_a: [0, 1000] })
   try {
-    Object.assign(sessionView(serverKey, directory, sessionID), { follow: false, anchor: { id: "msg_gone", offset: 0 } })
+    Object.assign(sessionView(serverKey, directory, sessionID), {
+      follow: false,
+      anchor: { id: "msg_gone", offset: 0 },
+    })
     const view = await mount(fakeFeed({ rows: [row("msg_a", "user", "A_TEXT")] }))
     try {
       await waitFor(() => lastFeedOptions?.following?.() === true, "the fallback to the latest")
