@@ -276,7 +276,8 @@ export function Markdown(
       const base = src.key ?? checksum(src.text)
       const parsed = streamMarkdown(src.text, src.streaming, src.key).map((block, index) => {
         const hash = blockChecksum(block)
-        const key = base ? `${base}:${index}:${block.mode}` : hash
+        const blockKey = base ? `${base}:${index}:${block.mode}` : hash
+        const key = blockKey && marked.deferMedia ? `defer-media:${blockKey}` : blockKey
 
         if (key && hash) {
           const cached = cache.get(key)

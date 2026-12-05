@@ -173,13 +173,26 @@ export type MarkdownParseOptions = {
 
 export const { use: useMarked, provider: MarkedProvider } = createSimpleContext({
   name: "Marked",
-  init: () => {
+  init: (props: { deferMedia?: boolean }) => {
+    const deferMedia = props.deferMedia === true
     // 260802 Red: marked → markdown-it（marked 对长文本 O(n²)，50KB 纯文本 587ms → 1.2ms）
     const md = new MarkdownIt({
-      html: true,
+      html: !deferMedia,
       linkify: true,
     })
     md.use(taskLists, { enabled: false, label: false })
+    if (deferMedia) {
+      // A transcript is not consent to fetch an author's URLs. Let MarkdownIt resolve
+      // actual image tokens (including references), without rewriting code or literal text.
+      md.renderer.rules.image = (tokens, index, options, env, self) => {
+        const token = tokens[index]
+        const src = token.attrGet("src") ?? ""
+        const alt = md.utils.escapeHtml(self.renderInlineAsText(token.children ?? [], options, env))
+        if (!/^https?:\/\//i.test(src)) return alt
+        const url = md.utils.escapeHtml(src)
+        return `<a href="${url}" data-image-preview="true" data-image-alt="${alt}">${alt || url}</a>`
+      }
+    }
 
     // 260812 Red: 剥离命名空间 XML 标签残留（如 </antml:thinking_mode>），
     // markdown-it 不识别带冒号的标签名，会当普通文本原文显示 → 界面上"思考标签泄露"。
@@ -203,6 +216,7 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
     }
 
     return {
+      deferMedia,
       async parse(markdown: string, opts?: MarkdownParseOptions): Promise<string> {
         const html = md.render(stripNamespacedTags(markdown))
         const withMath = await renderMathExpressions(html)
