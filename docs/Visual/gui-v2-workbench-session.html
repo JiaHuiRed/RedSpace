@@ -87,6 +87,23 @@
   .artifact:hover { background:var(--hover); }
   .artifact .open-hint { display:inline-flex; align-items:center; gap:3px; color:var(--muted); }
   .artifact .open-hint .i { width:11px; height:11px; }
+  .child-calls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .child-call { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:4px 8px; border-radius:7px; color:var(--muted); background:var(--tile); font-size:12px; }
+  .child-call:hover,.child-call[aria-expanded="true"] { color:var(--ink); background:var(--hover); }
+  .child-call .i { width:14px; height:14px; } .child-call small { color:var(--faint); }
+  #child-view { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .child-log { flex:1; min-height:0; overflow:auto; padding:clamp(12px,2vw,28px); }
+  .child-log-inner { width:min(100%,62ch); margin-inline:auto; display:grid; gap:18px; }
+  .child-log article { min-width:0; font-size:14px; line-height:1.75; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .child-log article .byline { color:var(--faint); margin-bottom:5px; }
+  .child-request { justify-self:end; max-width:90%; }
+  .child-request p { background:var(--tile); border:1px solid var(--line); padding:8px 12px; border-radius:12px 12px 4px 12px; }
+  .child-answer details { margin-top:8px; color:var(--muted); font-size:12px; }
+  .child-answer summary { cursor:pointer; }
+  .child-dock { flex:none; padding:8px clamp(10px,2vw,24px) 14px; border-top:1px solid var(--line); }
+  .child-dock label { display:block; margin-bottom:4px; font-size:12px; color:var(--muted); }
+  .child-dock>div { display:flex; align-items:end; gap:8px; padding:5px; border:1px solid var(--line); border-radius:10px; background:var(--dock); }
+  .child-dock textarea { flex:1; min-width:0; min-height:34px; width:100%; resize:vertical; max-height:12vh; padding:5px; background:none; border:0; }
   @container inline-browser (max-width:380px) { .browser-location { flex:1 0 100%; order:1; margin:2px 0 0; } .browser-bar [data-act="choose-html"] { margin-left:auto; } }
   @container workspace (max-width:740px) {
     #workspace[data-pane]>#main { width:100%; height:calc(100% - var(--side-share)); }
@@ -325,6 +342,7 @@
         <footer id="browser-note" class="browser-foot" role="status"></footer>
         <input id="html-file" type="file" accept=".html,.htm,text/html" aria-label="打开本地 HTML" hidden>
       </section>
+      <section id="child-view" aria-label="子代理对话" hidden></section>
     </aside>
   </div>
 </div>
@@ -395,7 +413,7 @@
     records().find(r=>r.id===S.thread) || {id:S.thread,title:S.thread==="archive"?"旧版输入区的间距":"工作台首页与对话布局"}
   const draftKey=()=>S.mode==="chat"?"chat":S.page==="home"?"new:"+S.project:conversation().id
   let trigger=null, type="", browse=S.provider, tipTimer
-  const main=$("#main"),pop=$("#pop"),workspace=$("#workspace"),inspector=$("#inspector"),browser=$("#browser-view")
+  const main=$("#main"),pop=$("#pop"),workspace=$("#workspace"),inspector=$("#inspector"),browser=$("#browser-view"),childView=$("#child-view")
   function note(text){ clearTimeout(tipTimer); $("#notice").textContent=text; $("#notice").hidden=false; tipTimer=setTimeout(()=>$("#notice").hidden=true,2000) }
   function close(refocus=false){ pop.hidden=true; pop.replaceChildren(); type=""; if(trigger){ trigger.setAttribute("aria-expanded","false"); if(refocus&&trigger.isConnected)trigger.focus({preventScroll:true}) } trigger=null }
   function attrs(){ document.documentElement.dataset.theme=S.theme; document.documentElement.style.setProperty("--compose",S.width+"px"); $("#app").dataset.expanded=String(S.rail); $("#where").textContent=S.mode==="chat"?"Chat":"Code" }
@@ -488,7 +506,12 @@
   const capTabs={review:"审查",context:"上下文",outline:"轮次",plan:"计划",status:"状态"}
   const sampleTools=[["读取","session-reader.tsx"],["读取","message-timeline.tsx"],["检查","选区回归"]]
   const samplePage={name:"选区回放.html",text:()=>$("#reading-demo").innerHTML}
+  const children={
+    trace:{agent:"Explore",title:"定位选区更新",task:"找出回复增长时，哪一步会换掉已经选中的段落。",result:"问题在完成态的全文校正。已经读完的段落也跟着替换，浏览器的选区就失去了原来的文本节点。",steps:["读取消息时间线","对照完成态的段落更新"]},
+    verify:{agent:"Execute",title:"复验连续输出",task:"保留一段选区，继续追加输出，再试一次复制。",result:"新段落追加在末尾。第一段的文本节点和选区都还在；复制得到的仍是刚才选中的文字。",steps:["选中第一段","追加一段输出","核对复制文本"]}
+  }
   const hasSamplePage=()=>S.mode==="code"&&S.thread==="RedCode:0"
+  const childCalls=()=>`<div class="child-calls" aria-label="本轮子代理"><span class="caption">子代理</span>${Object.entries(children).map(([id,c])=>`<button class="child-call" data-act="open-child" data-value="${id}" aria-controls="inspector" aria-expanded="${workspace.dataset.pane==="child"&&childView.dataset.id===id}" title="在侧栏查看 ${c.agent} 的对话">${I("branch")}<small>${c.agent}</small>${c.title}${I("right")}</button>`).join("")}</div>`
   const artifact=()=>`<button class="artifact" data-act="preview-html" aria-controls="inspector" title="在侧栏预览 ${samplePage.name}">${I("file")}${samplePage.name}<span class="open-hint">预览${I("panel")}</span></button>`
   const samplePlan=["定位更新的段落","验证选区与复制","确认大屏阅读手感"]
   const isNewThread=()=>conversation().id.startsWith("demo-")
@@ -555,11 +578,11 @@
     const example=isChat?["小宋，今天先歇会儿？","行啊，哥。今天剩下的那点代码不会长腿跑掉。你是想聊两句，还是先去吃口热的？"]:
       S.project==="RedCode"&&idx>=0?examples[idx]:[`一起看看「${c.title}」吧。`,"先把想改的地方说清楚，再决定怎么做。你可以在下面接着写。"]
     const turns=(S.sent[c.id]||[]).map(localTurn).join("")
-    const tools=isChat?[]:hasSamplePage()?[...sampleTools,["写入",samplePage.name]]:sampleTools
+    const tools=isChat?[]:hasSamplePage()?[...sampleTools,...Object.values(children).map(c=>["委派",c.title]),["写入",samplePage.name]]:sampleTools
     return `<section class="thread"><header class="thread-head">${icon("home","back","返回工作台")}<span class="project-name caption">${isChat?"伙伴":E(S.project)} /</span><h1>${E(c.title)}</h1>
       ${isChat?"":`<button class="quiet capsule-entry" data-act="cap-toggle" aria-label="会话胶囊" aria-controls="capsule-zone" aria-expanded="${S.side}" title="会话胶囊">${I("panel")}<span>胶囊</span></button>`}</header><div class="thread-body"><div class="conversation"><div class="scroll"><div class="messages"><div class="date">今天</div>
       ${isNew?"":`${userTurn(example[0])}<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b> <span>19:42</span></div>
-      ${isChat?"":`<details ${S.toolOpen?"open":""}><summary>执行记录</summary><p>${tools.map(([verb,name])=>`${verb}　${E(name)}`).join("<br>")}</p></details>`}<p class="answer">${E(example[1])}</p>${hasSamplePage()?artifact():""}${turnMeta(isChat?null:"RedMind","GPT-6.2 Astra",isChat?8:138,tools)}</article>`}${turns}</div></div>
+      ${isChat?"":`<details ${S.toolOpen?"open":""}><summary>执行记录</summary><p>${tools.map(([verb,name])=>`${verb}　${E(name)}`).join("<br>")}</p></details>`}<p class="answer">${E(example[1])}</p>${hasSamplePage()?childCalls()+artifact():""}${turnMeta(isChat?null:"RedMind","GPT-6.2 Astra",isChat?8:138,tools)}</article>`}${turns}</div></div>
       <div class="dock-wrap"><div class="dock">${composer()}<p class="dock-note">Enter 发送 · Shift+Enter 换行</p></div></div></div>
       ${isChat?"":'<button class="cap-shade" data-act="cap-toggle" tabindex="-1" aria-label="关闭胶囊"></button><aside id="capsule-zone" class="capsule-zone" aria-label="会话工具区"></aside>'}</div></section>`
   }
@@ -594,19 +617,51 @@
     if(e.key!==less&&e.key!==more)return;e.preventDefault();share(S.sideShare+(e.key===more?2:-2))
   })
   const paneSize=new ResizeObserver(()=>divider.setAttribute("aria-orientation",stacked()?"horizontal":"vertical"))
+  const childPositions=new Map()
+  function releaseChild(){
+    if(!childView.dataset.key)return
+    childPositions.set(childView.dataset.key,$(".child-log",childView).scrollTop)
+    childView.replaceChildren();delete childView.dataset.key;delete childView.dataset.id
+    main.querySelectorAll('[data-act="open-child"][aria-expanded="true"]').forEach(el=>el.setAttribute("aria-expanded","false"))
+  }
+  function childBubble(name,text,request){
+    return `<article class="${request?"child-request":"child-answer"}"><div class="byline"><b>${E(name)}</b></div><p>${E(text)}</p></article>`
+  }
+  const childFollowup=(text,c)=>childBubble(myName(),text,true)+childBubble(c.agent,"补充已记在这条子任务里。此处为本地演示。",false)
+  function openChild(id,from){
+    const c=children[id];if(!hasSamplePage()||!c)return
+    if(childView.dataset.id===id&&!childView.hidden)return
+    releaseChild();showSide("child",`子代理对话 / ${c.agent}`,"branch",from)
+    const key=`child:${conversation().id}:${id}`,draft=S.drafts[key]||""
+    childView.dataset.id=id;childView.dataset.key=key;$("#side-title").textContent=c.title
+    main.querySelector(`[data-act="open-child"][data-value="${id}"]`).setAttribute("aria-expanded","true")
+    childView.innerHTML=`<div class="child-log" tabindex="0" aria-label="${c.agent} 的消息记录"><div class="child-log-inner">${childBubble("雨琦 · 派发任务",c.task,true)}<article class="child-answer"><div class="byline">${I("branch")}<b>${c.agent}</b><span>已完成</span></div><p>${E(c.result)}</p><details><summary>执行记录 · ${c.steps.length} 步</summary>${c.steps.map(s=>`<p>${E(s)}</p>`).join("")}</details></article>${(S.sent[key]||[]).map(text=>childFollowup(text,c)).join("")}</div></div>
+      <div class="child-dock"><label for="child-input">补充给 ${c.agent}</label><div><textarea rows="1" id="child-input" placeholder="只发到这条子任务…">${E(draft)}</textarea><button class="send" data-act="child-send" aria-label="发送给 ${c.agent}" ${draft.trim()?"":"disabled"}>${I("send")}</button></div></div>`
+    $(".child-log",childView).scrollTop=childPositions.get(key)||0
+  }
+  function sendChild(){
+    const key=childView.dataset.key,c=children[childView.dataset.id],text=(S.drafts[key]||"").trim()
+    if(!c||!text)return
+    ;(S.sent[key]??=[]).push(text);delete S.drafts[key]
+    $(".child-log-inner",childView).insertAdjacentHTML("beforeend",childFollowup(text,c))
+    const input=$("#child-input");input.value="";$('[data-act="child-send"]').disabled=true
+    const log=$(".child-log",childView);log.scrollTop=log.scrollHeight;input.focus({preventScroll:true})
+  }
   function showSide(kind,category,glyph,from){
+    if(workspace.dataset.pane==="browser"&&kind!=="browser")releasePage()
+    if(workspace.dataset.pane==="child"&&kind!=="child")releaseChild()
     if(from&&!inspector.contains(from))sideFrom=from
     if(inspector.hidden){
       if(S.rail&&matchMedia("(max-width:820px)").matches){S.rail=false;attrs();rail()}
       inspector.hidden=false;share(S.sideShare);paneSize.observe(workspace)
     }
-    workspace.dataset.pane=kind;browser.hidden=kind!=="browser"
+    workspace.dataset.pane=kind;browser.hidden=kind!=="browser";childView.hidden=kind!=="child"
     $("#side-symbol").innerHTML=I(glyph);$("#side-kind").textContent=category
     $('#rail [data-act="browser"]').setAttribute("aria-pressed",String(!browser.hidden))
   }
   function closeSide(restore=true){
     if(inspector.hidden)return
-    releasePage();paneSize.disconnect();inspector.hidden=true;browser.hidden=true;delete workspace.dataset.pane
+    releasePage();releaseChild();paneSize.disconnect();inspector.hidden=true;browser.hidden=true;childView.hidden=true;delete workspace.dataset.pane
     $('#rail [data-act="browser"]').setAttribute("aria-pressed","false")
     if(restore)(sideFrom?.isConnected?sideFrom:$("textarea",main))?.focus({preventScroll:true})
     sideFrom=null
@@ -699,9 +754,10 @@
   }
   function exportHTML(){
     const clone=document.documentElement.cloneNode(true)
-    const pane=browser.hidden?null:visits[visit]===samplePage?"sample":"browser"
+    const pane=!childView.hidden?childView.dataset.id:browser.hidden?null:visits[visit]===samplePage?"sample":"browser"
     clone.querySelector("#snapshot").textContent=JSON.stringify({...S,pane}).replace(/</g,"\\u003c")
-    for(const id of ["main","rail","icons","pop","notice","prefs-content","browser-stage","browser-note","side-kind","side-title","side-symbol"])clone.querySelector("#"+id).replaceChildren()
+    for(const id of ["main","rail","icons","pop","notice","prefs-content","browser-stage","browser-note","side-kind","side-title","side-symbol","child-view"])clone.querySelector("#"+id).replaceChildren()
+    const child=clone.querySelector("#child-view");child.hidden=true;delete child.dataset.id;delete child.dataset.key
     clone.querySelector(".browser-bar").replaceChildren();clone.querySelector("#browser-view").hidden=true;clone.querySelector("#inspector").hidden=true
     delete clone.querySelector("#workspace").dataset.pane
     clone.querySelector("#prefs").removeAttribute("open")
@@ -723,6 +779,8 @@
       case "chat":showPage("session","chat");break
       case "browser":if(browser.hidden)openBrowser(null,el);else closeSide();break
       case "preview-html":openBrowser(samplePage,el);break
+      case "open-child":openChild(v,el);break
+      case "child-send":sendChild();break
       case "choose-html":$("#html-file").click();break
       case "side-close":closeSide();break
       case "browser-back":visit--;loadBrowserPage();break
@@ -768,7 +826,8 @@
     }
   })
   document.addEventListener("input",e=>{const el=e.target
-    if(el.matches("textarea")){S.drafts[draftKey()]=el.value;$('[data-act="send"]').disabled=!el.value.trim()&&!S.attachments[draftKey()]}
+    if(el.matches("#main .composer textarea")){S.drafts[draftKey()]=el.value;$('[data-act="send"]',main).disabled=!el.value.trim()&&!S.attachments[draftKey()]}
+    if(el.id==="child-input"){S.drafts[childView.dataset.key]=el.value;$('[data-act="child-send"]').disabled=!el.value.trim()}
     if(el.matches(".search input")){S.query=el.value;$(".lanes").innerHTML=lanes()}
     if(el.id==="width"){S.width=Number(el.value);attrs();$("#px").value=S.width}
     if(el.id==="hello"){S.greeting=el.value;if($(".greeting"))$(".greeting").textContent=S.greeting}
@@ -789,18 +848,19 @@
     }
     if(e.key==="Escape"){if(!pop.hidden){if($("#providerZone")?.children.length){$("#providerZone").replaceChildren();$("#modelBody").hidden=false;$('[data-act="providers"]').focus()}else close(true)}else if(S.rail){S.rail=false;attrs();rail();$('#rail [data-act="sidebar"]').focus()}return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="k"&&S.page==="home"){e.preventDefault();close();$(".search input").focus()}
-    if(e.key==="Enter"&&!e.shiftKey&&e.target.matches("textarea")){e.preventDefault();send()}
+    if(e.key==="Enter"&&!e.shiftKey&&e.target.matches("textarea")){e.preventDefault();if(e.target.id==="child-input")sendChild();else send()}
   })
   window.addEventListener("resize",()=>{if(!pop.hidden){if(type==="model"){pop.innerHTML=modelBody()}position()}})
   main.addEventListener("scroll",()=>{if(!pop.hidden&&type!=="review")close()})
   function previewLink(){
-    if(!["#yuqi","#classic","#preview"].includes(location.hash))return false
+    if(!["#yuqi","#classic","#preview","#subagent"].includes(location.hash))return false
     S.layout=location.hash==="#classic"?"classic":"yuqi";enter(data()[0].id)
     if(location.hash==="#preview")openBrowser(samplePage,$('.reply [data-act="preview-html"]'))
+    if(location.hash==="#subagent")openChild("trace",$('[data-act="open-child"][data-value="trace"]'))
     return true
   }
   window.addEventListener("hashchange",previewLink)
-  if(!previewLink()){render();if(S.pane==="sample"||S.pane==="browser")openBrowser(S.pane==="sample"?samplePage:null,$('#rail [data-act="browser"]'))}
+  if(!previewLink()){render();if(S.pane==="sample"||S.pane==="browser")openBrowser(S.pane==="sample"?samplePage:null,$('#rail [data-act="browser"]'));else if(Object.hasOwn(children,S.pane))openChild(S.pane,main.querySelector(`[data-act="open-child"][data-value="${S.pane}"]`))}
 })()
 </script>
 </body>
