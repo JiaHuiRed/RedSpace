@@ -8,6 +8,12 @@
 //   --cdp <port>      attach to an already-running V2 window (kept for a later
 //                     isolated-desktop run; not used by the windowless runner).
 //
+// The host launch/attach step describes itself once in `result.evidence`:
+// transport, verified runtime, native window visibility (with its source),
+// renderer fingerprint and the fixture bridge. Every stop-after branch reports
+// that same object. Fields the driver cannot confirm are "unknown" and are
+// never inferred from CDP attachment.
+//
 // The caller owns process launch, the isolated home/database and the loopback
 // model. The driver verifies the product UI against real APIs, SQLite and the
 // session database:
@@ -40,13 +46,15 @@
 // Isolation: refuses any home/fixture Git root outside one gui-v2-workflow-*
 // scratch root; verifies the profile path, sidecar origin, backend home and
 // every project worktree. Never prints headers, credentials, prompt text or
-// assistant text; results are booleans, counts, durations and screenshot paths.
+// assistant text; results are booleans, counts, durations, screenshot paths and
+// bounded host metadata (transport, runtime, visibility, renderer assets).
 //
 // Usage:
 //   node desktop-workspace-entry.ts --url <pageUrl> --sidecar-origin <origin> \
 //     --home <testHome> --fixture <fixtureGitRoot> --mock <port> --db <sqlitePath> \
 //     --manifest <fixture.json> [--result <file>] [--screenshots <dir>] \
 //     [--viewport 1280x800] [--narrow 430x760] [--stop-after home|folder|history|draft|send|all]
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -68,6 +76,23 @@ type Options = {
   narrow: { width: number; height: number }
   bridgeFolder?: string
   stopAfter: "home" | "folder" | "history" | "draft" | "send" | "all"
+}
+
+// One shared description of the host that produced a result. The launch and
+// attach steps fill it once; every stop-after branch reports the same object.
+type HostTransport = "launch-headless" | "cdp-attach"
+
+type HostEvidence = {
+  transport: HostTransport
+  runtime: { name: "chromium" | "electron" | "unknown"; userAgent: string; evidence: string }
+  nativeWindow: { visible: boolean | "unknown"; evidence: string }
+  renderer: { url: string; assets: string[]; fingerprint: string | null; fingerprintSource: string }
+  bridge: {
+    kind: "fixture-minimal-window-api" | "observed-window-api" | "missing"
+    evidence: string
+  }
+  sidecar: "real isolated core server"
+  note: string
 }
 
 type Workspace = { directory: string; slug: string; displayName: string }
@@ -366,7 +391,7 @@ async function attach(cdpPort: number) {
     await browser.close()
     fail(`Expected exactly one V2 window, found ${windows.length}`)
   }
-  return { browser, page: windows[0]! }
+  return { browser, page: windows[0]!, transport: "cdp-attach" as const }
 }
 
 // The staged packaged renderer expects the desktop preload contract. The
@@ -409,7 +434,105 @@ async function launchHeadless(options: Options) {
   )
   const page = await context.newPage()
   await page.goto(options.pageUrl!, { waitUntil: "domcontentloaded" })
-  return { browser, page }
+  return { browser, page, transport: "launch-headless" as const }
+}
+
+// Describes the host once, from what this driver can actually observe. The
+// same object is reported by every stop-after branch. Native window visibility
+// stays "unknown" unless the transport itself proves it; attaching over CDP
+// only proves a page exists, not that its window is visible.
+async function hostEvidence(page: Page, transport: HostTransport): Promise<HostEvidence> {
+  const observed = await page.evaluate(() => {
+    const scope = window as Window & { api?: { awaitInitialization?: unknown } }
+    const api = scope.api
+    const assets = Array.from(
+      new Set(
+        Array.from(document.querySelectorAll("script[src], link[href]"))
+          .map((element) => element.getAttribute("src") ?? element.getAttribute("href") ?? "")
+          .map((value) => value.split(/[\\/]/).pop() ?? value)
+          .filter((name) => /^.+?-[A-Za-z0-9_-]{8}\.(?:js|css)$/i.test(name)),
+      ),
+    ).sort()
+    return {
+      userAgent: navigator.userAgent,
+      apiInit: typeof api?.awaitInitialization === "function",
+      assets,
+    }
+  })
+
+  // Report the page URL without its query or hash: the Web V2 entry can carry
+  // a one-time URL credential that must never reach logs or result files.
+  const url = new URL(page.url())
+  const rendererUrl = `${url.protocol}//${url.host}${url.pathname}`
+  const electron = /Electron\/([\d.]+)/i.exec(observed.userAgent)
+  const chromium = /(HeadlessChrome|Chrome)\/([\d.]+)/i.exec(observed.userAgent)
+  const runtime: HostEvidence["runtime"] =
+    transport === "launch-headless"
+      ? {
+          name: "chromium",
+          userAgent: observed.userAgent,
+          evidence: "this driver launched Chromium through Playwright with headless: true",
+        }
+      : electron
+        ? {
+            name: "electron",
+            userAgent: observed.userAgent,
+            evidence: `navigator.userAgent reports Electron/${electron[1]}`,
+          }
+        : chromium
+          ? {
+              name: "chromium",
+              userAgent: observed.userAgent,
+              evidence: `navigator.userAgent reports ${chromium[1]}/${chromium[2]}`,
+            }
+          : {
+              name: "unknown",
+              userAgent: observed.userAgent,
+              evidence: "navigator.userAgent does not identify Chromium or Electron",
+            }
+  const fingerprint = observed.assets.length
+    ? `sha256:${createHash("sha256").update(observed.assets.join("\n")).digest("hex").slice(0, 16)}`
+    : null
+  return {
+    transport,
+    runtime,
+    nativeWindow:
+      transport === "launch-headless"
+        ? { visible: false, evidence: "headless launch; this transport creates no native window" }
+        : {
+            visible: "unknown",
+            evidence: "CDP attachment does not report native window visibility; the host/runner must record it",
+          },
+    renderer: {
+      url: rendererUrl,
+      assets: observed.assets,
+      fingerprint,
+      fingerprintSource: observed.assets.length
+        ? "sha256 of the content-hashed script/stylesheet asset names in the page"
+        : "no content-hashed build assets in the page",
+    },
+    bridge:
+      transport === "launch-headless"
+        ? {
+            kind: "fixture-minimal-window-api",
+            evidence:
+              "injected by this driver with addInitScript (awaitInitialization, getLogDirectories, openDirectoryPicker, writeAttachment)",
+          }
+        : observed.apiInit
+          ? {
+              kind: "observed-window-api",
+              evidence: "window.api.awaitInitialization observed in the attached page; this driver did not inject it",
+            }
+          : {
+              kind: "missing",
+              evidence: "window.api.awaitInitialization is not present in the attached page",
+            },
+    sidecar: "real isolated core server",
+    note:
+      transport === "launch-headless"
+        ? "headless Chromium rendered the packaged renderer; not Electron, native-window or native-IME acceptance"
+        : "attached V2 page; runtime identity comes from the page user agent and native window visibility is not established by CDP",
+  }
 }
 
 async function readBinding(page: Page, options: Options): Promise<Binding> {
@@ -846,6 +969,8 @@ async function main() {
   const { browser, page } = host
   const result: Record<string, unknown> = {}
   try {
+    const evidence = await hostEvidence(page, host.transport)
+    result.evidence = evidence
     const binding = await readBinding(page, options)
     const setup = await prepareWorkspaces(binding, manifest)
     await forceDarkAndReload(page)
@@ -906,16 +1031,7 @@ async function main() {
       searchScreenshot: searchShot,
       durationMs: Date.now() - step,
     }
-    if (options.stopAfter === "home") {
-      result.evidence = {
-        kind: "headless-chromium",
-        electron: false,
-        visibleWindows: false,
-        renderer: options.pageUrl ?? "attached-v2-window",
-        sidecar: "real isolated core server",
-      }
-      return finish(options, manifest, result, started, browser)
-    }
+    if (options.stopAfter === "home") return finish(options, manifest, result, started, browser)
 
     // 2. Folder picker -> local draft, backend side effect limited to
     //    GET /project/current (no session).
@@ -949,16 +1065,7 @@ async function main() {
       location.hash = "code"
     })
     await homeReady(page, 14)
-    if (options.stopAfter === "folder") {
-      result.evidence = {
-        kind: "headless-chromium",
-        electron: false,
-        visibleWindows: false,
-        renderer: options.pageUrl ?? "attached-v2-window",
-        sidecar: "real isolated core server",
-      }
-      return finish(options, manifest, result, started, browser)
-    }
+    if (options.stopAfter === "folder") return finish(options, manifest, result, started, browser)
 
     // 3. History: old empty/assistant-only records stay hidden, the real user
     //    session with the same default title is shown, nothing is deleted.
@@ -1029,16 +1136,7 @@ async function main() {
       location.hash = "code"
     })
     await homeReady(page, 14)
-    if (options.stopAfter === "history") {
-      result.evidence = {
-        kind: "headless-chromium",
-        electron: false,
-        visibleWindows: false,
-        renderer: options.pageUrl ?? "attached-v2-window",
-        sidecar: "real isolated core server",
-      }
-      return finish(options, manifest, result, started, browser)
-    }
+    if (options.stopAfter === "history") return finish(options, manifest, result, started, browser)
 
     // 4. Local draft on the brand workspace.
     step = Date.now()
@@ -1157,16 +1255,7 @@ async function main() {
       soulScreenshot: pickerShot,
       durationMs: Date.now() - step,
     }
-    if (options.stopAfter === "draft") {
-      result.evidence = {
-        kind: "headless-chromium",
-        electron: false,
-        visibleWindows: false,
-        renderer: options.pageUrl ?? "attached-v2-window",
-        sidecar: "real isolated core server",
-      }
-      return finish(options, manifest, result, started, browser)
-    }
+    if (options.stopAfter === "draft") return finish(options, manifest, result, started, browser)
 
     // 6. First Send: one session, one user message, the chosen Soul.
     step = Date.now()
@@ -1273,7 +1362,9 @@ async function main() {
     check("narrow draft overflows horizontally", !narrowDraft.overflow)
     const narrowDraftShot = await shot(page, options.screenshotDir, "entry-draft-narrow-dark.png")
     result.viewport = {
-      mode: "headless-viewport",
+      mode: "emulated-viewport",
+      transport: evidence.transport,
+      note: "device metrics override; not a native window resize",
       requested: options.narrow,
       actual: await page.evaluate(() => ({ width: innerWidth, height: innerHeight })),
       overflow: { home: narrowHome.overflow, list: narrowList.overflow, draft: narrowDraft.overflow },
@@ -1281,14 +1372,6 @@ async function main() {
       durationMs: Date.now() - step,
     }
 
-    result.evidence = {
-      kind: "headless-chromium",
-      electron: false,
-      visibleWindows: false,
-      renderer: options.pageUrl ?? "attached-v2-window",
-      sidecar: "real isolated core server",
-      note: "browser-rendered packaged renderer; not Electron/window/native acceptance",
-    }
     await finish(options, manifest, result, started, browser)
   } catch (error) {
     await browser.close().catch(() => {})
