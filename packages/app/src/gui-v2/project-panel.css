@@ -189,6 +189,41 @@
   margin-left: 12px;
 }
 
+.gui-v2-project-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gui-v2-project-file-row .gui-v2-project-row {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.gui-v2-project-preview {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.gui-v2-project-preview:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-preview:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
 .gui-v2-project-subhead {
   display: flex;
   flex: none;

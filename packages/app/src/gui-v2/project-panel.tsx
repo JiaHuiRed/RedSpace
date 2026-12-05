@@ -13,6 +13,7 @@ import {
   Switch,
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
+import { isHtmlPreviewFile, type HtmlPreviewTarget } from "./html-preview-path"
 import { projectT, projectWindow, type ProjectPanelKey } from "./project-panel.strings"
 import "./project-panel.css"
 
@@ -20,6 +21,8 @@ export type ProjectPanelProps = {
   client: OpencodeClient
   directory: string
   sessionID: string
+  onPreview?: (target: HtmlPreviewTarget) => void
+  registerReview?: (open: () => void) => void
 }
 
 type Tab = "files" | "changes"
@@ -230,6 +233,7 @@ type FolderProps = {
   onToggle: (path: string) => void
   onRetry: (path: string) => void
   onSelect: (path: string) => void
+  onPreview?: (target: HtmlPreviewTarget) => void
 }
 
 function Folder(props: FolderProps) {
@@ -273,20 +277,33 @@ function Folder(props: FolderProps) {
                     <Show
                       when={node.type === "directory"}
                       fallback={
-                        <button
-                          type="button"
-                          class="gui-v2-project-row"
-                          data-action="project-panel-file"
-                          data-path={node.path}
-                          aria-current={props.selected === node.path ? "true" : undefined}
-                          onClick={() => props.onSelect(node.path)}
-                        >
-                          <span class="gui-v2-project-chevron" aria-hidden="true" />
-                          <span class="gui-v2-project-name">{node.name}</span>
-                          <Show when={node.ignored}>
-                            <span class="gui-v2-project-badge">{projectT("files.ignored")}</span>
+                        <div class="gui-v2-project-file-row">
+                          <button
+                            type="button"
+                            class="gui-v2-project-row"
+                            data-action="project-panel-file"
+                            data-path={node.path}
+                            aria-current={props.selected === node.path ? "true" : undefined}
+                            onClick={() => props.onSelect(node.path)}
+                          >
+                            <span class="gui-v2-project-chevron" aria-hidden="true" />
+                            <span class="gui-v2-project-name">{node.name}</span>
+                            <Show when={node.ignored}>
+                              <span class="gui-v2-project-badge">{projectT("files.ignored")}</span>
+                            </Show>
+                          </button>
+                          <Show when={props.onPreview && isHtmlPreviewFile(node.name)}>
+                            <button
+                              type="button"
+                              class="gui-v2-project-preview"
+                              data-action="project-panel-preview"
+                              data-path={node.path}
+                              onClick={() => props.onPreview?.({ source: "project", path: node.path })}
+                            >
+                              {projectT("file.preview")}
+                            </button>
                           </Show>
-                        </button>
+                        </div>
                       }
                     >
                       <>
@@ -316,6 +333,7 @@ function Folder(props: FolderProps) {
                               onToggle={props.onToggle}
                               onRetry={props.onRetry}
                               onSelect={props.onSelect}
+                              onPreview={props.onPreview}
                             />
                           </div>
                         </Show>
@@ -684,6 +702,26 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (state.open) loadTab()
   }
 
+  // reader 的 review 胶囊只拿这一个入口：关闭时先开再落到变更页，已开则复用页签切换。
+  function openReview() {
+    if (disposed) return
+    if (!state.open) {
+      setState("tab", "changes")
+      openPanel()
+      return
+    }
+    selectTab("changes")
+  }
+
+  createEffect(() => {
+    props.registerReview?.(openReview)
+  })
+
+  onCleanup(() => {
+    // 面板在同一会话里先销毁时，把 reader 手里的旧入口换成空函数，迟到调用不再碰已释放状态。
+    props.registerReview?.(() => {})
+  })
+
   function toggleDir(path: string) {
     const next = !state.expanded[path]
     setState("expanded", path, next)
@@ -814,6 +852,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                   onToggle={toggleDir}
                   onRetry={loadDir}
                   onSelect={readFile}
+                  onPreview={props.onPreview}
                 />
               </nav>
               <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>

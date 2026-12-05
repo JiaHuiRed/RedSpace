@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
+import type { HtmlPreviewTarget } from "./html-preview-path"
 import { ProjectPanel } from "./project-panel"
 
 const directory = "D:\\example\\工程"
@@ -731,4 +732,100 @@ test("switching the change source never carries a same-named selection across", 
   expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBeNull()
   expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
   expect(document.querySelector('[data-slot="diff"]')).toBeNull()
+})
+
+test("offers an explicit preview button only for HTML files and hands the project target to the host", async () => {
+  const requests: URL[] = []
+  const previews: HtmlPreviewTarget[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/file") {
+      if (url.searchParams.get("path") === "") {
+        return Response.json([
+          node("index.html", "index.html", "file"),
+          node("notes.txt", "notes.txt", "file"),
+          node("page.htm", "nested\\page.htm", "file"),
+        ])
+      }
+      return Response.json([])
+    }
+    return Response.json([])
+  })
+  cleanups.push(
+    render(
+      () => (
+        <ProjectPanel
+          client={client}
+          directory={directory}
+          sessionID="ses_one"
+          onPreview={(target) => previews.push(target)}
+        />
+      ),
+      document.body,
+    ),
+  )
+
+  toggle().click()
+  await waitFor(() => !!row("project-panel-file", "index.html"))
+  expect(row("project-panel-preview", "index.html")).not.toBeUndefined()
+  expect(row("project-panel-preview", "nested\\page.htm")).not.toBeUndefined()
+  expect(row("project-panel-preview", "notes.txt")).toBeUndefined()
+
+  row("project-panel-preview", "index.html")!.click()
+  expect(previews).toEqual([{ source: "project", path: "index.html" }])
+  await Bun.sleep(10)
+  expect(requests.filter((url) => url.pathname === "/file/content")).toHaveLength(0)
+})
+
+test("registers a review entry that opens the changes tab and clears itself when the panel is disposed", async () => {
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/file") return Response.json([])
+    if (url.pathname === "/vcs/diff") return Response.json([])
+    return Response.json([])
+  })
+  let open: (() => void) | undefined
+  const dispose = render(
+    () => (
+      <ProjectPanel
+        client={client}
+        directory={directory}
+        sessionID="ses_one"
+        registerReview={(callback) => (open = callback)}
+      />
+    ),
+    document.body,
+  )
+  cleanups.push(dispose)
+
+  expect(open).toBeDefined()
+  open!()
+  await waitFor(() => !!document.querySelector('[data-component="project-panel"]'))
+  expect(document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected")).toBe("true")
+  await waitFor(() => requests.some((url) => url.pathname === "/vcs/diff"))
+
+  // 已开时复用 selectTab('changes')：不再重复拉一份 diff。
+  const diffs = requests.filter((url) => url.pathname === "/vcs/diff").length
+  open!()
+  await Bun.sleep(10)
+  expect(requests.filter((url) => url.pathname === "/vcs/diff").length).toBe(diffs)
+
+  // 从文件页再调用：回到变更页。
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!.click()
+  await waitFor(
+    () => document.querySelector('[data-action="project-panel-tab-files"]')!.getAttribute("aria-selected") === "true",
+  )
+  open!()
+  await waitFor(
+    () => document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected") === "true",
+  )
+
+  // 面板销毁时把 reader 手里的旧入口换成空函数，迟到调用不再碰已释放状态。
+  const stale = open
+  cleanups.pop()!()
+  expect(open).not.toBe(stale)
+  expect(() => open!()).not.toThrow()
 })
