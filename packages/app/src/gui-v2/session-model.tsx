@@ -1,19 +1,29 @@
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { OpencodeClient, ProviderQuota } from "@redcode-ai/sdk/v2/client"
 import { Capsule } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
 import {
   availableEffortSteps,
-  EffortSliderV2,
   effortStepTone,
   selectedEffortIndex,
 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
-import { popularFirstProviders, recentModelsFirst, recentProviderIDs, recordRecentModel } from "@/utils/model-picker"
+import {
+  ModelEffortPickerView,
+  type ModelEffortPickerLabels,
+  type PickerModel,
+  type PickerProvider,
+} from "@/components/model-effort-picker-view"
+import { recordRecentModel } from "@/utils/model-picker"
+import type { SessionFeed } from "./session-feed"
+import { modelHidden, readModelVisibility } from "./session-model-preferences"
+import { ModelQuotaPanel } from "./session-model-quota"
+import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
+import "./session-model.css"
 
 export type ModelSelection = { providerID: string; modelID: string }
-type Group = { id: string; name: string; models: { id: string; name: string; variants: string[] }[] }
+type CatalogModel = PickerModel & { variants: string[] }
 
 function pickerLayer(load?: () => void) {
   const [open, setOpen] = createSignal(false)
@@ -73,32 +83,47 @@ export function SessionModelPicker(props: {
   initialModel?: ModelSelection
   initialVariant?: string
   onSelect: (model: ModelSelection | undefined, variant?: string) => void
+  /** 已挂会话的同一路 feed：额度随 provider.quota.updated 真实更新，不用另开连接。 */
+  feed?: SessionFeed
 }) {
   const recentKey = props.serverKey && `RedCode.gui-v2.models.recent:${props.serverKey}`
   const [state, setState] = createStore<{
     status: "idle" | "loading" | "ready" | "error"
-    groups: Group[]
+    providers: PickerProvider[]
+    models: CatalogModel[]
     model?: ModelSelection
     variant?: string
     recent: ModelSelection[]
   }>({
     status: "idle",
-    groups: [],
+    providers: [],
+    models: [],
     model: props.initialModel && { ...props.initialModel },
     variant: props.initialVariant,
     recent: recentModels(recentKey),
   })
+  // 额度直读 /provider/quota（与 V1 模型按钮悬停同一条真实数据源）。已挂 feed 的
+  // provider.quota.updated 直接合并；没有事件时按 V1 的 60s 全局节奏做有界刷新。
+  // 悬停/聚焦只读快照或触发一次受限刷新，不提交任何选择；缺数据不造数。
+  const [quota, setQuota] = createStore<{ items: ProviderQuota[] }>({ items: [] })
+  const [quotaHint, setQuotaHint] = createSignal(false)
   const controller = new AbortController()
-  const picker = pickerLayer(load)
+  // 目录缓存的代际：设置保存后的 gui-v2:catalog-changed 让旧请求作废并允许重新加载。
+  let catalogGeneration = 0
+  let quotaAt = 0
+  let quotaLoading = false
+  const QUOTA_REFRESH_MS = 60_000
+  const picker = pickerLayer(() => {
+    void load()
+    void loadQuota()
+  })
   onCleanup(() => controller.abort())
-  const sorted = createMemo(() => {
-    const order = recentProviderIDs(state.recent, new Set(state.groups.map((p) => p.id)), state.model?.providerID)
-    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
-    return state.groups.toSorted((a, b) => rank(a.id) - rank(b.id))
+  createEffect(() => {
+    if (picker.open()) setQuotaHint(false)
   })
   const variants = createMemo(
     () =>
-      state.groups.find((p) => p.id === state.model?.providerID)?.models.find((m) => m.id === state.model?.modelID)
+      state.models.find((model) => model.providerID === state.model?.providerID && model.id === state.model?.modelID)
         ?.variants ?? [],
   )
   const steps = createMemo(() => availableEffortSteps(variants()))
@@ -106,8 +131,33 @@ export function SessionModelPicker(props: {
     const index = selectedEffortIndex(steps(), state.variant)
     return index >= 0 ? effortStepTone(index) : undefined
   }
+  const quotaProviderName = () =>
+    state.providers.find((provider) => provider.id === state.model?.providerID)?.name ?? t("reader.modelDefault")
+  const quotaTitle = () => sessionModelT("quota.title", { provider: quotaProviderName() })
+  const labels = (): ModelEffortPickerLabels => ({
+    recommended: sessionModelT("provider.recommended"),
+    custom: sessionModelT("provider.custom"),
+    recent: sessionModelT("section.recent"),
+    allProviders: sessionModelT("section.allProviders"),
+    manage: sessionModelT("action.manage"),
+    connect: sessionModelT("action.connect"),
+    selectTitle: sessionModelT("title.select"),
+    models: sessionModelT("section.models"),
+    empty: sessionModelT("section.empty"),
+    defaultModel: sessionModelT("action.default"),
+    effort: sessionModelT("effort.label"),
+    variantTitle: sessionModelT("effort.title"),
+    free: sessionModelT("tag.free"),
+    latest: sessionModelT("tag.latest"),
+  })
 
-  function select(model: ModelSelection | undefined, variant?: string) {
+  function select(model: ModelSelection | undefined) {
+    const kept =
+      model !== undefined &&
+      props.initialModel !== undefined &&
+      model.providerID === props.initialModel.providerID &&
+      model.modelID === props.initialModel.modelID
+    const variant = kept ? props.initialVariant : undefined
     setState({ model: model && { ...model }, variant })
     if (model && recentKey) {
       const next = recordRecentModel(state.recent, model)
@@ -128,32 +178,107 @@ export function SessionModelPicker(props: {
     props.onSelect({ ...state.model }, value)
   }
 
+  // 设置弹层由 V2 外壳提供；这里只发同窗口事件，不让模型选择器自己承载设置实现。
+  function openSettings(section: "models" | "providers", action?: "connect") {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: action ? { section, action } : { section } }))
+    }
+    picker.close(true)
+  }
+
   // Reading a transcript or accepting a keystroke must not wait for the provider catalog.
   async function load() {
     if (state.status === "loading" || state.status === "ready") return
+    const generation = ++catalogGeneration
     setState("status", "loading")
     try {
-      const { data } = await props.client.config.providers(
-        { directory: props.directory },
-        { throwOnError: true, signal: controller.signal },
-      )
-      if (!controller.signal.aborted) {
-        setState({
-          status: "ready",
-          groups: popularFirstProviders(data.providers).flatMap(({ id, name, models }) => {
-            const choices = Object.values(models).map((m) => ({
-              id: m.id,
-              name: m.name || m.id,
-              variants: Object.keys(m.variants ?? {}),
-            }))
-            return choices.length ? [{ id, name, models: choices }] : []
-          }),
-        })
+      const [{ data }, visibility] = await Promise.all([
+        props.client.config.providers(
+          { directory: props.directory },
+          { throwOnError: true, signal: controller.signal },
+        ),
+        readModelVisibility(),
+      ])
+      if (controller.signal.aborted || generation !== catalogGeneration) return
+      const providers: PickerProvider[] = []
+      const models: CatalogModel[] = []
+      for (const provider of data.providers) {
+        const choices = Object.values(provider.models)
+          .filter((model) => !modelHidden(visibility, provider.id, model.id))
+          .map((model) => ({
+            providerID: provider.id,
+            id: model.id,
+            name: model.name || model.id,
+            cost: model.cost,
+            variants: Object.keys(model.variants ?? {}),
+          }))
+        if (!choices.length) continue
+        providers.push({ id: provider.id, name: provider.name, source: provider.source })
+        models.push(...choices)
       }
+      setState({ status: "ready", providers, models })
     } catch {
-      if (!controller.signal.aborted) setState("status", "error")
+      if (!controller.signal.aborted && generation === catalogGeneration) setState("status", "error")
     }
   }
+
+  // 设置页保存供应商/模型偏好后发同窗口事件：清掉这份目录缓存，已打开的弹层就地重读，
+  // 编辑器不重挂；下一次打开也会重新拉目录。
+  function invalidateCatalog() {
+    catalogGeneration += 1
+    setState("status", "idle")
+    if (picker.open()) void load()
+  }
+
+  async function loadQuota(force = false) {
+    if (quotaLoading) return
+    if (!force && quotaAt > 0 && Date.now() - quotaAt < QUOTA_REFRESH_MS) return
+    quotaLoading = true
+    quotaAt = Date.now()
+    try {
+      const read = props.client.provider?.quota
+      if (!read) return
+      const { data } = await read.call(props.client.provider, { directory: props.directory })
+      if (!controller.signal.aborted) setQuota("items", Array.isArray(data) ? data : [])
+    } catch {
+      // 保留上一份真实快照；下一轮打开或 TTL 到期再试，不在悬停里反复打请求。
+    } finally {
+      quotaLoading = false
+    }
+  }
+
+  function mergeQuota(next: ProviderQuota) {
+    if (!next || typeof next.providerID !== "string") return
+    setQuota("items", (items) => {
+      const index = items.findIndex(
+        (item) => item.providerID === next.providerID && (item.accountID ?? "") === (next.accountID ?? ""),
+      )
+      if (index < 0) return [...items, next]
+      const copy = items.slice()
+      copy[index] = next
+      return copy
+    })
+  }
+
+  onMount(() => {
+    const onCatalogChanged = () => invalidateCatalog()
+    window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
+    onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
+    // 弹层长时间打开时跟 V1 的全局额度刷新同节奏；不打开就不轮询。
+    const timer = setInterval(() => {
+      if (picker.open()) void loadQuota()
+    }, QUOTA_REFRESH_MS)
+    onCleanup(() => clearInterval(timer))
+
+    const feed = props.feed
+    if (!feed) return
+    const off = feed.subscribe((event) => {
+      if (event.type === "provider.quota.updated") mergeQuota(event.properties)
+    })
+    onCleanup(off)
+    const connected = feed.subscribeConnected?.(() => void loadQuota(true))
+    if (connected) onCleanup(connected)
+  })
 
   return (
     <details
@@ -165,6 +290,16 @@ export function SessionModelPicker(props: {
       <summary
         data-action="choose-model"
         title={state.model ? `${state.model.providerID} / ${state.model.modelID}` : undefined}
+        onMouseEnter={() => {
+          setQuotaHint(true)
+          void loadQuota()
+        }}
+        onMouseLeave={() => setQuotaHint(false)}
+        onFocus={() => {
+          setQuotaHint(true)
+          void loadQuota()
+        }}
+        onBlur={() => setQuotaHint(false)}
       >
         <Icon name="providers" />
         <span class="gui-v2-model-kind">{t("reader.model")}</span>
@@ -175,10 +310,15 @@ export function SessionModelPicker(props: {
           </span>
         </Show>
       </summary>
+      <Show when={quotaHint() && !picker.open()}>
+        <div class="gui-v2-model-quota-hint" role="tooltip">
+          <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
+        </div>
+      </Show>
       <Show when={picker.open()}>
-        <Capsule attach="floating" class="gui-v2-model-body gui-v2-model-popover" title={t("reader.model")}>
+        <Capsule attach="floating" class="gui-v2-model-popover gui-v2-mep-popover" title={t("reader.model")}>
           <Show
-            when={state.status !== "error"}
+            when={state.status !== "error" || state.models.length > 0}
             fallback={
               <>
                 <span role="alert">{t("reader.modelError")}</span>
@@ -188,70 +328,32 @@ export function SessionModelPicker(props: {
               </>
             }
           >
-            <Show when={state.status === "ready"} fallback={<span role="status">{t("loading")}</span>}>
-              <Show when={state.groups.length} fallback={<span role="status">{t("reader.modelEmpty")}</span>}>
-                <select
-                  aria-label={t("reader.model")}
-                  data-slot="session-model"
-                  value={state.model ? JSON.stringify([state.model.providerID, state.model.modelID]) : ""}
-                  onChange={(e) => {
-                    const option = e.currentTarget.selectedOptions[0]
-                    if (!option) return
-                    const providerID = option.dataset.provider
-                    const modelID = option.dataset.model
-                    const model = providerID && modelID ? { providerID, modelID } : undefined
-                    const kept =
-                      model &&
-                      model.providerID === props.initialModel?.providerID &&
-                      model.modelID === props.initialModel.modelID
-                    select(model, kept ? props.initialVariant : undefined)
+            <Show
+              when={state.models.length > 0 || state.status === "ready"}
+              fallback={<span role="status">{t("loading")}</span>}
+            >
+              <Show when={state.models.length} fallback={<span role="status">{t("reader.modelEmpty")}</span>}>
+                <ModelEffortPickerView
+                  open={picker.open}
+                  providers={() => state.providers}
+                  models={() => state.models}
+                  recent={() => state.recent}
+                  currentModel={() => state.model}
+                  onModelSelect={select}
+                  onReset={() => select(undefined)}
+                  onManage={() => openSettings("models")}
+                  onConnect={() => openSettings("providers", "connect")}
+                  effort={{
+                    steps: variants(),
+                    current: () => state.variant,
+                    onChange: setEffort,
+                    unselectedLabel: t("reader.effortDefault"),
                   }}
+                  onEffortReset={() => setEffort("default")}
+                  labels={labels}
                 >
-                  <option value="">{t("reader.modelDefault")}</option>
-                  <For each={sorted()}>
-                    {(p) => (
-                      <optgroup label={p.name}>
-                        <For each={recentModelsFirst(p.models, state.recent, p.id, state.model)}>
-                          {(m) => (
-                            <option value={JSON.stringify([p.id, m.id])} data-provider={p.id} data-model={m.id}>
-                              {m.name}
-                            </option>
-                          )}
-                        </For>
-                      </optgroup>
-                    )}
-                  </For>
-                </select>
-                <Show when={state.model && steps().length > 0}>
-                  <div class="gui-v2-effort" data-slot="session-effort" role="group" aria-label={t("reader.effort")}>
-                    <div class="gui-v2-effort-head">
-                      <span>{t("reader.effort")}</span>
-                      <strong data-effort-tone={tone()}>{tone() ? state.variant : t("reader.effortDefault")}</strong>
-                    </div>
-                    <EffortSliderV2
-                      steps={steps()}
-                      current={state.variant}
-                      onChange={setEffort}
-                      title={t("reader.effort")}
-                      unselectedLabel={t("reader.effortDefault")}
-                      style={{
-                        "--effort-slider-v2-width": "100%",
-                        "--effort-slider-v2-height": "22px",
-                        "--effort-slider-v2-thumb-size": "26px",
-                      }}
-                    />
-                    <Show when={tone()}>
-                      <button
-                        type="button"
-                        class="gui-v2-effort-reset"
-                        data-action="reset-effort"
-                        onClick={() => setEffort("default")}
-                      >
-                        {t("reader.effortDefault")}
-                      </button>
-                    </Show>
-                  </div>
-                </Show>
+                  <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
+                </ModelEffortPickerView>
               </Show>
             </Show>
           </Show>
@@ -400,7 +502,7 @@ export function SessionDeliveryPicker(props: {
                     picker.close(true)
                   }}
                 >
-                  {t(`reader.${value}`)}
+                  {t(`reader.${props.value}`)}
                   <Show when={props.value === value}>
                     <Icon name="check" />
                   </Show>

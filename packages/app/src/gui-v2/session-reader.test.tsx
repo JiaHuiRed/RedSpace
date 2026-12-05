@@ -248,6 +248,20 @@ function typeDraft(root: HTMLElement, value: string) {
   return field
 }
 
+// 模型选择器：打开弹层 → 选供应商（飞出层与面板视图共用 .mep-fly-row[data-provider-id]）
+// → 点当前浏览供应商下的模型行。浏览供应商本身不提交，只有模型行会触发 onSelect。
+async function chooseSessionModel(root: HTMLElement, providerID: string, modelID: string) {
+  const details = root.querySelector("details.gui-v2-model") as HTMLDetailsElement
+  details.open = true
+  details.dispatchEvent(new Event("toggle"))
+  await waitFor(() => !!root.querySelector('[data-component="model-effort-picker"]'), "model picker")
+  root.querySelector<HTMLButtonElement>(".mep-provider-row")!.click()
+  await waitFor(() => !!root.querySelector(`.mep-fly-row[data-provider-id="${providerID}"]`), "provider row")
+  root.querySelector<HTMLButtonElement>(`.mep-fly-row[data-provider-id="${providerID}"]`)!.click()
+  await waitFor(() => !!root.querySelector(`[data-model-id="${modelID}"]`), "model row")
+  root.querySelector<HTMLButtonElement>(`[data-model-id="${modelID}"]`)!.click()
+}
+
 type PromptPayload = {
   directory?: string
   sessionID: string
@@ -290,6 +304,8 @@ function sendClient(handlers: {
     config: {
       providers: async () => handlers.providers?.() ?? { data: { providers: [] } },
     },
+    // 额度快照与真实 API 同形：选择器打开时会读一次，测试统一给空数组（缺数据不造）。
+    provider: { quota: async () => ({ data: [] }) },
   }
   return { client: client as unknown as OpencodeClient, prompts, lookups }
 }
@@ -1275,14 +1291,7 @@ test("an explicit model pick overrides the session model and drops its variant",
     variant: "high",
   })
   try {
-    const details = view.root.querySelector("details.gui-v2-model") as HTMLDetailsElement
-    details.open = true
-    details.dispatchEvent(new Event("toggle"))
-    await waitFor(() => !!view.root.querySelector('[data-slot="session-model"]'), "model list")
-    const select = view.root.querySelector('[data-slot="session-model"]') as HTMLSelectElement
-    select.value = JSON.stringify(["prov", "m1"])
-    select.dispatchEvent(new Event("change", { bubbles: true }))
-
+    await chooseSessionModel(view.root, "prov", "m1")
     typeDraft(view.root, "picked model")
     sendButton(view.root).click()
     await waitFor(() => prompts.length === 1, "sent")
@@ -1567,6 +1576,7 @@ function makeDraftClient(handlers: {
       },
     },
     config: { providers: async () => handlers.providers?.() ?? { data: { providers: [] } } },
+    provider: { quota: async () => ({ data: [] }) },
     app: { agents: async () => handlers.agents?.() ?? { data: [] } },
     soul: {
       list: async () => handlers.souls?.() ?? { data: [] },
@@ -1625,14 +1635,7 @@ async function mountDraft(
 }
 
 async function chooseDraftModel(root: HTMLElement, providerID: string, modelID: string) {
-  const summary = root.querySelector('[data-action="choose-model"]') as HTMLElement
-  const details = summary.closest("details") as HTMLDetailsElement
-  details.open = true
-  details.dispatchEvent(new Event("toggle"))
-  await waitFor(() => !!root.querySelector('[data-slot="session-model"]'), "draft model list")
-  const select = root.querySelector('[data-slot="session-model"]') as HTMLSelectElement
-  select.value = JSON.stringify([providerID, modelID])
-  select.dispatchEvent(new Event("change", { bubbles: true }))
+  await chooseSessionModel(root, providerID, modelID)
 }
 
 async function chooseDraftAgent(root: HTMLElement, name: string) {
@@ -1931,7 +1934,7 @@ test("a mounted draft can still finish its authorized send when storage rejects 
   const accepted = new Map<string, PromptPayload>()
   const client = makeDraftClient({
     prompt: (value) => accepted.set(value.messageID!, value),
-    lookup: (id) => accepted.has(id) ? storedDraftUser(accepted.get(id)!) : undefined,
+    lookup: (id) => (accepted.has(id) ? storedDraftUser(accepted.get(id)!) : undefined),
   })
   const view = await mountDraft(client.client)
   try {

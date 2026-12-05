@@ -32,6 +32,18 @@ test("the actual sparkle slider is mounted only while open and commits the model
       },
     }),
   )
+  await page.route(api("/provider/quota"), (r) =>
+    r.fulfill({
+      json: [
+        {
+          providerID: "local",
+          capturedAt: 1,
+          planType: "pro",
+          primary: { usedPercent: 12, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
+        },
+      ],
+    }),
+  )
   const posts: Array<{ variant: string }> = []
   await page.route(api(`/session/${id}/prompt_async`), (r) => {
     posts.push(r.request().postDataJSON())
@@ -41,7 +53,11 @@ test("the actual sparkle slider is mounted only while open and commits the model
   const slider = page.locator('[data-slot="effort-slider-v2"]')
   const thumb = page.locator('[data-slot="effort-slider-v2-thumb"]')
   await expect(slider).toHaveCount(0)
+  // 悬停即读真实供应商额度；点开同一弹层仍能看到这份快照（触屏路径）。
+  await page.locator('[data-action="choose-model"]').hover()
+  await expect(page.locator(".gui-v2-model-quota-hint [data-slot=model-quota]")).toContainText("12%")
   await page.locator('[data-action="choose-model"]').click()
+  await expect(page.locator(".gui-v2-mep-popover [data-slot=model-quota]")).toContainText("12%")
   await expect(thumb).toBeVisible()
   await thumb.focus()
   await page.keyboard.press("End")
@@ -57,7 +73,7 @@ test("the actual sparkle slider is mounted only while open and commits the model
   await page.mouse.down()
   await page.mouse.move(rail.x + 3, rail.y + rail.height / 2, { steps: 12 })
   await page.mouse.up()
-  await expect(page.locator(".gui-v2-effort-head strong")).toHaveText("low")
+  await expect(page.locator(".mep-effort-head .e-value")).toHaveText("low")
   await expect(slider).not.toHaveAttribute("data-sparkling")
   expect(posts).toHaveLength(0)
   await thumb.focus()
@@ -95,7 +111,9 @@ test("one explicit send, IME and a new draft while the first message is being ac
   const send = page.locator('[data-action="send-message"]')
   await expect(editor).toBeVisible()
   await page.locator('[data-action="choose-model"]').click()
-  await page.locator('[data-slot="session-model"]').selectOption({ label: "Small" })
+  await page.locator(".mep-provider-row").click()
+  await page.locator('.mep-fly-row[data-provider-id="other"]').click()
+  await page.locator('[data-model-id="small"]').click()
   await editor.focus()
   await page.keyboard.type("first")
   await editor.dispatchEvent("compositionstart", { data: "zhong" })
@@ -258,7 +276,9 @@ test("pending decisions and stopping stay with the selected session and never re
   await expect(page).toHaveURL(new RegExp(`v2\\.html#code/.+/${session.id}$`))
 })
 
-test("a new draft typed before the debounce crosses the V1 handoff back to the same route and text", async ({ page }) => {
+test("a new draft typed before the debounce crosses the V1 handoff back to the same route and text", async ({
+  page,
+}) => {
   test.setTimeout(120_000)
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   const draft = `handoff draft ${crypto.randomUUID()}`
@@ -305,7 +325,9 @@ test("a new draft typed before the debounce crosses the V1 handoff back to the s
   expect(new URL(page.url()).hash).toBe(origin)
 })
 
-test("an accepted send with an unknown receipt reconciles its original IDs through V1 without another POST", async ({ page }) => {
+test("an accepted send with an unknown receipt reconciles its original IDs through V1 without another POST", async ({
+  page,
+}) => {
   test.setTimeout(120_000)
   const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
   const isAPI = (path: string) => (url: URL) =>

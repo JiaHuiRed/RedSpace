@@ -215,23 +215,32 @@ test("model selection loads on demand for this directory and preserves provider 
     details.open = true
     details.dispatchEvent(new Event("toggle"))
   }
-  open()
-  await waitFor(() => !!details.querySelector("select"))
-  expect(requests.map((u) => [u.pathname, u.searchParams.get("directory")])).toEqual([["/config/providers", directory]])
-  expect(choices).toBeEmpty()
-  const change = (value: string) => {
-    const select = details.querySelector("select")!
-    select.value = value
-    select.dispatchEvent(new Event("change", { bubbles: true }))
+  const openProvider = (providerID: string) => {
+    details.querySelector<HTMLButtonElement>(".mep-provider-row")!.click()
+    const row = details.querySelector<HTMLButtonElement>(`.mep-fly-row[data-provider-id="${providerID}"]`)
+    row!.click()
   }
-  change(details.querySelector<HTMLOptionElement>('[data-provider="second"]')!.value)
+  const chooseModel = (providerID: string, modelID: string) => {
+    openProvider(providerID)
+    details.querySelector<HTMLButtonElement>(`[data-model-id="${modelID}"]`)!.click()
+  }
+  open()
+  await waitFor(() => !!details.querySelector('[data-component="model-effort-picker"]'))
+  expect(
+    requests
+      .filter((u) => u.pathname === "/config/providers")
+      .map((u) => [u.pathname, u.searchParams.get("directory")]),
+  ).toEqual([["/config/providers", directory]])
+  expect(choices).toBeEmpty()
+  chooseModel("second", "same/name")
   expect(choices).toEqual([{ providerID: "second", modelID: "same/name" }])
   expect(inherited.providerID).toBe("first")
   open()
-  await waitFor(() => !!details.querySelector("select"))
-  change("")
+  await waitFor(() => !!details.querySelector('[data-action="default-model"]'))
+  details.querySelector<HTMLButtonElement>('[data-action="default-model"]')!.click()
   expect(choices).toEqual([{ providerID: "second", modelID: "same/name" }, undefined])
-  expect(requests).toHaveLength(1)
+  // 额度直读只拉一次：再次打开复用同一份快照。
+  expect(requests.filter((u) => u.pathname === "/provider/quota")).toHaveLength(1)
 })
 
 test("inherited effort survives opening the picker; only an explicit effort change updates it", async () => {
@@ -258,7 +267,7 @@ test("inherited effort survives opening the picker; only an explicit effort chan
   const details = document.querySelector("details")!
   details.open = true
   details.dispatchEvent(new Event("toggle"))
-  await waitFor(() => !!document.querySelector("[data-slot=session-effort]"))
+  await waitFor(() => !!document.querySelector("[data-slot=effort-slider-v2]"))
   const effort = document.querySelector<HTMLElement>("[data-slot=effort-slider-v2]")!
   expect(effort.hasAttribute("data-max")).toBe(true)
   expect(picked).toBeEmpty()
