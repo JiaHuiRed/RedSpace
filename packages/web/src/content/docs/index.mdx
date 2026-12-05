@@ -3,8 +3,6 @@ title: Intro
 description: Get started with RedCode.
 ---
 
-import { Tabs, TabItem } from "@astrojs/starlight/components"
-
 [**RedCode**](/) is an open source AI coding agent. It's available as a terminal-based interface, desktop app, or IDE extension.
 
 ![RedCode TUI with the redcode theme](../../assets/lander/screenshot.png)
@@ -15,116 +13,40 @@ Let's get started.
 
 #### Prerequisites
 
-To use RedCode in your terminal, you'll need:
+RedCode is tested on Windows 10 and 11. Other platforms are untested. Before running it from source, install:
 
-1. A modern terminal emulator like:
-   - [WezTerm](https://wezterm.org), cross-platform
-   - [Alacritty](https://alacritty.org), cross-platform
-   - [Ghostty](https://ghostty.org), Linux and macOS
-   - [Kitty](https://sw.kovidgoyal.net/kitty/), Linux and macOS
-
-2. API keys for the LLM providers you want to use.
+- [Git](https://git-scm.com)
+- [Node.js 24](https://nodejs.org)
+- [Bun 1.3.14](https://bun.sh)
+- A modern terminal emulator for the TUI, such as [WezTerm](https://wezterm.org), [Alacritty](https://alacritty.org), [Ghostty](https://ghostty.org), or [Kitty](https://sw.kovidgoyal.net/kitty/)
+- API keys for the LLM providers you want to use
 
 ---
 
 ## Install
 
-The easiest way to install RedCode is through the install script.
+RedCode runs from a source checkout. Clone the repository and install its dependencies:
 
 ```bash
-curl -fsSL https://redcode.dev/install | bash
+git clone https://github.com/JiaHuiRed/RedCode.git
+cd RedCode
+bun install
 ```
 
-You can also install it with the following commands:
+From the repository root, start the interface you want:
 
-- **Using Node.js**
+| Interface      | Command               |
+| -------------- | --------------------- |
+| Terminal (TUI) | `bun dev`             |
+| Desktop (GUI)  | `bun run dev:desktop` |
 
-        <Tabs>
+Both commands run the source checkout directly; no build step is required. See the [user manual](https://github.com/JiaHuiRed/RedCode/blob/master/MANUAL.md) for model setup and the rest of the workflow.
 
-      <TabItem label="npm">
-      ```bash
-      npm install -g redcode
-      ```
-
-          </TabItem>
-
-        <TabItem label="Bun">
-        ```bash
-        bun install -g redcode
-        ```
-
-          </TabItem>
-
-        <TabItem label="pnpm">
-        ```bash
-        pnpm install -g redcode
-        ```
-
-          </TabItem>
-
-        <TabItem label="Yarn">
-        ```bash
-        yarn global add redcode
-        ```
-
-      </TabItem>
-
-  </Tabs>
-
-- **Using Homebrew on macOS and Linux**
-
-  ```bash
-  brew install anomalyco/tap/opencode
-  ```
-
-  > We recommend using the RedCode tap for the most up to date releases. The official `brew install opencode` formula is maintained by the Homebrew team and is updated less frequently.
-
-- **Installing on Arch Linux**
-
-  ```bash
-  sudo pacman -S redcode           # Arch Linux (Stable)
-  paru -S opencode-bin              # Arch Linux (Latest from AUR)
-  ```
-
-#### Windows
-
-:::tip[Recommended: Use WSL]
-For the best experience on Windows, we recommend using [Windows Subsystem for Linux (WSL)](/docs/windows-wsl). It provides better performance and full compatibility with RedCode's features.
+:::note
+If you use an API key, keep it in `~/.redcode/redcode.local.jsonc` on your machine and out of Git.
 :::
 
-- **Using Chocolatey**
-
-  ```bash
-  choco install redcode
-  ```
-
-- **Using Scoop**
-
-  ```bash
-  scoop install redcode
-  ```
-
-- **Using NPM**
-
-  ```bash
-  npm install -g redcode
-  ```
-
-- **Using Mise**
-
-  ```bash
-  mise use -g github:anomalyco/redcode
-  ```
-
-- **Using Docker**
-
-  ```bash
-  docker run -it --rm ghcr.io/anomalyco/redcode
-  ```
-
-Support for installing RedCode on Windows using Bun is currently in progress.
-
-You can also grab the binary from the [Releases](https://github.com/JiaHuiRed/RedCode/releases).
+If you prefer a Linux environment on Windows, see [Windows (WSL)](/docs/windows-wsl).
 
 ---
 
@@ -138,20 +60,14 @@ Select a provider from the [providers directory](/docs/providers#directory) and 
 
 ## Initialize
 
-Now that you've configured a provider, you can navigate to a project that
-you want to work on.
+Now that you've configured a provider, start the TUI from the repository root.
 
 ```bash
-cd /path/to/project
+bun dev
 ```
 
-And run RedCode.
-
-```bash
-redcode
-```
-
-Next, initialize RedCode for the project by running the following command.
+Open the project you want to work on, then initialize RedCode for it by running
+the following command.
 
 ```bash frame="none"
 /init

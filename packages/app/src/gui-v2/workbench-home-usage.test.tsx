@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, expect, test } from "bun:test"
+import type { OpencodeClient, SessionUsageResponse } from "@redcode-ai/sdk/v2/client"
+import { render } from "solid-js/web"
+import { WorkbenchUsage } from "./workbench-home-usage"
+
+const directory = "D:/workbench-usage"
+const cleanups: Array<() => void> = []
+
+beforeEach(() => {
+  localStorage.clear()
+})
+
+afterEach(() => {
+  for (const dispose of cleanups.splice(0)) dispose()
+  document.body.replaceChildren()
+  localStorage.clear()
+})
+
+function usageData(overrides: Partial<SessionUsageResponse> = {}): SessionUsageResponse {
+  return {
+    range: "all",
+    sessions: 1,
+    messages: 2,
+    tokens: { input: 1, output: 2, reasoning: 0, cacheRead: 3, cacheWrite: 0 },
+    cost: 0,
+    activeDays: 1,
+    currentStreak: 1,
+    longestStreak: 1,
+    peakHour: 9,
+    daily: [{ day: "2026-12-05", messages: 2, output: 2, cost: 0 }],
+    models: [],
+    dailyByModel: [],
+    ...overrides,
+  } as SessionUsageResponse
+}
+
+function createUsageClient(input: {
+  usage: SessionUsageResponse | Promise<{ data: SessionUsageResponse }>
+  providers?: unknown[]
+  providerError?: unknown
+}) {
+  const calls = { usage: [] as { directory?: string; range?: string }[], providers: 0 }
+  const client = {
+    session: {
+      usage: async (params: { directory?: string; range?: string }) => {
+        calls.usage.push(params)
+        return input.usage instanceof Promise ? input.usage : { data: input.usage }
+      },
+    },
+    provider: {
+      list: async () => {
+        calls.providers++
+        if (input.providerError) throw input.providerError
+        return { data: { all: input.providers ?? [] } }
+      },
+    },
+  } as unknown as OpencodeClient
+  return { client, calls }
+}
+
+async function waitFor(check: () => boolean, label = "usage state") {
+  const limit = Date.now() + 3000
+  while (!check()) {
+    if (Date.now() >= limit) throw Error(`Expected ${label} did not arrive`)
+    await Bun.sleep(5)
+  }
+}
+
+const mount = (client: OpencodeClient) =>
+  cleanups.push(render(() => <WorkbenchUsage client={client} directory={directory} locale="en" />, document.body))
+
+test("renders expanded by default and never invents a ¥0 while usage is pending", async () => {
+  const pending = Promise.withResolvers<{ data: SessionUsageResponse }>()
+  const { client } = createUsageClient({ usage: pending.promise })
+  mount(client)
+
+  await waitFor(() => !!document.querySelector(".workbench-home-usage-skeleton"))
+  expect(document.querySelector('[data-usage-tab="overview"]')).not.toBeNull()
+  expect(document.querySelector('[data-action="home-usage-expand"]')).toBeNull()
+  expect(document.querySelector(".workbench-home-usage-panel")!.textContent).not.toContain("0.00")
+})
+
+test("a collapsed panel shows — instead of a fabricated ¥0 when usage has not loaded", async () => {
+  localStorage.setItem("RedCode.gui-v2.home-usage-collapsed", "1")
+  const pending = Promise.withResolvers<{ data: SessionUsageResponse }>()
+  const { client } = createUsageClient({ usage: pending.promise })
+  mount(client)
+
+  await waitFor(() => !!document.querySelector(".workbench-home-usage-compact"))
+  const compact = document.querySelector(".workbench-home-usage-compact")!
+  expect(compact.textContent).toContain("—")
+  expect(compact.textContent).not.toContain("0.00")
+})
+
+test("does not guess CNY when the currency directory fails", async () => {
+  const usage = usageData({
+    tokens: { input: 10, output: 20, reasoning: 0, cacheRead: 30, cacheWrite: 0 },
+    models: [{ providerID: "prov", modelID: "m", messages: 1, input: 10, output: 20, cost: 3 }],
+  })
+  const { client } = createUsageClient({ usage, providerError: new Error("provider list failed") })
+  mount(client)
+
+  await waitFor(() => document.querySelectorAll(".workbench-home-tile").length === 8)
+  await waitFor(() => !!document.querySelector(".workbench-home-usage-cost strong")?.textContent?.includes("—"))
+  expect(document.querySelector(".workbench-home-usage-cost strong")!.textContent).not.toContain("3.00")
+})
+
+test("converts a CNY-priced model through the provider directory", async () => {
+  const usage = usageData({
+    models: [{ providerID: "prov", modelID: "m", messages: 1, input: 10, output: 20, cost: 3 }],
+    cost: 3,
+  })
+  const { client } = createUsageClient({
+    usage,
+    providers: [{ id: "prov", models: { m: { cost: { currency: "CNY" } } } }],
+  })
+  mount(client)
+
+  await waitFor(() => document.querySelectorAll(".workbench-home-tile").length === 8)
+  await waitFor(() => !!document.querySelector(".workbench-home-usage-cost strong")?.textContent?.includes("3.00"))
+})
+
+test("missing aggregate structures render as empty reading instead of crashing", async () => {
+  // 旧服务/半截响应：只有 sessions/messages，tokens/daily/models 全缺。
+  const usage = { range: "all", sessions: 1, messages: 2 } as unknown as SessionUsageResponse
+  const { client } = createUsageClient({ usage, providers: [] })
+  mount(client)
+
+  await waitFor(() => document.querySelectorAll(".workbench-home-tile").length === 8)
+  const text = document.querySelector(".workbench-home-usage-panel")!.textContent!
+  expect(text).not.toContain("NaN")
+  expect(text).not.toContain("undefined")
+})
+
+test("range buttons request the same all / 30d / 7d buckets as V1", async () => {
+  const { client, calls } = createUsageClient({ usage: usageData(), providers: [] })
+  mount(client)
+  await waitFor(() => calls.usage.length === 1)
+  expect(calls.usage[0]).toMatchObject({ directory, range: "all" })
+
+  document.querySelector<HTMLButtonElement>('[data-usage-range="30d"]')!.click()
+  await waitFor(() => calls.usage.some((call) => call.range === "30d"), "30d request")
+
+  document.querySelector<HTMLButtonElement>('[data-usage-range="7d"]')!.click()
+  await waitFor(() => calls.usage.some((call) => call.range === "7d"), "7d request")
+})

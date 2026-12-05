@@ -1,0 +1,343 @@
+/*
+ * GUI V2 运行控制面：权限、提问与停止。只消费外壳的 v2 token，
+ * 不定义全局元素样式，也不依赖 V1 的组件样式。
+ */
+[data-component="session-controls"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+}
+
+.session-controls-stop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 4px;
+}
+
+.session-controls-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.session-controls-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-text-text-faint);
+}
+
+.session-controls-status[data-state="busy"]::before,
+.session-controls-status[data-state="retry"]::before {
+  background: var(--v2-state-fg-warning);
+}
+
+.session-controls-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 10px;
+  background: var(--v2-background-bg-layer-01);
+}
+
+.session-controls-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.session-controls-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.session-controls-name {
+  min-width: 0;
+  color: var(--v2-text-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.session-controls-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 999px;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.session-controls-progress {
+  margin-left: auto;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-controls-patterns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-controls-patterns-label {
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-controls-pattern {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+/* 持久范围用虚线边框，和本次请求的具体路径区分开。 */
+.session-controls-patterns[data-scope="always"] .session-controls-pattern {
+  border: 1px dashed var(--v2-border-border-base);
+  background: none;
+}
+
+.session-controls-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-controls-diff-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.session-controls-diff-toggle:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
+/* 展开后自带滚动上限：长 diff 不把下面的决定按钮和父层输入框挤出视口。 */
+.session-controls-diff-body {
+  max-height: 300px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.session-controls-question {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.session-controls-hint {
+  margin: 0;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-controls-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.session-controls-tab {
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-controls-tab[data-active="true"] {
+  border-color: var(--v2-border-border-strong);
+  color: var(--v2-text-text-base);
+}
+
+.session-controls-tab:focus-visible,
+.session-controls-option:focus-visible,
+.session-controls-button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
+.session-controls-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-controls-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-controls-option:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.session-controls-option[data-picked="true"] {
+  border-color: var(--v2-border-border-focus);
+  box-shadow: inset 0 0 0 1px var(--v2-border-border-focus);
+}
+
+.session-controls-option-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.session-controls-option-detail {
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.session-controls-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.session-controls-custom-label {
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-controls-custom-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.session-controls-custom-input:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.session-controls-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.session-controls-button {
+  padding: 4px 11px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-button-neutral);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.session-controls-button:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.session-controls-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.session-controls-button[data-tone="primary"] {
+  border-color: var(--v2-border-border-focus);
+}
+
+.session-controls-button[data-tone="danger"] {
+  border-color: var(--v2-state-border-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.session-controls-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+  font-size: 12px;
+  line-height: 1.5;
+}

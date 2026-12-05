@@ -60,13 +60,16 @@ import {
 import { checkUpdate, checkForUpdates, installUpdate, setupAutoUpdater } from "./updater"
 import { createDeepLinkDelivery } from "./deep-link-delivery"
 import { ensureNotificationShortcut } from "./notification-shortcut"
+import { rendererEntry } from "./renderer-url"
 import {
   createMobileGateway,
   listMobileGatewayHosts,
   mobileGatewaySessionInScope,
   type MobileGatewayStartInfo,
 } from "./mobile-gateway"
-import { createPetHostClient } from "@redcode-ai/ui/pet-host-client"
+import { createWeixinChat } from "./weixin-chat"
+import { createWeixinSession } from "./weixin-session"
+import { createPetHostClient, type PetHostClient } from "@redcode-ai/ui/pet-host-client"
 import { PET_HOST_INSTALL_FILE, petHostSpawnCommand, writePetStateJson } from "@redcode-ai/ui/pet-host-files"
 import { isPetHostArgv, runPetHost } from "./pet-host"
 import { PET_HOST_PROTOCOL } from "@redcode-ai/ui/pet-host"
@@ -78,6 +81,14 @@ const APP_NAMES: Record<string, string> = {
   prod: "RedSpace",
 }
 const TEST_ONBOARDING = process.env.REDCODE_TEST_ONBOARDING === "1"
+// 261205 Red 验证实例隔离：REDCODE_TEST_HOME 是 core Global 与 logging 已认的测试
+//   契约。桌面主进程里所有会落到真实用户目录或系统集成的写入（sidecar 进程登记、
+//   桌宠登记、redcode:// 协议、开始菜单通知快捷方式）都跟着它关掉，避免开发窗口
+//   或本地打包 exe 覆盖正在使用的桌面实例。显式 home 必须真实可用，见下方 chdir。
+const TEST_HOME = process.env.REDCODE_TEST_HOME
+// A trial exe reads the usual projects/providers, but must not become the installed
+// handler for deep links, Windows notifications or the shared desktop pet.
+const registerDesktop = !TEST_HOME && rendererEntry() !== "v2.html"
 const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
 let logger: ReturnType<typeof initLogging>
@@ -87,6 +98,7 @@ let mobileGateway: ReturnType<typeof createMobileGateway> | undefined
 let mobileGatewayInfo: MobileGatewayStartInfo | undefined
 let mobileGatewayStartGeneration = 0
 let mobileGatewayStarting = false
+let weixinChat: ReturnType<typeof createWeixinChat> | undefined
 // 260706 Red 排查 GUI 内存诊断：定期把 app.getAppMetrics() 按进程类型/PID 打到日志里，
 //   下次复现"打开对话飙到 7G"时能直接看是哪个真实进程（渲染/utility/GPU）在涨，而不是靠猜。
 let metricsInterval: NodeJS.Timeout | undefined
@@ -249,6 +261,7 @@ async function stopMobileGateway() {
 
 /** 只停进程，不碰 supervisor 的恢复判断 —— supervisor 自己的重试走这条。 */
 async function stopCurrentSidecar() {
+  disposeWeixinChat()
   await stopMobileGateway()
   if (!server) return
   const current = server
@@ -309,6 +322,9 @@ const supervisor = createSidecarSupervisor({
       },
     })
     server = listener
+    weixinChat = createWeixinChat(
+      createWeixinSession({ url: `http://${cfg.hostname}:${cfg.port}`, username: "redcode", password: cfg.password }),
+    )
     sidecarPid = listener.pid
     sidecarStartedAt = Date.now()
     hookSidecarCleanup()
@@ -392,8 +408,15 @@ function refreshMobileGatewayPairingCode() {
   return info
 }
 
+// The binding belongs to this sidecar, not to a tab or a future process reusing the same port.
+function disposeWeixinChat() {
+  weixinChat?.dispose()
+  weixinChat = undefined
+}
+
 /** 只负责退出后的日志与清理；推动恢复是 sidecar-supervisor 的事（按代次去重）。 */
 function handleSidecarExit(code: number) {
+  disposeWeixinChat()
   const aliveMs = sidecarStartedAt === undefined ? undefined : Date.now() - sidecarStartedAt
   sidecarStartedAt = undefined
   writeLog("utility", "sidecar exited", { code, aliveMs }, "warn")
@@ -505,11 +528,22 @@ const main = Effect.gen(function* () {
   })
 
   // on macOS apps run in `/` which can cause issues with ripgrep
-  try {
-    process.chdir(homedir())
-  } catch {
-    // 261106 Red 吞掉 chdir 失败（目录不存在/权限不足）：cwd 只影响 ripgrep 等子进程的
-    //   相对路径解析，失败时保持原 cwd 也能工作，不值得让启动中断
+  // 261205 Red 隔离验证实例以专属 home 作为 cwd：sidecar fork 继承它，避免默认实例
+  //   从真实用户目录发现项目或读到家目录的配置。显式 TEST_HOME 必须真实可用；
+  //   chdir 失败直接抛出，不能静默回落到真实用户目录。
+  if (TEST_HOME) {
+    try {
+      process.chdir(TEST_HOME)
+    } catch (error) {
+      throw new Error(`REDCODE_TEST_HOME is not usable: ${TEST_HOME}`, { cause: error })
+    }
+  } else {
+    try {
+      process.chdir(homedir())
+    } catch {
+      // 261106 Red 吞掉 chdir 失败（目录不存在/权限不足）：cwd 只影响 ripgrep 等子进程的
+      //   相对路径解析，失败时保持原 cwd 也能工作，不值得让启动中断
+    }
   }
 
   process.env.REDCODE_DISABLE_EMBEDDED_WEB_UI = "true"
@@ -550,9 +584,16 @@ const main = Effect.gen(function* () {
   })()
   app.setName(app.isPackaged ? APP_NAMES[CHANNEL] : "RedSpace Dev")
   app.setAppUserModelId(userModelId)
+  // 261205 Red 验证实例的 Electron profile 从既有测试契约 REDCODE_TEST_HOME 推导：
+  //   appData 走系统 known folder，改 APPDATA 不生效；改 USERPROFILE 又会让 Electron
+  //   启动即崩。onboarding 的临时 profile 仍优先；正常启动保留原 appData/<appId>。
   app.setPath(
     "userData",
-    onboardingTestRoot ? join(onboardingTestRoot, "desktop") : join(app.getPath("appData"), appId),
+    onboardingTestRoot
+      ? join(onboardingTestRoot, "desktop")
+      : TEST_HOME
+        ? join(TEST_HOME, ".redcode", "desktop-profile", appId)
+        : join(app.getPath("appData"), appId),
   )
   if (onboardingTestRoot) app.setPath("sessionData", join(onboardingTestRoot, "session"))
   logger = initLogging()
@@ -561,12 +602,21 @@ const main = Effect.gen(function* () {
   // 261119 Red 桌宠宿主来源客户端（kind: "gui"）：GUI 启动即写宿主 spawn 登记，
   // 让 TUI 也能发现并拉起宿主；推送/激活由 ipc.ts（渲染层）与窗口焦点驱动。
   // onboarding 测试环境不写——测试用的临时 electron 路径不能覆盖真实登记。
-  const petHost = createPetHostClient({ kind: "gui", log: (message, fields) => logger.log(`pet host: ${message}`, fields) })
+  // 261205 Red 隔离验证实例同样不接真实桌宠：桌宠登记在 os.homedir 下，读的
+  //   pet-host.json 可能属于正在使用的桌面/TUI 实例，窗口聚焦会把快照推到那边。
+  const petHost: PetHostClient = !registerDesktop
+    ? {
+        push: async () => false,
+        activate: () => {},
+        onClosed: () => () => {},
+        dispose: () => {},
+      }
+    : createPetHostClient({ kind: "gui", log: (message, fields) => logger.log(`pet host: ${message}`, fields) })
   // 261119 Red 宿主的 closed（用户点 ×）转发回渲染层：PetLayer 用它做内联 DOM 的关闭 latch
   petHost.onClosed(() => {
     for (const window of getMainWindows()) window.webContents.send("desktop-pet:closed")
   })
-  if (process.platform === "win32" && !onboardingTestRoot) {
+  if (process.platform === "win32" && !onboardingTestRoot && registerDesktop) {
     writePetStateJson(PET_HOST_INSTALL_FILE, {
       protocol: PET_HOST_PROTOCOL,
       version: app.getVersion(),
@@ -684,6 +734,9 @@ const main = Effect.gen(function* () {
   registerIpcHandlers({
     killSidecar: () => killSidecar(),
     restartSidecar: () => supervisor.retry(),
+    // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时先读一次 supervisor 当前状态，
+    // 再靠 sidecar-state 事件续接；状态与重试都来自同一个 supervisor。
+    getSidecarState: () => supervisor.state(),
     // 260901 cc 原先这里是「注册 listener → 立刻注销 → 立刻 resolve」，那套 init-step 协议
     //   等于是死的：窗口本来就建在 sidecar 就绪之后，第一次被调用时 initStep 早已是 done。
     //   现在窗口早于 sidecar 出现，这条才真正开始承担它本来的职责：把启动进度推给渲染层，
@@ -727,6 +780,20 @@ const main = Effect.gen(function* () {
       const reportPath = writeCrashReport("fatal renderer error", { ...error })
       writeLog("renderer", "fatal renderer error", { ...error, reportPath }, "error")
     },
+    weixinChat: {
+      status: async () => weixinChat?.status() ?? { phase: "idle" },
+      start: async (target) => {
+        if (!weixinChat) throw new Error("The desktop sidecar is not ready")
+        return weixinChat.start(target)
+      },
+      pin: async (id, code) => {
+        if (!weixinChat) throw new Error("WeChat pairing has ended")
+        await weixinChat.pin(id, code)
+      },
+      stop: async (id) => {
+        await weixinChat?.stop(id)
+      },
+    },
     getMobileGatewayStatus: () => getMobileGatewayStatus(),
     startMobileGateway: (host, directory, sessionID) => startMobileGateway(host, directory, sessionID),
     refreshMobileGatewayPairingCode: async () => refreshMobileGatewayPairingCode(),
@@ -753,13 +820,15 @@ const main = Effect.gen(function* () {
   //   点开只会得到 Electron 欢迎页，而且**跑完 dev 之后这个注册还留着**，把打包版的
   //   深链一并弄坏（与上面 AUMID 那条同源：dev 不该冒用打包版的系统身份）。
   //   开发要测深链就带 REDCODE_REGISTER_PROTOCOL=1，此时按 Electron 文档补齐两个参数。
-  if (app.isPackaged) {
-    app.setAsDefaultProtocolClient("redcode")
-  } else if (process.env.REDCODE_REGISTER_PROTOCOL === "1" && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient("redcode", process.execPath, [resolve(process.argv[1]!)])
+  if (registerDesktop) {
+    if (app.isPackaged) {
+      app.setAsDefaultProtocolClient("redcode")
+    } else if (process.env.REDCODE_REGISTER_PROTOCOL === "1" && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("redcode", process.execPath, [resolve(process.argv[1]!)])
+    }
   }
 
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && registerDesktop) {
     ensureNotificationShortcut({
       platform: process.platform,
       packaged: app.isPackaged,
@@ -932,7 +1001,7 @@ const main = Effect.gen(function* () {
     const reportPath = writeCrashReport("sidecar startup failed", { error: message })
     dialog.showErrorBox(
       "RedSpace 启动失败",
-      `服务进程未能启动：${message}\n\n${reportPath ? `诊断报告：${reportPath}\n\n` : ""}请重启 RedCode 重试；若反复出现，请在反馈里附上这条原因。`,
+      `服务进程未能启动：${message}\n\n${reportPath ? `诊断报告：${reportPath}\n\n` : ""}请重新打开 RedSpace 重试；若反复出现，请在反馈里附上这条原因。`,
     )
     app.quit()
     return

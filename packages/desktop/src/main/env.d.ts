@@ -26,5 +26,6 @@ declare module "virtual:redcode-server" {
     export type Progress = import("../../../redspace/dist/types/src/node").JsonMigration.Progress
     export const run: typeof import("../../../redspace/dist/types/src/node").JsonMigration.run
   }
+  export const startDesktopDreams: typeof import("../../../redspace/dist/types/src/node").startDesktopDreams
   export const bootstrap: typeof import("../../../redspace/dist/types/src/node").bootstrap
 }

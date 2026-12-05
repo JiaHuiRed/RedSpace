@@ -6,6 +6,9 @@ export const dict = {
   "desktop.dialog.chooseFolder": "选择文件夹",
   "desktop.dialog.chooseFile": "选择文件",
   "desktop.dialog.saveFile": "保存文件",
+  "desktop.dialog.filterFiles": "文件",
+
+  "desktop.server.local": "本机服务器",
 
   "desktop.sidecar.failed": "服务进程已停止，自动恢复已放弃。",
   "desktop.sidecar.retry": "重试",

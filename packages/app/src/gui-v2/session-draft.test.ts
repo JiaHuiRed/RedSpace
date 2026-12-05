@@ -1,0 +1,162 @@
+import { expect, test } from "bun:test"
+import { pathKey } from "@/utils/path-key"
+import {
+  localSessionDrafts,
+  newDraftAttemptKey,
+  newDraftFilesKey,
+  newDraftKey,
+  newDraftSessionKey,
+  newDraftSoulKey,
+  newDraftTextKey,
+  readDraftFiles,
+  readDraftIdentity,
+  readDraftSession,
+  readDraftSoul,
+  readDraftText,
+  readStoredSend,
+  writeDraftFiles,
+  writeDraftIdentity,
+  writeDraftSession,
+  writeDraftSoul,
+  writeDraftText,
+  writeStoredSend,
+} from "./session-draft"
+import { readerDraftKey, readerUnconfirmedKey } from "./session-reader"
+import type { ComposerFile } from "./composer-files"
+
+const server = "desktop:local"
+const directory = "D:/gui-v2-draft-unit"
+const owner = "proj_draft_unit"
+const mode = "code" as const
+
+function reset() {
+  localStorage.clear()
+}
+
+function attachment(name = "note.txt"): ComposerFile {
+  return {
+    id: "prt_unitfile",
+    filename: name,
+    mime: "text/plain",
+    path: `${directory}/.attachments/${name}`,
+    size: 4,
+  }
+}
+
+test("the new-draft bucket includes server, mode, owner and the exact directory", () => {
+  const key = newDraftKey(server, mode, owner, "D:/Repo")
+  expect(key.startsWith("RedCode.gui-v2.new-draft.v1:")).toBe(true)
+  expect(key).toBe(newDraftKey(server, mode, owner, "D:\\Repo\\"))
+  expect(key).not.toBe(newDraftKey(server, mode, "other", "D:/Repo"))
+  expect(key).not.toBe(newDraftKey(server, "chat", owner, "D:/Repo"))
+  expect(key).not.toBe(newDraftKey("other-server", mode, owner, "D:/Repo"))
+  expect(key).not.toBe(newDraftKey(server, mode, owner, "D:/Repo2"))
+})
+
+test("draft text, files, soul and prepared session round-trip with validation", () => {
+  reset()
+  const bucket = newDraftKey(server, mode, owner, directory)
+  writeDraftText(newDraftTextKey(bucket), "hello")
+  expect(readDraftText(newDraftTextKey(bucket))).toBe("hello")
+
+  writeDraftFiles(newDraftFilesKey(bucket), [attachment()])
+  expect(readDraftFiles(newDraftFilesKey(bucket), directory).map((file) => file.filename)).toEqual(["note.txt"])
+  // 指向本目录 .attachments 之外的记录不能恢复。
+  localStorage.setItem(newDraftFilesKey(bucket), JSON.stringify([{ ...attachment(), path: "D:/elsewhere/note.txt" }]))
+  expect(readDraftFiles(newDraftFilesKey(bucket), directory)).toEqual([])
+
+  writeDraftSoul(bucket, "soul_1")
+  expect(readDraftSoul(bucket)).toBe("soul_1")
+  writeDraftSoul(bucket, undefined)
+  expect(readDraftSoul(bucket)).toBeUndefined()
+
+  writeDraftSession(bucket, {
+    id: "ses_1",
+    directory,
+    projectID: owner,
+    mode: "code",
+    soul: "soul_1",
+  })
+  expect(readDraftSession(bucket)).toEqual({
+    id: "ses_1",
+    directory,
+    projectID: owner,
+    mode: "code",
+    soul: "soul_1",
+  })
+  localStorage.setItem(newDraftSessionKey(bucket), JSON.stringify({ id: "ses_1", mode: "nope" }))
+  expect(readDraftSession(bucket)).toBeUndefined()
+})
+
+test("stored sends keep their stable ids, status and staged attachment references", () => {
+  reset()
+  const key = newDraftAttemptKey(newDraftKey(server, mode, owner, directory))
+  writeStoredSend(key, {
+    text: "first",
+    messageID: "msg_1",
+    partID: "prt_1",
+    status: "pending",
+    files: [attachment()],
+  })
+  expect(readStoredSend(key, directory)).toMatchObject({
+    text: "first",
+    messageID: "msg_1",
+    partID: "prt_1",
+    status: "pending",
+    files: [{ filename: "note.txt" }],
+  })
+  localStorage.setItem(key, JSON.stringify({ text: "first", messageID: "msg_1", partID: "prt_1", status: "sent" }))
+  expect(readStoredSend(key, directory)).toBeUndefined()
+})
+
+test("draft identity stores only model/effort/agent identifiers and ignores invalid records", () => {
+  reset()
+  const bucket = newDraftKey(server, mode, owner, directory)
+  writeDraftIdentity(bucket, {
+    model: { providerID: "prov", modelID: "m1" },
+    variant: "max",
+    agent: "plan",
+  })
+  expect(readDraftIdentity(bucket)).toEqual({
+    model: { providerID: "prov", modelID: "m1" },
+    variant: "max",
+    agent: "plan",
+  })
+  // 只存选择标识，不夹带目录或凭据字段。
+  expect(Object.keys(JSON.parse(localStorage.getItem(`${bucket}:identity`)!)).toSorted()).toEqual([
+    "agent",
+    "model",
+    "variant",
+  ])
+
+  writeDraftIdentity(bucket, { model: { providerID: "", modelID: "" }, agent: "" })
+  expect(readDraftIdentity(bucket)).toBeUndefined()
+  localStorage.setItem(`${bucket}:identity`, JSON.stringify({ model: { providerID: "prov", modelID: "m1" }, agent: 7 }))
+  expect(readDraftIdentity(bucket)).toEqual({ model: { providerID: "prov", modelID: "m1" } })
+
+  writeDraftIdentity(bucket, { model: { providerID: "prov", modelID: "m1" } })
+  writeDraftIdentity(bucket, undefined)
+  expect(readDraftIdentity(bucket)).toBeUndefined()
+})
+
+test("local draft ids come only from this server and exact directory, and need content", () => {
+  reset()
+  localStorage.setItem(readerDraftKey(server, directory, "ses_text"), "draft")
+  localStorage.setItem(
+    readerUnconfirmedKey(server, directory, "ses_send"),
+    JSON.stringify({ text: "unconfirmed", messageID: "msg", partID: "prt", status: "pending" }),
+  )
+  localStorage.setItem(`${readerDraftKey(server, directory, "ses_files")}:files`, JSON.stringify([attachment()]))
+  localStorage.setItem(readerDraftKey(server, directory, "ses_empty"), "")
+  localStorage.setItem(readerDraftKey(server, "D:/elsewhere", "ses_other_dir"), "draft")
+  localStorage.setItem(readerDraftKey("other-server", directory, "ses_other_server"), "draft")
+  localStorage.setItem(readerUnconfirmedKey(server, directory, "ses_empty_send"), "{}")
+
+  expect(localSessionDrafts(server, directory).toSorted()).toEqual(["ses_files", "ses_send", "ses_text"])
+  expect(localSessionDrafts(server, "D:\\gui-v2-draft-unit\\").toSorted()).toEqual([
+    "ses_files",
+    "ses_send",
+    "ses_text",
+  ])
+  expect(pathKey(directory)).toBe(pathKey("D:\\gui-v2-draft-unit\\"))
+})

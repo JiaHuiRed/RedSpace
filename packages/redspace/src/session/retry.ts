@@ -3,6 +3,7 @@ import { Cause, Clock, Duration, Effect, Schedule } from "effect"
 import { MessageV2 } from "./message-v2"
 import { iife } from "@/util/iife"
 import { isRecord } from "@/util/record"
+import { MissingFinishReasonError } from "./llm/ai-sdk"
 
 export type Err = ReturnType<NamedError["toObject"]>
 
@@ -94,6 +95,7 @@ export function retryable(error: unknown, provider: string): Retryable | undefin
   if (tag === "ToolInputGuardError") return undefined
   if (tag === "FirstEventTimeoutError") return { message: "网关未响应，正在重试" }
   if (tag === "StreamIdleTimeoutError") return { message: "响应流中断，正在重试" }
+  if (error instanceof MissingFinishReasonError) return { message: "响应流缺少结束标记，正在重试" }
   if (MessageV2.APIError.isInstance(error)) {
     const status = error.data.statusCode
     // 5xx errors are transient server failures and should always be retried,
@@ -185,15 +187,16 @@ export function policy(opts: {
   // 同一份请求，模型看不到刚才的调用结果、会再发一次同样的调用——对追加写/执行命令
   // 这类非幂等操作就是执行两遍。工具尚未出现时的失败照旧重试。
   // 决策见 docs/notes/implemented/bug-fix/2026-10-17-retry-after-tool-execution.md
-  toolsStarted?: () => boolean
+  toolsStarted?: (error: unknown) => boolean
 }) {
   return Schedule.fromStepWithMetadata(
     Effect.succeed((meta: Schedule.InputMetadata<unknown>) => {
       const parsed = opts.parse(meta.input)
       const retry = retryable(meta.input, opts.provider) ?? retryable(parsed, opts.provider)
       if (!retry) return Cause.done(meta.attempt)
-      if (opts.toolsStarted?.()) return Cause.done(meta.attempt)
-      if (meta.attempt > RETRY_MAX_ATTEMPTS) return Cause.done(meta.attempt)
+      if (opts.toolsStarted?.(meta.input)) return Cause.done(meta.attempt)
+      if (meta.attempt > (meta.input instanceof MissingFinishReasonError ? 1 : RETRY_MAX_ATTEMPTS))
+        return Cause.done(meta.attempt)
       return Effect.gen(function* () {
         const wait = delay(meta.attempt, MessageV2.APIError.isInstance(parsed) ? parsed : undefined)
         const now = yield* Clock.currentTimeMillis

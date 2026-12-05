@@ -108,6 +108,33 @@ describe("xml-tool-call.recoveryPrompt", () => {
   })
 })
 
+describe("detect —— DeepSeek DSML 缺开头包裹", () => {
+  const close = "</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+  const read = String.raw`[read filePath="E:\AI\RedCode\packages\redspace\src\session\prompt.ts" offset="3084" limit="28"` + close
+
+  test("摘除贴在正文末尾的线上样本，保留路径和分页参数", () => {
+    expect(detect(`我先定位。\n${read}`, TOOLS)).toEqual({
+      calls: [{
+        name: "read",
+        params: { filePath: String.raw`E:\AI\RedCode\packages\redspace\src\session\prompt.ts`, offset: "3084", limit: "28" },
+      }],
+      stripped: "我先定位。",
+    })
+  })
+
+  test.each([
+    read.replace("[read", "[not_registered"),
+    read.replace('limit="28"', 'limit="28'),
+    read.replace('limit="28"', 'offset="28"'),
+    `样例：${read}`,
+    `\`\`\`\n${read}\n\`\`\``,
+    `${read}\n示例到这里结束。`,
+    close,
+  ])("保留引用及参数不完整的输出 %#", (text) => {
+    expect(detect(text, TOOLS)).toEqual({ calls: [], stripped: text })
+  })
+})
+
 // 260730 Karina 第二种形状：<工具名><args><参数名>…</参数名></args></工具名>。
 // step-3.7-flash 07-30 实测吐的是这种，而旧逻辑快路径只认 <function=，第一行就短路返回，
 // 既没打捞也没摘除 —— 原始 XML 留在正文里，本轮零个 tool part 却是 finish:stop，

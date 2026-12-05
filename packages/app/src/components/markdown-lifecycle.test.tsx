@@ -10,6 +10,61 @@ import { MarkedProvider, useMarked } from "@redcode-ai/ui/context/marked"
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
+test("a deferred-media transcript never borrows a cached inline image from a normal Markdown view", async () => {
+  const root = document.createElement("div")
+  const source = "![diagram](data:image/png;base64,AA==)\n\n<em>literal HTML</em>"
+  const draw = (deferMedia: boolean) =>
+    render(
+      () => (
+        <MarkedProvider deferMedia={deferMedia}>
+          <Markdown text={source} cacheKey="media-policy-test" />
+        </MarkedProvider>
+      ),
+      root,
+    )
+  const old = draw(false)
+  try {
+    await flush()
+    expect(root.querySelector("img")).not.toBeNull()
+  } finally {
+    old()
+  }
+  const current = draw(true)
+  try {
+    await flush()
+    expect(root.querySelector("img, em")).toBeNull()
+    expect(root.textContent).toContain("<em>literal HTML</em>")
+  } finally {
+    current()
+  }
+})
+
+test("deferred reference images become explicit links; text inside code is untouched", async () => {
+  let parsed: Promise<string> | undefined
+  const source = "![a & b][fig]\n\n`![code][fig]`\n\n[fig]: https://example.invalid/figure.png"
+  function Probe() {
+    parsed = useMarked().parse(source)
+    return null
+  }
+  const dispose = render(
+    () => (
+      <MarkedProvider deferMedia>
+        <Probe />
+      </MarkedProvider>
+    ),
+    document.createElement("div"),
+  )
+  try {
+    const html = await parsed
+    expect(html).toContain('data-image-preview="true"')
+    expect(html).toContain("a &amp; b")
+    expect(html).toContain("<code>![code][fig]</code>")
+    expect(html).not.toContain("<img")
+  } finally {
+    dispose()
+  }
+})
+
 test("a cached Markdown remount builds the final DOM once and still invalidates changed text", async () => {
   const container = document.createElement("div")
   document.body.append(container)

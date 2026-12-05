@@ -1,12 +1,13 @@
 import { createMemo, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { DateTime } from "luxon"
-import { filter, firstBy, flat, groupBy, mapValues, pipe, uniqueBy, values } from "remeda"
+import { filter, firstBy, flat, groupBy, mapValues, pipe, values } from "remeda"
 import { createSimpleContext } from "@redcode-ai/ui/context"
 import { useServer } from "@/context/server"
 import { useGlobalSDK } from "@/context/global-sdk"
 import { useProviders } from "@/hooks/use-providers"
 import { Persist, persisted } from "@/utils/persist"
+import { RECENT_LIMIT, recordRecentModel } from "@/utils/model-picker"
 
 export type ModelKey = { providerID: string; modelID: string }
 
@@ -18,8 +19,6 @@ type Store = {
   recent: ModelKey[]
   variant?: Record<string, string | undefined>
 }
-
-const RECENT_LIMIT = 5
 
 function modelKey(model: ModelKey) {
   return `${model.providerID}:${model.modelID}`
@@ -143,9 +142,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
     }
 
     const push = (model: ModelKey) => {
-      const uniq = uniqueBy([model, ...store.recent], (x) => `${x.providerID}:${x.modelID}`)
-      if (uniq.length > RECENT_LIMIT) uniq.pop()
-      setStore("recent", uniq)
+      setStore("recent", (history) => recordRecentModel(history, model))
     }
 
     const variantKey = (model: ModelKey) => `${model.providerID}/${model.modelID}`
@@ -186,7 +183,8 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
         },
       },
       recent: {
-        list: createMemo(() => store.recent),
+        list: createMemo(() => store.recent.slice(0, RECENT_LIMIT)),
+        history: () => store.recent,
         push,
       },
       variant: {

@@ -1,0 +1,261 @@
+/*
+ * GUI V2 右栏子代理会话：只负责面板内部排版，外层标题、关闭与宽度由 WorkspaceSplit 管。
+ * 正文行沿用 session-reader.css / session-content.css 的既有类，这里不重复定义。
+ */
+[data-component="child-session"] {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--v2-text-text-base);
+}
+
+.child-session-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}
+
+.child-session-status [role="status"] {
+  color: var(--v2-text-text-base);
+}
+
+.child-session-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-text-text-faint);
+}
+
+.child-session-dot[data-state="running"] {
+  background: var(--v2-state-fg-success);
+}
+
+.child-session-dot[data-state="ended"] {
+  background: var(--v2-state-fg-warning);
+}
+
+.child-session-hint {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--v2-text-text-faint);
+  line-height: 1.5;
+}
+
+.child-session-status > .gui-v2-button {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.child-session-log {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  scrollbar-gutter: stable;
+}
+
+.child-session-log:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.child-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.child-session-older-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+}
+
+.child-session-newer {
+  position: sticky;
+  bottom: 8px;
+  align-self: center;
+  padding: 4px 12px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: var(--v2-elevation-raised);
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.child-session-latest-error {
+  position: sticky;
+  bottom: 8px;
+  margin-top: 8px;
+}
+
+.child-session-state {
+  margin: 8px 0;
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.child-session-state[data-state="error"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.child-session-state[data-state="empty"] {
+  color: var(--v2-text-text-faint);
+}
+
+.child-session-state[data-state="error"] .gui-v2-button {
+  margin-inline-start: 8px;
+}
+
+[data-component="child-session"][data-state="loading"] > .child-session-state,
+[data-component="child-session"][data-state="invalid"] > .child-session-state,
+[data-component="child-session"][data-state="error"] > .child-session-state {
+  margin: 16px 12px;
+}
+
+.child-session-compose {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.child-session-input {
+  width: 100%;
+  min-height: 56px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 8px 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.child-session-input:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -1px;
+}
+
+.child-session-input:disabled {
+  opacity: 0.7;
+}
+
+.child-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.child-session-count {
+  margin-inline-start: auto;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.child-session-count[data-state="error"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.child-session-feedback {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.child-session-feedback[data-state="warning"] {
+  border-color: var(--v2-state-border-warning);
+  background: var(--v2-state-bg-warning);
+  color: var(--v2-state-fg-warning);
+}
+
+.child-session-feedback[data-state="error"] {
+  border-color: var(--v2-state-border-danger);
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.child-session-feedback[data-state="warning"] p {
+  margin: 0 0 6px;
+}
+
+.child-session-feedback .gui-v2-button {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.child-session-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.child-session-receipt[data-state="delivered"] {
+  border-color: var(--v2-state-border-success);
+}
+
+.child-session-receipt[data-state="queued"] {
+  border-color: var(--v2-state-border-warning);
+}
+
+.child-session-receipt-label {
+  margin: 0;
+  color: var(--v2-text-text-base);
+}
+
+.child-session-receipt-text {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-base);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.child-session-receipt .gui-v2-button {
+  align-self: flex-start;
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.child-session-log .session-reader-row {
+  min-width: 0;
+}

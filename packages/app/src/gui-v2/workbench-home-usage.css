@@ -1,0 +1,373 @@
+/*
+ * V2 首页用量面板。视觉配方取自 V1 pages/home-usage.tsx + USAGE_SURFACE：
+ * bg-layer-01 浮起面、1px 边框、rounded-pane、floating 阴影，图表用同一组
+ * home-usage.data 色板。V2 独立入口不加载 V1 index.css / Tailwind 工具类，
+ * 所以这里用语义 token 写成普通 CSS。
+ */
+
+.workbench-home-usage-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  align-self: flex-start;
+  padding: 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 12px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow:
+    inset 0 1px 0 var(--v2-alpha-light-10),
+    var(--v2-elevation-floating);
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+}
+
+/* 收起态只是一条指标带，浮起面交给按钮本身，避免双层面框。 */
+.workbench-home-usage-panel[data-collapsed] {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.workbench-home-usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workbench-home-usage-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.workbench-home-segments {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-deep);
+}
+
+.workbench-home-segments button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.workbench-home-segments button:hover {
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-segments button[aria-selected="true"],
+.workbench-home-segments button[aria-pressed="true"] {
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font-weight: 530;
+}
+
+.workbench-home-segments button:focus-visible,
+.workbench-home-icon-button:focus-visible,
+.workbench-home-usage-compact:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
+.workbench-home-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.workbench-home-icon-button:hover {
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-usage-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  color: var(--v2-text-text-muted);
+}
+
+.workbench-home-usage-error span {
+  flex: 1;
+  min-width: 0;
+}
+
+.workbench-home-usage-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.workbench-home-usage-skeleton span {
+  height: 16px;
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  animation: workbench-home-pulse 1.6s ease-in-out infinite;
+}
+
+.workbench-home-usage-skeleton span:nth-child(2) {
+  width: 70%;
+}
+
+.workbench-home-usage-skeleton span:nth-child(3) {
+  width: 45%;
+}
+
+@keyframes workbench-home-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-home-usage-skeleton span {
+    animation: none;
+  }
+}
+
+.workbench-home-usage-ring-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.workbench-home-usage-ring {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.workbench-home-usage-ring > span {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-base);
+}
+
+.workbench-home-usage-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workbench-home-usage-cost span {
+  font-size: 11px;
+  color: var(--v2-text-text-muted);
+}
+
+.workbench-home-usage-cost strong {
+  font-size: 12px;
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-base);
+  white-space: nowrap;
+}
+
+.workbench-home-heat {
+  display: flex;
+  gap: 3px;
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.workbench-home-heat-week {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 3px;
+}
+
+.workbench-home-heat-week i {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--v2-border-border-base) 40%, transparent);
+}
+
+.workbench-home-usage-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.workbench-home-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.workbench-home-tile span {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-home-tile b {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-size: 14px;
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-home-bars {
+  display: flex;
+  height: 150px;
+  align-items: flex-end;
+  gap: 3px;
+  overflow-x: auto;
+}
+
+.workbench-home-bar {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 10px;
+  height: 100%;
+  flex: none;
+}
+
+.workbench-home-bar i {
+  display: block;
+  width: 100%;
+}
+
+.workbench-home-model-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workbench-home-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.workbench-home-model-row i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+}
+
+.workbench-home-model-row span {
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-home-model-row small {
+  margin-left: auto;
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-home-model-row b {
+  width: 48px;
+  flex: none;
+  color: var(--v2-text-text-base);
+  font-size: 11px;
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.workbench-home-usage-compact {
+  display: flex;
+  min-height: 36px;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 12px;
+  background: var(--v2-background-bg-layer-01);
+  box-shadow:
+    inset 0 1px 0 var(--v2-alpha-light-10),
+    var(--v2-elevation-floating);
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.workbench-home-usage-compact:hover {
+  background: var(--v2-background-bg-layer-02);
+}
+
+.workbench-home-usage-compact b {
+  color: var(--v2-text-text-base);
+  font-weight: 530;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-home-usage-compact > span:last-child {
+  margin-left: 4px;
+  color: var(--v2-text-text-muted);
+}

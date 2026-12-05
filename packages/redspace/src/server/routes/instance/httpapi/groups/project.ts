@@ -4,10 +4,19 @@ import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/http-api"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
-import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
+import {
+  WorkspaceRoutingMiddleware,
+  WorkspaceRoutingQuery,
+  WorkspaceRoutingQueryFields,
+} from "../middleware/workspace-routing"
 import { described } from "./metadata"
 
 const root = "/project"
+export const ProjectListQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  // 仅 V2 目录页显式请求；缺省不读任何 package.json，默认 project.list 行为不变。
+  names: Schema.optional(Schema.Literal("manifest")),
+})
 const UpdatePayload = Schema.Struct({
   name: Schema.optional(Schema.String),
   icon: Schema.optional(Project.Info.fields.icon),
@@ -19,13 +28,14 @@ export const ProjectApi = HttpApi.make("project")
     HttpApiGroup.make("project")
       .add(
         HttpApiEndpoint.get("list", root, {
-          query: WorkspaceRoutingQuery,
+          query: ProjectListQuery,
           success: described(Schema.Array(Project.Info), "List of projects"),
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "project.list",
             summary: "List all projects",
-            description: "Get a list of projects that have been opened with RedCode.",
+            description:
+              "Get a list of projects that have been opened with RedCode. With names=manifest, projects without an explicit name may include the display name declared by a root package.json (read-only, local Git worktrees only).",
           }),
         ),
         HttpApiEndpoint.get("current", `${root}/current`, {

@@ -84,8 +84,8 @@ redcode attach http://10.20.30.40:4096
 | <nobr><code>{"--continue"}</code></nobr> | `-c`     | 最後のセッションを続行                                                           |
 | <nobr><code>{"--session"}</code></nobr>  | `-s`     | 続行するセッション ID                                                            |
 | <nobr><code>{"--fork"}</code></nobr>     |          | 続行時にセッションをフォーク（`--continue` または `--session` と使用）           |
-| <nobr><code>{"--password"}</code></nobr> | `-p`     | Basic 認証パスワード（デフォルトは `OPENCODE_SERVER_PASSWORD`）                  |
-| <nobr><code>{"--username"}</code></nobr> | `-u`     | Basic 認証ユーザー名（デフォルトは `OPENCODE_SERVER_USERNAME` または `redcode`） |
+| <nobr><code>{"--password"}</code></nobr> | `-p`     | Basic 認証パスワード（デフォルトは `REDCODE_SERVER_PASSWORD`）                  |
+| <nobr><code>{"--username"}</code></nobr> | `-u`     | Basic 認証ユーザー名（デフォルトは `REDCODE_SERVER_USERNAME` または `redcode`） |
 
 ---
 
@@ -352,8 +352,8 @@ redcode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--format"}</code></nobr>   |          | 形式: デフォルト (フォーマット済み) または json (生の JSON イベント)                      |
 | <nobr><code>{"--title"}</code></nobr>    |          | セッションのタイトル (値が指定されていない場合は、切り詰められたプロンプトが使用されます) |
 | <nobr><code>{"--attach"}</code></nobr>   |          | 実行中の redcode サーバー (http://localhost:4096 など) に接続します。                     |
-| <nobr><code>{"--password"}</code></nobr> | `-p`     | Basic 認証パスワード（デフォルトは `OPENCODE_SERVER_PASSWORD`）                           |
-| <nobr><code>{"--username"}</code></nobr> | `-u`     | Basic 認証ユーザー名（デフォルトは `OPENCODE_SERVER_USERNAME` または `redcode`）          |
+| <nobr><code>{"--password"}</code></nobr> | `-p`     | Basic 認証パスワード（デフォルトは `REDCODE_SERVER_PASSWORD`）                           |
+| <nobr><code>{"--username"}</code></nobr> | `-u`     | Basic 認証ユーザー名（デフォルトは `REDCODE_SERVER_USERNAME` または `redcode`）          |
 | <nobr><code>{"--dir"}</code></nobr>      |          | 実行ディレクトリ、またはアタッチ時のリモートサーバー上のパス                              |
 | <nobr><code>{"--variant"}</code></nobr>  |          | モデルバリアント（プロバイダー固有の推論レベル）                                          |
 | <nobr><code>{"--thinking"}</code></nobr> |          | 思考ブロックを表示                                                                        |
@@ -369,7 +369,7 @@ API アクセスのためにヘッドレス RedCode サーバーを起動しま�
 redcode serve
 ```
 
-これにより、TUI インターフェイスを使用せずに redcode 機能への API アクセスを提供する HTTP サーバーが起動します。 `OPENCODE_SERVER_PASSWORD` を設定して HTTP 基本認証を有効にします (ユーザー名のデフォルトは `redcode`)。
+これにより、TUI インターフェイスを使用せずに redcode 機能への API アクセスを提供する HTTP サーバーが起動します。 `REDCODE_SERVER_PASSWORD` を設定して HTTP 基本認証を有効にします (ユーザー名のデフォルトは `redcode`)。非ループバックアドレスへのバインドで未設定の場合、その起動用の一時パスワードが生成されます。
 
 #### フラグ
 
@@ -465,7 +465,7 @@ Web インターフェイスを使用してヘッドレス RedCode サーバー�
 redcode web
 ```
 
-これにより、HTTP サーバーが起動し、Web ブラウザが開き、Web インターフェイスを通じて RedCode にアクセスします。 `OPENCODE_SERVER_PASSWORD` を設定して HTTP 基本認証を有効にします (ユーザー名のデフォルトは `redcode`)。
+これにより、HTTP サーバーが起動し、Web ブラウザが開き、Web インターフェイスを通じて RedCode にアクセスします。 `REDCODE_SERVER_PASSWORD` を設定して HTTP 基本認証を有効にします (ユーザー名のデフォルトは `redcode`)。非ループバックアドレスへのバインドで未設定の場合、その起動用の一時パスワードが生成されます。
 
 #### フラグ
 
@@ -584,8 +584,8 @@ RedCode は環境変数を使用して構成できます。
 | `OPENCODE_FAKE_VCS`                   | 文字列   | テスト目的の偽の VCS プロバイダー                                  |
 | `OPENCODE_CLIENT`                     | 文字列   | クライアント識別子 (デフォルトは `cli`)                            |
 | `OPENCODE_ENABLE_EXA`                 | ブール値 | Exa Web 検索ツールを有効にする                                     |
-| `OPENCODE_SERVER_PASSWORD`            | 文字列   | `serve`/`web` の基本認証を有効にする                               |
-| `OPENCODE_SERVER_USERNAME`            | 文字列   | 基本認証ユーザー名 (デフォルト `redcode`) をオーバーライドします。 |
+| `REDCODE_SERVER_PASSWORD`            | 文字列   | `serve`/`web` の基本認証パスワード。非ループバックバインドで未設定時は一時パスワードを生成 |
+| `REDCODE_SERVER_USERNAME`            | 文字列   | 基本認証ユーザー名 (デフォルト `redcode`) をオーバーライドします。 |
 | `OPENCODE_MODELS_URL`                 | 文字列   | モデル設定を取得するためのカスタム URL                             |
 
 ---

@@ -3,8 +3,6 @@ title: はじめに
 description: RedCode を始めましょう。
 ---
 
-import { Tabs, TabItem } from "@astrojs/starlight/components"
-
 [**RedCode**](/) は、オープンソースの AI コーディングエージェントです。これは、ターミナルベースのインターフェイス、デスクトップアプリ、または IDE 拡張機能として利用できます。
 
 ![redcodeテーマ](../../../assets/lander/screenshot.png)を使用したRedCode TUI
@@ -15,116 +13,40 @@ import { Tabs, TabItem } from "@astrojs/starlight/components"
 
 #### 前提条件
 
-ターミナルで RedCode を使用するには、次のものが必要です。
+RedCode は Windows 10 および 11 でテストされています。他のプラットフォームは未検証です。ソースから実行する前に次をインストールしてください:
 
-1. 次のような最新のターミナルエミュレータ:
-   - [WezTerm](https://wezterm.org)、クロスプラットフォーム
-   - [Alacritty](https://alacritty.org)、クロスプラットフォーム
-   - [Ghostty](https://ghostty.org)、Linux および macOS
-   - [Kitty](https://sw.kovidgoyal.net/kitty/)、Linux および macOS
-
-2. 使用する LLM プロバイダーの API キー。
+- [Git](https://git-scm.com)
+- [Node.js 24](https://nodejs.org)
+- [Bun 1.3.14](https://bun.sh)
+- TUI 用のモダンなターミナルエミュレータ（例: [WezTerm](https://wezterm.org)、[Alacritty](https://alacritty.org)、[Ghostty](https://ghostty.org)、[Kitty](https://sw.kovidgoyal.net/kitty/)）
+- 使用する LLM プロバイダーの API キー
 
 ---
 
 ## インストール
 
-RedCode をインストールする最も簡単な方法は、インストールスクリプトを使用することです。
+RedCode は現在ソースから実行します。リポジトリをクローンして依存関係をインストールします:
 
 ```bash
-curl -fsSL https://redcode.dev/install | bash
+git clone https://github.com/JiaHuiRed/RedCode.git
+cd RedCode
+bun install
 ```
 
-次のコマンドを使用してインストールすることもできます。
+リポジトリのルートで、使用するインターフェイスを起動します:
 
-- **Node.js の使用**
+| インターフェイス   | コマンド              |
+| ------------------ | --------------------- |
+| ターミナル (TUI)   | `bun dev`             |
+| デスクトップ (GUI) | `bun run dev:desktop` |
 
-        <Tabs>
+どちらのコマンドもソースを直接実行するため、ビルドは不要です。モデルの設定とその他の使い方は[ユーザーマニュアル](https://github.com/JiaHuiRed/RedCode/blob/master/MANUAL.md)を参照してください。
 
-      <TabItem label="npm">
-      ```bash
-      npm install -g redcode
-      ```
-
-          </TabItem>
-
-        <TabItem label="Bun">
-        ```bash
-        bun install -g redcode
-        ```
-
-          </TabItem>
-
-        <TabItem label="pnpm">
-        ```bash
-        pnpm install -g redcode
-        ```
-
-          </TabItem>
-
-        <TabItem label="Yarn">
-        ```bash
-        yarn global add redcode
-        ```
-
-      </TabItem>
-
-  </Tabs>
-
-- **macOS および Linux での Homebrew の使用**
-
-  ```bash
-  brew install anomalyco/tap/opencode
-  ```
-
-  > 最新のリリースには RedCode タップを使用することをお勧めします。公式の `brew install opencode` 式は Homebrew チームによって維持されており、更新頻度は低くなります。
-
-- **Arch Linux での Paru の使用**
-
-  ```bash
-  sudo pacman -S redcode           # Arch Linux (Stable)
-  paru -S opencode-bin              # Arch Linux (Latest from AUR)
-  ```
-
-#### Windows
-
-:::tip[推奨: WSL を使用する]
-Windows で最高のエクスペリエンスを得るには、[Windows Subsystem for Linux (WSL)](/docs/windows-wsl) を使用することをお勧めします。これにより、パフォーマンスが向上し、RedCode の機能との完全な互換性が提供されます。
+:::note
+API キーを使用する場合は、マシン上の `~/.redcode/redcode.local.jsonc` に保存し、Git にコミットしないでください。
 :::
 
-- **Chocolatey の使用**
-
-  ```bash
-  choco install redcode
-  ```
-
-- **Scoop の使用**
-
-  ```bash
-  scoop install redcode
-  ```
-
-- **npm の使用**
-
-  ```bash
-  npm install -g redcode
-  ```
-
-- **Mise の使用**
-
-  ```bash
-  mise use -g github:anomalyco/redcode
-  ```
-
-- **Docker の使用**
-
-  ```bash
-  docker run -it --rm ghcr.io/anomalyco/redcode
-  ```
-
-Bun を使用して Windows に RedCode をインストールするためのサポートは現在進行中です。
-
-[Releases](https://github.com/JiaHuiRed/RedCode/releases).
+Windows で Linux 環境を使いたい場合は、[Windows (WSL)](/docs/windows-wsl) を参照してください。
 
 ---
 
@@ -138,19 +60,13 @@ RedCode を使用すると、API キーを構成することで任意の LLM プ
 
 ## 初期化
 
-プロバイダーを構成したので、取り組みたいプロジェクトに移動できます。
+プロバイダーを構成したら、リポジトリのルートから TUI を起動します。
 
 ```bash
-cd /path/to/project
+bun dev
 ```
 
-そしてRedCodeを実行します。
-
-```bash
-redcode
-```
-
-次に、次のコマンドを実行して、プロジェクトの RedCode を初期化します。
+作業するプロジェクトを開き、次のコマンドで RedCode を初期化します。
 
 ```bash frame="none"
 /init

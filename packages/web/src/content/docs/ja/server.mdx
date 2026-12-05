@@ -36,10 +36,12 @@ redcode serve --cors http://localhost:5173 --cors https://app.example.com
 
 ### 認証
 
-HTTP 基本認証でサーバーを保護するには、`OPENCODE_SERVER_PASSWORD` を設定します。ユーザー名はデフォルトで `redcode` になるか、`OPENCODE_SERVER_USERNAME` を設定してオーバーライドします。これは、`redcode serve` と `redcode web` の両方に当てはまります。
+HTTP 基本認証でサーバーを保護するには、`REDCODE_SERVER_PASSWORD` を設定します。ユーザー名はデフォルトで `redcode` になり、`REDCODE_SERVER_USERNAME` で変更できます。これは、`redcode serve` と `redcode web` の両方に当てはまります。
+
+`--hostname 0.0.0.0` のような非ループバックアドレスにバインドする際に `REDCODE_SERVER_PASSWORD` が未設定の場合、RedCode はその起動用にランダムなパスワードを生成して stderr に表示します。接続時にはそのパスワードを使用するか、変数を設定して固定してください。変数を空文字にすると、非ループバックアドレスでの待ち受けを明示的に拒否します。ループバックへのバインドは認証なしのままです。
 
 ```bash
-OPENCODE_SERVER_PASSWORD=your-password redcode serve
+REDCODE_SERVER_PASSWORD=your-password redcode serve
 ```
 
 ---

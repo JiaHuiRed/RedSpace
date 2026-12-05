@@ -1,0 +1,1270 @@
+import type {
+  Goal,
+  OpencodeClient,
+  Provider,
+  ProviderQuota,
+  Session,
+  Todo,
+  ToolPart,
+} from "@redcode-ai/sdk/v2/client"
+import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import {
+  buildReaderTurns,
+  contextUsageTier,
+  loadReaderProviders,
+  readerCumulativeUsage,
+  readerContextView,
+  readerGoalVisible,
+  readerPlanProgress,
+  readerQuotaDuration,
+  readerQuotaPeak,
+  readerQuotaPercent,
+  readerQuotaTone,
+  readerQuotaWindows,
+  readerRows,
+  type ReaderContextView,
+  type ReaderCost,
+  type ReaderTurn,
+} from "./reader-insights"
+import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
+import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import { guiV2Locale } from "./strings"
+import "./reader-insights.css"
+
+/**
+ * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
+ *
+ * - ReaderContextUsage：输入区右侧的上下文圈。挂在 composer 的按钮行里。
+ * - ReaderCapsules：会话胶囊。挂在 [data-component="session-reader"] 的
+ *   `.session-reader-stage` 内、与 viewport 并列（桌面并排；窄窗 CSS 变浮层）。
+ *   feed 可选，仅用于复用现有事件流更新计划/额度；rows 缺省时直接读 feed.rows。
+ */
+
+const formatter = createSessionContextFormatter(guiV2Locale)
+const numbers = new Intl.NumberFormat(guiV2Locale)
+
+type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected">
+
+export type ReaderContextUsageProps = {
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+  rows?: readonly SessionFeedRow[]
+  feed?: Pick<SessionFeed, "rows">
+  session?: Session
+  /** reader 的当前运行态；只影响提示，不把累计账本混进本轮窗口。 */
+  busy?: boolean
+}
+
+export type ReaderCapsulesProps = {
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+  rows?: readonly SessionFeedRow[]
+  feed?: ReaderFeed
+  session?: Session
+  busy?: boolean
+  /** 打开已有文件审查面板；没有会话摘要或回调时按钮禁用。 */
+  onReview?: () => void
+  /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
+  onJump?: (messageID: string) => void
+}
+
+type CapsuleTab = "review" | "context" | "outline" | "plan" | "status"
+
+const CAPSULE_TABS: CapsuleTab[] = ["review", "context", "outline", "plan", "status"]
+
+function wideViewport() {
+  if (typeof window === "undefined") return true
+  if (typeof window.matchMedia !== "function") return true
+  return window.matchMedia("(min-width: 1280px)").matches
+}
+
+function formatMs(ms: number) {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+}
+
+function formatDuration(ms: number) {
+  const seconds = ms / 1000
+  if (seconds < 60) return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`
+  return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
+}
+
+function errorDetail(error: unknown) {
+  if (typeof error === "string" && error.trim()) return error.trim()
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  return
+}
+
+// SDK 拒绝/断网都映射成 undefined：调用方按“未知”渲染，不把失败当空数组或零。
+async function safeRead<T>(call: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await call()
+  } catch {
+    return undefined
+  }
+}
+
+function contextTone(window: number | undefined) {
+  const tier = contextUsageTier(window)
+  return tier === 0 ? "normal" : tier === 1 ? "warning" : tier === 2 ? "high" : "critical"
+}
+
+function formatTokens(value: number | undefined, compact: boolean) {
+  if (value === undefined) return readerText("none")
+  return compact ? formatter.compact(value) : formatter.number(value)
+}
+
+function costText(cost: ReaderCost | undefined) {
+  if (!cost) return readerText("none")
+  const parts: string[] = []
+  if (cost.buckets) parts.push(formatter.costBuckets(cost.buckets))
+  if (cost.legacy) parts.push(formatter.cost(cost.legacy.value, cost.legacy.currency))
+  return parts.length ? parts.join(" + ") : readerText("none")
+}
+
+function todoKey(status: string): ReaderInsightsKey {
+  if (status === "in_progress") return "todo.in_progress"
+  if (status === "completed") return "todo.completed"
+  if (status === "cancelled") return "todo.cancelled"
+  return "todo.pending"
+}
+
+function goalKey(status: Goal["status"]): ReaderInsightsKey {
+  if (status === "done") return "plan.status.done"
+  if (status === "cleared") return "plan.status.cleared"
+  if (status === "blocked") return "plan.status.blocked"
+  if (status === "budget_limited") return "plan.status.budget_limited"
+  return "plan.status.active"
+}
+
+function toolKey(status: ToolPart["state"]["status"]): ReaderInsightsKey {
+  if (status === "running") return "tool.running"
+  if (status === "completed") return "tool.completed"
+  if (status === "error") return "tool.error"
+  return "tool.pending"
+}
+
+function toolMark(status: ToolPart["state"]["status"]) {
+  if (status === "completed") return "✓"
+  if (status === "running") return "◷"
+  if (status === "error") return "×"
+  return "○"
+}
+
+function contextValue(context: ReaderContextView, limitUnknown = false) {
+  const window = context.window
+  const limit =
+    context.limit === undefined
+      ? limitUnknown
+        ? readerText("context.limitUnknown")
+        : undefined
+      : formatter.number(context.limit)
+  if (window === undefined) return limit === undefined ? readerText("none") : `${readerText("none")} / ${limit}`
+  return `${formatter.number(window)}${limit === undefined ? "" : ` / ${limit}`}${
+    context.usage === undefined ? "" : ` · ${context.usage.toLocaleString(guiV2Locale)}%`
+  }`
+}
+
+function dialogDismiss(getRoot: () => HTMLElement | undefined, close: () => void) {
+  createEffect(() => {
+    const root = getRoot()
+    if (!root) return
+    const pointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.contains(event.target)) close()
+    }
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close()
+    }
+    document.addEventListener("pointerdown", pointer)
+    document.addEventListener("keydown", key)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", pointer)
+      document.removeEventListener("keydown", key)
+    })
+  })
+}
+
+/** 输入区的上下文圈：窗口/上限、首字、解码，以及需确认的真实压缩。 */
+export function ReaderContextUsage(props: ReaderContextUsageProps) {
+  const [open, setOpen] = createSignal(false)
+  const [confirm, setConfirm] = createSignal(false)
+  const [submitting, setSubmitting] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const [providers, setProviders] = createSignal<Provider[]>()
+  const [catalogState, setCatalogState] = createSignal<"loading" | "ready" | "error">("loading")
+  let root: HTMLDivElement | undefined
+  let disposed = false
+  let catalogGeneration = 0
+  const abort = new AbortController()
+
+  async function refreshCatalog(force = false) {
+    const generation = ++catalogGeneration
+    const next = await loadReaderProviders(props.client, props.directory, force)
+    if (disposed || generation !== catalogGeneration) return
+    setProviders(next)
+    setCatalogState(next ? "ready" : "error")
+  }
+
+  onMount(() => {
+    void refreshCatalog()
+    // 设置保存模型/上限后由外层广播；不靠 TTL 等旧目录过期。
+    const onCatalogChanged = () => void refreshCatalog(true)
+    window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
+    onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
+  })
+  onCleanup(() => {
+    disposed = true
+    abort.abort()
+  })
+
+  const rows = () => readerRows(props)
+  const context = createMemo(() => readerContextView(rows(), providers()))
+  const compacting = () => submitting() || !!props.session?.time.compacting
+  const canCompact = () => !!context().message && !compacting()
+
+  dialogDismiss(
+    () => (open() ? root : undefined),
+    () => {
+      setOpen(false)
+      setConfirm(false)
+    },
+  )
+
+  function toggle() {
+    const next = !open()
+    setOpen(next)
+    if (!next) setConfirm(false)
+  }
+
+  async function compact() {
+    const message = context().message
+    if (!message || submitting()) return
+    setSubmitting(true)
+    setError(undefined)
+    try {
+      await props.client.session.summarize(
+        {
+          sessionID: props.sessionID,
+          directory: props.directory,
+          providerID: message.providerID,
+          modelID: message.modelID,
+          background: true,
+        },
+        { throwOnError: true, signal: abort.signal },
+      )
+      if (disposed) return
+      setConfirm(false)
+      setOpen(false)
+    } catch (cause) {
+      if (disposed || abort.signal.aborted) return
+      const detail = errorDetail(cause)
+      setError(detail ? `${readerText("context.compactError")} ${detail}` : readerText("context.compactError"))
+    } finally {
+      if (!disposed) setSubmitting(false)
+    }
+  }
+
+  const value = () => {
+    const window = context().window
+    return window === undefined ? readerText("none") : formatter.compact(window)
+  }
+  const limit = () => (context().limit === undefined ? undefined : formatter.compact(context().limit))
+
+  return (
+    <div class="reader-context" data-component="reader-context" ref={root} data-busy={props.busy ? "true" : "false"}>
+      <button
+        type="button"
+        class="reader-context-trigger"
+        data-action="open-context-usage"
+        data-slot="reader-context-trigger"
+        data-window={context().window}
+        data-limit={context().limit}
+        data-limit-unknown={context().limit === undefined && catalogState() === "error" ? "true" : undefined}
+        data-usage={context().usage}
+        aria-expanded={open()}
+        aria-haspopup="dialog"
+        title={context().limit === undefined && catalogState() === "error" ? readerText("context.limitUnknown") : undefined}
+        aria-label={readerText("context.trigger", {
+          window: context().window === undefined ? "" : `: ${contextValue(context())}`,
+        })}
+        onClick={toggle}
+      >
+        <span
+          class="reader-context-ring"
+          data-tone={contextTone(context().window)}
+          style={{ "--reader-context-used": `${Math.max(0, Math.min(100, context().usage ?? 0))}%` }}
+          aria-hidden="true"
+        />
+        <span class="reader-context-value" data-slot="reader-context-value">
+          {value()}
+        </span>
+        <Show when={limit()}>
+          {(text) => <span class="reader-context-limit">/ {text()}</span>}
+        </Show>
+      </button>
+      {/* 设计稿的 dock-meta：有真实数据时常驻首字/解码；窄屏由 CSS 收起，不挤发送键。 */}
+      <Show when={context().firstChunkMs !== undefined || context().decodeRate !== undefined}>
+        <span class="reader-context-vitals" data-slot="context-vitals">
+          <Show when={context().firstChunkMs !== undefined}>
+            <span class="reader-context-vital">
+              {readerText("context.vitalsFirst")} <b>{formatMs(context().firstChunkMs!)}</b>
+            </span>
+          </Show>
+          <Show when={context().decodeRate !== undefined}>
+            <span class="reader-context-vital">
+              {readerText("context.vitalsDecode")} <b>{context().decodeRate} tok/s</b>
+            </span>
+          </Show>
+        </span>
+      </Show>
+      <Show when={open()}>
+        <div
+          class="reader-context-popover"
+          data-state={confirm() ? "confirm" : "details"}
+          role="dialog"
+          aria-label={readerText("context.window")}
+        >
+          <div class="reader-context-head">
+            <span class="reader-context-model">
+              {context().modelLabel ?? context().message?.modelID ?? readerText("none")}
+            </span>
+            <button
+              type="button"
+              class="reader-context-close"
+              data-action="close-context-usage"
+              aria-label={readerText("context.cancel")}
+              onClick={() => {
+                setOpen(false)
+                setConfirm(false)
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <Show when={!confirm()}>
+            <dl class="reader-context-metrics">
+              <div>
+                <dt>{readerText("context.window")}</dt>
+                <dd data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}>
+                  {contextValue(context(), catalogState() === "error")}
+                </dd>
+              </div>
+              <div>
+                <dt>{readerText("context.firstToken")}</dt>
+                <dd data-slot="context-first-token" data-empty={context().firstChunkMs === undefined ? "true" : undefined}>
+                  {context().firstChunkMs === undefined ? readerText("none") : formatMs(context().firstChunkMs!)}
+                </dd>
+              </div>
+              <div>
+                <dt>{readerText("context.decodeRate")}</dt>
+                <dd data-slot="context-decode-rate" data-empty={context().decodeRate === undefined ? "true" : undefined}>
+                  {context().decodeRate === undefined ? readerText("none") : `${context().decodeRate} tok/s`}
+                </dd>
+              </div>
+            </dl>
+            <p class="reader-context-note">{readerText("context.note")}</p>
+            <Show when={props.busy}>
+              <p class="reader-context-note" data-slot="context-busy">
+                {readerText("turn.running")}
+              </p>
+            </Show>
+            <Show
+              when={canCompact()}
+              fallback={
+                <Show
+                  when={compacting()}
+                  fallback={<p class="reader-context-note">{readerText("context.compactUnavailable")}</p>}
+                >
+                  <p class="reader-context-note" data-slot="context-compacting">
+                    {readerText("context.compacting")}
+                  </p>
+                </Show>
+              }
+            >
+              <button
+                type="button"
+                class="reader-context-action"
+                data-action="compact-context"
+                disabled={compacting()}
+                onClick={() => setConfirm(true)}
+              >
+                {compacting() ? readerText("context.compacting") : readerText("context.compact")}
+              </button>
+            </Show>
+            <p class="reader-context-hint">{readerText("context.hint")}</p>
+          </Show>
+          <Show when={confirm()}>
+            <p class="reader-context-confirm">{readerText("context.compactBody")}</p>
+            <div class="reader-context-actions">
+              <button
+                type="button"
+                class="reader-context-cancel"
+                data-action="cancel-compact-context"
+                disabled={submitting()}
+                onClick={() => setConfirm(false)}
+              >
+                {readerText("context.cancel")}
+              </button>
+              <button
+                type="button"
+                class="reader-context-action"
+                data-action="confirm-compact-context"
+                disabled={submitting() || !canCompact()}
+                onClick={() => void compact()}
+              >
+                {submitting() ? readerText("context.compacting") : readerText("context.confirm")}
+              </button>
+            </div>
+          </Show>
+          <Show when={error()}>
+            {(message) => (
+              <p class="reader-context-error" role="alert" data-slot="context-error">
+                {message()}
+              </p>
+            )}
+          </Show>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+function InsightRow(props: {
+  label: string
+  value: string
+  primary?: boolean
+  empty?: boolean
+  slot?: string
+  details?: JSX.Element
+}) {
+  const summary = () => (
+    <>
+      <span class="reader-insight-label">{props.label}</span>
+      <span
+        class="reader-insight-value"
+        classList={{ "reader-insight-value--primary": !!props.primary }}
+        data-slot={props.slot}
+        data-empty={props.empty ? "true" : undefined}
+      >
+        {props.value}
+      </span>
+    </>
+  )
+  return (
+    <Show
+      when={props.details}
+      fallback={
+        <div class="reader-insight-row" classList={{ "reader-insight-row--primary": !!props.primary }}>
+          {summary()}
+        </div>
+      }
+    >
+      <details class="reader-insight" classList={{ "reader-insight--primary": !!props.primary }}>
+        <summary>{summary()}</summary>
+        <div class="reader-insight-details">{props.details}</div>
+      </details>
+    </Show>
+  )
+}
+
+function RawMessage(props: { row: SessionFeedRow; index: number }) {
+  const [open, setOpen] = createSignal(false)
+  const json = createMemo(() =>
+    open() ? JSON.stringify({ info: props.row.info, parts: props.row.parts }, null, 2) : "",
+  )
+  return (
+    <details
+      class="reader-raw"
+      data-slot="raw-message"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        {String(props.index + 1).padStart(2, "0")} · {props.row.info.role} · {props.row.info.id}
+      </summary>
+      <Show when={open()}>
+        <pre class="reader-raw-body">{json()}</pre>
+      </Show>
+    </details>
+  )
+}
+
+function RawMessages(props: { rows: readonly SessionFeedRow[] }) {
+  return (
+    <div class="reader-raw-list">
+      <For each={props.rows}>
+        {(row, index) => <RawMessage row={row} index={index()} />}
+      </For>
+      <p class="reader-insight-note">{readerText("raw.note")}</p>
+    </div>
+  )
+}
+
+function PlanBody(props: { goal?: Goal; todos: readonly Todo[] }) {
+  const progress = () => readerPlanProgress(props.todos)
+  return (
+    <div class="reader-plan-body">
+      <Show when={readerGoalVisible(props.goal) ? props.goal : undefined}>
+        {(goal) => (
+          <div class="reader-plan-goal">
+            <div class="reader-plan-goal-head">
+              <span>{readerText("plan.goal")}</span>
+              <span data-status={goal().status}>{readerText(goalKey(goal().status))}</span>
+            </div>
+            <p>{goal().text}</p>
+            <small>{readerText("plan.tokens", { tokens: numbers.format(goal().tokens_used) })}</small>
+          </div>
+        )}
+      </Show>
+      <Show
+        when={props.todos.length > 0}
+        fallback={
+          <Show when={!readerGoalVisible(props.goal)}>
+            <p class="reader-insight-empty">{readerText("plan.empty")}</p>
+          </Show>
+        }
+      >
+        <div class="reader-plan-progress-line">
+          <span>{readerText("plan.title")}</span>
+          <span data-slot="plan-progress">
+            {readerText("plan.progress", { done: progress().done, total: progress().total })}
+          </span>
+        </div>
+        <ul class="reader-plan-list">
+          <For each={props.todos}>
+            {(todo) => (
+              <li data-status={todo.status}>
+                <span class="reader-plan-mark" aria-hidden="true">
+                  {todo.status === "completed" ? "✓" : todo.status === "cancelled" ? "×" : todo.status === "in_progress" ? "◷" : "○"}
+                </span>
+                <span class="reader-plan-content">{todo.content}</span>
+                <span class="reader-plan-status">{readerText(todoKey(todo.status))}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  )
+}
+
+type McpStatusLike = { status: string }
+type LspStatusLike = { id: string; name: string; status: string }
+
+/** 常驻右侧的会话/计划胶囊。桌面并排、窄窗按钮唤出；外层辅助栏打开时由 CSS 收回折叠态。 */
+export function ReaderCapsules(props: ReaderCapsulesProps) {
+  const [tab, setTab] = createSignal<CapsuleTab>("context")
+  const [open, setOpen] = createSignal(wideViewport())
+  const [providers, setProviders] = createSignal<Provider[]>()
+  const [sessionInfo, setSessionInfo] = createSignal<Session | undefined>(props.session)
+  const [children, setChildren] = createSignal<readonly Session[] | undefined>(undefined)
+  const [quotas, setQuotas] = createSignal<readonly ProviderQuota[]>([])
+  const [todos, setTodos] = createSignal<readonly Todo[]>([])
+  const [goal, setGoal] = createSignal<Goal>()
+  const [planState, setPlanState] = createSignal<"idle" | "loading" | "ready" | "error">("idle")
+  const [mcp, setMcp] = createSignal<Record<string, McpStatusLike>>()
+  const [lsp, setLsp] = createSignal<readonly LspStatusLike[]>()
+  const [plugins, setPlugins] = createSignal<readonly string[]>()
+  const [statusState, setStatusState] = createSignal<"idle" | "loading" | "ready">("idle")
+  let root: HTMLElement | undefined
+  let disposed = false
+  let childrenLoading = false
+  let childrenAt = 0
+  let quotaLoading = false
+  let quotaAt = 0
+  let planLoading = false
+
+  onCleanup(() => {
+    disposed = true
+  })
+
+  const rows = () => readerRows(props)
+  const context = createMemo(() => readerContextView(rows(), providers()))
+  const cumulative = createMemo(() => readerCumulativeUsage(sessionInfo(), children(), context().costCurrency))
+  const turns = createMemo(() => buildReaderTurns(rows()))
+  const planProgress = createMemo(() => readerPlanProgress(todos()))
+  const planVisible = () => readerGoalVisible(goal()) || todos().length > 0
+  const quotaPeak = createMemo(() => readerQuotaPeak(quotas()))
+  createEffect(() => setSessionInfo(props.session))
+
+  async function loadChildren(force = false) {
+    if (childrenLoading) return
+    if (!force && Date.now() - childrenAt < 2_000) return
+    childrenLoading = true
+    childrenAt = Date.now()
+    const result = await safeRead(() =>
+      props.client.session.children(
+        { sessionID: props.sessionID, directory: props.directory },
+        { throwOnError: false },
+      ),
+    )
+    childrenLoading = false
+    if (disposed) return
+    setChildren(result?.data ? (result.data as readonly Session[]) : undefined)
+  }
+
+  async function loadQuota(force = false) {
+    if (quotaLoading) return
+    if (!force && Date.now() - quotaAt < 15_000) return
+    quotaLoading = true
+    quotaAt = Date.now()
+    const result = await safeRead(() =>
+      props.client.provider.quota({ directory: props.directory }, { throwOnError: false }),
+    )
+    quotaLoading = false
+    if (disposed) return
+    setQuotas((result?.data ?? []) as readonly ProviderQuota[])
+  }
+
+  async function loadPlan(force = false) {
+    if (planLoading) return
+    if (!force && planState() === "ready") return
+    planLoading = true
+    setPlanState("loading")
+    const [todoResult, goalResult] = await Promise.all([
+      safeRead(() =>
+        props.client.session.todo(
+          { sessionID: props.sessionID, directory: props.directory },
+          { throwOnError: false },
+        ),
+      ),
+      safeRead(() =>
+        props.client.session.goal(
+          { sessionID: props.sessionID, directory: props.directory },
+          { throwOnError: false },
+        ),
+      ),
+    ])
+    planLoading = false
+    if (disposed) return
+    if (todoResult?.data) setTodos(todoResult.data)
+    if (goalResult?.data !== undefined) setGoal(goalResult.data)
+    setPlanState(todoResult?.data ? "ready" : "error")
+  }
+
+  async function loadStatus() {
+    if (statusState() !== "idle") return
+    setStatusState("loading")
+    const [mcpResult, lspResult, configResult] = await Promise.all([
+      safeRead(() => props.client.mcp.status({ directory: props.directory }, { throwOnError: false })),
+      safeRead(() => props.client.lsp.status({ directory: props.directory }, { throwOnError: false })),
+      safeRead(() => props.client.config.get({ directory: props.directory }, { throwOnError: false })),
+    ])
+    if (disposed) return
+    setMcp((mcpResult?.data ?? undefined) as Record<string, McpStatusLike> | undefined)
+    setLsp((lspResult?.data ?? undefined) as readonly LspStatusLike[] | undefined)
+    const configured = configResult?.data?.plugin ?? []
+    setPlugins(
+      configured
+        .map((item) => (typeof item === "string" ? item : item[0]))
+        .filter((name): name is string => !!name),
+    )
+    setStatusState("ready")
+  }
+
+  function mergeQuota(next: ProviderQuota) {
+    setQuotas((current) => {
+      const index = current.findIndex((item) => item.providerID === next.providerID)
+      if (index === -1) return [...current, next]
+      const copy = current.slice()
+      copy[index] = next
+      return copy
+    })
+  }
+
+  onMount(() => {
+    const refreshProviders = async (force = false) => {
+      const next = await loadReaderProviders(props.client, props.directory, force)
+      if (!disposed) setProviders(next)
+    }
+    void refreshProviders()
+    const onCatalogChanged = () => void refreshProviders(true)
+    window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
+    onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
+    void loadChildren(true)
+    void loadQuota(true)
+    void loadPlan()
+    if (!props.feed) return
+    const off = props.feed.subscribe((event) => {
+      if (event.type === "session.updated") {
+        const info = event.properties.info
+        if (info.id === props.sessionID) {
+          setSessionInfo(info)
+          return
+        }
+        if (info.parentID === props.sessionID) {
+          setChildren((current) => {
+            if (!current) return current
+            const index = current.findIndex((child) => child.id === info.id)
+            if (index === -1) return [...current, info]
+            const copy = current.slice()
+            copy[index] = info
+            return copy
+          })
+        }
+        return
+      }
+      if (event.type === "session.deleted") {
+        if (event.properties.info.parentID !== props.sessionID) return
+        setChildren((current) => current?.filter((child) => child.id !== event.properties.info.id))
+        return
+      }
+      if (event.type === "todo.updated" && event.properties.sessionID === props.sessionID) {
+        setTodos(event.properties.todos)
+        setPlanState("ready")
+        return
+      }
+      if (event.type === "goal.updated" && event.properties.sessionID === props.sessionID) {
+        setGoal(event.properties.goal)
+        setPlanState("ready")
+        return
+      }
+      if (event.type === "provider.quota.updated") mergeQuota(event.properties)
+    })
+    onCleanup(off)
+    const offConnected = props.feed.subscribeConnected?.(() => {
+      void loadQuota(true)
+      void loadPlan(true)
+      void loadChildren(true)
+    })
+    if (offConnected) onCleanup(offConnected)
+  })
+
+  createEffect(() => {
+    if (!open()) return
+    if (tab() === "context") {
+      void loadChildren()
+      void loadQuota()
+    }
+    if (tab() === "plan") void loadPlan()
+    if (tab() === "status") void loadStatus()
+  })
+
+  function selectTab(next: CapsuleTab) {
+    setTab(next)
+    if (next === "plan") void loadPlan()
+    if (next === "status") void loadStatus()
+  }
+
+  function onTabKeyDown(event: KeyboardEvent) {
+    const index = CAPSULE_TABS.indexOf(tab())
+    let next: number | undefined
+    if (event.key === "ArrowRight") next = (index + 1) % CAPSULE_TABS.length
+    else if (event.key === "ArrowLeft") next = (index - 1 + CAPSULE_TABS.length) % CAPSULE_TABS.length
+    else if (event.key === "Home") next = 0
+    else if (event.key === "End") next = CAPSULE_TABS.length - 1
+    if (next === undefined) return
+    event.preventDefault()
+    const selected = CAPSULE_TABS[next]!
+    selectTab(selected)
+    queueMicrotask(() => root?.querySelector<HTMLElement>(`[data-tab="${selected}"]`)?.focus())
+  }
+
+  function jump(messageID: string) {
+    if (props.onJump) props.onJump(messageID)
+    else {
+      const target = Array.from(document.querySelectorAll<HTMLElement>('[data-slot="row"]')).find(
+        (row) => row.dataset.rowId === messageID,
+      )
+      target?.scrollIntoView({ block: "start" })
+    }
+    if (!wideViewport()) setOpen(false)
+  }
+
+  const reviewSummary = () => sessionInfo()?.summary
+  const reviewFiles = () => reviewSummary()?.files ?? 0
+
+  const quotaDetails = () => (
+    <div class="reader-insight-list">
+      <For each={quotas()}>
+        {(quota) => (
+          <div class="reader-quota">
+            <div class="reader-quota-head">
+              <span>{quota.planType}</span>
+              <Show when={quota.accountID}>
+                {(account) => <small>{account()}</small>}
+              </Show>
+            </div>
+            <For each={readerQuotaWindows(quota)}>
+              {(entry) => {
+                const percent = () =>
+                  typeof entry.window.usedPercent === "number" ? entry.window.usedPercent : 0
+                return (
+                  <div class="reader-quota-window">
+                    <span>{readerText(`quota.${entry.key}` as ReaderInsightsKey)}</span>
+                    <span data-tone={readerQuotaTone(percent())}>
+                      {readerQuotaPercent(percent())}%
+                      {entry.key === "monthly"
+                        ? ""
+                        : ` · ${readerQuotaDuration(
+                            typeof entry.window.windowMinutes === "number" ? entry.window.windowMinutes : 0,
+                          )}`}
+                    </span>
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        )}
+      </For>
+    </div>
+  )
+
+  const contextDetails = () => (
+    <div class="reader-insight-list">
+      <Show
+        when={cumulative().tokens.session !== undefined}
+        fallback={<p class="reader-insight-empty">{readerText("usage.missing")}</p>}
+      >
+        <div class="reader-insight-detail-line">
+          <span>{readerText("usage.session")}</span>
+          <span>{formatter.number(cumulative().tokens.session)}</span>
+        </div>
+        <Show when={(cumulative().tokens.subagent ?? 0) > 0}>
+          <div class="reader-insight-detail-line">
+            <span>{readerText("usage.subagent")}</span>
+            <span>{formatter.number(cumulative().tokens.subagent)}</span>
+          </div>
+        </Show>
+        <Show when={!cumulative().subagentsKnown}>
+          <p class="reader-insight-note" data-slot="subagent-unknown">
+            {readerText("usage.subagentUnknown")}
+          </p>
+        </Show>
+        <p class="reader-insight-note">{readerText("usage.note")}</p>
+      </Show>
+    </div>
+  )
+
+  const costDetails = () => {
+    const cost = cumulative().cost
+    if (!cost?.unknownSubagents) return undefined
+    return (
+      <div class="reader-insight-list">
+        <div class="reader-insight-detail-line">
+          <span>{readerText("usage.session")}</span>
+          <span>{costText(cost)}</span>
+        </div>
+        <p class="reader-insight-note">{readerText("usage.subagentUnknown")}</p>
+      </div>
+    )
+  }
+
+  const cacheDetails = () => {
+    const last = context().lastCache
+    return (
+      <div class="reader-insight-list">
+        <Show
+          when={last}
+          fallback={<p class="reader-insight-empty">{readerText("cache.missing")}</p>}
+        >
+          {(step) => (
+            <>
+              <div class="reader-insight-detail-line">
+                <span>{readerText("cache.read")}</span>
+                <span>{formatter.number(step().read)}</span>
+              </div>
+              <div class="reader-insight-detail-line">
+                <span>{readerText("cache.miss")}</span>
+                <span>{formatter.number(step().miss)}</span>
+              </div>
+              <div class="reader-insight-detail-line">
+                <span>{readerText("cache.write")}</span>
+                <span>{formatter.number(step().write)}</span>
+              </div>
+              <Show when={cumulative().cache.read !== undefined || cumulative().cache.write !== undefined}>
+                <div class="reader-insight-detail-line">
+                  <span>{readerText("cache.cumulative")}</span>
+                  <span>
+                    {formatter.number(cumulative().cache.read ?? 0)} / {formatter.number(cumulative().cache.write ?? 0)}
+                  </span>
+                </div>
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+    )
+  }
+
+  const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${readerQuotaPercent(quotaPeak()!)}%`)
+
+  const reviewTab = () => (
+    <div class="reader-capsule-section" data-slot="review-panel">
+      <Show
+        when={reviewFiles() > 0}
+        fallback={<p class="reader-insight-empty">{readerText("review.empty")}</p>}
+      >
+        <div class="reader-review-summary">
+          <span>{readerText("review.files")}</span>
+          <strong>
+            {readerText("review.change", {
+              files: reviewFiles(),
+              added: reviewSummary()?.additions ?? 0,
+              removed: reviewSummary()?.deletions ?? 0,
+            })}
+          </strong>
+        </div>
+        <button
+          type="button"
+          class="reader-capsule-action"
+          data-action="review-changes"
+          disabled={!props.onReview}
+          onClick={() => props.onReview?.()}
+        >
+          {readerText("review.open")}
+        </button>
+      </Show>
+    </div>
+  )
+
+  const contextTab = () => (
+    <div class="reader-capsule-section" data-slot="context-panel">
+      <InsightRow
+        label={readerText("usage.cumulative")}
+        value={formatTokens(cumulative().tokens.total, true)}
+        primary
+        empty={cumulative().tokens.total === undefined}
+        slot="cumulative-total"
+        details={contextDetails()}
+      />
+      <InsightRow
+        label={readerText("cache.hit")}
+        value={
+          (context().turnHitPct ?? context().lastCache?.percent) === undefined
+            ? readerText("none")
+            : formatter.percent(context().turnHitPct ?? context().lastCache?.percent)
+        }
+        empty={(context().turnHitPct ?? context().lastCache?.percent) === undefined}
+        slot="cache-hit"
+        details={cacheDetails()}
+      />
+      <InsightRow
+        label={readerText("cost")}
+        value={cumulative().cost?.unknownSubagents ? readerText("none") : costText(cumulative().cost)}
+        empty={!cumulative().cost || !!cumulative().cost?.unknownSubagents}
+        slot="total-cost"
+        details={costDetails()}
+      />
+      <InsightRow
+        label={readerText("quota")}
+        value={quotaValue()}
+        empty={quotaPeak() === undefined}
+        slot="quota-peak"
+        details={quotas().length ? quotaDetails() : undefined}
+      />
+      <InsightRow
+        label={readerText("raw")}
+        value={readerText("raw.loaded", { count: numbers.format(rows().length) })}
+        empty={rows().length === 0}
+        slot="raw-messages"
+        details={<RawMessages rows={rows()} />}
+      />
+    </div>
+  )
+
+  const outlineTab = () => (
+    <div class="reader-capsule-section" data-slot="outline-panel">
+      <Show
+        when={turns().length > 0}
+        fallback={<p class="reader-insight-empty">{readerText("outline.empty")}</p>}
+      >
+        <ol class="reader-outline">
+          <For each={turns()}>
+            {(turn, index) => (
+              <li>
+                <button
+                  type="button"
+                  class="reader-outline-btn"
+                  data-action="jump-turn"
+                  data-message-id={turn.user.id}
+                  title={readerText("outline.jump")}
+                  onClick={() => jump(turn.user.id)}
+                >
+                  <span class="reader-outline-index">{String(index() + 1).padStart(2, "0")}</span>
+                  <span class="reader-outline-text">{turn.text || turn.user.id}</span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ol>
+      </Show>
+    </div>
+  )
+
+  const planTab = () => (
+    <div class="reader-capsule-section" data-slot="plan-panel">
+      <Show
+        when={planState() === "error" && !planVisible()}
+        fallback={
+          <Show
+            when={planState() === "loading" && !planVisible()}
+            fallback={<PlanBody goal={goal()} todos={todos()} />}
+          >
+            <p class="reader-insight-empty">{readerText("none")}</p>
+          </Show>
+        }
+      >
+        <p class="reader-insight-empty">{readerText("plan.unknown")}</p>
+      </Show>
+    </div>
+  )
+
+  const statusTab = () => {
+    const state = () => {
+      if (sessionInfo()?.time.compacting) return readerText("status.compacting")
+      if (props.busy === undefined) return readerText("none")
+      return props.busy ? readerText("status.running") : readerText("status.idle")
+    }
+    const model = () => {
+      const message = context().message
+      if (message) return `${message.providerID} / ${message.modelID}`
+      const pinned = props.session?.model
+      return pinned ? `${pinned.providerID} / ${pinned.id}` : readerText("none")
+    }
+    const mcpValues = () => (mcp() ? Object.entries(mcp()!) : undefined)
+    const mcpCount = () => {
+      const values = mcpValues()
+      if (!values) return undefined
+      return values.filter(([, value]) => value.status === "connected").length
+    }
+    const pluginValues = () => plugins()
+    return (
+      <div class="reader-capsule-section" data-slot="status-panel">
+        <div class="reader-insight-row">
+          <span class="reader-insight-label">{readerText("status.state")}</span>
+          <span class="reader-insight-value" data-slot="status-state">
+            {state()}
+          </span>
+        </div>
+        <div class="reader-insight-row">
+          <span class="reader-insight-label">{readerText("status.model")}</span>
+          <span class="reader-insight-value" data-slot="status-model">
+            {model()}
+          </span>
+        </div>
+        <div class="reader-insight-row">
+          <span class="reader-insight-label">{readerText("status.messages")}</span>
+          <span class="reader-insight-value" data-slot="status-messages">
+            {numbers.format(rows().length)}
+          </span>
+        </div>
+        <div class="reader-insight-row" data-slot="status-mcp">
+          <span class="reader-insight-label">{readerText("status.mcp")}</span>
+          <span class="reader-insight-value" data-empty={mcpValues() === undefined ? "true" : undefined}>
+            {mcpValues() === undefined
+              ? readerText("none")
+              : readerText("status.connected", { connected: mcpCount() ?? 0, total: mcpValues()!.length })}
+          </span>
+        </div>
+        <Show when={mcpValues()?.length}>
+          <ul class="reader-insight-list">
+            <For each={mcpValues()!}>
+              {([name, value]) => (
+                <li class="reader-insight-detail-line">
+                  <span>{name}</span>
+                  <span>{value.status}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <div class="reader-insight-row" data-slot="status-lsp">
+          <span class="reader-insight-label">{readerText("status.lsp")}</span>
+          <span class="reader-insight-value" data-empty={lsp() === undefined ? "true" : undefined}>
+            {lsp() === undefined ? readerText("none") : readerText("status.count", { count: lsp()!.length })}
+          </span>
+        </div>
+        <Show when={lsp()?.length}>
+          <ul class="reader-insight-list">
+            <For each={lsp()!}>
+              {(item) => (
+                <li class="reader-insight-detail-line">
+                  <span>{item.name || item.id}</span>
+                  <span>{item.status}</span>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <div class="reader-insight-row" data-slot="status-plugins">
+          <span class="reader-insight-label">{readerText("status.plugins")}</span>
+          <span class="reader-insight-value" data-empty={pluginValues() === undefined ? "true" : undefined}>
+            {pluginValues() === undefined
+              ? readerText("none")
+              : readerText("status.count", { count: pluginValues()!.length })}
+          </span>
+        </div>
+        <Show when={pluginValues()?.length}>
+          <ul class="reader-insight-list">
+            <For each={pluginValues()!}>{(name) => <li class="reader-insight-detail-line">{name}</li>}</For>
+          </ul>
+        </Show>
+        <div class="reader-insight-row">
+          <span class="reader-insight-label">{readerText("status.created")}</span>
+          <span class="reader-insight-value">
+            {sessionInfo()?.time.created ? formatter.time(sessionInfo()!.time.created) : readerText("none")}
+          </span>
+        </div>
+        <div class="reader-insight-row">
+          <span class="reader-insight-label">{readerText("status.updated")}</span>
+          <span class="reader-insight-value">
+            {sessionInfo()?.time.updated ? formatter.time(sessionInfo()!.time.updated) : readerText("none")}
+          </span>
+        </div>
+        <p class="reader-insight-note">{readerText("status.note")}</p>
+      </div>
+    )
+  }
+
+  return (
+    <aside
+      data-component="reader-capsules"
+      data-open={open() ? "true" : "false"}
+      data-has-plan={planVisible() ? "true" : "false"}
+      aria-label={readerText("capsules.label")}
+      ref={root}
+    >
+      <button
+        type="button"
+        class="reader-capsules-entry"
+        data-action="open-capsules"
+        aria-label={readerText("capsules.open")}
+        title={readerText("capsules.open")}
+        onClick={() => setOpen(true)}
+      >
+        <span class="reader-capsules-entry-icon" aria-hidden="true">
+          ▤
+        </span>
+        <span>{readerText("capsules.label")}</span>
+      </button>
+      <Show when={open()}>
+        <section class="reader-capsules-panel" data-slot="capsules-panel">
+          <header class="reader-capsules-bar">
+            <div class="reader-capsules-tabs" role="tablist" aria-label={readerText("capsules.label")} onKeyDown={onTabKeyDown}>
+              <For each={CAPSULE_TABS}>
+                {(entry) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    data-action="capsule-tab"
+                    data-tab={entry}
+                    aria-selected={tab() === entry}
+                    tabIndex={tab() === entry ? 0 : -1}
+                    onClick={() => selectTab(entry)}
+                  >
+                    {readerText(`tab.${entry}` as ReaderInsightsKey)}
+                  </button>
+                )}
+              </For>
+            </div>
+            <button
+              type="button"
+              class="reader-capsules-collapse"
+              data-action="collapse-capsules"
+              aria-label={readerText("capsules.close")}
+              title={readerText("capsules.close")}
+              onClick={() => setOpen(false)}
+            >
+              ×
+            </button>
+          </header>
+          <div class="reader-capsules-page" role="tabpanel" tabIndex={0}>
+            <Show when={tab() === "review"}>{reviewTab()}</Show>
+            <Show when={tab() === "context"}>{contextTab()}</Show>
+            <Show when={tab() === "outline"}>{outlineTab()}</Show>
+            <Show when={tab() === "plan"}>{planTab()}</Show>
+            <Show when={tab() === "status"}>{statusTab()}</Show>
+          </div>
+        </section>
+        <Show when={planVisible()}>
+          <details class="reader-plan-capsule" data-slot="plan-capsule">
+            <summary>
+              <span class="reader-plan-capsule-title">
+                {readerText("plan.title")}
+                <span class="reader-plan-capsule-text">{readerGoalVisible(goal()) ? goal()!.text : todos()[0]?.content}</span>
+              </span>
+              <Show when={planProgress().total > 0}>
+                <span class="reader-plan-capsule-progress">
+                  {readerText("plan.progress", { done: planProgress().done, total: planProgress().total })}
+                </span>
+              </Show>
+              <span class="reader-plan-capsule-chevron" aria-hidden="true">
+                ▸
+              </span>
+            </summary>
+            <PlanBody goal={goal()} todos={todos()} />
+          </details>
+        </Show>
+      </Show>
+    </aside>
+  )
+}
+
+/** 轮末统计：跨该轮全部 assistant step 的耗时与工具次数。 */
+export function ReaderTurnStats(props: {
+  turn: ReaderTurn
+  /** 点工具行跳到该工具的原消息/part；父级接 reader 的定位回调。 */
+  onTool?: (messageID: string, partID: string) => void
+}) {
+  const duration = () => props.turn.durationMs
+  const summary = () => (
+    <>
+      <Show when={props.turn.model?.modelID}>
+        {(model) => <span class="reader-turn-stats-model">{model()}</span>}
+      </Show>
+      {duration() === undefined ? (
+        <span data-slot="turn-state">
+          {props.turn.finish === "tool-calls" ? readerText("turn.pending") : readerText("turn.running")}
+        </span>
+      ) : (
+        <span data-slot="turn-duration">{formatDuration(duration()!)}</span>
+      )}
+      <span data-slot="turn-tools" data-count={props.turn.tools.length}>
+        {props.turn.tools.length
+          ? readerText("turn.tools", { count: props.turn.tools.length })
+          : readerText("turn.noTools")}
+      </span>
+    </>
+  )
+  return (
+    <Show
+      when={props.turn.tools.length > 0}
+      fallback={
+        <div class="reader-turn-stats" data-component="reader-turn-stats">
+          <div class="reader-turn-stats-summary">{summary()}</div>
+        </div>
+      }
+    >
+      <details class="reader-turn-stats" data-component="reader-turn-stats" data-slot="turn-stats">
+        <summary>{summary()}</summary>
+        <ol class="reader-turn-tools">
+          <For each={props.turn.tools}>
+            {(tool) => (
+              <li data-status={tool.status}>
+                <button
+                  type="button"
+                  class="reader-turn-tool"
+                  data-action="open-turn-tool"
+                  data-message-id={tool.messageID}
+                  data-part-id={tool.id}
+                  disabled={!props.onTool}
+                  title={readerText("turn.toolsTitle")}
+                  onClick={() => props.onTool?.(tool.messageID, tool.id)}
+                >
+                  <span class="reader-turn-tool-mark" aria-hidden="true">
+                    {toolMark(tool.status)}
+                  </span>
+                  <span class="reader-turn-tool-name">{tool.tool}</span>
+                  <span class="reader-turn-tool-title">{tool.title}</span>
+                  <span class="reader-turn-tool-status">{readerText(toolKey(tool.status))}</span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ol>
+      </details>
+    </Show>
+  )
+}

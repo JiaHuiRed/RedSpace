@@ -71,8 +71,8 @@ export default defineConfig({
           if (id !== "virtual:redcode-server") return
           return { id: "./node.js", external: true }
         },
-        async writeBundle() {
-          const outDir = "./out/main"
+        async writeBundle({ dir: outDir }) {
+          if (!outDir) this.error("The sidecar and its runtime assets require a directory output.")
           const configDir = path.dirname(fileURLToPath(import.meta.url))
           const dist = path.resolve(configDir, REDCODE_SERVER_DIST)
           const redspaceNodeModules = path.resolve(configDir, "../redspace/node_modules")
@@ -161,6 +161,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           main: "src/renderer/index.html",
+          v2: "src/renderer/v2.html",
           pet: "src/renderer/pet.html",
         },
       },

@@ -989,7 +989,8 @@ export function FlightRecorderSection(props: FlightRecorderSectionProps) {
         <button
           type="button"
           data-testid="flight-recorder-global-open"
-          class="w-full rounded-md px-2 py-1 text-left text-11-regular text-text-weak"
+          aria-haspopup="dialog"
+          class="w-full cursor-pointer rounded-md px-2 py-1 text-left text-11-regular text-text-weak hover:underline focus-visible:underline"
           onClick={() => props.onOpenGlobal?.()}
         >
           {props.t("flightRecorder.global.open")}

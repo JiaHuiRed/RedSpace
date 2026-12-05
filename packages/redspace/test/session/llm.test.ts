@@ -1038,6 +1038,8 @@ function createEventResponse(chunks: unknown[], includeDone = false) {
 
 describe("session.llm.stream", () => {
   const vivgridFixture = { providerID: "vivgrid", modelID: "gemini-3.1-pro-preview" }
+  const transportKey = "fixture-provider-key-vivgrid"
+  const otherKey = "fixture-provider-key-other"
   it.instance(
     "sends temperature, tokens, and reasoning options for openai-compatible models",
     () =>
@@ -1079,8 +1081,27 @@ describe("session.llm.stream", () => {
           sessionID,
           model: resolved,
           agent,
-          system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
+          system: [`System note: ${otherKey}`],
+          messages: [
+            {
+              role: "assistant",
+              content: [
+                { type: "tool-call", toolCallId: "call_fixture", toolName: "read", input: { filePath: "notes" } },
+              ],
+            },
+            {
+              role: "tool",
+              content: [
+                {
+                  type: "tool-result",
+                  toolCallId: "call_fixture",
+                  toolName: "read",
+                  output: { type: "json", value: { contents: `Tool output: ${transportKey}` } },
+                },
+              ],
+            },
+            { role: "user", content: "Hello" },
+          ],
           tools: {},
         })
 
@@ -1091,7 +1112,13 @@ describe("session.llm.stream", () => {
 
         expect(url.pathname.startsWith("/v1/")).toBe(true)
         expect(url.pathname.endsWith("/chat/completions")).toBe(true)
-        expect(headers.get("Authorization")).toBe("Bearer test-key")
+        expect(headers.get("Authorization")).toBe(`Bearer ${transportKey}`)
+        const payload = JSON.stringify(body)
+        expect(payload.includes(transportKey)).toBe(false)
+        expect(payload.includes(otherKey)).toBe(false)
+        expect(payload).toContain("System note: [REDACTED]")
+        expect(payload).toContain("Tool output: [REDACTED]")
+        expect(payload).toContain("Hello")
 
         expect(body.model).toBe(resolved.api.id)
         expect(body.temperature).toBe(0.4)
@@ -1110,8 +1137,9 @@ describe("session.llm.stream", () => {
         enabled_providers: [vivgridFixture.providerID],
         provider: {
           [vivgridFixture.providerID]: {
-            options: { apiKey: "test-key", baseURL: `${state.server!.url.origin}/v1` },
+            options: { apiKey: transportKey, baseURL: `${state.server!.url.origin}/v1` },
           },
+          "other-fixture-provider": { options: { apiKey: otherKey } },
         },
       }),
     },
@@ -1496,18 +1524,22 @@ describe("session.llm.stream", () => {
           model: resolved,
           agent,
           system: ["You are a helpful assistant."],
-          messages: [{ role: "user", content: "Hello" }],
+          messages: [{ role: "user", content: "Hello test-openai-key" }],
           tools: {},
         })
 
         const capture = yield* Effect.promise(() => request)
         expect(capture.url.pathname.endsWith("/responses")).toBe(true)
         expect(capture.headers.get("Authorization")).toBe("Bearer test-openai-key")
+        expect(JSON.stringify(capture.body).includes("test-openai-key")).toBe(false)
         expect(capture.body.model).toBe(model.id)
         expect(capture.body.stream).toBe(true)
         expect((capture.body.reasoning as { effort?: string } | undefined)?.effort).toBe("high")
         expect(JSON.stringify(capture.body.input)).toContain("You are a helpful assistant.")
-        expect(capture.body.input).toContainEqual({ role: "user", content: [{ type: "input_text", text: "Hello" }] })
+        expect(capture.body.input).toContainEqual({
+          role: "user",
+          content: [{ type: "input_text", text: "Hello [REDACTED]" }],
+        })
       }),
     { config: () => openAIConfig(loadFixture("openai", "gpt-5.2").model, `${state.server!.url.origin}/v1`) },
   )

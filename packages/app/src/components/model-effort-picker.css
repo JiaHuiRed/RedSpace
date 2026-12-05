@@ -243,6 +243,24 @@
   font-size: 13.5px;
   font-weight: 700;
 }
+/* 261205 V2 的可选重置入口；V1 不传 onEffortReset 时不渲染。 */
+.mep-effort-reset {
+  margin-left: auto;
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  color: var(--text-weak);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.mep-effort-reset:hover {
+  color: var(--text-strong);
+}
+.mep-effort-reset:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
 .mep-effort-head kbd {
   margin-left: auto;
   font-family: inherit;

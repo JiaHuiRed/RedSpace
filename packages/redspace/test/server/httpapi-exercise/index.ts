@@ -733,6 +733,62 @@ const scenarios: Scenario[] = [
     .get("/experimental/session", "experimental.session.list")
     .at((ctx) => ({ path: "/experimental/session?roots=false&archived=false", headers: ctx.headers() }))
     .json(200, array),
+  // 261205 Red 最近列表按持久化 user message 过滤；false 必须是 true 的补集，不能被当成
+  // 字符串真值。两页场景都用更新的空草稿抢 limit=1，证明过滤发生在截断之前。
+  http.protected
+    .get("/experimental/session", "experimental.session.list.withUserMessages")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const withMessage = yield* ctx.session({ title: "Has a user message" })
+        yield* ctx.message(withMessage.id, { text: "first question" })
+        const empty = yield* ctx.session({ title: "New session - 2026-12-05T00:00:00.000Z" })
+        return { withMessage, empty }
+      }),
+    )
+    .at((ctx) => ({
+      path: `/experimental/session?${new URLSearchParams({
+        roots: "true",
+        mode: "code",
+        withUserMessages: "true",
+        limit: "1",
+      })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(body.length === 1, "user-message filter must apply before the limit truncation")
+      check(
+        isRecord(body[0]) && body[0].id === ctx.state.withMessage.id,
+        "only the session with a persisted user message should remain",
+      )
+    }),
+  http.protected
+    .get("/experimental/session", "experimental.session.list.withUserMessages.false")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const withMessage = yield* ctx.session({ title: "Has a user message" })
+        yield* ctx.message(withMessage.id, { text: "first question" })
+        const empty = yield* ctx.session({ title: "New session - 2026-12-05T00:00:00.000Z" })
+        return { withMessage, empty }
+      }),
+    )
+    .at((ctx) => ({
+      path: `/experimental/session?${new URLSearchParams({
+        roots: "true",
+        mode: "code",
+        withUserMessages: "false",
+        limit: "1",
+      })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(body.length === 1, "withUserMessages=false should keep only sessions without user messages")
+      check(
+        isRecord(body[0]) && body[0].id === ctx.state.empty.id,
+        "withUserMessages=false must not be decoded as true",
+      )
+    }),
   http.protected.get("/experimental/resource", "experimental.resource.list").json(),
   http.protected
     .post("/sync/history", "sync.history.list")
@@ -952,6 +1008,62 @@ const scenarios: Scenario[] = [
         "seeded session should be listed",
       )
     }),
+  // 261205 Red 与 experimental 同形：project scope 下 true 只留有过用户消息的会话，
+  // 更新的空草稿先占 limit=1，证明过滤在排序截断之前；false 反向选空草稿。
+  http.protected
+    .get("/session", "session.list.withUserMessages")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const withMessage = yield* ctx.session({ title: "Has a user message" })
+        yield* ctx.message(withMessage.id, { text: "first question" })
+        const empty = yield* ctx.session({ title: "New session - 2026-12-05T00:00:00.000Z" })
+        return { withMessage, empty }
+      }),
+    )
+    .at((ctx) => ({
+      path: `/session?${new URLSearchParams({
+        scope: "project",
+        roots: "true",
+        withUserMessages: "true",
+        limit: "1",
+      })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(body.length === 1, "user-message filter must apply before the limit truncation")
+      check(
+        isRecord(body[0]) && body[0].id === ctx.state.withMessage.id,
+        "only the session with a persisted user message should remain",
+      )
+    }),
+  http.protected
+    .get("/session", "session.list.withUserMessages.false")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const withMessage = yield* ctx.session({ title: "Has a user message" })
+        yield* ctx.message(withMessage.id, { text: "first question" })
+        const empty = yield* ctx.session({ title: "New session - 2026-12-05T00:00:00.000Z" })
+        return { withMessage, empty }
+      }),
+    )
+    .at((ctx) => ({
+      path: `/session?${new URLSearchParams({
+        scope: "project",
+        roots: "true",
+        withUserMessages: "false",
+        limit: "1",
+      })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(body.length === 1, "withUserMessages=false should keep only sessions without user messages")
+      check(
+        isRecord(body[0]) && body[0].id === ctx.state.empty.id,
+        "withUserMessages=false must not be decoded as true",
+      )
+    }),
   http.protected
     .get("/session/status", "session.status")
     .seeded((ctx) => ctx.session({ title: "Status session" }))
@@ -1027,6 +1139,16 @@ const scenarios: Scenario[] = [
       object(body.paths)
       check(typeof body.user === "string", "settings include user notes")
       check(typeof body.paths.soul === "string", "settings return the actual registry path")
+    }),
+  http.protected
+    .get("/companion/{id}/dreams", "companion.dreams")
+    .seeded(() =>
+      Companion.Service.use((service) => service.initialize()).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie),
+    )
+    .at((ctx) => ({ path: route("/companion/{id}/dreams", { id: ctx.state.profile.id }), headers: ctx.headers() }))
+    .json(200, (body) => {
+      object(body)
+      check(body.content === "" && !body.path, "a new companion has no dream diary")
     }),
   http.protected
     .patch("/companion/{id}", "companion.update")

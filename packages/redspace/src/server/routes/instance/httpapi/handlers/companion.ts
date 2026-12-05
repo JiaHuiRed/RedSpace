@@ -25,6 +25,7 @@ export const companionHandlers = HttpApiBuilder.group(InstanceHttpApi, "companio
       .handle("initialize", () => settingsResult(companion.initialize()))
       .handle("create", ({ payload }) => settingsResult(companion.create(payload)))
       .handle("get", ({ params }) => settingsResult(companion.details(params.id)))
+      .handle("dreams", ({ params }) => settingsResult(companion.dreamDiary(params.id)))
       .handle("update", ({ params, payload }) => settingsResult(companion.update(params.id, payload)))
       .handle("import", ({ payload }) =>
         companion.importArchive(payload).pipe(

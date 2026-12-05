@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" style="background-color: var(--background-base)">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="frame-src about:; object-src 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RedSpace v__RC_VERSION__</title>
+    <link rel="icon" type="image/png" href="./favicon-96x96.png" sizes="96x96" />
+    <link rel="shortcut icon" href="./favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <meta name="theme-color" content="#f1efea" />
+    <script id="oc-theme-preload-script" src="./oc-theme-preload.js"></script>
+    <style>
+      /* Window chrome owned by the V2 renderer. The shell decides where the
+         slot goes; these buttons keep the same Windows look as V1.
+         261205 Red GUI V2 审计 F16：视觉保留 12px 圆点，命中区扩大到 30px；
+         整个命中区都是 no-drag，并补上键盘 focus-visible，避免差一点点拖走窗口。 */
+      .rc-tl {
+        width: 30px;
+        height: 30px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        border: none;
+        background: transparent;
+        cursor: pointer;
+        padding: 0;
+        outline: none;
+        flex-shrink: 0;
+        margin: 0;
+        -webkit-app-region: no-drag;
+      }
+      .rc-tl::before {
+        content: "";
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--rc-v2-traffic-dot, #ff5f56);
+        transition: filter 0.15s;
+      }
+      .rc-tl:hover::before {
+        filter: brightness(0.75);
+      }
+      .rc-tl:focus-visible {
+        outline: 2px solid #8a8a8a;
+        outline-offset: -2px;
+      }
+      .rc-tc {
+        --rc-v2-traffic-dot: #ff5f56;
+      }
+      .rc-tm {
+        --rc-v2-traffic-dot: #ffbd2e;
+      }
+      .rc-tx {
+        --rc-v2-traffic-dot: #27c93f;
+      }
+      .rc-v2-window-controls {
+        display: flex;
+        align-items: center;
+        gap: 0;
+        padding-left: 4px;
+        flex-shrink: 0;
+        -webkit-app-region: drag;
+      }
+      /* macOS draws its own traffic lights at x=12; reserve the same 84px V1
+         leaves so shell content never sits underneath them. */
+      html[data-os="macos"] .gui-v2-header {
+        padding-left: var(--rc-v2-mac-inset, 84px);
+      }
+    </style>
+  </head>
+  <body class="antialiased overscroll-none text-12-regular overflow-hidden">
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root" class="flex flex-col h-dvh"></div>
+    <script src="./v2.tsx" type="module"></script>
+  </body>
+</html>

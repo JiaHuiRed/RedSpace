@@ -27,6 +27,7 @@ import { compareTime } from "@/utils/id"
 import { base64Encode } from "@redcode-ai/core/util/encode"
 import { companionSessions, isCodeSession, newConversationHref, productMode } from "@/utils/product-mode"
 import { pathKey } from "@/utils/path-key"
+import { notifyServerError } from "@/utils/notify-error"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -332,7 +333,11 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const message = findLast(userMessages(), (x) => !revertMsg || compareTime(x, revertMsg) < 0)
     if (!message) return
 
-    await sdk.client.session.revert({ sessionID, messageID: message.id })
+    const result = await sdk.client.session.revert({ sessionID, messageID: message.id })
+    if (result.error) {
+      notifyServerError(language.t, result.error)
+      return
+    }
     const parts = sync.data.part[message.id]
     if (parts) {
       const restored = extractPromptFromParts(parts, { directory: sdk.directory })
@@ -359,14 +364,22 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!next) {
       // 261003 Red 快照须在 await 前：unrevert 返回后的 reset 不得抹掉等待期新输入。
       const snapshot = prompt.current(scope).slice()
-      await sdk.client.session.unrevert({ sessionID })
+      const result = await sdk.client.session.unrevert({ sessionID })
+      if (result.error) {
+        notifyServerError(language.t, result.error)
+        return
+      }
       if (isPromptEqual(prompt.current(scope), snapshot)) prompt.reset(scope)
       const last = revertMsg ? findLast(userMessages(), (x) => compareTime(x, revertMsg) >= 0) : undefined
       setActiveMessage(last)
       return
     }
 
-    await sdk.client.session.revert({ sessionID, messageID: next.id })
+    const result = await sdk.client.session.revert({ sessionID, messageID: next.id })
+    if (result.error) {
+      notifyServerError(language.t, result.error)
+      return
+    }
     const prev = findLast(userMessages(), (x) => compareTime(x, next) < 0)
     setActiveMessage(prev)
   }

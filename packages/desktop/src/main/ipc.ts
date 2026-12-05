@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path"
 import { BrowserWindow, Notification, app, dialog, ipcMain as electronIpcMain, shell } from "electron"
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
+import type { WeixinChatBridge, WeixinChatTarget } from "@redcode-ai/app/weixin-chat"
 import type { DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
 
 import type {
@@ -27,10 +28,11 @@ import type { SidecarState } from "./sidecar-supervisor"
 import type { PetHostClient } from "@redcode-ai/ui/pet-host-client"
 import { getMainWindows, getPinchZoomEnabled, openExternalURL, setPinchZoomEnabled, setTitlebar, updateTitlebar } from "./windows"
 import { openPathChecked } from "./path-actions"
+import { windowDisplayState } from "./window-display-state"
 
-const pickerFilters = (ext?: string[]) => {
+const pickerFilters = (ext?: string[], name?: string) => {
   if (!ext || ext.length === 0) return undefined
-  return [{ name: "Files", extensions: ext }]
+  return [{ name: name ?? "Files", extensions: ext }]
 }
 
 // 261106 Red IPC payload 上限（注入项必须有硬上限）：渲染层进来的东西在入口处限量，
@@ -41,6 +43,7 @@ const MAX_GUI_DIAGNOSTICS_BYTES = 4 * 1024 * 1024
 type Deps = {
   killSidecar: () => Promise<void> | void
   restartSidecar: () => Promise<void> | void
+  getSidecarState: () => SidecarState
   awaitInitialization: (sendStep: (step: InitStep) => void) => Promise<ServerReadyData>
   getWindowConfig: () => Promise<WindowConfig> | WindowConfig
   consumeInitialDeepLinks: () => Promise<string[]> | string[]
@@ -63,6 +66,7 @@ type Deps = {
   openLogDirectory: (kind: "desktop" | "server") => Promise<void>
   saveGuiDiagnostics: (payload: string) => string | undefined
   recordFatalRendererError: (error: FatalRendererError) => Promise<void> | void
+  weixinChat: WeixinChatBridge
   getMobileGatewayStatus: () => MobileGatewayStatus
   startMobileGateway: (host: string, directory: string, sessionID: string) => Promise<MobileGatewayStartInfo>
   refreshMobileGatewayPairingCode: () => Promise<MobileGatewayStartInfo>
@@ -112,6 +116,9 @@ export function registerIpcHandlers(deps: Deps) {
   // 261021 Red 审计 RC21-06：自动恢复进入 failed 之后，界面上的显式重试走这条；
   //   supervisor 保证不会因此产生第二个并行的恢复任务。
   ipcMain.handle("restart-sidecar", () => deps.restartSidecar())
+  // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时没有历史事件可听，先读 supervisor
+  // 现有事实；之后的恢复由 sidecar-state 广播续接。V1 不调用这条，行为不变。
+  ipcMain.handle("get-sidecar-state", () => deps.getSidecarState())
   ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
     const send = (step: InitStep) => event.sender.send("init-step", step)
     return deps.awaitInitialization(send)
@@ -154,6 +161,18 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("record-fatal-renderer-error", (_event: IpcMainInvokeEvent, error: FatalRendererError) =>
     deps.recordFatalRendererError(error),
   )
+  const chatWindow = (event: IpcMainInvokeEvent) => {
+    const source = BrowserWindow.fromWebContents(event.sender)
+    if (!source || !getMainWindows().includes(source) || event.senderFrame !== event.sender.mainFrame)
+      throw new Error("WeChat pairing is only available in the desktop chat window")
+    return deps.weixinChat
+  }
+  ipcMain.handle("weixin-chat:status", (event) => chatWindow(event).status())
+  ipcMain.handle("weixin-chat:start", (event, target: WeixinChatTarget) =>
+    chatWindow(event).start({ directory: target.directory, sessionID: target.sessionID, companionID: target.companionID }),
+  )
+  ipcMain.handle("weixin-chat:pin", (event, id: string, code: string) => chatWindow(event).pin(id, code))
+  ipcMain.handle("weixin-chat:stop", (event, id: string) => chatWindow(event).stop(id))
   ipcMain.handle("get-mobile-gateway-status", () => deps.getMobileGatewayStatus())
   ipcMain.handle(
     "start-mobile-gateway",
@@ -210,13 +229,20 @@ export function registerIpcHandlers(deps: Deps) {
     "open-file-picker",
     async (
       _event: IpcMainInvokeEvent,
-      opts?: { multiple?: boolean; title?: string; defaultPath?: string; accept?: string[]; extensions?: string[] },
+      opts?: {
+        multiple?: boolean
+        title?: string
+        defaultPath?: string
+        accept?: string[]
+        extensions?: string[]
+        filterName?: string
+      },
     ) => {
       const result = await dialog.showOpenDialog({
         properties: ["openFile", ...(opts?.multiple ? ["multiSelections" as const] : [])],
         title: opts?.title ?? "Choose a file",
         defaultPath: opts?.defaultPath,
-        filters: pickerFilters(opts?.extensions),
+        filters: pickerFilters(opts?.extensions, opts?.filterName),
       })
       if (result.canceled) return null
       return opts?.multiple ? result.filePaths : result.filePaths[0]
@@ -298,6 +324,13 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("get-window-focused", (event: IpcMainInvokeEvent) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     return win?.isFocused() ?? false
+  })
+
+  // 261205 Red GUI V2 审计 F14：首读当前原生显示状态；后续变更由 windows.ts 的
+  // window-display-state 事件推送，renderer 用订阅先行的顺序避免首读覆盖较新事件。
+  ipcMain.handle("get-window-display-state", (event: IpcMainInvokeEvent) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return win ? windowDisplayState(win) : { visible: false, minimized: false, maximized: false }
   })
 
   ipcMain.handle("set-window-focus", (event: IpcMainInvokeEvent) => {

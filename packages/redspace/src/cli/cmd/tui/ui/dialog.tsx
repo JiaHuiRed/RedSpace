@@ -42,7 +42,8 @@ export function Dialog(
       alignItems="center"
       position="absolute"
       zIndex={3000}
-      paddingTop={dimensions().height / 4}
+      // 261203 YuQi xlarge 弹窗内容高，1/4 屏顶距会把整体压得太靠下；上移到 1/8。
+      paddingTop={props.size === "xlarge" ? Math.floor(dimensions().height / 8) : dimensions().height / 4}
       left={0}
       top={0}
       // 260806 Red 遮罩改全透明：半透明黑（原 alpha 150）铺满全屏时，背景里的 CJK 整段消失，

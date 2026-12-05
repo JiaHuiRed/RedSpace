@@ -6,6 +6,7 @@ import PROMPT_GPT from "../../src/session/prompt/gpt.md" with { type: "text" }
 import PROMPT_STEP from "../../src/session/prompt/step.md" with { type: "text" }
 import PROMPT_HY from "../../src/session/prompt/hy.md" with { type: "text" }
 import PROMPT_QWEN from "../../src/session/prompt/qwen.md" with { type: "text" }
+import PROMPT_MINIMAX from "../../src/session/prompt/minimax.md" with { type: "text" }
 import PROMPT_DEFAULT from "../../src/session/prompt/default.md" with { type: "text" }
 import PROMPT_WORKING_STYLE from "../../src/session/prompt/working-style.md" with { type: "text" }
 
@@ -44,11 +45,11 @@ describe("system prompt routing", () => {
       expect(provider(model(id, "opencode-go"))).toEqual([PROMPT_DEFAULT])
   })
 
-  // 261013 Red minimax.md / ollama.md 已删（不再用这两家）。删一条分支属于同一类改动——
-  // 「模型换个名字接入就被静默换掉一套待遇」的反向版本，所以这里把新落点钉住：
-  // minimax 与 ollama 上的非 qwen 模型落兜底，本地 qwen 仍走 qwen.md（该分支被保留）。
-  test("已删专属档的 minimax / ollama 落兜底，本地 qwen 不受影响", () => {
-    expect(provider(model("minimax-m2.5", "minimax"))).toEqual([PROMPT_DEFAULT])
+  // 261204 Red MiniMax M4 恢复专属 Delta，沿用 260921 的公共基线 + Delta 决策。
+  // 261013 删除时的落点断言由这条替换：minimax 不再落兜底，ollama 非 qwen 仍落兜底。
+  test("MiniMax 走 default.md + minimax.md，ollama 上的非 qwen 仍落兜底", () => {
+    for (const id of ["minimax-m4", "MiniMax-M4", "minimax-m3"])
+      expect(provider(model(id, "opencode-go"))).toEqual([PROMPT_DEFAULT, PROMPT_MINIMAX])
     expect(provider(model("llama3.2", "ollama"))).toEqual([PROMPT_DEFAULT])
     expect(provider(model("qwen3.8", "ollama"))).toEqual([PROMPT_QWEN])
   })
@@ -94,6 +95,7 @@ describe("shared agent contract", () => {
     for (const id of [
       "glm-5.3",
       "deepseek-v4",
+      "minimax-m4",
       "mimo-v2.6",
       "claude-sonnet-4-5",
       "gemini-3.7-pro",

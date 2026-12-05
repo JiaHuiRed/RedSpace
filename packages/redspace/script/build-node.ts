@@ -49,6 +49,7 @@ const result = await Bun.build({
   target: "node",
   format: "esm",
   conditions: ["node"],
+  // 261205 Fatfish SQLite 驱动和迁移器必须与查询用同一份 Drizzle；拆成外部依赖会让独立 exe 去父目录加载另一版。
   external: [
     "@lydell/node-pty*",
     "@parcel/watcher*",
@@ -57,8 +58,6 @@ const result = await Bun.build({
     //   顶层静态 import —— 那会让 GUI sidecar 启动即报 "Received protocol 'bun:'"。
     "bun:ffi",
     "better-sqlite3",
-    "drizzle-orm/node-sqlite",
-    "drizzle-orm/bun-sqlite",
     "jsonc-parser",
     "lightningcss",
     "redcode-web-ui.gen.ts",

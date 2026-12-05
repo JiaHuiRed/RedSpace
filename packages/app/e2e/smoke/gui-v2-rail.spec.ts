@@ -1,0 +1,239 @@
+import { expect, test, type Page } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+const api = (path: string) => (url: URL) => url.pathname === path
+const toggle = (page: Page) => page.locator('[data-action="toggle-sidebar"]')
+const shell = (page: Page) => page.locator('[data-component="gui-v2"]')
+
+test("the icon rail opens real scoped history on demand without moving its icons", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 760 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const reqs: URL[] = []
+  await page.route(api("/experimental/session"), (route) => {
+    reqs.push(new URL(route.request().url()))
+    return route.fulfill({
+      json: [
+        ...fixture.sessions,
+        { ...fixture.sessions[0], id: "ses_unknown", projectID: "not-in-catalog" },
+        { ...fixture.sessions[0], id: "ses_other_mode", mode: "chat" },
+      ],
+    })
+  })
+  await page.goto("/v2.html")
+  const rail = page.locator("#gui-v2-rail")
+  const home = page.locator("[data-home-project]")
+  await expect(home).toContainText("smoke-project")
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
+  const code = rail.locator('[data-mode="code"]')
+  await expect(code).toHaveAttribute("aria-current", "page")
+  await expect(code.locator(".gui-v2-rail-label")).toBeHidden()
+  expect(reqs).toHaveLength(0)
+  const x = (await code.locator("svg").boundingBox())!.x
+  const closed = (await rail.boundingBox())!.width
+  await toggle(page).press("Enter")
+  await expect(rail.locator(`[data-rail-session="${fixture.sourceID}"]`)).toBeVisible()
+  await expect(rail.locator("[data-rail-session=ses_unknown], [data-rail-session=ses_other_mode]")).toHaveCount(0)
+  expect(reqs).toHaveLength(1)
+  expect(reqs[0]!.searchParams.get("withUserMessages")).toBe("true")
+  expect(reqs[0]!.searchParams.get("mode")).toBe("code")
+  expect((await rail.boundingBox())!.width).toBeGreaterThan(closed + 100)
+  expect((await code.locator("svg").boundingBox())!.x).toBeCloseTo(x)
+  await expect(code.locator(".gui-v2-rail-label")).toBeVisible()
+  const beforeBrowse = page.url()
+  await rail.locator(`[data-browse-owner="${fixture.project.id}"]`).click()
+  const branch = rail.locator(`[data-rail-branch="${fixture.project.id}"]`)
+  await expect(branch.locator(`[data-rail-session="${fixture.sourceID}"]`)).toBeVisible()
+  expect(page.url()).toBe(beforeBrowse)
+  await page.screenshot({ path: info.outputPath("rail-expanded.png") })
+  await branch.locator(`[data-rail-session="${fixture.sourceID}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${fixture.sourceID}$`))
+  await expect(page.locator("main [data-component=session-reader]")).toHaveAttribute("data-state", "ready")
+  await page.keyboard.press("Escape")
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
+  await expect(rail.locator("[data-rail-session]")).toHaveCount(0)
+  await code.click()
+  await expect(home).toContainText("smoke-project")
+})
+
+test("opening and closing the rail holds the editor selection, current reader and visible history row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 740 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let subscriptions = 0
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/event")) subscriptions++
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const viewport = page.locator('[data-slot="viewport"]')
+  const editor = page.locator('textarea[data-slot="draft"]')
+  await expect(viewport.locator("article").first()).toBeVisible()
+  await editor.fill("未发的下一句，不要吃掉光标")
+  const original = await editor.elementHandle()
+  await editor.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(2, 5))
+  await viewport.evaluate((el) => {
+    el.scrollTop = Math.max(1, Math.floor((el.scrollHeight - el.clientHeight) * 0.45))
+  })
+  await expect(page.locator('[data-slot="latest"]')).toBeVisible()
+  const anchor = await viewport.evaluate((el) => {
+    const base = el.getBoundingClientRect().top
+    const row = [...el.querySelectorAll<HTMLElement>("article[data-row-id]")].find(
+      (node) => node.getBoundingClientRect().bottom > base + 1,
+    )!
+    return { id: row.dataset.rowId!, offset: row.getBoundingClientRect().top - base }
+  })
+  const baseline = subscriptions
+  for (const expected of ["open", "closed"]) {
+    await toggle(page).click()
+    await expect(shell(page)).toHaveAttribute("data-sidebar", expected)
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveValue("未发的下一句，不要吃掉光标")
+    expect(await original!.evaluate((el) => el === document.querySelector('textarea[data-slot="draft"]'))).toBe(true)
+    expect(
+      await editor.evaluate((el) => [
+        (el as HTMLTextAreaElement).selectionStart,
+        (el as HTMLTextAreaElement).selectionEnd,
+      ]),
+    ).toEqual([2, 5])
+    await expect
+      .poll(() =>
+        viewport.evaluate((el, a) => {
+          const row = [...el.querySelectorAll<HTMLElement>("article[data-row-id]")].find(
+            (node) => node.dataset.rowId === a.id,
+          )!
+          return Math.abs(row.getBoundingClientRect().top - el.getBoundingClientRect().top - a.offset)
+        }, anchor),
+      )
+      .toBeLessThanOrEqual(1)
+  }
+  expect(subscriptions).toBe(baseline)
+})
+
+test("narrow rail overlays the canvas, dismisses on Escape, and New opens a local draft", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let creates = 0
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/session") creates++
+  })
+  await page.goto("/v2.html")
+  await expect(page.locator("[data-home-project]")).toContainText("smoke-project")
+  const main = page.locator("main")
+  const previous = await main.boundingBox()
+  await toggle(page).click()
+  await expect(page.locator(".gui-v2-rail-scrim")).toBeVisible()
+  expect(await main.boundingBox()).toEqual(previous)
+  await page.screenshot({ path: info.outputPath("rail-narrow.png") })
+  await page.keyboard.press("Escape")
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
+  await page.locator('[data-action="rail-new"]').click()
+  await page.locator(`[data-rail-owner="${fixture.project.id}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
+  expect(creates).toBe(0)
+})
+
+test("an HTML artifact opens beside the live conversation and survives typing and resizing", async ({ page }) => {
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  const sessionID = fixture.sourceID
+  const route = `#code/${fixture.project.id}/${sessionID}`
+  const messageID = "msg_html"
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api(`/session/${sessionID}/message`), (r) => r.fulfill({ json: [{
+    info: {
+      id: messageID, sessionID, role: "assistant", parentID: "msg_start",
+      modelID: "model", providerID: "local", time: { created: 2, completed: 3 },
+      cost: 0, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    parts: [{
+      id: "prt_html", sessionID, messageID, type: "tool", tool: "write", callID: "call_html",
+      state: { status: "completed", title: "preview.html", input: {}, output: "Written",
+        metadata: { filepath: `${fixture.directory}/preview.html` }, time: { start: 2, end: 3 } },
+    }],
+  }] }))
+  const reads: string[] = []
+  await page.route(api("/file/content"), (r) => {
+    reads.push(new URL(r.request().url()).searchParams.get("path")!)
+    return r.fulfill({ json: { type: "text", content: '<button id="count">0</button><script>count.onclick=()=>count.textContent=Number(count.textContent)+1</script>' } })
+  })
+  await page.setViewportSize({ width: 1370, height: 850 })
+  await page.goto(`/v2.html${route}`)
+  const editor = page.locator('main textarea[data-slot="draft"]')
+  await expect.poll(async () => errors[0] ?? (await editor.count() ? "ready" : "loading")).toBe("ready")
+  await editor.fill("原来的草稿")
+  const node = await editor.elementHandle()
+  await page.locator('[data-action="open-html-preview"]').click()
+  const frame = page.frameLocator('[data-slot="html-preview-frame"]')
+  const count = frame.getByRole("button")
+  await count.click()
+  await expect(count).toHaveText("1")
+  const side = page.locator(".gui-v2-side")
+  const beside = (await side.boundingBox())!
+  expect(beside.x).toBeGreaterThanOrEqual((await editor.boundingBox())!.x + (await editor.boundingBox())!.width)
+  await editor.fill("预览还开着，继续写")
+  await expect(count).toHaveText("1")
+  const divider = side.getByRole("separator")
+  await divider.press("ArrowLeft")
+  await expect.poll(async () => (await side.boundingBox())!.width).toBeGreaterThan(beside.width + 10)
+  await page.setViewportSize({ width: 390, height: 820 })
+  await expect(divider).toHaveAttribute("aria-orientation", "horizontal")
+  await expect(editor).toBeVisible()
+  await expect(count).toHaveText("1")
+  expect((await side.boundingBox())!.y).toBeGreaterThanOrEqual((await editor.boundingBox())!.y)
+  await page.locator('[data-action="html-preview-close"]').click()
+  await expect(side).toHaveCount(0)
+  expect(new URL(page.url()).hash).toBe(route)
+  await expect(editor).toHaveValue("预览还开着，继续写")
+  expect(await node!.evaluate((n) => n === document.querySelector('main textarea[data-slot="draft"]'))).toBe(true)
+  expect(reads).toEqual(["preview.html"])
+  expect(errors).toEqual([])
+})
+
+test("opening a background task keeps the parent editor and sends guidance only to that task", async ({ page, context }) => {
+  const parentID = fixture.sourceID
+  const childID = "ses_side_child"
+  const child = { ...fixture.sessions[0], id: childID, parentID, projectID: fixture.project.id, directory: fixture.directory, title: "Check draft" }
+  const messageID = "msg_task"
+  await mockRedCodeServer(page, { ...fixture, pageMessages, sessions: [...fixture.sessions, child] })
+  await page.route(api(`/session/${parentID}/children`), (r) => r.fulfill({ json: [child] }))
+  await page.route(api(`/session/${parentID}/message`), (r) => r.fulfill({ json: [{
+    info: { id: messageID, sessionID: parentID, role: "assistant", time: { created: 3 }, tokens: { input: 0, output: 0, cache: { read: 0, write: 0 } } },
+    parts: [{
+      id: "prt_task", sessionID: parentID, messageID, type: "tool", tool: "task", callID: "call",
+      state: { status: "running", title: "Check draft", input: {}, metadata: { sessionId: childID }, time: { start: 3 } },
+    }],
+  }] }))
+  await page.route(api("/background"), (r) => r.fulfill({ json: [{ type: "task", sessionID: childID, status: "running" }] }))
+  const guidance: unknown[] = []
+  await page.route(api(`/background/tasks/${childID}/steer`), (r) => {
+    guidance.push(r.request().postDataJSON())
+    return r.fulfill({ json: { messageID: "msg_receipt", state: "queued" } })
+  })
+  const prompts: string[] = []
+  page.on("request", (r) => { if (new URL(r.url()).pathname.endsWith("/prompt_async")) prompts.push(r.url()) })
+  const route = `#code/${fixture.project.id}/${parentID}`
+  await page.goto(`/v2.html${route}`)
+  const parent = page.locator('main textarea[data-slot="draft"]')
+  await parent.fill("留在主对话")
+  const node = await parent.elementHandle()
+  const task = page.locator('[data-action="open-child-session"]')
+  await task.click()
+  const side = page.locator(".gui-v2-side")
+  const guide = side.locator("textarea")
+  await guide.fill("只发给子任务")
+  await side.locator('[data-action="close-side-pane"]').click()
+  await task.click()
+  await expect(guide).toHaveValue("只发给子任务")
+  await guide.press("Enter")
+  await expect.poll(() => guidance.length).toBe(1)
+  expect(guidance[0]).toMatchObject({ message: "只发给子任务" })
+  await expect(side.locator(".child-session-receipt")).toHaveAttribute("data-state", "queued")
+  await expect(parent).toHaveValue("留在主对话")
+  expect(await node!.evaluate(n => n === document.querySelector('main textarea[data-slot="draft"]'))).toBe(true)
+  expect(prompts).toEqual([])
+  expect(new URL(page.url()).hash).toBe(route)
+  expect(context.pages()).toHaveLength(1)
+})

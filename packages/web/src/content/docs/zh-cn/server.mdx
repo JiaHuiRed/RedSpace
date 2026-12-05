@@ -36,10 +36,12 @@ redcode serve --cors http://localhost:5173 --cors https://app.example.com
 
 ### 认证
 
-设置 `OPENCODE_SERVER_PASSWORD` 以使用 HTTP 基本认证保护服务器。用户名默认为 `redcode`，也可以设置 `OPENCODE_SERVER_USERNAME` 来覆盖它。这适用于 `redcode serve` 和 `redcode web`。
+设置 `REDCODE_SERVER_PASSWORD` 以使用 HTTP 基本认证保护服务器。用户名默认为 `redcode`，可通过 `REDCODE_SERVER_USERNAME` 更改。这适用于 `redcode serve` 和 `redcode web`。
+
+绑定非回环地址（例如 `--hostname 0.0.0.0`）且未设置 `REDCODE_SERVER_PASSWORD` 时，RedCode 会为本次启动随机生成一个密码并打印到 stderr，连接时使用它；设置该变量可固定密码。把变量显式设为空串会拒绝在非回环地址上监听。回环地址保持无鉴权。
 
 ```bash
-OPENCODE_SERVER_PASSWORD=your-password redcode serve
+REDCODE_SERVER_PASSWORD=your-password redcode serve
 ```
 
 ---

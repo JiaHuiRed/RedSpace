@@ -94,7 +94,11 @@ export interface Interface {
   readonly available: (agent?: Agent.Info, directory?: string) => Effect.Effect<Info[]>
 }
 
-const add = Effect.fnUntraced(function* (state: State, match: string, bus: Bus.Interface) {
+// 261203 Karina 解析与应用分开：并发读文件、按发现顺序落表。原先解析和赋值同在一个并发
+// forEach 里，同名 skill 谁胜出取决于 IO 完成顺序（后读完的覆盖先读完的）。发现顺序本身
+// 是确定的（external 全局 → 项目级 → .redcode/skill → 配置 paths），所以只要应用阶段的顺序
+// 固定，"后发现的覆盖先发现的"就稳定成立——项目级覆盖全局，符合直觉。
+const read = Effect.fnUntraced(function* (match: string, bus: Bus.Interface) {
   const md = yield* Effect.tryPromise({
     try: () => ConfigMarkdown.parse(match),
     catch: (err) => err,
@@ -116,21 +120,15 @@ const add = Effect.fnUntraced(function* (state: State, match: string, bus: Bus.I
 
   if (!isSkillFrontmatter(md.data)) return
 
-  if (state.skills[md.data.name]) {
-    log.warn("duplicate skill name", {
+  return {
+    match,
+    info: {
       name: md.data.name,
-      existing: state.skills[md.data.name].location,
-      duplicate: match,
-    })
-  }
-
-  state.dirs.add(path.dirname(match))
-  state.skills[md.data.name] = {
-    name: md.data.name,
-    description: md.data.description,
-    location: match,
-    content: md.content,
-    paths: md.data.paths,
+      description: md.data.description,
+      location: match,
+      content: md.content,
+      paths: md.data.paths,
+    } satisfies Info,
   }
 })
 
@@ -245,10 +243,24 @@ const discoverSkills = Effect.fnUntraced(function* (
 })
 
 const loadSkills = Effect.fnUntraced(function* (state: State, discovered: DiscoveryState, bus: Bus.Interface) {
-  yield* Effect.forEach(discovered.matches, (match) => add(state, match, bus), {
+  const parsed = yield* Effect.forEach(discovered.matches, (match) => read(match, bus), {
     concurrency: "unbounded",
-    discard: true,
   })
+
+  // 顺序应用：matches 是发现顺序，同名的后一份覆盖前一份并与 IO 完成顺序无关。
+  for (const item of parsed) {
+    if (!item) continue
+    const existing = state.skills[item.info.name]
+    if (existing) {
+      log.warn("duplicate skill name", {
+        name: item.info.name,
+        existing: existing.location,
+        duplicate: item.match,
+      })
+    }
+    state.dirs.add(path.dirname(item.match))
+    state.skills[item.info.name] = item.info
+  }
 
   log.info("init", { count: Object.keys(state.skills).length })
 })

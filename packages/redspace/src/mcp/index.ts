@@ -1333,6 +1333,9 @@ export const layer = Layer.effect(
       const pending = Deferred.makeUnsafe<void>()
       s.creating.set(name, pending)
       s.cancelled.delete(name)
+      // 261203 Karina 逐服务器计时：connectAll 的 1.5s 宽限超时后只打 pending 名单，
+      // 分不清「差 100ms 就好」和「卡到预算上限」。见 docs/notes 里 MCP 启动宽限的取证。
+      const startedAt = Date.now()
       return yield* Effect.gen(function* () {
         // 261104 Red 启动总预算：connect 与初始工具同步各自 30s 单步超时，组合最坏可拖到 60s+。
         //   与 dsh mcp-client 一致整段收口，超时收敛成 failed（不留在 connecting），
@@ -1395,8 +1398,15 @@ export const layer = Layer.effect(
           (client, exit) => Exit.isFailure(exit) ? Effect.tryPromise(() => client.close()).pipe(Effect.ignore) : Effect.void,
         )
       }).pipe(Effect.ensuring(Effect.gen(function* () {
+        const cancelled = s.cancelled.has(name)
         s.creating.delete(name)
         s.cancelled.delete(name)
+        log.info("mcp connect attempt finished", {
+          name,
+          status: s.status[name]?.status ?? "unknown",
+          durationMs: Date.now() - startedAt,
+          ...(cancelled ? { cancelled: true } : {}),
+        })
         // 261101 Red 首次连接无论成败都有结果了：广播一条变更让前端刷新状态，
         // 界面自动从 connecting 翻成 connected/failed，不再停在旧状态等人手动重试
         yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)

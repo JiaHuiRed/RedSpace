@@ -1,0 +1,568 @@
+import { expect, test } from "bun:test"
+import type { Message, OpencodeClient, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
+import { MarkedProvider, useMarked } from "@redcode-ai/ui/context/marked"
+import { createSignal } from "solid-js"
+import { render } from "solid-js/web"
+import type { SessionFeedRow } from "./session-feed"
+import { SessionMessageContent } from "./session-content"
+import { setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
+
+const directory = "D:/gui-v2-content-test"
+const sessionID = "ses_content_test"
+
+function base(id: string, role: "user" | "assistant", extra: Record<string, unknown> = {}): Message {
+  return {
+    id,
+    sessionID,
+    role,
+    time: role === "assistant" ? { created: 1, completed: 2 } : { created: 1 },
+    ...extra,
+  } as unknown as Message
+}
+
+function textPart(messageID: string, id: string, text: string): Part {
+  return { id, sessionID, messageID, type: "text", text }
+}
+
+function row(info: Message, parts: Part[]): SessionFeedRow {
+  return { info, parts }
+}
+
+const emptyClient = () => ({}) as OpencodeClient
+
+type Mounted = {
+  root: HTMLDivElement
+  dispose: () => void
+  setRow: (next: SessionFeedRow) => void
+}
+
+function mount(initial: SessionFeedRow, client: OpencodeClient = emptyClient()): Mounted {
+  const root = document.createElement("div")
+  document.body.append(root)
+  const [current, setCurrent] = createSignal(initial)
+  const dispose = render(
+    () => (
+      <MarkedProvider deferMedia>
+        <SessionMessageContent row={current()} client={client} directory={directory} sessionID={sessionID} />
+      </MarkedProvider>
+    ),
+    root,
+  )
+  return { root, dispose, setRow: setCurrent }
+}
+
+async function waitFor(assertion: () => boolean, label: string) {
+  const deadline = Date.now() + 8000
+  while (Date.now() < deadline) {
+    if (assertion()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+test("assistant text renders sanitized markdown, fenced code and its copy control", async () => {
+  const source = "## Heading\n\nA **finished** paragraph with a [link](https://example.com).\n\n```js\nconst a = 1\n```"
+  const view = mount(row(base("msg_md", "assistant"), [textPart("msg_md", "prt_md", source)]))
+  try {
+    // 旧阅读器的同步契约：首帧（解析完成前）就能读到正文纯文本。
+    expect(view.root.textContent).toContain("finished")
+    await waitFor(() => !!view.root.querySelector("strong"), "markdown parsed")
+    expect(view.root.textContent).toContain("Heading")
+    expect(view.root.querySelector("strong")?.textContent).toBe("finished")
+    const link = view.root.querySelector<HTMLAnchorElement>("a.external-link")
+    expect(link).not.toBeNull()
+    expect(link!.getAttribute("href")).toContain("example.com")
+    expect(link!.getAttribute("target")).toBe("_blank")
+    expect(link!.getAttribute("rel")).toContain("noopener")
+    const code = view.root.querySelector('[data-component="markdown-code"] code')
+    expect(code?.textContent).toContain("const a = 1")
+    expect(view.root.querySelector('[data-slot="markdown-copy-button"]')).not.toBeNull()
+    expect(view.root.querySelectorAll("img").length).toBe(0)
+    // 旧阅读器测试的契约：正文 class 仍然是 .session-reader-text。
+    expect(view.root.querySelector(".session-reader-text")).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("remote images and raw html never load; a click opens the deferred preview", async () => {
+  const source = '![pixel](https://tracker.example/p.png?x=1)\n\n<img src="https://tracker.example/raw.png">'
+  const view = mount(row(base("msg_img", "assistant"), [textPart("msg_img", "prt_img", source)]))
+  try {
+    await waitFor(() => !!view.root.querySelector("a[data-image-preview]"), "image reference")
+    expect(view.root.querySelectorAll("img").length).toBe(0)
+    expect(view.root.textContent).toContain('<img src="https://tracker.example/raw.png">')
+
+    const anchor = view.root.querySelector<HTMLAnchorElement>("a[data-image-preview]")!
+    expect(anchor.textContent).toBe("pixel")
+    expect(anchor.getAttribute("data-image-alt")).toBe("pixel")
+    expect(anchor.getAttribute("href")).toBe("https://tracker.example/p.png?x=1")
+
+    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    await waitFor(() => !!view.root.querySelector('[data-slot="image-preview"] img'), "preview image")
+    const image = view.root.querySelector<HTMLImageElement>('[data-slot="image-preview"] img')!
+    expect(image.getAttribute("src")).toBe("https://tracker.example/p.png?x=1")
+    expect(image.getAttribute("referrerpolicy")).toBe("no-referrer")
+    expect(image.getAttribute("loading")).toBe("lazy")
+
+    ;(view.root.querySelector(".session-content-preview-close") as HTMLButtonElement).click()
+    expect(view.root.querySelector('[data-slot="image-preview"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("the user's current avatar and name update in place and open the profile settings directly", () => {
+  const saved = workspaceProfile.data()
+  const view = mount(row(base("me", "user"), [textPart("me", "text", "Keep this text")]))
+  const text = view.root.querySelector('[data-slot="text"]')
+  let section: string | undefined
+  const listen = (e: Event) => {
+    section = (e as CustomEvent).detail.section
+  }
+  window.addEventListener("gui-v2:settings", listen)
+  try {
+    const avatar = "data:image/png;base64,AA=="
+    setWorkspaceProfile({ displayName: "山", avatar })
+    expect(view.root.querySelector(".session-reader-role")?.textContent).toBe("山")
+    expect(view.root.querySelector('[data-slot="avatar-image"]')?.getAttribute("src")).toBe(avatar)
+    view.root.querySelector<HTMLButtonElement>('[data-action="edit-user-profile"]')!.click()
+    expect(section).toBe("general")
+    setWorkspaceProfile({ displayName: "山", avatar: "" })
+    expect(view.root.querySelector('[data-slot="avatar-image"]')).toBeNull()
+    expect(view.root.querySelector('[data-slot="text"]') === text).toBe(true)
+  } finally {
+    view.dispose()
+    setWorkspaceProfile(saved)
+    window.removeEventListener("gui-v2:settings", listen)
+  }
+})
+
+test("user text stays literal and assistant rows show the recorded usage beside the role label", async () => {
+  const view = mount(row(base("msg_literal", "user"), [textPart("msg_literal", "prt_literal", "**literal**")]))
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(view.root.querySelector("strong")).toBeNull()
+    expect(view.root.querySelector(".session-reader-text")?.textContent).toBe("**literal**")
+    const article = view.root.querySelector<HTMLElement>('[data-slot="row"]')!
+    expect(article.dataset.rowId).toBe("msg_literal")
+    expect(article.dataset.role).toBe("user")
+    expect(article.querySelector(".session-reader-role")?.textContent).toBe("You")
+    expect(view.root.querySelector('[data-slot="turn-usage"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+
+  const usage = mount(
+    row(
+      base("msg_usage", "assistant", {
+        modelID: "gpt-x",
+        providerID: "prov",
+        variant: "high",
+        tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 90, miss: 10, write: 0 } },
+      }),
+      [textPart("msg_usage", "prt_usage", "usage row")],
+    ),
+  )
+  try {
+    const details = usage.root.querySelector<HTMLElement>('[data-slot="turn-usage"]')!
+    expect(details).not.toBeNull()
+    expect(details.textContent).toContain("gpt-x")
+    expect(details.textContent).toContain("high")
+    expect(details.textContent).toContain("90")
+  } finally {
+    usage.dispose()
+  }
+})
+
+test("reasoning and tool bodies stay collapsed until expanded", async () => {
+  const parts: Part[] = [
+    {
+      id: "prt_reason",
+      sessionID,
+      messageID: "msg_fold",
+      type: "reasoning",
+      text: "REASONING_BODY",
+      time: { start: 1 },
+    } as Part,
+    {
+      id: "prt_tool",
+      sessionID,
+      messageID: "msg_fold",
+      type: "tool",
+      callID: "call_1",
+      tool: "bash",
+      state: {
+        status: "completed",
+        input: { command: "echo hi" },
+        output: "HEAVY_OUTPUT",
+        title: "echo hi",
+        metadata: {},
+        time: { start: 1, end: 2 },
+      },
+    } as ToolPart,
+  ]
+  const view = mount(row(base("msg_fold", "assistant"), parts))
+  try {
+    expect(view.root.textContent).not.toContain("REASONING_BODY")
+    expect(view.root.textContent).not.toContain("HEAVY_OUTPUT")
+
+    ;(view.root.querySelector('[data-slot="tool"] .session-reader-toggle') as HTMLButtonElement).click()
+    // 与 session-reader.test 相同的时序：一次微任务后折叠正文必须可读。
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="tool-output"]')?.textContent).toBe("HEAVY_OUTPUT")
+
+    ;(view.root.querySelector('[data-slot="reasoning"] .session-reader-toggle') as HTMLButtonElement).click()
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="reasoning"]')?.textContent).toContain("REASONING_BODY")
+  } finally {
+    view.dispose()
+  }
+})
+
+function imageTool(messageID: string, partID: string, url = "redcode-attachment:0"): ToolPart {
+  return {
+    id: partID,
+    sessionID,
+    messageID,
+    type: "tool",
+    callID: "call_attachment",
+    tool: "read",
+    state: {
+      status: "completed",
+      input: {},
+      output: "ok",
+      title: "read",
+      metadata: {},
+      time: { start: 1, end: 2 },
+      attachments: [
+        {
+          id: `${partID}_file`,
+          sessionID,
+          messageID,
+          type: "file",
+          mime: "image/png",
+          filename: "shot.png",
+          url,
+        },
+      ],
+    },
+  } as ToolPart
+}
+
+function stubObjectUrls() {
+  const created: string[] = []
+  const revoked: string[] = []
+  const originalCreate = Object.getOwnPropertyDescriptor(URL, "createObjectURL")
+  const originalRevoke = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL")
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: () => {
+      const url = `blob:session-content-test-${created.length}`
+      created.push(url)
+      return url
+    },
+  })
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: (url: string) => {
+      revoked.push(url)
+    },
+  })
+  return {
+    created,
+    revoked,
+    restore() {
+      if (originalCreate) Object.defineProperty(URL, "createObjectURL", originalCreate)
+      else Reflect.deleteProperty(URL, "createObjectURL")
+      if (originalRevoke) Object.defineProperty(URL, "revokeObjectURL", originalRevoke)
+      else Reflect.deleteProperty(URL, "revokeObjectURL")
+    },
+  }
+}
+
+function expandTool(root: HTMLElement) {
+  ;(root.querySelector('[data-slot="tool"] .session-reader-toggle') as HTMLButtonElement).click()
+}
+
+test("tool attachments load a bounded thumbnail through the session API only on demand", async () => {
+  const calls: { params: unknown; signal?: AbortSignal }[] = []
+  const client = {
+    session: {
+      toolAttachment: async (params: unknown, options?: { signal?: AbortSignal }) => {
+        calls.push({ params, signal: options?.signal })
+        return { data: new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }) }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_attach", "assistant"), [imageTool("msg_attach", "prt_attach")]), client)
+  const urls = stubObjectUrls()
+  try {
+    expandTool(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-slot="file"]'), "attachment reference")
+    const button = view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!
+    expect(button).not.toBeNull()
+    expect(calls).toHaveLength(0)
+    expect(view.root.querySelector('[data-slot="attachment-preview"]')).toBeNull()
+
+    button.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="attachment-preview"]'), "attachment preview")
+    expect(calls[0]!.params).toEqual({
+      sessionID,
+      messageID: "msg_attach",
+      partID: "prt_attach",
+      index: "0",
+      directory,
+      variant: "thumbnail",
+    })
+    expect(urls.created).toHaveLength(1)
+    const image = view.root.querySelector<HTMLImageElement>('[data-slot="attachment-preview"]')!
+    expect(image.getAttribute("src")).toBe(urls.created[0])
+
+    button.click()
+    await waitFor(() => !view.root.querySelector('[data-slot="attachment-preview"]'), "preview closed")
+    expect(urls.revoked).toEqual(urls.created)
+  } finally {
+    view.dispose()
+    urls.restore()
+  }
+})
+
+test("closing an in-flight preview aborts the request without creating a blob url", async () => {
+  let release!: (value: unknown) => void
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const signals: AbortSignal[] = []
+  const client = {
+    session: {
+      toolAttachment: async (_params: unknown, options?: { signal?: AbortSignal }) => {
+        if (options?.signal) signals.push(options.signal)
+        return gate
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_late", "assistant"), [imageTool("msg_late", "prt_late")]), client)
+  const urls = stubObjectUrls()
+  try {
+    expandTool(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-action="preview-attachment"]'), "attachment reference")
+    const button = view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!
+    button.click()
+    await waitFor(() => button.textContent === "Loading preview…", "loading state")
+    expect(signals).toHaveLength(1)
+
+    button.click()
+    expect(signals[0]!.aborted).toBe(true)
+    release({ data: new Blob([new Uint8Array([1])], { type: "image/png" }) })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(urls.created).toHaveLength(0)
+    expect(view.root.querySelector('[data-slot="attachment-preview"]')).toBeNull()
+    expect(button.getAttribute("aria-expanded")).toBe("false")
+  } finally {
+    view.dispose()
+    urls.restore()
+  }
+})
+
+test("unmounting during the thumbnail request aborts it and never creates a url", async () => {
+  let release!: (value: unknown) => void
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const signals: AbortSignal[] = []
+  const client = {
+    session: {
+      toolAttachment: async (_params: unknown, options?: { signal?: AbortSignal }) => {
+        if (options?.signal) signals.push(options.signal)
+        return gate
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_unmount", "assistant"), [imageTool("msg_unmount", "prt_unmount")]), client)
+  const urls = stubObjectUrls()
+  try {
+    expandTool(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-action="preview-attachment"]'), "attachment reference")
+    ;(view.root.querySelector('[data-action="preview-attachment"]') as HTMLButtonElement).click()
+    await waitFor(() => signals.length === 1, "request started")
+
+    view.dispose()
+    expect(signals[0]!.aborted).toBe(true)
+    release({ data: new Blob([new Uint8Array([1])], { type: "image/png" }) })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(urls.created).toHaveLength(0)
+  } finally {
+    urls.restore()
+  }
+})
+
+test("a failed preview can be retried in one step from the same button", async () => {
+  let calls = 0
+  const client = {
+    session: {
+      toolAttachment: async () => {
+        calls++
+        if (calls === 1) return { data: undefined }
+        return { data: new Blob([new Uint8Array([1])], { type: "image/png" }) }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_retry", "assistant"), [imageTool("msg_retry", "prt_retry")]), client)
+  const urls = stubObjectUrls()
+  try {
+    expandTool(view.root)
+    await waitFor(() => !!view.root.querySelector('[data-action="preview-attachment"]'), "attachment reference")
+    const button = view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!
+    button.click()
+    await waitFor(() => view.root.querySelector(".session-content-attachment-error") !== null, "failed preview state")
+    expect(calls).toBe(1)
+
+    button.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="attachment-preview"]'), "retried preview")
+    expect(calls).toBe(2)
+  } finally {
+    view.dispose()
+    urls.restore()
+  }
+})
+
+test("untrusted and non-image attachments stay references without a preview control", async () => {
+  const parts: Part[] = [
+    {
+      id: "prt_untrusted",
+      sessionID,
+      messageID: "msg_untrusted",
+      type: "file",
+      mime: "image/png",
+      filename: "external.png",
+      url: "data:image/png;base64,AAAA",
+      metadata: { trust: "untrusted" },
+    } as Part,
+    {
+      id: "prt_pdf",
+      sessionID,
+      messageID: "msg_untrusted",
+      type: "file",
+      mime: "application/pdf",
+      filename: "notes.pdf",
+      url: "data:application/pdf;base64,AAAA",
+    } as Part,
+  ]
+  const view = mount(row(base("msg_untrusted", "assistant"), parts))
+  try {
+    expect(view.root.querySelectorAll('[data-slot="file"]')).toHaveLength(2)
+    expect(view.root.querySelector('[data-action="preview-attachment"]')).toBeNull()
+    expect(view.root.querySelectorAll("img")).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an inline data image attachment previews only after a click", async () => {
+  const file = {
+    id: "prt_data",
+    sessionID,
+    messageID: "msg_data",
+    type: "file",
+    mime: "image/png",
+    filename: "local.png",
+    url: "data:image/png;base64,AAAA",
+  } as Part
+  const view = mount(row(base("msg_data", "assistant"), [file]))
+  try {
+    const button = view.root.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')!
+    expect(button).not.toBeNull()
+    expect(view.root.querySelectorAll("img")).toHaveLength(0)
+    button.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="attachment-preview"]'), "data preview")
+    expect(view.root.querySelector('[data-slot="attachment-preview"]')?.getAttribute("src")).toBe(
+      "data:image/png;base64,AAAA",
+    )
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a completed row parses once and remounts from the block cache instead of re-parsing history", async () => {
+  let parses = 0
+  const client = emptyClient()
+  const initial = row(base("msg_cache", "assistant"), [textPart("msg_cache", "prt_cache_unique", "**cached**")])
+
+  function Probe(props: { row: SessionFeedRow }) {
+    const marked = useMarked()
+    const parse = marked.parse
+    marked.parse = (...args) => {
+      parses++
+      return parse(...args)
+    }
+    return <SessionMessageContent row={props.row} client={client} directory={directory} sessionID={sessionID} />
+  }
+
+  const renderRow = (target: HTMLElement) =>
+    render(
+      () => (
+        <MarkedProvider deferMedia>
+          <Probe row={initial} />
+        </MarkedProvider>
+      ),
+      target,
+    )
+
+  const firstRoot = document.createElement("div")
+  document.body.append(firstRoot)
+  const first = renderRow(firstRoot)
+  try {
+    await waitFor(() => !!firstRoot.querySelector("strong"), "first parse")
+    expect(parses).toBe(1)
+  } finally {
+    first()
+    firstRoot.remove()
+  }
+
+  parses = 0
+  const secondRoot = document.createElement("div")
+  document.body.append(secondRoot)
+  const second = renderRow(secondRoot)
+  try {
+    await waitFor(() => !!secondRoot.querySelector("strong"), "cached parse")
+    expect(parses).toBe(0)
+  } finally {
+    second()
+    secondRoot.remove()
+  }
+})
+
+test("the live assistant row streams text updates and an error-only row keeps the message error slot", async () => {
+  const live = row(base("msg_live", "assistant", { time: { created: 1 } }), [
+    textPart("msg_live", "prt_live", "partial"),
+  ])
+  const view = mount(live)
+  try {
+    await waitFor(() => view.root.textContent?.includes("partial") ?? false, "first streamed text")
+    view.setRow(
+      row(base("msg_live", "assistant", { time: { created: 1 } }), [
+        textPart("msg_live", "prt_live", "partial **done**"),
+      ]),
+    )
+    await waitFor(() => !!view.root.querySelector("strong"), "streamed markdown update")
+  } finally {
+    view.dispose()
+  }
+
+  const failed = mount(
+    row(
+      base("msg_failed", "assistant", {
+        error: { name: "ProviderError", data: { message: "provider exploded" } },
+      }),
+      [],
+    ),
+  )
+  try {
+    const error = failed.root.querySelector('[data-slot="message-error"]')
+    expect(error?.textContent).toContain("provider exploded")
+  } finally {
+    failed.dispose()
+  }
+})

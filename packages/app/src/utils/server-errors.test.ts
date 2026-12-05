@@ -113,6 +113,12 @@ describe("formatServerError", () => {
     )
   })
 
+  test("returns the message carried by typed server errors", () => {
+    expect(
+      formatServerError({ name: "SessionBusyError", data: { message: "Session is busy: ses_1" } }, language.t),
+    ).toBe("Session is busy: ses_1")
+  })
+
   test("formats provider model errors using provider/model", () => {
     const error = {
       name: "ProviderModelNotFoundError",

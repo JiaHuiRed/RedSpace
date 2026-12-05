@@ -1,0 +1,368 @@
+/*
+ * GUI V2 富内容：ui 的 markdown.css 只在 V1 的全局样式入口里加载，v2.html 不加载，
+ * 这里补齐正文排版、围栏代码与复制按钮、图片预览和附件引用。
+ * 只作用于 session-reader 内部，避免和 gui-v2.css / V1 样式互相覆盖。
+ */
+
+/* markdown 容器不能继承 .session-reader-text 的 pre-wrap：软换行会变成可见断行。 */
+.gui-v2-byline-avatar {
+  display: inline-grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 50%;
+  background: var(--workbench-tint, var(--v2-background-bg-layer-02));
+  color: var(--workbench-accent, var(--v2-text-text-base));
+  font: 600 13px/1 inherit;
+}
+button.gui-v2-byline-avatar {
+  cursor: pointer;
+}
+.gui-v2-tool-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.gui-v2-tool-head > .session-reader-toggle {
+  flex: 1;
+  min-width: 0;
+}
+.gui-v2-tool-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px 6px;
+}
+.gui-v2-tool-open {
+  flex: none;
+  padding: 5px 9px;
+  margin-inline-end: 5px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  color: var(--v2-state-fg-info);
+  background: var(--v2-background-bg-base);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gui-v2-tool-open:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.gui-v2-tool-open:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+.gui-v2-byline-avatar:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+.gui-v2-byline-avatar > [data-component="avatar"] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.gui-v2-byline-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.session-reader-row-head .session-reader-role {
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.session-reader-list > .session-reader-row[data-role="user"] {
+  align-self: flex-end;
+  max-width: 88%;
+}
+.session-reader-row[data-role="user"] .session-reader-row-head {
+  justify-content: flex-end;
+}
+.session-reader-text[data-markdown] {
+  white-space: normal;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--v2-text-text-base);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] p {
+  margin: 0 0 10px;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] h1,
+.session-reader-text[data-markdown] [data-component="markdown"] h2,
+.session-reader-text[data-markdown] [data-component="markdown"] h3,
+.session-reader-text[data-markdown] [data-component="markdown"] h4,
+.session-reader-text[data-markdown] [data-component="markdown"] h5,
+.session-reader-text[data-markdown] [data-component="markdown"] h6 {
+  margin: 16px 0 8px;
+  color: var(--v2-text-text-base);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.session-reader-text[data-markdown]
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:first-child
+  > :first-child {
+  margin-top: 0;
+}
+
+.session-reader-text[data-markdown]
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:last-child
+  > :last-child {
+  margin-bottom: 0;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] strong {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] a {
+  color: var(--v2-state-fg-info);
+  text-decoration: none;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] ul,
+.session-reader-text[data-markdown] [data-component="markdown"] ol {
+  margin: 8px 0 10px;
+  padding-left: 24px;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] li {
+  margin-bottom: 4px;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] li::marker {
+  color: var(--v2-text-text-faint);
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] li > p {
+  margin: 0;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-muted);
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] table {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  overflow-x: auto;
+  font-size: 13px;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] th,
+.session-reader-text[data-markdown] [data-component="markdown"] td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  text-align: left;
+  vertical-align: top;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] th {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+/* 行内代码 */
+.session-reader-text[data-markdown] [data-component="markdown"] :not(pre) > code {
+  padding: 1px 4px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 4px;
+  color: var(--v2-text-text-base);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+/* 围栏代码：shiki 自带内联配色，这里只补容器与滚动。 */
+.session-reader-text[data-markdown] [data-component="markdown"] pre {
+  max-width: 100%;
+  margin: 10px 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  overflow-x: auto;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown"] pre code {
+  display: block;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown-code"] {
+  position: relative;
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 6px;
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.session-reader-text[data-markdown] [data-component="markdown-code"]:hover [data-slot="markdown-copy-button"],
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"]:focus-visible {
+  opacity: 1;
+}
+
+/* 触屏没有 hover：复制按钮常显，否则手机上永久不可见。 */
+@media (hover: none) {
+  .session-reader-text[data-markdown] [data-slot="markdown-copy-button"] {
+    opacity: 1;
+  }
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"] [data-component="icon"] {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"] [data-component="icon"] svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"] [data-slot="check-icon"] {
+  display: none;
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"][data-copied="true"] [data-slot="copy-icon"] {
+  display: none;
+}
+
+.session-reader-text[data-markdown] [data-slot="markdown-copy-button"][data-copied="true"] [data-slot="check-icon"] {
+  display: inline-flex;
+}
+
+/* 模型正文里的远程图片：点击引用后才在这里出现，不自动请求。 */
+.session-content-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.session-content-preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 10px;
+}
+
+.session-content-preview-close {
+  padding: 2px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.session-content-preview-close:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.session-content-preview-close:focus-visible,
+.session-content-attachment-toggle:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+/* 附件引用：chip 保持 reader 原样式，预览图与错误在 chip 下方展开。 */
+.session-content-attachment {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.session-content-attachment-toggle {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--v2-state-fg-info);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.session-content-attachment-toggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.session-content-attachment-error {
+  color: var(--v2-state-fg-danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-content-attachment-image {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-reader-text[data-markdown] [data-slot="markdown-copy-button"] {
+    transition: none;
+  }
+}

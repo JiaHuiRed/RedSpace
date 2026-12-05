@@ -6,6 +6,9 @@ export const dict = {
   "desktop.dialog.chooseFolder": "フォルダーを選択",
   "desktop.dialog.chooseFile": "ファイルを選択",
   "desktop.dialog.saveFile": "ファイルを保存",
+  "desktop.dialog.filterFiles": "ファイル",
+
+  "desktop.server.local": "ローカルサーバー",
 
   "desktop.sidecar.failed": "サーバープロセスが停止し、自動復旧を断念しました。",
   "desktop.sidecar.retry": "再試行",

@@ -13,6 +13,7 @@ import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
 import { useServerSync } from "@/context/server-sync"
 import { decode64 } from "@/utils/base64"
+import { DialogConfirm } from "./dialog-confirm"
 import { SettingsList } from "./settings-list"
 import { formatMcpPairs, validateMcpForm, type McpDefinition, type McpFormValues } from "./settings-mcp-form"
 
@@ -309,6 +310,19 @@ export const SettingsMcp: Component = () => {
     }
   }
 
+  // 261203 Red 删除前二次确认：运行时开关只断开连接，删除会移除全局配置项。
+  // Settings 本身是对话框，这里必须 push 叠加确认层；show 会清空堆叠并卸载父面板。
+  const confirmRemove = (name: string) => {
+    dialog.push(() => (
+      <DialogConfirm
+        title={language.t("settings.mcp.remove.confirm.title", { name })}
+        description={language.t("settings.mcp.remove.confirm.description", { name })}
+        confirmLabel={language.t("settings.mcp.remove.action")}
+        onConfirm={() => void remove(name)}
+      />
+    ))
+  }
+
   const openForm = (name?: string) => {
     const entry = name ? globalSync.data.config.mcp?.[name] : undefined
     dialog.push(() => (
@@ -415,8 +429,8 @@ export const SettingsMcp: Component = () => {
                       {language.t("common.edit")}
                     </Button>
                   </Show>
-                  <Button size="small" variant="ghost" disabled={store.busy[name]} onClick={() => void remove(name)}>
-                    {language.t("common.delete")}
+                  <Button size="small" variant="ghost" disabled={store.busy[name]} onClick={() => confirmRemove(name)}>
+                    {language.t("settings.mcp.remove.action")}
                   </Button>
                 </div>
               </div>

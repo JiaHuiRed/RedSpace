@@ -8,8 +8,6 @@ export const dict = {
   "ui.sessionReview.reviewed.prev": "前のファイル",
   "ui.sessionReview.reviewed.next": "次のファイル",
   "ui.sessionReview.reviewed.markNext": "マークして次へ",
-  "ui.sessionReview.reviewed.done": "すべて確認済み",
-  "ui.sessionReview.reviewed.allDone": "この変更バッチはすべて確認済みです。",
   "ui.sessionReview.complete.title": "{{count}} ファイルをすべて確認済み",
   "ui.sessionReview.reviewAll": "すべて確認",
   "ui.sessionReview.filter.all": "すべて",

@@ -10,8 +10,6 @@ export const dict: Record<string, string> = {
   "ui.sessionReview.reviewed.prev": "Previous file",
   "ui.sessionReview.reviewed.next": "Next file",
   "ui.sessionReview.reviewed.markNext": "Mark & next",
-  "ui.sessionReview.reviewed.done": "All reviewed",
-  "ui.sessionReview.reviewed.allDone": "Every file in this batch is reviewed.",
   "ui.sessionReview.complete.title": "All {{count}} files reviewed",
   "ui.sessionReview.reviewAll": "Review all",
   "ui.sessionReview.filter.all": "All",

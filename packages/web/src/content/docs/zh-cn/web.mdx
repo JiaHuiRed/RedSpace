@@ -18,11 +18,11 @@ redcode web
 这会在 `127.0.0.1` 上启动一个本地服务器，使用随机可用端口，并自动在默认浏览器中打开 RedCode。
 
 :::caution
-如果未设置 `OPENCODE_SERVER_PASSWORD`，服务器将没有安全保护。本地使用没有问题，但在网络访问时应当设置密码。
+如果未设置 `REDCODE_SERVER_PASSWORD`，回环地址上的使用不受影响。绑定非回环地址（例如 `--hostname 0.0.0.0`）时，RedCode 会为本次启动随机生成一个密码并打印在终端里；设置该变量可固定密码。
 :::
 
 :::tip[Windows 用户]
-为获得最佳体验，建议从 [WSL](/docs/windows-wsl) 而非 PowerShell 运行 `redcode web`。这可以确保正确的文件系统访问和终端集成。
+为获得最佳体验，建议从 [WSL](/docs/windows-wsl) 而非 PowerShell 运行 `bun dev web`。这可以确保正确的文件系统访问和终端集成。
 :::
 
 ---
@@ -80,13 +80,13 @@ redcode web --cors https://example.com
 
 ### 身份验证
 
-要保护服务器访问，可以通过 `OPENCODE_SERVER_PASSWORD` 环境变量设置密码：
+要保护服务器访问，可以通过 `REDCODE_SERVER_PASSWORD` 环境变量设置密码：
 
 ```bash
-OPENCODE_SERVER_PASSWORD=secret redcode web
+REDCODE_SERVER_PASSWORD=secret redcode web
 ```
 
-用户名默认为 `redcode`，可以通过 `OPENCODE_SERVER_USERNAME` 进行更改。
+用户名默认为 `redcode`，可以通过 `REDCODE_SERVER_USERNAME` 更改。绑定非回环地址时，未设置密码会为本次启动生成随机密码；显式设为空串会拒绝监听。
 
 ---
 

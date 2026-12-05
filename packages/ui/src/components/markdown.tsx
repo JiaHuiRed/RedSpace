@@ -249,6 +249,70 @@ function touch(key: string, value: Entry) {
   }
 }
 
+type SavedSelection = { text: string; backward: boolean }
+
+// 261205 Red 完成态把多个 live 块收成单个 full 块；被收起块里的选区不能随节点删除一起丢。
+// 只在选区确实落在本组件内时保存；恢复只按“唯一相同可见文本”对齐，出现多个候选就不动，
+// 宁可不恢复也不把选区映射到别的文本。
+function saveSelection(container: HTMLElement): SavedSelection | undefined {
+  const selection = window.getSelection()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
+  const anchor = selection.anchorNode
+  const focus = selection.focusNode
+  if (!anchor || !focus || !container.contains(anchor) || !container.contains(focus)) return
+  const text = selection.toString()
+  if (!text) return
+  const backward =
+    anchor === focus
+      ? selection.anchorOffset > selection.focusOffset
+      : (anchor.compareDocumentPosition(focus) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
+  return { text, backward }
+}
+
+function locateText(container: HTMLElement, text: string) {
+  const full = container.textContent ?? ""
+  const start = full.indexOf(text)
+  if (start < 0) return
+  if (full.indexOf(text, start + 1) >= 0) return
+  const end = start + text.length
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  let offset = 0
+  let startNode: Text | undefined
+  let startOffset = 0
+  let endNode: Text | undefined
+  let endOffset = 0
+  let node: Node | null
+  while ((node = walker.nextNode())) {
+    if (!(node instanceof Text)) continue
+    const next = offset + node.data.length
+    if (!startNode && start < next) {
+      startNode = node
+      startOffset = start - offset
+    }
+    if (startNode && end <= next) {
+      endNode = node
+      endOffset = end - offset
+      break
+    }
+    offset = next
+  }
+  if (!startNode || !endNode) return
+  return { startNode, startOffset, endNode, endOffset }
+}
+
+function restoreSelection(container: HTMLElement, saved: SavedSelection) {
+  const current = window.getSelection()
+  // 已有非空选区就交给当前状态（更新保留了它，或用户/浏览器已经做了新选择），不夺回。
+  if (current && current.rangeCount > 0 && !current.isCollapsed) return
+  const location = locateText(container, saved.text)
+  if (!location) return
+  const selection = window.getSelection()
+  if (!selection) return
+  if (saved.backward)
+    selection.setBaseAndExtent(location.endNode, location.endOffset, location.startNode, location.startOffset)
+  else selection.setBaseAndExtent(location.startNode, location.startOffset, location.endNode, location.endOffset)
+}
+
 export function Markdown(
   props: ComponentProps<"div"> & {
     text: string
@@ -276,7 +340,8 @@ export function Markdown(
       const base = src.key ?? checksum(src.text)
       const parsed = streamMarkdown(src.text, src.streaming, src.key).map((block, index) => {
         const hash = blockChecksum(block)
-        const key = base ? `${base}:${index}:${block.mode}` : hash
+        const blockKey = base ? `${base}:${index}:${block.mode}` : hash
+        const key = blockKey && marked.deferMedia ? `defer-media:${blockKey}` : blockKey
 
         if (key && hash) {
           const cached = cache.get(key)
@@ -310,7 +375,7 @@ export function Markdown(
   // 前缀的 raw 恒定 ⇒ 缓存命中 ⇒ 同一字符串引用）一个字节不动；每 tick 只有正在长的
   // settled 尾段与活跃尾块重跑 innerHTML+morphdom。决策记录：
   // docs/notes/implemented/bug-fix/2026-09-07-markdown-block-dom.md
-  const rendered: { el: HTMLDivElement; html: string }[] = []
+  const rendered: { el: HTMLDivElement; html: string; force?: boolean }[] = []
 
   createEffect(() => {
     const container = root()
@@ -324,6 +389,8 @@ export function Markdown(
       return
     }
 
+    const saved = !local.streaming || list.length < rendered.length ? saveSelection(container) : undefined
+
     const labels = {
       copy: i18n.t("ui.message.copy"),
       copied: i18n.t("ui.message.copied"),
@@ -335,11 +402,29 @@ export function Markdown(
       container.appendChild(el)
       rendered.push({ el, html: "" })
     }
-    while (rendered.length > list.length) rendered.pop()!.el.remove()
+    if (list.length < rendered.length) {
+      const target = rendered[list.length - 1]
+      if (saved && target) {
+        // 完成态/缩块时把被移除块的子节点移进仍保留的最后一层，不先删掉选中的节点；
+        // 目标块随后强制 morph，由最终全文语义校正剩余差异。没有本组件内的非空选区时
+        // 仍走原来的直接删除路径，保持普通完成态的成本不变。
+        for (let index = list.length; index < rendered.length; index += 1) {
+          const extra = rendered[index]
+          if (!extra) continue
+          while (extra.el.firstChild) target.el.appendChild(extra.el.firstChild)
+          extra.el.remove()
+        }
+        target.force = true
+      } else {
+        while (rendered.length > list.length) rendered.pop()!.el.remove()
+      }
+      rendered.length = list.length
+    }
 
     list.forEach((html, index) => {
       const entry = rendered[index]!
-      if (entry.html === html) return
+      if (!entry.force && entry.html === html) return
+      entry.force = false
       entry.html = html
       const temp = document.createElement("div")
       temp.innerHTML = html
@@ -362,6 +447,8 @@ export function Markdown(
         },
       })
     })
+
+    if (saved) restoreSelection(container, saved)
 
     if (!copyCleanup)
       copyCleanup = setupCodeCopy(container, () => ({

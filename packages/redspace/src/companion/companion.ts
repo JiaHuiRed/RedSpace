@@ -12,6 +12,7 @@ import { ID_PATTERN } from "@/soul/schema"
 import { makeRuntime } from "@/effect/run-service"
 import { activeFile, decode, digest, readArchive, safePath, type Archive } from "./archive"
 import { profileField, withProfileField } from "./profile"
+import { configureDream, dreamStatus } from "./dream-state"
 import {
   Bootstrap,
   CompanionConflict,
@@ -28,8 +29,10 @@ import {
   ReadResult,
   RememberResult,
   SearchResult,
+  type AppendDreamInput,
   type Error as CompanionError,
   type CreateInput,
+  type DreamDiary,
   type ImportInput,
   type ReadInput,
   type RememberInput,
@@ -57,6 +60,11 @@ export interface Interface {
   readonly search: (input: SearchInput) => Effect.Effect<SearchResult, CompanionError>
   readonly read: (input: ReadInput) => Effect.Effect<ReadResult, CompanionError>
   readonly remember: (input: RememberInput) => Effect.Effect<RememberResult, CompanionError>
+  readonly dreamDiary: (id: string) => Effect.Effect<DreamDiary, CompanionError>
+  readonly appendDream: (
+    input: AppendDreamInput,
+    valid: () => boolean,
+  ) => Effect.Effect<{ path: string; created: boolean }, CompanionError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Companion") {}
@@ -179,6 +187,7 @@ export const layer = Layer.effect(
           memory: path.join(profile.directory, "MEMORY.md"),
           soul: soul.path,
         },
+        dream: dreamStatus(id),
       })
     })
 
@@ -262,6 +271,13 @@ export const layer = Layer.effect(
 
     const update = Effect.fn("Companion.update")(function* (id: string, input: UpdateInput) {
       const original = yield* requireProfile(id)
+      const dreamModel = input.dreamModel
+      // A dream-only settings change lives in the dream-state database; rewriting profile.json (or
+      // bumping contextRevision) would wake the prompt cache for nothing.
+      if (dreamModel !== undefined && isDreamOnlyUpdate(input)) {
+        yield* Effect.try({ try: () => configureDream(id, dreamModel), catch: asError })
+        return yield* details(id)
+      }
       const soul = input.name?.trim() === "" ? yield* souls.get(original.soulID) : undefined
       const root = yield* directory
       yield* io(async () => {
@@ -316,6 +332,7 @@ export const layer = Layer.effect(
           0o600,
         )
       })
+      if (dreamModel !== undefined) yield* Effect.try({ try: () => configureDream(id, dreamModel), catch: asError })
       return yield* details(id)
     })
 
@@ -734,6 +751,90 @@ export const layer = Layer.effect(
       )
     })
 
+    // The dream diary is a separate archive from factual recall: dreamDiary/appendDream are the only
+    // readers, and memoryFiles never lists DREAMS.md as a source.
+    const dreamDiary = Effect.fn("Companion.dreamDiary")(function* (id: string) {
+      const profile = yield* requireProfile(id)
+      return yield* io(async () => {
+        const entries = await fs.readdir(profile.directory, { withFileTypes: true }).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return []
+            throw error
+          },
+        )
+        const names = dreamFileNames(entries)
+        if (!names.length) return { content: "" }
+        const name = preferredDreamFile(names)
+        const target = path.join(profile.directory, name)
+        const stat = await fs.lstat(target)
+        if (!stat.isFile() || stat.size > Limits.sourceFile)
+          throw new CompanionInvalidInput({
+            message: "DREAMS.md must be a regular UTF-8 file of at most 8 MiB; symbolic links are not readable.",
+          })
+        await containedPath(profile.directory, target)
+        return { path: name, content: decode(await fs.readFile(target), name) }
+      })
+    })
+
+    const appendDream = Effect.fn("Companion.appendDream")(function* (
+      input: AppendDreamInput,
+      valid: () => boolean,
+    ) {
+      const profile = yield* requireProfile(input.id)
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(input.runID))
+        return yield* new CompanionInvalidInput({
+          message: "Dream runID must contain 1–128 letters, digits, underscores or hyphens.",
+        })
+      const story = input.text.trim()
+      return yield* writes.withPermits(1)(
+        io(async () => {
+          // The shared lock serializes desktop dreams with any other writer of this profile.
+          await using lease = await Flock.acquire("dreams", {
+            dir: path.join(profile.directory, "..", ".locks"),
+            timeoutMs: 10_000,
+          })
+          const entries = await fs.readdir(profile.directory, { withFileTypes: true }).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return []
+              throw error
+            },
+          )
+          const names = dreamFileNames(entries)
+          if (names.includes("DREAMS.md") && names.includes("dreams.md"))
+            throw new CompanionConflict({
+              message: "Both DREAMS.md and dreams.md exist; merge them before writing another dream.",
+            })
+          const name = names.length ? preferredDreamFile(names) : "DREAMS.md"
+          const target = path.join(profile.directory, name)
+          const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return undefined
+            throw error
+          })
+          if (stat && (!stat.isFile() || stat.size > Limits.diary))
+            throw new CompanionInvalidInput({
+              message: "DREAMS.md must be a regular file of at most 4 MiB; symbolic links are not writable.",
+            })
+          if (stat) await containedPath(profile.directory, target)
+          const current = stat ? await fs.readFile(target) : undefined
+          const existing = current === undefined ? "" : decode(current, name)
+          const marker = `<!-- companion-dream:${input.runID} -->`
+          if (!story || existing.includes(marker)) return { path: name, created: false }
+          if (!valid())
+            throw new CompanionConflict({ message: "The dream is no longer current; nothing was written." })
+          // Append keeps BOMs, CRLF line endings and any hand-written entries byte-for-byte.
+          const header = current === undefined ? "# Dreams\n" : ""
+          const separator = current === undefined || current[current.byteLength - 1] === 0x0a ? "\n" : "\n\n"
+          const addition = `${header}${separator}## ${dreamStamp(profile.timezone, input.now)}\n\n${bounded(story, 4096)}\n${marker}\n`
+          if ((current?.byteLength ?? 0) + Buffer.byteLength(addition) > Limits.diary)
+            throw new CompanionInvalidInput({
+              message: "DREAMS.md exceeds 4 MiB. The dream is preserved; consolidate the file before retrying.",
+            })
+          await fs.appendFile(target, addition, { mode: 0o600 })
+          return { path: name, created: current === undefined }
+        }),
+      )
+    })
+
     return Service.of({
       list,
       get,
@@ -748,6 +849,8 @@ export const layer = Layer.effect(
       search,
       read,
       remember,
+      dreamDiary,
+      appendDream,
     })
   }),
 )
@@ -985,6 +1088,48 @@ export function bounded(value: string, bytes: number, marker = "") {
   let end = Math.max(0, bytes - Buffer.byteLength(marker))
   while (end > 0 && (data[end] & 0xc0) === 0x80) end--
   return `${data.subarray(0, end).toString("utf8")}${marker}`
+}
+
+function isDreamOnlyUpdate(input: UpdateInput) {
+  return (
+    input.name === undefined &&
+    input.user === undefined &&
+    input.userName === undefined &&
+    input.introduction === undefined
+  )
+}
+
+// A case-insensitive filesystem can report a different spelling for the same file. Only the two
+// listed names count, and DREAMS.md wins when both spellings exist.
+function dreamFileNames(entries: Array<{ name: string }>) {
+  return entries.map((entry) => entry.name).filter((name) => name.toLowerCase() === "dreams.md")
+}
+
+function preferredDreamFile(names: string[]) {
+  return names.includes("DREAMS.md") ? "DREAMS.md" : names.includes("dreams.md") ? "dreams.md" : [...names].sort()[0]
+}
+
+function dreamStamp(timezone: string, timestamp: number) {
+  integer(timestamp, -8_640_000_000_000_000, 8_640_000_000_000_000, "time")
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(timestamp)
+    const part = (type: string) => parts.find((item) => item.type === type)?.value ?? ""
+    const stamp = `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(stamp))
+      throw new CompanionInvalidInput({ message: "Dream time must produce a four-digit calendar year." })
+    return stamp
+  } catch (error) {
+    if (error instanceof CompanionInvalidInput) throw error
+    throw new CompanionInvalidInput({ message: "Dream timezone or time is invalid." })
+  }
 }
 
 function tail(value: string, bytes: number) {

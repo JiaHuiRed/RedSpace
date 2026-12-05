@@ -30,6 +30,8 @@ import type {
   CompanionCreateErrors,
   CompanionCreateInput,
   CompanionCreateResponses,
+  CompanionDreamsErrors,
+  CompanionDreamsResponses,
   CompanionGetErrors,
   CompanionGetResponses,
   CompanionImportErrors,
@@ -1078,6 +1080,7 @@ export class Session extends HeyApiClient {
       archivedOnly?: boolean | "true" | "false"
       mode?: "code" | "chat"
       companionID?: string
+      withUserMessages?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -1097,6 +1100,7 @@ export class Session extends HeyApiClient {
             { in: "query", key: "archivedOnly" },
             { in: "query", key: "mode" },
             { in: "query", key: "companionID" },
+            { in: "query", key: "withUserMessages" },
           ],
         },
       ],
@@ -2533,12 +2537,13 @@ export class Project extends HeyApiClient {
   /**
    * List all projects
    *
-   * Get a list of projects that have been opened with RedCode.
+   * Get a list of projects that have been opened with RedCode. With names=manifest, projects without an explicit name may include the display name declared by a root package.json (read-only, local Git worktrees only).
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      names?: "manifest"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2549,6 +2554,7 @@ export class Project extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "names" },
           ],
         },
       ],
@@ -3444,6 +3450,7 @@ export class Session2 extends HeyApiClient {
       start?: number
       search?: string
       limit?: number
+      withUserMessages?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -3460,6 +3467,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "start" },
             { in: "query", key: "search" },
             { in: "query", key: "limit" },
+            { in: "query", key: "withUserMessages" },
           ],
         },
       ],
@@ -5388,7 +5396,7 @@ export class Companion extends HeyApiClient {
   /**
    * Update companion settings
    *
-   * Update current conversation names, user notes or introduction state without replacing memories or the bound Soul. Names may remain unset. userName changes only the managed preferred-name field; it cannot be combined with a complete user document. State changes only when explicitly supplied.
+   * Update names, user notes, introduction state or the optional desktop dream model. Names may remain unset. userName cannot be combined with a complete user document. An explicit dreamModel enables dreams for this companion; null disables them. Omitted settings do not change.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -5417,6 +5425,25 @@ export class Companion extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Read the companion's dream diary
+   *
+   * Read this companion's bounded, complete dream diary without starting a model or changing its sleep clock.
+   */
+  public dreams<ThrowOnError extends boolean = false>(
+    parameters: {
+      id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "id" }] }])
+    return (options?.client ?? this.client).get<CompanionDreamsResponses, CompanionDreamsErrors, ThrowOnError>({
+      url: "/companion/{id}/dreams",
+      ...options,
+      ...params,
     })
   }
 

@@ -1,0 +1,1540 @@
+import type { OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
+import { MarkedProvider } from "@redcode-ai/ui/context/marked"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  useContext,
+  type JSX,
+} from "solid-js"
+import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
+import { encodeFilePath } from "@/context/file/path"
+import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
+import { Identifier } from "@/utils/id"
+import { pathKey } from "@/utils/path-key"
+import { ReaderReflow } from "./workspace-rail"
+import { WorkspaceInspector } from "./workspace-split"
+import { workspaceAssistant } from "./workspace-settings-profile"
+import type { DesktopLifecycle } from "./desktop-lifecycle"
+import type { RegisterHandoff } from "./handoff"
+import { createSessionFeed, type SessionFeed } from "./session-feed"
+import { SessionControls } from "./session-controls"
+import { ProjectPanel } from "./project-panel"
+import { SessionMessageContent } from "./session-content"
+import { buildReaderTurns } from "./reader-insights"
+import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
+import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
+import { SessionSoul } from "./session-soul"
+import { sessionView, type SessionViewState } from "./session-view"
+import {
+  newDraftAttemptKey,
+  newDraftFilesKey,
+  newDraftKey,
+  newDraftTextKey,
+  notifyDraftChange,
+  onDraftChange,
+  readDraftFiles,
+  readDraftIdentity,
+  readDraftSession,
+  readDraftSoul,
+  readDraftText,
+  readStoredSend,
+  writeDraftFiles,
+  writeDraftIdentity,
+  writeDraftSession,
+  writeDraftSoul,
+  writeDraftText,
+  writeStoredSend,
+  type DraftSession,
+  type StoredSend,
+} from "./session-draft"
+import { ComposerFilesButton, createComposerFiles, type ComposerFile, type WriteAttachment } from "./composer-files"
+import { t } from "./strings"
+import "./session-reader.css"
+
+export type SessionReaderProps = {
+  desktop?: DesktopLifecycle
+  registerHandoff?: RegisterHandoff
+  client: OpencodeClient
+  directory: string
+  // 新建草稿没有会话 ID；真实首发送才创建会话。`new` 是路由占位，不能当 sessionID 使用。
+  sessionID?: string
+  session?: Session
+  companionName?: string
+  homeContext?: () => JSX.Element
+  serverKey: string
+  mode?: "code" | "chat"
+  writeAttachment?: WriteAttachment
+  onTitleChange?: (id: string, title: string) => void
+  onEditorReady?: (editor: HTMLTextAreaElement) => void
+  // 会话行身份：prompt_async 不会从 session 继承 agent（服务端落到 default agent），
+  // 已有 plan 等身份必须由宿主传回来；未传时保留服务端默认，不强行覆盖。
+  agent?: string
+  model?: ModelSelection
+  variant?: string
+  // 已存在会话的持久 Soul 事实（session.soul）；新建草稿使用本地选择，创建时传给 session.create。
+  soul?: string
+  draft?: SessionDraftContext
+}
+
+export type SessionDraftContext = {
+  mode: "code" | "chat"
+  ownerID: string
+  directory: string
+  // 首条消息确认后再交给宿主导航；草稿组件不直接改 hash，避免导航竞态。
+  onCreated: (session: DraftSession) => void
+  // 宿主判断当前路由是否仍是这份草稿；用户已切走时不搬动下一稿、不导航。
+  isCurrent?: () => boolean
+}
+
+type SendAttempt = { text: string; messageID: string; partID: string; files?: readonly ComposerFile[] }
+type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
+
+// 等附件落盘后再收尾时保留当时的持久身份，附件写完再复核一次写权限。
+type PendingDraftRoute = { target: DraftSession; attempt: SendAttempt; persisted: boolean }
+
+// 旧发送被明确放弃或同桶已开始下一次发送后，迟到的 create/get 结果只能留在原命令里。
+const ATTEMPT_ABANDONED = Symbol("draft-attempt-abandoned")
+
+const AT_BOTTOM_PX = 24
+// 滚动停下这么久后记一次锚行；卸载前再补一次。
+const ANCHOR_MS = 150
+// 恢复锚行最多前插这些页（窗口上限 400 条：首屏 40 + 每页 80）。
+const RESTORE_PAGES = 6
+const DRAFT_STORAGE = "RedCode.gui-v2.reader.draft.v1"
+// 一次只保留一份未确认发送：按下发送即把原文从编辑框移到这里，确认后按 ID 清除。
+const UNCONFIRMED_STORAGE = "RedCode.gui-v2.reader.unconfirmed.v1"
+
+export type UnconfirmedSend = StoredSend
+
+/**
+ * V1 的富草稿由 Persist.scoped(dir, session, "prompt") 存在工作区 store 里，
+ * 键是 session:<id>:prompt。V2 的文本、已暂存的附件引用和未确认提交各自独立，
+ * 不改写 V1 的 prompt/images 结构，也不把附件正文塞进 localStorage。
+ *
+ * 身份用 JSON 数组编码而不是哈希：目录 + 会话 ID 组合也不会撞键，避免两个会话串草稿。
+ */
+export function readerDraftKey(serverKey: string, directory: string, sessionID: string) {
+  // pathKey 只统一 Windows 分隔符与末尾斜杠；大小写仍按服务器返回的目录区分。
+  return `${DRAFT_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
+}
+
+export function readerUnconfirmedKey(serverKey: string, directory: string, sessionID: string) {
+  return `${UNCONFIRMED_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
+}
+
+// 两套键（已有会话 / 新建草稿）共用同一个磁盘形状，避免刷新对账出现第二种解析。
+const readUnconfirmed = readStoredSend
+const writeUnconfirmed = writeStoredSend
+const readDraft = readDraftText
+const writeDraft = writeDraftText
+
+function errorDetail(error: unknown) {
+  if (typeof error === "string") return error.trim() || undefined
+  if (!error || typeof error !== "object") return
+  const data = "data" in error ? (error as { data?: unknown }).data : undefined
+  if (data && typeof data === "object" && "message" in data && typeof data.message === "string") {
+    const message = data.message.trim()
+    if (message) return message
+  }
+  if ("message" in error && typeof error.message === "string" && error.message.trim()) return error.message.trim()
+  if ("name" in error && typeof error.name === "string" && error.name.trim()) return error.name
+  return
+}
+
+// SDK 把 4xx 响应的状态放在 cause.status；没有状态（网络中断/超时/服务端事件）都算未确认。
+function responseStatus(error: unknown) {
+  if (!error || typeof error !== "object" || !("cause" in error)) return
+  const cause = (error as { cause?: unknown }).cause
+  if (!cause || typeof cause !== "object" || !("status" in cause)) return
+  const status = (cause as { status?: unknown }).status
+  return typeof status === "number" ? status : undefined
+}
+
+// Receipt of the exact submitted text (or first file on a file-only message) proves
+// this command reached the session. It is not a receipt for model execution.
+function receipt(part: Part, sessionID: string, attempt: SendAttempt) {
+  if (part.sessionID !== sessionID || part.messageID !== attempt.messageID || part.id !== attempt.partID) return false
+  if (attempt.text.trim()) return part.type === "text" && part.text === attempt.text
+  return part.type === "file" && !!attempt.files?.length && part.filename === attempt.files[0]?.filename
+}
+
+async function messageExists(
+  client: OpencodeClient,
+  directory: string,
+  sessionID: string,
+  attempt: SendAttempt,
+  signal?: AbortSignal,
+) {
+  const result = await client.session.message(
+    { directory, sessionID, messageID: attempt.messageID, view: "display", attachments: "reference" },
+    signal ? { throwOnError: false, signal } : { throwOnError: false },
+  )
+  if (result.data) {
+    if (result.data.info.role !== "user" || result.data.info.id !== attempt.messageID) return false
+    return result.data.parts.some((part) => receipt(part, sessionID, attempt))
+  }
+  if (result.response.status === 404) return false
+  throw result.error
+}
+
+// 新建草稿没有会话数据面：空 feed 只提供“就绪 + 0 行”的既有投影，不创建 SSE 或读取。
+const EMPTY_FEED: SessionFeed = {
+  rows: [],
+  status: "ready",
+  more: false,
+  loadingOlder: false,
+  newer: false,
+  lastError: undefined,
+  loadOlder: async () => {},
+  loadLatest: async () => {},
+  retry: () => {},
+  subscribe: () => () => {},
+}
+
+function draftSessionOf(session: Session): DraftSession {
+  return {
+    id: session.id,
+    directory: session.directory,
+    projectID: session.projectID,
+    mode: session.mode === "chat" ? "chat" : "code",
+    ...(typeof session.companionID === "string" ? { companionID: session.companionID } : {}),
+    ...(typeof session.soul === "string" ? { soul: session.soul } : {}),
+  }
+}
+
+// exact folder 是必要非充分：还要同项目/伙伴、根会话、未归档，避免把别的项目
+// 或子代理会话当成这次首发的结果。
+function draftSessionBelongs(session: Session, draft: SessionDraftContext) {
+  if (session.parentID) return false
+  if (session.time?.archived != null) return false
+  if (pathKey(session.directory) !== pathKey(draft.directory)) return false
+  if (draft.mode === "chat") return session.mode === "chat" && session.companionID === draft.ownerID
+  return session.mode !== "chat" && session.projectID === draft.ownerID
+}
+
+// 桶里的 prepared 必须仍属于本桶的 mode/owner/directory，坏记录不能把发送带到别的工作区。
+function preparedForBucket(bucket: string | undefined, draft: SessionDraftContext) {
+  if (!bucket) return
+  const stored = readDraftSession(bucket)
+  if (!stored) return
+  if (pathKey(stored.directory) !== pathKey(draft.directory)) return
+  if (stored.mode !== draft.mode) return
+  if (draft.mode === "chat" && stored.companionID !== draft.ownerID) return
+  if (draft.mode === "code" && stored.projectID !== draft.ownerID) return
+  return stored
+}
+
+function sendParts(attempt: SendAttempt) {
+  return [
+    ...(attempt.text.trim() ? [{ id: attempt.partID, type: "text" as const, text: attempt.text }] : []),
+    ...(attempt.files ?? []).map((file) => ({
+      id: file.id,
+      type: "file" as const,
+      mime: file.mime,
+      filename: file.filename,
+      url: `file://${encodeFilePath(file.path)}`,
+    })),
+  ]
+}
+
+type Anchor = { id: string; contentTop: number }
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+
+export function SessionReader(props: SessionReaderProps) {
+  // 阅读意图、锚行与展开状态存在组件外：离开再回来时恢复（审计 F02）。新建草稿没有历史，不记。
+  const view =
+    props.draft || !props.sessionID ? undefined : sessionView(props.serverKey, props.directory, props.sessionID)
+  // 视口只由这里滚动：stick=true 表示跟尾部；用户上翻后变为 false，流式增长不拉回。
+  // feed 只读取这个既有意图：满窗读历史时保住已有行，标 newer，等显式回底再换尾窗。
+  let stick = view?.follow ?? true
+  // 上次离开时在读历史：首屏就绪后把保存的锚行放回原偏移。用户滚动或「回最新」会取消它。
+  let restoreTarget = stick ? undefined : view?.anchor
+  let restoreRun: object | undefined
+  // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
+  const reflow = useContext(ReaderReflow)
+  const inspector = useContext(WorkspaceInspector)
+  let review: (() => void) | undefined
+  const assistant = createMemo(() => {
+    const identity = workspaceAssistant(props.soul)
+    return props.companionName ? { ...identity, name: props.companionName } : identity
+  })
+  // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。
+  const liveSessionID = props.draft ? undefined : props.sessionID
+  const feed: SessionFeed = liveSessionID
+    ? createSessionFeed(props.client, props.directory, liveSessionID, {
+        following: () => stick,
+        networkGeneration: () => props.desktop?.networkGeneration,
+      })
+    : EMPTY_FEED
+  const turns = createMemo(() => buildReaderTurns(feed.rows))
+  const endings = createMemo(
+    () =>
+      new Map(
+        turns().flatMap((turn) => {
+          const end = turn.assistants.at(-1)
+          return end && !turn.running ? [[end.id, turn] as const] : []
+        }),
+      ),
+  )
+  const [latestSession, setLatestSession] = createSignal(props.session)
+  if (liveSessionID)
+    onCleanup(
+      feed.subscribe((event) => {
+        if (event.type !== "session.updated") return
+        const { info } = event.properties
+        if (info.id !== liveSessionID) return
+        if (info.title) props.onTitleChange?.(info.id, info.title)
+        if (props.session) setLatestSession(info)
+      }),
+    )
+  // 新建草稿按 server + mode + owner + 精确目录分桶；已有会话仍按 server + 目录 + 会话分桶，
+  // 两套键不共享，因此旧会话草稿与同目录新草稿不会互相覆盖。
+  const bucket = props.draft
+    ? newDraftKey(props.serverKey, props.draft.mode, props.draft.ownerID, props.draft.directory)
+    : undefined
+  const draftKey = liveSessionID
+    ? readerDraftKey(props.serverKey, props.directory, liveSessionID)
+    : newDraftTextKey(bucket!)
+  const unconfirmedKey = liveSessionID
+    ? readerUnconfirmedKey(props.serverKey, props.directory, liveSessionID)
+    : newDraftAttemptKey(bucket!)
+  const attachmentsKey = liveSessionID ? `${draftKey}:files` : newDraftFilesKey(bucket!)
+  const initialDraft = readDraft(draftKey)
+  const attachments = createComposerFiles({
+    directory: props.directory,
+    storageKey: attachmentsKey,
+    writeAttachment: props.writeAttachment,
+  })
+
+  let viewport: HTMLDivElement | undefined
+  let content: HTMLDivElement | undefined
+  let draft = initialDraft
+  let draftDirty = false
+  let draftTimer: ReturnType<typeof setTimeout> | undefined
+  const [stuck, setStuck] = createSignal(stick)
+  const [latestFailed, setLatestFailed] = createSignal(false)
+  let firstReady = false
+  let autoFocused = false
+  let lastTop = 0
+  let disposed = false
+  let anchorTimer: ReturnType<typeof setTimeout> | undefined
+  // 每次显式“回最新”都递增；在途前插不得用旧锚点覆盖新的阅读意图。
+  let readGeneration = 0
+  let followFrame: number | undefined
+
+  // 发送态与草稿版本分开：确认期间继续输入的新草稿不能被迟到的受理结果清掉。
+  const [sending, setSending] = createSignal(false)
+  const [sendError, setSendError] = createSignal<string | null>(null)
+  const [hasText, setHasText] = createSignal(initialDraft.trim().length > 0)
+  // 新建草稿把非默认的模型/effort/agent 存在本机草稿桶；离开/刷新后恢复，再用于首次发送。
+  const storedIdentity = props.draft && bucket ? readDraftIdentity(bucket) : undefined
+  const [identity, setIdentity] = createSignal<{ model?: ModelSelection; variant?: string }>({
+    model: props.draft ? (storedIdentity?.model ?? props.model) : props.model,
+    variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
+  })
+  const [agent, setAgent] = createSignal(props.draft ? (storedIdentity?.agent ?? props.agent) : props.agent)
+  // 已创建但首条消息尚未确认的会话：失败/未知后重试复用它，不另建一条空会话。
+  const storedSession = props.draft ? preparedForBucket(bucket, props.draft) : undefined
+  // session.soul 是已创建会话的持久事实；草稿选择只存在本机，首发送时交给 session.create。
+  const [soul, setSoul] = createSignal<string | undefined>(
+    props.draft
+      ? storedSession
+        ? storedSession.soul
+        : ((bucket ? readDraftSoul(bucket) : undefined) ?? props.soul)
+      : props.soul,
+  )
+  const [prepared, setPrepared] = createSignal<DraftSession | undefined>(storedSession)
+  // 首条消息已确认但下一稿还在上传：等上传落盘再搬进目标会话，避免转路由时丢文件。
+  const [pendingRoute, setPendingRoute] = createSignal<PendingDraftRoute | undefined>()
+  const [running, setRunning] = createSignal(false)
+  const [busyDelivery, setBusyDelivery] = createSignal<"steer" | "queue">("steer")
+  // 唯一未确认项；存在时禁止下一次发送直接覆盖，必须先取回或明确放弃。
+  const [unconfirmed, setUnconfirmed] = createSignal<UnconfirmedSend | undefined>(
+    readUnconfirmed(unconfirmedKey, props.directory),
+  )
+  let draftElement: HTMLTextAreaElement | undefined
+  let inFlight = false
+  let composing = false
+  let draftVersion = 0
+  // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
+  const sendable = () => !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0)
+
+  function atBottom(element: HTMLDivElement) {
+    return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
+  }
+
+  function followNow() {
+    const element = viewport
+    if (!element || !stick || props.desktop?.displayActive === false) return
+    element.scrollTop = element.scrollHeight
+    lastTop = element.scrollTop
+  }
+
+  // 唯一的贴底调度器：一次布局后校正，不做多层 rAF 嵌套。
+  function scheduleFollow() {
+    if (followFrame !== undefined || props.desktop?.displayActive === false) return
+    followFrame = requestAnimationFrame(() => {
+      followFrame = undefined
+      if (disposed) return
+      followNow()
+    })
+  }
+
+  // 跟随意图的唯一写入口：视口变量、按钮状态与组件外的视图状态一起更新。
+  function setFollowing(next: boolean) {
+    stick = next
+    if (view) view.follow = next
+    if (stuck() !== next) setStuck(next)
+  }
+
+  function followLatest() {
+    setFollowing(true)
+    // 一个同步贴底 + 一次布局后校正；没有嵌套 rAF。
+    followNow()
+    scheduleFollow()
+  }
+
+  function onScroll() {
+    const element = viewport
+    if (!element || props.desktop?.displayActive === false) return
+    const top = element.scrollTop
+    // 恢复期间的滚动一律当作用户接管：不再把视口搬去旧锚点。
+    restoreRun = undefined
+    // 程序化滚动的目标是同步更新 lastTop，这里只认用户造成的位移方向。
+    if (top < lastTop - 2) setFollowing(false)
+    else if (atBottom(element)) setFollowing(true)
+    lastTop = top
+    scheduleAnchor()
+  }
+
+  function visibleAnchor() {
+    const element = viewport
+    if (!element) return
+    const base = element.getBoundingClientRect().top
+    const scrollTop = element.scrollTop
+    for (const row of element.querySelectorAll<HTMLElement>('[data-slot="row"]')) {
+      const rect = row.getBoundingClientRect()
+      if (rect.bottom <= base + 1) continue
+      const id = row.dataset.rowId
+      if (id) return { id, node: row, contentTop: rect.top - base + scrollTop }
+    }
+  }
+
+  function anchorRow(): Anchor | undefined {
+    const anchor = visibleAnchor()
+    return anchor ? { id: anchor.id, contentTop: anchor.contentTop } : undefined
+  }
+
+  function findRow(id: string) {
+    const element = viewport
+    return element
+      ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find((row) => row.dataset.rowId === id)
+      : undefined
+  }
+
+  function jumpToRow(messageID: string, partID?: string) {
+    const row = findRow(messageID)
+    if (!row || !viewport) return
+    readGeneration++
+    restoreRun = undefined
+    restoreTarget = undefined
+    setFollowing(false)
+    const tool =
+      partID && [...row.querySelectorAll<HTMLElement>("[data-part-id]")].find((el) => el.dataset.partId === partID)
+    if (tool) tool.querySelector<HTMLButtonElement>('.session-reader-toggle[aria-expanded="false"]')?.click()
+    const target = tool || row
+    viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    lastTop = viewport.scrollTop
+    rememberAnchor()
+  }
+
+  // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
+  function rememberAnchor() {
+    const element = viewport
+    if (!view || !element?.isConnected || !element.clientHeight || stick || restoreRun) return
+    const anchor = anchorRow()
+    if (anchor) view.anchor = { id: anchor.id, offset: anchor.contentTop - element.scrollTop }
+  }
+
+  function scheduleAnchor() {
+    if (!view || anchorTimer !== undefined) return
+    anchorTimer = setTimeout(() => {
+      anchorTimer = undefined
+      if (!disposed) rememberAnchor()
+    }, ANCHOR_MS)
+  }
+
+  // 上次在读历史：把锚行放回原偏移。它不在首屏窗口时按需前插旧页，找到为止；
+  // 窗口到顶或这条消息已不在会话里，就退回跟随最新，不做循环补偿。
+  async function restoreReading(target: NonNullable<SessionViewState["anchor"]>) {
+    const element = viewport
+    const run = {}
+    restoreRun = run
+    for (let page = 0; ; page++) {
+      await nextFrame()
+      if (disposed || restoreRun !== run || !element) return
+      const node = findRow(target.id)
+      if (node) {
+        restoreRun = undefined
+        element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
+        lastTop = element.scrollTop
+        return
+      }
+      if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
+      const firstID = feed.rows[0]?.info.id
+      await feed.loadOlder()
+      if (feed.rows[0]?.info.id === firstID) break
+    }
+    if (disposed || restoreRun !== run) return
+    restoreRun = undefined
+    await jumpLatest()
+  }
+
+  createEffect(
+    on(
+      () => props.desktop?.displayActive,
+      (active, previous) => {
+        if (active === false) {
+          rememberAnchor()
+          return
+        }
+        if (previous !== false || !firstReady) return
+        if (!stick && view?.anchor) void restoreReading(view.anchor)
+        else scheduleFollow()
+      },
+      { defer: true },
+    ),
+  )
+
+  async function loadOlder() {
+    if (feed.loadingOlder || !feed.more || feed.status !== "ready") return
+    const element = viewport
+    const before = element ? { scrollTop: element.scrollTop, height: element.scrollHeight } : undefined
+    const anchor = anchorRow()
+    const generation = readGeneration
+    // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
+    restoreRun = undefined
+    setFollowing(false)
+
+    try {
+      await feed.loadOlder()
+    } catch {
+      // feed 自己负责错误态；分页失败时保留当前画面，不制造未处理拒绝。
+      return
+    }
+
+    requestAnimationFrame(() => {
+      if (disposed || !element) return
+      // 用户可能在请求期间继续滚动，或已点“回最新”。后者以新意图为准，旧补偿作废。
+      if (generation !== readGeneration || stick) return
+      const current = element.scrollTop
+      const base = element.getBoundingClientRect().top
+      const node = Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find(
+        (row) => row.dataset.rowId === anchor?.id,
+      )
+      if (anchor && node) {
+        // 用行在内容坐标里的位移补偿：当前 scrollTop 已包含请求期间的用户滚动，
+        // 不能用点击前的视口位置直接夺回滚动。
+        const contentTop = node.getBoundingClientRect().top - base + current
+        element.scrollTop = current + (contentTop - anchor.contentTop)
+      } else if (before) {
+        // 锚行被窗口替换时退化为保持“距底距离”；仍以当前滚动位置为基准。
+        element.scrollTop = element.scrollHeight - (before.height - current)
+      }
+      lastTop = element.scrollTop
+    })
+  }
+
+  async function jumpLatest() {
+    const generation = ++readGeneration
+    restoreRun = undefined
+    setLatestFailed(false)
+    if (feed.newer) {
+      try {
+        await feed.loadLatest()
+      } catch (error) {
+        if (
+          !disposed &&
+          generation === readGeneration &&
+          !(error instanceof DOMException && error.name === "AbortError")
+        )
+          setLatestFailed(true)
+        return
+      }
+    }
+    if (disposed || generation !== readGeneration) return
+    followLatest()
+  }
+
+  function clearDraftTimer() {
+    if (draftTimer === undefined) return
+    clearTimeout(draftTimer)
+    draftTimer = undefined
+  }
+
+  function flushDraft() {
+    if (!draftDirty) return
+    // 只有本窗口真的编辑过才写；未编辑窗口卸载不得覆盖另一个窗口的新草稿。
+    if (writeDraft(draftKey, draft)) draftDirty = false
+  }
+
+  function scheduleDraft(value: string) {
+    draft = value
+    draftDirty = true
+    clearDraftTimer()
+    draftTimer = setTimeout(() => {
+      draftTimer = undefined
+      flushDraft()
+    }, 200)
+  }
+
+  function takeDraft() {
+    // 发送瞬间就释放编辑框；原文进未确认槽，确认往返期间可以继续写下一句。
+    if (draftElement) draftElement.value = ""
+    writeDraft(draftKey, "")
+    draft = ""
+    draftDirty = false
+    clearDraftTimer()
+    setHasText(false)
+    attachments.replace([])
+    return ++draftVersion
+  }
+
+  function restoreIntoDraft(attempt: SendAttempt) {
+    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy()) return false
+    draftElement.value = attempt.text
+    draftVersion++
+    setHasText(!!attempt.text.trim())
+    if (attempt.files?.length) attachments.replace(attempt.files)
+    scheduleDraft(attempt.text)
+    return true
+  }
+
+  function clearUnconfirmed(attempt: SendAttempt) {
+    const stored = readUnconfirmed(unconfirmedKey, props.directory)
+    if (stored?.messageID === attempt.messageID && stored.partID === attempt.partID) {
+      writeUnconfirmed(unconfirmedKey, undefined)
+      if (bucket) notifyDraftChange(bucket)
+    }
+    setUnconfirmed((current) =>
+      current?.messageID === attempt.messageID && current.partID === attempt.partID ? undefined : current,
+    )
+  }
+
+  function recoverUnconfirmed() {
+    const stored = unconfirmed()
+    if (!stored || sending()) return
+    // 取回不得覆盖已经写下的下一稿；按钮禁用之外再守一次。
+    if (!restoreIntoDraft(stored)) return
+    clearUnconfirmed(stored)
+    setSendError(null)
+  }
+
+  function discardUnconfirmed() {
+    const stored = unconfirmed()
+    if (!stored || sending()) return
+    clearUnconfirmed(stored)
+    setSendError(null)
+  }
+
+  // 刷新后只看一次：找到本次稳定 part 就放下一条，找不到就保持未确认等用户取回/放弃。
+  async function reconcileUnconfirmed(stored: UnconfirmedSend) {
+    setUnconfirmed(stored)
+    if (stored.status === "failed") {
+      setSendError(t("reader.sendError"))
+      return
+    }
+    const target = props.draft ? prepared() : undefined
+    if (props.draft && !target) {
+      // 创建请求本身结果未知：没有会话可以对账，保留本地未确认副本。
+      setSendError(t("reader.sendUnknown"))
+      return
+    }
+    const sessionID = props.draft ? target!.id : liveSessionID
+    if (!sessionID) return
+    const found = await messageExists(props.client, props.directory, sessionID, stored).catch(() => false)
+    if (disposed) return
+    const current = readUnconfirmed(unconfirmedKey, props.directory)
+    if (!current || current.messageID !== stored.messageID || current.partID !== stored.partID) return
+    if (found) {
+      if (props.draft && target) completeDraft(target, stored, true)
+      else {
+        writeUnconfirmed(unconfirmedKey, undefined)
+        setUnconfirmed(undefined)
+      }
+      return
+    }
+    setUnconfirmed(current)
+    setSendError(t("reader.sendUnknown"))
+  }
+
+  // Soul 在草稿里只是本地选择；已有会话或已 prepared 的会话以服务端事实为准。
+  function chooseSoul(next: string | undefined) {
+    if (!props.draft || prepared()) return
+    setSoul(next)
+    if (bucket) writeDraftSoul(bucket, next)
+  }
+
+  function rememberIdentity(next: { model?: ModelSelection; variant?: string; agent?: string }) {
+    if (bucket) writeDraftIdentity(bucket, next)
+  }
+
+  function chooseModel(model: ModelSelection | undefined, variant?: string) {
+    setIdentity({ model, variant })
+    rememberIdentity({ model, variant, agent: agent() })
+  }
+
+  function chooseAgent(next: string | undefined) {
+    setAgent(next)
+    rememberIdentity({ ...identity(), agent: next })
+  }
+
+  // 未确认的首发若已拿到会话 ID，用户可显式打开会话继续对账；不自动跳转、不重发。
+  function openPrepared() {
+    const target = prepared()
+    if (!target || sending() || disposed) return
+    if (props.draft?.isCurrent?.() === false) return
+    const stored = unconfirmed()
+    if (stored) {
+      const key = readerUnconfirmedKey(props.serverKey, target.directory, target.id)
+      const existing = readUnconfirmed(key, target.directory)
+      // 目标槽已有别的 attempt 时不覆盖也不丢本地副本；本次只导航。
+      if (!existing || (existing.messageID === stored.messageID && existing.partID === stored.partID)) {
+        if (!existing) writeUnconfirmed(key, stored)
+        clearUnconfirmed(stored)
+      }
+    }
+    props.draft?.onCreated(target)
+  }
+
+  // 磁盘槽里的 attempt 是迟到结果唯一的持久身份：空槽表示已被明确放弃或由别处收尾。
+  // 只有发送时确实没写进存储（隐私模式等）时，原位发送才不依赖这份身份。
+  function ownsAttempt(attempt: SendAttempt, persisted: boolean) {
+    const stored = readUnconfirmed(unconfirmedKey, props.directory)
+    if (stored) return stored.messageID === attempt.messageID && stored.partID === attempt.partID
+    return !persisted && !disposed && unconfirmed()?.messageID === attempt.messageID
+  }
+
+  // 写 prepared/Soul 和收尾还要求桶里没有属于另一条会话的 prepared，防止旧完成覆盖新发送。
+  function ownsBucket(target: DraftSession, attempt: SendAttempt, persisted: boolean) {
+    if (!ownsAttempt(attempt, persisted)) return false
+    if (!bucket) return true
+    const current = preparedForBucket(bucket, props.draft!)
+    return !current || current.id === target.id
+  }
+
+  // 确认后的收尾：清槽、把下一稿带进新会话，再交给宿主导航。上传未完成时先等它落盘。
+  function finishDraft(target: DraftSession, attempt: SendAttempt) {
+    clearUnconfirmed(attempt)
+    if (bucket) {
+      writeDraftSession(bucket, undefined)
+      writeDraftSoul(bucket, undefined)
+      writeDraftIdentity(bucket, undefined)
+      notifyDraftChange(bucket)
+    }
+    setPrepared(undefined)
+    if (disposed || props.draft?.isCurrent?.() === false) return
+    // 目标会话的全新草稿槽为空时才搬运；已有内容不覆盖，留在本草稿桶等下次新建恢复。
+    const next = draftElement?.value ?? draft
+    const targetDraftKey = readerDraftKey(props.serverKey, target.directory, target.id)
+    const targetFilesKey = `${targetDraftKey}:files`
+    const moveText = next.trim().length > 0 && !readDraft(targetDraftKey)
+    const nextFiles = attachments.files()
+    const moveFiles = nextFiles.length > 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
+    if (moveText) {
+      writeDraft(targetDraftKey, next)
+      writeDraft(draftKey, "")
+      draft = ""
+      draftDirty = false
+      clearDraftTimer()
+    }
+    if (moveFiles) {
+      writeDraftFiles(targetFilesKey, nextFiles)
+      attachments.replace([])
+    }
+    props.draft?.onCreated(target)
+  }
+
+  function completeDraft(target: DraftSession, attempt: SendAttempt, persisted: boolean) {
+    // 被放弃/被新一轮接替：迟到结果不能写桶、交 prompt 或导航。
+    if (!ownsAttempt(attempt, persisted)) return
+    // 槽仍是这次 attempt，但同桶 prepared 已属于别的会话：只清自己的槽，不动新桶。
+    if (!ownsBucket(target, attempt, persisted)) {
+      clearUnconfirmed(attempt)
+      return
+    }
+    if (attachments.busy()) {
+      // 下一稿的附件还在写盘：先留在草稿页，完成后自动搬进新会话再转路由。
+      setPendingRoute({ target, attempt, persisted })
+      return
+    }
+    finishDraft(target, attempt)
+  }
+
+  // 上传完成后再收尾；落盘前用户可能已放弃本次发送或开始下一稿，必须重新核对身份。
+  createEffect(() => {
+    const pending = pendingRoute()
+    if (!pending || attachments.busy() || disposed) return
+    setPendingRoute(undefined)
+    completeDraft(pending.target, pending.attempt, pending.persisted)
+  })
+
+  async function deliverDraft(input: {
+    client: OpencodeClient
+    directory: string
+    attempt: SendAttempt
+    selection: SendSelection
+    version: number
+    // 点击发送那一刻的 Soul 选择；create 往返期间再改选择不能影响这次首发。
+    soul: string | undefined
+    // 发送时这份 attempt 是否真的写进了磁盘槽；存储失败时原位发送仍要继续。
+    persisted: boolean
+  }) {
+    const draft = props.draft!
+    let target = prepared()
+    let postAccepted = false
+    const owns = () => ownsAttempt(input.attempt, input.persisted)
+    // 身份一旦被放弃或接替，迟到的 create/get 结果不得再写桶、交 prompt 或跳转。
+    const abandon = () => {
+      target = undefined
+      throw ATTEMPT_ABANDONED
+    }
+    try {
+      await submitAcknowledgedChat({
+        timeoutMessage: t("reader.sendUnknown"),
+        timeoutMs: 30_000,
+        pollMs: 1_000,
+        submit: async (signal) => {
+          // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
+          if (target) {
+            const existing = await input.client.session.get(
+              { directory: input.directory, sessionID: target.id },
+              { signal, throwOnError: false },
+            )
+            if (!existing.data) {
+              if (existing.response?.status === 404) {
+                if (!ownsBucket(target, input.attempt, input.persisted)) abandon()
+                if (bucket) {
+                  writeDraftSession(bucket, undefined)
+                  if (input.persisted) notifyDraftChange(bucket)
+                }
+                setPrepared(undefined)
+                target = undefined
+              } else {
+                throw existing.error ?? new Error(t("reader.sendUnknown"))
+              }
+            } else if (!draftSessionBelongs(existing.data, draft)) {
+              // 目录/项目/伙伴对不上不是“会话没了”，不能借此再建一条。保留 prepared 等显式处理。
+              throw new Error(t("sessions.createError"))
+            } else {
+              const next = draftSessionOf(existing.data)
+              if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
+              target = next
+              setPrepared(next)
+              if (bucket) writeDraftSession(bucket, next)
+              setSoul(next.soul)
+              if (bucket) writeDraftSoul(bucket, next.soul)
+              if (bucket && input.persisted) notifyDraftChange(bucket)
+            }
+          }
+          if (!target) {
+            const { data } = await input.client.session.create(
+              {
+                directory: input.directory,
+                mode: draft.mode,
+                // Chat 的 Soul 由 companionID 服务端绑定，不能通过 create 换绑。
+                ...(draft.mode === "chat" ? { companionID: draft.ownerID } : input.soul ? { soul: input.soul } : {}),
+                ...(input.selection.agent ? { agent: input.selection.agent } : {}),
+                ...(input.selection.model
+                  ? {
+                      model: {
+                        id: input.selection.model.modelID,
+                        providerID: input.selection.model.providerID,
+                        ...(input.selection.variant ? { variant: input.selection.variant } : {}),
+                      },
+                    }
+                  : {}),
+              },
+              { signal, throwOnError: true },
+            )
+            if (!draftSessionBelongs(data, draft)) throw new Error(t("sessions.createError"))
+            const next = draftSessionOf(data)
+            if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
+            target = next
+            if (bucket) writeDraftSession(bucket, target)
+            setPrepared(target)
+            // 会话一旦创建，Soul 已经是服务端事实；界面改为锁定显示，不再接受本地改选。
+            setSoul(target.soul)
+            if (bucket) writeDraftSoul(bucket, target.soul)
+            if (bucket && input.persisted) notifyDraftChange(bucket)
+          }
+          await input.client.session.promptAsync(
+            {
+              directory: input.directory,
+              sessionID: target.id,
+              messageID: input.attempt.messageID,
+              parts: sendParts(input.attempt),
+              ...input.selection,
+            },
+            { signal, throwOnError: true },
+          )
+          postAccepted = true
+        },
+        lookup: async (signal) =>
+          target && owns() ? messageExists(input.client, input.directory, target.id, input.attempt, signal) : false,
+        // 草稿没有会话 feed；确认走 1s 一次的稳定 part 查询，HTTP 204 本身不算确认。
+        subscribe: () => () => {},
+      })
+      if (target) completeDraft(target, input.attempt, input.persisted)
+    } catch (error) {
+      if (error === ATTEMPT_ABANDONED || !owns()) return
+      // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
+      const confirmed = target
+        ? await messageExists(input.client, input.directory, target.id, input.attempt).catch(() => false)
+        : false
+      if (confirmed && target) {
+        completeDraft(target, input.attempt, input.persisted)
+        return
+      }
+      const status = responseStatus(error)
+      const detail = errorDetail(error)
+      if (!postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408) {
+        // 已放弃/被接替的旧发送不能把失败写进新稿的界面。
+        if (!owns()) return
+        // POST 明确被拒才标未发；已创建的会话保留在草稿桶里供下一次重试复用。
+        const stored = readUnconfirmed(unconfirmedKey, props.directory)
+        if (stored?.messageID === input.attempt.messageID && stored.partID === input.attempt.partID) {
+          const failed: UnconfirmedSend = { ...stored, status: "failed" }
+          writeUnconfirmed(unconfirmedKey, failed)
+          setUnconfirmed(failed)
+        }
+        if (disposed) return
+        if (draftVersion === input.version && restoreIntoDraft(input.attempt)) {
+          clearUnconfirmed(input.attempt)
+        }
+        setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
+        return
+      }
+      if (!owns()) return
+      if (disposed) return
+      const unknownDetail = detail && detail !== t("reader.sendUnknown") ? detail : undefined
+      setSendError(unknownDetail ? `${t("reader.sendUnknown")} ${unknownDetail}` : t("reader.sendUnknown"))
+    }
+  }
+
+  async function deliverExisting(input: {
+    client: OpencodeClient
+    directory: string
+    sessionID: string
+    attempt: SendAttempt
+    selection: SendSelection
+    version: number
+  }) {
+    const errorBaseline = feed.lastError?.id
+    let postAccepted = false
+    try {
+      await submitAcknowledgedChat({
+        timeoutMessage: t("reader.sendUnknown"),
+        timeoutMs: 30_000,
+        pollMs: 1_000,
+        submit: async (signal) => {
+          await input.client.session.promptAsync(
+            {
+              directory: input.directory,
+              sessionID: input.sessionID,
+              messageID: input.attempt.messageID,
+              parts: sendParts(input.attempt),
+              ...input.selection,
+            },
+            { throwOnError: true, signal },
+          )
+          postAccepted = true
+        },
+        lookup: (signal) => messageExists(input.client, input.directory, input.sessionID, input.attempt, signal),
+        subscribe: (notify) =>
+          feed.subscribe((event) => {
+            if (event.type === "message.part.updated") {
+              const part = event.properties.part
+              if (receipt(part, input.sessionID, input.attempt)) notify({ type: "accepted" })
+            }
+            if (
+              event.type === "session.error" &&
+              event.properties.sessionID === input.sessionID &&
+              event.properties.error
+            )
+              notify({ type: "error", error: event.properties.error })
+          }),
+      })
+      clearUnconfirmed(input.attempt)
+    } catch (error) {
+      // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
+      const confirmed = await messageExists(input.client, input.directory, input.sessionID, input.attempt).catch(
+        () => false,
+      )
+      if (confirmed) {
+        clearUnconfirmed(input.attempt)
+        return
+      }
+      const status = responseStatus(error)
+      const fresh = feed.lastError && feed.lastError.id !== errorBaseline ? feed.lastError.message : undefined
+      const detail = fresh ?? errorDetail(error)
+      if (!postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408) {
+        // POST 明确被拒才标未发；204 之后的 GET 失败不能证明后台没有在执行。
+        const stored = readUnconfirmed(unconfirmedKey, props.directory)
+        if (stored?.messageID === input.attempt.messageID && stored.partID === input.attempt.partID) {
+          const failed: UnconfirmedSend = { ...stored, status: "failed" }
+          writeUnconfirmed(unconfirmedKey, failed)
+          setUnconfirmed(failed)
+        }
+        // 后台旧 reader 的失败不写回新草稿；只有本实例、没有新稿时才取回。
+        if (disposed) return
+        if (draftVersion === input.version && restoreIntoDraft(input.attempt)) {
+          clearUnconfirmed(input.attempt)
+        }
+        setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
+        return
+      }
+      // transport / 5xx / 服务端事件：送达不确定，保留 pending 槽，不自动重发。
+      if (disposed) return
+      const unknownDetail = detail && detail !== t("reader.sendUnknown") ? detail : undefined
+      setSendError(unknownDetail ? `${t("reader.sendUnknown")} ${unknownDetail}` : t("reader.sendUnknown"))
+    }
+  }
+
+  async function send() {
+    if (inFlight || pendingRoute()) return
+    // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
+    const blocked = unconfirmed() ?? readUnconfirmed(unconfirmedKey, props.directory)
+    if (blocked) {
+      setUnconfirmed(blocked)
+      setSendError(blocked.status === "failed" ? t("reader.sendError") : t("reader.sendUnknown"))
+      return
+    }
+    const text = draftElement?.value ?? draft
+    if (!sendable()) return
+
+    // 点击那一刻固定会话/目录/身份：确认往返期间切走，不能把 A 的内容发进 B。
+    // 每次显式发送都是新 attempt：服务端没有按 messageID 幂等执行，旧 ID 不能复用。
+    const client = props.client
+    const directory = props.directory
+    // 先移交编辑框，再发请求；后端确认可能超过 8 秒，期间用户可以从空白写下一句。
+    // Part IDs belong to the new message, not to the recoverable attachment chip.
+    const files = attachments.files().map((f) => ({ ...f, id: Identifier.ascending("part") }))
+    const attempt: SendAttempt = {
+      text,
+      messageID: Identifier.ascending("message"),
+      partID: text.trim() ? Identifier.ascending("part") : files[0]!.id,
+      ...(files.length ? { files } : {}),
+    }
+    const selection: SendSelection = {
+      ...identity(),
+      agent: agent(),
+      ...(liveSessionID && running() ? { delivery: busyDelivery() } : {}),
+    }
+    // Soul 与模型/代理一样在点击这一刻冻结；create 往返期间改选择不能改写本次首发。
+    const soulAtSend = props.draft ? soul() : undefined
+    const pending: UnconfirmedSend = { ...attempt, status: "pending" }
+    const persisted = writeUnconfirmed(unconfirmedKey, pending)
+    setUnconfirmed(pending)
+    if (bucket && persisted) notifyDraftChange(bucket)
+    const version = takeDraft()
+
+    inFlight = true
+    setSending(true)
+    setSendError(null)
+
+    try {
+      if (props.draft)
+        await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend, persisted })
+      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version })
+    } finally {
+      inFlight = false
+      setSending(false)
+    }
+  }
+
+  createEffect(() => {
+    const status = feed.status
+    const rows = feed.rows.length
+    if (autoFocused || status !== "ready" || rows > 0) return
+    autoFocused = true
+    // 只接管“页面没有焦点”的空会话首屏；输出、重连、切到旧历史或已有焦点时绝不抢。
+    if (typeof document === "undefined") return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    draftElement?.focus({ preventScroll: true })
+  })
+
+  // 已挂载的新 reader 也观察现有 feed/snapshot：旧实例随后确认并清掉磁盘槽时，
+  // 本实例同 ID 的锁仍要解除（不能只依赖一次性的 hydrate GET）。不另开流或定时器。
+  createEffect(() => {
+    const pending = unconfirmed()
+    if (!pending || pending.status !== "pending" || !liveSessionID) return
+    const sessionID = liveSessionID
+    const confirmed = feed.rows.some(
+      (row) =>
+        row.info.role === "user" &&
+        row.info.id === pending.messageID &&
+        row.parts.some((part) => receipt(part, sessionID, pending)),
+    )
+    if (!confirmed) return
+    clearUnconfirmed(pending)
+    setSendError(null)
+  })
+
+  createEffect(() => {
+    const status = feed.status
+    const rows = feed.rows
+    if (status !== "ready" || rows.length === 0 || firstReady) return
+    firstReady = true
+    const target = restoreTarget
+    restoreTarget = undefined
+    if (target) return void restoreReading(target)
+    // 首开落在尾部：同步贴底一次，下一次布局后的校正由 ResizeObserver 或这里排队。
+    followNow()
+    scheduleFollow()
+  })
+
+  onMount(() => {
+    if (draftElement) props.onEditorReady?.(draftElement)
+    if (props.registerHandoff)
+      onCleanup(
+        props.registerHandoff(() => {
+          flushDraft()
+          const files = attachments.files()
+          const savedFiles = files.length ? readDraftFiles(attachmentsKey, props.directory) : []
+          const pending = unconfirmed()
+          const stored = readUnconfirmed(unconfirmedKey, props.directory)
+          const sessionID = liveSessionID ?? prepared()?.id
+          return {
+            hasDraft: !!draft || files.length > 0 || attachments.busy(),
+            hasUnconfirmed: !!(pending || stored),
+            saved:
+              !draftDirty &&
+              (!draft || readDraft(draftKey) === draft) &&
+              !attachments.busy() &&
+              files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
+              (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
+            session: sessionID ? { directory: props.directory, sessionID } : undefined,
+          }
+        }),
+      )
+    // 上次未确认的发送单独存着；刷新后按稳定 ID 对账一次，失败/未知都交给显式操作。
+    const stored = readUnconfirmed(unconfirmedKey, props.directory)
+    if (stored) void reconcileUnconfirmed(stored)
+    // 同桶重挂的读者只跟随磁盘事实解锁/接管 prepared：不重新取数、不重发。
+    if (bucket && props.draft)
+      onCleanup(
+        onDraftChange(bucket, () => {
+          setUnconfirmed(readUnconfirmed(unconfirmedKey, props.directory))
+          const next = preparedForBucket(bucket, props.draft!)
+          setPrepared(next)
+          if (next) setSoul(next.soul)
+        }),
+      )
+    // 侧栏只在用户显式开合时调用 hold；change() 同步排版后，本组件是唯一改 scrollTop 的地方。
+    if (reflow) {
+      const release = reflow((change) => {
+        const element = viewport
+        if (!element) return change()
+        if (stick) {
+          change()
+          followNow()
+          scheduleFollow()
+          return
+        }
+        // 用户上翻阅读时，以第一个可见真实 row 的视口偏移为锚，change() 后一次性补偿，
+        // 不用观察器、定时器或 per-token 工作。
+        const anchor = visibleAnchor()
+        if (!anchor) return change()
+        const before = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
+        change()
+        if (disposed || !anchor.node.isConnected) return
+        const after = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
+        element.scrollTop += after - before
+        lastTop = element.scrollTop
+      })
+      onCleanup(release)
+    }
+    const element = viewport
+    if (!element) return
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(() => {
+            // 观察常驻内容包装层与视口：流式加长、字体回流、输入框变高都走同一个调度器。
+            if (stick) scheduleFollow()
+          })
+    observer?.observe(element)
+    if (content) observer?.observe(content)
+    const onPageHide = () => {
+      rememberAnchor()
+      flushDraft()
+    }
+    window.addEventListener("pagehide", onPageHide)
+    onCleanup(() => {
+      // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
+      rememberAnchor()
+      disposed = true
+      window.removeEventListener("pagehide", onPageHide)
+      observer?.disconnect()
+      if (followFrame !== undefined) cancelAnimationFrame(followFrame)
+      followFrame = undefined
+      if (anchorTimer !== undefined) clearTimeout(anchorTimer)
+      anchorTimer = undefined
+      clearDraftTimer()
+      // 卸载时补一次写入；输入事件可能还在防抖窗口里。
+      flushDraft()
+    })
+  })
+
+  const hasRows = () => feed.rows.length > 0
+  const soulPicker = () => (
+    <SessionSoul
+      client={props.client}
+      sessionID={liveSessionID ?? prepared()?.id}
+      current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
+      onChange={chooseSoul}
+    />
+  )
+
+  return (
+    <section
+      data-component="session-reader"
+      data-state={feed.status}
+      data-draft={props.draft ? "" : undefined}
+      aria-busy={feed.status === "loading" || feed.loadingOlder}
+    >
+      <Show when={props.mode === "code" && liveSessionID}>
+        <ProjectPanel
+          client={props.client}
+          directory={props.directory}
+          sessionID={liveSessionID!}
+          onPreview={inspector && ((target) => inspector.html(props.directory, target))}
+          registerReview={(open) => {
+            review = open
+          }}
+        />
+      </Show>
+      <div class="session-reader-stage">
+        <div
+          class="session-reader-viewport"
+          data-slot="viewport"
+          ref={viewport}
+          tabIndex={0}
+          aria-label={t("reader.viewport")}
+          onScroll={onScroll}
+        >
+          {/* 常驻包装层让尺寸观察在加载态也能订阅；状态切换不会把已读行无条件卸掉。 */}
+          <div class="session-reader-stream" ref={content}>
+            <Show when={!hasRows() && feed.status === "loading"}>
+              <p class="session-reader-state" role="status">
+                {t("loading")}
+              </p>
+            </Show>
+            <Show when={!hasRows() && feed.status === "error"}>
+              <div class="session-reader-state" data-state="error" role="alert">
+                <p>{t("reader.error")}</p>
+                <button type="button" class="gui-v2-button" onClick={() => feed.retry()}>
+                  {t("retry")}
+                </button>
+              </div>
+            </Show>
+            <Show when={!hasRows() && (props.draft || feed.status === "ready")}>
+              <div class="session-reader-welcome" data-state="empty">
+                <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
+                <p>{t("reader.draftHint")}</p>
+              </div>
+            </Show>
+            <Show when={hasRows()}>
+              <div class="session-reader-list">
+                {/* 固定高度的槽位：more 切换时不往正文上方插入高度，阅读锚点不被打断。 */}
+                <div class="session-reader-older-slot">
+                  <Show when={feed.more}>
+                    <button
+                      type="button"
+                      class="gui-v2-button session-reader-older"
+                      data-slot="older"
+                      disabled={feed.loadingOlder || feed.status !== "ready"}
+                      onClick={() => void loadOlder()}
+                    >
+                      {feed.loadingOlder ? t("reader.loadingOlder") : t("reader.older")}
+                    </button>
+                  </Show>
+                </div>
+                <MarkedProvider deferMedia>
+                  <For each={feed.rows}>
+                    {(row) => (
+                      <>
+                        <SessionMessageContent
+                          row={row}
+                          client={props.client}
+                          directory={props.directory}
+                          sessionID={liveSessionID!}
+                          view={view}
+                          assistant={assistant()}
+                          source={feed.source}
+                        />
+                        <Show when={endings().get(row.info.id)}>
+                          {(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}
+                        </Show>
+                      </>
+                    )}
+                  </For>
+                </MarkedProvider>
+                <Show when={feed.newer}>
+                  <button
+                    type="button"
+                    class="session-reader-newer"
+                    data-slot="newer"
+                    onClick={() => void jumpLatest()}
+                  >
+                    {t("reader.newer")}
+                  </button>
+                </Show>
+              </div>
+            </Show>
+          </div>
+        </div>
+        {/* 已读行在场时，重连/补拉只叠加浮层，不往正文上方插入高度把内容推走。 */}
+        <Show when={hasRows() && feed.status === "loading"}>
+          <p class="session-reader-overlay" role="status">
+            {t("loading")}
+          </p>
+        </Show>
+        <Show when={hasRows() && feed.status === "error"}>
+          <div class="session-reader-overlay session-reader-overlay-error" role="alert">
+            <span>{t("reader.error")}</span>
+            <button type="button" class="gui-v2-button" onClick={() => feed.retry()}>
+              {t("retry")}
+            </button>
+          </div>
+        </Show>
+        <Show when={latestFailed()}>
+          <div class="session-reader-overlay session-reader-overlay-error" data-slot="latest-error" role="alert">
+            <span>{t("reader.latestError")}</span>
+            <button type="button" class="gui-v2-button" onClick={() => void jumpLatest()}>
+              {t("retry")}
+            </button>
+          </div>
+        </Show>
+        <Show when={!stuck() && hasRows() && !latestFailed()}>
+          <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
+            {t("reader.latest")}
+          </button>
+        </Show>
+        <Show when={props.mode === "code" && props.session && liveSessionID}>
+          <ReaderCapsules
+            client={props.client}
+            directory={props.directory}
+            sessionID={liveSessionID!}
+            session={latestSession()}
+            feed={feed}
+            busy={running()}
+            onJump={jumpToRow}
+            onReview={() => review?.()}
+          />
+        </Show>
+      </div>
+      <Show when={liveSessionID}>
+        <SessionControls
+          client={props.client}
+          serverKey={props.serverKey}
+          directory={props.directory}
+          sessionID={liveSessionID!}
+          feed={feed}
+          onRunningChange={setRunning}
+        />
+      </Show>
+      <div
+        class="session-reader-composer"
+        onDragOver={(e) => {
+          if (props.writeAttachment && e.dataTransfer?.types.includes("Files")) e.preventDefault()
+        }}
+        onDrop={(e) => {
+          if (!props.writeAttachment || !e.dataTransfer?.files.length) return
+          e.preventDefault()
+          void attachments.add(Array.from(e.dataTransfer.files))
+        }}
+      >
+        <textarea
+          class="session-reader-draft"
+          data-slot="draft"
+          ref={draftElement}
+          aria-label={t("reader.draft.label")}
+          placeholder={t("reader.draft.placeholder")}
+          rows={3}
+          value={initialDraft}
+          onPaste={(e) => {
+            if (!props.writeAttachment || !e.clipboardData) return
+            const { files, text } = classifyClipboard(e.clipboardData)
+            if (!files.length) return
+            e.preventDefault()
+            if (text) {
+              const field = e.currentTarget
+              const value = normalizePaste(text)
+              // Chromium's editing command replaces the selection as one native undo step
+              // and fires input. Don't insert a second time when it succeeds.
+              if (document.activeElement !== field || !document.execCommand?.("insertText", false, value)) {
+                const start = field.selectionStart
+                field.value = field.value.slice(0, start) + value + field.value.slice(field.selectionEnd)
+                field.setSelectionRange(start + value.length, start + value.length)
+                field.dispatchEvent(
+                  new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }),
+                )
+              }
+            }
+            void attachments.add(files)
+          }}
+          onInput={(event) => {
+            draftVersion++
+            setHasText(event.currentTarget.value.trim().length > 0)
+            scheduleDraft(event.currentTarget.value)
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey) return
+            // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
+            if (event.isComposing || event.keyCode === 229 || composing) return
+            if (!sendable() || sending() || unconfirmed()) return
+            event.preventDefault()
+            void send()
+          }}
+          onCompositionStart={() => (composing = true)}
+          onCompositionEnd={() => (composing = false)}
+        />
+        <div class="session-reader-compose-actions">
+          <Show when={props.writeAttachment}>
+            <ComposerFilesButton files={attachments} />
+          </Show>
+          <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
+          <SessionModelPicker
+            client={props.client}
+            feed={feed}
+            directory={props.directory}
+            serverKey={props.serverKey}
+            initialModel={props.draft ? storedIdentity?.model : props.model}
+            initialVariant={props.draft ? storedIdentity?.variant : props.variant}
+            onSelect={chooseModel}
+          />
+          <Show when={props.mode === "code"}>
+            <SessionAgentPicker
+              client={props.client}
+              directory={props.directory}
+              agent={agent()}
+              onSelect={chooseAgent}
+            />
+          </Show>
+          <Show when={running()}>
+            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+          </Show>
+          <Show
+            when={props.session && liveSessionID}
+            fallback={<p class="session-reader-hint">{t("reader.draft.hint")}</p>}
+          >
+            <ReaderContextUsage
+              client={props.client}
+              directory={props.directory}
+              sessionID={liveSessionID!}
+              session={latestSession()}
+              feed={feed}
+              busy={running()}
+            />
+          </Show>
+          <button
+            type="button"
+            class="gui-v2-button session-reader-send"
+            data-action="send-message"
+            data-state={sending() ? "sending" : undefined}
+            aria-busy={sending()}
+            disabled={sending() || !sendable() || !!unconfirmed()}
+            onClick={() => void send()}
+          >
+            {sending()
+              ? t("reader.sending")
+              : running() && busyDelivery() === "queue"
+                ? t("reader.enqueue")
+                : t("reader.send")}
+          </button>
+        </div>
+        <Show when={props.draft && prepared() && !sending() && !pendingRoute()}>
+          <div class="session-reader-draft-actions" data-slot="draft-session">
+            <button type="button" class="gui-v2-button" data-action="open-draft-session" onClick={openPrepared}>
+              {t("reader.openSession")}
+            </button>
+          </div>
+        </Show>
+        <Show when={unconfirmed()}>
+          {(item) => (
+            <div
+              class="session-reader-unconfirmed"
+              data-slot="unconfirmed"
+              data-state={item().status}
+              hidden={sending() && !sendError()}
+              role="group"
+              aria-label={t("reader.unconfirmed")}
+            >
+              <p class="session-reader-unconfirmed-label">{t("reader.unconfirmed")}</p>
+              <p class="session-reader-unconfirmed-text">{item().text}</p>
+              <Show when={item().files?.length}>
+                <p class="session-reader-unconfirmed-text">
+                  {item()
+                    .files?.map((f) => f.filename)
+                    .join(", ")}
+                </p>
+              </Show>
+              <div class="session-reader-unconfirmed-actions">
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="recover-send"
+                  disabled={sending() || hasText() || !!attachments.files().length || attachments.busy()}
+                  onClick={recoverUnconfirmed}
+                >
+                  {t("reader.recover")}
+                </button>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="discard-send"
+                  disabled={sending()}
+                  onClick={discardUnconfirmed}
+                >
+                  {t("reader.discard")}
+                </button>
+              </div>
+            </div>
+          )}
+        </Show>
+        <Show when={sendError()}>
+          {(message) => (
+            <p class="session-reader-error" data-slot="send-error" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <Show when={!sendError() && feed.lastError}>
+          {(error) => (
+            <p class="session-reader-error" data-slot="session-error" role="alert">
+              {error().message}
+            </p>
+          )}
+        </Show>
+      </div>
+      <Show when={props.homeContext}>
+        {(context) => (
+          <div class="workbench-home-context">
+            {soulPicker()}
+            {context()()}
+          </div>
+        )}
+      </Show>
+    </section>
+  )
+}

@@ -1,3 +1,4 @@
+import { InvalidResponseDataError } from "@ai-sdk/provider"
 import { FinishReason, LLMEvent, ProviderMetadata, ToolResultValue } from "@redcode-ai/llm"
 import { responsesIncompleteErrorMessage } from "@redcode-ai/llm/protocols/openai-responses"
 import { Effect, Schema } from "effect"
@@ -31,6 +32,13 @@ export function unparsedToolCallMessage(tool: string, reason: string) {
 type Result = Awaited<ReturnType<typeof streamText>>
 type AISDKEvent = Result["fullStream"] extends AsyncIterable<infer T> ? T : never
 
+export class MissingFinishReasonError extends Error {
+  constructor(cause: Error, readonly unexecutedCalls: ReadonlySet<string> | undefined) {
+    super("模型响应在收到结束标记前中断。", { cause })
+    this.name = "MissingFinishReasonError"
+  }
+}
+
 export function adapterState() {
   return {
     step: 0,
@@ -41,6 +49,8 @@ export function adapterState() {
     currentTextID: undefined as string | undefined,
     currentReasoningID: undefined as string | undefined,
     toolNames: {} as Record<string, string>,
+    invalidToolCallIDs: new Set<string>(),
+    sawRunnableToolCall: false,
     routedVia: undefined as string | undefined,
     routedViaPromise: undefined as Promise<void> | undefined,
     // 261014 Red 终态未完成追踪：当前 step 是否已有实报 step-finish（llm.ts 的估算
@@ -58,7 +68,7 @@ export function adapterState() {
 }
 
 // 260803 Red byte counters feed the interrupted-stream usage estimate in llm.ts.
-const byteLength = (text: string) => Buffer.byteLength(text, "utf8")
+const byteLength = (text: string) => Buffer.byteLength(text.toWellFormed(), "utf8")
 
 function finishReason(value: string | undefined): FinishReason {
   return Schema.is(FinishReason)(value) ? value : "unknown"
@@ -345,6 +355,11 @@ export function toLLMEvents(
 
     case "tool-call":
       return Effect.sync(() => {
+        if ("invalid" in event && event.invalid && !event.providerExecuted) {
+          state.invalidToolCallIDs.add(event.toolCallId)
+        } else {
+          state.sawRunnableToolCall = true
+        }
         state.toolNames[event.toolCallId] = event.toolName
         return [
           LLMEvent.toolCall({
@@ -359,6 +374,7 @@ export function toLLMEvents(
 
     case "tool-result":
       return Effect.sync(() => {
+        state.sawRunnableToolCall = true
         const name = state.toolNames[event.toolCallId] ?? "unknown"
         delete state.toolNames[event.toolCallId]
         return [
@@ -374,6 +390,7 @@ export function toLLMEvents(
 
     case "tool-error":
       return Effect.sync(() => {
+        if ("providerExecuted" in event && event.providerExecuted) state.sawRunnableToolCall = true
         // 261020 Red 哨兵调用（repair 钩子登记的未解析参数）换成可操作错误；原工具名优先取
         // tool-input-start 记下的名字（repair 不覆盖它），其余错误保持原样。
         const unparsed = unparsedCalls.get(event.toolCallId)
@@ -395,6 +412,14 @@ export function toLLMEvents(
       })
 
     case "error":
+      if (
+        InvalidResponseDataError.isInstance(event.error) &&
+        event.error.message === "Response stream ended without a finish reason."
+      ) {
+        return Effect.fail(
+          new MissingFinishReasonError(event.error, state.sawRunnableToolCall ? undefined : state.invalidToolCallIDs),
+        )
+      }
       return Effect.fail(event.error)
 
     case "abort":

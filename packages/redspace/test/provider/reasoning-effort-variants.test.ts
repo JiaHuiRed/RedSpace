@@ -99,6 +99,23 @@ describe("kimi 推理强度变体", () => {
     expect(variantsOf("kimi-k4")).toEqual(["low", "high", "max"])
   })
 })
+// 261204 Red MiniMax M4（opencode-go 实测）：思考不可关闭，reasoning_effort 五档全部 200；
+// 同一道题 max 约 1921 reasoning tokens、low 约 866，确认按档位加深。M3 仍走 thinking 开关。
+describe("MiniMax M4 推理强度变体", () => {
+  test("M4 暴露官方五档，不含 none", () => {
+    expect(variantsOf("minimax-m4")).toEqual(["low", "medium", "high", "xhigh", "max"])
+  })
+
+  test("OpenAI 兼容发 reasoningEffort，Anthropic 兼容发 effort", () => {
+    expect(ProviderTransform.variants(glm("minimax-m4"))["max"]).toEqual({ reasoningEffort: "max" })
+    expect(ProviderTransform.variants(glm("minimax-m4", "@ai-sdk/anthropic"))["max"]).toEqual({ effort: "max" })
+  })
+
+  test("M3 及更早版本不受影响", () => {
+    expect(variantsOf("minimax-m3")).toEqual(["none", "thinking"])
+    expect(variantsOf("minimax-m2")).toEqual([])
+  })
+})
 
 describe("GLM thinking 参数注入", () => {
   const options = (model: Provider.Model) =>

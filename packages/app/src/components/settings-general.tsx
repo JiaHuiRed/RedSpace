@@ -1303,7 +1303,7 @@ export const SettingsGeneral: Component<{ section?: GeneralSettingsSection }> = 
                   hideLabel
                   value={settings.userProfile.displayName()}
                   onChange={(value) => settings.userProfile.setDisplayName(value.trim())}
-                  placeholder="Your name"
+                  placeholder={language.t("settings.general.row.displayName.placeholder")}
                   spellcheck={false}
                   autocorrect="off"
                   class="text-12-regular"

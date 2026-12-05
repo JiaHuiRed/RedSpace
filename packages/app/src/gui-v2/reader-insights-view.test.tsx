@@ -1,0 +1,479 @@
+import { expect, test } from "bun:test"
+import type {
+  AssistantMessage,
+  Goal,
+  Message,
+  OpencodeClient,
+  Part,
+  Provider,
+  ProviderQuota,
+  Session,
+  Todo,
+  UserMessage,
+} from "@redcode-ai/sdk/v2/client"
+import { render } from "solid-js/web"
+import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
+import { buildReaderTurns } from "./reader-insights"
+import type { SessionFeedRow } from "./session-feed"
+
+const directory = "D:/gui-v2-view-test"
+const sessionID = "ses_view_test"
+
+function user(id: string, text: string, created = 1_000): SessionFeedRow {
+  return {
+    info: { id, sessionID, role: "user", time: { created } } as unknown as UserMessage,
+    parts: [{ id: `${id}_text`, sessionID, messageID: id, type: "text", text } as Part],
+  }
+}
+
+function assistant(input: {
+  id: string
+  parentID: string
+  output?: number
+  reasoning?: number
+  input?: number
+  context?: number
+  read?: number
+  miss?: number
+  write?: number
+  created?: number
+  firstChunk?: number
+  completed?: number
+  finish?: string
+  tools?: Array<{ id: string; tool: string; title: string; status?: "completed" | "running" | "pending" | "error" }>
+}): SessionFeedRow {
+  const created = input.created ?? 3_000
+  const firstChunk = input.firstChunk ?? created + 500
+  const completed = input.completed ?? firstChunk + 2_000
+  return {
+    info: {
+      id: input.id,
+      sessionID,
+      role: "assistant",
+      parentID: input.parentID,
+      modelID: "model-x",
+      providerID: "provider-x",
+      finish: input.finish ?? "stop",
+      time: { created, firstChunk, completed },
+      tokens: {
+        input: input.input ?? 0,
+        output: input.output ?? 100,
+        reasoning: input.reasoning ?? 0,
+        context: input.context,
+        cache: { read: input.read ?? 0, miss: input.miss ?? 0, write: input.write ?? 0 },
+      },
+      cost: 0,
+    } as unknown as AssistantMessage,
+    parts: (input.tools ?? []).map(
+      (tool) =>
+        ({
+          id: tool.id,
+          sessionID,
+          messageID: input.id,
+          type: "tool",
+          callID: `${tool.id}_call`,
+          tool: tool.tool,
+          state: {
+            status: tool.status ?? "completed",
+            input: {},
+            output: "ok",
+            title: tool.title,
+            metadata: {},
+            time: { start: 1, end: 2 },
+          },
+        }) as unknown as Part,
+    ),
+  }
+}
+
+function provider(): Provider {
+  return {
+    id: "provider-x",
+    name: "Provider X",
+    models: {
+      "model-x": { id: "model-x", name: "Model X", limit: { context: 200_000 }, cost: { currency: "CNY" } },
+    },
+  } as unknown as Provider
+}
+
+function session(extra: Record<string, unknown> = {}): Session {
+  return {
+    id: sessionID,
+    directory,
+    title: "Test session",
+    time: { created: 1_000, updated: 9_000 },
+    model: { id: "model-x", providerID: "provider-x" },
+    tokens: {
+      input: 1_000,
+      output: 500,
+      reasoning: 0,
+      cache: { read: 0, write: 0 },
+    },
+    costCny: 1,
+    costUsd: 0.5,
+    summary: { additions: 3, deletions: 1, files: 2 },
+    ...extra,
+  } as unknown as Session
+}
+
+function client(overrides: Record<string, unknown> = {}): OpencodeClient {
+  return {
+    config: {
+      providers: async () => ({ data: { providers: [provider()] } }),
+      get: async () => ({ data: { plugin: ["my-plugin"] } }),
+    },
+    session: {
+      children: async () => ({ data: [] }),
+      todo: async () => ({ data: [] }),
+      goal: async () => ({ data: undefined }),
+      summarize: async () => ({ data: true }),
+    },
+    provider: { quota: async () => ({ data: [] }) },
+    mcp: { status: async () => ({ data: {} }) },
+    lsp: { status: async () => ({ data: [] }) },
+    ...overrides,
+  } as unknown as OpencodeClient
+}
+
+function mount(ui: () => unknown) {
+  const root = document.createElement("div")
+  document.body.append(root)
+  const dispose = render(ui as never, root)
+  return { root, dispose }
+}
+
+async function waitFor(assertion: () => boolean, label: string) {
+  const deadline = Date.now() + 8000
+  while (Date.now() < deadline) {
+    if (assertion()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+function openCapsules(root: HTMLElement) {
+  if (root.querySelector('[data-component="reader-capsules"][data-open="false"]')) {
+    ;(root.querySelector('[data-action="open-capsules"]') as HTMLButtonElement).click()
+  }
+}
+
+test("context usage shows the real window/limit, first token and decode rate, then confirms real compression", async () => {
+  const calls: unknown[] = []
+  const fake = client({
+    session: {
+      summarize: async (params: unknown) => {
+        calls.push(params)
+        return { data: true }
+      },
+    },
+  })
+  const rows = [
+    assistant({
+      id: "asst_ring",
+      parentID: "msg_ring",
+      input: 100_000,
+      output: 100,
+      context: 100_000,
+      read: 90_000,
+      miss: 10_000,
+    }),
+  ]
+  const view = mount(() => (
+    <ReaderContextUsage
+      client={fake}
+      directory={directory}
+      sessionID={sessionID}
+      rows={rows}
+      session={session()}
+    />
+  ))
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!
+    await waitFor(() => trigger.getAttribute("data-limit") === "200000", "provider limit")
+    expect(trigger.getAttribute("data-window")).toBe("100000")
+    expect(trigger.getAttribute("data-usage")).toBe("50")
+    // 设计稿的常驻行：有数据就不点圈也能看到首字/解码。
+    const vitals = view.root.querySelector('[data-slot="context-vitals"]')!
+    expect(vitals.textContent).toContain("500ms")
+    expect(vitals.textContent).toContain("50 tok/s")
+
+    trigger.click()
+    const windowValue = view.root.querySelector('[data-slot="context-window-value"]')!
+    expect(windowValue.textContent).toContain("100,000")
+    expect(windowValue.textContent).toContain("200,000")
+    expect(windowValue.textContent).toContain("50%")
+    expect(view.root.querySelector('[data-slot="context-first-token"]')?.textContent).toBe("500ms")
+    expect(view.root.querySelector('[data-slot="context-decode-rate"]')?.textContent).toBe("50 tok/s")
+
+    ;(view.root.querySelector('[data-action="compact-context"]') as HTMLButtonElement).click()
+    expect(view.root.textContent).toContain("Confirm compaction")
+    ;(view.root.querySelector('[data-action="cancel-compact-context"]') as HTMLButtonElement).click()
+    expect(calls).toHaveLength(0)
+
+    ;(view.root.querySelector('[data-action="compact-context"]') as HTMLButtonElement).click()
+    ;(view.root.querySelector('[data-action="confirm-compact-context"]') as HTMLButtonElement).click()
+    await waitFor(() => calls.length === 1, "summarize call")
+    expect(calls[0]).toEqual({
+      sessionID,
+      directory,
+      providerID: "provider-x",
+      modelID: "model-x",
+      background: true,
+    })
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("a rejected provider catalog reports an unknown limit instead of inventing one", async () => {
+  const fake = client({
+    config: {
+      providers: async () => {
+        throw new Error("rejected")
+      },
+      get: async () => ({ data: {} }),
+    },
+  })
+  const view = mount(() => (
+    <ReaderContextUsage
+      client={fake}
+      directory={directory}
+      sessionID={sessionID}
+      rows={[assistant({ id: "asst_unknown", parentID: "msg_unknown", context: 100_000 })]}
+      session={session()}
+    />
+  ))
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!
+    await waitFor(() => trigger.getAttribute("data-limit-unknown") === "true", "unknown limit")
+    trigger.click()
+    expect(view.root.querySelector('[data-slot="context-window-value"]')?.textContent).toContain("Limit unknown")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("a catalog-changed event refreshes the visible window limit", async () => {
+  let contextLimit = 200_000
+  const fake = client({
+    config: {
+      providers: async () => ({
+        data: {
+          providers: [
+            {
+              id: "provider-x",
+              name: "Provider X",
+              models: {
+                "model-x": { name: "Model X", limit: { context: contextLimit }, cost: { currency: "CNY" } },
+              },
+            },
+          ],
+        },
+      }),
+      get: async () => ({ data: {} }),
+    },
+  })
+  const view = mount(() => (
+    <ReaderContextUsage
+      client={fake}
+      directory={directory}
+      sessionID={sessionID}
+      rows={[assistant({ id: "asst_catalog", parentID: "msg_catalog", context: 100_000 })]}
+      session={session()}
+    />
+  ))
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!
+    await waitFor(() => trigger.getAttribute("data-limit") === "200000", "initial limit")
+    contextLimit = 400_000
+    window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+    await waitFor(() => trigger.getAttribute("data-limit") === "400000", "refreshed limit")
+    expect(trigger.getAttribute("data-usage")).toBe("25")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("capsules read cumulative usage from the session ledger, not the loaded rows", async () => {
+  const child = {
+    id: "ses_child",
+    tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+    costCny: 0.25,
+  } as unknown as Session
+  const todos: Todo[] = [
+    { content: "First", status: "completed", priority: "high" },
+    { content: "Second", status: "in_progress", priority: "medium" },
+  ]
+  const goal: Goal = { text: "Ship it", status: "active", tokens_used: 1_234, turn_count: 2 }
+  const quota: ProviderQuota = {
+    providerID: "provider-x",
+    planType: "Plus",
+    capturedAt: 1,
+    primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
+    secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
+  }
+  const jumps: string[] = []
+  let reviews = 0
+  const fake = client({
+    config: {
+      providers: async () => ({ data: { providers: [provider()] } }),
+      get: async () => ({ data: { plugin: ["my-plugin"] } }),
+    },
+    session: {
+      children: async () => ({ data: [child] }),
+      todo: async () => ({ data: todos }),
+      goal: async () => ({ data: goal }),
+      summarize: async () => ({ data: true }),
+    },
+    provider: { quota: async () => ({ data: [quota] }) },
+    mcp: { status: async () => ({ data: { one: { status: "connected" }, two: { status: "failed" } } }) },
+    lsp: { status: async () => ({ data: [{ id: "lsp", name: "LSP", status: "connected" }] }) },
+  })
+  const rows = [
+    user("msg_user", "hello"),
+    assistant({
+      id: "asst_reply",
+      parentID: "msg_user",
+      input: 9_999_999,
+      context: 9_999_999,
+      output: 1,
+      read: 0,
+      miss: 9_999_999,
+    }),
+  ]
+  const view = mount(() => (
+    <ReaderCapsules
+      client={fake}
+      directory={directory}
+      sessionID={sessionID}
+      rows={rows}
+      session={session()}
+      onJump={(messageID) => jumps.push(messageID)}
+      onReview={() => reviews++}
+    />
+  ))
+  try {
+    openCapsules(view.root)
+    const total = () => view.root.querySelector('[data-slot="cumulative-total"]')
+    await waitFor(() => total() !== null && total()!.getAttribute("data-empty") === null, "cumulative total")
+    const totalDetails = total()!.closest("details")!
+    expect(totalDetails.textContent).toContain("1,500")
+    expect(totalDetails.textContent).toContain("150")
+    expect(totalDetails.textContent).not.toContain("9,999,999")
+
+    await waitFor(
+      () => view.root.querySelector('[data-slot="total-cost"]')?.getAttribute("data-empty") === null,
+      "cost",
+    )
+    expect(view.root.querySelector('[data-slot="total-cost"]')?.textContent).toContain("1.25")
+    await waitFor(
+      () => view.root.querySelector('[data-slot="quota-peak"]')?.getAttribute("data-empty") === null,
+      "quota",
+    )
+    expect(view.root.querySelector('[data-slot="quota-peak"]')?.textContent).toBe("72%")
+
+    ;(view.root.querySelector('[data-tab="outline"]') as HTMLButtonElement).click()
+    await waitFor(() => view.root.querySelector('[data-action="jump-turn"]') !== null, "outline")
+    ;(view.root.querySelector('[data-action="jump-turn"]') as HTMLButtonElement).click()
+    expect(jumps).toEqual(["msg_user"])
+
+    // 窄窗跳转后胶囊会收回入口；测试 DOM 没有真实宽度，显式再打开。
+    openCapsules(view.root)
+    ;(view.root.querySelector('[data-tab="plan"]') as HTMLButtonElement).click()
+    await waitFor(() => view.root.textContent?.includes("Ship it") ?? false, "plan goal")
+    expect(view.root.textContent).toContain("First")
+
+    ;(view.root.querySelector('[data-tab="review"]') as HTMLButtonElement).click()
+    ;(view.root.querySelector('[data-action="review-changes"]') as HTMLButtonElement).click()
+    expect(reviews).toBe(1)
+
+    ;(view.root.querySelector('[data-tab="context"]') as HTMLButtonElement).click()
+    const raw = Array.from(view.root.querySelectorAll("details")).find((entry) =>
+      entry.textContent?.includes("Raw messages"),
+    )!
+    raw.open = true
+    raw.dispatchEvent(new Event("toggle"))
+    await waitFor(() => (raw.textContent?.includes("msg_user") ?? false), "raw message content")
+
+    ;(view.root.querySelector('[data-tab="status"]') as HTMLButtonElement).click()
+    await waitFor(
+      () => view.root.querySelector('[data-slot="status-mcp"]')?.textContent?.includes("1 / 2") ?? false,
+      "mcp status",
+    )
+    expect(view.root.querySelector('[data-slot="status-lsp"]')?.textContent).toContain("1")
+    expect(view.root.querySelector('[data-slot="status-plugins"]')?.textContent).toContain("1")
+
+    await waitFor(() => view.root.querySelector('[data-slot="plan-capsule"]') !== null, "plan capsule")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("capsules report unknown subagents instead of presenting a session-only total", async () => {
+  const fake = client({
+    session: {
+      children: async () => {
+        throw new Error("rejected")
+      },
+      todo: async () => ({ data: [] }),
+      goal: async () => ({ data: undefined }),
+      summarize: async () => ({ data: true }),
+    },
+  })
+  const view = mount(() => (
+    <ReaderCapsules client={fake} directory={directory} sessionID={sessionID} rows={[]} session={session()} />
+  ))
+  try {
+    openCapsules(view.root)
+    const total = () => view.root.querySelector('[data-slot="cumulative-total"]')
+    await waitFor(() => total() !== null, "cumulative row")
+    expect(total()!.getAttribute("data-empty")).toBe("true")
+    expect(view.root.textContent).toContain("Subagent usage is unknown")
+    expect(view.root.querySelector('[data-slot="total-cost"]')?.getAttribute("data-empty")).toBe("true")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("turn stats use the whole turn duration and let a tool jump to its original record", () => {
+  const rows = [
+    user("msg_turn", "go", 1_000),
+    assistant({
+      id: "asst_one",
+      parentID: "msg_turn",
+      created: 1_100,
+      completed: 1_500,
+      finish: "tool-calls",
+      tools: [{ id: "tool_one", tool: "read", title: "read file" }],
+    }),
+    assistant({
+      id: "asst_two",
+      parentID: "msg_turn",
+      created: 2_000,
+      completed: 4_500,
+      finish: "stop",
+      tools: [{ id: "tool_two", tool: "bash", title: "run tests" }],
+    }),
+  ]
+  const turn = buildReaderTurns(rows)[0]!
+  const jumps: Array<[string, string]> = []
+  const view = mount(() => (
+    <ReaderTurnStats turn={turn} onTool={(messageID, partID) => jumps.push([messageID, partID])} />
+  ))
+  try {
+    expect(view.root.textContent).toContain("3.5s")
+    expect(view.root.textContent).toContain("2 tool calls")
+    const buttons = view.root.querySelectorAll<HTMLButtonElement>('[data-action="open-turn-tool"]')
+    expect(buttons).toHaveLength(2)
+    buttons[1]!.click()
+    expect(jumps).toEqual([["asst_two", "tool_two"]])
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})

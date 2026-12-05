@@ -11,7 +11,7 @@ export type DialogConfirmProps = {
   message: string
   onConfirm?: () => void
   onCancel?: () => void
-  label?: string
+  label?: string | { confirm?: string; cancel?: string }
 }
 
 export type DialogConfirmResult = boolean | undefined
@@ -22,6 +22,11 @@ export function DialogConfirm(props: DialogConfirmProps) {
   const [store, setStore] = createStore({
     active: "confirm" as "confirm" | "cancel",
   })
+  // 261203 Red label 兼容两种形态：旧调用传字符串仍只改取消按钮，对象形态可分别命名。
+  const label = (key: "confirm" | "cancel") => {
+    if (typeof props.label === "string") return key === "cancel" ? props.label : key
+    return props.label?.[key] ?? key
+  }
 
   useBindings(() => ({
     bindings: [
@@ -80,7 +85,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
               }}
             >
               <text fg={key === store.active ? theme.selectedListItemText : theme.textMuted}>
-                {Locale.titlecase(key === "cancel" ? (props.label ?? key) : key)}
+                {Locale.titlecase(label(key))}
               </text>
             </box>
           )}
@@ -90,7 +95,7 @@ export function DialogConfirm(props: DialogConfirmProps) {
   )
 }
 
-DialogConfirm.show = (dialog: DialogContext, title: string, message: string, label?: string) => {
+DialogConfirm.show = (dialog: DialogContext, title: string, message: string, label?: DialogConfirmProps["label"]) => {
   return new Promise<DialogConfirmResult>((resolve) => {
     dialog.replace(
       () => (

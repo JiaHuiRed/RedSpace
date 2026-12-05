@@ -36,10 +36,12 @@ redcode serve --cors http://localhost:5173 --cors https://app.example.com
 
 ### Authentication
 
-Set `OPENCODE_SERVER_PASSWORD` to protect the server with HTTP basic auth. The username defaults to `redcode`, or set `OPENCODE_SERVER_USERNAME` to override it. This applies to both `redcode serve` and `redcode web`.
+Set `REDCODE_SERVER_PASSWORD` to protect the server with HTTP basic auth. The username defaults to `redcode`; set `REDCODE_SERVER_USERNAME` to change it. This applies to both `redcode serve` and `redcode web`.
+
+When you bind to a non-loopback address such as `--hostname 0.0.0.0` without `REDCODE_SERVER_PASSWORD`, RedCode generates a random password for that launch and prints it to stderr. Use that password when connecting, or set the variable yourself to pin one. Setting the variable to an empty string explicitly refuses to listen on a non-loopback address. Loopback binds remain unauthenticated.
 
 ```bash
-OPENCODE_SERVER_PASSWORD=your-password redcode serve
+REDCODE_SERVER_PASSWORD=your-password redcode serve
 ```
 
 ---

@@ -63,7 +63,6 @@ export const ChatComposerTools: Component<{
             <ModelEffortPicker
               open={open}
               providers={providers.connected}
-              recentModels={() => models.recent.list().map(models.find)}
               catalog={props.catalog}
               currentModel={() => props.model}
               onModelSelect={(picked) => {

@@ -219,7 +219,6 @@ export function ModelSelectorPopover(props: {
           <ModelEffortPicker
             open={() => store.open}
             providers={providers.connected}
-            recentModels={model.recent}
             catalog={model}
             currentModel={currentKey}
             onModelSelect={(picked) => {

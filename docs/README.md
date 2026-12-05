@@ -13,6 +13,8 @@
 | `previews/`   | 可交互设计稿与单页 HTML 预览                                                           |
 | `assets/`     | 截图与品牌素材                                                           |
 
+[GUI V2 总纲与施工账本](plans/2026-12-04-gui-v2.md)：完整前端的迁移范围、G01–G10 TODO、当前证据和回退条件。[会话渲染调查](notes/proposed/architecture/2026-12-04-session-rendering.md)保留三仓源码对照。
+
 两个留在根下的配置属于运行时契约，不进分类目录：
 
 - `injection-registry.jsonc` — 注入项登记表，`script/check-injection-registry.ts` 读取

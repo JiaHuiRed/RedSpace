@@ -1,0 +1,255 @@
+/*
+ * GUI V2 右栏 HTML 预览：只管本组件的局部样式，只用 ui/v2 主题 token。
+ * 预览页自身永远白底，跟浏览器观感一致；外框留给右栏容器。
+ */
+[data-component="html-preview-pane"] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-htmlpreview-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px 4px;
+}
+
+.gui-v2-htmlpreview-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.gui-v2-htmlpreview-close,
+.gui-v2-htmlpreview-reload {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.gui-v2-htmlpreview-close:hover,
+.gui-v2-htmlpreview-reload:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-htmlpreview-close:focus-visible,
+.gui-v2-htmlpreview-reload:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-htmlpreview-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-htmlpreview-open {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.gui-v2-htmlpreview-open:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-htmlpreview-open:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-htmlpreview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-htmlpreview-recent {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-htmlpreview-recent-title {
+  flex: none;
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.gui-v2-htmlpreview-recent-list {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.gui-v2-htmlpreview-recent-item {
+  max-width: 140px;
+  overflow: hidden;
+  padding: 1px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gui-v2-htmlpreview-recent-item:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-htmlpreview-recent-item[data-source="local"] {
+  border-style: dashed;
+}
+
+.gui-v2-htmlpreview-recent-item:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-htmlpreview-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gui-v2-htmlpreview-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px 14px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gui-v2-htmlpreview-empty p {
+  margin: 0;
+}
+
+.gui-v2-htmlpreview-empty-title {
+  color: var(--v2-text-text-base);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gui-v2-htmlpreview-empty-hint {
+  max-width: 36em;
+}
+
+.gui-v2-htmlpreview-state {
+  flex: none;
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gui-v2-htmlpreview-error {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-htmlpreview-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-htmlpreview-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gui-v2-htmlpreview-notice {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-state-bg-warning);
+  color: var(--v2-state-fg-warning);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-htmlpreview-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 180px;
+  border: 0;
+  background: #fff;
+}
+
+.gui-v2-htmlpreview-isolation {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px 6px;
+  border-top: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .gui-v2-htmlpreview-bar {
+    flex-wrap: wrap;
+  }
+}

@@ -231,14 +231,15 @@ const sourceMessages = Array.from({ length: 12 }, (_, index) => [
 
 function renderable(part: MessagePart) {
   if (part.type === "tool" && part.tool === "todowrite") return false
-  if (part.type === "text") return !!part.text.trim()
-  if (part.type === "reasoning") return !!part.text.trim()
+  if (part.type === "text" || part.type === "reasoning") return !!part.text?.trim()
   return part.type !== "step-start" && part.type !== "step-finish" && part.type !== "patch"
 }
 
 function orderedParts(message: Message) {
   return message.parts.slice().sort((a, b) => a.id.localeCompare(b.id))
 }
+
+const messagesBySession: Record<string, Message[]> = { [sourceID]: sourceMessages, [targetID]: targetMessages }
 
 export const fixture = {
   directory,
@@ -283,7 +284,7 @@ export const fixture = {
   ],
   sourceID,
   targetID,
-  messages: { [sourceID]: sourceMessages, [targetID]: targetMessages },
+  messages: messagesBySession,
   expected: {
     sourceTitle: "Uncommitted changes inquiry",
     targetTitle: "Example Game: sample jump movement & sample physics analysis",
@@ -298,8 +299,7 @@ export const fixture = {
   },
 }
 
-export function pageMessages(sessionID: string, limit: number, before?: string) {
-  const messages = fixture.messages[sessionID as keyof typeof fixture.messages] ?? []
+function pageOf(messages: Message[], limit: number, before?: string) {
   const end = before
     ? Math.max(
         0,
@@ -310,5 +310,166 @@ export function pageMessages(sessionID: string, limit: number, before?: string) 
   return {
     items: messages.slice(start, end),
     cursor: start > 0 ? messages[start]!.info.id : undefined,
+  }
+}
+
+export function pageMessages(sessionID: string, limit: number, before?: string) {
+  const messages = fixture.messages[sessionID] ?? []
+  return pageOf(messages, limit, before)
+}
+
+// ---------------------------------------------------------------------------
+// M0 frozen rendering samples (261204 Red)
+//
+// Two sanitized synthetic histories for the V1 Chromium session page. They are
+// built only when createRenderingBaseline(kind) is called from the heavy test
+// body; importing this fixture for the daily smoke suite costs nothing extra.
+// The data is deterministic (no random, no clock), so the message/part counts
+// and UTF-8 JSON bytes below stay frozen. User/assistant/part identity and
+// paging cursors use the same helpers and id scheme as the rest of the fixture.
+// ---------------------------------------------------------------------------
+
+const manyTurnsID = "ses_smoke_many_turns"
+const giantTurnID = "ses_smoke_giant_turn"
+const manyTurnsCount = 500
+const giantToolCount = 100
+
+function shortTurnText(role: "user" | "assistant", turnIndex: number, length: number) {
+  const marker = `turn ${String(turnIndex + 1).padStart(3, "0")} ${role}`
+  return `${marker} ${lorem(turnIndex * 37 + (role === "user" ? 0 : 11), length - marker.length - 1)}`
+}
+
+function shortTurn(turnIndex: number): Message[] {
+  const index = 2000 + turnIndex
+  const user = userMessage(manyTurnsID, index, 0)
+  user.parts[0]!.text = shortTurnText("user", turnIndex, 64)
+  const assistant = assistantMessage(manyTurnsID, index, user.info.id, [
+    { id: id("prt_text_0", index), type: "text", text: shortTurnText("assistant", turnIndex, 72) },
+  ])
+  return [user, assistant]
+}
+
+function giantTurn(): Message[] {
+  const index = 3000
+  const user = userMessage(giantTurnID, index, 0)
+  user.parts[0]!.text = `giant turn user ${lorem(index, 96)}`
+  const tools = Array.from({ length: giantToolCount }, (_, toolIndex) =>
+    toolPart(
+      index,
+      toolIndex,
+      "read",
+      {
+        filePath: `src/generated/giant/file-${String(toolIndex + 1).padStart(3, "0")}.ts`,
+        offset: 0,
+        limit: 120,
+      },
+      240 + (toolIndex % 5) * 80,
+    ),
+  )
+  const intro: MessagePart = {
+    id: id("prt_text_intro", index),
+    type: "text",
+    text: `giant turn intro ${lorem(index, 160)}`,
+  }
+  const tail: MessagePart = {
+    // Also replayed through the real desktop sidecar: PartID must start with "prt".
+    // Same UTF-8 length and final sort position as the original browser-only ID.
+    id: `prt_zend_tail_${index}`,
+    type: "text",
+    text: `giant turn tail ${lorem(index, 180)}`,
+  }
+  const assistant = assistantMessage(giantTurnID, index, user.info.id, [intro, ...tools, tail])
+  return [user, assistant]
+}
+
+function sampleStats(messages: Message[]) {
+  return {
+    messages: messages.length,
+    parts: messages.reduce((total, message) => total + message.parts.length, 0),
+    jsonBytes: new TextEncoder().encode(JSON.stringify(messages)).byteLength,
+  }
+}
+
+// Frozen after `bun -e "import { createRenderingBaseline } from './e2e/smoke/session-timeline.fixture'; ..."`.
+// Change the sample only together with these numbers; the baseline spec asserts equality.
+export const frozenRenderingSizes = {
+  manyTurns: { turns: manyTurnsCount, messages: 1000, parts: 1000, jsonBytes: 558_910 },
+  giantTurn: { turns: 1, messages: 2, parts: 103, jsonBytes: 81_829 },
+} as const
+
+const baselineSession = (id: string, slug: string, title: string, created: number) => ({
+  id,
+  slug,
+  projectID,
+  directory,
+  title,
+  version: "dev",
+  time: { created, updated: created },
+})
+
+function createManyTurns() {
+  const messages = Array.from({ length: manyTurnsCount }, (_, turnIndex) => shortTurn(turnIndex)).flat()
+  const last = messages.at(-1)!
+  return {
+    kind: "manyTurns" as const,
+    sessionID: manyTurnsID,
+    session: baselineSession(manyTurnsID, "many-turns", "Rendering baseline: 500 short turns", 1700000000600),
+    turns: manyTurnsCount,
+    messages,
+    stats: sampleStats(messages),
+    page: (limit: number, before?: string) => pageOf(messages, limit, before),
+    expected: {
+      firstUserID: messages[0]!.info.id,
+      lastUserID: messages.at(-2)!.info.id,
+      lastAssistantID: last.info.id,
+      tailPartID: last.parts[0]!.id,
+      tailText: last.parts[0]!.text!,
+      draft: "baseline draft for 500 short turns",
+    },
+  }
+}
+
+function createGiantTurn() {
+  const messages = giantTurn()
+  const assistant = messages.at(-1)!
+  const tail = assistant.parts.at(-1)!
+  return {
+    kind: "giantTurn" as const,
+    sessionID: giantTurnID,
+    session: baselineSession(
+      giantTurnID,
+      "giant-turn",
+      "Rendering baseline: one turn with 100 tool results",
+      1700000000700,
+    ),
+    turns: 1,
+    messages,
+    stats: sampleStats(messages),
+    page: (limit: number, before?: string) => pageOf(messages, limit, before),
+    expected: {
+      toolPartIDs: assistant.parts.filter((part) => part.type === "tool").map((part) => part.id),
+      tailPartID: tail.id,
+      tailText: tail.text!,
+      draft: "baseline draft for one giant turn",
+    },
+  }
+}
+
+type SampleFor<K extends "manyTurns" | "giantTurn"> = K extends "manyTurns"
+  ? ReturnType<typeof createManyTurns>
+  : ReturnType<typeof createGiantTurn>
+
+export function createRenderingBaseline<K extends "manyTurns" | "giantTurn">(kind: K) {
+  const sample = (kind === "manyTurns" ? createManyTurns() : createGiantTurn()) as SampleFor<K>
+  return {
+    directory,
+    project: fixture.project,
+    provider: fixture.provider,
+    sessions: [...fixture.sessions, sample.session],
+    sample,
+    pageMessages(sessionID: string, limit: number, before?: string) {
+      if (sessionID === sample.sessionID) return pageOf(sample.messages, limit, before)
+      return pageMessages(sessionID, limit, before)
+    },
   }
 }

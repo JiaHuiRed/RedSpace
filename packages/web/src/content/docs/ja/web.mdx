@@ -20,10 +20,10 @@ redcode web
 これにより、利用可能なランダムなポートを使用して `127.0.0.1` でローカルサーバーが起動され、デフォルトのブラウザで RedCode が自動的に開きます。
 
 :::caution
-`OPENCODE_SERVER_PASSWORD` が設定されていない場合、サーバーは保護されません。これはローカルで使用する場合には問題ありませんが、ネットワークアクセス用に設定する必要があります。
+`REDCODE_SERVER_PASSWORD` が設定されていない場合、ループバックでの利用は認証なしのままです。`--hostname 0.0.0.0` のような非ループバックアドレスにバインドする場合、RedCode はその起動用にランダムなパスワードを生成してターミナルに表示します。変数を設定するとパスワードを固定できます。
 :::
 :::tip[Windows ユーザー]
-最高のエクスペリエンスを得るには、PowerShell ではなく [WSL](/docs/windows-wsl) から `redcode web` を実行します。これにより、ファイルシステムへの適切なアクセスとターミナルの統合が保証されます。
+最高のエクスペリエンスを得るには、PowerShell ではなく [WSL](/docs/windows-wsl) から `bun dev web` を実行します。これにより、ファイルシステムへの適切なアクセスとターミナルの統合が保証されます。
 :::
 
 ---
@@ -81,13 +81,13 @@ redcode web --cors https://example.com
 
 ### 認証
 
-アクセスを保護するには、`OPENCODE_SERVER_PASSWORD` 環境変数を使用してパスワードを設定します。
+アクセスを保護するには、`REDCODE_SERVER_PASSWORD` 環境変数を使用してパスワードを設定します。
 
 ```bash
-OPENCODE_SERVER_PASSWORD=secret redcode web
+REDCODE_SERVER_PASSWORD=secret redcode web
 ```
 
-ユーザー名のデフォルトは `redcode` ですが、`OPENCODE_SERVER_USERNAME` で変更できます。
+ユーザー名のデフォルトは `redcode` ですが、`REDCODE_SERVER_USERNAME` で変更できます。非ループバックアドレスにバインドする際にパスワードを未設定にすると、その起動用のランダムなパスワードが生成されます。空文字に設定すると待ち受けを拒否します。
 
 ---
 

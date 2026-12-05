@@ -8,9 +8,10 @@ import { PINCH_ZOOM_ENABLED_KEY } from "./constants"
 import { resolveExternalURL } from "./external-url"
 import { exportDebugLogs, write as writeLog, writeCrashReport, writeResourceSnapshot } from "./logging"
 import { allowRendererPermissions } from "./renderer-permissions"
-import { isTrustedRendererUrl, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
+import { isTrustedRendererUrl, rendererEntry, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
 import { getStore } from "./store"
 import { createUnresponsiveSampler } from "./unresponsive"
+import { windowDisplayState } from "./window-display-state"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -114,6 +115,13 @@ export function getMainWindows() {
   return BrowserWindow.getAllWindows().filter((win) => mainWindows.has(win))
 }
 
+// 261205 Red GUI V2 审计 F14：原生显示生命周期是唯一可信来源（遮挡计算仍按旧补偿关闭）。
+// 窗口隐藏到托盘、最小化、还原后都推一次全量状态，renderer 不需要猜可见性。
+export function sendWindowDisplayState(win: BrowserWindow) {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) return
+  win.webContents.send("window-display-state", windowDisplayState(win))
+}
+
 export function createMainWindow() {
   const state = windowState({
     defaultWidth: 1280,
@@ -160,6 +168,15 @@ export function createMainWindow() {
   allowRendererPermissions(win.webContents.session, getMainWindows)
   wireWindowRecovery(win, "main")
   wireNavigationPolicy(win)
+  // 261205 Red GUI V2 审计 F14/F16：显示状态与最大化/还原跟随真实窗口状态，而不是只看
+  // `document.hidden`（遮挡计算仍禁用）或本地 toggle 猜测。
+  const publishDisplayState = () => sendWindowDisplayState(win)
+  win.on("minimize", publishDisplayState)
+  win.on("restore", publishDisplayState)
+  win.on("show", publishDisplayState)
+  win.on("hide", publishDisplayState)
+  win.on("maximize", publishDisplayState)
+  win.on("unmaximize", publishDisplayState)
 
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const { responseHeaders = {} } = details
@@ -168,7 +185,7 @@ export function createMainWindow() {
   })
 
   state.manage(win)
-  void win.loadURL(rendererPage("index.html"))
+  void win.loadURL(rendererPage(rendererEntry()))
   wireZoom(win)
 
   win.once("ready-to-show", () => {

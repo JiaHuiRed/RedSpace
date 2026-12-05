@@ -61,7 +61,12 @@ test("Code workspace puts the composer below usage and caps only unfiltered idle
   await search.fill("Code task 00")
   await expect(cards).toHaveCount(1)
   await expect(cards.first()).toContainText("Code task 00")
-  await search.clear()
+  await search.fill("no-such-session")
+  await expect(board.getByText("No matching sessions")).toBeVisible()
+  await expect(board.getByRole("button", { name: "New session" })).toHaveCount(0)
+  await board.getByRole("button", { name: "Clear search" }).click()
+  await expect(search).toBeFocused()
+  await expect(cards).toHaveCount(9)
   await expect(page).toHaveURL(/\/$/)
   expect(created).toHaveLength(0)
   await expect(composer.locator('[data-action="prompt-model"]')).toContainText("Claude Opus 4.6")
@@ -80,6 +85,31 @@ test("the old new-session URL opens the same workspace and preserves its deep-li
   await page.goto(`${homeEntry}?prompt=Carry%20this%20draft`)
   await expect(page.locator('[data-component="home-compose-section"] [data-component="prompt-input"]')).toHaveText("Carry this draft")
   await expect(page.locator('[data-component="home-board-section"]')).toBeVisible()
+})
+
+test("saving a custom provider reports a configuration save, not a verified connection", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  await page.goto("/")
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  await page.getByRole("button", { name: "Providers", exact: true }).click()
+  await page
+    .locator('[data-component="custom-provider-section"]')
+    .getByRole("button", { name: "Connect", exact: true })
+    .click()
+  const form = page.getByRole("dialog").last()
+  await form.getByRole("textbox", { name: "Provider ID", exact: true }).fill("custom-smoke")
+  await form.getByRole("textbox", { name: "Display name", exact: true }).fill("Smoke Provider")
+  await form.getByRole("textbox", { name: "Base URL", exact: true }).fill("https://example.invalid/v1")
+  await form.getByRole("textbox", { name: "ID", exact: true }).fill("smoke-model")
+  await form.getByRole("textbox", { name: "Name", exact: true }).fill("Smoke Model")
+
+  const saved = page.waitForRequest(
+    (request) => request.method() === "PATCH" && new URL(request.url()).pathname === "/global/config",
+  )
+  await form.getByRole("button", { name: "Submit", exact: true }).click()
+  await saved
+  await expect(page.getByText("Saved configuration for Smoke Provider", { exact: true })).toBeVisible()
+  await expect(page.getByText("Smoke Provider connected", { exact: true })).toHaveCount(0)
 })
 
 // 261123 Red RS-0204-04：列宽此前固定 355/720 + shrink-0，父列 max-w-full 缩窄时溢出，
@@ -315,6 +345,7 @@ test("workspaces can be searched and collapsed without leaving Code", async ({ p
   await page.goto("/")
   const toggle = page.locator('[data-action="home-projects-toggle"]')
   const filter = page.locator('[data-action="home-projects-search"]')
+  await expect(toggle).toHaveAccessibleName("Browse workspaces 2")
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await toggle.click()
   await expect(filter).toBeVisible()

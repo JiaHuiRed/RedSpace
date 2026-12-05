@@ -1,0 +1,90 @@
+/*
+ * GUI V2 模型选择弹层（session-model.tsx）。展示本体复用 V1 的 model-effort-picker
+ * 视图，这里只做两件事：把 V1 的语义 token 映射到 V2 主题，以及给弹层/额度提示补
+ * V2 外壳需要的定位与间距。V1 侧不加载本文件。
+ */
+
+.gui-v2-mep-popover,
+.gui-v2-model-quota-hint {
+  /* model-effort-picker.css 用到的 V1 语义 token → V2 主题 token */
+  --text-strong: var(--v2-text-text-base);
+  --text-base: var(--v2-text-text-base);
+  --text-weak: var(--v2-text-text-muted);
+  --chat-hover: var(--v2-overlay-simple-overlay-hover);
+  --surface-base-hover: var(--v2-overlay-simple-overlay-hover);
+  --surface-raised-stronger-non-alpha: var(--v2-background-bg-layer-01);
+  --surface-raised-base: var(--v2-background-bg-layer-01);
+  --border-focus: var(--v2-border-border-focus);
+  --border-weak-base: var(--v2-border-border-muted);
+  --border-strong-base: var(--v2-border-border-strong);
+}
+
+/* 弹层改由 V1 picker 自己排版：供应商行 + 模型列表 + 强度 + 额度。飞出层是普通绝对
+   定位子元素，外层不能 overflow 裁剪。 */
+.gui-v2-model-picker .gui-v2-model-popover.gui-v2-mep-popover {
+  display: block;
+  width: min(360px, calc(100vw - 72px));
+  max-height: none;
+  overflow: visible;
+  padding: 6px 8px 8px;
+}
+
+/* 悬停/聚焦直读额度：只在弹层收起时出现，触屏点击走弹层底部同一份额度面板。 */
+.gui-v2-model-anchor {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 780px) {
+  .gui-v2-model-anchor { position: static; }
+}
+.gui-v2-model-quota-hint {
+  position: absolute;
+  z-index: 6;
+  inset-inline-start: 0;
+  bottom: calc(100% + 6px);
+  width: min(280px, calc(100vw - 48px));
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 10px;
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-floating);
+  pointer-events: none;
+}
+
+.gui-v2-model-quota {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px 4px;
+}
+
+.gui-v2-mep-popover .gui-v2-model-quota {
+  border-top: 1px solid var(--v2-border-border-muted);
+  margin-top: 2px;
+}
+
+.gui-v2-model-quota-title {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-model-quota-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-model-quota-row b {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.gui-v2-model-quota-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--v2-text-text-faint);
+}

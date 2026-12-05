@@ -1,11 +1,11 @@
 ---
 title: Windows (WSL)
-description: WSL を使って Windows で RedCode を使う。
+description: WSL を使って Windows で RedSpace を使う。
 ---
 
 import { Steps } from "@astrojs/starlight/components"
 
-RedCode は Windows で直接実行できますが、より快適に使うには [Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install) の利用をおすすめします。WSL は RedCode の機能とスムーズに連携する Linux 環境を提供します。
+RedSpace は Windows 10 および 11 でテストされています。Linux 環境を使いたい場合は、[Windows Subsystem for Linux (WSL)](https://learn.microsoft.com/en-us/windows/wsl/install) の中でソースから実行できます。
 
 :::tip[WSL を使う理由]
 WSL を使うと、ファイルシステム性能、ターミナルサポート、RedCode が依存する開発ツールとの互換性が向上します。
@@ -21,22 +21,25 @@ WSL を使うと、ファイルシステム性能、ターミナルサポート�
 
    まだの場合は、Microsoft 公式ガイドを使って [WSL をインストール](https://learn.microsoft.com/en-us/windows/wsl/install) します。
 
-2. **WSL で RedCode をインストールする**
+2. **WSL で RedSpace をセットアップする**
 
-   WSL の準備ができたら WSL のターミナルを開き、[インストール方法](/docs/) のいずれかで RedCode をインストールします。
-
-   ```bash
-   curl -fsSL https://redcode.dev/install | bash
-   ```
-
-3. **WSL から RedCode を使う**
-
-   プロジェクトディレクトリに移動し（Windows ファイルは `/mnt/c/` や `/mnt/d/` などからアクセス）、RedCode を実行します。
+   WSL 内に Git、Node.js 24、Bun 1.3.14 をインストールし、リポジトリをクローンして依存関係をインストールします:
 
    ```bash
-   cd /mnt/c/Users/YourName/project
-   redcode
+   git clone https://github.com/JiaHuiRed/RedCode.git
+   cd RedCode
+   bun install
    ```
+
+3. **WSL から RedSpace を実行する**
+
+   リポジトリのルートから TUI を起動します:
+
+   ```bash
+   bun dev
+   ```
+
+   TUI で作業するプロジェクトを開きます。
 
 </Steps>
 
@@ -48,10 +51,10 @@ RedCode デスクトップアプリを使いつつ、サーバーは WSL で動�
 
 1. **WSL でサーバーを起動する**
 
-   外部接続を許可するため、`--hostname 0.0.0.0` を付けて起動します。
+   外部接続を許可するため、`--hostname 0.0.0.0` を付けて起動します。リポジトリのルートで実行します:
 
    ```bash
-   redcode serve --hostname 0.0.0.0 --port 4096
+   bun dev serve --hostname 0.0.0.0 --port 4096
    ```
 
 2. **デスクトップアプリを接続する**
@@ -62,10 +65,10 @@ RedCode デスクトップアプリを使いつつ、サーバーは WSL で動�
 環境によって `localhost` が使えない場合は、WSL 側で `hostname -I` を実行して IP アドレスを確認し、`http://<wsl-ip>:4096` に接続してください。
 :::
 :::caution
-`--hostname 0.0.0.0` を使う場合は、`OPENCODE_SERVER_PASSWORD` を設定してサーバーを保護してください。
+`--hostname 0.0.0.0` を使う場合は、`REDCODE_SERVER_PASSWORD` を設定して固定パスワードを使用してください。未設定の場合、RedSpace はその起動用にランダムなパスワードを生成してターミナルに表示します。接続時にはそのパスワードを使用します。ユーザー名のデフォルトは `redcode` で、`REDCODE_SERVER_USERNAME` で変更できます。パスワード変数を空文字にすると、RedSpace は非ループバックアドレスでの待ち受けを拒否します。
 
 ```bash
-OPENCODE_SERVER_PASSWORD=your-password redcode serve --hostname 0.0.0.0
+REDCODE_SERVER_PASSWORD=your-password bun dev serve --hostname 0.0.0.0
 ```
 
 :::
@@ -77,14 +80,14 @@ Windows で Web 利用を快適にするには:
 1. **PowerShell ではなく WSL ターミナルで `redcode web` を実行する**
 
    ```bash
-   redcode web --hostname 0.0.0.0
+   bun dev web --hostname 0.0.0.0
    ```
 
 2. **Windows のブラウザからアクセスする**
 
    `http://localhost:<port>` にアクセスします（URL は RedCode が表示します）。
 
-WSL から `redcode web` を実行すると、適切なファイルシステムアクセスとターミナル統合を維持したまま、Windows ブラウザから利用できます。
+WSL から `bun dev web` を実行すると、適切なファイルシステムアクセスとターミナル統合を維持したまま、Windows ブラウザから利用できます。
 
 ---
 
@@ -99,18 +102,20 @@ WSL からは `/mnt/` ディレクトリ経由で Windows ファイルにアク�
 例:
 
 ```bash
-cd /mnt/c/Users/YourName/Documents/project
-redcode
+cd ~/RedCode
+bun dev
 ```
 
+Windows ドライブ上のプロジェクトは TUI から開きます（例: `/mnt/c/Users/YourName/Documents/project`）。
+
 :::tip
-よりスムーズに使うには、リポジトリを WSL のファイルシステム（例: `~/code/`）にクローンまたはコピーして、そこで RedCode を実行することをおすすめします。
+よりスムーズに使うには、RedSpace のソースを WSL のファイルシステム（例: `~/RedCode`）に置いてください。
 :::
 
 ---
 
 ## ヒント
 
-- Windows ドライブ上のプロジェクトでも、RedCode は WSL で実行するとファイルアクセスがスムーズです
-- RedCode と一緒に VS Code の [WSL 拡張機能](https://code.visualstudio.com/docs/remote/wsl) を使うと統合的な開発フローを構築できます
-- RedCode の設定とセッションは WSL 環境内の `~/.local/share/redcode/` に保存されます
+- RedSpace のチェックアウトは WSL 内に置きます。Windows ドライブ上のプロジェクトには `/mnt/` からアクセスできます
+- RedSpace と一緒に VS Code の [WSL 拡張機能](https://code.visualstudio.com/docs/remote/wsl) を使うと統合的な開発フローを構築できます
+- RedSpace の設定とセッションは WSL 環境内の `~/.redcode/` に保存されます

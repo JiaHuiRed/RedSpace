@@ -1,0 +1,794 @@
+import { afterEach, beforeEach, expect, test } from "bun:test"
+import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
+import { render } from "solid-js/web"
+import { GuiV2Shell } from "./index"
+import { newDraftKey, newDraftTextKey } from "./session-draft"
+
+// 导航定向测试；标题回归从本例的 SDK 流送入事件，不替换其他测试共用的 feed 模块。
+
+const serverKey = "nav:test"
+const otherServer = "nav:other"
+const project = { id: "proj_nav", worktree: "/workspace/nav", name: "Nav project" }
+const companion = { id: "comp_nav", name: "Nav companion", soulID: "nav-soul", directory: "/workspace/companion" }
+const createdAt = { created: 1700000000000, updated: 1700000000000 }
+const sessions = [
+  {
+    id: "ses_alpha",
+    projectID: project.id,
+    directory: project.worktree,
+    mode: "code",
+    title: "Alpha notes",
+    time: createdAt,
+  },
+  {
+    id: "ses_beta",
+    projectID: project.id,
+    directory: project.worktree,
+    mode: "code",
+    title: "Beta plan",
+    time: createdAt,
+  },
+  {
+    id: "ses_gamma",
+    projectID: project.id,
+    directory: project.worktree,
+    mode: "code",
+    title: "Gamma log",
+    time: createdAt,
+  },
+]
+
+const cleanups: Array<() => void> = []
+
+function placeKey(server: string) {
+  return `RedCode.gui-v2.last-place:${server}`
+}
+
+function stored(server: string) {
+  const raw = localStorage.getItem(placeKey(server))
+  return raw ? JSON.parse(raw) : undefined
+}
+
+function resetHash(hash: string) {
+  history.replaceState(null, "", hash || location.pathname)
+}
+
+function go(hash: string) {
+  history.replaceState(null, "", hash)
+  window.dispatchEvent(new HashChangeEvent("hashchange"))
+}
+
+function clientFor(handle: (url: URL, request: Request) => Response | Promise<Response>) {
+  return createOpencodeClient({
+    baseUrl: "http://gui-v2-nav.test",
+    fetch: Object.assign(
+      async (input: RequestInfo | URL) =>
+        handle(new URL(input instanceof Request ? input.url : String(input)), new Request(input)),
+      { preconnect() {} },
+    ),
+  })
+}
+
+// 已挂载的 reader / 首页区域都会顺带取数据。空数组在 goal 或 usage 上不是合法契约，
+// 会让对应面板落成 role=alert，和真正的工作区缺失混在一起；这里统一回合法空值。
+const clearedGoal = { status: "cleared", text: "", tokens_used: 0, turn_count: 0 }
+const emptyUsage = {
+  range: "all",
+  sessions: 0,
+  messages: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+  cost: 0,
+  activeDays: 0,
+  currentStreak: 0,
+  longestStreak: 0,
+  daily: [],
+  models: [],
+  dailyByModel: [],
+}
+
+function emptyFallback(url: URL) {
+  if (/^\/session\/[^/]+\/goal$/.test(url.pathname)) return Response.json(clearedGoal)
+  if (url.pathname === "/session/usage") return Response.json(emptyUsage)
+  if (url.pathname === "/provider") return Response.json({ all: [] })
+  return Response.json([])
+}
+
+async function waitFor(check: () => boolean, pending?: () => string) {
+  const limit = Date.now() + 2000
+  while (!check()) {
+    if (Date.now() >= limit) throw Error(pending?.() ?? "Expected UI state did not arrive")
+    await Bun.sleep(5)
+  }
+}
+
+function renderShell(client: ReturnType<typeof clientFor>, key = serverKey) {
+  cleanups.push(
+    render(() => <GuiV2Shell connect={async () => client} serverKey={key} onReturn={() => {}} />, document.body),
+  )
+}
+
+function mainMode() {
+  return document.querySelector("main")?.getAttribute("data-workspace")
+}
+
+function text() {
+  return document.body.textContent ?? ""
+}
+
+function homeProject() {
+  return document.querySelector<HTMLButtonElement>("[data-home-project]")
+}
+
+function openHomeProjects() {
+  homeProject()!.click()
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  sessionStorage.clear()
+  resetHash("#code")
+})
+
+afterEach(() => {
+  for (const dispose of cleanups.splice(0)) dispose()
+  document.body.replaceChildren()
+  localStorage.clear()
+  sessionStorage.clear()
+  resetHash("#code")
+})
+
+test("an explicit workspace link wins over the last place and becomes the new memory", async () => {
+  localStorage.setItem(placeKey(serverKey), JSON.stringify({ mode: "chat", ownerID: "comp_old" }))
+  const reads: string[] = []
+  const client = clientFor((url) => {
+    reads.push(url.pathname)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session") return emptyFallback(url)
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav")
+  renderShell(client)
+  await waitFor(() => text().includes("Recent sessions"))
+  expect(mainMode()).toBe("code")
+  expect(document.querySelector('[data-slot="resume"]') === null).toBe(true)
+  expect(reads).not.toContain("/companion")
+  expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
+})
+
+test("a bare launch keeps Code home and offers the last place explicitly", async () => {
+  localStorage.setItem(placeKey(serverKey), JSON.stringify({ mode: "chat", ownerID: companion.id }))
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session") return emptyFallback(url)
+    return emptyFallback(url)
+  })
+  resetHash("")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-action="continue-last"]'))
+  expect(mainMode()).toBe("code")
+  expect(text()).toContain("Continue last")
+  expect(text()).toContain("Chat")
+
+  document.querySelector<HTMLButtonElement>('[data-action="continue-last"]')!.click()
+  window.dispatchEvent(new HashChangeEvent("hashchange"))
+  await waitFor(() => location.hash === "#chat/comp_nav")
+  await waitFor(() => text().includes("Nav companion"))
+  expect(mainMode()).toBe("chat")
+  expect(document.querySelector('[data-slot="resume"]') === null).toBe(true)
+  expect(stored(serverKey)).toEqual({ mode: "chat", ownerID: companion.id })
+})
+
+test("a first bare launch keeps Code default with no resume offer", async () => {
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return emptyFallback(url)
+    return emptyFallback(url)
+  })
+  resetHash("")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-state="empty"]'))
+  expect(mainMode()).toBe("code")
+  expect(document.querySelector('[data-action="continue-last"]') === null).toBe(true)
+  expect(localStorage.length).toBe(0)
+})
+
+test("a last place from another server is neither read nor overwritten", async () => {
+  localStorage.setItem(placeKey(otherServer), JSON.stringify({ mode: "code", ownerID: project.id }))
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    return emptyFallback(url)
+  })
+  resetHash("")
+  renderShell(client)
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  expect(homeProject() !== null).toBe(true)
+  expect(document.querySelector('[data-action="continue-last"]') === null).toBe(true)
+  expect(localStorage.getItem(placeKey(otherServer))).toBe(JSON.stringify({ mode: "code", ownerID: project.id }))
+  expect(localStorage.getItem(placeKey(serverKey))).toBeNull()
+})
+
+test("mode switching keeps each target and the home control clears the current one", async () => {
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session") return emptyFallback(url)
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav")
+  renderShell(client)
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav project"))
+
+  const chat = document.querySelector<HTMLAnchorElement>('nav [data-mode="chat"]')!
+  expect(chat.getAttribute("href")).toBe("#chat")
+  go("#chat")
+  await waitFor(() => mainMode() === "chat" && !!document.querySelector(`[data-entry-id="${companion.id}"] a`))
+  // Chat 首页仍是旧的伙伴目录网格：行链接直接进伙伴工作区。
+  expect(document.querySelector(`[data-entry-id="${companion.id}"] a`)?.getAttribute("href")).toBe("#chat/comp_nav")
+  go("#chat/comp_nav")
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav companion"))
+
+  const code = document.querySelector<HTMLAnchorElement>('nav [data-mode="code"]')!
+  expect(code.getAttribute("href")).toBe("#code/proj_nav")
+  go(code.getAttribute("href")!)
+  await waitFor(() => location.hash === "#code/proj_nav" && text().includes("Nav project"))
+
+  const home = document.querySelector<HTMLAnchorElement>('[data-nav="home"]')!
+  expect(home.getAttribute("href")).toBe("#code")
+  go("#code")
+  await waitFor(() => mainMode() === "code" && (homeProject()?.textContent ?? "").includes("Nav project"))
+  // 项目选择器收起时只剩首页触发按钮；搜索与前缀只在展开后出现。
+  expect(document.querySelector('[data-slot="workspace-search"]') === null).toBe(true)
+  openHomeProjects()
+  await waitFor(() => !!document.querySelector('[data-slot="workspace-search"]'))
+  expect(document.querySelector(".gui-v2-crumbs") === null).toBe(true)
+
+  expect(document.querySelector<HTMLAnchorElement>('nav [data-mode="chat"]')!.getAttribute("href")).toBe(
+    "#chat/comp_nav",
+  )
+})
+
+test("the filter covers only loaded sessions, survives the round trip, and restores focus", async () => {
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_beta") {
+      // 不属于当前项目：视图停在 missing，不挂 reader。
+      return Response.json({ ...sessions[1], projectID: "proj_other" })
+    }
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
+  expect(document.querySelectorAll("[data-session-id]").length).toBe(3)
+
+  const input = document.querySelector<HTMLInputElement>('[data-slot="session-filter"]')!
+  input.value = "beta"
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  await waitFor(() => document.querySelectorAll("[data-session-id]").length === 1)
+  expect(document.querySelector('[data-slot="session-filter-count"]')?.textContent).toContain("1 / 3")
+  const scope = document.querySelector('[data-slot="session-filter-scope"]')?.textContent ?? ""
+  expect(scope).toContain("not the full server history")
+  expect(document.querySelector(`[data-session-id="ses_beta"] a`)?.getAttribute("href")).toBe("#code/proj_nav/ses_beta")
+
+  go("#code/proj_nav/ses_beta")
+  await waitFor(() => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("not available"))
+  const back = document.querySelector<HTMLAnchorElement>('[data-action="back-to-session-list"]')!
+  expect(back.getAttribute("href")).toBe("#code/proj_nav")
+  expect(document.querySelector('[data-slot="session-filter"]') === null).toBe(true)
+  expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
+
+  go("#code/proj_nav")
+  await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
+  const restored = document.querySelector<HTMLInputElement>('[data-slot="session-filter"]')!
+  expect(restored.value).toBe("beta")
+  expect(document.querySelectorAll("[data-session-id]").length).toBe(1)
+  expect(document.activeElement === restored).toBe(true)
+
+  document.querySelector<HTMLButtonElement>('[data-action="clear-session-filter"]')!.click()
+  await waitFor(() => document.querySelectorAll("[data-session-id]").length === 3)
+  expect(restored.value).toBe("")
+})
+
+test("continuing into a deleted session downgrades the memory to its project", async () => {
+  localStorage.setItem(
+    placeKey(serverKey),
+    JSON.stringify({ mode: "code", ownerID: project.id, sessionID: "ses_gone" }),
+  )
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session/ses_gone") return Response.json({}, { status: 404 })
+    return emptyFallback(url)
+  })
+  resetHash("")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-action="continue-last"]'))
+  expect(text()).toContain("Nav project")
+
+  document.querySelector<HTMLButtonElement>('[data-action="continue-last"]')!.click()
+  window.dispatchEvent(new HashChangeEvent("hashchange"))
+  await waitFor(() => location.hash === "#code/proj_nav/ses_gone")
+  await waitFor(() => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("not available"))
+  await waitFor(() => stored(serverKey)?.sessionID === undefined)
+  expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
+})
+
+test("a generated title updates the h1 and recent row without remounting the reader", async () => {
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+  let listReads = 0
+  const client = clientFor((url) => {
+    if (url.pathname === "/global/event") {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller
+          },
+        }),
+        {
+          headers: { "Content-Type": "text/event-stream" },
+        },
+      )
+    }
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session") {
+      listReads++
+      return Response.json(sessions)
+    }
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
+  go("#code/proj_nav/ses_alpha")
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
+  expect(listReads).toBe(1)
+  const heading = () => document.querySelector("main h1")?.textContent ?? ""
+  expect(heading()).toBe("Alpha notes")
+  const editor = document.querySelector('textarea[data-slot="draft"]')
+
+  await waitFor(() => !!stream)
+  const event = {
+    directory: project.worktree,
+    payload: {
+      type: "session.updated",
+      properties: { info: { id: "ses_alpha", title: "Generated title" } },
+    },
+  }
+  stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+  await waitFor(() => heading() === "Generated title")
+  // 标题更新不能替换 session 视图的 keyed row，编辑框必须还是同一个节点。
+  expect(document.querySelector('textarea[data-slot="draft"]') === editor).toBe(true)
+
+  go("#code/proj_nav")
+  await waitFor(() => !!document.querySelector('[data-session-id="ses_alpha"]'))
+  expect(document.querySelector('[data-session-id="ses_alpha"]')?.textContent).toContain("Generated title")
+  expect(listReads).toBe(1)
+})
+
+test("a saved draft below a project remains reachable outside the recent window", async () => {
+  const directory = `${project.worktree}/packages/site`
+  const old = { ...sessions[0], id: "ses_saved", directory, time: { created: 1, updated: 1 } }
+  const foreign = { ...old, id: "ses_moved", projectID: "another_project" }
+  for (const row of [old, foreign]) {
+    localStorage.setItem(`RedCode.gui-v2.reader.draft.v1:${JSON.stringify([serverKey, directory, row.id])}`, "unsent")
+  }
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session")
+      return Response.json(Array.from({ length: 100 }, (_, i) => ({ ...sessions[0], id: `ses_recent_${i}` })))
+    if (url.pathname === `/session/${old.id}`) return Response.json(old)
+    if (url.pathname === `/session/${foreign.id}`) return Response.json(foreign)
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('[data-draft-session-id="ses_saved"]'))
+  expect(document.querySelectorAll("[data-session-id]").length).toBe(100)
+  expect(document.querySelectorAll("[data-draft-session-id]").length).toBe(1)
+  expect(document.querySelector('[data-session-id="ses_saved"]') === null).toBe(true)
+})
+
+// 打开事件流但不送任何事件：reader 挂上后保持空闲，测试只关心导航。
+function openStream(url: URL) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start() {},
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  )
+}
+
+function panelState() {
+  return document.querySelector("main .gui-v2-panel")?.getAttribute("data-state")
+}
+
+test("desktop recovery replaces the transport without replacing the reader or replaying its draft", async () => {
+  const streams: AbortSignal[] = []
+  let posts = 0
+  const client = clientFor((url, request) => {
+    if (request.method === "POST") posts++
+    if (url.pathname === "/global/event") {
+      streams.push(request.signal)
+      return openStream(url)
+    }
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname.endsWith("/changes"))
+      return Response.json({ latest: 0, oldest: null, cursor: 0, changes: [], hasMore: false, reset: false })
+    return emptyFallback(url)
+  })
+  const [generation, setGeneration] = createSignal(0)
+  const [failed, setFailed] = createSignal(false)
+  const restarted = Promise.withResolvers<void>()
+  let restarts = 0
+  resetHash("#code/proj_nav/ses_alpha")
+  cleanups.push(
+    render(
+      () => (
+        <GuiV2Shell
+          connect={async () => client}
+          serverKey={serverKey}
+          onReturn={() => {}}
+          networkGeneration={generation()}
+          sidecarFailure={
+            failed()
+              ? {
+                  reason: "Recovery attempts exhausted",
+                  retry: () => {
+                    restarts++
+                    return restarted.promise
+                  },
+                }
+              : undefined
+          }
+        />
+      ),
+      document.body,
+    ),
+  )
+  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+  const live = () => streams.filter((signal) => !signal.aborted)
+  await waitFor(
+    () => !!editor() && live().length === 1,
+    () => `mount: editor=${!!editor()}, active=${live().length}/${streams.length}`,
+  )
+  const original = editor()!
+  const previous = live()[0]!
+  original.value = "keep my unsent draft"
+  original.dispatchEvent(new Event("input", { bubbles: true }))
+  setFailed(true)
+  const retry = document.querySelector<HTMLButtonElement>('[data-slot="sidecar-failed"] button')!
+  retry.click()
+  retry.click()
+  expect(restarts).toBe(1)
+  restarted.resolve()
+  setFailed(false)
+  setGeneration(1)
+  await waitFor(() => previous.aborted && live().length === 1)
+  expect(live()[0] === previous).toBe(false)
+  expect(editor() === original).toBe(true)
+  expect(original.value).toBe("keep my unsent draft")
+  expect(posts).toBe(0)
+})
+
+test("a revisited mode shows its directory from the snapshot and keeps it when the refresh fails", async () => {
+  let projectReads = 0
+  let fail!: () => void
+  let release!: () => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      // 之后每次刷新都挂起，由测试决定失败还是成功。
+      return new Promise<Response>((resolve, reject) => {
+        fail = () => reject(new TypeError("network down"))
+        release = () => resolve(Response.json([project]))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session") return emptyFallback(url)
+    return emptyFallback(url)
+  })
+  resetHash("#code")
+  renderShell(client)
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  go("#chat")
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${companion.id}"]`))
+  expect(projectReads).toBe(1)
+
+  go("#code")
+  // 刷新还没回来：目录面板保持旧快照的 refreshing，不退成清空的 loading。
+  // 首页子区域（用量/看板）各有自己的加载态，不能拿来判断目录是否被清空。
+  expect(panelState()).toBe("refreshing")
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  expect(document.querySelector('main .gui-v2-panel')?.getAttribute("data-state")).toBe("refreshing")
+  await waitFor(() => projectReads === 2)
+
+  // 刷新失败：列表还在，失败与重试只出现在它上方。
+  fail()
+  await waitFor(() => panelState() === "stale")
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  // 目录面板自己的空状态才说明快照被清空；reader 的新会话欢迎也有 data-state=empty，
+  // 不能拿整片 main 当判据。
+  expect(document.querySelector('main .gui-v2-panel > [data-state="empty"]') === null).toBe(true)
+  document.querySelector<HTMLButtonElement>('main [data-action="retry"]')!.click()
+  await waitFor(() => projectReads === 3)
+  release()
+  await waitFor(() => panelState() === "ready")
+  expect(document.querySelector('main [data-action="retry"]') === null).toBe(true)
+})
+
+test("a workspace missing from the snapshot waits for the refresh before it is reported unavailable", async () => {
+  let projectReads = 0
+  let finish!: () => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      return new Promise<Response>((resolve) => {
+        finish = () => resolve(Response.json([project]))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    return emptyFallback(url)
+  })
+  resetHash("#code")
+  renderShell(client)
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  go("#chat")
+  await waitFor(() => !!document.querySelector(`[data-entry-id="${companion.id}"]`))
+
+  go("#code/proj_gone/ses_gone")
+  // 快照里没有它，但刷新还没确认：不能直接判成已删除。
+  await waitFor(() => panelState() === "refreshing" && projectReads === 2)
+  expect(document.querySelector('main .gui-v2-panel [role="alert"]') === null).toBe(true)
+  expect(document.querySelector('main .gui-v2-panel [data-action="retry"]') === null).toBe(true)
+  finish()
+  await waitFor(() =>
+    (document.querySelector('main [role="alert"]')?.textContent ?? "").includes("no longer available"),
+  )
+})
+
+test("a directory refresh does not remount the session view; only a real identity change does", async () => {
+  let projectReads = 0
+  let finishRefresh!: (rows: unknown[]) => void
+  const client = clientFor((url) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") {
+      projectReads++
+      if (projectReads === 1) return Response.json([project])
+      return new Promise<Response>((resolve) => {
+        finishRefresh = (rows) => resolve(Response.json(rows))
+      })
+    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/ses_beta") return Response.json(sessions[1])
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav/ses_alpha")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
+  go("#chat/comp_nav")
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav companion"))
+
+  // 回到 Code：目录刷新挂起，旧快照让同一个会话立即出现。
+  go("#code/proj_nav/ses_alpha")
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]') && projectReads === 2)
+  const editor = document.querySelector('textarea[data-slot="draft"]')
+
+  // 刷新带回同一工作区的新资料：只更新标题，编辑框还是同一个节点。
+  finishRefresh([{ ...project, name: "Renamed project" }])
+  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Renamed project"))
+  expect(document.querySelector('textarea[data-slot="draft"]') === editor).toBe(true)
+
+  // 换到同工作区的另一个会话才是真正的身份切换。
+  go("#code/proj_nav/ses_beta")
+  await waitFor(() => (document.querySelector("main h1")?.textContent ?? "") === "Beta plan")
+  expect(document.querySelector('textarea[data-slot="draft"]') !== editor).toBe(true)
+})
+
+test("recent links keep their rows across session switches and a collapsed rail", async () => {
+  let holdLists = false
+  const pending: Array<() => void> = []
+  let railReads = 0
+  const client = clientFor((url) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session" && url.searchParams.get("limit") === "12") {
+      railReads++
+      if (!holdLists) return Response.json(sessions)
+      return new Promise<Response>((resolve) => {
+        pending.push(() => resolve(Response.json(sessions)))
+      })
+    }
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/ses_beta") return Response.json(sessions[1])
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav/ses_alpha")
+  renderShell(client)
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!
+  toggle().click()
+  await waitFor(() => !!document.querySelector('[data-rail-session="ses_beta"]'))
+  expect(railReads).toBe(1)
+  const alpha = document.querySelector('[data-rail-session="ses_alpha"]')
+  const box = document.querySelector("[data-slot=rail-recents]")
+
+  // 同一工作区内切会话：近期行不重取也不消失，只更新选中项。
+  go("#code/proj_nav/ses_beta")
+  await waitFor(() => document.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current") === "page")
+  // DOM 节点只比身份：失败时不要把整个节点打进日志。
+  expect(document.querySelector('[data-rail-session="ses_alpha"]') === alpha).toBe(true)
+  expect(document.querySelector("[data-slot=rail-recents]") === box).toBe(true)
+  expect(railReads).toBe(1)
+
+  // 收起时这一段卸载（不取历史）；再展开先显示记住的行，重取在后台进行。
+  holdLists = true
+  toggle().click()
+  await waitFor(() => document.querySelectorAll("[data-rail-session]").length === 0)
+  toggle().click()
+  await waitFor(() => railReads === 2)
+  const recents = () => document.querySelector("[data-slot=rail-recents]")
+  expect(recents()?.getAttribute("aria-busy")).toBe("true")
+  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]')?.textContent).toContain("Alpha notes")
+  expect(recents()?.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current")).toBe("page")
+  const relinked = recents()?.querySelector('[data-rail-session="ses_alpha"]')
+  holdLists = false
+  for (const resolve of pending.splice(0)) resolve()
+  await waitFor(() => recents()?.getAttribute("aria-busy") === "false")
+  // 刷新带回新一批 row 对象：链接按会话 ID 复用，不重建节点。
+  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]') === relinked).toBe(true)
+})
+
+test("the home drafts in the project it shows, keeps each project's text, and creates once in that directory", async () => {
+  const alpha = { id: "proj_alpha", worktree: "/workspace/alpha", name: "Alpha project" }
+  const beta = { id: "proj_beta", worktree: "/workspace/beta", name: "Beta project" }
+  const created = {
+    id: "ses_home_first",
+    projectID: alpha.id,
+    directory: alpha.worktree,
+    mode: "code",
+    title: "Home first",
+    time: createdAt,
+  }
+  const creates: URL[] = []
+  const prompts: Array<{ url: URL; body: { messageID: string; parts: Array<Record<string, unknown>> } }> = []
+  const client = clientFor(async (url, request) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") return Response.json([alpha, beta])
+    if (url.pathname === "/session" && request.method === "POST") {
+      creates.push(url)
+      return Response.json(created)
+    }
+    if (url.pathname === `/session/${created.id}`) return Response.json(created)
+    if (url.pathname === `/session/${created.id}/prompt_async`) {
+      prompts.push({ url, body: await request.json() })
+      return new Response(null, { status: 204 })
+    }
+    if (prompts.length && url.pathname === `/session/${created.id}/message/${prompts[0]!.body.messageID}`) {
+      const sent = prompts[0]!.body
+      return Response.json({
+        info: { id: sent.messageID, role: "user", sessionID: created.id },
+        parts: sent.parts.map((part) => ({ ...part, sessionID: created.id, messageID: sent.messageID })),
+      })
+    }
+    return emptyFallback(url)
+  })
+  resetHash("#code")
+  renderShell(client)
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Alpha project"))
+  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+  await waitFor(() => !!editor())
+  editor()!.value = "alpha draft"
+  editor()!.dispatchEvent(new Event("input", { bubbles: true }))
+
+  // 展开项目选择器：搜索只在展开后出现；行内按钮就地换投递项目，行尾链接才去旧工作区列表。
+  openHomeProjects()
+  await waitFor(() => !!document.querySelector('[data-slot="workspace-search"]'))
+  const option = (id: string) => document.querySelector<HTMLButtonElement>(`[data-home-project-id="${id}"]`)
+  expect(option(alpha.id)!.getAttribute("aria-pressed")).toBe("true")
+  expect(option(alpha.id)!.closest("[data-entry-id]")?.querySelector("a")?.getAttribute("href")).toBe(`#code/${alpha.id}`)
+
+  option(beta.id)!.click()
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Beta project") && editor()?.value === "")
+  // 切到另一个项目不能把上一份草稿带过来；零 create 直到用户真的发送。
+  editor()!.value = "beta draft"
+  editor()!.dispatchEvent(new Event("input", { bubbles: true }))
+  openHomeProjects()
+  await waitFor(() => !!option(alpha.id))
+  option(alpha.id)!.click()
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Alpha project") && editor()?.value === "alpha draft")
+  expect(creates).toHaveLength(0)
+  expect(prompts).toHaveLength(0)
+
+  document.querySelector<HTMLButtonElement>('[data-action="send-message"]')!.click()
+  await waitFor(() => creates.length === 1)
+  // 首发用的是首页当前项目的可写目录，而不是别的项目或 "/"。
+  expect(creates[0]!.searchParams.get("directory")).toBe(alpha.worktree)
+  await waitFor(() => prompts.length === 1)
+  expect(prompts[0]!.url.searchParams.get("directory")).toBe(alpha.worktree)
+  expect(prompts[0]!.body.parts[0]).toMatchObject({ type: "text", text: "alpha draft" })
+  await waitFor(() => location.hash === `#code/${alpha.id}/${created.id}`)
+  expect(mainMode()).toBe("code")
+})
+
+test("returning to V1 from an immediate home draft records only its locator and never creates", async () => {
+  const creates: string[] = []
+  const client = clientFor((url, request) => {
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session" && request.method === "POST") creates.push(url.pathname)
+    return emptyFallback(url)
+  })
+  let returns = 0
+  resetHash("#code")
+  cleanups.push(
+    render(
+      () => (
+        <GuiV2Shell
+          connect={async () => client}
+          serverKey={serverKey}
+          onReturn={() => {
+            returns++
+          }}
+        />
+      ),
+      document.body,
+    ),
+  )
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
+  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+  await waitFor(() => !!editor())
+  const draft = "immediate home draft"
+  editor()!.value = draft
+  editor()!.dispatchEvent(new Event("input", { bubbles: true }))
+
+  // 不等 200ms 防抖：返回 V1 前 reader 必须自己把内存里的即时草稿落盘。
+  document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="v2-handoff"]'))
+  expect(returns).toBe(0)
+  expect(document.body.textContent).toContain("Your unsent draft stays in V2.")
+  expect(document.querySelector('[data-action="handoff-stay"]') !== null).toBe(true)
+
+  document.querySelector<HTMLButtonElement>('[data-action="handoff-stay"]')!.click()
+  await waitFor(() => !document.querySelector('[data-slot="v2-handoff"]'))
+  expect(editor()!.value).toBe(draft)
+  expect(returns).toBe(0)
+
+  document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-action="handoff-return"]'))
+  document.querySelector<HTMLButtonElement>('[data-action="handoff-return"]')!.click()
+  await waitFor(() => returns === 1)
+  const raw = sessionStorage.getItem("RedCode.gui-v2.handoff.v1")!
+  // 凭条只记可复原的首页草稿目标：项目 + new，不复制正文，也不带没有创建过的会话。
+  expect(JSON.parse(raw)).toEqual({ serverKey, mode: "code", ownerID: project.id, routeSessionID: "new" })
+  expect(raw).not.toContain(draft)
+  // V2 仍是原稿的唯一所有者；即时输入已经落在该项目的草稿桶里。
+  expect(localStorage.getItem(newDraftTextKey(newDraftKey(serverKey, "code", project.id, project.worktree)))).toBe(draft)
+  expect(creates).toHaveLength(0)
+})
+
+test("a malformed deep link falls back to the Code home and keeps the stored place untouched", async () => {
+  localStorage.setItem(placeKey(serverKey), JSON.stringify({ mode: "chat", ownerID: companion.id }))
+  const reads: string[] = []
+  const client = clientFor((url) => {
+    reads.push(url.pathname)
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/companion") return Response.json([companion])
+    return emptyFallback(url)
+  })
+  resetHash("#code/proj_nav/%E0%A4%A")
+  renderShell(client)
+  await waitFor(() => !!homeProject() && !!document.querySelector('[data-action="continue-last"]'))
+  // 解析失败的 ID 不是显式工作区：停在 Code 首页，不读也不覆盖任何上次位置。
+  expect(mainMode()).toBe("code")
+  expect(document.querySelector("main .gui-v2-crumbs") === null).toBe(true)
+  expect(reads.some((path) => path.includes("proj_nav"))).toBe(false)
+  expect(stored(serverKey)).toEqual({ mode: "chat", ownerID: companion.id })
+})

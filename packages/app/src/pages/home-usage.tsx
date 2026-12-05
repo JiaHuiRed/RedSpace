@@ -543,7 +543,7 @@ function HomeUsagePanelInner(props: { directory: string | undefined; onCollapse:
               </Tooltip>
               <div class="flex min-w-0 flex-col gap-0.5">
                 <span class="text-11-regular text-v2-text-text-muted">
-                  {t("home.stats.cacheHit")} {ring().cacheHitPct !== null ? `${ring().cacheHitPct!.toFixed(2)}%` : "—"}
+                  {t("home.stats.cacheHit")}
                 </span>
                 <span class="text-12-regular tabular-nums text-v2-text-text-base [font-weight:530]">
                   {t("home.stats.cost")} {formatter().cost(ring().costCNY, "CNY")}

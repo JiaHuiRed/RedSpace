@@ -84,8 +84,8 @@ redcode attach http://10.20.30.40:4096
 | <nobr><code>{"--continue"}</code></nobr> | `-c` | 继续上一个会话                                                     |
 | <nobr><code>{"--session"}</code></nobr>  | `-s` | 要继续的会话 ID                                                    |
 | <nobr><code>{"--fork"}</code></nobr>     |      | 继续时派生会话（与 `--continue` 或 `--session` 一起使用）          |
-| <nobr><code>{"--password"}</code></nobr> | `-p` | 基本认证密码（默认使用 `OPENCODE_SERVER_PASSWORD`）                |
-| <nobr><code>{"--username"}</code></nobr> | `-u` | 基本认证用户名（默认使用 `OPENCODE_SERVER_USERNAME` 或 `redcode`） |
+| <nobr><code>{"--password"}</code></nobr> | `-p` | 基本认证密码（默认使用 `REDCODE_SERVER_PASSWORD`）                |
+| <nobr><code>{"--username"}</code></nobr> | `-u` | 基本认证用户名（默认使用 `REDCODE_SERVER_USERNAME` 或 `redcode`） |
 
 ---
 
@@ -352,8 +352,8 @@ redcode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 | <nobr><code>{"--format"}</code></nobr>   |      | 格式：default（格式化输出）或 json（原始 JSON 事件）               |
 | <nobr><code>{"--title"}</code></nobr>    |      | 会话标题（未提供值时使用截断的提示词）                             |
 | <nobr><code>{"--attach"}</code></nobr>   |      | 连接到正在运行的 redcode 服务器（例如 http://localhost:4096）      |
-| <nobr><code>{"--password"}</code></nobr> | `-p` | 基本认证密码（默认使用 `OPENCODE_SERVER_PASSWORD`）                |
-| <nobr><code>{"--username"}</code></nobr> | `-u` | 基本认证用户名（默认使用 `OPENCODE_SERVER_USERNAME` 或 `redcode`） |
+| <nobr><code>{"--password"}</code></nobr> | `-p` | 基本认证密码（默认使用 `REDCODE_SERVER_PASSWORD`）                |
+| <nobr><code>{"--username"}</code></nobr> | `-u` | 基本认证用户名（默认使用 `REDCODE_SERVER_USERNAME` 或 `redcode`） |
 | <nobr><code>{"--dir"}</code></nobr>      |      | 运行目录，或附加时远程服务器上的路径                               |
 | <nobr><code>{"--variant"}</code></nobr>  |      | 模型变体（特定于提供商的推理级别）                                 |
 | <nobr><code>{"--thinking"}</code></nobr> |      | 显示思考块                                                         |
@@ -369,7 +369,7 @@ redcode run --attach http://localhost:4096 "Explain async/await in JavaScript"
 redcode serve
 ```
 
-此命令启动一个 HTTP 服务器，提供对 RedCode 功能的 API 访问，无需 TUI 界面。设置 `OPENCODE_SERVER_PASSWORD` 可启用 HTTP 基本认证（用户名默认为 `redcode`）。
+此命令启动一个 HTTP 服务器，提供对 RedCode 功能的 API 访问，无需 TUI 界面。设置 `REDCODE_SERVER_PASSWORD` 可启用 HTTP 基本认证（用户名默认为 `redcode`）；绑定非回环地址且未设置时会为本次启动生成临时密码。
 
 #### 标志
 
@@ -465,7 +465,7 @@ redcode import https://opncd.ai/s/abc123
 redcode web
 ```
 
-此命令启动一个 HTTP 服务器并打开浏览器，通过 Web 界面访问 RedCode。设置 `OPENCODE_SERVER_PASSWORD` 可启用 HTTP 基本认证（用户名默认为 `redcode`）。
+此命令启动一个 HTTP 服务器并打开浏览器，通过 Web 界面访问 RedCode。设置 `REDCODE_SERVER_PASSWORD` 可启用 HTTP 基本认证（用户名默认为 `redcode`）；绑定非回环地址且未设置时会为本次启动生成临时密码。
 
 #### 标志
 
@@ -585,8 +585,8 @@ RedCode 可以通过环境变量进行配置。
 | `OPENCODE_FAKE_VCS`                   | string  | 用于测试目的的模拟 VCS 提供商          |
 | `OPENCODE_CLIENT`                     | string  | 客户端标识符（默认为 `cli`）           |
 | `OPENCODE_ENABLE_EXA`                 | boolean | 启用 Exa 网络搜索工具                  |
-| `OPENCODE_SERVER_PASSWORD`            | string  | 为 `serve`/`web` 启用基本认证          |
-| `OPENCODE_SERVER_USERNAME`            | string  | 覆盖基本认证用户名（默认为 `redcode`） |
+| `REDCODE_SERVER_PASSWORD`            | string  | `serve`/`web` 的基本认证密码；非回环绑定未设置时生成临时密码 |
+| `REDCODE_SERVER_USERNAME`            | string  | 覆盖基本认证用户名（默认为 `redcode`） |
 | `OPENCODE_MODELS_URL`                 | string  | 自定义模型配置获取 URL                 |
 
 ---

@@ -10,7 +10,11 @@ import { promisify } from "node:util"
 //   exit / SIGINT / SIGTERM / before-quit 一条都跑不到。实测残留 20+ 个 python/node/fff-mcp。
 //   这里落盘「谁在带这棵树」，并在两个时机按 ParentProcessId 反查清掉孩子。
 //   决策记录：docs/notes/implemented/bug-fix/2026-09-16-instance-cache-and-orphans.md
-const FILE = path.join(os.homedir(), ".redcode", "data", "sidecar-tree.json")
+// 261205 Red REDCODE_TEST_HOME 与 core Global / logging 用同一份测试契约：隔离验证
+//   实例的登记文件必须落在专属 home，否则会和正在使用的桌面实例互相覆盖/清理。
+export function sidecarTreeFile() {
+  return path.join(process.env.REDCODE_TEST_HOME ?? os.homedir(), ".redcode", "data", "sidecar-tree.json")
+}
 
 interface Tree {
   appPid: number
@@ -19,7 +23,7 @@ interface Tree {
 
 function read(): Tree | undefined {
   try {
-    const value = JSON.parse(fs.readFileSync(FILE, "utf8")) as Partial<Tree> | null
+    const value = JSON.parse(fs.readFileSync(sidecarTreeFile(), "utf8")) as Partial<Tree> | null
     if (typeof value?.appPid !== "number" || typeof value.sidecarPid !== "number") return undefined
     return { appPid: value.appPid, sidecarPid: value.sidecarPid }
   } catch {
@@ -104,8 +108,8 @@ export function rememberSidecarTree(appPid: number, sidecarPid: number | undefin
   // sidecar listener 不一定给出 pid（类型上就是可选的），没有 pid 就没法按树清理。
   if (typeof sidecarPid !== "number") return
   try {
-    fs.mkdirSync(path.dirname(FILE), { recursive: true })
-    fs.writeFileSync(FILE, JSON.stringify({ appPid, sidecarPid } satisfies Tree))
+    fs.mkdirSync(path.dirname(sidecarTreeFile()), { recursive: true })
+    fs.writeFileSync(sidecarTreeFile(), JSON.stringify({ appPid, sidecarPid } satisfies Tree))
   } catch {
     // 落盘失败只影响「下次启动能不能清扫」，不影响本次运行，不往启动路径上抛。
   }
@@ -113,7 +117,7 @@ export function rememberSidecarTree(appPid: number, sidecarPid: number | undefin
 
 export function forgetSidecarTree() {
   try {
-    fs.rmSync(FILE, { force: true })
+    fs.rmSync(sidecarTreeFile(), { force: true })
   } catch {
     // 删不掉也无妨：树已经被清掉，sweep 下次读到它只会发现进程早已不在。
   }

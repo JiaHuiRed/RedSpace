@@ -1,0 +1,402 @@
+import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
+import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { LanguageProvider, useLanguage } from "@/context/language"
+import { PlatformProvider } from "@/context/platform"
+import { pathKey } from "@/utils/path-key"
+import type { ProductMode } from "@/utils/product-mode"
+import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
+import { WorkspaceSettings } from "./workspace-settings"
+import { workspaceSettingsPlatform } from "./workspace-settings-platform"
+import { t } from "./strings"
+import "./workspace-rail.css"
+
+// A desktop rail toggle can rewrap the transcript. The mounted reader, not
+// the navigation, owns the visible row and the single correction to scrollTop.
+export const ReaderReflow = createContext<(hold: (change: () => void) => void) => () => void>()
+
+type RailProps = {
+  expanded: boolean
+  setExpanded: (expanded: boolean) => void
+  mode: ProductMode
+  places: Readonly<Record<ProductMode, string>>
+  items: WorkspaceEntry[]
+  owner?: WorkspaceEntry
+  sessionID?: string
+  client?: OpencodeClient
+  retitled?: { id: string; title: string }
+  // 近期列表的版本：草稿首发转入真实会话后由外壳递增；普通会话间切换不变，不重取列表。
+  version?: number
+}
+
+// 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
+const RECENT_SCOPES = 16
+
+type Recents = {
+  remembered(scope: string): Session[] | undefined
+  remember(scope: string, rows: Session[]): void
+}
+
+// 由常驻的 WorkspaceRail 持有：收起再展开、切走再回来时先显示它，再后台刷新。
+// 只存行投影（每份最多 12 行），不随会话数增长。
+function createRecents(): Recents {
+  const rows = new Map<string, Session[]>()
+  return {
+    remembered: (scope) => rows.get(scope),
+    remember(scope, next) {
+      rows.delete(scope)
+      rows.set(scope, next)
+      if (rows.size > RECENT_SCOPES) rows.delete(rows.keys().next().value!)
+    },
+  }
+}
+
+function RecentLinks(props: RailProps & { recents: Recents }) {
+  // rows 是这一作用域可显示的行（刷新期间与失败后都保留）；state 只说明最近一次请求。
+  const [rows, setRows] = createSignal<Session[]>()
+  const [state, setState] = createSignal<"loading" | "ready" | "error">("loading")
+  const [retry, setRetry] = createSignal(0)
+  // 作用域 = client + 模式 + owner 身份。外壳的 mode/owner/client 都直接读 route()，而 on([])
+  // 不比较新旧值，被读到的信号一变就重跑：所以先收进按值去重的 memo。当前会话切换、
+  // owner 对象刷新都不改变作用域，近期行不重取也不重建，只有选中项更新。
+  const scope = createMemo(
+    () => `${props.client ? "" : "!"}|${props.mode}|${props.owner?.id ?? ""}|${props.owner?.directory ?? ""}`,
+  )
+  const version = createMemo(() => props.version ?? 0)
+  const mode = createMemo(() => props.mode)
+  createEffect(
+    on([scope, version, retry], () => {
+      const { client, owner } = props
+      const target = mode()
+      const key = scope()
+      if (!client) return void setRows(undefined)
+      const controller = new AbortController()
+      const options = { signal: controller.signal, throwOnError: true } as const
+      const query = { roots: true, withUserMessages: true, limit: 12 }
+      const request =
+        target === "code" && owner
+          ? client.session.list({ ...query, directory: owner.directory, scope: "project" }, options)
+          : client.experimental.session.list(
+              {
+                ...query,
+                mode: target,
+                ...(owner ? { directory: owner.directory, companionID: owner.id } : {}),
+              },
+              options,
+            )
+      setRows(props.recents.remembered(key))
+      setState("loading")
+      onCleanup(() => controller.abort())
+      void request.then(
+        ({ data }) => {
+          if (controller.signal.aborted) return
+          const next = data ?? []
+          props.recents.remember(key, next)
+          setRows(next)
+          setState("ready")
+        },
+        () => {
+          // 刷新失败保留已有行，只把重试留在旁边。
+          if (!controller.signal.aborted) setState("error")
+        },
+      )
+    }),
+  )
+  const visible = createMemo(() => {
+    const all = rows()
+    const target = mode()
+    if (!all) return []
+    const owners = new Map(props.items.map((item) => [item.id, item]))
+    return all.flatMap((row) => {
+      if (row.parentID || row.time?.archived != null || !row.directory || (row.mode === "chat") !== (target === "chat"))
+        return []
+      const owner = owners.get(target === "chat" ? (row.companionID ?? "") : row.projectID)
+      if (!owner || (props.owner && owner.id !== props.owner.id)) return []
+      if (target === "chat" && pathKey(row.directory) !== pathKey(owner.directory)) return []
+      return [{ row, owner }]
+    })
+  })
+  // 行按会话 ID 复用：后台刷新换了一批 row 对象，链接节点不重建，悬停与选中状态不断。
+  const byID = createMemo(() => new Map(visible().map((item) => [item.row.id, item] as const)))
+  const title = (row: Session) => {
+    const raw = props.retitled?.id === row.id ? props.retitled.title : row.title
+    return sessionDisplayTitle(raw)
+  }
+  return (
+    <div class="gui-v2-rail-recents" data-slot="rail-recents" data-state={state()} aria-busy={state() === "loading"}>
+      <Show when={state() === "loading" && !rows()}>
+        <span role="status">{t("loading")}</span>
+      </Show>
+      <Show when={state() === "error"}>
+        <button type="button" class="gui-v2-rail-retry" title={t("error.list")} onClick={() => setRetry((n) => n + 1)}>
+          {t("retry")}
+        </button>
+      </Show>
+      <Show when={rows()}>
+        <For each={[...byID().keys()]} fallback={<p class="gui-v2-rail-note">{t("sessions.empty")}</p>}>
+          {(id) => {
+            const item = () => byID().get(id)!
+            return (
+              <a
+                href={workspaceHref(mode(), item().owner.id, id)}
+                data-rail-session={id}
+                aria-current={id === props.sessionID ? "page" : undefined}
+                title={`${item().owner.title} / ${title(item().row)}`}
+              >
+                <span class="gui-v2-rail-row-title">{title(item().row)}</span>
+                <Show when={!props.owner}>
+                  <small>{item().owner.title}</small>
+                </Show>
+              </a>
+            )
+          }}
+        </For>
+      </Show>
+    </div>
+  )
+}
+
+export function WorkspaceRail(props: RailProps) {
+  // The rail chrome and the settings island share the main app's platform
+  // store and three-locale language context. Keeping them here (instead of
+  // inside the dialog) also lets the always-visible browser entry use the
+  // existing i18n keys.
+  return (
+    <PlatformProvider value={workspaceSettingsPlatform()}>
+      <LanguageProvider>
+        <RailBody {...props} />
+      </LanguageProvider>
+    </PlatformProvider>
+  )
+}
+
+function RailBody(props: RailProps) {
+  const language = useLanguage()
+  const [choosing, setChoosing] = createSignal(false)
+  const [browseID, setBrowseID] = createSignal<string>()
+  // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
+  const recents = createRecents()
+  let aside!: HTMLElement
+  let toggle!: HTMLButtonElement
+  let historyHeading: HTMLHeadingElement | undefined
+  const narrow = () => window.matchMedia("(max-width: 820px)").matches
+  const canStart = () =>
+    props.owner && (props.mode === "chat" || (props.owner.id !== "global" && props.owner.directory !== "/"))
+  const close = () => {
+    if (aside.contains(document.activeElement)) toggle.focus({ preventScroll: true })
+    props.setExpanded(false)
+    setChoosing(false)
+    setBrowseID(undefined)
+  }
+  const expand = (pick = false) => {
+    setChoosing(pick)
+    setBrowseID(undefined)
+    props.setExpanded(true)
+  }
+  createEffect(() => {
+    if (!props.expanded) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+      close()
+    }
+    const leave = (event: FocusEvent) => {
+      if (narrow() && event.target instanceof Node && !aside.contains(event.target)) close()
+    }
+    document.addEventListener("keydown", escape)
+    document.addEventListener("focusin", leave)
+    onCleanup(() => {
+      document.removeEventListener("keydown", escape)
+      document.removeEventListener("focusin", leave)
+    })
+  })
+  const preserveEditor = (event: PointerEvent) => {
+    if (event.button === 0 && document.activeElement instanceof HTMLTextAreaElement) event.preventDefault()
+  }
+  return (
+    <>
+      <aside
+        ref={aside}
+        id="gui-v2-rail"
+        class="gui-v2-rail"
+        aria-label={t("rail.label")}
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return
+          const link = event.target instanceof Element ? event.target.closest("a[href]") : null
+          const href = link?.getAttribute("href")
+          if (!href?.startsWith("#")) return
+          event.preventDefault()
+          if (narrow() && props.expanded) close()
+          setChoosing(false)
+          setBrowseID(undefined)
+          location.hash = href
+        }}
+      >
+        <button
+          ref={toggle}
+          type="button"
+          class="gui-v2-rail-control gui-v2-rail-toggle"
+          data-action="toggle-sidebar"
+          title={t(props.expanded ? "rail.collapse" : "rail.expand")}
+          aria-label={t(props.expanded ? "rail.collapse" : "rail.expand")}
+          aria-expanded={props.expanded}
+          aria-controls="gui-v2-rail-details"
+          onPointerDown={preserveEditor}
+          onClick={() => (props.expanded ? close() : expand())}
+        >
+          <Icon name="menu" />
+          <span class="gui-v2-rail-label">{t("rail.label")}</span>
+        </button>
+        <nav class="gui-v2-rail-actions" aria-label={t("nav.label")}>
+          <For each={["code", "chat"] as const}>
+            {(mode) => (
+              <a
+                class="gui-v2-rail-control"
+                href={props.mode === mode ? workspaceHref(mode) : props.places[mode]}
+                data-mode={mode}
+                aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
+                title={t(mode === "code" ? "catalog.workbench" : "catalog.people")}
+                aria-current={mode === props.mode ? "page" : undefined}
+              >
+                <Icon name={mode === "code" ? "console" : "speech-bubble"} />
+                <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
+              </a>
+            )}
+          </For>
+          <div class="gui-v2-rail-divider" />
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-new"
+            aria-label={t("sessions.new")}
+            title={t("sessions.new")}
+            onClick={() => {
+              if (
+                props.owner &&
+                isNewSessionRoute(props.sessionID) &&
+                (canStart() || props.sessionID?.startsWith("new:"))
+              ) {
+                if (narrow() && props.expanded) close()
+                return
+              }
+              if (!canStart()) return expand(true)
+              setChoosing(false)
+              if (narrow() && props.expanded) close()
+              location.hash = workspaceHref(props.mode, props.owner!.id, "new")
+            }}
+          >
+            <Icon name="new-session" />
+            <span class="gui-v2-rail-label">{t("sessions.new")}</span>
+          </button>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-recent"
+            aria-label={t("sessions.recent")}
+            title={t("sessions.recent")}
+            onClick={() => {
+              expand()
+              historyHeading?.focus({ preventScroll: true })
+              historyHeading?.scrollIntoView({ block: "nearest" })
+            }}
+          >
+            <Icon name="bullet-list" />
+            <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
+          </button>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-browser"
+            aria-label={language.t("file.view.browser")}
+            title={language.t("file.view.browser")}
+            onClick={() => {
+              if (narrow() && props.expanded) close()
+              window.dispatchEvent(new Event("gui-v2:open-browser"))
+            }}
+          >
+            <Icon name="layout-right" />
+            <span class="gui-v2-rail-label">{language.t("file.view.browser")}</span>
+          </button>
+        </nav>
+        <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
+          <Show when={props.expanded}>
+            <Show when={!choosing()}>
+              <div class="gui-v2-rail-section">
+                <h2 tabindex="-1" ref={historyHeading}>
+                  {props.owner?.title || t("sessions.recent")}
+                </h2>
+                <Show when={props.client}>
+                  <RecentLinks {...props} recents={recents} />
+                </Show>
+              </div>
+            </Show>
+            <div class="gui-v2-rail-section">
+              <div class="gui-v2-rail-section-head">
+                <h2>
+                  {t(choosing() ? "rail.choose" : props.mode === "code" ? "catalog.projects" : "catalog.companions")}
+                </h2>
+                <a href={workspaceHref(props.mode)}>{t("rail.all")}</a>
+              </div>
+              <For each={props.items.filter((item) => !choosing() || props.mode === "chat" || item.id !== "global")}>
+                {(item) => (
+                  <div class="gui-v2-rail-project">
+                    <div class="gui-v2-rail-owner-line">
+                      <a
+                        class="gui-v2-rail-owner"
+                        data-rail-owner={item.id}
+                        href={workspaceHref(props.mode, item.id, ...(choosing() ? ["new"] : []))}
+                        aria-current={props.owner?.id === item.id ? "location" : undefined}
+                        title={item.directory}
+                      >
+                        <Icon name={props.mode === "code" ? "folder" : "speech-bubble"} />
+                        <span>
+                          <b>{item.title}</b>
+                          <small>{item.detail}</small>
+                        </span>
+                      </a>
+                      <Show when={!choosing() && props.client && item.id !== props.owner?.id}>
+                        <button
+                          type="button"
+                          class="gui-v2-rail-disclose"
+                          data-browse-owner={item.id}
+                          aria-label={`${t("sessions.recent")}: ${item.title}`}
+                          title={`${t("sessions.recent")}: ${item.title}`}
+                          aria-expanded={browseID() === item.id}
+                          onClick={() => setBrowseID(browseID() === item.id ? undefined : item.id)}
+                        >
+                          <Icon name={browseID() === item.id ? "chevron-down" : "chevron-right"} />
+                        </button>
+                      </Show>
+                    </div>
+                    <Show when={!choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
+                      <div class="gui-v2-rail-branch" data-rail-branch={item.id}>
+                        <RecentLinks {...props} owner={item} recents={recents} />
+                      </div>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+        <WorkspaceSettings
+          client={props.client}
+          expanded={props.expanded}
+          closeRail={() => {
+            if (narrow() && props.expanded) close()
+          }}
+        />
+      </aside>
+      <Show when={props.expanded}>
+        <button type="button" tabindex="-1" class="gui-v2-rail-scrim" aria-label={t("rail.collapse")} onClick={close} />
+      </Show>
+    </>
+  )
+}

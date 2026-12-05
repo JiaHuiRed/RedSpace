@@ -79,6 +79,7 @@ import { makeShared } from "./prompt/shared"
 import { sessionSoul, sessionTitlePrefix } from "./soul"
 import * as Soul from "@/soul"
 import { Companion } from "@/companion/companion"
+import { recordDreamActivity } from "@/companion/dream-state"
 import { Commitment } from "@/companion/commitment"
 import { companionContinuity, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
@@ -344,6 +345,30 @@ export const layer = Layer.effect(
         time: { start: now, end: now },
         ...(input.metadata ? { metadata: input.metadata } : {}),
       })
+    })
+
+    // 261203 Red Companion dream clock: only a real, visible user turn wakes her. Synthetic
+    // injections (noReply tasks, compaction notes) cannot be mistaken for company, and retries of
+    // the same message are absorbed by the source table's (companion, message) key. A ledger
+    // failure must never fail the send itself, so it is reported as a defect-free no-op.
+    const noteCompanionActivity = Effect.fnUntraced(function* (
+      session: Session.Info,
+      message: MessageV2.WithParts,
+    ) {
+      const companionID = session.companionID
+      if (!companionID) return
+      const visible = message.parts.some(
+        (part) => part.type === "text" && !part.synthetic && part.text.trim().length > 0,
+      )
+      if (!visible) return
+      yield* Effect.try(() =>
+        recordDreamActivity({
+          companionID,
+          sessionID: session.id,
+          messageID: message.info.id,
+          createdAt: message.info.time.created,
+        }),
+      ).pipe(Effect.catch(() => Effect.void))
     })
 
     // 261109 Karina RC-05 收尾验证：本轮有 patch part 才算「改了什么」；子会话不跑
@@ -1431,6 +1456,7 @@ export const layer = Layer.effect(
       yield* revert.cleanup(session)
       const message = yield* createUserMessage(input)
       yield* sessions.touch(input.sessionID)
+      if (!input.noReply && isCompanionChat(session)) yield* noteCompanionActivity(session, message)
 
       // 261108 Red 审计 RC-NEW-01：tools 开关不再写回 session.permission。
       // 旧实现把 enabled=false 转成持久 deny，之后 enabled=true 因为「已有同名规则」被跳过，
@@ -2470,11 +2496,11 @@ export const layer = Layer.effect(
           //    还有一条上游评估后否掉的：预算锚（"最多 N 次工具调用"）实测能到 100%，但
           //    "值是任务相关的"，不适合进 persona——我们同样不做。
           // ② 回顾锚：行动前回顾已完成步骤，防重复劳动（P22/P23：开放任务完成率 0%→100%）
-          // ③ 反跑题锚：禁环境检查/穷举扫描空转（P19/P20：胡思乱想率压到 0.0-0.3%）
+          // ③ 反跑题锚：环境检查和扩展检索需解决具体未知，避免无目的扫描。
           // 260822 cc 去重：③ 原有后半句 "Read the specific file, then act" 与 WORK RULES #1
           // "READ CODE FIRST" 同义，而 deepseek.md 的 Doing tasks 还有第三处同义表述。同一条
           // 规范三层各说一遍，恰恰是 P21 实测里 read-continuity 只有 13-21% 的那条——重复没换来
-          // 遵守。③ 独有的价值是禁 echo/whoami 类环境探测与穷举扫描，那半句保留。
+          // 遵守。环境检查按任务需要判断，避免阻止版本核对和故障诊断。
           // 只对 deepseek 系 flash 生效；step-3.7-flash 虽同名含 flash 但行为带相反
           // （思考过度不产出，见 step 专属锚），必须排除——否则 Think deeply 是反效果。
           // 260821 cc 见 system.ts 的实验开关说明
@@ -2483,13 +2509,14 @@ export const layer = Layer.effect(
           // 「含 flash 且不含 step」收窄到「含 deepseek 且含 flash」——对齐这条锚的证据来源。
           // 261129 Red 工程推理节奏仅用于 Code；上方上下文压缩提醒保持独立。
           // docs/notes/implemented/architecture/2026-11-29-chat-friend-first.md
+          // 文案收敛：docs/notes/implemented/simplification/2026-12-05-engineering-prompt-cleanup.md
           if (!chatMode && !noAnchors && SystemPrompt.wantsFlashAnchor(model.id)) {
             // injection-registry: anchor-discipline-flash
             system.push(
               `▸ REASONING DISCIPLINE (flash 系列):
   1. Match reasoning depth to the task. A simple, well-specified task converges in one pass — do not manufacture deliberation for it. A complex or ambiguous one earns real depth before you commit. Either way each reasoning block ends with a decision or an information need — no open-ended rumination.
   2. Before acting, briefly review what you have already done in this session and continue from where you left off; do not repeat completed steps.
-  3. Do not run environment checks (echo, whoami, uname, node --version, date, pwd) or exhaustive grep/glob scans.`,
+  3. Check environment details or broaden a search when they resolve a concrete uncertainty in the task. Reuse facts already available and start with the relevant files or symbols.`,
             )
           }
           // 260818 Red step 收敛锚（实测画像与 deepseek flash 相反）：step-3.7-flash
@@ -2497,16 +2524,16 @@ export const layer = Layer.effect(
           // deepseek 的 4 倍、同一工具调用重发 3-8 次空转（0.8.9 空转检测的起因）。
           // 它不缺深度，缺的是「想完必须产出」——与 flash 的 Think deeply 方向相反，
           // 给了就是纯 deep 陷阱（思考烧穿预算 0% 行动）。三锚分别治：
-          // ① 收敛锚：思考以行动决策收尾，禁止无限推演；正文是唯一交付物
-          // ② 反空转锚：不重发相同工具+相同输入（空转检测的提示词侧防线）
+          // ① 收敛锚：思考以行动决策收尾，继续完成当前任务。
+          // ② 反空转锚：复用已有结果，状态变化、轮询和新诊断目的允许再次调用。
           // ③ 一致锚：时强时弱=思考长度波动大，稳定节奏优先于单次超常发挥
           if (!chatMode && !noAnchors && SystemPrompt.wantsStepAnchor(model.id, model.providerID)) {
             // injection-registry: anchor-discipline-step
             system.push(
               `▸ REASONING DISCIPLINE (step 系列):
   1. Think, then act — each reasoning block ends with a concrete next action or a decision. Never extend reasoning just to keep thinking; when you have a plan, execute it.
-  2. Do not resend the same tool call with the same input. If a call was already made, read its output and move forward — repeating identical work is the single worst failure mode.
-  3. The visible reply is the deliverable. Keep a steady rhythm of action → verify → report; consistency beats one brilliant turn followed by stalls.`,
+  2. Use the output of completed calls. Repeat a call when relevant state changes, a running operation needs polling, or a concrete diagnostic purpose justifies it.
+  3. Carry decisions through to the requested result. For action tasks, complete the work and relevant verification; explain a blocker when further authorized progress requires user input or an external change.`,
             )
           }
           // 260801 Red Windsurf-inspired memory clause: write now, not later.

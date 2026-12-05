@@ -1,0 +1,98 @@
+/*
+ * GUI V2 编辑框旁的附件按钮与附件条：只复用 v2 token，不定义全局元素样式。
+ * 宿主把 .composer-files 放在 textarea 下方的操作行里即可。
+ */
+.composer-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.composer-files-picker {
+  display: none;
+}
+
+.composer-files-attach {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 21px;
+  line-height: 1;
+}
+
+.composer-files-busy {
+  color: var(--v2-text-text-faint);
+}
+
+.composer-files-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.composer-files-item {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 3px 1px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  background: var(--v2-background-bg-layer-01);
+}
+
+.composer-files-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-files-remove {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--v2-text-text-faint);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-files-remove:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.composer-files-remove:focus-visible,
+.composer-files-attach:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
+/* 部分失败就地显示，占满一行，避免把附件条挤成两列。 */
+.composer-files-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--v2-state-fg-danger);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

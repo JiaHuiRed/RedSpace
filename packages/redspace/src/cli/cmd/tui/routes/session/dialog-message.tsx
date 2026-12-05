@@ -11,6 +11,7 @@ import type { PromptInfo } from "@tui/component/prompt/history"
 import type { ToolPart } from "@redcode-ai/sdk/v2"
 import { strip } from "@tui/component/prompt/part"
 import { quoteMessageText, quoteSnippet, quoteTitle } from "@tui/util/quote"
+import { errorMessage } from "@/util/error"
 
 export function DialogMessage(props: {
   messageID: string
@@ -96,31 +97,45 @@ export function DialogMessage(props: {
                 title: "Revert",
                 value: "session.revert",
                 description: "undo messages and file changes",
-                onSelect: (dialog: { clear: () => void }) => {
+                // 261203 YuQi 与 /undo 同口径：会话忙时先中断再撤销。revert 服务端会
+                // assertNotBusy，忙时返回 409；旧实现 void 丢弃响应并立刻回填草稿，
+                // 失败时界面毫无反馈、草稿反被覆盖（与 index.tsx RC-P2-02 同源）。
+                onSelect: async (dialog: { clear: () => void }) => {
                   const msg = message()
                   if (!msg) return
-
-                  void sdk.client.session.revert({
-                    sessionID: props.sessionID,
-                    messageID: msg.id,
-                  })
-
-                  if (props.setPrompt) {
-                    const parts = sync.data.part[msg.id]
-                    const promptInfo = parts.reduce(
-                      (agg, part) => {
-                        if (part.type === "text") {
-                          if (!part.synthetic) agg.input += part.text
-                        }
-                        if (part.type === "file") agg.parts.push(strip(part))
-                        return agg
-                      },
-                      { input: "", parts: [] as PromptInfo["parts"] },
-                    )
-                    props.setPrompt(promptInfo)
+                  const status = sync.data.session_status?.[props.sessionID]
+                  if (status?.type !== "idle") {
+                    await sdk.client.session.abort({ sessionID: props.sessionID }).catch(() => {})
                   }
 
-                  dialog.clear()
+                  await sdk.client.session
+                    .revert({
+                      sessionID: props.sessionID,
+                      messageID: msg.id,
+                    })
+                    .then((result) => {
+                      if (result.error) {
+                        toast.show({ message: errorMessage(result.error), variant: "error" })
+                        return
+                      }
+                      dialog.clear()
+                      if (!props.setPrompt) return
+                      const parts = sync.data.part[msg.id]
+                      const promptInfo = parts.reduce(
+                        (agg, part) => {
+                          if (part.type === "text") {
+                            if (!part.synthetic) agg.input += part.text
+                          }
+                          if (part.type === "file") agg.parts.push(strip(part))
+                          return agg
+                        },
+                        { input: "", parts: [] as PromptInfo["parts"] },
+                      )
+                      props.setPrompt(promptInfo)
+                    })
+                    .catch((error) => {
+                      toast.show({ message: errorMessage(error), variant: "error" })
+                    })
                 },
               },
             ]
