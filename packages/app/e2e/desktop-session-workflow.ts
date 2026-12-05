@@ -42,6 +42,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { DatabaseSync } from "node:sqlite"
 import { chromium, type Locator, type Page } from "@playwright/test"
+import { checkSessionWorkbench } from "./utils/v2-workbench-check.ts"
 
 type Options = {
   cdpPort: number
@@ -74,6 +75,7 @@ type Binding = {
   username: string
   password: string
   projectID: string
+  directory: string
 }
 
 type DbSnapshot = {
@@ -145,18 +147,26 @@ function parseArgs(argv: string[]): Options {
 }
 
 // Both fixture paths must be real children of the same .redcode/temp/gui-v2-workflow-* run root.
+// Delivery checks may place that run root under .redcode/temp/gui-v2-delivery-check.
 function validateFixturePaths(options: Options) {
   const repo = realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.."))
   const scratch = realpathSync(path.join(repo, ".redcode", "temp"))
-  const check = (target: string, label: string) => {
+  const runRootOf = (target: string, label: string) => {
     if (!statSync(target).isDirectory()) throw Error(`${label} is not a directory`)
-    const relative = path.relative(scratch, target)
-    const top = relative.split(/[\\/]/)[0]
-    if (!/^gui-v2-workflow-[^\\/]+$/i.test(top)) throw Error(`${label} is not under a gui-v2-workflow-* scratch root`)
-    return top
+    const parts = path.relative(scratch, target).split(/[\\/]/).filter(Boolean)
+    if (parts[0] === "gui-v2-delivery-check") {
+      if (!parts[1] || !/^gui-v2-workflow-/i.test(parts[1])) {
+        throw Error(`${label} is not under a gui-v2-workflow-* delivery run root`)
+      }
+      return parts.slice(0, 2).join(path.sep)
+    }
+    if (!parts[0] || !/^gui-v2-workflow-[^\\/]+$/i.test(parts[0])) {
+      throw Error(`${label} is not under a gui-v2-workflow-* scratch root`)
+    }
+    return parts[0]
   }
-  const homeTop = check(options.home, "test home")
-  const fixtureTop = check(options.fixtureRoot, "fixture Git root")
+  const homeTop = runRootOf(options.home, "test home")
+  const fixtureTop = runRootOf(options.fixtureRoot, "fixture Git root")
   if (homeTop !== fixtureTop) throw Error("Test home and fixture Git root must share one workflow run root")
   if (options.home === options.fixtureRoot) throw Error("Test home and fixture Git root must differ")
   for (const [label, target] of [
@@ -369,6 +379,7 @@ async function readBinding(page: Page, options: Options): Promise<Binding> {
         username: init.username ?? "redcode",
         password: init.password ?? "",
         projectID: current.id,
+        directory: directory,
       }
     },
     { home: options.home, directory: options.fixtureRoot, port: options.sidecarPort },
@@ -381,7 +392,7 @@ async function readerReady(page: Page) {
   await waitFor("session reader ready", 60_000, async () =>
     (await reader.getAttribute("data-state")) === "ready" ? reader : undefined,
   )
-  const draft = page.locator('textarea[data-slot="draft"]')
+  const draft = page.locator('main textarea[data-slot="draft"]').first()
   await waitFor("draft", 30_000, async () => ((await draft.count()) > 0 ? draft : undefined))
   return { reader, draft }
 }
@@ -396,25 +407,37 @@ async function sessionIDOf(page: Page) {
   return decodeURIComponent(match[1]!)
 }
 
+// The V2 home is the real first-send surface: pick the fixture project with
+// the same buttons a user uses, then send from the shared main draft. The old
+// project wall / new-session button is deliberately not part of this path.
 async function openDraft(page: Page, binding: Binding) {
   await page.reload({ waitUntil: "domcontentloaded" })
   await page.evaluate(() => {
     location.hash = "code"
   })
   await waitFor("code home", 30_000, async () => ((await hash(page)) === "#code" ? true : undefined))
-  const entry = page.locator(`[data-entry-id="${binding.projectID}"] a`)
-  await waitFor("fixture project entry", 60_000, async () => ((await entry.count()) > 0 ? entry : undefined))
-  await entry.click()
-  const create = page.locator('[data-action="new-session"]')
-  await waitFor("new session action", 60_000, async () => ((await create.count()) > 0 ? create : undefined))
-  await create.click()
-  // The first send creates the session; before that only a local draft exists.
-  await waitFor("draft hash", 60_000, async () => {
-    const value = await hash(page)
-    return /^#code\/[^/]+\/new(?::[^/]+)?$/.test(value) ? value : undefined
-  })
-  const draft = page.locator('textarea[data-slot="draft"]')
-  await waitFor("draft editor", 30_000, async () => ((await draft.count()) > 0 ? draft : undefined))
+  const home = page.locator('[data-component="workbench-home"]')
+  await waitFor("workbench home", 60_000, async () => ((await home.count()) > 0 ? home : undefined))
+
+  const trigger = home.locator("[data-home-project]").first()
+  await waitFor("home project trigger", 60_000, async () => ((await trigger.count()) > 0 ? trigger : undefined))
+  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click()
+  const project = home
+    .locator(`[data-home-project-id=${JSON.stringify(binding.projectID)}]`)
+    .first()
+  await waitFor("fixture home project", 30_000, async () =>
+    (await project.count()) > 0 && (await project.isVisible()) ? project : undefined,
+  )
+  await project.click()
+  // Selecting closes the project menu. The same composer shell then owns the
+  // draft; no backend session exists until the first send.
+  await waitFor("home project menu closed", 30_000, async () =>
+    (await home.locator('[data-home-project][aria-expanded="true"]').count()) === 0 ? true : undefined,
+  )
+  const draft = page.locator('main textarea[data-slot="draft"]').first()
+  await waitFor("home draft", 60_000, async () =>
+    (await draft.count()) > 0 && (await draft.isEditable()) ? draft : undefined,
+  )
   return draft
 }
 
@@ -426,6 +449,16 @@ async function afterFirstSend(page: Page) {
   })
   await readerReady(page)
   return sessionIDOf(page)
+}
+
+async function assertSessionDirectory(binding: Binding, sessionID: string) {
+  const session = await apiGet<{ directory?: string }>(
+    binding,
+    directoryRoute(`/session/${encodeURIComponent(sessionID)}`, binding.directory),
+  )
+  if (session.directory !== binding.directory) {
+    fail("Home first send did not create the session in the selected fixture project")
+  }
 }
 
 async function sendPrompt(page: Page, draft: Locator, text: string) {
@@ -655,6 +688,7 @@ async function main() {
     let step = Date.now()
     await sendPrompt(page, draft, `WF_READ ${runID}`)
     const sessionID = await afterFirstSend(page)
+    await assertSessionDirectory(binding, sessionID)
     const readCard = await permissionCard(page)
     const readPatterns = await readCard.locator('[data-slot="patterns"]').innerText()
     check("read permission did not name the fixture note", readPatterns.includes("workflow-read-note"))
@@ -664,6 +698,7 @@ async function main() {
     check("read script did not produce exactly two provider requests", readState.scripts.read?.toolCall === 1 && readState.scripts.read?.final === 1)
     const afterRead = readDatabase(options.dbPath, sessionID)
     check("read tool did not complete", afterRead.tools.filter((tool) => tool.tool === "read" && tool.status === "completed").length === 1)
+    result.workbench = await checkSessionWorkbench(page)
     result.read = {
       permissionShown: true,
       permissionPatternMatched: true,
@@ -742,11 +777,11 @@ async function main() {
       const card = await permissionCard(page)
       const requestID = await card.getAttribute("data-request-id")
       if (!requestID) fail("Permission request ID missing")
-      await page.evaluate((projectID) => {
-        location.hash = `#code/${encodeURIComponent(projectID)}`
-      }, binding.projectID)
-      await waitFor("session list after leaving", 30_000, async () =>
-        (await page.locator('[data-action="new-session"]').count()) > 0 ? true : undefined,
+      await page.evaluate(() => {
+        location.hash = "code"
+      })
+      await waitFor("workbench home after leaving", 30_000, async () =>
+        (await page.locator('[data-component="workbench-home"]').count()) > 0 ? true : undefined,
       )
       await page.evaluate(
         ({ projectID, sid }) => {
