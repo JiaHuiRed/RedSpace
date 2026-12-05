@@ -178,6 +178,7 @@ function setup(
     return unmount
   })
   return {
+    client,
     feed,
     calls,
     sources,
@@ -430,6 +431,42 @@ describe("createSessionFeed", () => {
     expect(connections).toBe(2)
 
     harness.dispose()
+  })
+
+  test("a side reader shares its parent's stream, including events from an isolated child directory", async () => {
+    const harness = setup({ messages: async () => page([]) })
+    const isolated = "/gui-v2/child-worktree"
+    let child!: SessionFeed
+    const closeChild = createRoot((dispose) => {
+      child = createSessionFeed(harness.client, isolated, "ses_child", { source: harness.feed.source })
+      return dispose
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready" && child.status === "ready")
+      expect(harness.calls.events.length).toBe(1)
+      const stream = harness.stream()!
+      const add = (directory: string, session: string, id: string) =>
+        stream.push(directory, messageUpdated(message(session, id, "assistant", 100)))
+      add("/gui-v2/session-feed", "ses_feed", "root")
+      add("/gui-v2/session-feed", "ses_child", "wrong-directory")
+      add(isolated, "ses_child", "child")
+      await waitFor(() => child.rows.length === 1 && harness.feed.rows.length === 1)
+      expect(child.rows[0]?.info.id).toBe("child")
+      expect(harness.feed.rows[0]?.info.id).toBe("root")
+      let connections = 0
+      child.subscribeConnected?.(() => connections++)
+      stream.push("global", connected())
+      await waitFor(() => connections === 1)
+      closeChild()
+      add(isolated, "ses_child", "late-child")
+      add("/gui-v2/session-feed", "ses_feed", "next-root")
+      await waitFor(() => harness.feed.rows.length === 2)
+      expect(child.rows).toHaveLength(1)
+      expect(harness.calls.events[0]?.signal?.aborted).toBe(false)
+    } finally {
+      closeChild()
+      harness.dispose()
+    }
   })
 
   test("keeps live streaming text when the in-flight snapshot is older and preserves part identity", async () => {

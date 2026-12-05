@@ -54,9 +54,15 @@ export type SessionFeedError = { id: string; message: string }
 export type SessionFeedOptions = {
   following?: () => boolean
   networkGeneration?: () => number | undefined
+  source?: SessionEventSource
+}
+
+export type SessionEventSource = {
+  listen(directory: string, event: (value: Event) => void, connected: () => void): () => void
 }
 
 export type SessionFeed = {
+  readonly source?: SessionEventSource
   readonly rows: readonly SessionFeedRow[]
   readonly status: SessionFeedStatus
   readonly more: boolean
@@ -135,13 +141,88 @@ function sortParts(parts: Iterable<Part>): Part[] {
   return [...reasoning, ...sorted.filter((part) => part.type !== "reasoning")]
 }
 
+// A split reader owns a separate journal/window, but observes the parent's transport.
+// Select the directory before batching: a child can run in an isolated worktree.
+function createEventSource(client: OpencodeClient, generation?: () => number | undefined): SessionEventSource {
+  type Observer = { event(value: Event): void; connected(): void }
+  const directories = new Map<string, Set<Observer>>()
+  let transport = new AbortController()
+  async function run(signal: AbortSignal) {
+    let delay = RECONNECT_BASE_MS
+    while (!signal.aborted) {
+      const attempt = new AbortController()
+      const abort = () => attempt.abort()
+      signal.addEventListener("abort", abort)
+      try {
+        const events = await client.global.event({
+          headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
+          signal: attempt.signal,
+          sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
+        })
+        let sliceStart: number | undefined
+        for await (const event of events.stream) {
+          if (signal.aborted) break
+          const now = performance.now()
+          sliceStart ??= now
+          if (now - sliceStart >= STREAM_YIELD_MS) {
+            await new Promise<void>((resume) => setTimeout(resume, 0))
+            if (signal.aborted) break
+            sliceStart = performance.now()
+          }
+          if (event.payload.type === "server.connected") {
+            for (const group of directories.values()) for (const listener of group) listener.connected()
+            continue
+          }
+          const group = directories.get(pathKey(event.directory ?? "global"))
+          if (!group) continue
+          delay = RECONNECT_BASE_MS
+          for (const listener of group) listener.event(event.payload as Event)
+        }
+      } catch {
+        // A failed SSE iterator retries unless the owner disposed or replaced this transport.
+        if (signal.aborted) break
+      } finally {
+        signal.removeEventListener("abort", abort)
+        attempt.abort()
+      }
+      if (signal.aborted) break
+      await new Promise<void>((resume) => setTimeout(resume, delay))
+      delay = Math.min(delay * 2, RECONNECT_MAX_MS)
+    }
+  }
+  void run(transport.signal)
+  if (generation) {
+    createEffect(on(generation, () => {
+      transport.abort()
+      transport = new AbortController()
+      void run(transport.signal)
+    }, { defer: true }))
+  }
+  onCleanup(() => {
+    transport.abort()
+    directories.clear()
+  })
+  return {
+    listen(directory, event, connected) {
+      const key = pathKey(directory)
+      const group = directories.get(key) ?? new Set<Observer>()
+      const observer = { event, connected }
+      directories.set(key, group)
+      group.add(observer)
+      return () => {
+        group.delete(observer)
+        if (!group.size) directories.delete(key)
+      }
+    },
+  }
+}
+
 export function createSessionFeed(
   client: OpencodeClient,
   directory: string,
   sessionID: string,
   options?: SessionFeedOptions,
 ): SessionFeed {
-  const dirKey = pathKey(directory)
   const following = options?.following ?? (() => true)
   const [state, setState] = createStore<FeedState>({
     rows: [],
@@ -844,53 +925,14 @@ export function createSessionFeed(
     }
   }
 
-  let transport = new AbortController()
-  const runStream = async (signal: AbortSignal) => {
-    let reconnectDelay = RECONNECT_BASE_MS
-    while (!signal.aborted) {
-      const attempt = new AbortController()
-      const onAbort = () => attempt.abort()
-      signal.addEventListener("abort", onAbort)
-      try {
-        const events = await client.global.event({
-          headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
-          signal: attempt.signal,
-          sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
-        })
-        let sliceStart: number | undefined
-        for await (const event of events.stream) {
-          if (signal.aborted) break
-          // A single SSE buffer can keep producing microtasks, even for other directories.
-          const now = performance.now()
-          sliceStart ??= now
-          if (now - sliceStart >= STREAM_YIELD_MS) {
-            await new Promise<void>((resume) => setTimeout(resume, 0))
-            if (signal.aborted) break
-            sliceStart = performance.now()
-          }
-          if (event.payload.type === "server.connected") {
-            // 每次都补：首次覆盖「快照响应之后、订阅真正建立之前」的持久更新，重连复用同一 journal。
-            requestCatchUp()
-            for (const listener of [...connectionSubscribers]) listener()
-            continue
-          }
-          const directoryName = event.directory ?? "global"
-          if (pathKey(directoryName) !== dirKey) continue
-          reconnectDelay = RECONNECT_BASE_MS
-          eventBatch.push(directoryName, event.payload as Event)
-          schedule()
-        }
-      } catch {
-        if (signal.aborted) break
-      } finally {
-        signal.removeEventListener("abort", onAbort)
-        attempt.abort()
-      }
-      if (signal.aborted) break
-      await new Promise<void>((resolve) => setTimeout(resolve, reconnectDelay))
-      reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
-    }
-  }
+  const source = options?.source ?? createEventSource(client, options?.networkGeneration)
+  const unlisten = source.listen(directory, (event) => {
+    eventBatch.push(directory, event)
+    schedule()
+  }, () => {
+    requestCatchUp()
+    for (const listener of [...connectionSubscribers]) listener()
+  })
 
   const release = () => {
     if (disposed) return
@@ -900,7 +942,7 @@ export function createSessionFeed(
       flushTimer = undefined
     }
     lifetime.abort()
-    transport.abort()
+    unlisten()
     olderReads.abort()
     windowReads.abort()
     catchUpRun?.controller.abort()
@@ -915,22 +957,19 @@ export function createSessionFeed(
   onCleanup(release)
 
   // 先订阅再取水位/快照：首个 connected 也会补一次，封闭订阅建立窗口。
-  void runStream(transport.signal)
   requestCatchUp()
   if (options?.networkGeneration) {
     createEffect(on(options.networkGeneration, () => {
       if (disposed) return
-      transport.abort()
       windowReads.abort()
       olderReads.abort()
       catchUpRun?.controller.abort()
-      transport = new AbortController()
-      void runStream(transport.signal)
       retry()
     }, { defer: true }))
   }
 
   return {
+    source,
     get rows() {
       return state.rows
     },
