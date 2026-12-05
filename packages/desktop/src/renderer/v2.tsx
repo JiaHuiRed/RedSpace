@@ -5,10 +5,17 @@
 //   - onReturn: same-window navigation back to the trusted V1 entry.
 //   - windowControls: Windows chrome only; macOS keeps its native traffic
 //     lights (header inset below), Linux keeps its native frame.
+//   - host recovery: Network Service restarts, sidecar `failed` end states and
+//     the native window display lifecycle are translated into the shell props
+//     `networkGeneration` / `sidecarFailure` / `displayActive`.
 // Credentials are passed to the SDK Authorization header and never logged.
 import { createSdkForServer, GuiV2Shell } from "@redcode-ai/app/gui-v2"
+import { createSignal, onCleanup, onMount } from "solid-js"
 import { render } from "solid-js/web"
+import { displayActive } from "../main/window-display-state"
+import type { SidecarState, WindowDisplayState } from "../preload/types"
 import { platformFetch } from "./fetch"
+import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarFailure } from "./host-bridge"
 
 const root = document.getElementById("root")
 
@@ -32,15 +39,27 @@ async function chooseDirectory() {
   return typeof directory === "string" ? directory : undefined
 }
 
-function WindowControls() {
+function WindowControls(props: { maximized: boolean }) {
   if (!navigator.userAgent.includes("Windows")) return
+  const maximizeLabel = () => (props.maximized ? "还原" : "最大化")
   return (
     <div class="rc-v2-window-controls">
-      <button class="rc-tl rc-tc" title="关闭" onClick={() => window.api.runDesktopMenuAction("window.close")} />
-      <button class="rc-tl rc-tm" title="最小化" onClick={() => window.api.runDesktopMenuAction("window.minimize")} />
+      <button
+        class="rc-tl rc-tc"
+        aria-label="关闭"
+        title="关闭"
+        onClick={() => window.api.runDesktopMenuAction("window.close")}
+      />
+      <button
+        class="rc-tl rc-tm"
+        aria-label="最小化"
+        title="最小化"
+        onClick={() => window.api.runDesktopMenuAction("window.minimize")}
+      />
       <button
         class="rc-tl rc-tx"
-        title="最大化"
+        aria-label={maximizeLabel()}
+        title={maximizeLabel()}
         onClick={() => window.api.runDesktopMenuAction("window.toggleMaximize")}
       />
     </div>
@@ -63,16 +82,70 @@ if (navigator.userAgent.includes("Mac")) {
   window.api.onZoomFactorChanged(inset)
 }
 
-render(
-  () => (
+function App() {
+  // 261205 Red GUI V2 审计 F13/F14：现有 preload 已经提供 Network Service 重启通知、
+  // sidecar 恢复状态与显式重启；这里只做订阅和契约映射，订阅随根组件清理。
+  const [networkGeneration, setNetworkGeneration] = createSignal(0)
+  const [windowState, setWindowState] = createSignal<WindowDisplayState>()
+  const [failure, setFailure] = createSignal<SidecarFailure>()
+
+  onMount(() => {
+    const api = window.api
+    // 无头 e2e 的最小 window.api 只有连接、目录与附件；恢复信号按存在性接线，
+    // 缺失时退化为 no-op，不影响 shell 启动。
+    const offNetwork =
+      typeof api.onNetworkServiceRestart === "function"
+        ? api.onNetworkServiceRestart(() => setNetworkGeneration((count) => count + 1))
+        : undefined
+    let recoveryStarted = false
+    const applySidecarState = (state: SidecarState) => {
+      if (state.phase === "recovering" || state.phase === "failed") recoveryStarted = true
+      setFailure(sidecarFailure(state, () => api.restartSidecar()))
+      // sidecar 在同端口同密码上重新 ready 时旧连接全部失效；从恢复流程转回
+      // running 也要让 shell 重建读取与事件流（首次启动不算恢复）。
+      if (state.phase === "running" && recoveryStarted) {
+        recoveryStarted = false
+        setNetworkGeneration((count) => count + 1)
+      }
+    }
+    const offSidecar =
+      typeof api.onSidecarState === "function"
+        ? trackHostSignal(
+            {
+              on: api.onSidecarState,
+              // 旧 preload 没有首读时只订阅事件。
+              get: typeof api.getSidecarState === "function" ? api.getSidecarState : undefined,
+            },
+            applySidecarState,
+          )
+        : undefined
+    const offWindow = trackWindowDisplayState(api, setWindowState)
+    onCleanup(() => {
+      offNetwork?.()
+      offSidecar?.()
+      offWindow()
+    })
+  })
+
+  // 状态未知时交给 shell 的默认行为；读到原生状态后沿用主进程同一份判定。
+  const currentDisplayActive = () => {
+    const state = windowState()
+    return state ? displayActive(state) : undefined
+  }
+
+  return (
     <GuiV2Shell
       serverKey="desktop:local"
       connect={connect}
       onReturn={returnToV1}
       chooseDirectory={chooseDirectory}
       writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
-      windowControls={<WindowControls />}
+      windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
+      networkGeneration={networkGeneration()}
+      displayActive={currentDisplayActive()}
+      sidecarFailure={failure()}
     />
-  ),
-  root!,
-)
+  )
+}
+
+render(() => <App />, root!)

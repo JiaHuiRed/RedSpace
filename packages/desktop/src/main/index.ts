@@ -734,6 +734,9 @@ const main = Effect.gen(function* () {
   registerIpcHandlers({
     killSidecar: () => killSidecar(),
     restartSidecar: () => supervisor.retry(),
+    // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时先读一次 supervisor 当前状态，
+    // 再靠 sidecar-state 事件续接；状态与重试都来自同一个 supervisor。
+    getSidecarState: () => supervisor.state(),
     // 260901 cc 原先这里是「注册 listener → 立刻注销 → 立刻 resolve」，那套 init-step 协议
     //   等于是死的：窗口本来就建在 sidecar 就绪之后，第一次被调用时 initStep 早已是 done。
     //   现在窗口早于 sidecar 出现，这条才真正开始承担它本来的职责：把启动进度推给渲染层，

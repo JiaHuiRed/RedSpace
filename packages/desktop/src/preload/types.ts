@@ -3,8 +3,9 @@ import type { WeixinChatBridge } from "@redcode-ai/app/weixin-chat"
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
 import type { SidecarState } from "../main/sidecar-supervisor"
 import type { UpdateCheckResult, UpdateInstallResult } from "../main/updater"
+import type { WindowDisplayState } from "../main/window-display-state"
 
-export type { SidecarState }
+export type { SidecarState, WindowDisplayState }
 
 export type MobileGatewayHost = { address: string; name: string }
 export type MobileGatewayDevice = { id: string; name: string; pairedAt: number }
@@ -89,6 +90,8 @@ export type ElectronAPI = {
   onNetworkServiceRestart: (cb: () => void) => () => void
   // 261021 Red 审计 RC21-06：sidecar 恢复状态；failed 时界面给终态与显式重试。
   onSidecarState: (cb: (state: SidecarState) => void) => () => void
+  // 261205 Red GUI V2 审计 F13：晚挂载/刷新时先读当前恢复状态。
+  getSidecarState: () => Promise<SidecarState>
   restartSidecar: () => Promise<void>
 
   openDirectoryPicker: (opts?: {
@@ -117,6 +120,9 @@ export type ElectronAPI = {
   getWindowFocused: () => Promise<boolean>
   setWindowFocus: () => Promise<void>
   showWindow: () => Promise<void>
+  // 261205 Red GUI V2 审计 F14/F16：原生命中/隐藏/恢复与最大化状态。
+  getWindowDisplayState: () => Promise<WindowDisplayState>
+  onWindowDisplayState: (cb: (state: WindowDisplayState) => void) => () => void
   relaunch: () => void
   getZoomFactor: () => Promise<number>
   setZoomFactor: (factor: number) => Promise<void>

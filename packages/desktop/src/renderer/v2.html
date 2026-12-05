@@ -11,36 +11,53 @@
     <script id="oc-theme-preload-script" src="./oc-theme-preload.js"></script>
     <style>
       /* Window chrome owned by the V2 renderer. The shell decides where the
-         slot goes; these buttons keep the same Windows look as V1. */
+         slot goes; these buttons keep the same Windows look as V1.
+         261205 Red GUI V2 审计 F16：视觉保留 12px 圆点，命中区扩大到 30px；
+         整个命中区都是 no-drag，并补上键盘 focus-visible，避免差一点点拖走窗口。 */
       .rc-tl {
-        width: 12px;
-        height: 12px;
+        width: 30px;
+        height: 30px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         border-radius: 50%;
         border: none;
+        background: transparent;
         cursor: pointer;
         padding: 0;
         outline: none;
         flex-shrink: 0;
         margin: 0;
         -webkit-app-region: no-drag;
+      }
+      .rc-tl::before {
+        content: "";
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--rc-v2-traffic-dot, #ff5f56);
         transition: filter 0.15s;
       }
-      .rc-tl:hover {
+      .rc-tl:hover::before {
         filter: brightness(0.75);
       }
+      .rc-tl:focus-visible {
+        outline: 2px solid #8a8a8a;
+        outline-offset: -2px;
+      }
       .rc-tc {
-        background: #ff5f56;
+        --rc-v2-traffic-dot: #ff5f56;
       }
       .rc-tm {
-        background: #ffbd2e;
+        --rc-v2-traffic-dot: #ffbd2e;
       }
       .rc-tx {
-        background: #27c93f;
+        --rc-v2-traffic-dot: #27c93f;
       }
       .rc-v2-window-controls {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 0;
         padding-left: 4px;
         flex-shrink: 0;
         -webkit-app-region: drag;

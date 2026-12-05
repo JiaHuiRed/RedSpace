@@ -1,6 +1,6 @@
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
-import { batch, onCleanup } from "solid-js"
+import { batch, createEffect, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { createEventBatch, processBatch } from "@/context/global-sync/event-batch"
 import {
@@ -51,7 +51,10 @@ export type SessionFeedError = { id: string; message: string }
 
 // 视口读取意图的最小投影：following=true 表示用户还贴着尾部（可以丢最旧边），
 // false 表示用户已上翻读历史（满窗时必须保住已有行，标 newer 等显式回底）。
-export type SessionFeedOptions = { following?: () => boolean }
+export type SessionFeedOptions = {
+  following?: () => boolean
+  networkGeneration?: () => number | undefined
+}
 
 export type SessionFeed = {
   readonly rows: readonly SessionFeedRow[]
@@ -838,12 +841,13 @@ export function createSessionFeed(
     }
   }
 
-  const runStream = async () => {
+  let transport = new AbortController()
+  const runStream = async (signal: AbortSignal) => {
     let reconnectDelay = RECONNECT_BASE_MS
-    while (!disposed) {
+    while (!signal.aborted) {
       const attempt = new AbortController()
       const onAbort = () => attempt.abort()
-      lifetime.signal.addEventListener("abort", onAbort)
+      signal.addEventListener("abort", onAbort)
       try {
         const events = await client.global.event({
           headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
@@ -852,13 +856,13 @@ export function createSessionFeed(
         })
         let sliceStart: number | undefined
         for await (const event of events.stream) {
-          if (disposed) break
+          if (signal.aborted) break
           // A single SSE buffer can keep producing microtasks, even for other directories.
           const now = performance.now()
           sliceStart ??= now
           if (now - sliceStart >= STREAM_YIELD_MS) {
             await new Promise<void>((resume) => setTimeout(resume, 0))
-            if (disposed) break
+            if (signal.aborted) break
             sliceStart = performance.now()
           }
           if (event.payload.type === "server.connected") {
@@ -873,13 +877,13 @@ export function createSessionFeed(
           eventBatch.push(directoryName, event.payload as Event)
           schedule()
         }
-      } catch (error) {
-        if (disposed || isAbortError(error)) break
+      } catch {
+        if (signal.aborted) break
       } finally {
-        lifetime.signal.removeEventListener("abort", onAbort)
+        signal.removeEventListener("abort", onAbort)
         attempt.abort()
       }
-      if (disposed) break
+      if (signal.aborted) break
       await new Promise<void>((resolve) => setTimeout(resolve, reconnectDelay))
       reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS)
     }
@@ -896,6 +900,7 @@ export function createSessionFeed(
     olderReads.abort()
     windowReads.abort()
     catchUpRun?.controller.abort()
+    transport.abort()
     for (const controller of readControllers) controller.abort()
     readControllers.clear()
     eventBatch.done()
@@ -907,11 +912,23 @@ export function createSessionFeed(
   onCleanup(release)
 
   // 先订阅再取水位/快照：首个 connected 也会补一次，封闭订阅建立窗口。
-  void runStream()
+  void runStream(transport.signal)
   requestCatchUp()
 
   return {
     get rows() {
+  if (options?.networkGeneration) {
+    createEffect(on(options.networkGeneration, () => {
+      if (disposed) return
+      transport.abort()
+      windowReads.abort()
+      olderReads.abort()
+      catchUpRun?.controller.abort()
+      transport = new AbortController()
+      void runStream(transport.signal)
+      retry()
+    }, { defer: true }))
+  }
       return state.rows
     },
     get status() {

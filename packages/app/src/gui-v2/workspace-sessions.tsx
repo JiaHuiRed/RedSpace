@@ -6,6 +6,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { sessionTitle } from "@/utils/session-title"
 import { NEW_SESSION_ID, localSessionDrafts, type DraftSession } from "./session-draft"
 import { guiV2Locale, t } from "./strings"
+import type { DesktopLifecycle } from "./desktop-lifecycle"
 
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
@@ -82,6 +83,7 @@ export function sessionDisplayTitle(title: string | undefined) {
 }
 
 export function WorkspaceSessions(props: {
+  desktop?: DesktopLifecycle
   client: OpencodeClient
   serverKey: string
   mode: ProductMode
@@ -254,6 +256,10 @@ export function WorkspaceSessions(props: {
       )
     }),
   )
+
+  createEffect(on(() => props.desktop?.networkGeneration, () => {
+    if (view().kind === "loading" || view().kind === "error") setAttempt((n) => n + 1)
+  }, { defer: true }))
 
   // 从会话回到列表时，组件不重建，筛选词自然保留；有筛选词才把焦点还给搜索框。
   createEffect(
@@ -494,6 +500,7 @@ export function WorkspaceSessions(props: {
                 mode={props.mode}
                 directory={row.directory}
                 sessionID={row.id}
+                desktop={props.desktop}
                 agent={row.agent}
                 model={row.model ? { providerID: row.model.providerID, modelID: row.model.id } : undefined}
                 variant={row.model?.variant}

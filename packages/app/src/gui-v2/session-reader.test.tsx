@@ -192,7 +192,7 @@ async function waitForText(root: HTMLElement, text: string) {
 async function mount(
   feed: FeedControl,
   client: OpencodeClient = {} as OpencodeClient,
-  props: Partial<Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment">> = {},
+  props: Partial<Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop">> = {},
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -354,6 +354,28 @@ const scroll = (viewport: HTMLElement, top: number) => {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test("native display restoration keeps a historical row after its geometry changes while hidden", async () => {
+  const tops: Record<string, [number, number]> = { msg_before: [0, 240], msg_here: [240, 760] }
+  const restore = mockGeometry(tops)
+  const [active, setActive] = createSignal(true)
+  const view = await mount(fakeFeed({ rows: [row("msg_before", "user", "A"), row("msg_here", "user", "B")] }), undefined, {
+    desktop: { get displayActive() { return active() } },
+  })
+  try {
+    const viewport = view.root.querySelector<HTMLElement>('[data-slot="viewport"]')!
+    scroll(viewport, 260)
+    setActive(false)
+    tops.msg_before = [0, 360]
+    tops.msg_here = [360, 640]
+    setActive(true)
+    await waitFor(() => viewport.scrollTop === 380, "same visible row and offset")
+    expect(lastFeedOptions?.following?.()).toBe(false)
+  } finally {
+    view.dispose()
+    restore()
+  }
+})
 
 test("passes the viewport's stick intent to the feed", async () => {
   const view = await mount(fakeFeed({ rows }))

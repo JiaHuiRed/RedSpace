@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { GuiV2Shell } from "./index"
 
@@ -360,6 +361,54 @@ function openStream(url: URL) {
 function panelState() {
   return document.querySelector("main .gui-v2-panel")?.getAttribute("data-state")
 }
+
+test("desktop recovery replaces the transport without replacing the reader or replaying its draft", async () => {
+  const streams: AbortSignal[] = []
+  let posts = 0
+  const client = clientFor((url, request) => {
+    if (request.method === "POST") posts++
+    if (url.pathname === "/global/event") {
+      streams.push(request.signal)
+      return openStream(url)
+    }
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname.endsWith("/changes"))
+      return Response.json({ latest: 0, oldest: null, cursor: 0, changes: [], hasMore: false, reset: false })
+    return Response.json([])
+  })
+  const [generation, setGeneration] = createSignal(0)
+  const [failed, setFailed] = createSignal(false)
+  const restarted = Promise.withResolvers<void>()
+  let restarts = 0
+  resetHash("#code/proj_nav/ses_alpha")
+  cleanups.push(render(() => (
+    <GuiV2Shell connect={async () => client} serverKey={serverKey} onReturn={() => {}}
+      networkGeneration={generation()} sidecarFailure={failed() ? {
+        reason: "Recovery attempts exhausted",
+        retry: () => { restarts++; return restarted.promise },
+      } : undefined} />
+  ), document.body))
+  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
+  await waitFor(() => !!editor() && streams.length === 1)
+  const original = editor()!
+  original.value = "keep my unsent draft"
+  original.dispatchEvent(new Event("input", { bubbles: true }))
+  setFailed(true)
+  const retry = document.querySelector<HTMLButtonElement>('[data-slot="sidecar-failed"] button')!
+  retry.click()
+  retry.click()
+  expect(restarts).toBe(1)
+  restarted.resolve()
+  setFailed(false)
+  setGeneration(1)
+  await waitFor(() => streams.length === 2)
+  expect(streams[0]!.aborted).toBe(true)
+  expect(streams[1]!.aborted).toBe(false)
+  expect(editor() === original).toBe(true)
+  expect(original.value).toBe("keep my unsent draft")
+  expect(posts).toBe(0)
+})
 
 test("a revisited mode shows its directory from the snapshot and keeps it when the refresh fails", async () => {
   let projectReads = 0

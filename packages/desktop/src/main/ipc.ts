@@ -35,6 +35,7 @@ const pickerFilters = (ext?: string[], name?: string) => {
 }
 
 // 261106 Red IPC payload 上限（注入项必须有硬上限）：渲染层进来的东西在入口处限量，
+import { windowDisplayState } from "./window-display-state"
 //   超限 throw 让 invoke reject 回渲染层，而不是写盘/落日志前才炸。
 const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 const MAX_GUI_DIAGNOSTICS_BYTES = 4 * 1024 * 1024
@@ -49,6 +50,7 @@ type Deps = {
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
   getWslConfig: () => Promise<WslConfig>
+  getSidecarState: () => SidecarState
   setWslConfig: (config: WslConfig) => Promise<void> | void
   checkAppExists: (appName: string) => Promise<boolean> | boolean
   listFonts: () => Promise<string[]>
@@ -121,6 +123,9 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("get-window-config", () => deps.getWindowConfig())
   ipcMain.handle("consume-initial-deep-links", () => deps.consumeInitialDeepLinks())
   ipcMain.handle("mark-deep-links-ready", () => deps.markDeepLinksReady())
+  // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时没有历史事件可听，先读 supervisor
+  // 现有事实；之后的恢复由 sidecar-state 广播续接。V1 不调用这条，行为不变。
+  ipcMain.handle("get-sidecar-state", () => deps.getSidecarState())
   ipcMain.handle("get-default-server-url", () => deps.getDefaultServerUrl())
   ipcMain.handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) =>
     deps.setDefaultServerUrl(url),
@@ -332,6 +337,13 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   ipcMain.on("relaunch", () => {
+  // 261205 Red GUI V2 审计 F14：首读当前原生显示状态；后续变更由 windows.ts 的
+  // window-display-state 事件推送，renderer 用订阅先行的顺序避免首读覆盖较新事件。
+  ipcMain.handle("get-window-display-state", (event: IpcMainInvokeEvent) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return win ? windowDisplayState(win) : { visible: false, minimized: false, maximized: false }
+  })
+
     app.relaunch()
     app.exit(0)
   })

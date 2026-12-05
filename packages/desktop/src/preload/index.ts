@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
-import type { ElectronAPI, InitStep, SqliteMigrationProgress } from "./types"
+import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
 
 const api: ElectronAPI = {
   appVersion: process.env.npm_package_version ?? "unknown",
@@ -64,6 +64,7 @@ const api: ElectronAPI = {
     ipcRenderer.on("sidecar-state", handler)
     return () => ipcRenderer.removeListener("sidecar-state", handler)
   },
+  getSidecarState: () => ipcRenderer.invoke("get-sidecar-state"),
   restartSidecar: () => ipcRenderer.invoke("restart-sidecar"),
 
   openDirectoryPicker: (opts) => ipcRenderer.invoke("open-directory-picker", opts),
@@ -79,6 +80,12 @@ const api: ElectronAPI = {
   getWindowFocused: () => ipcRenderer.invoke("get-window-focused"),
   setWindowFocus: () => ipcRenderer.invoke("set-window-focus"),
   showWindow: () => ipcRenderer.invoke("show-window"),
+  getWindowDisplayState: () => ipcRenderer.invoke("get-window-display-state"),
+  onWindowDisplayState: (cb) => {
+    const handler = (_: unknown, state: WindowDisplayState) => cb(state)
+    ipcRenderer.on("window-display-state", handler)
+    return () => ipcRenderer.removeListener("window-display-state", handler)
+  },
   relaunch: () => ipcRenderer.send("relaunch"),
   getZoomFactor: () => ipcRenderer.invoke("get-zoom-factor"),
   setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
