@@ -897,10 +897,10 @@ export function createSessionFeed(
       flushTimer = undefined
     }
     lifetime.abort()
+    transport.abort()
     olderReads.abort()
     windowReads.abort()
     catchUpRun?.controller.abort()
-    transport.abort()
     for (const controller of readControllers) controller.abort()
     readControllers.clear()
     eventBatch.done()
@@ -914,9 +914,6 @@ export function createSessionFeed(
   // 先订阅再取水位/快照：首个 connected 也会补一次，封闭订阅建立窗口。
   void runStream(transport.signal)
   requestCatchUp()
-
-  return {
-    get rows() {
   if (options?.networkGeneration) {
     createEffect(on(options.networkGeneration, () => {
       if (disposed) return
@@ -929,6 +926,9 @@ export function createSessionFeed(
       retry()
     }, { defer: true }))
   }
+
+  return {
+    get rows() {
       return state.rows
     },
     get status() {

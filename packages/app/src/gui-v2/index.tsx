@@ -20,6 +20,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
   WorkspaceSessions,
   isNewSessionRoute,
@@ -28,7 +29,6 @@ import {
   workspaceLink,
   type AttachmentWriter,
   type WorkspaceEntry,
-import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 } from "./workspace-sessions"
 import "./gui-v2.css"
 
@@ -457,6 +457,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     })
   }
 
+  createEffect(
+    on(() => props.networkGeneration, () => {
+      if (status() !== "unauthorized") retry()
+    }, { defer: true }),
+  )
+
   function applyLocation() {
     const next = workspaceLink(location.hash).location
     const changed = mode() !== next.mode
@@ -470,12 +476,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       )
       // 用户主动选了位置，「继续上次」入口完成使命，不再纠缠。
       if (next.ownerID) setResume(undefined)
-  createEffect(
-    on(() => props.networkGeneration, () => {
-      if (status() !== "unauthorized") retry()
-    }, { defer: true }),
-  )
-
     })
     if (created) setRecentsVersion((n) => n + 1)
     if (next.ownerID) {
@@ -556,6 +556,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           class="gui-v2-main"
         >
           <div class="gui-v2-content">
+            <Show when={props.sidecarFailure} keyed>
+              {(failure) => <SidecarNotice failure={failure} />}
+            </Show>
             <Show
               when={ownerKey()}
               keyed
@@ -606,9 +609,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                       </section>
                     )}
                   </Show>
-            <Show when={props.sidecarFailure} keyed>
-              {(failure) => <SidecarNotice failure={failure} />}
-            </Show>
                   <Show
                     when={connection().status !== "error"}
                     fallback={
@@ -684,6 +684,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 <Show when={client()} keyed>
                   {(sdk) => (
                     <WorkspaceSessions
+                      desktop={props}
                       client={sdk}
                       serverKey={props.serverKey}
                       mode={mode()}
@@ -705,4 +706,3 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </ReaderReflow.Provider>
   )
 }
-                      desktop={props}

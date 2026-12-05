@@ -40,9 +40,9 @@ import { t } from "./strings"
 import "./session-reader.css"
 
 export type SessionReaderProps = {
+  desktop?: DesktopLifecycle
   client: OpencodeClient
   directory: string
-  desktop?: DesktopLifecycle
   // 新建草稿没有会话 ID；真实首发送才创建会话。`new` 是路由占位，不能当 sessionID 使用。
   sessionID?: string
   serverKey: string
@@ -355,7 +355,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   function onScroll() {
     const element = viewport
-    if (!element) return
+    if (!element || props.desktop?.displayActive === false) return
     const top = element.scrollTop
     // 恢复期间的滚动一律当作用户接管：不再把视口搬去旧锚点。
     restoreRun = undefined
@@ -368,7 +368,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   function visibleAnchor() {
     const element = viewport
-    if (!element || props.desktop?.displayActive === false) return
+    if (!element) return
     const base = element.getBoundingClientRect().top
     const scrollTop = element.scrollTop
     for (const row of element.querySelectorAll<HTMLElement>('[data-slot="row"]')) {
@@ -424,12 +424,30 @@ export function SessionReader(props: SessionReaderProps) {
         return
       }
       if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
+      const firstID = feed.rows[0]?.info.id
       await feed.loadOlder()
+      if (feed.rows[0]?.info.id === firstID) break
     }
     if (disposed || restoreRun !== run) return
     restoreRun = undefined
     await jumpLatest()
   }
+
+  createEffect(
+    on(
+      () => props.desktop?.displayActive,
+      (active, previous) => {
+        if (active === false) {
+          rememberAnchor()
+          return
+        }
+        if (previous !== false || !firstReady) return
+        if (!stick && view?.anchor) void restoreReading(view.anchor)
+        else scheduleFollow()
+      },
+      { defer: true },
+    ),
+  )
 
   async function loadOlder() {
     if (feed.loadingOlder || !feed.more || feed.status !== "ready") return
@@ -440,24 +458,12 @@ export function SessionReader(props: SessionReaderProps) {
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
     restoreRun = undefined
     setFollowing(false)
-      const firstID = feed.rows[0]?.info.id
 
-      if (feed.rows[0]?.info.id === firstID) break
     try {
       await feed.loadOlder()
     } catch {
       // feed 自己负责错误态；分页失败时保留当前画面，不制造未处理拒绝。
       return
-  createEffect(on(() => props.desktop?.displayActive, (active, previous) => {
-    if (active === false) {
-      rememberAnchor()
-      return
-    }
-    if (previous !== false || !firstReady) return
-    if (!stick && view?.anchor) void restoreReading(view.anchor)
-    else scheduleFollow()
-  }, { defer: true }))
-
     }
 
     requestAnimationFrame(() => {

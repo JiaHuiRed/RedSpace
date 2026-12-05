@@ -359,9 +359,17 @@ test("native display restoration keeps a historical row after its geometry chang
   const tops: Record<string, [number, number]> = { msg_before: [0, 240], msg_here: [240, 760] }
   const restore = mockGeometry(tops)
   const [active, setActive] = createSignal(true)
-  const view = await mount(fakeFeed({ rows: [row("msg_before", "user", "A"), row("msg_here", "user", "B")] }), undefined, {
-    desktop: { get displayActive() { return active() } },
-  })
+  const view = await mount(
+    fakeFeed({ rows: [row("msg_before", "user", "A"), row("msg_here", "user", "B")] }),
+    undefined,
+    {
+      desktop: {
+        get displayActive() {
+          return active()
+        },
+      },
+    },
+  )
   try {
     const viewport = view.root.querySelector<HTMLElement>('[data-slot="viewport"]')!
     scroll(viewport, 260)
