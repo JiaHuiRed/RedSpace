@@ -154,6 +154,7 @@
   .ctx-key { display:inline-flex; align-items:center; gap:5px; min-height:28px; border-radius:7px; padding:3px 5px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
   .ctx-key:hover,.ctx-key:focus-visible { background:var(--hover); color:var(--ink); }
   .ctx-ring { width:15px; height:15px; flex:none; border-radius:50%; background:conic-gradient(var(--green) var(--used),var(--line) 0); mask:radial-gradient(circle,transparent 48%,black 53%); }
+  .ctx-key small { font-size:11px; color:var(--faint); }
   .dock-meta { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 10px; padding-inline:2px; }
   .vitals { color:var(--faint); font-size:11px; font-variant-numeric:tabular-nums; margin-top:5px; }
   .vitals b { color:var(--muted); font-weight:550; }
@@ -240,7 +241,14 @@
   .reply summary { padding:5px 10px; cursor:pointer; color:var(--muted); }
   .reply details p { padding:4px 10px 8px; color:var(--muted); }
   .reply-actions { display:flex; flex-wrap:wrap; align-items:center; gap:2px 7px; color:var(--faint); font-size:12px; font-variant-numeric:tabular-nums; }
-  .reply-actions span+span::before { content:"·"; margin-right:7px; color:var(--muted); }
+  .reply-actions>*+*::before { content:"·"; margin-right:7px; color:var(--muted); }
+  .reply-actions button { font:inherit; color:inherit; }
+  .reply-actions button:hover,.reply-actions button:focus-visible { color:var(--ink); text-decoration:underline; }
+  .turn-log ol { margin:0; padding:2px 10px 8px 26px; display:grid; gap:5px; }
+  .turn-log li>small { display:block; color:var(--muted); font-size:12px; }
+  .cap-raw-list { padding:4px 6px; }
+  .cap-raw-list summary { justify-content:flex-start; overflow-wrap:anywhere; }
+  .cap-raw-list pre { margin:0; padding:7px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--tile); }
   .thread[data-layout="yuqi"] .messages { min-height:100%; align-content:end; gap:clamp(18px,2.2vh,28px); }
   .thread[data-layout="yuqi"] .date { display:flex; align-items:center; justify-content:center; gap:9px; }
   .thread[data-layout="yuqi"] .date::before,.thread[data-layout="yuqi"] .date::after { content:""; width:24px; height:1px; background:var(--line); }
@@ -640,11 +648,11 @@
   }
   function contextInfo(m){
     if(!m)return '<p class="quick-note">还没有模型返回的用量与速度。</p>'
-    return quickRow("上下文窗口",`${m.used.toLocaleString("zh-CN")} / ${windowLimit.toLocaleString("zh-CN")}`)+`<div class="quick-meter"><i style="width:${m.pct}%"></i></div>`+quickRow("首字延迟",m.first+" ms")+quickRow("解码速度（TPS）",m.rate+" tok/s")
+    return quickRow("上下文窗口",`${m.used.toLocaleString("zh-CN")} / ${windowLimit.toLocaleString("zh-CN")} · ${m.pct}%`)+`<div class="quick-meter" role="meter" aria-label="上下文窗口使用率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${m.pct}"><i style="width:${m.pct}%"></i></div>`+quickRow("首字延迟",m.first+" ms")+quickRow("解码速度（TPS）",m.rate+" tok/s")
   }
   function contextKey(m){
     if(S.page!=="session")return ""
-    return `<button class="ctx-key" data-act="compact" data-hint="context" aria-label="查看本轮指标与压缩上下文" aria-haspopup="dialog"><i class="ctx-ring" style="--used:${m?.pct||0}%"></i><span>${m?k(m.used):"—"}</span></button>`
+    return `<button class="ctx-key" data-act="compact" data-hint="context" aria-label="上下文窗口：${m?`${m.used} / ${windowLimit}，已用 ${m.pct}%`:"暂无用量"}；查看指标与压缩" aria-haspopup="dialog"><i class="ctx-ring" style="--used:${m?.pct||0}%"></i><span>${m?k(m.used):"—"}</span>${m?`<small>/ ${windowLimit/1000}k</small>`:""}</button>`
   }
   function dockMeta(){
     const m=measurements()
@@ -729,7 +737,7 @@
   }
   const wide=matchMedia("(min-width:1280px)")
   const capTabs={review:"审查",context:"上下文",outline:"轮次",plan:"计划",status:"状态"}
-  const sampleTools=[["读取","session-reader.tsx"],["读取","message-timeline.tsx"],["检查","选区回归"]]
+  const sampleTools=[["读取","session-reader.tsx","定位当前会话的阅读器。"],["读取","message-timeline.tsx","找到完成态替换段落的路径。"],["检查","选区回归","对照连续输出前后的文本节点。"]]
   const samplePage={name:"选区回放.html",text:()=>$("#reading-demo").innerHTML}
   const children={
     trace:{agent:"Explore",title:"定位选区更新",task:"找出回复增长时，哪一步会换掉已经选中的段落。",result:"问题在完成态的全文校正。已经读完的段落也跟着替换，浏览器的选区就失去了原来的文本节点。",steps:["读取消息时间线","对照完成态的段落更新"]},
@@ -744,18 +752,29 @@
     const index=data().findIndex(r=>r.id===conversation().id)
     return S.project==="RedCode"&&index>=0?examples[index][0]:`一起看看「${conversation().title}」吧。`
   }
+  function firstExchange(){
+    if(isNewThread())return
+    if(S.mode==="chat")return ["小宋，今天先歇会儿？","行啊，哥。今天剩下的那点代码不会长腿跑掉。你是想聊两句，还是先去吃口热的？"]
+    const i=data().findIndex(r=>r.id===S.thread)
+    return S.project==="RedCode"&&i>=0?examples[i]:[questionText(),"先把想改的地方说清楚，再决定怎么做。你可以在下面接着写。"]
+  }
+  const turnTools=()=>S.mode==="chat"?[]:hasSamplePage()?[...sampleTools,...Object.values(children).map(c=>["委派",c.title,c.result]),["写入",samplePage.name,"已生成可在右栏打开的交互稿。"]]:sampleTools
+  const localAnswer="收到，这条消息只留在本地演示里。"
+  function rawMessages(){
+    const opening=firstExchange(),turns=[...(opening?[opening]:[]),...(S.sent[conversation().id]||[]).map(text=>[text,localAnswer])]
+    return turns.flatMap(([user,assistant],i)=>[{role:"user",text:user},{role:"assistant",text:assistant,...(opening&&i===0?{tools:turnTools().map(([action,target,result])=>({action,target,result}))}:{})}]).map((msg,i)=>`<details><summary>${i+1}　${E(msg.role)}</summary><pre>${E(JSON.stringify(msg,null,2))}</pre></details>`).join("")
+  }
   function planItems(){return `<ul class="plan-list">${samplePlan.map((s,i)=>`<li><i>${i<2?"✓":"◷"}</i>${s}</li>`).join("")}</ul>`}
   const capRow=(glyph,label,value,detail,kind)=>`<details class="cap-summary ${kind||""}"><summary>${I(glyph)}${label}<span class="metric">${kind==="composition"?'<span class="token-bar" aria-hidden="true"><i></i><i></i><i></i></span>':""}${E(value)}${kind==="primary"&&value!=="—"?"<small>tokens</small>":""}</span>${I("down","chev")}</summary><p>${E(detail)}</p></details>`
   function capsuleContent(tab,hasPlan){
     const fresh=isNewThread(),sent=S.sent[conversation().id]||[]
     if(tab==="context")return [
-      ["model","上下文",fresh?"—":"28.4k",fresh?"尚未请求模型":"本会话 28.4k tokens，子代理 0","primary"],
+      ["model","累计用量",fresh?"—":hasSamplePage()?"43.9k":"37.2k",fresh?"尚未请求模型":hasSamplePage()?"本会话 37,200 + 子代理 6,700 tokens。累计用量不会因压缩而减少。":"本会话累计 37,200 tokens。","primary"],
       ["check","缓存命中",fresh?"—":"94.2%",fresh?"没有本轮用量":"上次请求 · 26.7k tokens 命中"],
-      ["list","总成本",fresh?"¥0.00":"¥0.18",fresh?"本地演示不计费":"本会话 ¥0.18，子代理 ¥0.00"],
-      ["clock","套餐额度",fresh?"—":"12%","5 小时窗口 · 示例额度"],
-      ["sliders","估算构成",fresh?"—":"28.4k",fresh?"尚无快照":"系统 6.0k　工具 2.4k　消息 20.0k",fresh?"":"composition"],
-      ["chat","原始消息",(fresh?0:2)+sent.length*2+" 条",`演示对话 ${(fresh?0:1)+sent.length} 轮`]
-    ].map(row=>capRow(...row)).join("")
+      ["list","总成本",fresh?"¥0.00":"¥0.18",fresh?"本地演示不计费":hasSamplePage()?"本会话 ¥0.14 + 子代理 ¥0.04。":"本会话 ¥0.18。"],
+      ["clock","套餐额度",quotaWindows.openai[0][1]+"%","OpenAI · "+quotaWindows.openai.map(([label,pct])=>`${label}已用 ${pct}%`).join("；")],
+      ["sliders","估算构成",fresh?"—":"28.4k",fresh?"尚无快照":"最近一次模型请求的示例快照：系统 6.0k、工具 2.4k、消息 20.0k。",fresh?"":"composition"]
+    ].map(row=>capRow(...row)).join("")+`<details class="cap-summary" data-raw><summary>${I("chat")}原始消息<span class="metric">${(fresh?0:2)+sent.length*2} 条</span>${I("down","chev")}</summary><div class="cap-raw-list"></div></details>`
     if(tab==="outline")return [...(fresh?[]:[questionText()]),...sent].map((text,i)=>btn("turn-jump",i,text,`<small class="caption">${String(i+1).padStart(2,"0")}</small><span>${E(text)}</span>`)).join("")
     if(tab==="plan")return hasPlan?planItems():'<p class="empty">这段会话没有计划。</p>'
     if(tab==="status")return [["code","服务","本地演示","当前没有连接服务。"],["sliders","MCP","未连接","预览稿不启动工具。"],["file","LSP","未连接","预览稿不读取项目。"],["model","插件","未加载","当前使用离线示例。"]].map(row=>capRow(...row)).join("")
@@ -793,22 +812,20 @@
   wide.addEventListener("change",()=>paintCapsule())
   function turnMeta(who,model,seconds,tools){
     const duration=seconds<60?`${seconds}秒`:`${Math.floor(seconds/60)}分 ${seconds%60}秒`
-    return `<footer class="reply-actions" aria-label="本轮统计">${[who,model,duration,`${tools.length} 次工具调用`].filter(Boolean).map(s=>`<span>${E(s)}</span>`).join("")}</footer>`
+    return `<footer class="reply-actions" aria-label="本轮统计">${[who,model,duration].filter(Boolean).map(s=>`<span>${E(s)}</span>`).join("")}${tools.length?`<button data-act="turn-tools" aria-expanded="${S.toolOpen}" title="查看本轮工具记录">${tools.length} 次工具调用</button>`:"<span>0 次工具调用</span>"}</footer>`
   }
   function localTurn(text){
-    return userTurn(text)+`<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b></div><p class="answer">收到，这条消息只留在本地演示里。</p>${turnMeta("本地演示",null,0,[])}</article>`
+    return userTurn(text)+`<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b></div><p class="answer">${localAnswer}</p>${turnMeta("本地演示",null,0,[])}</article>`
   }
   function thread(){
-    const c=conversation(),isChat=S.mode==="chat",idx=data().findIndex(r=>r.id===c.id),isNew=c.id.startsWith("demo-")
-    const example=isChat?["小宋，今天先歇会儿？","行啊，哥。今天剩下的那点代码不会长腿跑掉。你是想聊两句，还是先去吃口热的？"]:
-      S.project==="RedCode"&&idx>=0?examples[idx]:[`一起看看「${c.title}」吧。`,"先把想改的地方说清楚，再决定怎么做。你可以在下面接着写。"]
+    const c=conversation(),isChat=S.mode==="chat",example=firstExchange()
     const boundary=S.compactions[c.id]
     const turns=(boundary===0?compactMarker():"")+(S.sent[c.id]||[]).map((text,i)=>localTurn(text)+(boundary===i+1?compactMarker():"")).join("")
-    const tools=isChat?[]:hasSamplePage()?[...sampleTools,...Object.values(children).map(c=>["委派",c.title]),["写入",samplePage.name]]:sampleTools
+    const tools=turnTools()
     return `<section class="thread"><header class="thread-head">${icon("home","back","返回工作台")}<span class="project-name caption">${isChat?"伙伴":E(S.project)} /</span><h1>${E(c.title)}</h1>
       ${isChat?"":`<button class="quiet capsule-entry" data-act="cap-toggle" aria-label="会话胶囊" aria-controls="capsule-zone" aria-expanded="${S.side}" title="会话胶囊">${I("panel")}<span>胶囊</span></button>`}</header><div class="thread-body"><div class="conversation"><div class="scroll"><div class="messages"><div class="date">今天</div>
-      ${isNew?"":`${userTurn(example[0])}<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b> <span>19:42</span></div>
-      ${isChat?"":`<details ${S.toolOpen?"open":""}><summary>执行记录</summary><p>${tools.map(([verb,name])=>`${verb}　${E(name)}`).join("<br>")}</p></details>`}<p class="answer">${E(example[1])}</p>${hasSamplePage()?childCalls()+artifact():""}${turnMeta(isChat?null:"RedMind","GPT-6.2 Astra",isChat?8:138,tools)}</article>`}${turns}</div></div>
+      ${!example?"":`${userTurn(example[0])}<article class="reply"><div class="byline"><span class="soul">琦</span><b>雨琦</b> <span>19:42</span></div>
+      ${isChat?"":`<details class="turn-log" ${S.toolOpen?"open":""}><summary>执行记录</summary><ol>${tools.map(([verb,name,result])=>`<li>${E(verb)}　${E(name)}<small>${E(result)}</small></li>`).join("")}</ol></details>`}<p class="answer">${E(example[1])}</p>${hasSamplePage()?childCalls()+artifact():""}${turnMeta(isChat?null:"RedMind","GPT-6.2 Astra",isChat?8:138,tools)}</article>`}${turns}</div></div>
       <div class="dock-wrap"><div class="dock">${composer()}${dockMeta()}</div></div></div>
       ${isChat?"":'<button class="cap-shade" data-act="cap-toggle" tabindex="-1" aria-label="关闭胶囊"></button><aside id="capsule-zone" class="capsule-zone" aria-label="会话工具区"></aside>'}</div></section>`
   }
@@ -1155,6 +1172,7 @@
       case "compact":askCompact(el);break
       case "compact-cancel":close(true);break
       case "compact-confirm":compactDemo();break
+      case "turn-tools":{const log=el.closest(".reply").querySelector(".turn-log");log.open=!log.open;if(log.open)$("summary",log).focus();break}
       case "send":send();break
       case "range":S.range=v;$(".usage").innerHTML=usage();break
       case "usage-tab":S.usageTab=v;$(".usage").innerHTML=usage();break
@@ -1191,7 +1209,11 @@
     if(el.id==="display-name"){S.userName=el.value;document.querySelectorAll(".user-turn").forEach(turn=>{turn.setAttribute("aria-label",myName()+" 的发言");$(".byline b",turn).textContent=myName()});if(!S.userAvatar)updateAvatar("")}
     if(el.dataset.visibleModel){S.hiddenModels=S.hiddenModels.filter(key=>key!==el.dataset.visibleModel);if(!el.checked)S.hiddenModels.push(el.dataset.visibleModel)}
   })
-  document.addEventListener("toggle",e=>{if(!e.target.isConnected)return;if(e.target.matches?.(".reply details"))S.toolOpen=e.target.open;if(e.target.matches?.(".plan-capsule"))S.planOpen=e.target.open},true)
+  document.addEventListener("toggle",e=>{const el=e.target;if(!el.isConnected)return
+    if(el.matches?.(".turn-log")){S.toolOpen=el.open;el.closest(".reply").querySelector('[data-act="turn-tools"]')?.setAttribute("aria-expanded",String(el.open))}
+    if(el.matches?.(".plan-capsule"))S.planOpen=el.open
+    if(el.matches?.("[data-raw]")&&el.open)$(".cap-raw-list",el).innerHTML=rawMessages()||'<p class="empty">还没有消息。</p>'
+  },true)
   document.addEventListener("keydown",e=>{
     if(e.isComposing||e.keyCode===229)return
     if(supplierDialog.open)return
