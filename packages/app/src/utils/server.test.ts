@@ -20,4 +20,9 @@ describe("authTokenFromCredentials", () => {
   test("encodes credentials with the default username", () => {
     expect(authTokenFromCredentials({ password: "secret" })).toBe(btoa("redcode:secret"))
   })
+
+  test("matches the server's UTF-8 decoding for typed credentials", () => {
+    const credentials = { username: "本机", password: "示例:测试" }
+    expect(authFromToken(authTokenFromCredentials(credentials))).toEqual(credentials)
+  })
 })

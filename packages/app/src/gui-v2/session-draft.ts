@@ -1,0 +1,291 @@
+import { pathKey } from "@/utils/path-key"
+import { readComposerFiles, type ComposerFile } from "./composer-files"
+
+// V2 新建会话在真实首发前只是本地草稿：
+// - 路由用 `new` 占位，不建服务端会话；
+// - 文本、附件、Soul 选择按 server + mode + owner + 精确目录分桶；
+// - 只有第一条有效发送（含纯附件）才调 session.create，再把同一条消息发给新会话。
+// 旧会话草稿仍用 session-reader 的 server + directory + sessionID 键，两套命名空间不互相覆盖。
+
+export const NEW_SESSION_ID = "new"
+
+const NEW_DRAFT_STORAGE = "RedCode.gui-v2.new-draft.v1"
+const READER_DRAFT_STORAGE = "RedCode.gui-v2.reader.draft.v1"
+const READER_UNCONFIRMED_STORAGE = "RedCode.gui-v2.reader.unconfirmed.v1"
+
+/** 已创建的会话身份：放在新建草稿桶里，重试时复用同一条会话而不是再建一条。 */
+export type DraftSession = {
+  id: string
+  directory: string
+  projectID: string
+  mode: "code" | "chat"
+  companionID?: string
+  // 服务端创建时实际绑定的 Soul；有 prepared 后界面必须以它为准，不能再改本地选择。
+  soul?: string
+}
+
+/** 一次显式发送的稳定 ID；reader 与新建草稿共用同一份磁盘形状。 */
+export type StoredSend = {
+  text: string
+  messageID: string
+  partID: string
+  status: "pending" | "failed"
+  files?: readonly ComposerFile[]
+}
+
+export function newDraftKey(serverKey: string, mode: "code" | "chat", ownerID: string, directory: string) {
+  return `${NEW_DRAFT_STORAGE}:${JSON.stringify([serverKey, mode, ownerID, pathKey(directory)])}`
+}
+
+export const newDraftTextKey = (bucket: string) => `${bucket}:text`
+export const newDraftFilesKey = (bucket: string) => `${bucket}:files`
+export const newDraftAttemptKey = (bucket: string) => `${bucket}:attempt`
+export const newDraftSessionKey = (bucket: string) => `${bucket}:session`
+export const newDraftSoulKey = (bucket: string) => `${bucket}:soul`
+export const newDraftIdentityKey = (bucket: string) => `${bucket}:identity`
+
+/** 新建草稿的非默认身份选择；只存在本机草稿桶，不写目录或凭据。 */
+export type DraftIdentity = {
+  model?: { providerID: string; modelID: string }
+  variant?: string
+  agent?: string
+}
+
+export function readDraftText(key: string) {
+  try {
+    if (typeof localStorage === "undefined") return ""
+    return localStorage.getItem(key) ?? ""
+  } catch {
+    // 隐私模式或禁用存储时按空草稿启动，输入本身不受影响。
+    return ""
+  }
+}
+
+export function writeDraftText(key: string, value: string) {
+  try {
+    if (typeof localStorage === "undefined") return false
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+    return true
+  } catch {
+    // 配额或安全限制只影响草稿恢复，不能阻断用户继续输入。
+    return false
+  }
+}
+
+export function readDraftFiles(key: string, directory: string): ComposerFile[] {
+  try {
+    if (typeof localStorage === "undefined") return []
+    return readComposerFiles(localStorage.getItem(key), directory)
+  } catch {
+    return []
+  }
+}
+
+export function writeDraftFiles(key: string, files: readonly ComposerFile[]) {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (files.length > 0) localStorage.setItem(key, JSON.stringify(files))
+    else localStorage.removeItem(key)
+  } catch {
+    // 只影响刷新恢复；不阻断本次发送。
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function readStoredSend(key: string, directory: string): StoredSend | undefined {
+  try {
+    if (typeof localStorage === "undefined") return
+    const raw = localStorage.getItem(key)
+    if (!raw) return
+    const value: unknown = JSON.parse(raw)
+    if (!isRecord(value)) return
+    if (typeof value.text !== "string" || typeof value.messageID !== "string" || typeof value.partID !== "string")
+      return
+    if (value.status !== "pending" && value.status !== "failed") return
+    return {
+      text: value.text,
+      messageID: value.messageID,
+      partID: value.partID,
+      status: value.status,
+      ...(value.files ? { files: readComposerFiles(value.files, directory) } : {}),
+    }
+  } catch {
+    // 损坏的未确认记录不能阻断输入。
+    return
+  }
+}
+
+export function writeStoredSend(key: string, value: StoredSend | undefined) {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (value) localStorage.setItem(key, JSON.stringify(value))
+    else localStorage.removeItem(key)
+  } catch {
+    // 存储失败只影响刷新取回，不影响本次发送。
+  }
+}
+
+function draftSession(value: unknown): DraftSession | undefined {
+  if (!isRecord(value)) return
+  if (typeof value.id !== "string" || !value.id) return
+  if (typeof value.directory !== "string" || !value.directory) return
+  if (typeof value.projectID !== "string" || !value.projectID) return
+  if (value.mode !== "code" && value.mode !== "chat") return
+  if (value.companionID !== undefined && typeof value.companionID !== "string") return
+  if (value.soul !== undefined && typeof value.soul !== "string") return
+  return {
+    id: value.id,
+    directory: value.directory,
+    projectID: value.projectID,
+    mode: value.mode,
+    ...(typeof value.companionID === "string" ? { companionID: value.companionID } : {}),
+    ...(typeof value.soul === "string" ? { soul: value.soul } : {}),
+  }
+}
+
+export function readDraftSession(bucket: string): DraftSession | undefined {
+  try {
+    if (typeof localStorage === "undefined") return
+    const raw = localStorage.getItem(newDraftSessionKey(bucket))
+    return raw ? draftSession(JSON.parse(raw)) : undefined
+  } catch {
+    // 损坏的会话引用最多导致下一次首发另建会话，不影响继续输入。
+    return
+  }
+}
+
+export function writeDraftSession(bucket: string, value: DraftSession | undefined) {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (value) localStorage.setItem(newDraftSessionKey(bucket), JSON.stringify(value))
+    else localStorage.removeItem(newDraftSessionKey(bucket))
+  } catch {
+    // 只影响重试复用同一条会话；不影响发送本身。
+  }
+}
+
+export function readDraftSoul(bucket: string): string | undefined {
+  try {
+    if (typeof localStorage === "undefined") return
+    const value = localStorage.getItem(newDraftSoulKey(bucket))
+    return value || undefined
+  } catch {
+    return
+  }
+}
+
+export function writeDraftSoul(bucket: string, soul: string | undefined) {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (soul) localStorage.setItem(newDraftSoulKey(bucket), soul)
+    else localStorage.removeItem(newDraftSoulKey(bucket))
+  } catch {
+    // 选择仍是本地行为，写不进去只影响刷新后恢复。
+  }
+}
+
+function draftIdentity(value: unknown): DraftIdentity | undefined {
+  if (!isRecord(value)) return
+  const model = isRecord(value.model) ? value.model : undefined
+  const validModel =
+    model &&
+    typeof model.providerID === "string" &&
+    model.providerID &&
+    typeof model.modelID === "string" &&
+    model.modelID
+      ? { providerID: model.providerID, modelID: model.modelID }
+      : undefined
+  const variant = typeof value.variant === "string" && value.variant ? value.variant : undefined
+  const agent = typeof value.agent === "string" && value.agent ? value.agent : undefined
+  if (!validModel && !variant && !agent) return
+  return {
+    ...(validModel ? { model: validModel } : {}),
+    ...(variant ? { variant } : {}),
+    ...(agent ? { agent } : {}),
+  }
+}
+
+export function readDraftIdentity(bucket: string): DraftIdentity | undefined {
+  try {
+    if (typeof localStorage === "undefined") return
+    const raw = localStorage.getItem(newDraftIdentityKey(bucket))
+    return raw ? draftIdentity(JSON.parse(raw)) : undefined
+  } catch {
+    // 损坏的身份记录按默认值恢复，不影响继续输入。
+    return
+  }
+}
+
+export function writeDraftIdentity(bucket: string, value: DraftIdentity | undefined) {
+  const next = value ? draftIdentity(value) : undefined
+  try {
+    if (typeof localStorage === "undefined") return
+    if (next) localStorage.setItem(newDraftIdentityKey(bucket), JSON.stringify(next))
+    else localStorage.removeItem(newDraftIdentityKey(bucket))
+  } catch {
+    // 只影响刷新恢复；本次选择仍在内存里生效。
+  }
+}
+
+type LocalDraftKey = { serverKey: string; directory: string; sessionID: string; kind: "text" | "files" | "send" }
+
+// 旧版「点新建就先建会话」留下的本地草稿仍挂在已有会话 ID 上；这里只枚举本机 V2 自己的
+// 存储键，不读取任何消息正文，也不依据标题猜测旧空会话。
+function localDraftKey(key: string): LocalDraftKey | undefined {
+  for (const [prefix, kind] of [
+    [READER_DRAFT_STORAGE + ":", "text"],
+    [READER_UNCONFIRMED_STORAGE + ":", "send"],
+  ] as const) {
+    if (!key.startsWith(prefix)) continue
+    let raw = key.slice(prefix.length)
+    const files = raw.endsWith(":files")
+    if (files) raw = raw.slice(0, -":files".length)
+    let value: unknown
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (!Array.isArray(value) || value.length !== 3) return
+    const [serverKey, directory, sessionID] = value
+    if (typeof serverKey !== "string" || typeof directory !== "string" || typeof sessionID !== "string" || !sessionID)
+      return
+    return {
+      serverKey,
+      directory,
+      sessionID,
+      kind: files ? "files" : kind,
+    }
+  }
+}
+
+/** 当前 server/目录下仍有本地内容的旧会话 ID；只读 V2 自己的草稿键。 */
+export function localSessionDrafts(serverKey: string, directory: string, project = false): string[] {
+  if (typeof localStorage === "undefined") return []
+  const expected = pathKey(directory)
+  const ids = new Set<string>()
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index)
+    if (!key) continue
+    const entry = localDraftKey(key)
+    if (!entry || entry.serverKey !== serverKey) continue
+    if (
+      entry.directory !== expected &&
+      !(project && (expected === "/" || entry.directory.startsWith(`${expected.replace(/\/$/, "")}/`)))
+    )
+      continue
+    const value = localStorage.getItem(key)
+    if (!value) continue
+    if (entry.kind === "files") {
+      if (readComposerFiles(value, entry.directory).length === 0) continue
+    } else if (entry.kind === "send") {
+      if (!readStoredSend(key, entry.directory)) continue
+    } else if (!value.trim()) continue
+    ids.add(entry.sessionID)
+  }
+  return [...ids]
+}

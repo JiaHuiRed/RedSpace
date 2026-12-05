@@ -1,0 +1,512 @@
+import type {
+  AssistantMessage,
+  FilePart,
+  Message,
+  OpencodeClient,
+  Part,
+  ReasoningPart,
+  ToolPart,
+  ToolState,
+} from "@redcode-ai/sdk/v2/client"
+import { Markdown } from "@redcode-ai/ui/markdown"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import type { SessionFeedRow } from "./session-feed"
+import { guiV2Locale, t, type GuiV2Locale } from "./strings"
+import { TurnUsage } from "./turn-usage"
+import "./session-content.css"
+
+// 只补这个组件新增的文案；已有 reader.* 键继续走 strings.ts。
+const local = {
+  en: {
+    image: "Image",
+    preview: "Preview",
+    previewLoading: "Loading preview…",
+    previewFailed: "Preview unavailable.",
+    previewClose: "Close preview",
+  },
+  zh: {
+    image: "图片",
+    preview: "预览",
+    previewLoading: "正在加载预览…",
+    previewFailed: "无法加载预览。",
+    previewClose: "关闭预览",
+  },
+  ja: {
+    image: "画像",
+    preview: "プレビュー",
+    previewLoading: "プレビューを読み込み中…",
+    previewFailed: "プレビューを読み込めませんでした。",
+    previewClose: "プレビューを閉じる",
+  },
+} satisfies Record<GuiV2Locale, Record<string, string>>
+
+function text(key: keyof (typeof local)["en"]) {
+  return local[guiV2Locale][key]
+}
+
+function visible(part: Part) {
+  switch (part.type) {
+    case "text":
+      // 合成文本默认不展示，但 steering 回执是用户可见的真实历史（与 V1 一致）。
+      return (!part.synthetic || part.metadata?.task_steer_record !== undefined) && /\S/.test(part.text)
+    case "reasoning":
+      return /\S/.test(part.text)
+    case "tool":
+      // todowrite 是执行器的内部清单；question 只在有结果后出现（与 V1 的投影一致）。
+      return (
+        part.tool !== "todowrite" &&
+        (part.tool !== "question" || part.state.status === "completed" || part.state.status === "error")
+      )
+    case "file":
+    case "compaction":
+      return true
+    default:
+      return false
+  }
+}
+
+function errorDetail(error: unknown) {
+  if (typeof error === "string") return error.trim() || undefined
+  if (!error || typeof error !== "object") return
+  const data = "data" in error ? (error as { data?: unknown }).data : undefined
+  if (data && typeof data === "object" && "message" in data && typeof data.message === "string") {
+    const message = data.message.trim()
+    if (message) return message
+  }
+  if ("message" in error && typeof error.message === "string" && error.message.trim()) return error.message.trim()
+  if ("name" in error && typeof error.name === "string" && error.name.trim()) return error.name
+  return
+}
+
+function statusLabel(status: ToolState["status"]) {
+  switch (status) {
+    case "pending":
+      return t("reader.tool.pending")
+    case "running":
+      return t("reader.tool.running")
+    case "completed":
+      return t("reader.tool.completed")
+    case "error":
+      return t("reader.tool.error")
+  }
+}
+
+/**
+ * 只有仍在生成的 assistant 消息才走流的增量解析（Markdown 组件按块缓存、heal 未闭合语法）。
+ * 历史行固定 streaming=false：同一 part 只解析一次，全局块缓存命中时重挂载不再解析。
+ */
+function streaming(info: Message) {
+  return info.role === "assistant" && typeof (info as AssistantMessage).time.completed !== "number"
+}
+
+function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean }) {
+  const [image, setImage] = createSignal<{ href: string; alt: string }>()
+  // deferMedia 的解析器把图片产成 a[data-image-preview]；这里只接管点击，正文里不会有 <img>。
+  const previewable = (event: MouseEvent) => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const anchor = target.closest("a[data-image-preview]")
+    if (!(anchor instanceof HTMLAnchorElement)) return
+    let url: URL
+    try {
+      url = new URL(anchor.getAttribute("href") ?? "", location.href)
+    } catch {
+      // 非法 URL 不接管点击，保留浏览器默认行为。
+      return
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") return
+    event.preventDefault()
+    setImage({ href: url.toString(), alt: anchor.dataset.imageAlt ?? "" })
+  }
+
+  return (
+    <div
+      class="session-reader-text"
+      data-slot="text"
+      data-markdown=""
+      onClick={previewable}
+    >
+      <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Show when={image()}>
+        {(current) => (
+          <figure class="session-content-preview" data-slot="image-preview">
+            {/* 只在用户点击引用后加载；no-referrer 不把页面地址带给远端。 */}
+            <img
+              src={current().href}
+              alt={current().alt || text("image")}
+              loading="lazy"
+              decoding="async"
+              referrerpolicy="no-referrer"
+              class="session-content-preview-image"
+            />
+            <button type="button" class="session-content-preview-close" onClick={() => setImage(undefined)}>
+              {text("previewClose")}
+            </button>
+          </figure>
+        )}
+      </Show>
+    </div>
+  )
+}
+
+function PlainText(props: { text: string }) {
+  return (
+    <p class="session-reader-text" data-slot="text">
+      {props.text}
+    </p>
+  )
+}
+
+function ReasoningFold(props: { part: ReasoningPart; streaming: boolean }) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <div class="session-reader-fold" data-slot="reasoning">
+      <button
+        type="button"
+        class="session-reader-toggle"
+        aria-expanded={open()}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span class="session-reader-fold-label">{t("reader.reasoning")}</span>
+        <span class="session-reader-chevron" aria-hidden="true">
+          ▸
+        </span>
+      </button>
+      <Show when={open()}>
+        <div class="session-reader-fold-body">
+          <MarkdownText text={props.part.text} cacheKey={`reasoning:${props.part.id}`} streaming={props.streaming} />
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+type ToolAttachment = { messageID: string; partID: string; index: number }
+
+function attachmentSource(file: FilePart): "data" | "tool" | undefined {
+  if (!file.mime?.startsWith("image/")) return
+  if (file.metadata?.trust === "untrusted") return
+  if (file.url.startsWith("data:image/")) return "data"
+  if (file.url.startsWith("redcode-attachment:")) return "tool"
+}
+
+/**
+ * 附件只渲染引用本身。图片预览必须由用户点击触发：
+ * - tool 附件走可信 API（服务端嗅探内容类型、缩略图有界、untrusted 尾部拒绝）；
+ * - 内联 data:image 附件本来就在本地，也只会在点击后进入 <img>。
+ */
+function AttachmentReference(props: {
+  file: FilePart
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+  tool?: ToolAttachment
+}) {
+  const label = () => props.file.filename?.trim() || t("reader.file")
+  const mime = () => props.file.mime?.trim() || ""
+  const source = () => attachmentSource(props.file)
+  const available = () => (props.tool ? source() === "tool" : source() === "data")
+  const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
+  const [src, setSrc] = createSignal<string>()
+  let objectUrl: string | undefined
+  // 一次只认领一个在途请求：关闭/卸载即作废，迟到的响应不得再建 Blob URL 或改状态。
+  let controller: AbortController | undefined
+  let generation = 0
+  let disposed = false
+
+  function close() {
+    generation++
+    controller?.abort()
+    controller = undefined
+    if (objectUrl !== undefined && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(objectUrl)
+    objectUrl = undefined
+    setSrc(undefined)
+    setState("idle")
+  }
+
+  onCleanup(() => {
+    disposed = true
+    close()
+  })
+
+  async function toggle() {
+    if (!available()) return
+    if (state() === "loading") return close()
+    if (state() === "ready") return close()
+    if (!props.tool) {
+      setSrc(props.file.url)
+      setState("ready")
+      return
+    }
+    const current = ++generation
+    const pending = new AbortController()
+    controller = pending
+    setState("loading")
+    const result = await props.client.session
+      .toolAttachment(
+        {
+          sessionID: props.sessionID,
+          messageID: props.tool.messageID,
+          partID: props.tool.partID,
+          index: String(props.tool.index),
+          directory: props.directory,
+          variant: "thumbnail",
+        },
+        { throwOnError: false, signal: pending.signal },
+      )
+      // 网络拒绝与“没有可用数据”同路：落到 failed，可一步重试。
+      .catch(() => undefined)
+    // 关闭、卸载或已被下一次点击接管：丢弃这次响应，不做任何副作用。
+    if (disposed || current !== generation) return
+    controller = undefined
+    const data = result?.data
+    if (!(data instanceof Blob) || !data.type.startsWith("image/")) return setState("failed")
+    const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(data) : undefined
+    if (!url) return setState("failed")
+    objectUrl = url
+    setSrc(url)
+    setState("ready")
+  }
+
+  return (
+    <span class="session-content-attachment" data-slot="file" title={mime() ? `${label()} · ${mime()}` : label()}>
+      <span class="session-reader-file">
+        <span class="session-reader-file-name">{label()}</span>
+        <Show when={mime()}>
+          <span class="session-reader-file-mime">{mime()}</span>
+        </Show>
+        <Show when={available()}>
+          <button
+            type="button"
+            class="session-content-attachment-toggle"
+            data-action="preview-attachment"
+            aria-expanded={state() === "ready"}
+            onClick={() => void toggle()}
+          >
+            {state() === "loading" ? text("previewLoading") : text("preview")}
+          </button>
+        </Show>
+      </span>
+      <Show when={state() === "failed"}>
+        <span class="session-content-attachment-error" role="status">
+          {text("previewFailed")}
+        </span>
+      </Show>
+      <Show when={src()}>
+        {(url) => (
+          <img
+            class="session-content-attachment-image"
+            data-slot="attachment-preview"
+            src={url()}
+            alt={label()}
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+          />
+        )}
+      </Show>
+    </span>
+  )
+}
+
+function ToolFold(props: {
+  part: ToolPart
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+}) {
+  const [open, setOpen] = createSignal(props.part.state.status === "error")
+
+  createEffect(() => {
+    if (props.part.state.status === "error") setOpen(true)
+  })
+
+  const state = () => props.part.state
+  const status = () => state().status
+  const title = () => {
+    const current = state()
+    if (current.status === "completed" || current.status === "running") return current.title?.trim() || ""
+    return ""
+  }
+  const attachments = createMemo(() => {
+    const current = state()
+    return current.status === "completed" ? (current.attachments ?? []) : []
+  })
+  // 只有展开后才会调用，折叠状态不构造工具输入/输出正文。
+  const input = () => {
+    const current = state()
+    if (current.status === "pending") return current.raw.trim()
+    return Object.keys(current.input).length ? JSON.stringify(current.input, null, 2) : ""
+  }
+  const output = () => {
+    const current = state()
+    if (current.status === "completed") return current.output
+    if (current.status === "error") return current.error
+    return ""
+  }
+
+  return (
+    <div class="session-reader-fold" data-slot="tool" data-status={status()}>
+      <button
+        type="button"
+        class="session-reader-toggle"
+        aria-expanded={open()}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span class="session-reader-tool-name">{props.part.tool}</span>
+        <Show when={title()}>
+          <span class="session-reader-tool-title">{title()}</span>
+        </Show>
+        <Show when={attachments().length > 0}>
+          <span class="session-reader-tool-count">
+            {t("reader.tool.attachments")}: {attachments().length}
+          </span>
+        </Show>
+        <span class="session-reader-status" data-status={status()}>
+          {statusLabel(status())}
+        </span>
+        <span class="session-reader-chevron" aria-hidden="true">
+          ▸
+        </span>
+      </button>
+      <Show when={open()}>
+        <div class="session-reader-fold-body">
+          <Show when={input()}>
+            {(value) => (
+              <>
+                <h4 class="session-reader-fold-title">{t("reader.tool.input")}</h4>
+                <pre class="session-reader-pre">{value()}</pre>
+              </>
+            )}
+          </Show>
+          <Show when={output()}>
+            {(value) => (
+              <>
+                <h4 class="session-reader-fold-title">{t("reader.tool.output")}</h4>
+                <pre class="session-reader-pre" data-slot="tool-output">
+                  {value()}
+                </pre>
+              </>
+            )}
+          </Show>
+          <Show when={attachments().length > 0}>
+            <h4 class="session-reader-fold-title">{t("reader.tool.attachments")}</h4>
+            <ul class="session-reader-file-list">
+              <For each={attachments()}>
+                {(file, index) => (
+                  <li>
+                    <AttachmentReference
+                      file={file}
+                      client={props.client}
+                      directory={props.directory}
+                      sessionID={props.sessionID}
+                      tool={{
+                        messageID: props.part.messageID,
+                        partID: props.part.id,
+                        index: index(),
+                      }}
+                    />
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  )
+}
+
+function PartBlock(props: {
+  part: Part
+  info: Message
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+}) {
+  const part = props.part
+  switch (part.type) {
+    case "text":
+      return props.info.role === "assistant" ? (
+        <MarkdownText text={part.text} cacheKey={`text:${part.id}`} streaming={streaming(props.info)} />
+      ) : (
+        <PlainText text={part.text} />
+      )
+    case "reasoning":
+      return <ReasoningFold part={part} streaming={streaming(props.info)} />
+    case "tool":
+      return (
+        <ToolFold part={part} client={props.client} directory={props.directory} sessionID={props.sessionID} />
+      )
+    case "file":
+      return (
+        <AttachmentReference
+          file={part}
+          client={props.client}
+          directory={props.directory}
+          sessionID={props.sessionID}
+        />
+      )
+    case "compaction":
+      return (
+        <div class="session-reader-divider" data-slot="compaction" role="separator">
+          {t("reader.compaction")}
+        </div>
+      )
+    default:
+      return null
+  }
+}
+
+export type SessionMessageContentProps = {
+  row: SessionFeedRow
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+}
+
+export function SessionMessageContent(props: SessionMessageContentProps) {
+  const parts = createMemo(() => props.row.parts.filter(visible))
+  // provider 失败可能只留下 assistant 行上的 error，没有可显示的 part；不能因此整行空白。
+  const error = createMemo(() => {
+    const info = props.row.info
+    return info.role === "assistant" && info.error ? (errorDetail(info.error) ?? info.error.name) : undefined
+  })
+  return (
+    <Show when={parts().length > 0 || !!error()}>
+      <article
+        class="session-reader-row"
+        data-slot="row"
+        data-row-id={props.row.info.id}
+        data-role={props.row.info.role}
+      >
+        <header class="session-reader-row-head">
+          <span class="session-reader-role">
+            {props.row.info.role === "user" ? t("reader.user") : t("reader.assistant")}
+          </span>
+          <TurnUsage message={props.row.info} />
+        </header>
+        <div class="session-reader-row-body">
+          <For each={parts()}>
+            {(part) => (
+              <PartBlock
+                part={part}
+                info={props.row.info}
+                client={props.client}
+                directory={props.directory}
+                sessionID={props.sessionID}
+              />
+            )}
+          </For>
+          <Show when={error()}>
+            {(message) => (
+              <p class="session-reader-error" data-slot="message-error" role="alert">
+                {message()}
+              </p>
+            )}
+          </Show>
+        </div>
+      </article>
+    </Show>
+  )
+}

@@ -1,0 +1,1667 @@
+import { expect, spyOn, test } from "bun:test"
+import type { Event, Message, OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
+import { render } from "solid-js/web"
+import * as realFeed from "./session-feed"
+import type { SessionFeed, SessionFeedError, SessionFeedRow } from "./session-feed"
+import { readerDraftKey, readerUnconfirmedKey, SessionReader, type SessionReaderProps } from "./session-reader"
+import {
+  newDraftAttemptKey,
+  newDraftFilesKey,
+  newDraftIdentityKey,
+  newDraftKey,
+  newDraftSessionKey,
+  newDraftTextKey,
+  writeDraftIdentity,
+  writeDraftSession,
+  writeDraftText,
+  writeStoredSend,
+  type DraftSession,
+} from "./session-draft"
+import type { ComposerFile } from "./composer-files"
+
+const directory = "D:/gui-v2-reader-test"
+const sessionID = "ses_reader_test"
+const serverKey = "desktop:local"
+
+type Row = SessionFeedRow
+
+function message(id: string, role: "user" | "assistant", created = role === "user" ? 1 : 2): Message {
+  return {
+    id,
+    sessionID,
+    role,
+    time: { created },
+  } as unknown as Message
+}
+
+function row(id: string, role: "user" | "assistant", text: string, created?: number): Row {
+  return {
+    info: message(id, role, created),
+    parts: [{ id: `${id}_text`, sessionID, messageID: id, type: "text", text }],
+  }
+}
+
+const rows: Row[] = [
+  row("msg_user", "user", "USER_TEXT"),
+  {
+    info: message("msg_assistant", "assistant"),
+    parts: [
+      {
+        id: "part_reasoning",
+        sessionID,
+        messageID: "msg_assistant",
+        type: "reasoning",
+        text: "REASONING_BODY",
+        time: { start: 1 },
+      },
+      {
+        id: "part_tool",
+        sessionID,
+        messageID: "msg_assistant",
+        type: "tool",
+        callID: "call_1",
+        tool: "bash",
+        state: {
+          status: "completed",
+          input: { command: "echo hi" },
+          output: "HEAVY_OUTPUT",
+          title: "echo hi",
+          metadata: {},
+          time: { start: 1, end: 2 },
+        },
+      },
+      {
+        id: "part_assistant_text",
+        sessionID,
+        messageID: "msg_assistant",
+        type: "text",
+        text: "ASSISTANT_TEXT",
+      },
+    ],
+  },
+]
+
+type FeedControl = SessionFeed & {
+  pushStatus(status: "loading" | "ready" | "error"): void
+  pushNewer(newer: boolean): void
+  pushEvent(event: Event): void
+  pushRow(row: Row): void
+}
+
+function fakeFeed(seed: {
+  rows: Row[]
+  more?: boolean
+  newer?: boolean
+  status?: "loading" | "ready" | "error"
+  older?: Row[]
+}): FeedControl {
+  const [rows, setRows] = createStore<Row[]>(seed.rows)
+  const [status, setStatus] = createSignal(seed.status ?? "ready")
+  const [more, setMore] = createSignal(seed.more ?? false)
+  const [loadingOlder, setLoadingOlder] = createSignal(false)
+  const [newer, setNewer] = createSignal(seed.newer ?? false)
+  const [lastError, setLastError] = createSignal<SessionFeedError>()
+  const subscribers = new Set<(event: Event) => void>()
+  return {
+    get rows() {
+      return rows
+    },
+    get status() {
+      return status()
+    },
+    get more() {
+      return more()
+    },
+    get loadingOlder() {
+      return loadingOlder()
+    },
+    get newer() {
+      return newer()
+    },
+    get lastError() {
+      return lastError()
+    },
+    async loadOlder() {
+      if (loadingOlder() || !seed.older?.length) return
+      setLoadingOlder(true)
+      await Promise.resolve()
+      setRows(reconcile([...seed.older, ...rows]))
+      setMore(false)
+      setLoadingOlder(false)
+    },
+    async loadLatest() {
+      setNewer(false)
+    },
+    retry() {
+      setStatus("ready")
+    },
+    subscribe(listener) {
+      subscribers.add(listener)
+      return () => {
+        subscribers.delete(listener)
+      }
+    },
+    pushStatus(next) {
+      setStatus(next)
+    },
+    pushNewer(next) {
+      setNewer(next)
+    },
+    pushEvent(event) {
+      if (event.type === "session.error" && event.properties.sessionID === sessionID && event.properties.error) {
+        const error = event.properties.error
+        const data = "data" in error ? error.data : undefined
+        const message =
+          data && typeof data === "object" && "message" in data && typeof data.message === "string"
+            ? data.message
+            : error.name
+        setLastError({ id: event.id, message })
+      }
+      for (const listener of [...subscribers]) listener(event)
+    },
+    pushRow(next) {
+      setRows((rows) => [...rows, next])
+    },
+  }
+}
+
+let lastFeedOptions: { following?: () => boolean } | undefined
+
+async function settle(root: HTMLElement) {
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    if (root.querySelector('[data-slot="row"]')) return
+    if (root.querySelector('.session-reader-welcome[data-state="empty"]')) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`session reader did not render rows: ${root.textContent ?? ""}`)
+}
+
+async function waitForText(root: HTMLElement, text: string) {
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    if (root.textContent?.includes(text)) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`session reader did not render ${text}`)
+}
+
+async function mount(
+  feed: FeedControl,
+  client: OpencodeClient = {} as OpencodeClient,
+  props: Partial<Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment">> = {},
+) {
+  const root = document.createElement("div")
+  document.body.append(root)
+  // Only this mount consumes the substitute. A module-wide mock also replaces the
+  // real journal in subsequently loaded suites, including through an ESM live binding.
+  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementationOnce((...args) => {
+    lastFeedOptions = args[3]
+    return feed
+  })
+  const scopedClient = Object.assign({}, client, {
+    session: Object.assign({ status: async () => ({ data: {} }) }, client.session),
+    permission: Object.assign({ list: async () => ({ data: [] }) }, client.permission),
+    question: Object.assign({ list: async () => ({ data: [] }) }, client.question),
+  })
+  const dispose = render(
+    () => (
+      <SessionReader
+        client={scopedClient}
+        directory={directory}
+        sessionID={sessionID}
+        serverKey={serverKey}
+        {...props}
+      />
+    ),
+    root,
+  )
+  await settle(root)
+  return { root, dispose }
+}
+
+async function waitFor(assertion: () => boolean, label: string) {
+  const deadline = Date.now() + 4000
+  while (Date.now() < deadline) {
+    if (assertion()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+function draftField(root: HTMLElement) {
+  return root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement
+}
+
+function sendButton(root: HTMLElement) {
+  return root.querySelector('[data-action="send-message"]') as HTMLButtonElement
+}
+
+// 真实键盘路径：改 DOM value 再派发 input，而不是直接调组件内部函数。
+function typeDraft(root: HTMLElement, value: string) {
+  const field = draftField(root)
+  field.value = value
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, data: value, inputType: "insertText" }))
+  return field
+}
+
+type PromptPayload = {
+  directory?: string
+  sessionID: string
+  messageID?: string
+  agent?: string
+  model?: { providerID: string; modelID: string }
+  variant?: string
+  delivery?: string
+  parts: Array<{ id?: string; type: string; text?: string; filename?: string; url?: string }>
+}
+
+function storedUser(payload: PromptPayload) {
+  return {
+    info: message(payload.messageID!, "user"),
+    parts: payload.parts.map((part) => ({ ...part, sessionID, messageID: payload.messageID! })) as Part[],
+  }
+}
+
+function sendClient(handlers: {
+  prompt?: (payload: PromptPayload, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>
+  lookup?: (
+    messageID: string,
+  ) => { info: Message; parts: Part[] } | undefined | Promise<{ info: Message; parts: Part[] } | undefined>
+  providers?: () => { data: { providers: unknown[] } }
+}) {
+  const prompts: PromptPayload[] = []
+  const lookups: string[] = []
+  const client = {
+    session: {
+      promptAsync: (payload: PromptPayload, options?: { signal?: AbortSignal }) => {
+        prompts.push(payload)
+        return handlers.prompt?.(payload, options)
+      },
+      message: async (params: { messageID: string }) => {
+        lookups.push(params.messageID)
+        const found = await handlers.lookup?.(params.messageID)
+        return found ? { data: found } : { response: { status: 404 } }
+      },
+    },
+    config: {
+      providers: async () => handlers.providers?.() ?? { data: { providers: [] } },
+    },
+  }
+  return { client: client as unknown as OpencodeClient, prompts, lookups }
+}
+
+function resetReaderStorage() {
+  localStorage.removeItem(readerDraftKey(serverKey, directory, sessionID))
+  localStorage.removeItem(`${readerDraftKey(serverKey, directory, sessionID)}:files`)
+  localStorage.removeItem(readerUnconfirmedKey(serverKey, directory, sessionID))
+}
+
+test("passes the viewport's stick intent to the feed", async () => {
+  const view = await mount(fakeFeed({ rows }))
+  try {
+    const viewport = view.root.querySelector('[data-slot="viewport"]') as HTMLDivElement
+    expect(viewport).not.toBeNull()
+    expect(lastFeedOptions?.following?.()).toBe(true)
+
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 1000 })
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 300 })
+    viewport.scrollTop = 500
+    viewport.dispatchEvent(new Event("scroll"))
+    viewport.scrollTop = 200
+    viewport.dispatchEvent(new Event("scroll"))
+    expect(lastFeedOptions?.following?.()).toBe(false)
+
+    viewport.scrollTop = 700
+    viewport.dispatchEvent(new Event("scroll"))
+    expect(lastFeedOptions?.following?.()).toBe(true)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("renders real text and keeps reasoning/tool bodies out of the DOM until expanded", async () => {
+  const view = await mount(fakeFeed({ rows }))
+  try {
+    expect(view.root.textContent).toContain("USER_TEXT")
+    expect(view.root.textContent).toContain("ASSISTANT_TEXT")
+    expect(view.root.textContent).not.toContain("REASONING_BODY")
+    expect(view.root.textContent).not.toContain("HEAVY_OUTPUT")
+
+    const toolToggle = view.root.querySelector('[data-slot="tool"] .session-reader-toggle') as HTMLButtonElement
+    toolToggle.click()
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="tool-output"]')?.textContent).toContain("HEAVY_OUTPUT")
+
+    const reasoningToggle = view.root.querySelector(
+      '[data-slot="reasoning"] .session-reader-toggle',
+    ) as HTMLButtonElement
+    reasoningToggle.click()
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="reasoning"]')?.textContent).toContain("REASONING_BODY")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("keeps loaded rows and reading context while a reconnect shows a status overlay", async () => {
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "KEPT_TEXT")] })
+  const view = await mount(feed)
+  try {
+    feed.pushStatus("loading")
+    await Promise.resolve()
+    expect(view.root.textContent).toContain("KEPT_TEXT")
+    expect(view.root.querySelector(".session-reader-overlay")?.textContent).toContain("Loading")
+    expect(view.root.querySelector('[data-component="session-reader"]')?.getAttribute("aria-busy")).toBe("true")
+
+    feed.pushStatus("error")
+    await Promise.resolve()
+    expect(view.root.textContent).toContain("KEPT_TEXT")
+    const errorOverlay = view.root.querySelector(".session-reader-overlay-error") as HTMLElement
+    expect(errorOverlay).not.toBeNull()
+    ;(errorOverlay.querySelector("button") as HTMLButtonElement).click()
+    await Promise.resolve()
+    expect(view.root.querySelector(".session-reader-overlay-error")).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("older pages load through the explicit gap control", async () => {
+  const feed = fakeFeed({
+    rows: [row("msg_latest", "assistant", "LATEST_ONLY", 10)],
+    more: true,
+    older: [row("msg_older", "user", "OLDER_ONLY", 1)],
+  })
+  const view = await mount(feed)
+  try {
+    expect(view.root.textContent).toContain("LATEST_ONLY")
+    const olderButton = view.root.querySelector('[data-slot="older"]') as HTMLButtonElement
+    expect(olderButton).not.toBeNull()
+    olderButton.click()
+    await waitForText(view.root, "OLDER_ONLY")
+    // 没有下一页后按钮消失，但固定高度的槽位仍在，正文不被二次推移。
+    expect(view.root.querySelector('[data-slot="older"]')).toBeNull()
+    expect(view.root.querySelector(".session-reader-older-slot")).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("the newer gap is explicit and clears through loadLatest", async () => {
+  const feed = fakeFeed({ rows: [row("msg_current", "assistant", "CURRENT_TEXT")], newer: true })
+  const view = await mount(feed)
+  try {
+    const gap = view.root.querySelector('[data-slot="newer"]') as HTMLButtonElement
+    expect(gap).not.toBeNull()
+    gap.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(view.root.querySelector('[data-slot="newer"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("draft restores by server/directory/session and an unedited window cannot clobber it", async () => {
+  const key = readerDraftKey(serverKey, directory, sessionID)
+  localStorage.removeItem(key)
+  localStorage.setItem(key, "restored draft")
+
+  const first = await mount(fakeFeed({ rows: [row("msg_draft", "user", "DRAFT_CONTEXT")] }))
+  try {
+    const textarea = first.root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement
+    expect(textarea.value).toBe("restored draft")
+
+    textarea.value = "edited draft"
+    textarea.dispatchEvent(new Event("input", { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(localStorage.getItem(key)).toBe("edited draft")
+
+    const second = await mount(fakeFeed({ rows: [row("msg_draft", "user", "DRAFT_CONTEXT")] }))
+    expect((second.root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement).value).toBe("edited draft")
+    // 另一个窗口写入更新内容；第二个窗口从未编辑，卸载时不得把它覆盖回旧值。
+    localStorage.setItem(key, "newer from another window")
+    second.dispose()
+    expect(localStorage.getItem(key)).toBe("newer from another window")
+  } finally {
+    first.dispose()
+  }
+})
+
+test("pagehide flushes a dirty draft before the debounce fires", async () => {
+  const key = readerDraftKey(serverKey, directory, sessionID)
+  localStorage.removeItem(key)
+  const view = await mount(fakeFeed({ rows: [row("msg_pagehide", "user", "PAGEHIDE_CONTEXT")] }))
+  try {
+    const textarea = view.root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement
+    textarea.value = "quick refresh"
+    textarea.dispatchEvent(new Event("input", { bubbles: true }))
+    window.dispatchEvent(new Event("pagehide"))
+    expect(localStorage.getItem(key)).toBe("quick refresh")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("draft keys are distinct per session and do not reuse the V1 prompt key", () => {
+  const key = readerDraftKey(serverKey, directory, sessionID)
+  expect(key).not.toBe(readerDraftKey(serverKey, directory, "ses_other"))
+  expect(key).not.toContain(`session:${sessionID}:prompt`)
+  expect(key.startsWith("RedCode.gui-v2.reader.draft.v1:")).toBe(true)
+  expect(readerUnconfirmedKey(serverKey, directory, sessionID)).not.toBe(
+    readerUnconfirmedKey(serverKey, directory, "ses_other"),
+  )
+})
+
+test("send releases the first text immediately and a next draft survives the late confirmation", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const stored = new Map<string, PromptPayload>()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const { client, prompts } = sendClient({
+    prompt: async (payload) => {
+      stored.set(payload.messageID!, payload)
+      await gate
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "first sentence")
+    sendButton(view.root).click()
+    // 按下发送就交出原文，不等回执。
+    expect(draftField(view.root).value).toBe("")
+    expect(localStorage.getItem(sentKey)).toContain("first sentence")
+    expect(sendButton(view.root).textContent).toContain("Confirming")
+
+    // 确认往返期间从空白续写，迟到的回执不得吃掉这一份。
+    typeDraft(view.root, "second sentence")
+    release()
+    await waitFor(() => !sendButton(view.root).disabled, "first send settled")
+    expect(draftField(view.root).value).toBe("second sentence")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(localStorage.getItem(readerDraftKey(serverKey, directory, sessionID))).toBe("second sentence")
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]!.parts).toEqual([{ id: expect.stringMatching(/^prt/), type: "text", text: "first sentence" }])
+  } finally {
+    view.dispose()
+  }
+})
+
+test("Enter sends while Shift+Enter and IME composition do not", async () => {
+  resetReaderStorage()
+  const stored = new Map<string, PromptPayload>()
+  const { client, prompts } = sendClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "keyboard message")
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }))
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))
+    expect(prompts).toHaveLength(0)
+    expect(draftField(view.root).value).toBe("keyboard message")
+
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    expect(draftField(view.root).value).toBe("")
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "send settled")
+    expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a held send cannot be submitted twice", async () => {
+  resetReaderStorage()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const stored = new Map<string, PromptPayload>()
+  const { client, prompts } = sendClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+      return gate
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "only once")
+    const button = sendButton(view.root)
+    button.click()
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    expect(prompts).toHaveLength(1)
+    expect(button.disabled).toBe(true)
+    release()
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "settled")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an accepted HTTP response still waits for the exact user text part", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  let payload: PromptPayload | undefined
+  let visible = false
+  const { client } = sendClient({
+    prompt: (next) => {
+      payload = next
+    },
+    lookup: () => (visible && payload ? storedUser(payload) : undefined),
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "hold the part")
+    sendButton(view.root).click()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(sendButton(view.root).textContent).toContain("Confirming")
+    expect(localStorage.getItem(sentKey)).toContain("hold the part")
+
+    visible = true
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "confirmed")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a rejected receipt lookup after a successful POST is unknown, not a rejected send", async () => {
+  resetReaderStorage()
+  const { client, prompts } = sendClient({
+    lookup: () => {
+      throw new Error("not authorized to read receipt", { cause: { status: 401 } })
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "possibly running")
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "receipt lookup rejected")
+    expect(view.root.textContent).toContain("Delivery not confirmed")
+    expect(draftField(view.root).value).toBe("")
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')?.textContent).toContain("possibly running")
+    expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a 4xx rejection restores the original only into an empty draft", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const rejection = () =>
+    Object.assign(new Error("model not found"), {
+      cause: { status: 400 },
+      data: { message: "model not found" },
+    })
+  const { client } = sendClient({
+    prompt: () => Promise.reject(rejection()),
+    lookup: () => undefined,
+  })
+  const first = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(first.root, "rejected one")
+    sendButton(first.root).click()
+    await waitFor(() => draftField(first.root).value === "rejected one", "draft restored")
+    expect(first.root.textContent).toContain("model not found")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    expect(first.root.querySelector('[data-slot="unconfirmed"]')).toBeNull()
+  } finally {
+    first.dispose()
+  }
+
+  const second = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(second.root, "rejected again")
+    sendButton(second.root).click()
+    // 下一稿已经写下：恢复不能覆盖它，未确认项必须留在可见状态里等显式操作。
+    typeDraft(second.root, "next draft")
+    await waitFor(
+      () => !!second.root.querySelector('[data-slot="unconfirmed"][data-state="failed"]'),
+      "unconfirmed visible",
+    )
+    expect(draftField(second.root).value).toBe("next draft")
+    expect(JSON.parse(localStorage.getItem(sentKey)!).status).toBe("failed")
+    expect(sendButton(second.root).disabled).toBe(true)
+
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    expect(draftField(second.root).value).toBe("next draft")
+    expect(sendButton(second.root).disabled).toBe(false)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a transport failure keeps the text unconfirmed and does not refill the draft", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const { client } = sendClient({
+    prompt: () => Promise.reject(new TypeError("network down")),
+    lookup: () => undefined,
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "maybe sent")
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "unconfirmed visible")
+    expect(view.root.textContent).toContain("Delivery not confirmed")
+    expect(view.root.textContent).toContain("network down")
+    expect(draftField(view.root).value).toBe("")
+    expect(JSON.parse(localStorage.getItem(sentKey)!).status).toBe("pending")
+    expect(sendButton(view.root).disabled).toBe(true)
+
+    // 取回是显式操作；取回后可以再编辑/发送。
+    ;(view.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).click()
+    expect(draftField(view.root).value).toBe("maybe sent")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an unresolved send blocks the next draft until the user recovers or discards it", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const stored = new Map<string, PromptPayload>()
+  const { client, prompts } = sendClient({
+    prompt: (payload) => {
+      // 第一条断线未确认；第二条正常受理。
+      if (prompts.length === 1) return Promise.reject(new TypeError("network down"))
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "first unconfirmed")
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "first unresolved")
+
+    typeDraft(view.root, "second draft")
+    // 即使绕过 disabled 直接触发，也不得用 B 覆盖 A 的唯一未确认槽。
+    sendButton(view.root).dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    expect(prompts).toHaveLength(1)
+    expect(draftField(view.root).value).toBe("second draft")
+    expect(JSON.parse(localStorage.getItem(sentKey)!).text).toBe("first unconfirmed")
+    expect((view.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).disabled).toBe(true)
+
+    ;(view.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    sendButton(view.root).click()
+    await waitFor(() => prompts.length === 2, "second send")
+    expect(prompts[1]!.parts[0]!.text).toBe("second draft")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a failed unconfirmed send is visible on the next reader and never overwrites a draft", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const storedKey = readerDraftKey(serverKey, directory, sessionID)
+  const slot = {
+    text: "recover me",
+    messageID: "msg_recover",
+    partID: "prt_recover",
+    status: "failed",
+  }
+  localStorage.setItem(sentKey, JSON.stringify(slot))
+  const first = await mount(fakeFeed({ rows: [row("msg_recover_context", "user", "CONTEXT")] }))
+  try {
+    expect(draftField(first.root).value).toBe("")
+    expect(first.root.querySelector('[data-slot="unconfirmed"]')?.textContent).toContain("recover me")
+    expect(first.root.textContent).toContain("Message not sent")
+    ;(first.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).click()
+    expect(draftField(first.root).value).toBe("recover me")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+  } finally {
+    first.dispose()
+  }
+
+  localStorage.setItem(sentKey, JSON.stringify(slot))
+  localStorage.setItem(storedKey, "next draft")
+  const second = await mount(fakeFeed({ rows: [row("msg_recover_context", "user", "CONTEXT")] }))
+  try {
+    expect(draftField(second.root).value).toBe("next draft")
+    const recover = second.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement
+    expect(recover.disabled).toBe(true)
+    // 绕过 disabled 也不能覆盖下一稿。
+    recover.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    expect(draftField(second.root).value).toBe("next draft")
+    expect(JSON.parse(localStorage.getItem(sentKey)!).status).toBe("failed")
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    expect(draftField(second.root).value).toBe("next draft")
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a pending send from before a refresh is reconciled by its stable part ID", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const slot = { text: "already sent", messageID: "msg_pending", partID: "prt_pending", status: "pending" }
+  localStorage.setItem(sentKey, JSON.stringify(slot))
+  let includePart = true
+  const { client } = sendClient({
+    lookup: (id) =>
+      id === "msg_pending"
+        ? {
+            info: message("msg_pending", "user"),
+            parts: includePart
+              ? [
+                  {
+                    id: "prt_pending",
+                    sessionID,
+                    messageID: "msg_pending",
+                    type: "text",
+                    text: "already sent",
+                  } as Part,
+                ]
+              : [
+                  {
+                    id: "prt_other",
+                    sessionID,
+                    messageID: "msg_pending",
+                    type: "text",
+                    text: "already sent",
+                  } as Part,
+                ],
+          }
+        : undefined,
+  })
+  const first = await mount(fakeFeed({ rows: [row("msg_pending_context", "user", "CONTEXT")] }), client)
+  try {
+    await waitFor(() => localStorage.getItem(sentKey) === null, "reconciled")
+    expect(draftField(first.root).value).toBe("")
+    expect(first.root.querySelector('[data-slot="send-error"]')).toBeNull()
+  } finally {
+    first.dispose()
+  }
+
+  // 同正文但不同 part ID 不算本次发送；保持未确认，等显式取回。
+  includePart = false
+  localStorage.setItem(sentKey, JSON.stringify(slot))
+  const second = await mount(fakeFeed({ rows: [row("msg_pending_context", "user", "CONTEXT")] }), client)
+  try {
+    await waitFor(() => !!second.root.querySelector('[data-slot="send-error"]'), "still unconfirmed")
+    expect(second.root.textContent).toContain("Delivery not confirmed")
+    expect(localStorage.getItem(sentKey)).not.toBeNull()
+    ;(second.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).click()
+    expect(draftField(second.root).value).toBe("already sent")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+  } finally {
+    second.dispose()
+  }
+})
+
+test("the unconfirmed slot stores a safe status, not the remote error text", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const { client } = sendClient({
+    prompt: () =>
+      Promise.reject(
+        Object.assign(new Error("secret remote detail"), {
+          cause: { status: 400 },
+          data: { message: "secret remote detail" },
+        }),
+      ),
+    lookup: () => undefined,
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "failed text")
+    sendButton(view.root).click()
+    typeDraft(view.root, "next draft")
+    await waitFor(
+      () => !!view.root.querySelector('[data-slot="unconfirmed"][data-state="failed"]'),
+      "unconfirmed visible",
+    )
+    const raw = localStorage.getItem(sentKey)!
+    expect(raw).not.toContain("secret remote detail")
+    expect(JSON.parse(raw).status).toBe("failed")
+    expect(JSON.parse(raw).text).toBe("failed text")
+    // 本次会话仍能看到真实错误，只是不落盘。
+    expect(view.root.textContent).toContain("secret remote detail")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an old reader's late failure does not write back into the new draft", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const storedKey = readerDraftKey(serverKey, directory, sessionID)
+  let reject!: (error: unknown) => void
+  const gate = new Promise<never>((_, fail) => {
+    reject = fail
+  })
+  const { client } = sendClient({
+    prompt: () => gate,
+    lookup: () => undefined,
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  typeDraft(view.root, "sent before leaving")
+  sendButton(view.root).click()
+  view.dispose()
+
+  localStorage.setItem(storedKey, "new reader draft")
+  reject(
+    Object.assign(new Error("bad model"), {
+      cause: { status: 400 },
+      data: { message: "bad model" },
+    }),
+  )
+  await waitFor(() => {
+    const raw = localStorage.getItem(sentKey)
+    return !!raw && JSON.parse(raw).status === "failed"
+  }, "failed slot recorded")
+  expect(localStorage.getItem(storedKey)).toBe("new reader draft")
+})
+
+test("a late acknowledgment from an unmounted reader cannot erase a newer draft", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const storedKey = readerDraftKey(serverKey, directory, sessionID)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const stored = new Map<string, PromptPayload>()
+  const { client } = sendClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+      return gate
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mount(fakeFeed({ rows }), client)
+  typeDraft(view.root, "sent before leaving")
+  sendButton(view.root).click()
+  view.dispose()
+
+  localStorage.setItem(storedKey, "new reader draft")
+  release()
+  await waitFor(() => localStorage.getItem(sentKey) === null, "late acknowledgment")
+  expect(localStorage.getItem(storedKey)).toBe("new reader draft")
+})
+
+test("a second mounted reader unlocks when its own feed confirms a pending part after storage was cleared", async () => {
+  resetReaderStorage()
+  const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const slot = { text: "already sent", messageID: "msg_late", partID: "prt_late", status: "pending" }
+  localStorage.setItem(sentKey, JSON.stringify(slot))
+  // hydrate GET 在落库前返回 404（旧 reader 稍后才确认）。
+  const { client } = sendClient({ lookup: () => undefined })
+  const feed = fakeFeed({ rows: [] })
+  const view = await mount(feed, client)
+  try {
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "hydrate unknown")
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')).not.toBeNull()
+    expect(sendButton(view.root).disabled).toBe(true)
+
+    // 旧实例已经清掉磁盘槽，但本实例还持有同 ID 的内存锁。
+    localStorage.removeItem(sentKey)
+    feed.pushRow({
+      info: message("msg_late", "user"),
+      parts: [{ id: "prt_late", sessionID, messageID: "msg_late", type: "text", text: "already sent" } as Part],
+    })
+    typeDraft(view.root, "next message")
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "lock released")
+    expect(localStorage.getItem(sentKey)).toBeNull()
+    expect(sendButton(view.root).disabled).toBe(false)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an empty ready session focuses the draft only when the page has no focus", async () => {
+  resetReaderStorage()
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
+  const empty = await mount(fakeFeed({ rows: [] }))
+  try {
+    expect(document.activeElement).toBe(draftField(empty.root))
+  } finally {
+    empty.dispose()
+  }
+
+  ;(document.activeElement as HTMLElement | null)?.blur?.()
+  const filled = await mount(fakeFeed({ rows: [row("msg_focus", "user", "FOCUS_CONTEXT")] }))
+  try {
+    expect(document.activeElement).not.toBe(draftField(filled.root))
+  } finally {
+    filled.dispose()
+  }
+})
+
+test("an explicit model pick overrides the session model and drops its variant", async () => {
+  resetReaderStorage()
+  const stored = new Map<string, PromptPayload>()
+  const { client, prompts } = sendClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+    providers: () => ({
+      data: {
+        providers: [{ id: "prov", name: "Provider", models: { m1: { id: "m1", name: "Model One" } } }],
+      },
+    }),
+  })
+  const view = await mount(fakeFeed({ rows }), client, {
+    agent: "plan",
+    model: { providerID: "session-prov", modelID: "session-model" },
+    variant: "high",
+  })
+  try {
+    const details = view.root.querySelector("details.gui-v2-model") as HTMLDetailsElement
+    details.open = true
+    details.dispatchEvent(new Event("toggle"))
+    await waitFor(() => !!view.root.querySelector('[data-slot="session-model"]'), "model list")
+    const select = view.root.querySelector('[data-slot="session-model"]') as HTMLSelectElement
+    select.value = JSON.stringify(["prov", "m1"])
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+
+    typeDraft(view.root, "picked model")
+    sendButton(view.root).click()
+    await waitFor(() => prompts.length === 1, "sent")
+    expect(prompts[0]!.agent).toBe("plan")
+    expect(prompts[0]!.model).toEqual({ providerID: "prov", modelID: "m1" })
+    expect(prompts[0]!.variant).toBeUndefined()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a file-only draft keeps a separate next draft while waiting for its exact attachment receipt", async () => {
+  resetReaderStorage()
+  const file = {
+    id: "prt_example1",
+    path: `${directory}/.attachments/fixture.txt`,
+    filename: "note.txt",
+    mime: "text/plain",
+    size: 4,
+  }
+  const fileKey = `${readerDraftKey(serverKey, directory, sessionID)}:files`
+  localStorage.setItem(fileKey, JSON.stringify([file]))
+  const gate = Promise.withResolvers<void>()
+  let accepted: PromptPayload | undefined
+  const { client, prompts } = sendClient({
+    prompt: async (payload) => {
+      await gate.promise
+      accepted = payload
+    },
+    lookup: (id) => (accepted?.messageID === id ? storedUser(accepted) : undefined),
+  })
+  const view = await mount(fakeFeed({ rows }), client, {
+    writeAttachment: async () => {
+      throw Error("no new upload")
+    },
+  })
+  try {
+    expect(view.root.textContent).toContain("note.txt")
+    expect(sendButton(view.root).disabled).toBe(false)
+    sendButton(view.root).click()
+    expect(prompts[0]?.parts).toHaveLength(1)
+    expect(prompts[0]?.parts[0]).toMatchObject({
+      type: "file",
+      filename: "note.txt",
+      url: "file:///D:/gui-v2-reader-test/.attachments/fixture.txt",
+    })
+    expect(prompts[0]?.parts[0]?.id).not.toBe(file.id)
+    expect(localStorage.getItem(fileKey)).toBeNull()
+    typeDraft(view.root, "next note")
+    gate.resolve()
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "exact attachment persisted")
+    expect(draftField(view.root).value).toBe("next note")
+    expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("while running, the selected follow-up is queued on the original backend with the unchanged effort", async () => {
+  resetReaderStorage()
+  const feed = fakeFeed({ rows })
+  let sent: PromptPayload | undefined
+  const { client, prompts } = sendClient({
+    prompt: (p) => {
+      sent = p
+    },
+    lookup: () => sent && storedUser(sent),
+  })
+  const view = await mount(feed, client, {
+    agent: "plan",
+    model: { providerID: "test", modelID: "same" },
+    variant: "high",
+  })
+  try {
+    feed.pushEvent({ id: "evt_busy", type: "session.status", properties: { sessionID, status: { type: "busy" } } })
+    await waitFor(() => !!view.root.querySelector('[data-slot="busy-delivery"]'), "server busy")
+    const picker = view.root.querySelector<HTMLSelectElement>('[data-slot="busy-delivery"]')!
+    picker.value = "queue"
+    picker.dispatchEvent(new Event("change", { bubbles: true }))
+    typeDraft(view.root, "after the current task")
+    sendButton(view.root).click()
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "queued message receipt")
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toMatchObject({ sessionID, directory, delivery: "queue", agent: "plan", variant: "high" })
+    feed.pushEvent({ id: "evt_idle", type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+    expect(view.root.querySelector('[data-slot="busy-delivery"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a rejected upload is restored with its original label without rereading or reposting the file", async () => {
+  resetReaderStorage()
+  const fileKey = `${readerDraftKey(serverKey, directory, sessionID)}:files`
+  localStorage.setItem(
+    fileKey,
+    JSON.stringify([
+      {
+        id: "prt_example2",
+        path: `${directory}/.attachments/example.txt`,
+        filename: "说明.txt",
+        mime: "text/plain",
+        size: 6,
+      },
+    ]),
+  )
+  const { client, prompts } = sendClient({
+    prompt: () => Promise.reject(new Error("file validation", { cause: { status: 400 } })),
+  })
+  const view = await mount(fakeFeed({ rows }), client, {
+    writeAttachment: async () => {
+      throw Error("no new upload")
+    },
+  })
+  try {
+    typeDraft(view.root, "review")
+    sendButton(view.root).click()
+    await waitFor(() => draftField(view.root).value === "review", "text and staged file restored")
+    expect(JSON.parse(localStorage.getItem(fileKey)!)[0].filename).toBe("说明.txt")
+    expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("cache detail uses this step's read, miss and write counts; absent usage is not a 0% hit", async () => {
+  const recorded = row("msg_usage", "assistant", "reply")
+  Object.assign(recorded.info, {
+    modelID: "m",
+    providerID: "p",
+    variant: "high",
+    tokens: { input: 200, cache: { read: 800, miss: 200, write: 100 } },
+  })
+  const unknown = row("msg_missing_usage", "assistant", "no metrics")
+  Object.assign(unknown.info, { modelID: "m", providerID: "p", tokens: { input: 0, cache: { read: 0, write: 0 } } })
+  const missed = row("msg_cold", "assistant", "cold")
+  Object.assign(missed.info, {
+    modelID: "m",
+    providerID: "p",
+    tokens: { input: 150, cache: { read: 0, miss: 150, write: 0 } },
+  })
+  const view = await mount(fakeFeed({ rows: [recorded, unknown, missed] }))
+  try {
+    const [first, second, third] = view.root.querySelectorAll('[data-slot="turn-usage"]')
+    expect(first?.textContent).toContain("72.73%")
+    expect(first?.textContent).toContain("high")
+    expect(second?.textContent).not.toContain("0%")
+    expect(third?.textContent).toContain("0%")
+  } finally {
+    view.dispose()
+  }
+})
+
+const draftDirectory = "D:/gui-v2-draft-test"
+const draftOwner = "proj_draft_test"
+const draftCompanion = "companion_draft_test"
+
+const draftSoul = { id: "soul_draft", name: "Soul One", displayName: "Soul One", commitPrefix: "[S1]" }
+const draftProvider = {
+  id: "prov",
+  name: "Provider",
+  models: { m1: { id: "m1", name: "Model One", variants: { high: {}, max: {} } } },
+}
+
+type DraftCreatePayload = {
+  directory?: string
+  mode?: "code" | "chat"
+  companionID?: string
+  agent?: string
+  soul?: string
+  model?: { id: string; providerID: string; variant?: string }
+}
+
+function draftBucket(owner = draftOwner, mode: "code" | "chat" = "code") {
+  return newDraftKey(serverKey, mode, owner, draftDirectory)
+}
+
+function resetDraftBucket(owner = draftOwner, mode: "code" | "chat" = "code") {
+  const bucket = draftBucket(owner, mode)
+  for (const key of [
+    newDraftTextKey(bucket),
+    newDraftFilesKey(bucket),
+    newDraftAttemptKey(bucket),
+    newDraftSessionKey(bucket),
+    newDraftIdentityKey(bucket),
+    `${bucket}:soul`,
+  ])
+    localStorage.removeItem(key)
+}
+
+function draftAttachment(): ComposerFile {
+  return {
+    id: "prt_draftfile",
+    filename: "note.txt",
+    mime: "text/plain",
+    path: `${draftDirectory}/.attachments/note.txt`,
+    size: 4,
+  }
+}
+
+// storedUser 钉在文件顶部的固定 sessionID；草稿首发用的是新建会话 ID。
+function storedDraftUser(payload: PromptPayload) {
+  return {
+    info: message(payload.messageID!, "user"),
+    parts: payload.parts.map((part) => ({
+      ...part,
+      sessionID: payload.sessionID,
+      messageID: payload.messageID!,
+    })) as Part[],
+  }
+}
+
+function makeDraftSession(id: string, input: DraftCreatePayload = {}): Session {
+  return {
+    id,
+    slug: id,
+    projectID: draftOwner,
+    directory: draftDirectory,
+    mode: input.mode ?? "code",
+    ...(input.companionID ? { companionID: input.companionID } : {}),
+    ...(input.soul ? { soul: input.soul } : {}),
+    title: "New session - 2026-12-05T00:00:00.000Z",
+    version: "dev",
+    time: { created: 1, updated: 1 },
+  } as unknown as Session
+}
+
+type DraftLookup = { info: Message; parts: Part[] } | undefined
+
+function makeDraftClient(handlers: {
+  create?: (payload: DraftCreatePayload) => Session | undefined | Promise<Session | undefined>
+  get?: (sessionID: string) => Session | undefined | Promise<Session | undefined>
+  prompt?: (payload: PromptPayload) => unknown | Promise<unknown>
+  lookup?: (messageID: string) => DraftLookup | Promise<DraftLookup>
+  providers?: () => { data: { providers: unknown[] } }
+  souls?: () => { data: unknown[] }
+  companions?: () => { data: unknown[] }
+  defaultSoul?: () => { data?: { id: string } }
+  agents?: () => { data: unknown[] }
+}) {
+  const creates: DraftCreatePayload[] = []
+  const gets: string[] = []
+  const prompts: PromptPayload[] = []
+  const sessions = new Map<string, Session>()
+  let sequence = 0
+  const client = {
+    session: {
+      create: async (payload: DraftCreatePayload) => {
+        creates.push(payload)
+        const custom = await handlers.create?.(payload)
+        if (custom) {
+          sessions.set(custom.id, custom)
+          return { data: custom }
+        }
+        sequence += 1
+        const created = makeDraftSession(`ses_draft_${sequence}`, payload)
+        sessions.set(created.id, created)
+        return { data: created }
+      },
+      get: async (params: { sessionID: string }) => {
+        gets.push(params.sessionID)
+        const custom = await handlers.get?.(params.sessionID)
+        const found = custom ?? sessions.get(params.sessionID)
+        return found ? { data: found } : { response: { status: 404 } }
+      },
+      promptAsync: async (payload: PromptPayload) => {
+        prompts.push(payload)
+        return handlers.prompt?.(payload)
+      },
+      message: async (params: { messageID: string }) => {
+        const found = await handlers.lookup?.(params.messageID)
+        return found ? { data: found } : { response: { status: 404 } }
+      },
+    },
+    config: { providers: async () => handlers.providers?.() ?? { data: { providers: [] } } },
+    app: { agents: async () => handlers.agents?.() ?? { data: [] } },
+    soul: {
+      list: async () => handlers.souls?.() ?? { data: [] },
+      default: async () => handlers.defaultSoul?.() ?? { data: undefined },
+    },
+    companion: { list: async () => handlers.companions?.() ?? { data: [] } },
+  }
+  return { client: client as unknown as OpencodeClient, creates, gets, prompts, sessions }
+}
+
+async function mountDraft(
+  client: OpencodeClient,
+  options: {
+    mode?: "code" | "chat"
+    ownerID?: string
+    onCreated?: (session: DraftSession) => void
+    isCurrent?: () => boolean
+    writeAttachment?: (directory: string, filename: string, data: Uint8Array) => Promise<string>
+  } = {},
+) {
+  const root = document.createElement("div")
+  document.body.append(root)
+  const mode = options.mode ?? "code"
+  const ownerID = options.ownerID ?? draftOwner
+  const created: DraftSession[] = []
+  // 草稿没有会话数据面；如果误建 feed，测试直接失败而不是挂 SSE。
+  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementation(() => {
+    throw new Error("a new-session draft must not create a session feed")
+  })
+  const scopedClient = Object.assign({}, client, {
+    session: Object.assign({ status: async () => ({ data: {} }) }, client.session),
+    permission: Object.assign({ list: async () => ({ data: [] }) }, client.permission),
+    question: Object.assign({ list: async () => ({ data: [] }) }, client.question),
+  })
+  const dispose = render(
+    () => (
+      <SessionReader
+        client={scopedClient}
+        directory={draftDirectory}
+        serverKey={serverKey}
+        mode={mode}
+        writeAttachment={options.writeAttachment}
+        draft={{
+          mode,
+          ownerID,
+          directory: draftDirectory,
+          onCreated: options.onCreated ?? ((session) => created.push(session)),
+          isCurrent: options.isCurrent ?? (() => true),
+        }}
+      />
+    ),
+    root,
+  )
+  await settle(root)
+  return { root, dispose, created }
+}
+
+async function chooseDraftModel(root: HTMLElement, providerID: string, modelID: string) {
+  const summary = root.querySelector('[data-action="choose-model"]') as HTMLElement
+  const details = summary.closest("details") as HTMLDetailsElement
+  details.open = true
+  details.dispatchEvent(new Event("toggle"))
+  await waitFor(() => !!root.querySelector('[data-slot="session-model"]'), "draft model list")
+  const select = root.querySelector('[data-slot="session-model"]') as HTMLSelectElement
+  select.value = JSON.stringify([providerID, modelID])
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+}
+
+async function chooseDraftAgent(root: HTMLElement, name: string) {
+  const summary = root.querySelector('[data-action="choose-agent"]') as HTMLElement
+  const details = summary.closest("details") as HTMLDetailsElement
+  details.open = true
+  details.dispatchEvent(new Event("toggle"))
+  await waitFor(() => !!root.querySelector(`[data-agent-id="${name}"]`), "draft agent option")
+  ;(root.querySelector(`[data-agent-id="${name}"]`) as HTMLButtonElement).click()
+}
+
+async function chooseDraftEffort(root: HTMLElement, key: "End") {
+  await waitFor(() => !!root.querySelector('[data-slot="effort-slider-v2"]'), "draft effort slider")
+  ;(root.querySelector('[data-slot="effort-slider-v2"]') as HTMLElement).dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true }),
+  )
+}
+
+test("a new draft keeps changed model/effort/agent across leaving and uses them on the first send", async () => {
+  resetDraftBucket()
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    providers: () => ({ data: { providers: [draftProvider] } }),
+    agents: () => ({ data: [{ name: "plan", displayName: "Plan", hidden: false, mode: "primary" }] }),
+    souls: () => ({ data: [draftSoul] }),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const first = await mountDraft(draft.client)
+  try {
+    await chooseDraftModel(first.root, "prov", "m1")
+    await chooseDraftEffort(first.root, "End")
+    await chooseDraftAgent(first.root, "plan")
+    expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(draftBucket()))!)).toMatchObject({
+      model: { providerID: "prov", modelID: "m1" },
+      variant: "max",
+      agent: "plan",
+    })
+    typeDraft(first.root, "restored identity")
+  } finally {
+    first.dispose()
+  }
+
+  const second = await mountDraft(draft.client)
+  try {
+    // 恢复时同时喂给 picker 与首次 send。
+    expect(second.root.querySelector('[data-action="choose-model"]')?.textContent).toContain("m1")
+    expect(second.root.querySelector('[data-action="choose-agent"]')?.textContent).toContain("plan")
+    expect(draftField(second.root).value).toBe("restored identity")
+
+    sendButton(second.root).click()
+    sendButton(second.root).dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    await waitFor(() => second.created.length === 1, "draft first send created")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.creates[0]).toMatchObject({
+      directory: draftDirectory,
+      mode: "code",
+      agent: "plan",
+      model: { id: "m1", providerID: "prov", variant: "max" },
+    })
+    expect(draft.prompts).toHaveLength(1)
+    expect(draft.prompts[0]).toMatchObject({
+      agent: "plan",
+      model: { providerID: "prov", modelID: "m1" },
+      variant: "max",
+    })
+    expect(second.created[0]!.id).toBe("ses_draft_1")
+    expect(localStorage.getItem(newDraftIdentityKey(draftBucket()))).toBeNull()
+  } finally {
+    second.dispose()
+  }
+})
+
+test("an attachment-only first send creates once and prompts with the exact file", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  localStorage.setItem(newDraftFilesKey(bucket), JSON.stringify([draftAttachment()]))
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client, {
+    writeAttachment: async () => {
+      throw Error("no new upload")
+    },
+  })
+  try {
+    expect(view.root.textContent).toContain("note.txt")
+    expect(sendButton(view.root).disabled).toBe(false)
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "attachment first send created")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.prompts[0]?.parts).toHaveLength(1)
+    expect(draft.prompts[0]?.parts[0]).toMatchObject({
+      type: "file",
+      filename: "note.txt",
+      url: "file:///D:/gui-v2-draft-test/.attachments/note.txt",
+    })
+    expect(localStorage.getItem(newDraftFilesKey(bucket))).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a rejected first prompt keeps the prepared session and the retry reuses it", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const accepted = new Map<string, PromptPayload>()
+  let rejectPrompt = true
+  const draft = makeDraftClient({
+    prompt: async (payload) => {
+      if (rejectPrompt)
+        throw Object.assign(new Error("bad request"), {
+          cause: { status: 400 },
+          data: { message: "bad model" },
+        })
+      accepted.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = accepted.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client)
+  try {
+    typeDraft(view.root, "first attempt")
+    sendButton(view.root).click()
+    await waitFor(() => draftField(view.root).value === "first attempt", "first rejection restored")
+    expect(view.root.textContent).toContain("bad model")
+    expect(draft.creates).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_draft_1")
+
+    rejectPrompt = false
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "retry first send created")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.gets).toContain("ses_draft_1")
+    expect(draft.prompts).toHaveLength(2)
+    expect(draft.prompts[1]!.sessionID).toBe("ses_draft_1")
+    expect(draft.prompts[1]!.messageID).not.toBe(draft.prompts[0]!.messageID)
+    expect(view.created[0]!.id).toBe("ses_draft_1")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an unknown first send is not auto-resent and recover then retry reuses the prepared session", async () => {
+  resetDraftBucket()
+  const accepted = new Map<string, PromptPayload>()
+  let failPrompt = true
+  const draft = makeDraftClient({
+    prompt: async (payload) => {
+      if (failPrompt) throw new TypeError("network down")
+      accepted.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = accepted.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client)
+  try {
+    typeDraft(view.root, "maybe sent")
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "unknown send settled")
+    expect(view.root.textContent).toContain("Delivery not confirmed")
+    expect(draft.prompts).toHaveLength(1)
+    expect(sendButton(view.root).disabled).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(draft.prompts).toHaveLength(1)
+
+    ;(view.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).click()
+    expect(draftField(view.root).value).toBe("maybe sent")
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')).toBeNull()
+
+    failPrompt = false
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "user-initiated retry created")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.prompts).toHaveLength(2)
+    expect(draft.prompts[1]!.sessionID).toBe(draft.prompts[0]!.sessionID)
+    expect(view.created[0]!.id).toBe("ses_draft_1")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a refresh that finds the exact first part completes the draft instead of leaving a lock", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  writeDraftSession(bucket, {
+    id: "ses_pre",
+    directory: draftDirectory,
+    projectID: draftOwner,
+    mode: "code",
+  })
+  writeStoredSend(newDraftAttemptKey(bucket), {
+    text: "already sent",
+    messageID: "msg_pre",
+    partID: "prt_pre",
+    status: "pending",
+  })
+  const draft = makeDraftClient({
+    get: (id) => (id === "ses_pre" ? makeDraftSession("ses_pre") : undefined),
+    lookup: (id) =>
+      id === "msg_pre"
+        ? {
+            info: message("msg_pre", "user"),
+            parts: [
+              { id: "prt_pre", sessionID: "ses_pre", messageID: "msg_pre", type: "text", text: "already sent" } as Part,
+            ],
+          }
+        : undefined,
+  })
+  const view = await mountDraft(draft.client)
+  try {
+    await waitFor(() => view.created.length === 1, "refresh completion")
+    expect(view.created[0]!.id).toBe("ses_pre")
+    expect(draft.creates).toHaveLength(0)
+    expect(localStorage.getItem(newDraftAttemptKey(bucket))).toBeNull()
+    expect(localStorage.getItem(newDraftSessionKey(bucket))).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a non-404 failure reading the prepared session must not create a duplicate", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  writeDraftSession(bucket, {
+    id: "ses_uncertain",
+    directory: draftDirectory,
+    projectID: draftOwner,
+    mode: "code",
+  })
+  writeDraftText(newDraftTextKey(bucket), "do not duplicate")
+  const draft = makeDraftClient({ lookup: () => undefined })
+  ;(draft.client.session as unknown as { get: () => Promise<unknown> }).get = async () => ({
+    error: new Error("server busy"),
+    response: { status: 500 },
+  })
+  const view = await mountDraft(draft.client)
+  try {
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "unknown after 500")
+    expect(draft.creates).toHaveLength(0)
+    expect(draft.prompts).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a Chat draft creates with the companion and never passes a Soul", async () => {
+  resetDraftBucket(draftCompanion, "chat")
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client, { mode: "chat", ownerID: draftCompanion })
+  try {
+    typeDraft(view.root, "chat first")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "chat draft created")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.creates[0]).toMatchObject({
+      directory: draftDirectory,
+      mode: "chat",
+      companionID: draftCompanion,
+    })
+    expect(draft.creates[0]!.soul).toBeUndefined()
+    expect(view.created[0]!.mode).toBe("chat")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a late first-send confirmation cannot clear a newer draft's prepared session or Soul", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const gate = Promise.withResolvers<void>()
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    prompt: async (payload) => {
+      stored.set(payload.messageID!, payload)
+      await gate.promise
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "old first send")
+  sendButton(first.root).click()
+  // 创建已完成、prompt 还在途：此时桶里已经有 A 的 prepared。
+  await waitFor(() => localStorage.getItem(newDraftSessionKey(bucket)) !== null, "prepared A")
+  first.dispose()
+
+  // 同桶的新一轮 B 已有自己的 prepared/Soul；A 的迟到确认不能清掉它们。
+  writeDraftSession(bucket, {
+    id: "ses_b",
+    directory: draftDirectory,
+    projectID: draftOwner,
+    mode: "code",
+    soul: "soul_b",
+  })
+  localStorage.setItem(`${bucket}:soul`, "soul_b")
+  writeDraftIdentity(bucket, { model: { providerID: "prov", modelID: "m1" }, agent: "plan" })
+  gate.resolve()
+  await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A attempt settled")
+  expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
+  expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
+  expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+  expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(bucket))!)).toMatchObject({
+    model: { providerID: "prov", modelID: "m1" },
+    agent: "plan",
+  })
+})

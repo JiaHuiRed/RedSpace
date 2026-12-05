@@ -1,0 +1,251 @@
+/* GUI V2 Code Soul picker. Kept beside the component so the shared V2 sheets stay untouched. */
+
+.gui-v2-soul {
+  --soul-ink: light-dark(var(--v2-purple-800), var(--v2-purple-300));
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gui-v2-soul-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: min(100%, 30ch);
+  min-height: 32px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--soul-ink) 19%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--soul-ink) 8%, var(--v2-background-bg-base));
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.gui-v2-soul-trigger:hover {
+  background: color-mix(in srgb, var(--soul-ink) 13%, var(--v2-background-bg-base));
+}
+
+.gui-v2-soul-trigger:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
+.gui-v2-soul-trigger[data-locked] {
+  cursor: default;
+}
+
+.gui-v2-soul-avatar svg {
+  width: 11px;
+  height: 11px;
+}
+
+.gui-v2-soul-kind {
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}
+
+.gui-v2-soul-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-soul-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--soul-ink) 14%, var(--v2-background-bg-base));
+  color: var(--soul-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.gui-v2-soul-initial {
+  transform: translateY(-0.05em);
+}
+
+.gui-v2-soul-chevron,
+.gui-v2-soul-lock {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-soul-popover {
+  position: absolute;
+  z-index: 6;
+  inset-inline-start: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  gap: 8px;
+  width: min(92vw, 340px);
+  max-height: min(45vh, 330px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 14px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+.gui-v2-soul-popover-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gui-v2-soul-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+}
+
+.gui-v2-soul-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.gui-v2-soul-option:hover,
+.gui-v2-soul-option:focus-visible {
+  background: var(--v2-overlay-simple-overlay-hover);
+  outline: none;
+}
+
+.gui-v2-soul-option[aria-selected="true"] {
+  background: color-mix(in srgb, var(--soul-ink) 9%, var(--v2-background-bg-base));
+}
+
+.gui-v2-soul-option-body {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.gui-v2-soul-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.gui-v2-soul-option-description {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-soul-default-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-soul-default-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gui-v2-soul-check {
+  flex: none;
+  color: var(--v2-text-text-base);
+  font-size: 12px;
+}
+
+.gui-v2-soul-locked {
+  display: grid;
+  gap: 8px;
+}
+
+.gui-v2-soul-locked-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.gui-v2-soul-note,
+.gui-v2-soul-hint {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gui-v2-soul-hint {
+  padding-top: 2px;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-soul-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--v2-state-fg-danger);
+  font-size: 12px;
+}
+
+.gui-v2-soul-error {
+  color: var(--v2-state-fg-danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+@media (max-width: 780px) {
+  /* The composer row already establishes a positioned containing block. Let the popover
+     use it so it can be clamped to the composer width instead of extending off-screen. */
+  .gui-v2-soul {
+    position: static;
+  }
+
+  .gui-v2-soul-popover {
+    width: auto;
+    min-width: min(100%, 260px);
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .gui-v2-soul-trigger {
+    max-width: min(100%, 24ch);
+  }
+
+  .gui-v2-soul-popover {
+    max-height: min(50vh, 300px);
+  }
+}

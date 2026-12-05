@@ -1,0 +1,356 @@
+import { afterEach, expect, spyOn, test } from "bun:test"
+import { createRoot } from "solid-js"
+import { render } from "solid-js/web"
+import {
+  ComposerFilesButton,
+  createComposerFiles,
+  readComposerFiles,
+  type ComposerFile,
+  type WriteAttachment,
+} from "./composer-files"
+
+const directory = "D:/gui-v2-composer-test"
+const storageKey = "RedCode.gui-v2.test.composer-files"
+// 与 core 的 ImageTokens.MAX_ATTACHMENT_BASE64_BYTES（5 MiB base64）反算出的读盘闸门一致。
+const CORE_INLINE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  document.body.replaceChildren()
+  localStorage.clear()
+})
+
+function record(id: string, overrides: Partial<ComposerFile> = {}): ComposerFile {
+  return {
+    id,
+    filename: `${id}.png`,
+    mime: "image/png",
+    path: `${directory}/.attachments/${id}.png`,
+    size: 16,
+    ...overrides,
+  }
+}
+
+function file(name: string, type: string, size = 8, fill = 65) {
+  return new File([new Uint8Array(size).fill(fill)], name, { type })
+}
+
+function fakeWriter() {
+  const calls: Array<{ directory: string; filename: string; data: Uint8Array }> = []
+  const writeAttachment: WriteAttachment = async (dir, filename, data) => {
+    calls.push({ directory: dir, filename, data })
+    return `${dir}/.attachments/${filename}`
+  }
+  return { calls, writeAttachment }
+}
+
+async function waitFor(check: () => boolean) {
+  const limit = Date.now() + 2000
+  while (!check()) {
+    if (Date.now() >= limit) throw Error("Expected composer-files state did not arrive")
+    await Bun.sleep(5)
+  }
+}
+
+test("readComposerFiles keeps only validated records under this session's .attachments", () => {
+  const good = [record("prt_aaa1"), record("prt_aaa2")]
+  expect(readComposerFiles(good, directory)).toEqual(good)
+  expect(readComposerFiles(JSON.stringify(good), directory)).toEqual(good)
+  expect(
+    readComposerFiles(
+      [record("prt_win1", { path: "D:\\gui-v2-composer-test\\.attachments\\prt_win1.png" })],
+      directory,
+    ),
+  ).toHaveLength(1)
+
+  const rejected = readComposerFiles(
+    [
+      record("prt_bad1", { path: "D:/elsewhere/.attachments/prt_bad1.png" }),
+      record("prt_bad2", { path: `${directory}/.attachments/../escape.png` }),
+      record("prt_bad3", { path: `${directory}/.attachments/nested/prt_bad3.png` }),
+      record("prt_bad4", { mime: "application/zip" }),
+      record("uuid_bad5"),
+      record("prt_bad6", { size: -1 }),
+      record("prt_bad7", { size: 10 * 1024 * 1024 + 1 }),
+      record("prt_bad8", { filename: "   " }),
+    ],
+    directory,
+  )
+  expect(rejected).toEqual([])
+  expect(readComposerFiles("not json", directory)).toEqual([])
+  expect(readComposerFiles({ files: good }, directory)).toEqual([])
+
+  const stripped = readComposerFiles(
+    [{ ...record("prt_aaa9"), dataUrl: "data:image/png;base64,AAAA" }],
+    directory,
+  )
+  expect(stripped).toEqual([record("prt_aaa9")])
+})
+
+test("readComposerFiles deduplicates ids and caps count and total bytes", () => {
+  expect(readComposerFiles([record("prt_dup1"), record("prt_dup1")], directory)).toHaveLength(1)
+  const many = Array.from({ length: 10 }, (_, index) => record(`prt_many${index}`))
+  expect(readComposerFiles(many, directory)).toHaveLength(8)
+  const heavy = Array.from({ length: 3 }, (_, index) =>
+    record(`prt_big${index}`, { size: 8 * 1024 * 1024 }),
+  )
+  expect(readComposerFiles(heavy, directory)).toHaveLength(2)
+})
+
+test("add writes through the injected IPC and persists records without file contents", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  const data = new Uint8Array([137, 80, 78, 71])
+  await store.add([new File([data], "screen.png", { type: "image/png" })])
+
+  expect(fake.calls).toHaveLength(1)
+  expect(fake.calls[0].directory).toBe(directory)
+  expect([...fake.calls[0].data]).toEqual([...data])
+  expect(store.busy()).toBe(false)
+  expect(store.error()).toBeUndefined()
+
+  const [saved] = store.files()
+  expect(fake.calls[0].filename).toBe(`${saved.id}.png`)
+  expect(saved.id.startsWith("prt_")).toBe(true)
+  expect(saved.filename).toBe("screen.png")
+  expect(saved.mime).toBe("image/png")
+  expect(saved.path).toBe(`${directory}/.attachments/${saved.id}.png`)
+  expect(saved.size).toBe(4)
+
+  const raw = localStorage.getItem(storageKey)!
+  expect(raw).not.toContain("base64")
+  expect(raw).not.toContain("data:")
+  expect(JSON.parse(raw)).toEqual(store.files())
+
+  const reopened = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  expect(reopened.files()).toEqual(store.files())
+  const otherDirectory = createComposerFiles({
+    directory: "D:/other-session",
+    storageKey,
+    writeAttachment: fake.writeAttachment,
+  })
+  expect(otherDirectory.files()).toEqual([])
+})
+
+test("archives, binaries, oversized files, and large non-PNG binaries fail at selection time", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+
+  await store.add([file("bundle.zip", "application/zip")])
+  expect(store.files()).toHaveLength(0)
+  expect(store.error()).toBeTruthy()
+
+  await store.add([file("blob.bin", "", 64, 0)])
+  expect(store.files()).toHaveLength(0)
+  expect(store.error()).toBeTruthy()
+
+  await store.add([file("huge.png", "image/png", 10 * 1024 * 1024 + 1)])
+  expect(store.files()).toHaveLength(0)
+
+  // core 只对非 PNG 二进制在 3.75 MiB 处停止内联；选择时就报出来，而非静默只留提示。
+  await store.add([file("large.jpg", "image/jpeg", CORE_INLINE_BYTES + 1)])
+  expect(store.files()).toHaveLength(0)
+  await store.add([file("large.pdf", "application/pdf", CORE_INLINE_BYTES + 1)])
+  expect(store.files()).toHaveLength(0)
+
+  expect(fake.calls).toHaveLength(0)
+})
+
+test("the 3.75 MiB inline gate matches core: the boundary passes and PNG is exempt", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+
+  await store.add([file("edge.jpg", "image/jpeg", CORE_INLINE_BYTES)])
+  expect(store.files().map((item) => item.filename)).toEqual(["edge.jpg"])
+  expect(store.error()).toBeUndefined()
+
+  await store.add([file("big.png", "image/png", CORE_INLINE_BYTES + 1)])
+  expect(store.files().map((item) => item.filename)).toEqual(["edge.jpg", "big.png"])
+
+  await store.add([file("over.jpg", "image/jpeg", CORE_INLINE_BYTES + 1)])
+  expect(store.files()).toHaveLength(2)
+  expect(store.error()).toBeTruthy()
+  expect(fake.calls).toHaveLength(2)
+})
+
+test("a partial failure keeps the accepted files and reports the rest", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+
+  await store.add([file("ok.png", "image/png"), file("blob.bin", "", 16, 0)])
+  expect(store.files().map((item) => item.filename)).toEqual(["ok.png"])
+  expect(store.error()).toBeTruthy()
+
+  await store.add([file("next.png", "image/png")])
+  expect(store.files().map((item) => item.filename)).toEqual(["ok.png", "next.png"])
+  expect(store.error()).toBeUndefined()
+})
+
+test("concurrent adds share the in-flight count budget", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  store.replace(Array.from({ length: 7 }, (_, index) => record(`prt_old${index}`)))
+
+  await Promise.all([store.add([file("a.png", "image/png")]), store.add([file("b.png", "image/png")])])
+
+  expect(store.files()).toHaveLength(8)
+  expect(store.files().slice(7).map((item) => item.filename)).toHaveLength(1)
+  expect(store.error()).toBeTruthy()
+  expect(fake.calls).toHaveLength(1)
+})
+
+test("remove and replace update the persisted list", () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+
+  store.replace([record("prt_one1"), record("prt_two2")])
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toHaveLength(2)
+
+  store.remove("prt_one1")
+  expect(store.files().map((item) => item.id)).toEqual(["prt_two2"])
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual(store.files())
+
+  store.remove("prt_missing")
+  expect(store.files()).toHaveLength(1)
+
+  store.replace([])
+  expect(localStorage.getItem(storageKey)).toBeNull()
+})
+
+test("a write that resolves after replace never joins the new draft", async () => {
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const store = createComposerFiles({
+    directory,
+    storageKey,
+    writeAttachment: async (dir, filename) => {
+      started.resolve()
+      await gate.promise
+      return `${dir}/.attachments/${filename}`
+    },
+  })
+
+  const pending = store.add([file("old.png", "image/png")])
+  await started.promise
+  store.replace([record("prt_new1")])
+  gate.resolve()
+  await pending
+
+  expect(store.files()).toEqual([record("prt_new1")])
+  expect(readComposerFiles(localStorage.getItem(storageKey), directory)).toEqual([record("prt_new1")])
+})
+
+test("unmount cancels the old generation and never clears the new draft's storage", async () => {
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const slow: WriteAttachment = async (dir, filename) => {
+    started.resolve()
+    await gate.promise
+    return `${dir}/.attachments/${filename}`
+  }
+
+  let pending: Promise<void> | undefined
+  const unmount = createRoot((dispose) => {
+    const first = createComposerFiles({ directory, storageKey, writeAttachment: slow })
+    pending = first.add([file("first.png", "image/png")])
+    return dispose
+  })
+  await started.promise
+
+  // 切走又回到同一会话：新实例先写入它的附件。
+  const fake = fakeWriter()
+  const second = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  await second.add([file("second.png", "image/png")])
+  const winner = [...second.files()]
+  expect(winner.map((item) => item.filename)).toEqual(["second.png"])
+
+  // 旧实例的读/写这时才回来：只撤销结果，不动新稿的存储。
+  unmount()
+  gate.resolve()
+  await pending
+
+  expect(second.files()).toEqual(winner)
+  expect(readComposerFiles(localStorage.getItem(storageKey), directory)).toEqual(winner)
+
+  // 再切回 A：从存储重新打开的会话必须看到 A2 写入的那一份。
+  const reopened = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  expect(reopened.files()).toEqual(winner)
+})
+
+test("dispose cancels later work but keeps the persisted draft", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  store.replace([record("prt_keep1")])
+  store.dispose()
+
+  expect(store.files()).toEqual([record("prt_keep1")])
+  expect(readComposerFiles(localStorage.getItem(storageKey), directory)).toEqual([record("prt_keep1")])
+
+  await store.add([file("late.png", "image/png")])
+  expect(store.files()).toEqual([record("prt_keep1")])
+  expect(fake.calls).toHaveLength(0)
+})
+
+test("a writer path outside the session's .attachments is discarded", async () => {
+  const store = createComposerFiles({
+    directory,
+    storageKey,
+    writeAttachment: async () => "D:/elsewhere/evil.png",
+  })
+  await store.add([file("ok.png", "image/png")])
+  expect(store.files()).toHaveLength(0)
+  expect(store.error()).toBeTruthy()
+})
+
+test("the button opens the picker and chips are removable", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })
+  cleanups.push(render(() => <ComposerFilesButton files={store} />, document.body))
+
+  const button = document.querySelector<HTMLButtonElement>('[data-action="attach-files"]')!
+  const picker = document.querySelector<HTMLInputElement>('[data-slot="attachment-picker"]')!
+  expect(button).not.toBeNull()
+  expect(picker.multiple).toBe(true)
+  expect(picker.accept).not.toContain("zip")
+
+  const clicked = spyOn(picker, "click")
+  button.click()
+  expect(clicked).toHaveBeenCalled()
+  clicked.mockRestore()
+
+  Object.defineProperty(picker, "files", { configurable: true, value: [file("picked.png", "image/png")] })
+  picker.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => store.files().length === 1)
+  await waitFor(() => !!document.querySelector('[data-action="remove-attachment"]'))
+  expect(document.querySelector(".composer-files-item")?.textContent).toContain("picked.png")
+
+  document.querySelector<HTMLButtonElement>('[data-action="remove-attachment"]')!.click()
+  await waitFor(() => store.files().length === 0)
+  await waitFor(() => !document.querySelector('[data-action="remove-attachment"]'))
+})
+
+test("pending work and selection errors are visible in the panel", async () => {
+  const gate = Promise.withResolvers<void>()
+  const store = createComposerFiles({
+    directory,
+    storageKey,
+    writeAttachment: async (dir, filename) => {
+      await gate.promise
+      return `${dir}/.attachments/${filename}`
+    },
+  })
+  cleanups.push(render(() => <ComposerFilesButton files={store} />, document.body))
+
+  const pending = store.add([file("busy.png", "image/png")])
+  await waitFor(() => !!document.querySelector(".composer-files-busy"))
+  expect(document.querySelector<HTMLButtonElement>('[data-action="attach-files"]')!.disabled).toBe(true)
+  gate.resolve()
+  await pending
+  await waitFor(() => !document.querySelector(".composer-files-busy"))
+
+  await store.add([file("blob.bin", "", 16, 0)])
+  await waitFor(() => !!document.querySelector('[data-slot="attachment-error"]'))
+  expect(document.querySelector('[data-slot="attachment-error"]')!.textContent).toBeTruthy()
+})

@@ -1,0 +1,857 @@
+import { describe, expect, test } from "bun:test"
+import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import { createRoot } from "solid-js"
+import { clearMessageWindow } from "@/context/message-window"
+import { createSessionFeed, type SessionFeed } from "./session-feed"
+
+type Row = { info: Message; parts: Part[] }
+type MessagesQuery = {
+  sessionID: string
+  directory?: string
+  limit?: number
+  before?: string
+  after?: string
+  view?: "display"
+  attachments?: "reference"
+}
+type ChangesQuery = { sessionID: string; after: string; until?: string; limit: string }
+type StreamEvent = { directory: string; payload: Event }
+
+const flushTick = () => new Promise((resolve) => setTimeout(resolve, 40))
+
+async function waitFor(assertion: () => boolean, timeout = 3000) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    if (assertion()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error("timed out waiting for condition")
+}
+
+function createStream(signal: AbortSignal) {
+  const queue: StreamEvent[] = []
+  let wake: (() => void) | undefined
+  let closed = false
+  const notify = () => {
+    wake?.()
+    wake = undefined
+  }
+  signal.addEventListener("abort", () => {
+    closed = true
+    notify()
+  })
+  const stream = (async function* () {
+    while (!closed && !signal.aborted) {
+      if (queue.length > 0) {
+        yield queue.shift()!
+        continue
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve
+      })
+    }
+  })()
+  return {
+    stream,
+    push(directory: string, payload: Event) {
+      queue.push({ directory, payload })
+      notify()
+    },
+    close() {
+      closed = true
+      notify()
+    },
+  }
+}
+
+function createJournal() {
+  let seq = 0
+  const pending: { seq: number; kind: "message"; messageID: string }[] = []
+  return {
+    advance(count = 1) {
+      seq += count
+    },
+    push(messageID: string) {
+      pending.push({ seq: ++seq, kind: "message", messageID })
+    },
+    page(query: ChangesQuery) {
+      if (query.after === "-1") {
+        return { latest: seq, oldest: 0, cursor: seq, changes: [], hasMore: false, reset: false }
+      }
+      const after = Number(query.after)
+      const next = pending.filter((change) => change.seq > after)
+      if (next.length === 0) {
+        return { latest: after, oldest: 0, cursor: after, changes: [], hasMore: false, reset: false }
+      }
+      const last = next.at(-1)!.seq
+      return { latest: last, oldest: 0, cursor: last, changes: next, hasMore: false, reset: false }
+    },
+  }
+}
+
+function page(rows: Row[], cursor?: string) {
+  return {
+    data: rows,
+    response: { headers: new Headers(cursor ? { "x-next-cursor": cursor } : undefined) },
+  }
+}
+
+function notFound() {
+  return Object.assign(new Error("not found"), { cause: { status: 404 } })
+}
+
+function setup(
+  options: {
+    changes?: (query: ChangesQuery) => unknown
+    messages: (
+      query: MessagesQuery,
+      request?: { signal?: AbortSignal },
+    ) => Promise<{ data: Row[]; response: { headers: Headers } }>
+    message?: (messageID: string, signal: AbortSignal) => Row | undefined | Promise<Row | undefined>
+  },
+  feedOptions?: { following?: () => boolean },
+) {
+  const directory = "/gui-v2/session-feed"
+  const sessionID = "ses_feed"
+  const calls = { changes: [] as ChangesQuery[], messages: [] as MessagesQuery[], single: [] as string[], events: [] as { signal?: AbortSignal }[] }
+  const sources: ReturnType<typeof createStream>[] = []
+  const client = {
+    session: {
+      changes: async (query: ChangesQuery) => {
+        calls.changes.push(query)
+        return { data: (options.changes ?? (() => ({ latest: 0, oldest: 0, cursor: 0, changes: [], hasMore: false, reset: false })))(query) }
+      },
+      messages: async (query: MessagesQuery, request?: { signal?: AbortSignal }) => {
+        calls.messages.push(query)
+        return options.messages(query, request)
+      },
+      message: async (params: { messageID: string }, request: { signal?: AbortSignal } = {}) => {
+        calls.single.push(params.messageID)
+        const row = await options.message?.(params.messageID, request.signal ?? new AbortController().signal)
+        if (!row) throw notFound()
+        return { data: { info: row.info, parts: row.parts } }
+      },
+    },
+    global: {
+      event: async (request: { signal?: AbortSignal } = {}) => {
+        calls.events.push(request)
+        const source = createStream(request.signal ?? new AbortController().signal)
+        sources.push(source)
+        return { stream: source.stream }
+      },
+    },
+  } as unknown as OpencodeClient
+
+  let feed!: SessionFeed
+  const dispose = createRoot((unmount) => {
+    feed = createSessionFeed(client, directory, sessionID, feedOptions)
+    return unmount
+  })
+  return {
+    feed,
+    calls,
+    sources,
+    stream: () => sources.at(-1),
+    dispose: () => {
+      dispose()
+      clearMessageWindow(directory, sessionID)
+    },
+  }
+}
+
+function message(sessionID: string, id: string, role: "user" | "assistant", created: number): Message {
+  return { id, sessionID, role, time: { created } } as unknown as Message
+}
+
+function textPart(sessionID: string, messageID: string, id: string, text: string): Part {
+  return { id, sessionID, messageID, type: "text", text } as unknown as Part
+}
+
+function fullHistory(): Row[] {
+  return Array.from({ length: 400 }, (_, index) => ({
+    info: message(
+      "ses_feed",
+      `msg_${String(index + 1).padStart(3, "0")}`,
+      index % 2 === 0 ? "user" : "assistant",
+      100 + index,
+    ),
+    parts: [],
+  }))
+}
+
+function event(payload: unknown): Event {
+  return payload as Event
+}
+
+function connected() {
+  return event({ id: "evt_connected", type: "server.connected", properties: {} })
+}
+
+function messageUpdated(info: Message) {
+  return event({ id: `evt_${info.id}`, type: "message.updated", properties: { sessionID: info.sessionID, info } })
+}
+
+function partUpdated(part: Part) {
+  return event({
+    id: `evt_${part.id}`,
+    type: "message.part.updated",
+    properties: { sessionID: part.sessionID, part, time: Date.now() },
+  })
+}
+
+function partDelta(messageID: string, partID: string, delta: string) {
+  return event({
+    id: `evt_delta_${partID}`,
+    type: "message.part.delta",
+    properties: { sessionID: "ses_feed", messageID, partID, field: "text", delta },
+  })
+}
+
+function messageRemoved(messageID: string) {
+  return event({ id: `evt_${messageID}`, type: "message.removed", properties: { sessionID: "ses_feed", messageID } })
+}
+
+function sessionError(id: string, target: string, message: string) {
+  return event({
+    id,
+    type: "session.error",
+    properties: {
+      sessionID: target,
+      error: { name: "ProviderAuthError", data: { providerID: "test", message } },
+    },
+  })
+}
+
+describe("createSessionFeed", () => {
+  test("takes the watermark before the display window and applies the initial page in time order", async () => {
+    const journal = createJournal()
+    journal.advance(7)
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () =>
+        page(
+          [
+            { info: message("ses_feed", "msg_b", "assistant", 200), parts: [] },
+            { info: message("ses_feed", "msg_a", "user", 100), parts: [] },
+          ],
+          "older",
+        ),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(harness.calls.changes[0]).toMatchObject({ sessionID: "ses_feed", after: "-1", limit: "256" })
+    expect(harness.calls.messages[0]).toMatchObject({
+      sessionID: "ses_feed",
+      directory: "/gui-v2/session-feed",
+      limit: 40,
+      view: "display",
+      attachments: "reference",
+    })
+    expect(harness.calls.messages).toHaveLength(1)
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_a", "msg_b"])
+    expect(harness.feed.more).toBe(true)
+
+    harness.dispose()
+  })
+
+  test("the first server.connected catch-up applies a change that landed between snapshot and subscription", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const rows = new Map<string, Row>()
+    rows.set("msg_1", { info: message("ses_feed", "msg_1", "user", 100), parts: [] })
+
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([rows.get("msg_1")!]),
+      message: async (messageID) => rows.get(messageID),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    expect(harness.feed.rows).toHaveLength(1)
+
+    // Persisted change lands after the initial watermark/snapshot but before the subscription is live.
+    rows.set("msg_2", { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] })
+    journal.push("msg_2")
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => harness.feed.rows.some((row) => row.info.id === "msg_2"))
+    expect(harness.calls.changes.at(-1)).toMatchObject({ after: "1" })
+    expect(harness.calls.single).toContain("msg_2")
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+
+    harness.dispose()
+  })
+
+  test("a server.connected that arrives during the initial snapshot still queues a catch-up after the watermark", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const rows = new Map<string, Row>()
+    rows.set("msg_1", { info: message("ses_feed", "msg_1", "user", 100), parts: [] })
+
+    let resolveInitial!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: (query) => {
+        if (query.before || query.after) return Promise.resolve(page([]))
+        return new Promise((resolve) => {
+          resolveInitial = resolve
+        })
+      },
+      message: async (messageID) => rows.get(messageID),
+    })
+
+    await waitFor(() => harness.calls.messages.length === 1)
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    rows.set("msg_2", { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] })
+    journal.push("msg_2")
+    resolveInitial(page([rows.get("msg_1")!]))
+
+    await waitFor(
+      () => harness.feed.status === "ready" && harness.feed.rows.some((row) => row.info.id === "msg_2"),
+    )
+    expect(harness.calls.changes.some((call) => call.after === "1")).toBe(true)
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+
+    harness.dispose()
+  })
+
+  test("reconnect reuses the same journal and catches up after the stream is re-established", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const rows = new Map<string, Row>()
+    rows.set("msg_1", { info: message("ses_feed", "msg_1", "user", 100), parts: [] })
+
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([rows.get("msg_1")!]),
+      message: async (messageID) => rows.get(messageID),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    const first = harness.stream()!
+    first.close()
+
+    await waitFor(() => harness.sources.length === 2)
+    rows.set("msg_2", { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] })
+    journal.push("msg_2")
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => harness.feed.rows.some((row) => row.info.id === "msg_2"))
+    expect(harness.calls.changes.at(-1)).toMatchObject({ after: "1" })
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+
+    harness.dispose()
+  })
+
+  test("notifies connection subscribers on the first stream and every reconnect, and stops after unsubscribe", async () => {
+    const harness = setup({
+      messages: async () => page([]),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    let connections = 0
+    const off = harness.feed.subscribeConnected?.(() => connections++)
+    expect(connections).toBe(0)
+
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await waitFor(() => connections === 1)
+
+    const first = harness.stream()!
+    first.close()
+    await waitFor(() => harness.sources.length === 2)
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await waitFor(() => connections === 2)
+
+    off?.()
+    harness.stream()!.close()
+    await waitFor(() => harness.sources.length === 3)
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await flushTick()
+    expect(connections).toBe(2)
+
+    harness.dispose()
+  })
+
+  test("keeps live streaming text when the in-flight snapshot is older and preserves part identity", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let resolvePage!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let pageStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      pageStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: () => {
+        pageStarted()
+        return new Promise((resolve) => {
+          resolvePage = resolve
+        })
+      },
+    })
+
+    await started
+    const info = message("ses_feed", "msg_1", "assistant", 100)
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(info))
+    harness.stream()!.push("/gui-v2/session-feed", partUpdated(textPart("ses_feed", "msg_1", "prt_1", "AB")))
+    harness.stream()!.push("/gui-v2/session-feed", partDelta("msg_1", "prt_1", "C"))
+    await flushTick()
+
+    expect(harness.feed.rows).toHaveLength(1)
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "ABC" })
+    const livePart = harness.feed.rows[0]!.parts[0]
+
+    resolvePage(page([{ info, parts: [textPart("ses_feed", "msg_1", "prt_1", "AB")] }]))
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(harness.feed.rows).toHaveLength(1)
+    expect(harness.feed.rows[0]!.parts[0]).toBe(livePart!)
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "ABC" })
+
+    harness.dispose()
+  })
+
+  test("applies a part delta that arrives after a part snapshot in the same flush window", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const info = message("ses_feed", "msg_1", "assistant", 100)
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([{ info, parts: [textPart("ses_feed", "msg_1", "prt_1", "")] }]),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    harness.stream()!.push("/gui-v2/session-feed", partUpdated(textPart("ses_feed", "msg_1", "prt_1", "A")))
+    harness.stream()!.push("/gui-v2/session-feed", partDelta("msg_1", "prt_1", "X"))
+    await flushTick()
+
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "AX" })
+    harness.dispose()
+  })
+
+  test("loads older pages without duplicates and never resurrects a message removed while the page was in flight", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const history: Row[] = Array.from({ length: 100 }, (_, index) => ({
+      info: message("ses_feed", `msg_${String(index).padStart(3, "0")}`, index % 2 === 0 ? "user" : "assistant", 100 + index),
+      parts: [],
+    }))
+    let resolveOlder!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let olderStarted!: () => void
+    const older = new Promise<void>((resolve) => {
+      olderStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (query) => {
+        if (query.before === "msg_060") {
+          olderStarted()
+          return new Promise((resolve) => {
+            resolveOlder = resolve
+          })
+        }
+        return page(history.slice(60), "older")
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready" && harness.feed.more)
+    expect(harness.feed.rows).toHaveLength(40)
+
+    const loading = harness.feed.loadOlder()
+    await older
+    expect(harness.feed.loadingOlder).toBe(true)
+    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_040"))
+    await flushTick()
+
+    resolveOlder(page(history.slice(20, 61), "older2"))
+    await loading
+    await waitFor(() => !harness.feed.loadingOlder)
+
+    const ids = harness.feed.rows.map((row) => row.info.id)
+    expect(ids).toHaveLength(79)
+    expect(ids).toContain("msg_021")
+    expect(ids).not.toContain("msg_040")
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids).toEqual([...ids].sort((a, b) => a.localeCompare(b)))
+    expect(harness.feed.more).toBe(true)
+
+    harness.dispose()
+  })
+
+  test("keeps deletions but refuses new insertions while the held window has a newer-side gap", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history: Row[] = Array.from({ length: 502 }, (_, index) => ({
+      info: message(
+        "ses_feed",
+        `msg_${String(index + 1).padStart(3, "0")}`,
+        (index + 1) % 2 === 0 ? "assistant" : "user",
+        100 + index,
+      ),
+      parts: [],
+    }))
+    const rowsByID = new Map(history.map((row) => [row.info.id, row]))
+    let phase: "initial" | "latest" = "initial"
+
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (query) => {
+        if (query.before) return page(history.slice(40, 101), "older2")
+        if (phase === "latest") return page(history.slice(500, 502))
+        // The held window starts 400 rows deep; loadOlder then forces the newest edge to be dropped.
+        return page(history.slice(100, 500), "older")
+      },
+      message: async (messageID) => rowsByID.get(messageID),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    expect(harness.feed.rows).toHaveLength(400)
+
+    await harness.feed.loadOlder()
+    await waitFor(() => harness.feed.newer)
+    expect(harness.feed.rows[0]!.info.id).toBe("msg_041")
+    expect(harness.feed.rows.at(-1)!.info.id).toBe("msg_440")
+
+    // While the gap is open the journal still applies deletions inside the retained window,
+    // but a brand-new message must not be appended after the retained tail.
+    journal.push("msg_200")
+    rowsByID.delete("msg_200")
+    rowsByID.set("msg_501", { info: message("ses_feed", "msg_501", "user", 700), parts: [] })
+    journal.push("msg_501")
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => !harness.feed.rows.some((row) => row.info.id === "msg_200"))
+    expect(harness.feed.rows.some((row) => row.info.id === "msg_501")).toBe(false)
+    expect(harness.feed.newer).toBe(true)
+
+    phase = "latest"
+    await harness.feed.loadLatest()
+    await waitFor(() => !harness.feed.newer)
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_501", "msg_502"])
+
+    harness.dispose()
+  })
+
+  test("a journal reset with a newer gap refreshes the retained window instead of splicing the latest page", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history: Row[] = Array.from({ length: 502 }, (_, index) => ({
+      info: message(
+        "ses_feed",
+        `msg_${String(index + 1).padStart(3, "0")}`,
+        (index + 1) % 2 === 0 ? "assistant" : "user",
+        100 + index,
+      ),
+      parts: [],
+    }))
+    const rowsByID = new Map(history.map((row) => [row.info.id, row]))
+    let reset = false
+
+    const harness = setup({
+      changes: (query) => {
+        if (reset && query.after !== "-1") {
+          reset = false
+          const cursor = Number(query.after)
+          return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+        }
+        return journal.page(query)
+      },
+      messages: async (query) => {
+        if (query.before) return page(history.slice(40, 101), "older2")
+        if (query.after) {
+          const anchor = Number(query.after.slice("msg_".length))
+          return page(history.slice(anchor, anchor + (query.limit ?? 0)).filter((row) => rowsByID.has(row.info.id)))
+        }
+        return page(history.slice(100, 500), "older")
+      },
+      message: async (messageID) => rowsByID.get(messageID),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    await harness.feed.loadOlder()
+    await waitFor(() => harness.feed.newer)
+
+    rowsByID.delete("msg_200")
+    reset = true
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => !harness.feed.rows.some((row) => row.info.id === "msg_200"))
+    expect(harness.feed.newer).toBe(false)
+    expect(harness.feed.rows[0]!.info.id).toBe("msg_041")
+    expect(harness.feed.rows.some((row) => row.info.id === "msg_501")).toBe(false)
+
+    harness.dispose()
+  })
+
+  test("keeps a full held window stable and marks newer when a new message lands while reading history", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history = fullHistory()
+    let latest: Row[] | undefined
+    const harness = setup(
+      {
+        changes: (query) => journal.page(query),
+        messages: async () => page(latest ?? history),
+        message: async (messageID) => history.find((row) => row.info.id === messageID),
+      },
+      { following: () => false },
+    )
+
+    await waitFor(() => harness.feed.status === "ready")
+    expect(harness.feed.rows).toHaveLength(400)
+    const first = harness.feed.rows[0]!.info.id
+
+    const fresh = message("ses_feed", "msg_new", "assistant", 900)
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(fresh))
+    await flushTick()
+
+    expect(harness.feed.rows).toHaveLength(400)
+    expect(harness.feed.rows[0]!.info.id).toBe(first)
+    expect(harness.feed.rows.some((row) => row.info.id === "msg_new")).toBe(false)
+    expect(harness.feed.newer).toBe(true)
+
+    // 已有消息/工具仍可继续更新，窗口不是被冻结。
+    harness.stream()!.push(
+      "/gui-v2/session-feed",
+      partUpdated(textPart("ses_feed", first, "prt_live", "LIVE_UPDATE")),
+    )
+    await flushTick()
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "LIVE_UPDATE" })
+
+    latest = [...history.slice(1), { info: fresh, parts: [] }]
+    await harness.feed.loadLatest()
+    await waitFor(() => !harness.feed.newer)
+    expect(harness.feed.rows).toHaveLength(400)
+    expect(harness.feed.rows.at(-1)!.info.id).toBe("msg_new")
+    expect(harness.feed.rows[0]!.info.id).toBe("msg_002")
+
+    harness.dispose()
+  })
+
+  test("journal changes update existing rows but do not insert or trim a full held window while reading history", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history = fullHistory()
+    const rowsByID = new Map(history.map((row) => [row.info.id, row]))
+    const harness = setup(
+      {
+        changes: (query) => journal.page(query),
+        messages: async () => page(history),
+        message: async (messageID) => rowsByID.get(messageID),
+      },
+      { following: () => false },
+    )
+
+    await waitFor(() => harness.feed.status === "ready")
+    const first = harness.feed.rows[0]!.info.id
+
+    rowsByID.set("msg_new", { info: message("ses_feed", "msg_new", "assistant", 900), parts: [] })
+    journal.push("msg_new")
+    rowsByID.set(first, {
+      info: history[0]!.info,
+      parts: [textPart("ses_feed", first, "prt_journal", "JOURNAL_UPDATE")],
+    })
+    journal.push(first)
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => harness.feed.newer)
+    expect(harness.feed.rows).toHaveLength(400)
+    expect(harness.feed.rows[0]!.info.id).toBe(first)
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "JOURNAL_UPDATE" })
+    expect(harness.feed.rows.some((row) => row.info.id === "msg_new")).toBe(false)
+
+    harness.dispose()
+  })
+
+  test("a journal reset snapshot while reading history does not shift a full held window", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history = fullHistory()
+    let pageRows = history
+    let reset = false
+    const harness = setup(
+      {
+        changes: (query) => {
+          if (reset && query.after !== "-1") {
+            reset = false
+            const cursor = Number(query.after)
+            return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+          }
+          return journal.page(query)
+        },
+        messages: async () => page(pageRows),
+        message: async (messageID) => history.find((row) => row.info.id === messageID),
+      },
+      { following: () => false },
+    )
+
+    await waitFor(() => harness.feed.status === "ready")
+    const first = harness.feed.rows[0]!.info.id
+    pageRows = [...history.slice(1), { info: message("ses_feed", "msg_401", "assistant", 500), parts: [] }]
+    reset = true
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+
+    await waitFor(() => harness.feed.newer)
+    expect(harness.feed.rows).toHaveLength(400)
+    expect(harness.feed.rows[0]!.info.id).toBe(first)
+    expect(harness.feed.rows.some((row) => row.info.id === "msg_401")).toBe(false)
+
+    harness.dispose()
+  })
+
+  test("a full held window still follows the tail and trims the oldest row when stuck to the bottom", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history = fullHistory()
+    const harness = setup(
+      {
+        changes: (query) => journal.page(query),
+        messages: async () => page(history),
+        message: async (messageID) => history.find((row) => row.info.id === messageID),
+      },
+      { following: () => true },
+    )
+
+    await waitFor(() => harness.feed.status === "ready")
+    expect(harness.feed.rows).toHaveLength(400)
+
+    harness.stream()!.push(
+      "/gui-v2/session-feed",
+      messageUpdated(message("ses_feed", "msg_new", "assistant", 900)),
+    )
+    await flushTick()
+
+    expect(harness.feed.rows).toHaveLength(400)
+    expect(harness.feed.rows[0]!.info.id).toBe("msg_002")
+    expect(harness.feed.rows.at(-1)!.info.id).toBe("msg_new")
+    expect(harness.feed.newer).toBe(false)
+
+    harness.dispose()
+  })
+
+  test("does not synthesize a part from an orphan delta that arrives before the snapshot baseline", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let resolvePage!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let pageStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      pageStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: () => {
+        pageStarted()
+        return new Promise((resolve) => {
+          resolvePage = resolve
+        })
+      },
+    })
+
+    await started
+    const info = message("ses_feed", "msg_1", "assistant", 100)
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(info))
+    harness.stream()!.push("/gui-v2/session-feed", partDelta("msg_1", "prt_1", "C"))
+    await flushTick()
+
+    // 没有 part 基线时孤立 delta 直接丢弃，不凭增量新建正文。
+    expect(harness.feed.rows[0]!.parts).toHaveLength(0)
+
+    resolvePage(page([{ info, parts: [textPart("ses_feed", "msg_1", "prt_1", "AB")] }]))
+    await waitFor(() => harness.feed.status === "ready")
+    expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "AB" })
+
+    harness.dispose()
+  })
+
+  test("ignores events from other directories or sessions", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const info = message("ses_feed", "msg_1", "user", 100)
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([{ info, parts: [] }]),
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    harness.stream()!.push("/other/directory", messageUpdated(message("ses_feed", "msg_2", "assistant", 200)))
+    harness.stream()!.push("/gui-v2/session-feed", messageUpdated(message("ses_other", "msg_3", "assistant", 300)))
+    await flushTick()
+
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+    harness.dispose()
+  })
+
+  test("retries the watermark/snapshot after the first catch-up fails", async () => {
+    const journal = createJournal()
+    journal.advance(2)
+    let fail = true
+    let messages = 0
+    const info = message("ses_feed", "msg_1", "user", 100)
+    const harness = setup({
+      changes: (query) => {
+        if (fail && query.after === "-1") throw new Error("offline")
+        return journal.page(query)
+      },
+      messages: async () => {
+        messages += 1
+        return page([{ info, parts: [] }])
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "error")
+    fail = false
+    harness.feed.retry()
+    await waitFor(() => harness.feed.status === "ready")
+
+    expect(messages).toBe(1)
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+    harness.dispose()
+  })
+
+  test("dispose aborts the feed's own stream and in-flight page read without touching session execution", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    let pageSignal: AbortSignal | undefined
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (_query, request) => {
+        pageSignal = request?.signal
+        return new Promise(() => undefined)
+      },
+    })
+
+    await waitFor(() => harness.calls.messages.length === 1)
+    const streamSignal = harness.calls.events[0]?.signal
+    harness.dispose()
+
+    expect(streamSignal?.aborted).toBe(true)
+    expect(pageSignal?.aborted).toBe(true)
+    // 运行中任务属于 core：feed 没有 abort/cancel 调用面，dispose 只撤销自己的读取。
+    expect(harness.feed.status).toBe("loading")
+  })
+
+  test("session.error surfaces the last failure for this session on the existing stream", async () => {
+    const harness = setup({
+      messages: async () => page([{ info: message("ses_feed", "msg_1", "user", 100), parts: [] }]),
+    })
+    await waitFor(() => harness.feed.status === "ready")
+    await waitFor(() => !!harness.stream())
+
+    const seen: string[] = []
+    const off = harness.feed.subscribe((payload) => seen.push(payload.type))
+    harness.stream()!.push("/gui-v2/session-feed", sessionError("evt_err", "ses_feed", "bad key"))
+    await waitFor(() => harness.feed.lastError?.message === "bad key")
+    expect(harness.feed.lastError?.id).toBe("evt_err")
+    // 错误不改消息窗口。
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+
+    // 其他会话的错误不能覆盖本会话状态。
+    harness.stream()!.push("/gui-v2/session-feed", sessionError("evt_other", "ses_other", "other error"))
+    await flushTick()
+    expect(harness.feed.lastError?.message).toBe("bad key")
+    expect(seen).toContain("session.error")
+    off()
+    harness.dispose()
+  })
+})

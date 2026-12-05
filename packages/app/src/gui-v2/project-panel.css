@@ -1,0 +1,473 @@
+/*
+ * GUI V2 工程面板：只服务 project-panel 的局部样式，只用 ui/v2 主题 token。
+ * 不定义全局元素样式；面板挂在会话阅读区顶部，关闭时只留一个切换按钮。
+ */
+[data-component="project-panel-shell"] {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 2px 0;
+}
+
+.gui-v2-project-toggle {
+  align-self: flex-start;
+}
+
+[data-component="project-panel"] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(50vh, 460px);
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 12px;
+  background: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-project-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px 4px;
+}
+
+.gui-v2-project-title {
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.gui-v2-project-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-project-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-project-tab {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.gui-v2-project-tab:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-tab[aria-selected="true"] {
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-elements);
+}
+
+.gui-v2-project-tab:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-project-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* hidden 必须在作者样式里显式生效，否则上面的 display:flex 会盖过 UA 的 display:none。 */
+.gui-v2-project-pane[hidden] {
+  display: none;
+}
+
+.gui-v2-project-files {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gui-v2-project-tree {
+  flex: 0 0 auto;
+  max-height: 40%;
+  padding: 6px;
+  overflow: auto;
+}
+
+.gui-v2-project-file {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-project-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gui-v2-project-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gui-v2-project-row:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-project-row[aria-current="true"] {
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-elements);
+}
+
+.gui-v2-project-row:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.gui-v2-project-chevron {
+  flex: none;
+  width: 12px;
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+  text-align: center;
+}
+
+.gui-v2-project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-project-badge {
+  flex: none;
+  margin-left: auto;
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-children {
+  margin-left: 12px;
+}
+
+.gui-v2-project-subhead {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-subhead code,
+.gui-v2-project-diffhead code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-project-refresh {
+  margin-left: auto;
+  padding: 1px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.gui-v2-project-refresh:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gui-v2-project-refresh:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-project-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-state[data-state="error"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-project-notice {
+  flex: none;
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-state-bg-warning);
+  color: var(--v2-state-fg-warning);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-mime {
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+}
+
+.gui-v2-project-pre {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--v2-text-text-base);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.gui-v2-project-hint {
+  flex: none;
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-changes {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gui-v2-project-changelist {
+  flex: 0 0 auto;
+  max-height: 40%;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+}
+
+.gui-v2-project-change {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gui-v2-project-change:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-project-change[aria-current="true"] {
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-elements);
+}
+
+.gui-v2-project-change:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.gui-v2-project-change-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-project-counts {
+  flex: none;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.gui-v2-project-counts [data-kind="add"] {
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-project-counts [data-kind="del"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-project-diffpane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-project-diffhead {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.gui-v2-project-status {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 999px;
+  color: var(--v2-text-text-muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.gui-v2-project-status[data-status="added"] {
+  border-color: var(--v2-state-border-success);
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-project-status[data-status="deleted"] {
+  border-color: var(--v2-state-border-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-project-status[data-status="modified"] {
+  border-color: var(--v2-state-border-warning);
+  color: var(--v2-state-fg-warning);
+}
+
+.gui-v2-project-diff {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.gui-v2-project-diff-line {
+  display: block;
+  min-height: 1.5em;
+}
+
+.gui-v2-project-diff-line[data-kind="add"] {
+  background: var(--v2-state-bg-success);
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-project-diff-line[data-kind="del"] {
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-project-diff-line[data-kind="hunk"] {
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-project-diff-line[data-kind="file"],
+.gui-v2-project-diff-line[data-kind="meta"] {
+  color: var(--v2-text-text-faint);
+}
+
+@media (min-width: 760px) {
+  .gui-v2-project-files {
+    flex-direction: row;
+  }
+
+  .gui-v2-project-tree {
+    flex: 0 0 220px;
+    max-height: none;
+    border-right: 1px solid var(--v2-border-border-muted);
+  }
+
+  .gui-v2-project-file {
+    border-top: 0;
+  }
+
+  .gui-v2-project-changes {
+    flex-direction: row;
+  }
+
+  .gui-v2-project-changelist {
+    flex: 0 0 220px;
+    max-height: none;
+    border-right: 1px solid var(--v2-border-border-muted);
+  }
+
+  .gui-v2-project-diffpane {
+    border-top: 0;
+  }
+}

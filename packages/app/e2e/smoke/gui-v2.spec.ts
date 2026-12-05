@@ -1,0 +1,677 @@
+import { expect, test, type Route } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+// This suite exercises both URL and form credentials; don't retain their request headers in traces.
+test.use({ trace: "off" })
+
+const api = (path: string) => (url: URL) =>
+  url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
+const companion = { id: "companion_v2", name: "Maple", soulID: "maple", directory: fixture.directory }
+
+test("workspace links only mount a reader for their recorded owner", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const [code, other] = fixture.sessions
+  const chat = { ...other!, mode: "chat", companionID: companion.id }
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
+  await page.route(api("/session"), (route) => route.fulfill({ json: [code, chat] }))
+  await page.route(api("/experimental/session"), (route) => route.fulfill({ json: [code, chat] }))
+  await page.route(api(`/session/${chat.id}`), (route) => route.fulfill({ json: chat }))
+  const messageReads: string[] = []
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname
+    if (/\/(message|changes)$/.test(path)) messageReads.push(path)
+  })
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await expect(page.locator(`[data-session-id="${code!.id}"] a`)).toBeVisible()
+  await expect(page.locator(`[data-session-id="${chat.id}"]`)).toHaveCount(0)
+  await page.locator('[data-mode="chat"]').click()
+  await page.locator(`[data-entry-id="${companion.id}"] a`).click()
+  await expect(page.locator(`[data-session-id="${chat.id}"] a`)).toBeVisible()
+  await expect(page.locator(`[data-session-id="${code!.id}"]`)).toHaveCount(0)
+  await page.goto(`/v2.html#code/${fixture.project.id}/${chat.id}`)
+  await expect(page.getByRole("alert")).toContainText("not available in this workspace")
+  expect(messageReads).toEqual([])
+  await expect(page.locator("main textarea")).toHaveCount(0)
+})
+
+test("switching workspaces and refreshing reopen only the matching session draft", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
+  await page.goto("/v2.html")
+  const project = page.locator(`[data-entry-id="${fixture.project.id}"] a`)
+  await project.click()
+  await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
+  const draft = page.locator("main textarea")
+  const original = "先留一份草稿\nnext line"
+  await draft.fill(original)
+  await page.locator('nav [data-mode="chat"]').click()
+  await expect(page.locator(`[data-entry-id="${companion.id}"] a`)).toBeVisible()
+  await expect(draft).toHaveCount(0)
+  await page.locator('nav [data-mode="code"]').click()
+  await expect(draft).toHaveValue(original)
+  await page.reload()
+  await expect(draft).toHaveValue(original)
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator(`[data-session-id="${fixture.targetID}"] a`).click()
+  await expect(draft).toHaveValue("")
+})
+
+test("V2 keeps its shell during navigation and ignores a late first visit to Code", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let hold!: (route: Route) => void
+  const late = new Promise<Route>((resolve) => (hold = resolve))
+  let projectReads = 0
+  await page.route(api("/project"), (route) => {
+    if (++projectReads === 1) return hold(route)
+    return route.fulfill({ json: [{ ...fixture.project, name: "Current project" }] })
+  })
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
+
+  await page.goto("/v2.html")
+  const shell = page.locator('[data-component="gui-v2"]')
+  const code = shell.locator('nav [data-mode="code"]')
+  const chat = shell.locator('nav [data-mode="chat"]')
+  const main = shell.getByRole("main")
+  await expect(code).toHaveAttribute("aria-current", "page")
+  const original = await shell.elementHandle()
+  const first = await late
+  await chat.click()
+  await expect(main).toHaveAttribute("data-workspace", "chat")
+  await expect(main.getByText(companion.name, { exact: true })).toBeVisible()
+  await code.click()
+  await expect(main.getByText("Current project", { exact: true })).toBeVisible()
+
+  const oldResponse = first.request().response()
+  await first.fulfill({ json: [{ ...fixture.project, name: "Obsolete project" }] })
+  await (await oldResponse)?.finished() // aborting the obsolete read is also valid
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  )
+  await expect(main).toHaveAttribute("data-workspace", "code")
+  await expect(main.getByText("Current project", { exact: true })).toBeVisible()
+  await expect(main).not.toContainText("Obsolete project")
+  expect(await original!.evaluate((node) => node === document.querySelector('[data-component="gui-v2"]'))).toBe(true)
+
+  await page.goBack()
+  await expect(chat).toHaveAttribute("aria-current", "page")
+  await expect(main).toContainText(companion.name)
+  await page.reload()
+  await expect(main).toHaveAttribute("data-workspace", "chat")
+  await expect(main).toContainText(companion.name)
+  await shell.locator('[data-action="return-v1"]').click()
+  // Vite 首次编译 V1 入口可能超过默认的 10s；这里只等同一断言，不改变语义。
+  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible({ timeout: 30_000 })
+  await expect(shell).toHaveCount(0)
+})
+
+test("a failed workspace read can be retried without replacing the V2 shell", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/project"), (route) => route.fulfill({ json: [] }))
+  let attempts = 0
+  await page.route(api("/companion"), (route) =>
+    ++attempts === 1 ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: [companion] }),
+  )
+  await page.goto("/v2.html#chat")
+  const shell = page.locator('[data-component="gui-v2"]')
+  await expect(shell.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
+  const retry = shell.locator('[data-action="retry"]')
+  await expect(retry).toBeVisible()
+  await retry.click()
+  await expect(shell.getByRole("main")).toContainText(companion.name)
+  await expect(retry).toHaveCount(0)
+  expect(attempts).toBe(2)
+  await shell.locator('[data-mode="code"]').click()
+  await expect(shell.locator('main[data-workspace="code"] [data-state="empty"]')).toBeVisible()
+  await expect(retry).toHaveCount(0)
+})
+
+test("the one-time web credential is consumed without including it in the return navigation", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const ticket = Buffer.from(`smoke:${crypto.randomUUID()}`).toString("base64")
+  let authorized = false
+  await page.route(api("/companion"), async (route) => {
+    authorized = (await route.request().headerValue("authorization")) === `Basic ${ticket}`
+    return route.fulfill({ json: [companion] })
+  })
+  await page.goto(`/v2.html?auth_token=${encodeURIComponent(ticket)}#chat`)
+  await expect(page.getByRole("main")).toContainText(companion.name)
+  expect(authorized).toBe(true)
+  expect(new URL(page.url()).searchParams.has("auth_token")).toBe(false)
+  let replayed = false
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && new URL(request.url()).searchParams.has("auth_token")) replayed = true
+  })
+  await page.locator('[data-action="return-v1"]').click()
+  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible()
+  expect(replayed).toBe(false)
+})
+
+test.describe("server sign-in", () => {
+  test("a bodyless 401 asks for credentials, and a reload forgets them", async ({ page }) => {
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    const username = "smoke-user"
+    const password = crypto.randomUUID()
+    const token = Buffer.from(`${username}:${password}`).toString("base64")
+    let denials = 0
+    const guard = (json: unknown) => async (route: Route) => {
+      if ((await route.request().headerValue("authorization")) === `Basic ${token}`) return route.fulfill({ json })
+      denials++
+      return route.fulfill({ status: 401 })
+    }
+    await page.route(api("/project"), guard([fixture.project]))
+    await page.route(api("/companion"), guard([companion]))
+
+    await page.goto("/v2.html")
+    const form = page.locator('main [data-state="unauthorized"] form')
+    const user = form.locator('[name="username"]')
+    const pass = form.locator('[type="password"]')
+    await expect(form).toBeVisible()
+    await expect(page.locator('[data-action="retry"]')).toHaveCount(0)
+    await user.fill(username)
+    await pass.fill(crypto.randomUUID())
+    await form.getByRole("button").click()
+    await expect(form.getByRole("status")).toContainText("did not accept")
+    await expect(user).toHaveValue(username)
+    await expect(pass).toHaveValue("")
+    expect(denials).toBe(2)
+
+    await pass.fill(password)
+    await pass.press("Enter")
+    await expect(page.getByRole("main").getByText(fixture.project.name, { exact: true })).toBeVisible()
+    await page.locator('nav [data-mode="chat"]').click()
+    await expect(page.getByRole("main").getByText(companion.name, { exact: true })).toBeVisible()
+
+    const leaked = await page.evaluate(
+      (secrets) => {
+        const state = [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+        return secrets.some((secret) => state.some((value) => value.includes(secret)))
+      },
+      [password, token],
+    )
+    expect(leaked).toBe(false)
+    await page.reload()
+    await expect(form).toBeVisible()
+    expect(denials).toBe(3)
+  })
+})
+
+const createdAt = { created: 1700000010000, updated: 1700000010000 }
+
+test("a project draft creates only on its first send and then joins the recent list", async ({ page }) => {
+  const created = {
+    id: "ses_v2_created_code",
+    slug: "created-code",
+    projectID: fixture.project.id,
+    directory: fixture.directory,
+    mode: "code",
+    title: "Fresh session",
+    version: "dev",
+    time: createdAt,
+  }
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let serverSessions = [...fixture.sessions]
+  const creates: { body: unknown; directory: string | null }[] = []
+  const prompts: { body: { parts?: Array<{ type?: string; text?: string }> }; directory: string | null }[] = []
+  const listReads: URL[] = []
+  await page.route(api("/session"), (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === "GET") {
+      listReads.push(url)
+      return route.fulfill({ json: serverSessions })
+    }
+    creates.push({ body: request.postDataJSON(), directory: url.searchParams.get("directory") })
+    serverSessions = [created, ...serverSessions]
+    return route.fulfill({ json: created })
+  })
+  await page.route(api(`/session/${created.id}`), (route) => route.fulfill({ json: created }))
+  await page.route(api(`/session/${created.id}/prompt_async`), (route) => {
+    const url = new URL(route.request().url())
+    prompts.push({ body: route.request().postDataJSON(), directory: url.searchParams.get("directory") })
+    return route.fulfill({ status: 204 })
+  })
+  // 草稿的首发要等稳定 user part 读回才算确认；确认后才导航进新会话。
+  let releaseReceipt!: () => void
+  const receiptGate = new Promise<void>((resolve) => {
+    releaseReceipt = resolve
+  })
+  await page.route(
+    (url: URL) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") &&
+      new RegExp(`^/session/${created.id}/message/[^/]+$`).test(url.pathname),
+    async (route) => {
+      await receiptGate
+      const messageID = new URL(route.request().url()).pathname.split("/").pop()!
+      const parts = prompts[0]?.body.parts ?? []
+      return route.fulfill({
+        json: {
+          info: { id: messageID, role: "user", sessionID: created.id },
+          parts: parts.map((part) => ({ ...part, sessionID: created.id, messageID })),
+        },
+      })
+    },
+  )
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  const button = page.locator('[data-action="new-session"]')
+  await expect(button).toBeVisible()
+  // 两次快速点击只进入一份草稿；首条 user part 发送前不创建会话。
+  await button.evaluate((element) => {
+    if (!(element instanceof HTMLButtonElement)) throw new Error("New session action is not a button")
+    element.click()
+    element.click()
+  })
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  const draft = page.locator('textarea[data-slot="draft"]')
+  await expect(draft).toBeVisible()
+  expect(creates).toEqual([])
+  expect(prompts).toEqual([])
+
+  const text = "first message\nsecond line"
+  await draft.fill(text)
+  await page.locator('[data-action="send-message"]').click()
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(creates).toHaveLength(1)
+  expect(creates[0]?.directory).toBe(fixture.directory)
+  expect(creates[0]?.body).toMatchObject({ mode: "code" })
+  expect(prompts[0]?.directory).toBe(fixture.directory)
+  expect(prompts[0]?.body.parts?.filter((part) => part.type === "text").map((part) => part.text)).toEqual([text])
+  await draft.fill("keep typing")
+  await draft.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 3))
+  releaseReceipt()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${created.id}$`))
+  await expect(page.locator('[data-component="session-reader"]:not([data-draft]) textarea')).toBeVisible()
+  await expect(page.locator('[data-slot="session-directory"]')).toHaveText(fixture.directory)
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue("keep typing")
+  await page.keyboard.type("X")
+  await expect(draft).toHaveValue("kXp typing")
+
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  const row = page.locator(`[data-session-id="${created.id}"] a`)
+  await expect(row).toBeVisible()
+  expect(listReads.some((url) => url.searchParams.get("withUserMessages") === "true")).toBe(true)
+  await row.click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${created.id}$`))
+})
+
+test("a companion draft creates its Chat session in the companion workspace on first send", async ({ page }) => {
+  const created = {
+    id: "ses_v2_created_chat",
+    slug: "created-chat",
+    projectID: fixture.project.id,
+    directory: companion.directory,
+    mode: "chat",
+    companionID: companion.id,
+    title: "Fresh chat",
+    version: "dev",
+    time: createdAt,
+  }
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
+  // Chat 列表为空，新建入口必须和空态一起出现。
+  let serverSessions: unknown[] = []
+  const creates: { body: unknown; directory: string | null }[] = []
+  const prompts: { body: { parts?: Array<{ type?: string; text?: string }> }; directory: string | null }[] = []
+  const listReads: URL[] = []
+  await page.route(api("/experimental/session"), (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    const url = new URL(route.request().url())
+    listReads.push(url)
+    return route.fulfill({ json: serverSessions })
+  })
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const url = new URL(route.request().url())
+    creates.push({ body: route.request().postDataJSON(), directory: url.searchParams.get("directory") })
+    return route.fulfill({ json: created })
+  })
+  await page.route(api(`/session/${created.id}`), (route) => route.fulfill({ json: created }))
+  await page.route(api(`/session/${created.id}/prompt_async`), (route) => {
+    const url = new URL(route.request().url())
+    prompts.push({ body: route.request().postDataJSON(), directory: url.searchParams.get("directory") })
+    // withUserMessages 的服务端只会把已有 user part 的会话列入近期列表。
+    serverSessions = [created]
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(
+    (url: URL) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") &&
+      new RegExp(`^/session/${created.id}/message/[^/]+$`).test(url.pathname),
+    (route) => {
+      const messageID = new URL(route.request().url()).pathname.split("/").pop()!
+      const parts = prompts[0]?.body.parts ?? []
+      return route.fulfill({
+        json: {
+          info: { id: messageID, role: "user", sessionID: created.id },
+          parts: parts.map((part) => ({ ...part, sessionID: created.id, messageID })),
+        },
+      })
+    },
+  )
+
+  await page.goto("/v2.html#chat")
+  await page.locator(`[data-entry-id="${companion.id}"] a`).click()
+  await expect(page.getByText("No recent conversations here.")).toBeVisible()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/new$`))
+  const draft = page.locator('textarea[data-slot="draft"]')
+  await expect(draft).toBeVisible()
+  expect(creates).toEqual([])
+
+  const text = "hello chat"
+  await draft.fill(text)
+  await page.locator('[data-action="send-message"]').click()
+  await expect.poll(() => prompts.length).toBe(1)
+  expect(creates).toHaveLength(1)
+  expect(creates[0]?.directory).toBe(companion.directory)
+  expect(creates[0]?.body).toMatchObject({ mode: "chat", companionID: companion.id })
+  expect(prompts[0]?.directory).toBe(companion.directory)
+  expect(prompts[0]?.body.parts?.filter((part) => part.type === "text").map((part) => part.text)).toEqual([text])
+  await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/${created.id}$`))
+  await expect(page.locator('[data-slot="session-directory"]')).toHaveCount(0)
+
+  await page.locator("main nav").getByRole("link", { name: companion.name }).click()
+  const row = page.locator(`[data-session-id="${created.id}"] a`)
+  await expect(row).toBeVisible()
+  expect(listReads.some((url) => url.searchParams.get("withUserMessages") === "true")).toBe(true)
+  await row.click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/${created.id}$`))
+})
+
+test("a late create after its draft was left cannot steal the route or fabricate a list row", async ({ page }) => {
+  const created = {
+    id: "ses_v2_created_late",
+    slug: "created-late",
+    projectID: fixture.project.id,
+    directory: fixture.directory,
+    mode: "code",
+    title: "Late session",
+    version: "dev",
+    time: createdAt,
+  }
+  let serverSessions = [...fixture.sessions]
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/session"), async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: serverSessions })
+    await gate
+    serverSessions = [created, ...serverSessions]
+    return route.fulfill({ json: created })
+  })
+  await page.route(api(`/session/${created.id}`), (route) => route.fulfill({ json: created }))
+  const prompts: Array<{ parts?: Array<{ type?: string; text?: string }> }> = []
+  await page.route(api(`/session/${created.id}/prompt_async`), (route) => {
+    prompts.push({ parts: route.request().postDataJSON()?.parts })
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(
+    (url: URL) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") &&
+      new RegExp(`^/session/${created.id}/message/[^/]+$`).test(url.pathname),
+    (route) => {
+      const messageID = new URL(route.request().url()).pathname.split("/").pop()!
+      const parts = prompts[0]?.parts ?? []
+      return route.fulfill({
+        json: {
+          info: { id: messageID, role: "user", sessionID: created.id },
+          parts: parts.map((part) => ({ ...part, sessionID: created.id, messageID })),
+        },
+      })
+    },
+  )
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await page.locator('textarea[data-slot="draft"]').fill("first")
+  const posted = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === "/session",
+  )
+  await page.locator('[data-action="send-message"]').click()
+  await posted
+  // 创建在途时先回列表看旧会话，再回到同一个列表：迟到的成功不能把导航抢回新会话。
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
+  await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/session",
+  )
+  release()
+  await answered
+  // 迟到的成功不导航、不挂回草稿，也不在本页伪造一行；下一次真实读取列表才按服务端结果收编。
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
+  await expect(page.locator('textarea[data-slot="draft"]')).toHaveCount(0)
+  await expect(page.locator(`[data-session-id="${created.id}"]`)).toHaveCount(0)
+  await expect(page.locator('[data-action="new-session"]')).toBeEnabled()
+  await page.reload()
+  await expect(page.locator(`[data-session-id="${created.id}"] a`)).toBeVisible()
+})
+
+test("a revoked first send that fails with 401 cannot flip the list to sign-in", async ({ page }) => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/session"), async (route) => {
+    if (route.request().method() === "GET") return route.fallback()
+    await gate
+    return route.fulfill({ status: 401 })
+  })
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await page.locator('textarea[data-slot="draft"]').fill("first")
+  const posted = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === "/session",
+  )
+  await page.locator('[data-action="send-message"]').click()
+  await posted
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
+  await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
+  const answered = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/session",
+  )
+  release()
+  await answered
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
+  await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
+  await expect(page.locator('main [name="username"]')).toHaveCount(0)
+})
+
+test("a rejected create keeps the draft on /new and never prompts a session", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let creates = 0
+  let prompts = 0
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    creates++
+    return route.fulfill({ status: 400, json: {} })
+  })
+  await page.route(
+    (url: URL) => url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && /\/prompt_async$/.test(url.pathname),
+    (route) => {
+      prompts++
+      return route.fulfill({ status: 204 })
+    },
+  )
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  const draft = page.locator('textarea[data-slot="draft"]')
+  const text = "keep this draft"
+  await draft.fill(text)
+  await page.locator('[data-action="send-message"]').click()
+  await expect.poll(() => creates).toBe(1)
+  await expect(page.locator('[data-slot="send-error"]')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(draft).toHaveValue(text)
+  expect(prompts).toBe(0)
+
+  // 回列表不伪造会话；再进草稿，原稿仍在。
+  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
+  await expect(page.locator("[data-session-id]")).toHaveCount(fixture.sessions.length)
+  await expect(page.locator('[data-action="new-session"]')).toBeEnabled()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(draft).toHaveValue(text)
+})
+
+test("a new-session draft survives workspace switches and a reload without creating a session", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
+  let creates = 0
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    creates++
+    return route.fulfill({ status: 503, json: {} })
+  })
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  const draft = page.locator('textarea[data-slot="draft"]')
+  const text = "owner-scoped draft\nnext line"
+  await draft.fill(text)
+
+  await page.reload()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(draft).toHaveValue(text)
+  expect(creates).toBe(0)
+
+  // Chat 草稿是另一个桶：切过去是空的，切回 Code 原稿仍在。
+  await page.locator('nav [data-mode="chat"]').click()
+  await page.locator(`[data-entry-id="${companion.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/new$`))
+  await expect(draft).toHaveValue("")
+  await draft.fill("chat draft")
+  await page.locator('nav [data-mode="code"]').click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(draft).toHaveValue(text)
+  expect(creates).toBe(0)
+})
+
+test("a rejected prompt after create reports the send error and keeps the draft", async ({ page }) => {
+  const created = {
+    id: "ses_v2_prompt_failed",
+    slug: "prompt-failed",
+    projectID: fixture.project.id,
+    directory: fixture.directory,
+    mode: "code",
+    title: "Prompt failed",
+    version: "dev",
+    time: createdAt,
+  }
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  let creates = 0
+  let prompts = 0
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    creates++
+    return route.fulfill({ json: created })
+  })
+  await page.route(api(`/session/${created.id}`), (route) => route.fulfill({ json: created }))
+  await page.route(api(`/session/${created.id}/prompt_async`), (route) => {
+    prompts++
+    return route.fulfill({ status: 400, json: {} })
+  })
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  const text = "send me"
+  await page.locator('textarea[data-slot="draft"]').fill(text)
+  await page.locator('[data-action="send-message"]').click()
+  await expect.poll(() => prompts).toBe(1)
+  expect(creates).toBe(1)
+  await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
+  await expect(page.locator('[data-slot="send-error"]')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(page.locator('textarea[data-slot="draft"]')).toHaveValue(text)
+})
+
+test("a non-Git global project lists old sessions but offers no broken new-session", async ({ page }) => {
+  const globalProject = { id: "global", worktree: "/", name: "global", time: createdAt }
+  const loose = {
+    id: "ses_v2_loose",
+    slug: "loose",
+    projectID: "global",
+    directory: "C:/RedCode/LooseNotes",
+    title: "Loose notes",
+    version: "dev",
+    time: createdAt,
+  }
+  await mockRedCodeServer(page, { ...fixture, project: globalProject, sessions: [loose], pageMessages })
+
+  await page.goto("/v2.html")
+  await page.locator('[data-entry-id="global"] a').click()
+  await expect(page.locator(`[data-session-id="${loose.id}"] a`)).toBeVisible()
+  await expect(page.locator('[data-action="new-session"]')).toHaveCount(0)
+  await page.locator(`[data-session-id="${loose.id}"] a`).click()
+  // reader 显示会话真正保存的目录，而不是 global sentinel 的 "/"。
+  await expect(page.locator('[data-slot="session-directory"]')).toHaveText(loose.directory)
+})
+
+test("re-entering an existing session uses the server row identity, not the stale list cache", async ({ page }) => {
+  const identity = {
+    id: "ses_v2_identity",
+    slug: "identity",
+    projectID: fixture.project.id,
+    directory: fixture.directory,
+    mode: "code",
+    title: "Plan session",
+    version: "dev",
+    agent: "plan",
+    model: { id: "claude-opus-4-6", providerID: "redcode", variant: "max" },
+    time: createdAt,
+  }
+  // 列表缓存是上次打开时的旧身份；重进会话必须用 session.get 的服务端最新行。
+  const stale = {
+    ...identity,
+    title: "Stale title",
+    agent: "build",
+    model: { id: "claude-opus-4-6", providerID: "redcode" },
+  }
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({ json: [stale, ...fixture.sessions] })
+  })
+  await page.route(api(`/session/${identity.id}`), (route) => route.fulfill({ json: identity }))
+  // 发送本身由 reader 负责；这里只校验宿主传进去的是服务端最新身份。
+  let posted: Record<string, unknown> | undefined
+  await page.route(api(`/session/${identity.id}/prompt_async`), (route) => {
+    posted = route.request().postDataJSON()
+    return route.fulfill({ status: 400, json: {} })
+  })
+
+  await page.goto("/v2.html")
+  await page.locator(`[data-entry-id="${fixture.project.id}"] a`).click()
+  await page.locator(`[data-session-id="${identity.id}"] a`).click()
+  await expect(page.locator("main h1")).toHaveText(identity.title)
+  await page.locator("main textarea").fill("keep the plan identity")
+  await page.locator('[data-action="send-message"]').click()
+  await expect(page.locator('[data-slot="send-error"]')).toBeVisible()
+  expect(posted).toMatchObject({
+    agent: "plan",
+    model: { providerID: "redcode", modelID: "claude-opus-4-6" },
+    variant: "max",
+  })
+})
