@@ -11,6 +11,15 @@ import { createStore, reconcile } from "solid-js/store"
 import type { SessionFeed } from "./session-feed"
 import type { SessionControlsKey } from "./session-controls.strings"
 import { sessionControlsT } from "./session-controls.strings"
+import type { QuestionDraftScope } from "./session-question-draft"
+import {
+  discardQuestionDraft,
+  isBlankQuestionDraft,
+  pruneQuestionDrafts,
+  questionFingerprint,
+  readQuestionDraft,
+  writeQuestionDraft,
+} from "./session-question-draft"
 import "./session-controls.css"
 
 // GUI V2 的运行控制面：只做权限/提问回写和显式停止，不拥有调度也不自动答复。
@@ -23,6 +32,7 @@ import "./session-controls.css"
 
 export type SessionControlsProps = {
   client: OpencodeClient
+  serverKey: string
   directory: string
   sessionID: string
   feed: SessionFeed
@@ -31,7 +41,7 @@ export type SessionControlsProps = {
   onRunningChange?: (running: boolean) => void
 }
 
-type Identity = { client: OpencodeClient; directory: string; sessionID: string }
+type Identity = { client: OpencodeClient; serverKey: string; directory: string; sessionID: string }
 type RequestKind = "permission" | "question"
 type PermissionReply = "once" | "always" | "reject"
 
@@ -77,12 +87,14 @@ export function SessionControls(props: SessionControlsProps) {
 
   const capture = (): Identity => ({
     client: props.client,
+    serverKey: props.serverKey,
     directory: props.directory,
     sessionID: props.sessionID,
   })
   const current = (identity: Identity) =>
     !disposed &&
     props.client === identity.client &&
+    props.serverKey === identity.serverKey &&
     props.directory === identity.directory &&
     props.sessionID === identity.sessionID
 
@@ -133,12 +145,25 @@ export function SessionControls(props: SessionControlsProps) {
     setRequests("questions", (items) => items.filter((item) => item.id !== requestID))
   }
 
-  function settleRequest(kind: RequestKind, requestID: string) {
+  // 待答草稿按请求自身的会话分桶：同一请求从父会话或子代理入口看到都读写同一条。
+  const questionDraftFor = (ownerSessionID: string, requestID: string): QuestionDraftScope => ({
+    serverKey: props.serverKey,
+    directory: props.directory,
+    sessionID: ownerSessionID,
+    requestID,
+  })
+
+  function settleRequest(kind: RequestKind, requestID: string, ownerSessionID?: string) {
     if (settled.size >= SETTLED_LIMIT) {
       const oldest = settled.values().next().value
       if (oldest !== undefined) settled.delete(oldest)
     }
     settled.add(requestID)
+    if (kind === "question") {
+      const owner = ownerSessionID ?? requests.questions.find((item) => item.id === requestID)?.sessionID
+      // 完成、拒绝或确认已结束时只清理该请求的待答记录；其他请求的草稿保持不动。
+      if (owner) discardQuestionDraft(questionDraftFor(owner, requestID))
+    }
     removeRequest(kind, requestID)
   }
 
@@ -273,7 +298,7 @@ export function SessionControls(props: SessionControlsProps) {
       case "question.replied":
       case "question.rejected":
         if (shouldSettle(event.properties.sessionID, event.properties.requestID, identity))
-          settleRequest("question", event.properties.requestID)
+          settleRequest("question", event.properties.requestID, event.properties.sessionID)
         return
       case "session.status":
         if (event.properties.sessionID !== identity.sessionID) return
@@ -324,6 +349,17 @@ export function SessionControls(props: SessionControlsProps) {
       identity.client.question.list({ directory: identity.directory }, { signal, throwOnError: true }),
     ])
     if (!current(identity) || signal.aborted || generation !== listGeneration) return
+    // 权威待答列表已拿到：目录内不在列表里的请求视为已完成、拒绝或失效。
+    // 这一步同时覆盖离页期间结束的请求，新组件首次拉取就会清掉它们留下的草稿。
+    // 快照开始后才到达的 ask 不在旧列表里，仍属于有效请求，必须保留。
+    const keep = new Set<string>()
+    for (const [id, added] of addedAt) if (added > snapshotRevision) keep.add(id)
+    pruneQuestionDrafts(
+      identity.serverKey,
+      identity.directory,
+      new Set((questionPage.data ?? []).map((item) => item.id)),
+      keep,
+    )
     const [permissionItems, questionItems] = await Promise.all([
       ownedItems(permissionPage.data ?? [], identity, signal),
       ownedItems(questionPage.data ?? [], identity, signal),
@@ -415,6 +451,7 @@ export function SessionControls(props: SessionControlsProps) {
   async function respond(
     kind: RequestKind,
     requestID: string,
+    ownerSessionID: string,
     errorKey: SessionControlsKey,
     action: (identity: Identity) => Promise<unknown>,
   ) {
@@ -425,7 +462,7 @@ export function SessionControls(props: SessionControlsProps) {
     try {
       await action(identity)
       if (!current(identity)) return
-      settleRequest(kind, requestID)
+      settleRequest(kind, requestID, ownerSessionID)
     } catch {
       if (!current(identity)) return
       // 事件已确认完成时，HTTP 失败只是响应丢失，不再把已结束的请求留在界面上。
@@ -437,7 +474,7 @@ export function SessionControls(props: SessionControlsProps) {
   }
 
   function decidePermission(request: PermissionRequest, reply: PermissionReply) {
-    void respond("permission", request.id, "permission.error", (identity) =>
+    void respond("permission", request.id, request.sessionID, "permission.error", (identity) =>
       identity.client.permission.reply(
         { requestID: request.id, directory: identity.directory, reply },
         { throwOnError: true },
@@ -446,7 +483,7 @@ export function SessionControls(props: SessionControlsProps) {
   }
 
   function replyQuestion(request: QuestionRequest, answers: QuestionAnswer[]) {
-    void respond("question", request.id, "question.error", (identity) =>
+    void respond("question", request.id, request.sessionID, "question.error", (identity) =>
       identity.client.question.reply(
         { requestID: request.id, directory: identity.directory, answers },
         { throwOnError: true },
@@ -455,7 +492,7 @@ export function SessionControls(props: SessionControlsProps) {
   }
 
   function rejectQuestion(request: QuestionRequest) {
-    void respond("question", request.id, "question.error", (identity) =>
+    void respond("question", request.id, request.sessionID, "question.error", (identity) =>
       identity.client.question.reject(
         { requestID: request.id, directory: identity.directory },
         { throwOnError: true },
@@ -527,7 +564,7 @@ export function SessionControls(props: SessionControlsProps) {
 
   createEffect(
     on(
-      [() => props.client, () => props.directory, () => props.sessionID],
+      [() => props.client, () => props.serverKey, () => props.directory, () => props.sessionID],
       () => reset(),
       { defer: true },
     ),
@@ -615,6 +652,7 @@ export function SessionControls(props: SessionControlsProps) {
           {(request) => (
             <QuestionCard
               request={request}
+              draftScope={questionDraftFor(request.sessionID, request.id)}
               subagent={request.sessionID !== props.sessionID}
               busy={isResponding(request.id)}
               error={requestError(request.id)}
@@ -755,18 +793,57 @@ function DiffBody(props: { diff: string }) {
   )
 }
 
+type QuestionUi = { tab: number; answers: string[][]; custom: string[]; skipped: boolean[] }
+
 function QuestionCard(props: {
   request: QuestionRequest
+  draftScope: QuestionDraftScope
   subagent: boolean
   busy: boolean
   error: string | undefined
   onReply: (answers: QuestionAnswer[]) => void
   onReject: () => void
 }) {
-  const [ui, setUi] = createStore({
-    tab: 0,
-    answers: props.request.questions.map(() => [] as string[]),
-    custom: props.request.questions.map(() => ""),
+  const blank = (): QuestionUi => {
+    const count = props.request.questions.length
+    return {
+      tab: 0,
+      answers: Array.from({ length: count }, () => [] as string[]),
+      custom: Array.from({ length: count }, () => ""),
+      skipped: Array.from({ length: count }, () => false),
+    }
+  }
+  const fingerprint = createMemo(() => questionFingerprint(props.request.questions))
+  const initial = readQuestionDraft(props.draftScope, fingerprint())
+  const [ui, setUi] = createStore<QuestionUi>(
+    initial
+      ? { tab: initial.tab, answers: initial.answers, custom: initial.custom, skipped: initial.skipped }
+      : blank(),
+  )
+
+  // 同一 requestID 的题目内容变化视为另一组问题：按新指纹重新装载，旧草稿读取时已失效。
+  createEffect(
+    on(
+      fingerprint,
+      (next, previous) => {
+        if (previous === undefined || next === previous) return
+        setUi(readQuestionDraft(props.draftScope, next) ?? blank())
+      },
+      { defer: true },
+    ),
+  )
+
+  // 每次选择、自定义文字、切题或跳过都写同一份轻量记录；回到空白时删除。
+  createEffect(() => {
+    const draft = {
+      fingerprint: fingerprint(),
+      tab: ui.tab,
+      answers: ui.answers.map((item) => [...item]),
+      custom: ui.custom.map((item) => item),
+      skipped: ui.skipped.map((item) => item === true),
+    }
+    if (isBlankQuestionDraft(draft)) discardQuestionDraft(props.draftScope)
+    else writeQuestionDraft(props.draftScope, draft)
   })
 
   const questions = () => props.request.questions
@@ -774,9 +851,12 @@ function QuestionCard(props: {
   const multi = () => question()?.multiple === true
   const picked = (label: string) => (ui.answers[ui.tab] ?? []).includes(label)
   const customValue = () => ui.custom[ui.tab] ?? ""
+  const skipped = (index: number) => ui.skipped[index] === true
+  const isLast = () => ui.tab >= questions().length - 1
 
   function choose(label: string) {
     if (props.busy) return
+    if (skipped(ui.tab)) setUi("skipped", ui.tab, false)
     if (multi()) {
       setUi("answers", ui.tab, (selected = []) =>
         selected.includes(label) ? selected.filter((item) => item !== label) : [...selected, label],
@@ -789,22 +869,54 @@ function QuestionCard(props: {
   }
 
   function editCustom(value: string) {
+    if (skipped(ui.tab)) setUi("skipped", ui.tab, false)
     setUi("custom", ui.tab, value)
     if (!multi() && value.trim()) setUi("answers", ui.tab, [])
   }
 
+  function toggleSkip() {
+    if (props.busy) return
+    const index = ui.tab
+    if (ui.skipped[index]) {
+      setUi("skipped", index, false)
+      return
+    }
+    // 显式跳过会清掉这题的临时选择与文字，提交时只发送合法空答案。
+    setUi("skipped", index, true)
+    setUi("answers", index, [])
+    setUi("custom", index, "")
+  }
+
+  function answerAt(index: number): QuestionAnswer {
+    const item = questions()[index]
+    if (!item || skipped(index)) return []
+    const selected = ui.answers[index] ?? []
+    const custom = item.custom === false ? "" : (ui.custom[index] ?? "").trim()
+    if (item.multiple === true) {
+      const answers = [...selected]
+      if (custom && !answers.includes(custom)) answers.push(custom)
+      return answers
+    }
+    const answer = selected[0] ?? custom
+    return answer ? [answer] : []
+  }
+
+  const answered = (index: number) => answerAt(index).length > 0
+  const unanswered = () => questions().filter((_, index) => !answered(index) && !skipped(index)).length
+
   function collect(): QuestionAnswer[] {
-    return questions().map((item, index) => {
-      const selected = ui.answers[index] ?? []
-      const custom = item.custom === false ? "" : (ui.custom[index] ?? "").trim()
-      if (item.multiple === true) {
-        const answers = [...selected]
-        if (custom && !answers.includes(custom)) answers.push(custom)
-        return answers
-      }
-      const answer = selected[0] ?? custom
-      return answer ? [answer] : []
-    })
+    return questions().map((_, index) => answerAt(index))
+  }
+
+  function submit() {
+    // 未答且未显式跳过的题不能被静默当成空答案提交。
+    if (props.busy || unanswered() > 0) return
+    props.onReply(collect())
+  }
+
+  function statusLabel(index: number) {
+    if (skipped(index)) return sessionControlsT("question.skipped")
+    return answered(index) ? sessionControlsT("question.answered") : sessionControlsT("question.unanswered")
   }
 
   return (
@@ -832,7 +944,10 @@ function QuestionCard(props: {
                 class="session-controls-tab"
                 data-slot="question-tab"
                 data-active={ui.tab === index()}
+                data-state={skipped(index()) ? "skipped" : answered(index()) ? "answered" : "unanswered"}
                 aria-selected={ui.tab === index()}
+                aria-label={`${item.header || String(index() + 1)} — ${statusLabel(index())}`}
+                title={statusLabel(index())}
                 onClick={() => setUi("tab", index())}
               >
                 {item.header || String(index() + 1)}
@@ -886,6 +1001,16 @@ function QuestionCard(props: {
           </>
         )}
       </Show>
+      <Show when={skipped(ui.tab)}>
+        <p class="session-controls-hint" data-slot="question-skip-note">
+          {sessionControlsT("question.skipHint")}
+        </p>
+      </Show>
+      <Show when={questions().length > 1 && unanswered() > 0}>
+        <p class="session-controls-hint" data-slot="question-pending">
+          {sessionControlsT("question.pending", { count: unanswered() })}
+        </p>
+      </Show>
       <Show when={props.error}>
         {(message) => (
           <p class="session-controls-error" data-slot="request-error" role="alert">
@@ -906,13 +1031,37 @@ function QuestionCard(props: {
         <button
           type="button"
           class="session-controls-button"
-          data-action="question-reply"
-          data-tone="primary"
+          data-action="question-skip"
           disabled={props.busy}
-          onClick={() => props.onReply(collect())}
+          onClick={() => toggleSkip()}
         >
-          {sessionControlsT("question.reply")}
+          {skipped(ui.tab) ? sessionControlsT("question.unskip") : sessionControlsT("question.skip")}
         </button>
+        <Show
+          when={isLast()}
+          fallback={
+            <button
+              type="button"
+              class="session-controls-button"
+              data-action="question-next"
+              disabled={props.busy}
+              onClick={() => setUi("tab", Math.min(ui.tab + 1, questions().length - 1))}
+            >
+              {sessionControlsT("question.next")}
+            </button>
+          }
+        >
+          <button
+            type="button"
+            class="session-controls-button"
+            data-action="question-reply"
+            data-tone="primary"
+            disabled={props.busy || unanswered() > 0}
+            onClick={() => submit()}
+          >
+            {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}
+          </button>
+        </Show>
       </div>
     </article>
   )

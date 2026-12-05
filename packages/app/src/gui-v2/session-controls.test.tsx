@@ -11,9 +11,24 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
+import type { QuestionDraftScope } from "./session-question-draft"
+import { pruneQuestionDrafts, questionFingerprint, readQuestionDraft, writeQuestionDraft } from "./session-question-draft"
 
 const directory = "C:\\gui-v2\\session-controls"
 const sessionID = "ses_controls"
+const serverKey = "gui-v2:session-controls"
+
+function draftScope(request: QuestionRequest): QuestionDraftScope {
+  return { serverKey, directory, sessionID: request.sessionID, requestID: request.id }
+}
+
+function storedDraft(request: QuestionRequest) {
+  return readQuestionDraft(draftScope(request), questionFingerprint(request.questions))
+}
+
+function clearQuestionDrafts() {
+  pruneQuestionDrafts(serverKey, directory, new Set())
+}
 
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -125,6 +140,10 @@ function statusEvent(target: string, status: SessionStatus): Event {
 
 function askedEvent(request: PermissionRequest): Event {
   return { id: `evt_asked_${request.id}`, type: "permission.asked", properties: request }
+}
+
+function questionAskedEvent(request: QuestionRequest): Event {
+  return { id: `evt_question_asked_${request.id}`, type: "question.asked", properties: request }
 }
 
 function repliedEvent(requestID: string, owner = sessionID): Event {
@@ -269,6 +288,7 @@ function mount(
     () => (
       <SessionControls
         client={client}
+        serverKey={serverKey}
         directory={directory}
         sessionID={options.sessionID ?? sessionID}
         feed={feed}
@@ -298,6 +318,7 @@ function mountSwitchable(
     () => (
       <SessionControls
         client={client}
+        serverKey={serverKey}
         directory={directory}
         sessionID={session()}
         feed={feed}
@@ -620,6 +641,32 @@ test("an ask that arrives while a slower list snapshot is in flight survives the
   }
 })
 
+test("a question draft that arrived during an older snapshot is not pruned", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const harness = createClient()
+  const pending = deferred<{ data: QuestionRequest[] }>()
+  harness.handlers.questionList = () => pending.promise
+  const live = question("q_live_gate")
+  const view = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => harness.calls.questionList.length === 1, "question list started")
+    feed.push(questionAskedEvent(live))
+    await waitFor(() => !!card(view.root, "question", "q_live_gate"), "live question")
+    card(view.root, "question", "q_live_gate")!.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
+    await waitFor(() => !!storedDraft(live), "live draft stored")
+
+    // 旧快照不含这次 ask；草稿与卡片都不能被失效清理带走。
+    pending.resolve({ data: [] })
+    await tick(60)
+    expect(card(view.root, "question", "q_live_gate")).not.toBeNull()
+    expect(storedDraft(live)).toBeDefined()
+  } finally {
+    view.dispose()
+    clearQuestionDrafts()
+  }
+})
+
 test("in-flight results for A never populate B after the session switches", async () => {
   const feed = createFeed()
   const harness = createClient()
@@ -725,4 +772,286 @@ test("does not report a late status snapshot after unmount", async () => {
   pending.resolve({ data: { [sessionID]: { type: "busy", since: 1 } } })
   await tick(60)
   expect(changes).toEqual([])
+})
+
+function questionSet(id: string, headers: string[]): QuestionRequest {
+  return question(id, sessionID, {
+    questions: headers.map((header) => ({
+      question: `Question ${header}`,
+      header,
+      options: [
+        { label: "A", description: "alpha" },
+        { label: "B", description: "beta" },
+      ],
+      multiple: false,
+      custom: true,
+    })),
+  })
+}
+
+function questionRepliedEvent(requestID: string, owner = sessionID): Event {
+  return {
+    id: `evt_question_replied_${requestID}`,
+    type: "question.replied",
+    properties: { sessionID: owner, requestID, answers: [["A"]] },
+  }
+}
+
+test("a multi-question card submits only after every question is answered or explicitly skipped", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const harness = createClient({ questions: [questionSet("q_three", ["First", "Second", "Third"])] })
+  const view = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => !!card(view.root, "question", "q_three"), "question card")
+    const scope = card(view.root, "question", "q_three")!
+    const tabs = () => [...scope.querySelectorAll<HTMLElement>('[data-slot="question-tab"]')]
+    const activeTab = () => tabs().findIndex((tab) => tab.getAttribute("data-active") === "true")
+
+    // 第一题只有下一题，没有整组提交。
+    expect(actionIn(scope, "question-reply")).toBeNull()
+    expect(actionIn(scope, "question-next")).not.toBeNull()
+
+    scope.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
+    click(actionIn(scope, "question-next"))
+    await waitFor(() => activeTab() === 1, "second tab")
+
+    click(actionIn(scope, "question-next"))
+    await waitFor(() => activeTab() === 2, "third tab")
+    const reply = actionIn(scope, "question-reply")!
+    expect(reply).not.toBeNull()
+    // 另外两题没答：整组提交被挡住，强制点击也不发请求。
+    expect(reply.disabled).toBe(true)
+    expect(scope.querySelector('[data-slot="question-pending"]')?.textContent).toContain("2")
+    reply.click()
+    await tick(30)
+    expect(harness.calls.questionReply).toHaveLength(0)
+
+    // 显式跳过第三题；第二题仍未作答，按钮保持禁用。
+    click(actionIn(scope, "question-skip"))
+    await waitFor(() => tabs()[2]?.getAttribute("data-state") === "skipped", "third skipped")
+    expect(scope.querySelector('[data-slot="question-skip-note"]')).not.toBeNull()
+    expect(actionIn(scope, "question-reply")!.disabled).toBe(true)
+
+    tabs()[1]!.click()
+    await waitFor(() => activeTab() === 1, "second tab again")
+    click(actionIn(scope, "question-skip"))
+    await waitFor(() => tabs()[1]?.getAttribute("data-state") === "skipped", "second skipped")
+
+    tabs()[2]!.click()
+    await waitFor(() => activeTab() === 2, "last tab again")
+    await waitFor(() => actionIn(scope, "question-reply")?.disabled === false, "reply enabled")
+    expect(tabs()[0]!.getAttribute("data-state")).toBe("answered")
+    click(actionIn(scope, "question-reply"))
+    await waitFor(() => harness.calls.questionReply.length === 1, "group reply")
+    expect(harness.calls.questionReply[0]).toMatchObject({ requestID: "q_three", answers: [["A"], [], []] })
+  } finally {
+    view.dispose()
+    clearQuestionDrafts()
+  }
+})
+
+test("unsubmitted answers survive leaving the view and stay scoped to their request", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const harness = createClient({
+    questions: [questionSet("q_two", ["First", "Second"]), question("q_other")],
+  })
+  const first = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => !!card(first.root, "question", "q_two") && !!card(first.root, "question", "q_other"), "cards")
+    const scope = card(first.root, "question", "q_two")!
+    scope.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[1]!.click()
+    click(actionIn(scope, "question-next"))
+    await tick(20)
+    typeInto(scope.querySelector('[data-slot="question-custom"]') as HTMLTextAreaElement, "keep this draft")
+    expect(
+      card(first.root, "question", "q_other")!.querySelector('[data-slot="question-option"][aria-checked="true"]'),
+    ).toBeNull()
+  } finally {
+    first.dispose()
+  }
+
+  const second = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => !!card(second.root, "question", "q_two"), "restored card")
+    const scope = card(second.root, "question", "q_two")!
+    const tabs = [...scope.querySelectorAll<HTMLElement>('[data-slot="question-tab"]')]
+    expect(tabs.findIndex((tab) => tab.getAttribute("data-active") === "true")).toBe(1)
+    expect((scope.querySelector('[data-slot="question-custom"]') as HTMLTextAreaElement).value).toBe("keep this draft")
+
+    tabs[0]!.click()
+    await waitFor(
+      () => scope.querySelectorAll('[data-slot="question-tab"][data-active="true"]')[0]?.textContent === "First",
+      "first tab restored",
+    )
+    expect(scope.querySelector('[data-slot="question-option"][aria-checked="true"]')?.textContent).toContain("B")
+
+    // 另一个请求没有继承这些选择或文字。
+    const other = card(second.root, "question", "q_other")!
+    expect(other.querySelector('[data-slot="question-option"][aria-checked="true"]')).toBeNull()
+    expect((other.querySelector('[data-slot="question-custom"]') as HTMLTextAreaElement).value).toBe("")
+  } finally {
+    second.dispose()
+    clearQuestionDrafts()
+  }
+})
+
+test("a failed answer keeps its draft and resolving, rejecting or invalidating only clears that request", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const failRequest = question("q_fail")
+  const keepRequest = question("q_keep")
+  const eventRequest = question("q_event")
+  const harness = createClient({ questions: [failRequest, keepRequest, eventRequest] })
+  let fail = true
+  harness.handlers.questionReply = async (params) => {
+    if (params.requestID === "q_fail" && fail) throw new Error("network")
+    return { data: true }
+  }
+  const view = mount(harness.client, feed.feed)
+  try {
+    await waitFor(
+      () =>
+        !!card(view.root, "question", "q_fail") &&
+        !!card(view.root, "question", "q_keep") &&
+        !!card(view.root, "question", "q_event"),
+      "cards",
+    )
+    const failCard = card(view.root, "question", "q_fail")!
+    const keepCard = card(view.root, "question", "q_keep")!
+    const eventCard = card(view.root, "question", "q_event")!
+    for (const scope of [failCard, keepCard, eventCard]) {
+      scope.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
+    }
+    await waitFor(() => !!storedDraft(failRequest), "fail draft stored")
+
+    click(actionIn(failCard, "question-reply"))
+    await waitFor(() => !!failCard.querySelector('[data-slot="request-error"]'), "failure shown")
+    // 失败保留答案与草稿，方便原样重试。
+    expect(failCard.querySelector('[data-slot="question-option"][aria-checked="true"]')).not.toBeNull()
+    expect(storedDraft(failRequest)).toBeDefined()
+
+    // 拒绝另一个请求：只清它自己的草稿。
+    click(actionIn(keepCard, "question-reject"))
+    await waitFor(() => !card(view.root, "question", "q_keep"), "keep rejected")
+    expect(storedDraft(keepRequest)).toBeUndefined()
+    expect(storedDraft(failRequest)).toBeDefined()
+
+    // 服务端完成事件同样只清理对应请求。
+    feed.push(questionRepliedEvent("q_event"))
+    await waitFor(() => !card(view.root, "question", "q_event"), "event settled")
+    expect(storedDraft(eventRequest)).toBeUndefined()
+    expect(storedDraft(failRequest)).toBeDefined()
+
+    // 重试成功后才清理失败请求自己的草稿。
+    fail = false
+    click(actionIn(card(view.root, "question", "q_fail")!, "question-reply"))
+    await waitFor(() => !card(view.root, "question", "q_fail"), "fail settled")
+    expect(storedDraft(failRequest)).toBeUndefined()
+  } finally {
+    view.dispose()
+    clearQuestionDrafts()
+  }
+})
+
+test("the first pending snapshot clears requests that finished while the view was away", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const dropRequest = question("q_drop")
+  const stayRequest = question("q_stay")
+  const harness = createClient({ questions: [dropRequest, stayRequest] })
+  const first = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => !!card(first.root, "question", "q_drop") && !!card(first.root, "question", "q_stay"), "cards")
+    for (const id of ["q_drop", "q_stay"]) {
+      card(first.root, "question", id)!.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
+    }
+    await waitFor(() => !!storedDraft(dropRequest) && !!storedDraft(stayRequest), "drafts stored")
+  } finally {
+    first.dispose()
+  }
+
+  // 离页期间 q_drop 已结束；重新进入时 q_stay 仍待答。
+  harness.state.questions = [stayRequest]
+  const second = mount(harness.client, feed.feed)
+  try {
+    await waitFor(() => !!card(second.root, "question", "q_stay"), "stay card")
+    await waitFor(() => !storedDraft(dropRequest), "finished request draft cleared")
+    expect(storedDraft(stayRequest)).toBeDefined()
+    const stayCard = card(second.root, "question", "q_stay")!
+    expect(stayCard.querySelector('[data-slot="question-option"][aria-checked="true"]')).not.toBeNull()
+  } finally {
+    second.dispose()
+    clearQuestionDrafts()
+  }
+})
+
+test("a changed question set does not inherit old answers", async () => {
+  clearQuestionDrafts()
+  const feed = createFeed()
+  const originalRequest = question("q_fp")
+  const original = createClient({ questions: [originalRequest] })
+  const first = mount(original.client, feed.feed)
+  try {
+    await waitFor(() => !!card(first.root, "question", "q_fp"), "original card")
+    card(first.root, "question", "q_fp")!.querySelectorAll<HTMLElement>('[data-slot="question-option"]')[0]!.click()
+    await waitFor(() => !!storedDraft(originalRequest), "stored")
+  } finally {
+    first.dispose()
+  }
+
+  // 只改选项描述，也属于影响语义的请求内容变化，旧答案不能继承。
+  const changedRequest = question("q_fp", sessionID, {
+    questions: [
+      {
+        question: "Which files?",
+        header: "Files",
+        options: [
+          { label: "A", description: "alpha changed" },
+          { label: "B", description: "beta changed" },
+        ],
+        multiple: true,
+        custom: true,
+      },
+    ],
+  })
+  const changed = createClient({ questions: [changedRequest] })
+  const second = mount(changed.client, feed.feed)
+  try {
+    await waitFor(() => !!card(second.root, "question", "q_fp"), "changed card")
+    const scope = card(second.root, "question", "q_fp")!
+    expect(scope.querySelector('[data-slot="question-option"][aria-checked="true"]')).toBeNull()
+    expect((scope.querySelector('[data-slot="question-custom"]') as HTMLTextAreaElement).value).toBe("")
+    expect(storedDraft(changedRequest)).toBeUndefined()
+    expect(storedDraft(originalRequest)).toBeUndefined()
+  } finally {
+    second.dispose()
+    clearQuestionDrafts()
+  }
+})
+
+test("pending-answer drafts stay bounded and evict the oldest entries", async () => {
+  clearQuestionDrafts()
+  try {
+    const fingerprint = questionFingerprint(question("q_any").questions)
+    const draft = { fingerprint, tab: 0, answers: [["A"]], custom: [""], skipped: [false] }
+    const scopeFor = (index: number): QuestionDraftScope => ({
+      serverKey,
+      directory,
+      sessionID,
+      requestID: `q_bound_${index}`,
+    })
+    for (let index = 0; index < 45; index++) writeQuestionDraft(scopeFor(index), draft)
+    expect(readQuestionDraft(scopeFor(0), fingerprint)).toBeUndefined()
+    expect(readQuestionDraft(scopeFor(5), fingerprint)).toBeDefined()
+    expect(readQuestionDraft(scopeFor(44), fingerprint)).toBeDefined()
+
+    // 同一请求重写会移到最新位置，淘汰当前最旧的一条。
+    writeQuestionDraft(scopeFor(0), draft)
+    expect(readQuestionDraft(scopeFor(0), fingerprint)).toBeDefined()
+    expect(readQuestionDraft(scopeFor(5), fingerprint)).toBeUndefined()
+  } finally {
+    clearQuestionDrafts()
+  }
 })

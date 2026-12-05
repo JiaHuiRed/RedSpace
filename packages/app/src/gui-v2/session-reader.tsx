@@ -1138,6 +1138,7 @@ export function SessionReader(props: SessionReaderProps) {
       <Show when={liveSessionID}>
         <SessionControls
           client={props.client}
+          serverKey={props.serverKey}
           directory={props.directory}
           sessionID={liveSessionID!}
           feed={feed}
