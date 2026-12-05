@@ -652,6 +652,42 @@ test("pagehide flushes a dirty draft before the debounce fires", async () => {
   }
 })
 
+test("mixed paste replaces the selection once and persists the text independently of the attachment", async () => {
+  resetReaderStorage()
+  const view = await mount(fakeFeed({ rows }), undefined, {
+    writeAttachment: async (folder, name) => `${folder}/.attachments/${name}`,
+  })
+  const field = typeDraft(view.root, "before/replaced/after")
+  function paste(text: string, file?: File) {
+    const event = new Event("paste", { bubbles: true, cancelable: true })
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        files: file ? [file] : [],
+        items: file ? [{ kind: "file", getAsFile: () => file }] : [],
+        getData: (format: string) => (format === "text/plain" ? text : ""),
+      },
+    })
+    field.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  try {
+    field.setSelectionRange(7, 15)
+    expect(paste("图\r\n注", new File(["note"], "note.txt", { type: "text/plain" }))).toBe(true)
+    expect(field.value).toBe("before/图\n注/after")
+    expect(field.selectionStart).toBe(10)
+    await waitFor(() => !!view.root.querySelector('[data-slot="attachment"]'), "pasted attachment")
+    expect(paste("留字", new File(["zip"], "bad.zip", { type: "application/zip" }))).toBe(true)
+    await waitFor(() => !!view.root.querySelector('[data-slot="attachment-error"]'), "separate attachment error")
+    expect(field.value).toBe("before/图\n注留字/after")
+    expect(paste("native")).toBe(false)
+    window.dispatchEvent(new Event("pagehide"))
+    expect(localStorage.getItem(readerDraftKey(serverKey, directory, sessionID))).toBe(field.value)
+  } finally {
+    view.dispose()
+    resetReaderStorage()
+  }
+})
+
 test("draft keys are distinct per session and do not reuse the V1 prompt key", () => {
   const key = readerDraftKey(serverKey, directory, sessionID)
   expect(key).not.toBe(readerDraftKey(serverKey, directory, "ses_other"))

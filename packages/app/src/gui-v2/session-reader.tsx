@@ -1,6 +1,7 @@
 import type { OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import { createEffect, createSignal, For, onCleanup, onMount, Show, useContext } from "solid-js"
+import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { Identifier } from "@/utils/id"
@@ -1163,9 +1164,22 @@ export function SessionReader(props: SessionReaderProps) {
           rows={3}
           value={initialDraft}
           onPaste={(e) => {
-            const files = Array.from(e.clipboardData?.files ?? [])
-            if (!props.writeAttachment || !files.length) return
+            if (!props.writeAttachment || !e.clipboardData) return
+            const { files, text } = classifyClipboard(e.clipboardData)
+            if (!files.length) return
             e.preventDefault()
+            if (text) {
+              const field = e.currentTarget
+              const value = normalizePaste(text)
+              // Chromium's editing command replaces the selection as one native undo step
+              // and fires input. Don't insert a second time when it succeeds.
+              if (document.activeElement !== field || !document.execCommand?.("insertText", false, value)) {
+                const start = field.selectionStart
+                field.value = field.value.slice(0, start) + value + field.value.slice(field.selectionEnd)
+                field.setSelectionRange(start + value.length, start + value.length)
+                field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }))
+              }
+            }
             void attachments.add(files)
           }}
           onInput={(event) => {
