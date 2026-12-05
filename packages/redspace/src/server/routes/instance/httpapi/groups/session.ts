@@ -45,6 +45,8 @@ export const ListQuery = Schema.Struct({
   start: Schema.optional(Schema.NumberFromString),
   search: Schema.optional(Schema.String),
   limit: Schema.optional(Schema.NumberFromString),
+  // 261205 Red 最近列表按持久化 user message 过滤；false 是 true 的补集（空草稿）。
+  withUserMessages: Schema.optional(QueryBoolean),
 })
 export const DiffQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,

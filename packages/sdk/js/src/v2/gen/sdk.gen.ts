@@ -971,6 +971,7 @@ export class Session extends HeyApiClient {
       archivedOnly?: boolean | "true" | "false"
       mode?: "code" | "chat"
       companionID?: string
+      withUserMessages?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -990,6 +991,7 @@ export class Session extends HeyApiClient {
             { in: "query", key: "archivedOnly" },
             { in: "query", key: "mode" },
             { in: "query", key: "companionID" },
+            { in: "query", key: "withUserMessages" },
           ],
         },
       ],
@@ -2426,12 +2428,13 @@ export class Project extends HeyApiClient {
   /**
    * List all projects
    *
-   * Get a list of projects that have been opened with RedCode.
+   * Get a list of projects that have been opened with RedCode. With names=manifest, projects without an explicit name may include the display name declared by a root package.json (read-only, local Git worktrees only).
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      names?: "manifest"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -2442,6 +2445,7 @@ export class Project extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "names" },
           ],
         },
       ],
@@ -3337,6 +3341,7 @@ export class Session2 extends HeyApiClient {
       start?: number
       search?: string
       limit?: number
+      withUserMessages?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -3353,6 +3358,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "start" },
             { in: "query", key: "search" },
             { in: "query", key: "limit" },
+            { in: "query", key: "withUserMessages" },
           ],
         },
       ],

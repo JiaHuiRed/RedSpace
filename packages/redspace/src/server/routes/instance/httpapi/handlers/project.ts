@@ -4,14 +4,15 @@ import { ProjectID } from "@/project/schema"
 import { Effect } from "effect"
 import { HttpApiBuilder, HttpApiError } from "effect/http-api"
 import { InstanceHttpApi } from "../api"
+import { ProjectListQuery } from "../groups/project"
 import { markInstanceForReload } from "../lifecycle"
 
 export const projectHandlers = HttpApiBuilder.group(InstanceHttpApi, "project", (handlers) =>
   Effect.gen(function* () {
     const svc = yield* Project.Service
 
-    const list = Effect.fn("ProjectHttpApi.list")(function* () {
-      return yield* svc.list()
+    const list = Effect.fn("ProjectHttpApi.list")(function* (ctx: { query: typeof ProjectListQuery.Type }) {
+      return yield* svc.list({ names: ctx.query.names })
     })
 
     const current = Effect.fn("ProjectHttpApi.current")(function* () {

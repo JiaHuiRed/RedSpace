@@ -13,7 +13,7 @@ import { ProjectID } from "./schema"
 import { Bus } from "@/bus"
 import { Command } from "@/command"
 import { InstanceState } from "@/effect/instance-state"
-import { Effect, Layer, Path, Scope, Context, Stream, Types, Schema } from "effect"
+import { Effect, Layer, Path, Option, Scope, Context, Stream, Types, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { NodePath } from "@effect/platform-node"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -51,6 +51,70 @@ export function dedupeByWorktree<T extends { id: string; worktree: string; time_
     }
   }
   return [...best.values()]
+}
+
+// 261205 Red V2 目录名投影：只读根 package.json 的显示名，不写库、不启动实例、不跑 git。
+// 目录名和仓库自己声明的名字可以不同，这里只把清单里的名字作为响应展示名，不改默认 project.list。
+const MANIFEST_MAX_BYTES = 64 * 1024
+const MANIFEST_READ_CONCURRENCY = 4
+
+const isLocalAbsolutePath = (value: string) =>
+  /^[A-Za-z]:[\\/]/.test(value) || (value.startsWith("/") && !value.startsWith("//"))
+
+function manifestDisplayName(text: string) {
+  const parsed = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(text)
+  if (Option.isNone(parsed)) return
+  const data = parsed.value
+  if (typeof data !== "object" || data === null) return
+  const record = data as Record<string, unknown>
+  const value = [record.productName, record.displayName, record.name].find(
+    (item): item is string => typeof item === "string" && item.trim() !== "",
+  )
+  return value?.trim()
+}
+
+export const readManifestName = (directory: string) =>
+  Effect.gen(function* () {
+    const fs = yield* AppFileSystem.Service
+    const path = yield* Path.Path
+    const file = path.join(directory, "package.json")
+    // 链接先跳过，避免顺着链接读到根目录之外；stat 跟随链接，所以必须放在 link 检查之后。
+    const link = yield* fs.readLink(file).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    )
+    if (link) return
+    // 先筛普通文件：目录、管道、设备不应进入 open/read。size 只做快速上限，不拿它当读取长度。
+    const before = yield* fs.stat(file)
+    if (before.type !== "File" || before.size > MANIFEST_MAX_BYTES) return
+    const bytes = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* fs.open(file, { flag: "r" })
+        const opened = yield* handle.stat
+        if (opened.type !== "File" || opened.size > MANIFEST_MAX_BYTES) return
+        const target = Number(opened.size)
+        if (target === 0) return new Uint8Array()
+        // 单次 read 不保证读满；按 handle.stat 的目标长度循环，并多试 1 字节识别中途长大。
+        // 短读、目标长度不符或出现额外字节都放弃，不能拿半个 JSON 当完整清单。
+        const buffer = new Uint8Array(target + 1)
+        let read = 0
+        while (read < buffer.length) {
+          const chunk = yield* handle.read(buffer.subarray(read))
+          if (chunk === 0) break
+          read += Number(chunk)
+        }
+        return read === target ? buffer.subarray(0, read) : undefined
+      }),
+    )
+    if (!bytes || bytes.length === 0) return
+    return manifestDisplayName(new TextDecoder().decode(bytes))
+  }).pipe(Effect.catch(() => Effect.succeed(undefined)))
+
+export const enrichManifestName = (info: Info) => {
+  if (info.name?.trim()) return Effect.succeed(info)
+  if (info.id === ProjectID.global || info.vcs !== "git") return Effect.succeed(info)
+  if (info.worktree === "/" || !isLocalAbsolutePath(info.worktree)) return Effect.succeed(info)
+  return readManifestName(info.worktree).pipe(Effect.map((name) => (name ? { ...info, name } : info)))
 }
 
 const ProjectVcs = Schema.Literal("git")
@@ -149,7 +213,7 @@ export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly fromDirectory: (directory: string) => Effect.Effect<{ project: Info; sandbox: string }>
   readonly discover: (input: Info) => Effect.Effect<void>
-  readonly list: () => Effect.Effect<Info[]>
+  readonly list: (input?: { names?: "manifest" }) => Effect.Effect<Info[]>
   readonly get: (id: ProjectID) => Effect.Effect<Info | undefined>
   readonly update: (input: UpdateInput) => Effect.Effect<Info, NotFoundError>
   readonly initGit: (input: { directory: string; project: Info }) => Effect.Effect<Info>
@@ -436,7 +500,7 @@ export const layer: Layer.Layer<
       yield* update({ projectID: input.id, icon: { url } })
     })
 
-    const list = Effect.fn("Project.list")(function* () {
+    const list = Effect.fn("Project.list")(function* (input?: { names?: "manifest" }) {
       const rows = yield* db((d) => d.select().from(ProjectTable).all())
       const counts = yield* db((d) =>
         d
@@ -446,11 +510,18 @@ export const layer: Layer.Layer<
           .all(),
       )
       const sessions = new Map<string, number>(counts.map((c) => [c.projectID, c.total]))
-      return dedupeByWorktree(
+      const infos = dedupeByWorktree(
         rows,
         (id) => sessions.get(id) ?? 0,
         (p) => pathSvc.resolve(p),
       ).map(fromRow)
+      if (input?.names !== "manifest") return infos
+      const enrich = (info: Info) =>
+        enrichManifestName(info).pipe(
+          Effect.provideService(AppFileSystem.Service, fs),
+          Effect.provideService(Path.Path, pathSvc),
+        )
+      return yield* Effect.forEach(infos, enrich, { concurrency: MANIFEST_READ_CONCURRENCY })
     })
 
     const get = Effect.fn("Project.get")(function* (id: ProjectID) {

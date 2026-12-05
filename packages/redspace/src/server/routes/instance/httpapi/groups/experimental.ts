@@ -97,6 +97,8 @@ export const SessionListQuery = Schema.Struct({
   archivedOnly: Schema.optional(QueryBoolean),
   mode: Schema.optional(Schema.Literals(["code", "chat"])),
   companionID: Schema.optional(Schema.String),
+  // 261205 Red 最近列表按持久化 user message 过滤；false 是 true 的补集（空草稿）。
+  withUserMessages: Schema.optional(QueryBoolean),
 })
 
 export const ExperimentalPaths = {

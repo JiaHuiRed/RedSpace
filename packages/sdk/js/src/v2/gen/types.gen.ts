@@ -6180,6 +6180,7 @@ export type ExperimentalSessionListData = {
     archivedOnly?: boolean | "true" | "false"
     mode?: "code" | "chat"
     companionID?: string
+    withUserMessages?: boolean | "true" | "false"
   }
   url: "/experimental/session"
 }
@@ -7138,6 +7139,7 @@ export type ProjectListData = {
   query?: {
     directory?: string
     workspace?: string
+    names?: "manifest"
   }
   url: "/project"
 }
@@ -7924,6 +7926,7 @@ export type SessionListData = {
     start?: number
     search?: string
     limit?: number
+    withUserMessages?: boolean | "true" | "false"
   }
   url: "/session"
 }

@@ -1521,6 +1521,22 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "withUserMessages",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -3667,6 +3683,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "names",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["manifest"]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -3695,7 +3720,7 @@
             }
           }
         },
-        "description": "Get a list of projects that have been opened with RedCode.",
+        "description": "Get a list of projects that have been opened with RedCode. With names=manifest, projects without an explicit name may include the display name declared by a root package.json (read-only, local Git worktrees only).",
         "summary": "List all projects",
         "x-codeSamples": [
           {
@@ -5495,6 +5520,22 @@
             "in": "query",
             "schema": {
               "type": "number"
+            },
+            "required": false
+          },
+          {
+            "name": "withUserMessages",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
             },
             "required": false
           }

@@ -8,10 +8,11 @@ import { Decimal } from "decimal.js"
 import type { ProviderMetadata, Usage } from "@redcode-ai/llm"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 
-import { Database } from "@/storage/db"
+import { Database, type TxOrDb } from "@/storage/db"
 import { NotFoundError } from "@/storage/storage"
 import { eq } from "drizzle-orm"
 import { and } from "drizzle-orm"
+import { exists } from "drizzle-orm"
 import { gte } from "drizzle-orm"
 import { isNotNull, isNull } from "drizzle-orm"
 import { desc } from "drizzle-orm"
@@ -19,6 +20,7 @@ import { sql } from "drizzle-orm"
 import { like } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
 import { lt } from "drizzle-orm"
+import { notExists } from "drizzle-orm"
 import { or } from "drizzle-orm"
 import { SyncEvent } from "../sync"
 import type { SQL } from "drizzle-orm"
@@ -338,6 +340,8 @@ export type ListInput = {
   start?: number
   search?: string
   limit?: number
+  /** 按持久化 user message 收窄：true 只要有过用户消息的会话，false 只要还没有的（空草稿）。缺省不过滤。 */
+  withUserMessages?: boolean
 }
 
 const CreatedEventSchema = Schema.Struct({
@@ -767,6 +771,7 @@ export const layer: Layer.Layer<
             start: input.start,
             search: input.search,
             limit: input.limit,
+            withUserMessages: input.withUserMessages,
           }),
         )
       }
@@ -778,6 +783,7 @@ export const layer: Layer.Layer<
             start: input.start,
             search: input.search,
             limit: input.limit,
+            withUserMessages: input.withUserMessages,
           }),
         )
       }
@@ -1602,6 +1608,21 @@ function directoryMatch(directory: string) {
   return inArray(SessionTable.directory, [directory.replaceAll("\\", "/"), directory.replaceAll("/", "\\")])
 }
 
+// 261205 Red 最近列表的「有过用户消息」判据：直接查持久化 message 行，不拿标题（首句/
+// 旧默认 ISO 标题）、时间、token 或 response 计数猜。EXISTS 子查询只按 session_id 关联，
+// 走 message_session_time_created_id_idx 的前缀；它必须进入 WHERE，在排序后的 LIMIT
+// 截断之前过滤，否则空草稿会先占满窗口。false 是 true 的补集（用于复用已有空草稿），
+// 不传保持旧行为。
+function userMessagesCondition(db: TxOrDb, withUserMessages: boolean) {
+  const query = db
+    .select({ id: MessageTable.id })
+    .from(MessageTable)
+    .where(
+      and(eq(MessageTable.session_id, SessionTable.id), sql`json_extract(${MessageTable.data}, '$.role') = 'user'`),
+    )
+  return withUserMessages ? exists(query) : notExists(query)
+}
+
 function* listByProject(
   input: ListInput & {
     projectID: ProjectID
@@ -1640,15 +1661,19 @@ function* listByProject(
 
   const limit = input.limit ?? 100
 
-  const rows = Database.use((db) =>
-    db
+  const rows = Database.use((db) => {
+    const filters =
+      input.withUserMessages === undefined
+        ? conditions
+        : [...conditions, userMessagesCondition(db, input.withUserMessages)]
+    return db
       .select()
       .from(SessionTable)
-      .where(and(...conditions))
+      .where(and(...filters))
       .orderBy(desc(SessionTable.time_updated))
       .limit(limit)
-      .all(),
-  )
+      .all()
+  })
   for (const row of rows) {
     yield fromRow(row)
   }
@@ -1688,6 +1713,8 @@ export function* listGlobal(input?: {
   archivedOnly?: boolean
   mode?: "code" | "chat"
   companionID?: string
+  /** 按持久化 user message 收窄：true 只要有过用户消息的会话，false 只要还没有的（空草稿）。缺省不过滤。 */
+  withUserMessages?: boolean
 }) {
   const conditions: SQL[] = []
   const cursor = parseListCursor(input?.cursor)
@@ -1724,12 +1751,16 @@ export function* listGlobal(input?: {
   const limit = input?.limit ?? 100
 
   const rows = Database.use((db) => {
+    const filters =
+      input?.withUserMessages === undefined
+        ? conditions
+        : [...conditions, userMessagesCondition(db, input.withUserMessages)]
     const query =
-      conditions.length > 0
+      filters.length > 0
         ? db
             .select()
             .from(SessionTable)
-            .where(and(...conditions))
+            .where(and(...filters))
         : db.select().from(SessionTable)
     return query.orderBy(desc(SessionTable.time_updated), desc(SessionTable.id)).limit(limit).all()
   })

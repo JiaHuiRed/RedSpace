@@ -148,6 +148,7 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
           archivedOnly: ctx.query.archivedOnly,
           mode: ctx.query.mode,
           companionID: ctx.query.companionID,
+          withUserMessages: ctx.query.withUserMessages,
         }),
       )
       const list = sessions.length > limit ? sessions.slice(0, limit) : sessions
