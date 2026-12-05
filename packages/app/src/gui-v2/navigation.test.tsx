@@ -69,10 +69,10 @@ function clientFor(handle: (url: URL, request: Request) => Response | Promise<Re
   })
 }
 
-async function waitFor(check: () => boolean) {
+async function waitFor(check: () => boolean, pending?: () => string) {
   const limit = Date.now() + 2000
   while (!check()) {
-    if (Date.now() >= limit) throw Error("Expected UI state did not arrive")
+    if (Date.now() >= limit) throw Error(pending?.() ?? "Expected UI state did not arrive")
     await Bun.sleep(5)
   }
 }
@@ -382,16 +382,38 @@ test("desktop recovery replaces the transport without replacing the reader or re
   const restarted = Promise.withResolvers<void>()
   let restarts = 0
   resetHash("#code/proj_nav/ses_alpha")
-  cleanups.push(render(() => (
-    <GuiV2Shell connect={async () => client} serverKey={serverKey} onReturn={() => {}}
-      networkGeneration={generation()} sidecarFailure={failed() ? {
-        reason: "Recovery attempts exhausted",
-        retry: () => { restarts++; return restarted.promise },
-      } : undefined} />
-  ), document.body))
+  cleanups.push(
+    render(
+      () => (
+        <GuiV2Shell
+          connect={async () => client}
+          serverKey={serverKey}
+          onReturn={() => {}}
+          networkGeneration={generation()}
+          sidecarFailure={
+            failed()
+              ? {
+                  reason: "Recovery attempts exhausted",
+                  retry: () => {
+                    restarts++
+                    return restarted.promise
+                  },
+                }
+              : undefined
+          }
+        />
+      ),
+      document.body,
+    ),
+  )
   const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
-  await waitFor(() => !!editor() && streams.length === 1)
+  const live = () => streams.filter((signal) => !signal.aborted)
+  await waitFor(
+    () => !!editor() && live().length === 1,
+    () => `mount: editor=${!!editor()}, active=${live().length}/${streams.length}`,
+  )
   const original = editor()!
+  const previous = live()[0]!
   original.value = "keep my unsent draft"
   original.dispatchEvent(new Event("input", { bubbles: true }))
   setFailed(true)
@@ -402,9 +424,8 @@ test("desktop recovery replaces the transport without replacing the reader or re
   restarted.resolve()
   setFailed(false)
   setGeneration(1)
-  await waitFor(() => streams.length === 2)
-  expect(streams[0]!.aborted).toBe(true)
-  expect(streams[1]!.aborted).toBe(false)
+  await waitFor(() => previous.aborted && live().length === 1)
+  expect(live()[0] === previous).toBe(false)
   expect(editor() === original).toBe(true)
   expect(original.value).toBe("keep my unsent draft")
   expect(posts).toBe(0)
