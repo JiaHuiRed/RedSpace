@@ -58,6 +58,9 @@ test("cancelling the folder picker does not resolve; a confirmed folder opens it
     ),
   )
   const picker = () => document.querySelector<HTMLButtonElement>('[data-action="new-folder-session"]')
+  // 已有可写项目时，首页把「打开文件夹」收在项目选择器里：先展开再选。
+  await waitFor(() => !!document.querySelector("[data-home-project]"))
+  document.querySelector<HTMLButtonElement>("[data-home-project]")!.click()
   await waitFor(() => !!picker())
   picker()!.click()
   await waitFor(() => !picker()!.disabled)

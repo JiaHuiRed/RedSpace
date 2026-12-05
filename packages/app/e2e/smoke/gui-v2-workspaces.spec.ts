@@ -9,7 +9,9 @@ const projects = Array.from({ length: 36 }, (_, i) => ({
   worktree: `D:\\work\\checkout-${i}`,
 }))
 
-test("all workspaces are reachable by scrolling, not just by programmatic focus", async ({ page }, info) => {
+test("all workspaces are reachable by scrolling the home picker, not just by programmatic focus", async ({
+  page,
+}, info) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route(
@@ -17,22 +19,33 @@ test("all workspaces are reachable by scrolling, not just by programmatic focus"
     (route) => route.fulfill({ json: projects }),
   )
   await page.goto("/v2.html")
-  const links = page.locator("main [data-entry-id] a")
-  await expect(links).toHaveCount(projects.length)
+  // 首页只显示当前投递项目；全部工作区在展开的项目选择器里。
+  const trigger = page.locator("[data-home-project]")
+  await expect(trigger).toContainText("Studio 1")
+  await trigger.click()
+  const options = page.locator("[data-home-project-id]")
+  await expect(options).toHaveCount(projects.length)
+  await expect(page.locator(`[data-home-project-id="${projects[35]!.id}"]`)).toContainText("Night Studio")
   await page.screenshot({ path: info.outputPath("directory.png") })
-  await page.mouse.move(680, 550)
+
+  const list = page.locator(".workbench-home-menu .workbench-home-options")
+  await expect
+    .poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true)
+  await list.hover()
   await page.mouse.wheel(0, 8000)
   await expect
     .poll(() =>
-      links.last().evaluate((link) => {
-        const r = link.getBoundingClientRect()
-        return link.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+      options.last().evaluate((option) => {
+        const r = option.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return !!hit && option.contains(hit)
       }),
     )
     .toBe(true)
 })
 
-test("workspace search finds a display name or checkout path and opens the verified owner on a narrow window", async ({
+test("workspace search finds a display name or checkout path and switches the home target in place", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 760 })
@@ -41,9 +54,16 @@ test("workspace search finds a display name or checkout path and opens the verif
     (url) => url.pathname === "/project",
     (route) => route.fulfill({ json: projects }),
   )
+  let creates = 0
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/session") creates++
+  })
   await page.goto("/v2.html")
+  const trigger = page.locator("[data-home-project]")
+  await expect(trigger).toContainText("Studio 1")
+  await trigger.click()
   const search = page.locator('[data-slot="workspace-search"]')
-  const results = page.locator("main [data-entry-id]")
+  const results = page.locator("[data-home-project-id]")
   await search.fill("not-a-workspace")
   await expect(results).toHaveCount(0)
   await expect(page.locator('[data-state="no-matches"]')).toBeVisible()
@@ -54,7 +74,20 @@ test("workspace search finds a display name or checkout path and opens the verif
   await expect(results).toHaveCount(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await search.press("Enter")
-  await expect(page).toHaveURL(/#code\/project_35$/)
+  // 搜索回车是就地换投递项目，不打开工作区，也不创建会话。
+  await expect(trigger).toContainText("Night Studio")
+  await expect(page).toHaveURL(/\/v2\.html$/)
+  expect(creates).toBe(0)
+
+  // 项目行尾部的链接才去原来的工作区列表。
+  await trigger.click()
+  await page
+    .locator(`[data-home-project-id="${projects[35]!.id}"]`)
+    .locator("xpath=..")
+    .locator("a")
+    .click()
+  await expect(page).toHaveURL(new RegExp(`#code/${projects[35]!.id}$`))
+  expect(creates).toBe(0)
 })
 
 test("the draft and its controls fit both desktop and narrow windows without scrolling the editor away", async ({
@@ -80,18 +113,23 @@ test("the draft and its controls fit both desktop and narrow windows without scr
   await page.route(api("/companion"), (r) => r.fulfill({ json: [] }))
   await page.setViewportSize({ width: 1440, height: 850 })
   await page.goto("/v2.html")
-  await expect(page.locator("[data-entry-id]")).toHaveCount(projects.length + 1)
+  // 首页直接就是当前项目的草稿；全部项目在项目选择器里。
+  const trigger = page.locator("[data-home-project]")
+  await expect(trigger).toContainText("Aurora Studio")
+  await trigger.click()
+  await expect(page.locator("[data-home-project-id]")).toHaveCount(projects.length + 1)
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-home-project-id]")).toHaveCount(0)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  const send = page.locator('[data-action="send-message"]')
+  const soul = page.locator('[data-action="choose-soul"]')
+  await expect(editor).toBeVisible()
+  await editor.fill("梳理这个工程的入口，先给我看思路。")
+  await expect(send).toBeEnabled()
   await page.evaluate(() => {
     document.documentElement.dataset.colorScheme = "dark"
   })
   await page.screenshot({ path: info.outputPath("workspaces-dark.png") })
-  await page.locator(`[data-entry-id="${project.id}"] a`).click()
-  await page.locator('[data-action="new-session"]').click()
-  const editor = page.locator('textarea[data-slot="draft"]')
-  const send = page.locator('[data-action="send-message"]')
-  const soul = page.locator('[data-action="choose-soul"]')
-  await editor.fill("梳理这个工程的入口，先给我看思路。")
-  await expect(send).toBeEnabled()
   for (const [width, height, scheme] of [
     [1440, 850, "dark"],
     [390, 730, "light"],
