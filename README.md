@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/0.20.14/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.0.0/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedCode)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -29,6 +29,8 @@ bun install
 | ----------- | --------------------- |
 | 终端（TUI） | `bun dev`             |
 | 桌面（GUI） | `bun run dev:desktop` |
+
+**试用 1.0 新工作台（Windows）**：在仓库根目录运行 `bun run --cwd packages/desktop build`，再运行 `bun run --cwd packages/desktop package:v2-preview`。双击 `packages/desktop/dist/gui-v2-preview/Start-V2.cmd`：首页就能写第一句话、看用量和待办会话；网页产物和子任务在主对话右边打开。普通桌面入口仍是 V1。哪些操作已迁移，见[工作台账本](docs/plans/2026-12-04-gui-v2.md)。
 
 首次对话前，按手册[添加 AI 模型](MANUAL.md#21-添加-ai-模型)。RedSpace 不附带模型服务额度。如果用 API 密钥，把它放在本机的 `~/.redcode/redcode.local.jsonc`，不要提交到 Git。
 
