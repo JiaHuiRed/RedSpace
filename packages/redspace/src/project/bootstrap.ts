@@ -159,11 +159,11 @@ export const layer = Layer.effect(
           yield* fs.ensureDir(path.join(projectRedcode, "docs"))
           yield* fs.writeFileString(
             path.join(projectRedcode, "docs", "README.md"),
-            "# 私有进度文档\n\n本机私有的进度/待办/环境文档放这里（`.redcode/` 默认不入库）。项目记忆 MEMORY.md 的「当前工作」路标行指向本目录。\n\n约定：\n- **按主题一份文档**（如 `memory-v4.md`），文件开头一行状态（进行中/已完成/已搁置 + 日期）。\n- **三段式**：当前状态 → 已完成（带验证结果）→ 待办/受阻。收工时更新，不写流水账。\n- **读取时机**：新会话续接任务时沿 MEMORY 路标行来读对应那份，不通读本目录。\n- **公开决策**：项目仓若有 `docs/`，成体系的设计/决策写那里（`docs/notes/`：问题/决策/备选与否决/后果/回链）；本目录只放进度与私有备忘。\n",
+            "# 私有进度文档\n\n本机私有的任务进度、待办和环境资料放这里；在项目 MEMORY.md 的「当前进度」保留相关入口。\n\n- 按主题维护一份文档，标注进行中、已完成或已搁置及更新日期。\n- 记录当前状态、已完成结果、下一步与阻塞；状态变化时更新同一处。\n- 续接时沿索引读取相关文档。\n- 已有项目文档或决策约定可承接的内容写回原处。\n",
           )
           yield* fs.writeFileString(
             path.join(projectRedcode, "MEMORY.md"),
-            "# 项目记忆\n\n> 该项目特有的备忘与教训。通用教训请写入全局 `~/.redcode/MEMORY.md`。\n> **正文归属（261026）**：完整正文优先放 `.redcode/docs/` 或已有权威文档，MEMORY 只留当前摘要与索引（主题、触发条件、动作和来源）；没有文档承接的独立长期教训才把全文存入 `~/.redcode/supermemory.db`（project=项目名）并同步索引，已有正文只更新文档和索引；写法见全局 AGENTS.md「记忆」与 memory skill。\n> **当前工作路标（261019 V4）**：任务开工即在下方留一行「- **当前工作：<一句话>**；进度/待办 → `.redcode/docs/<主题>.md`」，进度正文随手写进指向的文档（本机私有，不入库，样式见 `.redcode/docs/README.md`）；项目仓若有 `docs/`，成体系的设计/决策写 `docs/notes/`（问题/决策/备选与否决/后果，写完在代码或 CHANGELOG 回链），MEMORY 只留结论与指针。\n",
+            "# 项目记忆\n\n> 当前进度与教训索引；详细资料放 `.redcode/docs/` 或已有项目文档，维护方式见 memory skill。\n\n## 当前进度\n\n- [当前目标、已完成结果、未完成事项和下一步入口]\n\n## 项目入口与约定\n\n- [路径或工具入口：用途与项目特有约束]\n\n## 教训索引\n\n- [触发条件：行动 → 正文路径或库条目标题]\n\n## 新增暂存\n\n暂无。\n",
           )
         }).pipe(Effect.catchCause(Effect.logWarning))
       }

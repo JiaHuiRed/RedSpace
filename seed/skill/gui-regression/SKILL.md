@@ -1,95 +1,60 @@
 ---
 name: gui-regression
-description: 用 webqa 驱动 RedCode GUI（packages/app dev 栈）做回归实测。GUI 批次收尾、改动触及滚动/输入/拖拽/流式渲染/消息流路径时触发；把人工「五件套」——长会话切换、连续流式输出、IME 组合输入、历史分页、面板拖拽——变成 agent 可重复执行的实测，替代肉眼验收。
+description: 用 webqa 或可见客户端检查 RedCode GUI 的实际交互。改动涉及会话切换、流式渲染、输入、历史分页、面板拖拽，或用户要求 GUI 回归时使用；按受影响路径选择场景。
 ---
 
 # GUI 回归驱动
 
-前置：webqa MCP 已启用（seed 默认开）。webqa 是 Playwright headless——`drag` 动作走
-真实鼠标管道（move→down→move(steps)→up，指针捕获语义全真）；IME 组合事件无原生模拟，
-用 `eval` 派发但**提交必须走真实键盘**；截图取证用 `screenshot` 动作。
+## 选择场景与环境
 
-## 起栈（一条命令）
+先对应改动选择下表场景；共享布局、消息生命周期等横跨多条链路的修改，再覆盖相关组合。沿用仓库现有回放或夹具，新增输入用临时测试会话。
 
-```
-cd packages/app && bun run dev        # 引擎 serve :4097（--cors）+ vite :5173
-```
+| 改动面 | 检查场景 |
+| --- | --- |
+| 会话、模式、布局所有权 | 长会话 A → B → A，必要时 Code ↔ Chat |
+| 消息流、Markdown、工具输出 | 连续输出、工具段与正文交替、完成收尾 |
+| 输入、提交、快捷键 | 普通输入、IME 组合、提交与草稿恢复 |
+| 历史加载、虚拟列表 | 向上分页、阅读锚点、跳到最新 |
+| 面板尺寸、持久化 | 拖拽、键盘调整、折叠与重开 |
 
-- 栈就绪的标志：webqa `goto http://localhost:5173` 后 `observe` 能拿到会话列表。
-- 连接：web dev 是 http 直连模式；若 UI 首开要求连接地址，指向 `http://127.0.0.1:4097`。
-- 长会话数据：引擎读的是本机 `~/.redcode/data`，现存的实测长会话天然可用，优先挑
-  消息数最多、含工具调用与压缩边界的会话。
-- **收尾必清栈**：杀掉 dev.ts 起的两个子进程（4097/5173 是本机 dev 栈常驻占用惯例，
-  留着会撞下一批）。
+Web 页面使用 webqa；Electron 切换、窗口恢复、系统 IME 或桌面闪烁问题使用可见客户端。记录实际使用的环境。
 
-## 每步之前的取证钩子
+## 起栈与取证
 
-进页面后先装错误收集器，任何一件失败都要带着 console 证据说话：
+已有目标实例可用时直接连接。需要 app dev 栈时，在 `packages/app` 启动 `bun run dev`：引擎默认 `:4097`，Vite 默认 `:5173`。先核对端口归属，记录本次启动的进程；结束时只清理这些进程。
 
-```js
-// eval:
-window.__rcErrors = [];
-window.addEventListener("error", e => window.__rcErrors.push(String(e.message)));
-```
+webqa 打开 `http://localhost:5173`，必要时将连接地址设为 `http://127.0.0.1:4097`。页面就绪后观察当前 DOM，再选择目标控件；旧选择器失效时查实际编辑器或把手，不绕过组件状态直接改业务数据。
 
-## 五件套（全过才算过）
+收集浏览器错误与失败时的截图、目标状态。使用现有错误日志；需要临时监听时记录 `error` 和 `unhandledrejection`。定位布局或滚动跳变时记录元素位置、尺寸与滚动值；闪烁和白屏用可见操作或连续帧观察。
 
-1. **长会话切换**：`observe` 拿会话列表 refs → `click` 切到长会话 A → 再切 B → 切回 A。
-   判定：切回后最后一条消息节点存在（eval 查 DOM）、无 >2s 白屏（前后 `screenshot` 对比）、
-   `window.__rcErrors` 为空。
+## 场景要点
 
-2. **连续流式输出**：在会话里发一条会长输出的问题（如「复述 README.md 全文」），
-   eval 轮询最后一条消息 textContent 长度（`observe`/`waitFor` 配合）。
-   判定：长度单调增长、无重复渲染块、流结束后 UI 收尾状态正确（无永久 spinner）。
+### 会话与模式切换
 
-3. **IME 组合输入**：webqa 无原生 IME，组合事件用 eval 派发，但**文本落地与提交必须走
-   真实链路**——直接 `el.value +=` 不触发 input 事件，SolidJS 受控输入根本看不见，测的是
-   假链路。正确序列：
-   ```js
-   // eval: 组合阶段（此期间消息计数必须不变）
-   const el = document.querySelector("[data-component='chat-input'] textarea, textarea");
-   el.focus();
-   const fire = (t, data) => el.dispatchEvent(new CompositionEvent(t, { data }));
-   fire("compositionstart", "");
-   fire("compositionupdate", "zhon");
-   fire("compositionupdate", "中");
-   // eval: 组合文本落地——原生 setter + input 事件，受控状态才会更新
-   const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-   set.call(el, "中文");
-   el.dispatchEvent(new Event("input", { bubbles: true }));
-   fire("compositionend", "中文");
-   ```
-   然后用 webqa `press`（真实键盘）发 **Enter** 提交。
-   判定：组合期间消息计数不变；Enter 后消息**恰好 +1**（不多不少）；新消息文本
-   === "中文"；输入框复位为空、无残留重复字符。
+选含工具调用与压缩边界的长会话，切 A → B → A。检查内容归属、加载状态、阅读位置与输入草稿；观察切换过程是否出现空白、闪烁或布局跳变。跨模式改动包含 Code ↔ Chat 的同类检查。
 
-4. **历史分页**：打开长会话 → eval 把消息容器 `scrollTop = 0` 触发向上分页 →
-   `waitFor` 消息计数增长。判定：分页加载无跳变、无重复消息（按消息 id 计数去重）、
-   加载后滚动位置不飞。
+### 流式输出
 
-5. **面板拖拽**：目标是 `[data-component="resize-handle"]`（侧栏/文件树/终端的把手，
-   `data-edge` 可区分）。**必须用 webqa `drag` 动作**（真实鼠标管道）——合成
-   PointerEvent 不建立活动指针，把手组件的 `setPointerCapture` 会抛 NotFoundError，
-   即使没抛也证明不了真实拖拽。坐标从 `screenshot` 上量（1 截图像素 = 1 CSS 像素）：
-   ```
-   drag: x=600, y=200, x2=400, y2=200   # start 边向内拖 = 收窄
-   ```
-   判定：拖拽中布局即时变化（eval 读面板宽度）、松手后刷新页面宽度仍保持（持久化）、
-   终端把手拖过折叠阈值（拖到 <50px）触发整面板收起、`window.__rcErrors` 无
-   pointer capture 报错。
+使用已知输出的回放或一条有限长度的测试请求。检查同一消息中的正文与工具段顺序、完整性、重复块，以及结束后的 spinner、按钮和滚动跟随状态。输出完成后继续切换或展开相关块，检查最终渲染。
 
-## 附加场景（触及对应改动面时加测）
+### 输入与 IME
 
-- **把手键盘操作**：eval `h.focus()` 后 `press` ArrowLeft/ArrowRight——start 边把手上
-  ArrowRight 应**收窄**（与拖拽同向，`492d6a82` 回归锚）。
-- **命令面板**：调出 `/command` 面板，等命令列表渲染——不得出现「无法重新加载」toast
-  （`c953631a`）。
-- **思考块**：对带推理的回复断言思考折叠块存在、正文无字面 `</think>`、无尾部
-  summary 标记（`e549e758`）。
+按当前编辑器类型走真实输入链：textarea 的值更新须触发 input；contenteditable 使用现有输入驱动与事件链，不套用 textarea 的 value setter。
 
-## 边界与纪律
+检查组合输入期间 Enter 不发送；组合结束后用真实键盘 Enter 提交，消息恰好增加一条，文本完整且输入框正确复位。webqa 的合成 CompositionEvent 用于检查前端事件处理；修改系统输入法相关行为时，在可见客户端再走一次实际中文输入。
 
-- 本 skill 是人工验收的自动化等价物，**不是** E2E 测试套件；五件套通过 ≠ 全量回归。
-- 任何一件失败：先取证（screenshot + `window.__rcErrors` + eval 读到的状态值）再报，
-  按仓库规矩走 diagnose 闭环，不带证据不猜根因。
-- 结果写进批次报告；同一批多次跑注意 dev 栈可能残留（起栈前先查 4097/5173 是否被占）。
+### 历史分页
+
+在长会话中选一个可辨认的消息作为阅读锚点，记录其相对视口位置，再向上翻页。检查新增历史、消息去重、锚点位置及跳到最新。虚拟列表可能回收 DOM，按消息 ID 与实际可见内容核对，不要求 DOM 节点总数持续增长。
+
+### 面板调整
+
+从当前 DOM 定位 resize handle，用真实鼠标拖拽验证 pointer capture、即时布局与松手结果；坐标按当前视口确定。涉及持久化时再重开面板或页面；涉及折叠阈值时检查收起和恢复。键盘支持改动还要检查焦点与方向键是否与拖拽方向一致。
+
+## 按需补充
+
+- 命令面板：打开并等待命令列表，检查加载失败反馈和选择动作。
+- 思考块：检查展开／折叠、正文与思考分离，以及流结束后的内容完整性。
+- 桌面生命周期：在相关改动中检查最小化／恢复、连接中断／恢复、失败后的重试。
+
+发现失败时留下复现动作、截图或连续帧、错误日志及关键状态，再沿故障链定位。交付说明实际检查的场景和结果；已通过且相关输入未变的场景不重复执行。
