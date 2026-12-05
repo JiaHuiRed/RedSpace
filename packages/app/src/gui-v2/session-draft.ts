@@ -121,12 +121,32 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
 
 export function writeStoredSend(key: string, value: StoredSend | undefined) {
   try {
-    if (typeof localStorage === "undefined") return
+    if (typeof localStorage === "undefined") return false
     if (value) localStorage.setItem(key, JSON.stringify(value))
     else localStorage.removeItem(key)
+    return true
   } catch {
     // 存储失败只影响刷新取回，不影响本次发送。
+    return false
   }
+}
+
+// 同一文档里已挂载的同桶读者靠这条广播刷新内存态。监听方只读自己的桶，
+// 不发起网络请求也不重发；跨窗口（storage 事件）不在本机制的范围内。
+const DRAFT_CHANGE_EVENT = "RedCode:gui-v2:draft-change"
+
+export function notifyDraftChange(bucket: string) {
+  if (typeof window === "undefined") return
+  window.dispatchEvent(new CustomEvent(DRAFT_CHANGE_EVENT, { detail: bucket }))
+}
+
+export function onDraftChange(bucket: string, listener: () => void) {
+  if (typeof window === "undefined") return () => {}
+  const onEvent = (event: Event) => {
+    if (event instanceof CustomEvent && event.detail === bucket) listener()
+  }
+  window.addEventListener(DRAFT_CHANGE_EVENT, onEvent)
+  return () => window.removeEventListener(DRAFT_CHANGE_EVENT, onEvent)
 }
 
 function draftSession(value: unknown): DraftSession | undefined {

@@ -1,4 +1,4 @@
-import { beforeEach, expect, spyOn, test } from "bun:test"
+import { beforeEach, expect, spyOn, test, vi } from "bun:test"
 import type { Event, Message, OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -1513,7 +1513,10 @@ function makeDraftSession(id: string, input: DraftCreatePayload = {}): Session {
 type DraftLookup = { info: Message; parts: Part[] } | undefined
 
 function makeDraftClient(handlers: {
-  create?: (payload: DraftCreatePayload) => Session | undefined | Promise<Session | undefined>
+  create?: (
+    payload: DraftCreatePayload,
+    options?: { signal?: AbortSignal },
+  ) => Session | undefined | Promise<Session | undefined>
   get?: (sessionID: string) => Session | undefined | Promise<Session | undefined>
   prompt?: (payload: PromptPayload) => unknown | Promise<unknown>
   lookup?: (messageID: string) => DraftLookup | Promise<DraftLookup>
@@ -1530,9 +1533,9 @@ function makeDraftClient(handlers: {
   let sequence = 0
   const client = {
     session: {
-      create: async (payload: DraftCreatePayload) => {
+      create: async (payload: DraftCreatePayload, options?: { signal?: AbortSignal }) => {
         creates.push(payload)
-        const custom = await handlers.create?.(payload)
+        const custom = await handlers.create?.(payload, options)
         if (custom) {
           sessions.set(custom.id, custom)
           return { data: custom }
@@ -1917,6 +1920,28 @@ test("a Chat draft creates with the companion and never passes a Soul", async ()
   }
 })
 
+test("a mounted draft can still finish its authorized send when storage rejects writes", async () => {
+  resetDraftBucket()
+  const accepted = new Map<string, PromptPayload>()
+  const client = makeDraftClient({
+    prompt: (value) => accepted.set(value.messageID!, value),
+    lookup: (id) => accepted.has(id) ? storedDraftUser(accepted.get(id)!) : undefined,
+  })
+  const view = await mountDraft(client.client)
+  try {
+    using noStorage = spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError")
+    })
+    typeDraft(view.root, "confirm in memory")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "in-memory first send")
+    expect(client.creates).toHaveLength(1)
+    expect(client.prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
 test("a late first-send confirmation cannot clear a newer draft's prepared session or Soul", async () => {
   resetDraftBucket()
   const bucket = draftBucket()
@@ -1958,4 +1983,261 @@ test("a late first-send confirmation cannot clear a newer draft's prepared sessi
     model: { providerID: "prov", modelID: "m1" },
     agent: "plan",
   })
+})
+
+test("a late create from an abandoned first send cannot take over the same bucket's next send", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const creates: Array<(session: Session) => void> = []
+  const stored = new Map<string, PromptPayload>()
+  let confirmB = false
+  const draft = makeDraftClient({
+    create: () => new Promise<Session>((resolve) => creates.push(resolve)),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      if (!confirmB) return undefined
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "send A")
+  sendButton(first.root).click()
+  await waitFor(() => draft.creates.length === 1, "A create started")
+  first.dispose()
+
+  const second = await mountDraft(draft.client)
+  try {
+    // A 离页后同桶重挂：磁盘槽仍是 A 的 pending。
+    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "A pending after remount")
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A discarded")
+
+    typeDraft(second.root, "send B")
+    sendButton(second.root).click()
+    await waitFor(() => draft.creates.length === 2, "B create started")
+    creates[1]!(makeDraftSession("ses_b", { soul: "soul_b" }))
+    await waitFor(() => draft.prompts.length === 1, "B prompted with its confirmation pending")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
+    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+
+    // A 的原请求在 30 秒期限内返回：桶仍归 B 的未确认尝试，不得改写或交 A 的 prompt。
+    creates[0]!(makeDraftSession("ses_a", { soul: "soul_a" }))
+    await sleep(80)
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_b")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_b")
+    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+    expect(draft.prompts).toHaveLength(1)
+    expect(draft.prompts[0]!.sessionID).toBe("ses_b")
+    expect(second.created).toHaveLength(0)
+
+    confirmB = true
+    await waitFor(() => second.created.length === 1, "B completed normally")
+    expect(second.created[0]!.id).toBe("ses_b")
+    expect(draft.creates).toHaveLength(2)
+    expect(draft.prompts).toHaveLength(1)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("an explicitly discarded first send cannot record its late create or prompt", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const creates: Array<(session: Session) => void> = []
+  const draft = makeDraftClient({
+    create: () => new Promise<Session>((resolve) => creates.push(resolve)),
+    lookup: () => undefined,
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "abandoned")
+  sendButton(first.root).click()
+  await waitFor(() => draft.creates.length === 1, "create started")
+  first.dispose()
+
+  const second = await mountDraft(draft.client)
+  try {
+    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "pending after remount")
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "discarded")
+
+    creates[0]!(makeDraftSession("ses_a", { soul: "soul_a" }))
+    await sleep(80)
+    expect(draft.prompts).toHaveLength(0)
+    expect(localStorage.getItem(newDraftSessionKey(bucket))).toBeNull()
+    expect(localStorage.getItem(`${bucket}:soul`)).toBeNull()
+    expect(second.created).toHaveLength(0)
+    expect(draft.creates).toHaveLength(1)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("an undiscarded late first send still records its prepared session and unlocks a remounted reader", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const creates: Array<(session: Session) => void> = []
+  const stored = new Map<string, PromptPayload>()
+  let confirm = false
+  const draft = makeDraftClient({
+    create: () => new Promise<Session>((resolve) => creates.push(resolve)),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      if (!confirm) return undefined
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "slow first send")
+  sendButton(first.root).click()
+  await waitFor(() => draft.creates.length === 1, "create started")
+  first.dispose()
+
+  const second = await mountDraft(draft.client)
+  try {
+    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "pending after remount")
+    creates[0]!(makeDraftSession("ses_a", { soul: "soul_a" }))
+    await waitFor(() => draft.prompts.length === 1, "prompt submitted")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_a")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).soul).toBe("soul_a")
+    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_a")
+    expect(second.created).toHaveLength(0)
+
+    confirm = true
+    // 磁盘槽由旧实例清掉后，同桶重挂的读者只跟存储解锁，不重新取数或重发。
+    await waitFor(() => !second.root.querySelector('[data-slot="unconfirmed"]'), "remounted lock released")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.prompts).toHaveLength(1)
+    expect(second.created).toHaveLength(0)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a late session.get retry cannot overwrite a newer first send's prepared Soul", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  writeDraftSession(bucket, {
+    id: "ses_pre",
+    directory: draftDirectory,
+    projectID: draftOwner,
+    mode: "code",
+    soul: "soul_pre",
+  })
+  const gets: Array<(session: Session | undefined) => void> = []
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: () => undefined,
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "retry A")
+  sendButton(first.root).click()
+  await waitFor(() => draft.gets.length === 1, "A get started")
+  first.dispose()
+
+  const second = await mountDraft(draft.client)
+  try {
+    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "A pending after remount")
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A discarded")
+
+    typeDraft(second.root, "retry B")
+    sendButton(second.root).click()
+    await waitFor(() => draft.gets.length === 2, "B get started")
+    gets[1]!(makeDraftSession("ses_pre", { soul: "soul_b" }))
+    await waitFor(() => draft.prompts.length === 1, "B prompted")
+    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+
+    gets[0]!(makeDraftSession("ses_pre", { soul: "soul_a" }))
+    await sleep(80)
+    expect(localStorage.getItem(`${bucket}:soul`)).toBe("soul_b")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_pre")
+    expect(draft.prompts).toHaveLength(1)
+    expect(draft.prompts[0]!.sessionID).toBe("ses_pre")
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a late 404 for a prepared session cannot clear a newer first send's prepared session", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  writeDraftSession(bucket, {
+    id: "ses_pre",
+    directory: draftDirectory,
+    projectID: draftOwner,
+    mode: "code",
+    soul: "soul_pre",
+  })
+  const gets: Array<(session: Session | undefined) => void> = []
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    get: () => new Promise<Session | undefined>((resolve) => gets.push(resolve)),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: () => undefined,
+  })
+  const first = await mountDraft(draft.client)
+  typeDraft(first.root, "retry A")
+  sendButton(first.root).click()
+  await waitFor(() => draft.gets.length === 1, "A get started")
+  first.dispose()
+
+  const second = await mountDraft(draft.client)
+  try {
+    await waitFor(() => !!second.root.querySelector('[data-slot="unconfirmed"]'), "A pending after remount")
+    ;(second.root.querySelector('[data-action="discard-send"]') as HTMLButtonElement).click()
+    await waitFor(() => localStorage.getItem(newDraftAttemptKey(bucket)) === null, "A discarded")
+
+    typeDraft(second.root, "retry B")
+    sendButton(second.root).click()
+    await waitFor(() => draft.gets.length === 2, "B get started")
+    gets[1]!(undefined)
+    await waitFor(() => draft.prompts.length === 1, "B created instead of reusing the missing session")
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_draft_1")
+
+    gets[0]!(undefined)
+    await sleep(80)
+    expect(JSON.parse(localStorage.getItem(newDraftSessionKey(bucket))!).id).toBe("ses_draft_1")
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.prompts).toHaveLength(1)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("an unanswered first create is aborted at the 30 second deadline", async () => {
+  resetDraftBucket()
+  let signal: AbortSignal | undefined
+  const draft = makeDraftClient({
+    create: (_payload, options) => {
+      signal = options?.signal
+      return new Promise<never>(() => {})
+    },
+    lookup: () => undefined,
+  })
+  const view = await mountDraft(draft.client)
+  try {
+    vi.useFakeTimers()
+    typeDraft(view.root, "slow create")
+    sendButton(view.root).click()
+    expect(draft.creates).toHaveLength(1)
+    expect(signal).toBeDefined()
+    vi.advanceTimersByTime(30_000)
+    expect(signal!.aborted).toBe(true)
+  } finally {
+    vi.useRealTimers()
+    view.dispose()
+  }
 })
