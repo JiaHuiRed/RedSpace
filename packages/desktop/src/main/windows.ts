@@ -8,7 +8,7 @@ import { PINCH_ZOOM_ENABLED_KEY } from "./constants"
 import { resolveExternalURL } from "./external-url"
 import { exportDebugLogs, write as writeLog, writeCrashReport, writeResourceSnapshot } from "./logging"
 import { allowRendererPermissions } from "./renderer-permissions"
-import { isTrustedRendererUrl, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
+import { isTrustedRendererUrl, rendererEntry, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
 import { getStore } from "./store"
 import { createUnresponsiveSampler } from "./unresponsive"
 
@@ -168,7 +168,7 @@ export function createMainWindow() {
   })
 
   state.manage(win)
-  void win.loadURL(rendererPage("index.html"))
+  void win.loadURL(rendererPage(rendererEntry()))
   wireZoom(win)
 
   win.once("ready-to-show", () => {

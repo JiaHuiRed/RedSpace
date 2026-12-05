@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en" style="background-color: var(--background-base)">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RedSpace</title>
+    <link rel="icon" type="image/png" href="./favicon-96x96.png" sizes="96x96" />
+    <link rel="shortcut icon" href="./favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <meta name="theme-color" content="#f1efea" />
+    <script id="oc-theme-preload-script" src="./oc-theme-preload.js"></script>
+    <style>
+      /* Window chrome owned by the V2 renderer. The shell decides where the
+         slot goes; these buttons keep the same Windows look as V1. */
+      .rc-tl {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: none;
+        cursor: pointer;
+        padding: 0;
+        outline: none;
+        flex-shrink: 0;
+        margin: 0;
+        -webkit-app-region: no-drag;
+        transition: filter 0.15s;
+      }
+      .rc-tl:hover {
+        filter: brightness(0.75);
+      }
+      .rc-tc {
+        background: #ff5f56;
+      }
+      .rc-tm {
+        background: #ffbd2e;
+      }
+      .rc-tx {
+        background: #27c93f;
+      }
+      .rc-v2-window-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-left: 4px;
+        flex-shrink: 0;
+        -webkit-app-region: drag;
+      }
+      /* macOS draws its own traffic lights at x=12; reserve the same 84px V1
+         leaves so shell content never sits underneath them. */
+      html[data-os="macos"] .gui-v2-header {
+        padding-left: var(--rc-v2-mac-inset, 84px);
+      }
+    </style>
+  </head>
+  <body class="antialiased overscroll-none text-12-regular overflow-hidden">
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root" class="flex flex-col h-dvh"></div>
+    <script src="./v2.tsx" type="module"></script>
+  </body>
+</html>
