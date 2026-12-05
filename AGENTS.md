@@ -22,7 +22,7 @@
 
 # 构建与验证
 
-- **类型检查**：在实际受影响的 package 目录运行 `bun run typecheck`。核心包使用 `script/typecheck.ts`，内存不足或 tsgo 崩溃时回退 TypeScript 5.x。
+- **类型检查**：在受影响的 package 目录运行 `bun run typecheck`。核心包默认用 TypeScript 5.x 增量检查；仅在 `REDCODE_TYPECHECK_TSGO=1` 且满足内存门槛时尝试 tsgo。tsgo 启动失败或崩溃时回退，类型错误直接报出。
 - **单测**：从 package 目录运行，使用完整文件路径过滤，避免触碰 live 配置。核心包的 `bun test` 加 `--timeout 30000`；各包的测试与构建命令见包级 AGENTS.md。
 - **子进程超时**：新增 `appProcess.run` 调用须显式传入 `timeout`，无需超时的调用在上一行注明 `// subprocess-timeout: none — <理由>`。门禁：`bun run check:subprocess-timeout`（pre-push）。
 - **HTTP API 覆盖**：新增端点在 `httpapi-exercise` 补对应场景；coverage 模式核对路由与场景（pre-push）。
@@ -47,17 +47,7 @@
 
 仅改测试样例或断言无需额外 typecheck；`packages/app/e2e/` 与 `packages/desktop/src/**/*.test.ts` 不在各自默认 typecheck 范围内。全量套件仅在用户要求或改动涉及全仓时运行。
 
-## 核心包测试 lane
-
-在 `packages/redspace/` 下运行：
-
-| lane | 命令 | 用途 |
-| --- | --- | --- |
-| unit | `bun run test` | 全量单进程顺序跑；排查全局态污染前用 `bun run script/lane-inventory.ts` 更新进程绑定文件清单 |
-| httpapi | `bun run test:httpapi` | 真服务器 coverage / auth / Effect；非 CI 且内存不足 32GB 时全量 Effect 跳过，可用 `script/httpapi-exercise.ts --mode effect --include <名>` 定向运行 |
-| 套件计时 | `bun run bench:test` | 全套件耗时，见 `perf/test-suite.md` |
-| 逐文件 profiler | `bun run profile:test` | 慢测试定位，支持 `TEST_PROFILE_GLOB` |
-| 性能预算 | `bun run bench:budget` | `filterCompactedEffect` 预算门禁，隔离临时 DB，先跑正负控制自检 |
+核心包全量测试、HTTP API 定向验证、慢测定位与性能预算见[核心包测试命令](packages/redspace/AGENTS.md#核心包测试命令)。
 
 # 本仓工程原则
 

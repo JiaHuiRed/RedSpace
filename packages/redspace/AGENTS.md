@@ -249,6 +249,18 @@ const table = sqliteTable("session", {
 - Test actual implementation, don't duplicate logic
 - Run from package dir, not repo root
 
+### 核心包测试命令
+
+在 `packages/redspace/` 下运行：
+
+| 用途 | 命令 | 说明 |
+| --- | --- | --- |
+| 全量单测 | `bun run test` | 单进程顺序运行；排查全局状态污染前，用 `bun run script/lane-inventory.ts` 列出依赖进程状态的测试文件 |
+| HTTP API | `bun run test:httpapi` | 真服务器 coverage / auth / Effect；非 CI 且内存不足 32 GiB 时跳过全量 Effect，单场景用 `bun run script/httpapi-exercise.ts --mode effect --include <场景名>` |
+| 套件计时 | `bun run bench:test` | 全套件耗时，见[测试套件性能记录](../../perf/test-suite.md) |
+| 慢测定位 | `bun run profile:test` | 按文件计时，用 `TEST_PROFILE_GLOB` 限定范围 |
+| 性能预算 | `bun run bench:budget` | 在隔离的临时数据库中检查 `filterCompactedEffect` 预算，先跑正负控制自检 |
+
 ## Type checking
 
 - `bun run typecheck` from package dirs, never raw `tsc`
