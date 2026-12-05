@@ -272,6 +272,7 @@ export function SessionReader(props: SessionReaderProps) {
   let draftDirty = false
   let draftTimer: ReturnType<typeof setTimeout> | undefined
   const [stuck, setStuck] = createSignal(stick)
+  const [latestFailed, setLatestFailed] = createSignal(false)
   let firstReady = false
   let autoFocused = false
   let lastTop = 0
@@ -491,11 +492,17 @@ export function SessionReader(props: SessionReaderProps) {
   async function jumpLatest() {
     const generation = ++readGeneration
     restoreRun = undefined
+    setLatestFailed(false)
     if (feed.newer) {
       try {
         await feed.loadLatest()
-      } catch {
-        // 保留现有窗口；用户可再点一次或在错误态里重试。
+      } catch (error) {
+        if (
+          !disposed &&
+          generation === readGeneration &&
+          !(error instanceof DOMException && error.name === "AbortError")
+        )
+          setLatestFailed(true)
         return
       }
     }
@@ -1153,7 +1160,15 @@ export function SessionReader(props: SessionReaderProps) {
             </button>
           </div>
         </Show>
-        <Show when={!stuck() && hasRows()}>
+        <Show when={latestFailed()}>
+          <div class="session-reader-overlay session-reader-overlay-error" data-slot="latest-error" role="alert">
+            <span>{t("reader.latestError")}</span>
+            <button type="button" class="gui-v2-button" onClick={() => void jumpLatest()}>
+              {t("retry")}
+            </button>
+          </div>
+        </Show>
+        <Show when={!stuck() && hasRows() && !latestFailed()}>
           <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
             {t("reader.latest")}
           </button>

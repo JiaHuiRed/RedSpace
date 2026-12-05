@@ -490,6 +490,27 @@ test("the newer gap is explicit and clears through loadLatest", async () => {
   }
 })
 
+test("a failed jump keeps the current row and only a successful retry follows the tail", async () => {
+  const restore = mockGeometry({ msg_here: [0, 1000] })
+  const feed = fakeFeed({ rows: [row("msg_here", "user", "Reading here")], newer: true })
+  const view = await mount(feed)
+  try {
+    const viewport = view.root.querySelector<HTMLElement>('[data-slot="viewport"]')!
+    scroll(viewport, 250)
+    using fail = spyOn(feed, "loadLatest").mockRejectedValueOnce(Error("unavailable"))
+    view.root.querySelector<HTMLButtonElement>('[data-slot="newer"]')!.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="latest-error"]'), "latest retry")
+    expect(viewport.scrollTop).toBe(250)
+    expect(lastFeedOptions?.following?.()).toBe(false)
+    view.root.querySelector<HTMLButtonElement>('[data-slot="latest-error"] button')!.click()
+    await waitFor(() => lastFeedOptions?.following?.() === true, "a confirmed tail")
+    expect(view.root.querySelector('[data-slot="latest-error"]')).toBeNull()
+  } finally {
+    view.dispose()
+    restore()
+  }
+})
+
 test("fold state and reading intent survive leaving and reopening the session", async () => {
   const first = await mount(fakeFeed({ rows }))
   const reasoningToggle = first.root.querySelector(

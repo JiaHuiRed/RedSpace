@@ -24,6 +24,26 @@ const settleMicrotasks = async (turns = 32) => {
   for (let index = 0; index < turns; index++) await Promise.resolve()
 }
 
+// 模拟 fetch 的取消语义：真实 signal 一旦 abort，挂起的读取立即以 AbortError 结束。
+function rejectOnAbort(signal: AbortSignal | undefined) {
+  return new Promise<never>((_, reject) => {
+    const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    if (signal?.aborted) {
+      abort()
+      return
+    }
+    signal?.addEventListener("abort", abort, { once: true })
+  })
+}
+
+async function settled<T>(promise: Promise<T>): Promise<{ value?: T; error?: unknown }> {
+  try {
+    return { value: await promise }
+  } catch (error) {
+    return { error }
+  }
+}
+
 async function waitFor(assertion: () => boolean, timeout = 3000) {
   const started = Date.now()
   while (Date.now() - started < timeout) {
@@ -722,6 +742,268 @@ describe("createSessionFeed", () => {
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
     expect(harness.feed.rows[0]!.parts.map((item) => item.id)).toEqual(["prt_1"])
     expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "fresh" })
+    harness.dispose()
+  })
+
+  test("jump to latest aborts an in-flight fallback snapshot and reads without the old response", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const initial = [
+      { info: message("ses_feed", "msg_1", "user", 100), parts: [] },
+      { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] },
+    ]
+    const fresh = [{ info: message("ses_feed", "msg_3", "assistant", 300), parts: [] }]
+    let reset = false
+    let phase: "catchup" | "latest" = "catchup"
+    let catchupSignal: AbortSignal | undefined
+    let latestSignal: AbortSignal | undefined
+    let catchupStarted!: () => void
+    let resolveLatest!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    const catchupRead = new Promise<void>((resolve) => {
+      catchupStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => {
+        if (reset && query.after !== "-1") {
+          reset = false
+          const cursor = Number(query.after)
+          return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+        }
+        return journal.page(query)
+      },
+      messages: (query, request) => {
+        if (query.limit === 40) return Promise.resolve(page(initial))
+        if (phase === "catchup") {
+          catchupSignal = request?.signal
+          catchupStarted()
+          return rejectOnAbort(request?.signal)
+        }
+        latestSignal = request?.signal
+        return new Promise((resolve) => {
+          resolveLatest = resolve
+        })
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    reset = true
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await catchupRead
+    expect(catchupSignal?.aborted).toBe(false)
+
+    const jump = harness.feed.loadLatest()
+    expect(catchupSignal?.aborted).toBe(true)
+    phase = "latest"
+    await waitFor(() => latestSignal !== undefined)
+    expect(latestSignal?.aborted).toBe(false)
+
+    resolveLatest(page(fresh))
+    const result = await settled(jump)
+    expect(result.error).toBeUndefined()
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_3"])
+    expect(harness.feed.newer).toBe(false)
+    harness.dispose()
+  })
+
+  test("jump to latest aborts an in-flight retained snapshot message read", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history: Row[] = Array.from({ length: 502 }, (_, index) => ({
+      info: message(
+        "ses_feed",
+        `msg_${String(index + 1).padStart(3, "0")}`,
+        (index + 1) % 2 === 0 ? "assistant" : "user",
+        100 + index,
+      ),
+      parts: [],
+    }))
+    let reset = false
+    let retainedSignal: AbortSignal | undefined
+    let latestCalls = 0
+    let retainedStarted!: () => void
+    const retainedRead = new Promise<void>((resolve) => {
+      retainedStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => {
+        if (reset && query.after !== "-1") {
+          reset = false
+          const cursor = Number(query.after)
+          return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+        }
+        return journal.page(query)
+      },
+      messages: (query) => {
+        if (query.limit === 40) return Promise.resolve(page(history.slice(100, 500), "older"))
+        if (query.before) return Promise.resolve(page(history.slice(40, 101), "older2"))
+        latestCalls += 1
+        return Promise.resolve(page(history.slice(500, 502)))
+      },
+      message: (_messageID, signal) => {
+        retainedSignal = signal
+        retainedStarted()
+        return rejectOnAbort(signal)
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    await harness.feed.loadOlder()
+    await waitFor(() => harness.feed.newer)
+
+    reset = true
+    harness.stream()!.push("/gui-v2/session-feed", connected())
+    await retainedRead
+    expect(retainedSignal?.aborted).toBe(false)
+
+    const jump = harness.feed.loadLatest()
+    expect(retainedSignal?.aborted).toBe(true)
+    const result = await settled(jump)
+    expect(result.error).toBeUndefined()
+    expect(latestCalls).toBe(1)
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_501", "msg_502"])
+    harness.dispose()
+  })
+
+  test("a superseded latest read rejects and its late page cannot commit", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const initial = [
+      { info: message("ses_feed", "msg_1", "user", 100), parts: [] },
+      { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] },
+    ]
+    let latestCalls = 0
+    let firstSignal: AbortSignal | undefined
+    let secondSignal: AbortSignal | undefined
+    let resolveFirst!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let resolveSecond!: (value: { data: Row[]; response: { headers: Headers } }) => void
+    let secondStarted!: () => void
+    const secondRead = new Promise<void>((resolve) => {
+      secondStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: (query, request) => {
+        if (query.limit === 40) return Promise.resolve(page(initial))
+        latestCalls += 1
+        if (latestCalls === 1) {
+          firstSignal = request?.signal
+          return new Promise((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        secondSignal = request?.signal
+        secondStarted()
+        return new Promise((resolve) => {
+          resolveSecond = resolve
+        })
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    const first = harness.feed.loadLatest()
+    await waitFor(() => firstSignal !== undefined)
+    const second = harness.feed.loadLatest()
+    expect(firstSignal?.aborted).toBe(true)
+
+    resolveFirst(page([{ info: message("ses_feed", "msg_late", "assistant", 900), parts: [] }]))
+    const firstResult = await settled(first)
+    expect((firstResult.error as Error | undefined)?.name).toBe("AbortError")
+    await secondStarted
+    // 旧页没有提交：仍是最初的窗口，第二个读取还没返回。
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+    expect(secondSignal?.aborted).toBe(false)
+
+    resolveSecond(page([{ info: message("ses_feed", "msg_fresh", "assistant", 1000), parts: [] }]))
+    const secondResult = await settled(second)
+    expect(secondResult.error).toBeUndefined()
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_fresh"])
+    harness.dispose()
+  })
+
+  test("repeated jump-to-latest requests respect the queued generation", async () => {
+    const journal = createJournal()
+    journal.advance(0)
+    const history: Row[] = Array.from({ length: 100 }, (_, index) => ({
+      info: message("ses_feed", `msg_${String(index).padStart(3, "0")}`, index % 2 === 0 ? "user" : "assistant", 100 + index),
+      parts: [],
+    }))
+    const fresh = [{ info: message("ses_feed", "msg_500", "assistant", 900), parts: [] }]
+    let latestCalls = 0
+    let olderStarted!: () => void
+    const olderRead = new Promise<void>((resolve) => {
+      olderStarted = resolve
+    })
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: (query, request) => {
+        if (query.before) {
+          olderStarted()
+          return rejectOnAbort(request?.signal)
+        }
+        if (query.limit === 40) return Promise.resolve(page(history.slice(60), "older"))
+        latestCalls += 1
+        return Promise.resolve(page(fresh))
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready" && harness.feed.more)
+    const older = harness.feed.loadOlder()
+    await olderRead
+    const first = harness.feed.loadLatest()
+    const second = harness.feed.loadLatest()
+    await older
+    const firstResult = await settled(first)
+    const secondResult = await settled(second)
+
+    // 被新意图取代的排队任务不能自行替换窗口。
+    expect(latestCalls).toBe(1)
+    expect((firstResult.error as Error | undefined)?.name).toBe("AbortError")
+    expect(secondResult.error).toBeUndefined()
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_500"])
+    harness.dispose()
+  })
+
+  test("a failed latest read keeps the held window and newer, and can be retried", async () => {
+    const journal = createJournal()
+    journal.advance(1)
+    const history: Row[] = Array.from({ length: 502 }, (_, index) => ({
+      info: message(
+        "ses_feed",
+        `msg_${String(index + 1).padStart(3, "0")}`,
+        (index + 1) % 2 === 0 ? "assistant" : "user",
+        100 + index,
+      ),
+      parts: [],
+    }))
+    let fail = false
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (query) => {
+        if (query.limit === 40) return page(history.slice(100, 500), "older")
+        if (query.before) return page(history.slice(40, 101), "older2")
+        if (fail) throw new Error("offline")
+        return page(history.slice(500, 502))
+      },
+    })
+
+    await waitFor(() => harness.feed.status === "ready")
+    await harness.feed.loadOlder()
+    await waitFor(() => harness.feed.newer)
+    const before = harness.feed.rows.map((row) => row.info.id)
+    expect(before[0]).toBe("msg_041")
+    expect(before.at(-1)).toBe("msg_440")
+
+    fail = true
+    const failed = await settled(harness.feed.loadLatest())
+    expect((failed.error as Error | undefined)?.message).toBe("offline")
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(before)
+    expect(harness.feed.newer).toBe(true)
+
+    fail = false
+    const retried = await settled(harness.feed.loadLatest())
+    expect(retried.error).toBeUndefined()
+    expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_501", "msg_502"])
+    expect(harness.feed.newer).toBe(false)
     harness.dispose()
   })
 

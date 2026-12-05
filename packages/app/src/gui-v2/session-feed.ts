@@ -158,6 +158,8 @@ export function createSessionFeed(
   let olderPromise: Promise<void> | undefined
   let catchUpRun: { controller: AbortController } | undefined
   let catchUpQueued = false
+  // “回最新”的意图代次：排队中的旧意图被后一次点击取代后必须作废，不能自行替换窗口。
+  let latestIntent = 0
 
   // 串行读所有权：补拉（changes→快照→逐条→apply）和分页/回底部互斥，
   // 权威写入永不交错，避免一次旧页提交清掉另一次读取的活动正文保护。
@@ -804,17 +806,18 @@ export function createSessionFeed(
   }
 
   const loadLatest = (): Promise<void> => {
-    if (disposed || !hasSnapshot) return Promise.resolve()
-    // 显式回到底部优先：驱逐在途旧页/补拉，迟到的响应不能越过这次意图。
+    if (disposed) return Promise.reject(abortError())
+    if (!hasSnapshot) return Promise.resolve()
+    // 显式回到底部优先：驱逐在途旧页/补拉/窗口读取（含 catchup 的快照 HTTP），
+    // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
+    const intent = ++latestIntent
     olderReads.abort()
     catchUpRun?.controller.abort()
+    windowReads.abort()
     return exclusive(async () => {
-      if (disposed) return
-      try {
-        await snapshotWindow("replace", () => !disposed)
-      } catch {
-        // 失败保留现有窗口，newer 仍可再次触发。
-      }
+      // 同一批排队里的旧意图已被后一次“回最新”取代，不能再替换窗口。
+      if (disposed || intent !== latestIntent) throw abortError()
+      await snapshotWindow("replace", () => !disposed && intent === latestIntent)
       requestCatchUp()
     })
   }
