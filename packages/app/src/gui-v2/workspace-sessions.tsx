@@ -1,6 +1,6 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createEffect, createSignal, For, lazy, Match, on, onCleanup, Show, Suspense, Switch } from "solid-js"
+import { createEffect, createSignal, For, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { sessionTitle } from "@/utils/session-title"
@@ -12,7 +12,7 @@ import type { RegisterHandoff } from "./handoff"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
-export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string }
+export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string; sandboxes?: string[] }
 export type AttachmentWriter = (directory: string, filename: string, data: Uint8Array) => Promise<string>
 type Location = { mode: ProductMode; ownerID?: string; sessionID?: string }
 export type WorkspaceLink = { location: Location; explicit: boolean }
@@ -93,6 +93,8 @@ export function WorkspaceSessions(props: {
   sessionID?: string
   // index 归一后的精确草稿目录（folder token 不解码）；缺省用 owner.directory。
   draftDirectory?: string
+  homeContext?: () => JSX.Element
+  onDirectory?: (directory: string | undefined) => void
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onSessionMissing?: (sessionID: string) => void
@@ -125,6 +127,10 @@ export function WorkspaceSessions(props: {
     return own && pathKey(own) !== pathKey("/") ? own : undefined
   }
   const draftMode = () => isNewSessionRoute(props.sessionID)
+  let mounted = true
+  onCleanup(() => {
+    mounted = false
+  })
   let handoff:
     | { id: string; value: string; start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] }
     | undefined
@@ -132,9 +138,11 @@ export function WorkspaceSessions(props: {
   const stillOnDraft = (directory: string) => {
     const current = workspaceLocation(location.hash)
     return (
+      mounted &&
       current.mode === props.mode &&
-      current.ownerID === props.owner.id &&
-      isNewSessionRoute(current.sessionID) &&
+      (props.homeContext
+        ? !current.ownerID
+        : current.ownerID === props.owner.id && isNewSessionRoute(current.sessionID)) &&
       pathKey(draftDirectory() ?? "") === pathKey(directory)
     )
   }
@@ -311,25 +319,29 @@ export function WorkspaceSessions(props: {
     if (!row) return undefined
     return sessionDisplayTitle(titles()[row.id] || row.title)
   }
+  createEffect(() => props.onDirectory?.(session()?.directory ?? draftDirectory()))
+  onCleanup(() => props.onDirectory?.(undefined))
   return (
     <>
-      <nav class="gui-v2-crumbs" aria-label={t("sessions.location")}>
-        <a href={workspaceHref(props.mode)}>{t(props.mode === "code" ? "mode.code" : "mode.chat")}</a>
-        <span aria-hidden="true">/</span>
-        <Show when={props.sessionID} fallback={<span aria-current="page">{props.owner.title}</span>}>
-          <a href={workspaceHref(props.mode, props.owner.id)}>{props.owner.title}</a>
+      <Show when={!props.homeContext}>
+        <nav class="gui-v2-crumbs" aria-label={t("sessions.location")}>
+          <a href={workspaceHref(props.mode)}>{t(props.mode === "code" ? "mode.code" : "mode.chat")}</a>
+          <span aria-hidden="true">/</span>
+          <Show when={props.sessionID} fallback={<span aria-current="page">{props.owner.title}</span>}>
+            <a href={workspaceHref(props.mode, props.owner.id)}>{props.owner.title}</a>
+          </Show>
+        </nav>
+        <h1 class="gui-v2-title">
+          {titleValue() ||
+            (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
+        </h1>
+        <Show when={props.mode === "code" ? (session()?.directory ?? draftDirectory()) : undefined} keyed>
+          {(directory) => (
+            <p class="gui-v2-subtitle" data-slot="session-directory" title={directory}>
+              {directory}
+            </p>
+          )}
         </Show>
-      </nav>
-      <h1 class="gui-v2-title">
-        {titleValue() ||
-          (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
-      </h1>
-      <Show when={props.mode === "code" ? (session()?.directory ?? draftDirectory()) : undefined} keyed>
-        {(directory) => (
-          <p class="gui-v2-subtitle" data-slot="session-directory" title={directory}>
-            {directory}
-          </p>
-        )}
       </Show>
       <Switch>
         <Match when={view().kind === "loading"}>
@@ -480,6 +492,7 @@ export function WorkspaceSessions(props: {
                   mode={props.mode}
                   // 草稿目录来自 index 归一后的精确目录；`new` 不能当 sessionID 传给 reader。
                   directory={directory}
+                  homeContext={props.homeContext}
                   registerHandoff={props.registerHandoff}
                   writeAttachment={props.writeAttachment}
                   draft={{
@@ -509,6 +522,8 @@ export function WorkspaceSessions(props: {
                 mode={props.mode}
                 directory={row.directory}
                 sessionID={row.id}
+                session={row}
+                companionName={props.mode === "chat" ? props.owner.title : undefined}
                 desktop={props.desktop}
                 registerHandoff={props.registerHandoff}
                 agent={row.agent}

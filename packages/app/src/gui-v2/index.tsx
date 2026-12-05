@@ -6,11 +6,13 @@ import {
   createMemo,
   createSignal,
   For,
+  lazy,
   Match,
   on,
   onCleanup,
   onMount,
   Show,
+  Suspense,
   Switch,
   type JSX,
 } from "solid-js"
@@ -18,9 +20,12 @@ import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
-import { writeGuiV2Handoff, type ReaderHandoff } from "./handoff"
+import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff } from "./handoff"
 import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
+import { WorkspaceSplit } from "./workspace-split"
+import { workspaceAppearance } from "./workspace-settings-state"
+import type { HomeDraftTarget } from "./workbench-home-data"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
@@ -35,6 +40,8 @@ import {
 import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
+
+const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
 export type GuiV2ShellProps = DesktopLifecycle & {
   connect: () => Promise<OpencodeClient>
@@ -241,6 +248,13 @@ function readFolder(server: string, project: string, handle: string) {
   }
 }
 
+async function rememberFolder(server: string, project: string, directory: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(folderIdentity(directory)))
+  const handle = `new:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`
+  localStorage.setItem(folderKey(server, project, handle), directory)
+  return handle
+}
+
 function OpenFolder(props: {
   client: OpencodeClient
   serverKey: string
@@ -266,10 +280,8 @@ function OpenFolder(props: {
       if (!data?.id || !data.worktree || directory === "/") return void setState("error")
       if (data.id !== "global" && folderIdentity(data.worktree) === folderIdentity(directory))
         return props.opened(data.id, "new")
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(folderIdentity(directory)))
+      const handle = await rememberFolder(props.serverKey, data.id, directory)
       if (controller.signal.aborted) return
-      const handle = `new:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`
-      localStorage.setItem(folderKey(props.serverKey, data.id, handle), directory)
       props.opened(data.id, handle)
     } catch (error) {
       if (controller.signal.aborted) return
@@ -323,6 +335,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 返回 V1 只交接当前视图：Reader 上报同步事实（含未落盘输入），有内容先确认，
   // 没内容保持原来的一步返回。
   let readHandoff: (() => ReaderHandoff) | undefined
+  const registerHandoff: RegisterHandoff = (read) => {
+    readHandoff = read
+    return () => {
+      if (readHandoff === read) readHandoff = undefined
+    }
+  }
+  const [homeTarget, setHomeTarget] = createSignal<HomeDraftTarget>()
+  const [readerDirectory, setReaderDirectory] = createSignal<string>()
+  const inspectorScope = createMemo(() =>
+    JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
+  )
   const [handoff, setHandoff] = createSignal<ReaderHandoff>()
   const [handoffFailed, setHandoffFailed] = createSignal(false)
   let holdReader: ((change: () => void) => void) | undefined
@@ -349,12 +372,27 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 列表里有可显示的内容（可能是正在刷新或刷新失败的旧快照）。
   const loaded = () => "items" in list()
   const status = createMemo(() => list().status)
+  const codeHome = () => mode() === "code" && !route().ownerID
+  const wallpaper = createMemo(() =>
+    mode() === "chat" || (route().sessionID && !isNewSessionRoute(route().sessionID))
+      ? workspaceAppearance().chatBackground
+      : workspaceAppearance().homeBackground,
+  )
   const folderHandle = () =>
     route().mode === "code" && route().sessionID?.startsWith("new:") ? route().sessionID : undefined
   const draftDirectory = createMemo(() => {
     const handle = folderHandle()
     const id = route().ownerID
-    return props.chooseDirectory && handle && id ? readFolder(props.serverKey, id, handle) : undefined
+    if (!handle || !id) return
+    const directory = readFolder(props.serverKey, id, handle)
+    if (
+      directory &&
+      (props.chooseDirectory ||
+        items()
+          .find((item) => item.id === id)
+          ?.sandboxes?.includes(directory))
+    )
+      return directory
   })
   const owner = createMemo(() => {
     if (folderHandle() && !draftDirectory()) return
@@ -479,7 +517,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const next = workspaceLink(location.hash).location
     const changed = mode() !== next.mode
     // 草稿首发后转入真实会话：近期列表这时才有这一行。先记下再改路由。
-    const created = isNewSessionRoute(route().sessionID) && !!next.sessionID && !isNewSessionRoute(next.sessionID)
+    const created =
+      (isNewSessionRoute(route().sessionID) || (codeHome() && next.ownerID === homeTarget()?.ownerID)) &&
+      !!next.sessionID &&
+      !isNewSessionRoute(next.sessionID)
     batch(() => {
       setRoute(next)
       setPlace(
@@ -510,7 +551,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // F15：没有当前草稿/未确认发送时保持原来的一步返回；有内容先确认，
   // 凭条只存 locator，原稿仍留在 V2，不迁移、不清空、不重发。
   function returnToV1(confirmed = false) {
-    const current = route()
+    const current = codeHome() && homeTarget() ? { mode: mode(), ...homeTarget()! } : route()
     const facts = readHandoff?.()
     if (!facts || !current.ownerID || !current.sessionID) {
       writeGuiV2Handoff()
@@ -541,6 +582,24 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     }
     setHandoff(undefined)
     props.onReturn()
+  }
+
+  function folderButton() {
+    const choose = props.chooseDirectory
+    const sdk = client()
+    if (!choose || !sdk) return
+    return (
+      <OpenFolder
+        choose={choose}
+        client={sdk}
+        serverKey={props.serverKey}
+        unauthorized={() => setList({ status: "unauthorized" })}
+        opened={(id, draft) => {
+          location.hash = workspaceHref("code", id, draft)
+          if (!items().some((item) => item.id === id)) startLoad(sdk)
+        }}
+      />
+    )
   }
 
   onMount(() => {
@@ -609,165 +668,189 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
           retitled={retitled()}
         />
-        <main
-          data-workspace={mode()}
-          data-home={!route().ownerID || undefined}
-          data-reader={(!!route().sessionID && !!owner()) || undefined}
-          class="gui-v2-main"
+        <WorkspaceSplit
+          client={client()}
+          serverKey={props.serverKey}
+          directory={
+            codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
+          }
+          scope={inspectorScope()}
+          networkGeneration={props.networkGeneration}
+          preserve={(change) => (holdReader ? holdReader(change) : change())}
         >
-          <div class="gui-v2-content">
-            <Show when={props.sidecarFailure} keyed>
-              {(failure) => <SidecarNotice failure={failure} />}
-            </Show>
-            <Show
-              when={ownerKey()}
-              keyed
-              fallback={
-                <>
-                  <div class="gui-v2-home-head">
-                    <div class="gui-v2-heading">
-                      <h1 class="gui-v2-title" data-slot="mode-title">
-                        {t(mode() === "code" ? "catalog.workbench" : "catalog.people")}
-                      </h1>
-                      <p class="gui-v2-subtitle">{subtitle()}</p>
-                    </div>
-                    <Show when={mode() === "code" && !route().ownerID && status() === "ready" && props.chooseDirectory}>
-                      {(choose) => (
-                        <OpenFolder
-                          choose={choose()}
-                          client={client()!}
-                          serverKey={props.serverKey}
-                          unauthorized={() => setList({ status: "unauthorized" })}
-                          opened={(projectID, draft) => {
-                            location.hash = workspaceHref("code", projectID, draft)
-                            if (!items().some((item) => item.id === projectID)) startLoad(client()!)
-                          }}
-                        />
+          <main
+            data-workspace={mode()}
+            data-home={!route().ownerID || undefined}
+            data-reader={(!!route().sessionID && !!owner()) || undefined}
+            data-wallpaper={wallpaper() ? "" : undefined}
+            style={
+              wallpaper()
+                ? {
+                    "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
+                    "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
+                  }
+                : undefined
+            }
+            class="gui-v2-main"
+          >
+            <div class="gui-v2-content">
+              <Show when={props.sidecarFailure} keyed>
+                {(failure) => <SidecarNotice failure={failure} />}
+              </Show>
+              <Show
+                when={ownerKey()}
+                keyed
+                fallback={
+                  <>
+                    <Show when={!codeHome() || !loaded()}>
+                      <div class="gui-v2-home-head">
+                        <div class="gui-v2-heading">
+                          <h1 class="gui-v2-title" data-slot="mode-title">
+                            {t(mode() === "code" ? "catalog.workbench" : "catalog.people")}
+                          </h1>
+                          <p class="gui-v2-subtitle">{subtitle()}</p>
+                        </div>
+                      </div>
+                    </Show>
+                    <Show when={resumeTarget()}>
+                      {(target) => (
+                        <section class="gui-v2-resume" data-slot="resume">
+                          <button
+                            type="button"
+                            class="gui-v2-button"
+                            data-action="continue-last"
+                            onClick={() => continueLast(target().place)}
+                          >
+                            <Icon name="arrow-right" />
+                            {t("nav.resume")} <strong>{target().title}</strong>
+                          </button>
+                          <button
+                            type="button"
+                            class="gui-v2-dismiss"
+                            data-action="dismiss-resume"
+                            onClick={() => setResume(undefined)}
+                          >
+                            {t("nav.dismiss")}
+                          </button>
+                        </section>
                       )}
                     </Show>
-                  </div>
-                  <Show when={resumeTarget()}>
-                    {(target) => (
-                      <section class="gui-v2-resume" data-slot="resume">
-                        <button
-                          type="button"
-                          class="gui-v2-button"
-                          data-action="continue-last"
-                          onClick={() => continueLast(target().place)}
-                        >
-                          <Icon name="arrow-right" />
-                          {t("nav.resume")} <strong>{target().title}</strong>
-                        </button>
-                        <button
-                          type="button"
-                          class="gui-v2-dismiss"
-                          data-action="dismiss-resume"
-                          onClick={() => setResume(undefined)}
-                        >
-                          {t("nav.dismiss")}
-                        </button>
+                    <Show
+                      when={connection().status !== "error"}
+                      fallback={
+                        <section class="gui-v2-state" data-state="error" role="alert">
+                          <p class="gui-v2-message">{t("error.connection")}</p>
+                          <button class="gui-v2-button" data-action="retry" type="button" onClick={retry}>
+                            {t("retry")}
+                          </button>
+                        </section>
+                      }
+                    >
+                      <section
+                        class="gui-v2-panel"
+                        data-state={status()}
+                        aria-busy={status() === "loading" || status() === "refreshing"}
+                      >
+                        <Switch>
+                          <Match when={status() === "loading"}>
+                            <Loading />
+                          </Match>
+                          <Match when={status() === "unauthorized"}>
+                            <div class="gui-v2-state">
+                              {props.signIn ? (
+                                props.signIn(accept)
+                              ) : (
+                                <>
+                                  <p class="gui-v2-message" role="status">
+                                    {t("auth.reconnectHint")}
+                                  </p>
+                                  <button type="button" class="gui-v2-button" onClick={connect}>
+                                    {t("auth.reconnect")}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </Match>
+                          <Match when={status() === "error"}>
+                            <ListFailure onRetry={retry} />
+                          </Match>
+                          {/* 路由指向的工作区还不在快照里：刷新确认完仍没有才是已删除；快照过期时先报失败。 */}
+                          <Match when={route().ownerID && status() === "stale"}>
+                            <ListFailure onRetry={retry} />
+                          </Match>
+                          <Match when={route().ownerID}>
+                            <Show when={status() === "ready"} fallback={<Loading />}>
+                              <div class="gui-v2-state" role="alert">
+                                {t("sessions.ownerMissing")}
+                                <a href={workspaceHref(mode())}>{title()}</a>
+                              </div>
+                            </Show>
+                          </Match>
+                          <Match when={loaded()}>
+                            {/* 旧快照刷新失败：列表照常可用，失败与重试留在列表上方。 */}
+                            <Show when={status() === "stale"}>
+                              <ListFailure onRetry={retry} />
+                            </Show>
+                            <Show
+                              when={codeHome()}
+                              fallback={
+                                <Show
+                                  when={items().length === 0}
+                                  fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
+                                >
+                                  <p class="gui-v2-state" data-state="empty">
+                                    {empty()}
+                                  </p>
+                                </Show>
+                              }
+                            >
+                              <Suspense fallback={<Loading />}>
+                                <WorkbenchHome
+                                  client={client()!}
+                                  serverKey={props.serverKey}
+                                  projects={items()}
+                                  writeAttachment={props.writeAttachment}
+                                  folderButton={props.chooseDirectory ? folderButton : undefined}
+                                  readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}
+                                  rememberFolder={(id, directory) => rememberFolder(props.serverKey, id, directory)}
+                                  registerHandoff={registerHandoff}
+                                  onTarget={setHomeTarget}
+                                  onUnauthorized={() => setList({ status: "unauthorized" })}
+                                />
+                              </Suspense>
+                            </Show>
+                          </Match>
+                        </Switch>
                       </section>
+                    </Show>
+                  </>
+                }
+              >
+                {(_key) => (
+                  <Show when={client()} keyed>
+                    {(sdk) => (
+                      <WorkspaceSessions
+                        desktop={props}
+                        client={sdk}
+                        serverKey={props.serverKey}
+                        mode={mode()}
+                        owner={owner()!}
+                        sessionID={folderHandle() ? "new" : route().sessionID}
+                        draftDirectory={draftDirectory()}
+                        writeAttachment={props.writeAttachment}
+                        onUnauthorized={() => setList({ status: "unauthorized" })}
+                        onSessionMissing={forgetSession}
+                        onSessionTitle={(id, title) => setRetitled({ id, title })}
+                        registerHandoff={registerHandoff}
+                        onDirectory={setReaderDirectory}
+                      />
                     )}
                   </Show>
-                  <Show
-                    when={connection().status !== "error"}
-                    fallback={
-                      <section class="gui-v2-state" data-state="error" role="alert">
-                        <p class="gui-v2-message">{t("error.connection")}</p>
-                        <button class="gui-v2-button" data-action="retry" type="button" onClick={retry}>
-                          {t("retry")}
-                        </button>
-                      </section>
-                    }
-                  >
-                    <section
-                      class="gui-v2-panel"
-                      data-state={status()}
-                      aria-busy={status() === "loading" || status() === "refreshing"}
-                    >
-                      <Switch>
-                        <Match when={status() === "loading"}>
-                          <Loading />
-                        </Match>
-                        <Match when={status() === "unauthorized"}>
-                          <div class="gui-v2-state">
-                            {props.signIn ? (
-                              props.signIn(accept)
-                            ) : (
-                              <>
-                                <p class="gui-v2-message" role="status">
-                                  {t("auth.reconnectHint")}
-                                </p>
-                                <button type="button" class="gui-v2-button" onClick={connect}>
-                                  {t("auth.reconnect")}
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </Match>
-                        <Match when={status() === "error"}>
-                          <ListFailure onRetry={retry} />
-                        </Match>
-                        {/* 路由指向的工作区还不在快照里：刷新确认完仍没有才是已删除；快照过期时先报失败。 */}
-                        <Match when={route().ownerID && status() === "stale"}>
-                          <ListFailure onRetry={retry} />
-                        </Match>
-                        <Match when={route().ownerID}>
-                          <Show when={status() === "ready"} fallback={<Loading />}>
-                            <div class="gui-v2-state" role="alert">
-                              {t("sessions.ownerMissing")}
-                              <a href={workspaceHref(mode())}>{title()}</a>
-                            </div>
-                          </Show>
-                        </Match>
-                        <Match when={loaded()}>
-                          {/* 旧快照刷新失败：列表照常可用，失败与重试留在列表上方。 */}
-                          <Show when={status() === "stale"}>
-                            <ListFailure onRetry={retry} />
-                          </Show>
-                          <Show
-                            when={items().length === 0}
-                            fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
-                          >
-                            <p class="gui-v2-state" data-state="empty">
-                              {empty()}
-                            </p>
-                          </Show>
-                        </Match>
-                      </Switch>
-                    </section>
-                  </Show>
-                </>
-              }
-            >
-              {(_key) => (
-                <Show when={client()} keyed>
-                  {(sdk) => (
-                    <WorkspaceSessions
-                      desktop={props}
-                      client={sdk}
-                      serverKey={props.serverKey}
-                      mode={mode()}
-                      owner={owner()!}
-                      sessionID={folderHandle() ? "new" : route().sessionID}
-                      draftDirectory={draftDirectory()}
-                      writeAttachment={props.writeAttachment}
-                      onUnauthorized={() => setList({ status: "unauthorized" })}
-                      onSessionMissing={forgetSession}
-                      onSessionTitle={(id, title) => setRetitled({ id, title })}
-                      registerHandoff={(read) => {
-                        readHandoff = read
-                        return () => {
-                          if (readHandoff === read) readHandoff = undefined
-                        }
-                      }}
-                    />
-                  )}
-                </Show>
-              )}
-            </Show>
-          </div>
-        </main>
+                )}
+              </Show>
+            </div>
+          </main>
+        </WorkspaceSplit>
       </div>
     </ReaderReflow.Provider>
   )

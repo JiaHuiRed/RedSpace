@@ -1,0 +1,284 @@
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
+import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
+import { pathKey } from "@/utils/path-key"
+import type { RegisterHandoff } from "./handoff"
+import { guiV2Locale, t } from "./strings"
+import { filterWorkspaceCatalog } from "./workspace-catalog"
+import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
+import { WorkbenchBoard } from "./workbench-home-board"
+import { WorkbenchUsage } from "./workbench-home-usage"
+import {
+  directoryName,
+  greetingFor,
+  readHomePlace,
+  usableDirectory,
+  workbenchLabels,
+  writeHomePlace,
+  type HomeDraftTarget,
+} from "./workbench-home-data"
+import "./workbench-home.css"
+
+const copy = workbenchLabels(guiV2Locale)
+
+export function WorkbenchHome(props: {
+  client: OpencodeClient
+  serverKey: string
+  projects: WorkspaceEntry[]
+  folderButton?: () => JSX.Element
+  readFolder: (ownerID: string, handle: string) => string | undefined
+  rememberFolder: (ownerID: string, directory: string) => Promise<string>
+  writeAttachment?: AttachmentWriter
+  registerHandoff: RegisterHandoff
+  onTarget: (target: HomeDraftTarget | undefined) => void
+  onUnauthorized: () => void
+}) {
+  const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
+  const [menu, setMenu] = createSignal<"projects" | "trees">()
+  const [query, setQuery] = createSignal("")
+  const [branch, setBranch] = createSignal("")
+  const [folderError, setFolderError] = createSignal(false)
+  const greeting = greetingFor(guiV2Locale, new Date().getHours())
+  let region: HTMLDivElement | undefined
+  let trigger: HTMLButtonElement | undefined
+  let choiceGeneration = 0
+  const project = createMemo(
+    () =>
+      props.projects.find((item) => item.id === choice()?.projectID) ??
+      props.projects.find((item) => item.id !== "global" && usableDirectory(item.directory)) ??
+      props.projects[0],
+  )
+  const target = createMemo<HomeDraftTarget | undefined>(() => {
+    const owner = project()
+    if (!owner) return
+    const saved = choice()
+    if (saved?.projectID === owner.id && saved.sessionID?.startsWith("new:") && usableDirectory(saved.directory)) {
+      const granted = props.readFolder(owner.id, saved.sessionID)
+      if (granted === saved.directory && (props.folderButton || owner.sandboxes?.includes(granted)))
+        return { ownerID: owner.id, directory: granted, sessionID: saved.sessionID }
+    }
+    if (owner.id !== "global" && usableDirectory(owner.directory))
+      return { ownerID: owner.id, directory: owner.directory, sessionID: "new" }
+  })
+  const draftKey = createMemo(() => {
+    const value = target()
+    return value && JSON.stringify([value.ownerID, pathKey(value.directory)])
+  })
+  const matches = createMemo(() => filterWorkspaceCatalog(props.projects, query()))
+  const trees = createMemo(() => {
+    const owner = project()
+    return owner
+      ? [...new Set([owner.directory, ...(owner.sandboxes ?? []), target()?.directory].filter(usableDirectory))]
+      : []
+  })
+  createEffect(() => props.onTarget(target()))
+  onCleanup(() => {
+    choiceGeneration++
+    props.onTarget(undefined)
+  })
+  createEffect(
+    on(
+      () => target()?.directory,
+      (directory) => {
+        setBranch("")
+        if (!directory) return
+        const abort = new AbortController()
+        onCleanup(() => abort.abort())
+        void props.client.vcs.get({ directory }, { signal: abort.signal }).then(
+          ({ data }) => {
+            if (!abort.signal.aborted) setBranch(data?.branch ?? "")
+          },
+          () => {},
+        ) // The directory remains usable without Git metadata.
+      },
+    ),
+  )
+  function close(returnFocus = false) {
+    setMenu(undefined)
+    if (returnFocus) trigger?.focus({ preventScroll: true })
+  }
+  function toggle(next: "projects" | "trees", button: HTMLButtonElement) {
+    trigger = button
+    setQuery("")
+    setMenu(menu() === next ? undefined : next)
+  }
+  createEffect(() => {
+    if (!menu()) return
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !region?.contains(e.target)) close()
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close(true)
+    }
+    document.addEventListener("pointerdown", outside)
+    document.addEventListener("keydown", escape)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside)
+      document.removeEventListener("keydown", escape)
+    })
+  })
+  async function choose(owner: WorkspaceEntry, directory = owner.directory) {
+    const id = ++choiceGeneration
+    setFolderError(false)
+    close()
+    let sessionID = "new"
+    if (directory !== owner.directory) {
+      try {
+        sessionID = await props.rememberFolder(owner.id, directory)
+      } catch {
+        if (id === choiceGeneration) setFolderError(true)
+        return
+      }
+    }
+    if (id !== choiceGeneration) return
+    const next = { projectID: owner.id, directory, sessionID }
+    writeHomePlace(props.serverKey, next)
+    setChoice(next)
+  }
+  const projectControls = () => (
+    <div class="workbench-home-location" ref={region}>
+      <button
+        type="button"
+        class="workbench-home-trigger"
+        data-home-project=""
+        aria-expanded={menu() === "projects"}
+        title={copy.project}
+        onClick={(e) => toggle("projects", e.currentTarget)}
+      >
+        <Icon name="folder" />
+        <span>{project()?.title ?? copy.projects}</span>
+        <Icon name="chevron-down" />
+      </button>
+      <Show when={target()}>
+        <button
+          type="button"
+          class="workbench-home-trigger"
+          data-home-tree=""
+          aria-expanded={menu() === "trees"}
+          title={copy.worktree}
+          onClick={(e) => toggle("trees", e.currentTarget)}
+        >
+          <Icon name="branch" />
+          <span>{branch() || directoryName(target()!.directory)}</span>
+          <Icon name="chevron-down" />
+        </button>
+      </Show>
+      <Show when={menu() === "projects"}>
+        <section class="workbench-home-menu" aria-label={copy.projects}>
+          <input
+            type="search"
+            data-slot="workspace-search"
+            aria-label={t("catalog.search")}
+            placeholder={t("catalog.search")}
+            ref={(el) => queueMicrotask(() => el.isConnected && el.focus({ preventScroll: true }))}
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.isComposing && matches().length === 1) void choose(matches()[0]!)
+            }}
+          />
+          <div class="workbench-home-options">
+            <For each={matches()} fallback={<p data-state="no-matches">{t("catalog.noMatches")}</p>}>
+              {(item) => (
+                <div data-entry-id={item.id}>
+                  <button
+                    type="button"
+                    data-home-project-id={item.id}
+                    aria-pressed={item.id === project()?.id}
+                    title={item.directory}
+                    onClick={() => void choose(item)}
+                  >
+                    <strong>{item.title}</strong>
+                    <small>{item.directory}</small>
+                  </button>
+                  <a
+                    href={workspaceHref("code", item.id)}
+                    title={copy.openProject}
+                    aria-label={`${copy.openProject}: ${item.title}`}
+                  >
+                    <Icon name="arrow-right" />
+                  </a>
+                </div>
+              )}
+            </For>
+          </div>
+          {props.folderButton?.()}
+        </section>
+      </Show>
+      <Show when={menu() === "trees"}>
+        <section class="workbench-home-menu workbench-home-options" aria-label={copy.worktree}>
+          <For each={trees()}>
+            {(directory) => (
+              <button
+                type="button"
+                aria-pressed={target()?.directory === directory}
+                data-home-worktree={directory}
+                onClick={() => void choose(project()!, directory)}
+              >
+                <strong>
+                  {directory === project()!.directory ? copy.mainWorktree : directoryName(directory)}
+                  {target()?.directory === directory && branch() ? ` · ${branch()}` : ""}
+                </strong>
+                <small>{directory}</small>
+              </button>
+            )}
+          </For>
+        </section>
+      </Show>
+    </div>
+  )
+  return (
+    <section class="workbench-home" data-component="workbench-home" aria-label={t("catalog.workbench")}>
+      <section class="workbench-home-compose" aria-label={t("sessions.new")}>
+        <WordmarkV2 class="workbench-wordmark" />
+        <h1 data-slot="mode-title">{greeting}</h1>
+        <Show
+          when={draftKey()}
+          keyed
+          fallback={
+            <div class="workbench-home-empty" data-state="empty">
+              <p>{copy.noProjectHint}</p>
+              {props.projects.length ? projectControls() : null}
+              {props.folderButton?.()}
+            </div>
+          }
+        >
+          {(_scope) => (
+            <WorkspaceSessions
+              client={props.client}
+              serverKey={props.serverKey}
+              mode="code"
+              owner={project()!}
+              sessionID="new"
+              draftDirectory={target()!.directory}
+              homeContext={projectControls}
+              writeAttachment={props.writeAttachment}
+              registerHandoff={props.registerHandoff}
+              onUnauthorized={props.onUnauthorized}
+            />
+          )}
+        </Show>
+        <Show when={folderError()}>
+          <p role="alert">{copy.folderError}</p>
+        </Show>
+      </section>
+      <Show when={project()}>
+        <aside class="workbench-home-usage" aria-label={copy.usage}>
+          <WorkbenchUsage
+            client={props.client}
+            directory={target()?.directory ?? project()!.directory}
+            locale={guiV2Locale}
+            onUnauthorized={props.onUnauthorized}
+          />
+        </aside>
+        <WorkbenchBoard
+          client={props.client}
+          projectID={project()!.id}
+          directory={target()?.directory ?? project()!.directory}
+          onUnauthorized={props.onUnauthorized}
+        />
+      </Show>
+    </section>
+  )
+}

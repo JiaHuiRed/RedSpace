@@ -34,6 +34,7 @@
     "./fonts/*": "./src/assets/fonts/*",
     "./audio/*": "./src/assets/audio/*",
     "./v2/components/effort-slider-v2.jsx": "./src/v2/components/effort-slider-v2.tsx",
+    "./v2/components/wordmark-v2.jsx": "./src/v2/components/wordmark-v2.tsx",
     "./v2/*": "./src/v2/*"
   },
   "scripts": {

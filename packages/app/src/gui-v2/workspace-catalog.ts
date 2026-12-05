@@ -28,6 +28,7 @@ export function buildWorkspaceCatalog(projects: readonly Project[] | null | unde
       id: project.id,
       title: project.id === GLOBAL ? t("sessions.otherFolders") : project.name?.trim() || basename(project.worktree),
       directory: project.worktree,
+      ...(project.sandboxes?.length ? { sandboxes: project.sandboxes } : {}),
       detail: project.id === GLOBAL ? t("sessions.otherFoldersHint") : project.worktree,
     }))
 }
