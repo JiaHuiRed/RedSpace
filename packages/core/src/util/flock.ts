@@ -73,6 +73,15 @@ export namespace Flock {
     return value
   }
 
+  // Windows 上并发创建同一目录时 CreateDirectory 会报 ACCESS_DENIED（EPERM/EACCES），
+  // 不是 EEXIST；目录确实存在就按竞争处理，别把正常的锁争用当权限故障抛给上层。
+  async function contended(err: unknown, dir: string) {
+    const errCode = code(err)
+    if (errCode === "EEXIST") return true
+    if (errCode !== "EPERM" && errCode !== "EACCES") return false
+    return !!(await stats(dir))
+  }
+
   function sleep(ms: number, signal?: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
       if (signal?.aborted) {
@@ -153,7 +162,7 @@ export namespace Flock {
     try {
       await mkdir(lockDir, { mode: 0o700 })
     } catch (err) {
-      if (code(err) !== "EEXIST") {
+      if (!(await contended(err, lockDir))) {
         throw err
       }
 
@@ -165,8 +174,8 @@ export namespace Flock {
       try {
         await mkdir(breakerPath, { mode: 0o700 })
       } catch (claimErr) {
-        const errCode = code(claimErr)
-        if (errCode === "EEXIST") {
+        // 已存在（含 Windows 的并发 ACCESS_DENIED）说明别人正在清理。
+        if (await contended(claimErr, breakerPath)) {
           const breaker = await stats(breakerPath)
           if (breaker && wall() - breaker.mtimeMs > opts.staleMs) {
             await rm(breakerPath, { recursive: true, force: true }).catch(() => undefined)
@@ -174,6 +183,7 @@ export namespace Flock {
           return { acquired: false }
         }
 
+        const errCode = code(claimErr)
         if (errCode === "ENOENT" || errCode === "ENOTDIR") {
           return { acquired: false }
         }
@@ -193,7 +203,7 @@ export namespace Flock {
           await mkdir(lockDir, { mode: 0o700 })
         } catch (retryErr) {
           const errCode = code(retryErr)
-          if (errCode === "EEXIST" || errCode === "ENOTEMPTY") {
+          if (errCode === "ENOTEMPTY" || (await contended(retryErr, lockDir))) {
             return { acquired: false }
           }
           throw retryErr
