@@ -26,6 +26,7 @@ import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { SessionMessageContent } from "./session-content"
+import { readerWindow } from "./reader-window"
 import { createReaderTurns } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
@@ -315,6 +316,51 @@ export function SessionReader(props: SessionReaderProps) {
 
   let viewport: HTMLDivElement | undefined
   let content: HTMLDivElement | undefined
+  let rowList: HTMLDivElement | undefined
+  const rowWindow = readerWindow(
+    () => feed.rows,
+    (row) => row.info.id,
+  )
+  let windowFrame: number | undefined
+  let rowListWidth = 0
+
+  function refreshWindow(preserve = true) {
+    const element = viewport
+    const list = rowList
+    if (!element?.clientHeight || !list || props.desktop?.displayActive === false) return
+    const base = element.getBoundingClientRect().top
+    const anchor = !stick && preserve ? visibleAnchor() : undefined
+    const previousTop = element.scrollTop
+    rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight)
+    if (!anchor?.node.isConnected) return
+    const desired = anchor.contentTop - previousTop
+    const delta = anchor.node.getBoundingClientRect().top - base - desired
+    if (Math.abs(delta) < 1) return
+    element.scrollTop += delta
+    lastTop = element.scrollTop
+  }
+
+  function scheduleWindow() {
+    if (windowFrame !== undefined) return
+    windowFrame = requestAnimationFrame(() => {
+      windowFrame = undefined
+      if (!disposed && !prepending) refreshWindow()
+    })
+  }
+
+  // Locate loaded but unmounted messages by stable ID, then mount the destination before opening a tool.
+  function mountRow(id: string, offset = 0) {
+    const element = viewport
+    const list = rowList
+    const top = rowWindow.top(id)
+    if (!element || !list || top === undefined) return
+    if (!findRow(id)) {
+      element.scrollTop += list.getBoundingClientRect().top - element.getBoundingClientRect().top + top - offset
+      lastTop = element.scrollTop
+      refreshWindow(false)
+    }
+    return findRow(id)
+  }
   let draft = initialDraft
   let draftDirty = false
   let draftTimer: ReturnType<typeof setTimeout> | undefined
@@ -376,6 +422,9 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     if (!element || !stick || props.desktop?.displayActive === false) return
     element.scrollTop = element.scrollHeight
+    refreshWindow(false)
+    // Mounting estimated tail rows can resize or clamp the viewport synchronously.
+    element.scrollTop = element.scrollHeight
     lastTop = element.scrollTop
   }
 
@@ -416,6 +465,7 @@ export function SessionReader(props: SessionReaderProps) {
     if (top < lastTop - 2) setFollowing(false)
     else if (atBottom(element)) setFollowing(true)
     lastTop = top
+    refreshWindow()
     scheduleAnchor()
   }
 
@@ -427,6 +477,7 @@ export function SessionReader(props: SessionReaderProps) {
     for (const row of element.querySelectorAll<HTMLElement>('[data-slot="row"]')) {
       const rect = row.getBoundingClientRect()
       if (rect.bottom <= base + 1) continue
+      if (rect.top >= base + element.clientHeight && element.clientHeight > 0) break
       const id = row.dataset.rowId
       if (id) return { id, node: row, contentTop: rect.top - base + scrollTop }
     }
@@ -445,18 +496,20 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function jumpToRow(messageID: string, partID?: string) {
-    const row = findRow(messageID)
-    if (!row || !viewport) return
+    if (!viewport || rowWindow.top(messageID) === undefined) return
     readGeneration++
     restoreRun = undefined
     restoreTarget = undefined
     setFollowing(false)
+    const row = mountRow(messageID)
+    if (!row) return
     const tool =
       partID && [...row.querySelectorAll<HTMLElement>("[data-part-id]")].find((el) => el.dataset.partId === partID)
     if (tool) tool.querySelector<HTMLButtonElement>('.session-reader-toggle[aria-expanded="false"]')?.click()
     const target = tool || row
     viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
     lastTop = viewport.scrollTop
+    refreshWindow()
     rememberAnchor()
   }
 
@@ -488,11 +541,12 @@ export function SessionReader(props: SessionReaderProps) {
     for (let page = 0; ; page++) {
       await nextFrame()
       if (disposed || restoreRun !== run || !element) return
-      const node = findRow(target.id)
+      const node = mountRow(target.id, target.offset)
       if (node) {
         restoreRun = undefined
         element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
         lastTop = element.scrollTop
+        refreshWindow()
         rememberAnchor()
         return
       }
@@ -527,6 +581,7 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     const before = element ? { scrollTop: element.scrollTop, height: element.scrollHeight } : undefined
     const anchor = anchorRow()
+    const oldVirtualTop = anchor && rowWindow.top(anchor.id)
     const generation = readGeneration
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
     restoreRun = undefined
@@ -556,11 +611,14 @@ export function SessionReader(props: SessionReaderProps) {
         // 不能用点击前的视口位置直接夺回滚动。
         const contentTop = node.getBoundingClientRect().top - base + current
         element.scrollTop = current + (contentTop - anchor.contentTop)
+      } else if (oldVirtualTop !== undefined && anchor && rowWindow.top(anchor.id) !== undefined) {
+        element.scrollTop = current + rowWindow.top(anchor.id)! - oldVirtualTop
       } else if (before) {
         // 锚行被窗口替换时退化为保持“距底距离”；仍以当前滚动位置为基准。
         element.scrollTop = element.scrollHeight - (before.height - current)
       }
       lastTop = element.scrollTop
+      refreshWindow()
       rememberAnchor()
     })
   }
@@ -1113,7 +1171,18 @@ export function SessionReader(props: SessionReaderProps) {
     scheduleFollow()
   })
 
+  createEffect(() => {
+    // ID-keyed measurements survive prepend plus tail trim, even if the count is unchanged.
+    feed.rows.map((row) => row.info.id)
+    rowWindow.prune()
+    scheduleWindow()
+  })
+
   onMount(() => {
+    rowWindow.observe(() => {
+      if (stick) scheduleFollow()
+      else scheduleWindow()
+    })
     if (draftElement) props.onEditorReady?.(draftElement)
     if (props.registerHandoff)
       onCleanup(
@@ -1181,6 +1250,12 @@ export function SessionReader(props: SessionReaderProps) {
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(() => {
+            const width = rowList?.clientWidth ?? 0
+            if (width > 0 && width !== rowListWidth) {
+              if (rowListWidth) rowWindow.invalidateWidth()
+              rowListWidth = width
+              scheduleWindow()
+            }
             if (stick) return scheduleFollow()
             // The browser's scroll anchor is disabled. Preserve the settled reading row
             // when an image/font/stream expands above it, not when only the tail grows.
@@ -1212,6 +1287,7 @@ export function SessionReader(props: SessionReaderProps) {
       disposed = true
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
+      if (windowFrame !== undefined) cancelAnimationFrame(windowFrame)
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       followFrame = undefined
       if (anchorTimer !== undefined) clearTimeout(anchorTimer)
@@ -1297,25 +1373,36 @@ export function SessionReader(props: SessionReaderProps) {
                   </Show>
                 </div>
                 <MarkedProvider deferMedia>
-                  <For each={feed.rows}>
-                    {(row) => {
-                      const ending = createMemo(() => endings().get(row.info.id))
-                      return (
-                        <>
-                          <SessionMessageContent
-                            row={row}
-                            client={props.client}
-                            directory={props.directory}
-                            sessionID={liveSessionID!}
-                            view={view}
-                            assistant={assistant()}
-                            source={feed.source}
-                          />
-                          <Show when={ending()}>{(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}</Show>
-                        </>
-                      )
+                  <div
+                    class="session-reader-window"
+                    ref={rowList}
+                    style={{
+                      "padding-top": `${rowWindow.before()}px`,
+                      "padding-bottom": `${rowWindow.after()}px`,
                     }}
-                  </For>
+                  >
+                    <For each={rowWindow.rows()}>
+                      {(row) => {
+                        const ending = createMemo(() => endings().get(row.info.id))
+                        return (
+                          <div class="session-reader-window-item" ref={(el) => rowWindow.bind(el, row.info.id)}>
+                            <SessionMessageContent
+                              row={row}
+                              client={props.client}
+                              directory={props.directory}
+                              sessionID={liveSessionID!}
+                              view={view}
+                              assistant={assistant()}
+                              source={feed.source}
+                            />
+                            <Show when={ending()}>
+                              {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
+                            </Show>
+                          </div>
+                        )
+                      }}
+                    </For>
+                  </div>
                 </MarkedProvider>
                 <Show when={feed.newer}>
                   <button

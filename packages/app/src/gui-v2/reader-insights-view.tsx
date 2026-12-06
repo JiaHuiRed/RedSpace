@@ -29,6 +29,7 @@ import {
 } from "./reader-insights"
 import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale } from "./strings"
 import "./reader-insights.css"
 
@@ -1205,15 +1206,16 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 /** 轮末统计：跨该轮全部 assistant step 的耗时与工具次数。 */
 export function ReaderTurnStats(props: {
   turn: ReaderTurn
+  view?: SessionViewState
   /** 点工具行跳到该工具的原消息/part；父级接 reader 的定位回调。 */
   onTool?: (messageID: string, partID: string) => void
 }) {
+  const key = () => `turn-stats:${props.turn.user.id}`
+  const [open, setOpen] = createSignal(props.view?.expanded.get(key()) ?? false)
   const duration = () => props.turn.durationMs
   const summary = () => (
     <>
-      <Show when={props.turn.model?.modelID}>
-        {(model) => <span class="reader-turn-stats-model">{model()}</span>}
-      </Show>
+      <Show when={props.turn.model?.modelID}>{(model) => <span class="reader-turn-stats-model">{model()}</span>}</Show>
       {duration() === undefined ? (
         <span data-slot="turn-state">
           {props.turn.finish === "tool-calls" ? readerText("turn.pending") : readerText("turn.running")}
@@ -1237,33 +1239,45 @@ export function ReaderTurnStats(props: {
         </div>
       }
     >
-      <details class="reader-turn-stats" data-component="reader-turn-stats" data-slot="turn-stats">
+      <details
+        class="reader-turn-stats"
+        data-component="reader-turn-stats"
+        data-slot="turn-stats"
+        open={open()}
+        onToggle={(e) => {
+          const next = e.currentTarget.open
+          setOpen(next)
+          if (props.view) setPartExpanded(props.view, key(), next)
+        }}
+      >
         <summary>{summary()}</summary>
-        <ol class="reader-turn-tools">
-          <For each={props.turn.tools}>
-            {(tool) => (
-              <li data-status={tool.status}>
-                <button
-                  type="button"
-                  class="reader-turn-tool"
-                  data-action="open-turn-tool"
-                  data-message-id={tool.messageID}
-                  data-part-id={tool.id}
-                  disabled={!props.onTool}
-                  title={readerText("turn.toolsTitle")}
-                  onClick={() => props.onTool?.(tool.messageID, tool.id)}
-                >
-                  <span class="reader-turn-tool-mark" aria-hidden="true">
-                    {toolMark(tool.status)}
-                  </span>
-                  <span class="reader-turn-tool-name">{tool.tool}</span>
-                  <span class="reader-turn-tool-title">{tool.title}</span>
-                  <span class="reader-turn-tool-status">{readerText(toolKey(tool.status))}</span>
-                </button>
-              </li>
-            )}
-          </For>
-        </ol>
+        <Show when={open()}>
+          <ol class="reader-turn-tools">
+            <For each={props.turn.tools}>
+              {(tool) => (
+                <li data-status={tool.status}>
+                  <button
+                    type="button"
+                    class="reader-turn-tool"
+                    data-action="open-turn-tool"
+                    data-message-id={tool.messageID}
+                    data-part-id={tool.id}
+                    disabled={!props.onTool}
+                    title={readerText("turn.toolsTitle")}
+                    onClick={() => props.onTool?.(tool.messageID, tool.id)}
+                  >
+                    <span class="reader-turn-tool-mark" aria-hidden="true">
+                      {toolMark(tool.status)}
+                    </span>
+                    <span class="reader-turn-tool-name">{tool.tool}</span>
+                    <span class="reader-turn-tool-title">{tool.title}</span>
+                    <span class="reader-turn-tool-status">{readerText(toolKey(tool.status))}</span>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ol>
+        </Show>
       </details>
     </Show>
   )

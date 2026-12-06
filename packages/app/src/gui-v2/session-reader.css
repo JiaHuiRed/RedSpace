@@ -51,6 +51,19 @@
   min-height: 0;
 }
 
+.session-reader-window-item {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding-bottom: 14px;
+}
+
+/* Each row owns its trailing gap so a measured height also works as an offscreen spacer. */
+.session-reader-window {
+  margin-bottom: -14px;
+}
+
 /* 常驻内容层：尺寸观察的订阅目标，切换加载/错误/就绪不会丢失观察。 */
 .session-reader-stream {
   display: flex;

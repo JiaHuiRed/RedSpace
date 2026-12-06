@@ -681,7 +681,10 @@ test("re-entering an existing session uses the server row identity, not the stal
 })
 
 test("reading a historical row stays anchored when content above it expands", async ({ page }) => {
-  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await mockRedCodeServer(page, {
+    ...fixture,
+    pageMessages: (id, limit, before) => pageMessages(id, Math.min(10, limit), before),
+  })
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
   const viewport = page.locator('[data-slot="viewport"]')
   const rows = viewport.locator('[data-slot="row"]')
