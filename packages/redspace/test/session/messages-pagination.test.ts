@@ -112,7 +112,11 @@ const addAssistant = Effect.fn("Test.addAssistant")(function* (
 
 // 261114 Red 走 appendMessage 接线契约的 seeding（对照 addUser/addAssistant 的
 // 裸 updateMessage）：review finding 1 的 DB 回归要验「落库行自带树父」。
-const appendUser = Effect.fn("Test.appendUser")(function* (sessionID: SessionID, text?: string) {
+const appendUser = Effect.fn("Test.appendUser")(function* (
+  sessionID: SessionID,
+  text?: string,
+  delivery?: MessageV2.User["delivery"],
+) {
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
   yield* session.appendMessage({
@@ -121,6 +125,7 @@ const appendUser = Effect.fn("Test.appendUser")(function* (sessionID: SessionID,
     role: "user",
     time: { created: Date.now() },
     agent: "test",
+    delivery,
     model: { providerID: "test", modelID: "test" },
     tools: {},
     mode: "",
@@ -595,6 +600,44 @@ describe("Session.messages", () => {
         expect(u2msg.info.selectedChildID).toBe(a2)
         const result = yield* session.messages({ sessionID })
         expect(result.map((item) => item.info.id)).toEqual([u1, a1, u2, a2])
+      }),
+    ),
+  )
+
+  it.instance("appends to the last delivered steer, not just the newest stored message", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const root = yield* appendUser(sessionID)
+        const previous = yield* appendAssistant(sessionID, root)
+        const first = yield* appendUser(sessionID, "first correction", "pending_steer")
+        const second = yield* appendUser(sessionID, "second correction", "pending_steer")
+        const followup = yield* appendUser(sessionID, "after stop")
+        yield* session.promotePendingSteer(sessionID)
+        const reply = yield* appendAssistant(sessionID, followup)
+        const continuation = yield* appendAssistant(sessionID, followup)
+        const history = yield* MessageV2.filterCompactedEffect(sessionID)
+        expect(history.map((message) => message.info.id)).toEqual([
+          root, previous, followup, first, second, reply, continuation,
+        ])
+      }),
+    ),
+  )
+
+  it.instance("reclaiming an already linked queue item does not link the tail back to it", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const root = yield* appendUser(sessionID)
+        const queued = yield* appendUser(sessionID, "wait for receipt", "queued")
+        yield* session.claimQueuedMessage(sessionID)
+        const interrupted = yield* appendAssistant(sessionID, queued)
+        yield* session.releaseQueuedMessage({ sessionID, messageID: queued })
+        const followup = yield* appendUser(sessionID)
+        expect((yield* session.claimQueuedMessage(sessionID))?.id).toBe(queued)
+        const retried = yield* appendAssistant(sessionID, queued)
+        yield* session.acknowledgeQueuedMessage({ sessionID, messageID: queued })
+        const history = yield* session.messages({ sessionID })
+        expect(history.map((message) => message.info.id)).toEqual([root, queued, interrupted, followup, retried])
+        expect(history[1]?.info.parentID).toBe(root)
       }),
     ),
   )

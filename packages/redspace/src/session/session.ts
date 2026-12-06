@@ -599,8 +599,8 @@ export interface Interface {
   /**
    * 261114 Red 消息树分支：新消息统一接线口（所有新建消息必经，禁止直接
    * updateMessage 创建——裸行没有树指针，链走在那里断掉、上下文静默截断）。
-   * 接线 = appendBranch 的线性特例：parent = 库内最新一条（线性尾；revert
-   * cleanup 删行后同样落在正确父上），旧尾 selectedChildID 改指新消息。首次
+   * 接线 = appendBranch 的线性特例：接到当前可见链尾（延迟送达的消息
+   * 不一定是库内创建时间最新的一条），旧尾 selectedChildID 改指新消息。首次
    * 接线前把整条历史物化为显式指针（幂等，只写变更行）。
    */
   readonly appendMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
@@ -911,7 +911,7 @@ export const layer: Layer.Layer<
             // 回合边界接到当时的链尾——此刻没有流式写者，接线位置即逻辑位置。
             yield* appendLock(sessionID).withPermits(1)(
               // Database.use 抛错按缺陷炸（die）：接线失败响得越早越好
-              Effect.sync(() => wireToChainTail(sessionID, messageID, true)),
+              Effect.sync(() => wireToChainTail(sessionID, messageID, message)),
             )
             queuedReservations.set(sessionID, messageID)
             log.info("queue.claimed", { sessionID, messageID })
@@ -959,7 +959,7 @@ export const layer: Layer.Layer<
             const message = yield* queuedMessage(input)
             // 261114 Red 同 claim/promote：排队消息提交时不接线，送达边界接
             yield* appendLock(input.sessionID).withPermits(1)(
-              Effect.sync(() => wireToChainTail(input.sessionID, input.messageID, true)),
+              Effect.sync(() => wireToChainTail(input.sessionID, input.messageID, message.info)),
             )
             yield* updateMessage({ ...message.info, delivery: "steer" })
           }),
@@ -1021,7 +1021,7 @@ export const layer: Layer.Layer<
               const messageID = MessageID.make(row.id)
               // 261114 Red 同 claim：pending_steer 在领取边界接线
               yield* appendLock(sessionID).withPermits(1)(
-                Effect.sync(() => wireToChainTail(sessionID, messageID, true)),
+                Effect.sync(() => wireToChainTail(sessionID, messageID, message)),
               )
               // 翻转前重读：上面的接线 json_set 了 parentID，陈旧副本整包重写会抹掉它
               const fresh = yield* MessageV2.get({ sessionID, messageID }).pipe(Effect.orDie)
@@ -1315,7 +1315,7 @@ export const layer: Layer.Layer<
       })
 
     /**
-     * 链尾解析 + 物化门：返回库内最新一条链上消息的 id（= 新消息的树父）。
+     * 链尾解析 + 物化门：新消息接在已选路径的末端，不覆盖已送达的后继。
      * 快路径 2 行探测：尾边显式接线（prev.selectedChildID = tail.id）即全链已
      * 物化——物化契约是「首写全量物化、此后每次接线只推进尾边」，尾边在 ⇒
      * 链下全在；无前驱（单行会话）同理。否则全量读 + 一次性物化（升级后/
@@ -1337,6 +1337,26 @@ export const layer: Layer.Layer<
           .all()
         const tail = probe[0]
         if (!tail) return undefined
+        // 中断前的插话可能在更新的用户消息之后才接线。只跟随这个乱序后缀，
+        // 不扫描整个会话；已分离的旧分支不能作为新消息的父节点。
+        if (tail.data.selectedChildID) {
+          let id = tail.id
+          let next: MessageID | null = tail.data.selectedChildID
+          const seen = new Set([id])
+          while (next) {
+            if (seen.has(next)) throw new Error(`Cycle in selected message chain: ${next}`)
+            const row = db
+              .select({ child: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')` })
+              .from(MessageTable)
+              .where(and(eq(MessageTable.id, next), eq(MessageTable.session_id, sessionID), chainMemberSql))
+              .get()
+            if (!row) break
+            seen.add(next)
+            id = next
+            next = row.child
+          }
+          return { id }
+        }
         const prev = probe[1]
         const tailEdgeWired =
           prev === undefined || (prev.data as { selectedChildID?: MessageID }).selectedChildID === tail.id
@@ -1374,19 +1394,21 @@ export const layer: Layer.Layer<
      * 再接：那时没有流式写者，接线位置即逻辑位置（assistant 由 processor 整包
      * 重写，旁路写者的字段会被下一次整包写吞掉，json_set 也一样）。
      */
-    const wireToChainTail = (sessionID: SessionID, messageID: MessageID, withParentID: boolean) => {
+    const wireToChainTail = (
+      sessionID: SessionID,
+      messageID: MessageID,
+      message: Pick<MessageV2.User, "parentID" | "selectedChildID">,
+    ) => {
+      // 收到回执前取消只释放 reservation，不撤销已接好的边。重领不得把原节点接成环。
+      if (message.parentID || message.selectedChildID) return
       const tail = resolveChainTail(sessionID)
       if (!tail || tail.id === messageID) return
       linkTail(tail.id, messageID)
-      // 用户消息的树父 = 线性前驱（任何角色）；assistant 的 parentID 语义是
-      // 「触发的 user」，归调用方，接线不碰。
-      if (withParentID) {
-        Database.use((db) => {
-          db.run(
-            sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.parentID', ${tail.id}) WHERE ${MessageTable.id} = ${messageID}`,
-          )
-        })
-      }
+      Database.use((db) => {
+        db.run(
+          sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.parentID', ${tail.id}) WHERE ${MessageTable.id} = ${messageID}`,
+        )
+      })
     }
 
     const appendMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>

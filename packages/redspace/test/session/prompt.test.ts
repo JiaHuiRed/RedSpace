@@ -3144,6 +3144,115 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
   }),
 )
 
+// 261206 Red 现场回归：运行中落 pending_steer，取消当前轮后先确认没有自动起新轮；随后
+// 普通新消息开轮，第一步必须把引导与这条新消息一起送出。工具执行后的续步不能再是一份
+// 相同的旧输入——两句用户消息、这条 assistant 工具调用和配对的 tool result 都要各出现一次。
+it.instance("pending steer survives cancel without replaying stale wire input into the tool continuation", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const status = yield* SessionStatus.Service
+    const chat = yield* sessions.create({ title: "Cancel pending steer wire" })
+    const file = path.join(dir, "cancel-pending-steer.txt")
+    const evidence = "cancel pending steer evidence"
+    yield* writeText(file, evidence)
+    const initialText = "initial task before cancel"
+    const steerText = "steer submitted before cancel"
+    const freshText = "fresh message after cancel"
+    const held = defer<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
+    // 1) 取消前挂住的响应；2) 复工首请求后的工具调用；3) 工具结果续步后的正常收尾。
+    yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
+    yield* llm.push(reply().tool("read", { filePath: file }).item())
+    yield* llm.text("answer after tool continuation")
+
+    const run = yield* prompt
+      .prompt({
+        sessionID: chat.id,
+        agent: "build",
+        parts: [{ type: "text", text: initialText }],
+      })
+      .pipe(Effect.forkChild)
+    yield* llm.wait(1)
+
+    const steerID = MessageID.ascending()
+    const steerFiber = yield* prompt
+      .prompt({
+        sessionID: chat.id,
+        messageID: steerID,
+        agent: "build",
+        delivery: "steer",
+        parts: [{ type: "text", text: steerText }],
+      })
+      .pipe(Effect.forkChild)
+    yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
+        return Option.isSome(message) &&
+          message.value.info.role === "user" &&
+          message.value.info.delivery === "pending_steer"
+          ? (true as const)
+          : undefined
+      }),
+      "steer never landed as pending_steer",
+    )
+
+    yield* prompt.cancel(chat.id)
+    yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))
+    yield* Fiber.join(steerFiber).pipe(Effect.timeout("10 seconds"))
+    // 取消后不得自动消费 pending_steer 开新轮：提交方与 Runner 都已收尾。
+    expect((yield* status.get(chat.id)).type).toBe("idle")
+    expect(yield* llm.calls).toBe(1)
+
+    const fresh = yield* prompt
+      .prompt({
+        sessionID: chat.id,
+        agent: "build",
+        parts: [{ type: "text", text: freshText }],
+      })
+      .pipe(Effect.forkChild)
+    yield* awaitWithTimeout(llm.wait(2), "fresh turn never reached the provider", "10 seconds")
+    const first = (yield* llm.hits)[1]
+    // 复工首请求：引导与新消息各一次，两条真实用户消息都随本轮历史送出。
+    expect(userMessageCount(first.body, steerText)).toBe(1)
+    expect(userMessageCount(first.body, freshText)).toBe(1)
+
+    // 工具调用必须真的执行，续步请求才会出现。
+    yield* awaitWithTimeout(llm.wait(3), "tool continuation never reached the provider", "10 seconds")
+    const hits = yield* llm.hits
+    expect(hits).toHaveLength(3)
+    const continuation = hits[2]
+    expect(userMessageCount(continuation.body, steerText)).toBe(1)
+    expect(userMessageCount(continuation.body, freshText)).toBe(1)
+    // 续步必须带一次配对的工具往返：真正的 tool_calls 与 tool_call_id 对上。
+    const wire = continuation.body.messages as Array<{
+      role: string
+      tool_calls?: Array<{ id: string; function: { name: string } }>
+      tool_call_id?: string
+      content?: string
+    }>
+    const calls = wire.flatMap((message) => message.tool_calls ?? [])
+    expect(calls).toHaveLength(1)
+    expect(calls[0].function.name).toBe("read")
+    const receipts = wire.filter((message) => message.role === "tool")
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0].tool_call_id).toBe(calls[0].id)
+    expect(receipts[0].content).toContain(evidence)
+
+    const result = yield* Fiber.join(fresh).pipe(Effect.timeout("10 seconds"))
+    expect(result.parts.some((part) => part.type === "text" && part.text === "answer after tool continuation")).toBe(true)
+    // 工具调用步之后只再跑一轮正常收尾，不多发请求。
+    expect(yield* llm.calls).toBe(3)
+    const completed = completedTool(
+      (yield* MessageV2.filterCompactedEffect(chat.id)).findLast(
+        (message) => message.info.role === "assistant" && message.info.finish === "tool-calls",
+      )?.parts ?? [],
+    )
+    expect(completed?.state.output).toContain(evidence)
+  }),
+)
+
 it.instance("marks explicitly steered messages delivered after the provider response", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
