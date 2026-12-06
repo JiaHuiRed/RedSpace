@@ -133,6 +133,10 @@ test("the composer completes slash commands, files and runs shell text directly"
   await expect(list.locator('[data-item-id="src/app.ts"]')).toBeVisible()
   await draft.press("Enter")
   await expect(draft).toHaveValue("look at @src/app.ts")
+  await page.reload()
+  await expect(draft).toHaveValue("look at @src/app.ts")
+  await expect(reader.locator('[data-slot="attachment"]')).toContainText("app.ts")
+
 
   // 已添加的 @ 文件不能被 shell 静默吃掉。
   await draft.fill("!rg --files")
@@ -177,6 +181,9 @@ test("a late fork does not navigate away from the project the user opened", asyn
   await row.hover()
   await row.locator('[data-action="fork-message"]').click()
   await expect.poll(() => commands.length).toBe(1)
+  await expect(row.locator('[data-action="fork-message"]')).toBeDisabled()
+  await row.locator('[data-action="fork-message"]').dispatchEvent("click")
+  expect(commands).toHaveLength(1)
   const projectHash = `#code/${fixture.project.id}`
   await page.evaluate((hash) => (location.hash = hash), projectHash)
   await expect(page.locator('main [data-component="session-reader"]')).toHaveCount(0)

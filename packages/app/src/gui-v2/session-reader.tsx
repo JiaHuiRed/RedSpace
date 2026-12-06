@@ -28,6 +28,7 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
+import { rewindSuccessor } from "./rewind-window"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
@@ -1018,19 +1019,24 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  // 恢复某条：把它的下一条用户消息作为新边界；没有下一条就是全部恢复。
+  function safeRestoreTarget(id: string) {
+    return rewindSuccessor(feed.rows, revertPoint()?.messageID, id, feed.newer, rewindable)
+  }
+
+  // 恢复某条：只有已确认的后继可以作为新边界。
   async function restoreTo(id: string) {
     const sessionID = liveSessionID
     if (!sessionID || locked()) return
-    const rows = feed.rows
-    const target = rows.find((row) => row.info.id === id)
-    const next = target
-      ? rows.find((row) => row.info.role === "user" && compareTime(row.info, target.info) > 0)
-      : undefined
+    const boundary = revertPoint()?.messageID
+    if (!safeRestoreTarget(id)) return
     const receive = draftReceiver()
     setRewind({ restoring: id, error: undefined })
     try {
       await settle()
+      if (disposed || revertPoint()?.messageID !== boundary) return
+      const target = safeRestoreTarget(id)
+      if (!target) return
+      const { next } = target
       const result = next
         ? await props.client.session.revert(
             { directory: props.directory, sessionID, messageID: next.info.id },
@@ -1099,9 +1105,11 @@ export function SessionReader(props: SessionReaderProps) {
     if (!point) return []
     const rows = feed.rows
     const index = rows.findIndex((row) => row.info.id === point.messageID)
-    return rows
-      .slice(index >= 0 ? index : 0)
-      .filter((row) => row.info.role === "user" && rewindable(row))
+    if (index < 0) return []
+    const suffix = rows.slice(index)
+    const lastUser = suffix.findLastIndex((row) => row.info.role === "user")
+    return suffix
+      .filter((row, i) => (!feed.newer || i < lastUser) && rewindable(row))
       .map((row) => ({
         id: row.info.id,
         text:
@@ -1121,8 +1129,7 @@ export function SessionReader(props: SessionReaderProps) {
     const route = location.hash
     const row = feed.rows.find((item) => item.info.id === messageID)
     const text = row ? messageText(row) : ""
-    rewind.forking = true
-    rewind.error = undefined
+    setRewind({ forking: true, error: undefined })
     try {
       const { data } = await props.client.session.fork(
         { directory: props.directory, sessionID, messageID },
@@ -1138,7 +1145,7 @@ export function SessionReader(props: SessionReaderProps) {
       const base = t("reader.fork.failed")
       setRewind({ error: detail ? `${base} ${detail}` : base })
     } finally {
-      if (!disposed) rewind.forking = false
+      if (!disposed) setRewind("forking", false)
     }
   }
 

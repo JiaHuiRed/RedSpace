@@ -27,6 +27,7 @@ function json(route: Route, body: unknown, status = 200) {
 }
 
 test("the rail opens a terminal, creates one pty, and closing it ends that pty", async ({ page }) => {
+  const other = { ...session, id: fixture.targetID, title: "Second session" }
   const calls: Call[] = []
   const received: string[] = []
   const lateCreate = Promise.withResolvers<void>()
@@ -46,12 +47,16 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
     provider: fixture.provider,
     directory,
     project: { ...fixture.project, sandboxes: [worktree] },
-    sessions: [session],
+    sessions: [session, other],
     pageMessages: () => ({ items: loaded }),
   })
   await page.route(
     (url) => url.port === PORT && url.pathname === `/session/${id}`,
     (route) => json(route, session),
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${other.id}`,
+    (route) => json(route, other),
   )
   await page.route(
     (url) => url.port === PORT && url.pathname === "/pty",
@@ -89,6 +94,16 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
   expect(wsURL?.searchParams.get("ticket")).toBe("terminal-test-ticket")
   await page.keyboard.press("a")
   await expect.poll(() => received.join("")).toContain("a")
+  await page.evaluate((project) => (location.hash = project), `#code/${fixture.project.id}/${other.id}`)
+  await expect(page.locator(".gui-v2-title")).toHaveText(other.title)
+  await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
+  await page.evaluate(() => (location.hash = "#chat"))
+  await expect(panel).toBeHidden()
+  await page.evaluate((project) => (location.hash = project), `#code/${fixture.project.id}/${id}`)
+  await expect(panel).toBeVisible()
+  expect(requests).toBe(1)
+  expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0)
+
 
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(page.locator('[data-slot="terminal"]')).toHaveCount(0)

@@ -54,7 +54,7 @@ export function SettingsRow(props: {
 
 export function SettingsSelect(props: {
   value: string
-  options: { value: string; label: string }[]
+  options: { value: string; label: string; disabled?: boolean }[]
   disabled?: boolean
   onChange: (value: string) => void
 }) {
@@ -65,7 +65,7 @@ export function SettingsSelect(props: {
       disabled={props.disabled}
       onChange={(event) => props.onChange(event.currentTarget.value)}
     >
-      <For each={props.options}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+      <For each={props.options}>{(option) => <option value={option.value} disabled={option.disabled}>{option.label}</option>}</For>
     </select>
   )
 }

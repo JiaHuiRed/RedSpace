@@ -8,7 +8,6 @@ import {
   Match,
   on,
   onCleanup,
-  onMount,
   Show,
   Suspense,
   Switch,
@@ -23,7 +22,6 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
-const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
@@ -103,7 +101,6 @@ export function WorkspaceSessions(props: {
   registerHandoff?: RegisterHandoff
   client: OpencodeClient
   serverKey: string
-  serverUrl?: string
   eventSource?: import("./session-event-source").SessionEventSource
   mode: ProductMode
   owner: WorkspaceEntry
@@ -163,14 +160,6 @@ export function WorkspaceSessions(props: {
       pathKey(draftDirectory() ?? "") === pathKey(directory)
     )
   }
-  // 终端由左栏按钮触发；面板挂在会话页底部，关闭即结束 pty。
-  const [terminalOpen, setTerminalOpen] = createSignal(false)
-  onMount(() => {
-    const toggle = () => setTerminalOpen((open) => !open)
-    window.addEventListener("gui-v2:toggle-terminal", toggle)
-    onCleanup(() => window.removeEventListener("gui-v2:toggle-terminal", toggle))
-  })
-
   const created = (session: DraftSession) => {
     const directory = draftDirectory()
     if (!directory || !stillOnDraft(directory)) return
@@ -345,7 +334,7 @@ export function WorkspaceSessions(props: {
     if (!row) return undefined
     return sessionDisplayTitle(titles()[row.id] || row.title)
   }
-  createEffect(() => props.onDirectory?.(session()?.directory ?? draftDirectory()))
+  createEffect(() => props.onDirectory?.(props.sessionID && !draftMode() ? session()?.directory : draftDirectory()))
   onCleanup(() => props.onDirectory?.(undefined))
   return (
     <>
@@ -597,18 +586,6 @@ export function WorkspaceSessions(props: {
           )}
         </Match>
       </Switch>
-      <Show when={terminalOpen() && (props.sessionID && !draftMode() ? session()?.directory : draftDirectory())} keyed>
-        {(directory) => (
-          <Suspense fallback={null}>
-            <V2Terminal
-              client={props.client}
-              directory={directory}
-              serverUrl={props.serverUrl}
-              onClose={() => setTerminalOpen(false)}
-            />
-          </Suspense>
-        )}
-      </Show>
     </>
   )
 }

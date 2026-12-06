@@ -46,7 +46,11 @@ export function hasExplicitBranches(messages: readonly WithInfo[]): boolean {
  * split-turn 用例抓到）。selectedChildID 是唯一无歧义的链。
  * rootID 供重根会话（编辑首条消息）显式指定；未重根会话时序探测即可。
  */
-export function visiblePath<T extends WithInfo>(messages: T[], rootID?: MessageID): T[] {
+export function visiblePath<T extends WithInfo>(
+  messages: T[],
+  rootID?: MessageID,
+  readLinked?: (id: MessageID) => T | undefined,
+): T[] {
   if (messages.length === 0 || !hasExplicitBranches(messages)) return messages
   const byId = new Map(messages.map((m) => [m.info.id, m]))
   const root = (rootID && byId.get(rootID)) ||
@@ -54,11 +58,13 @@ export function visiblePath<T extends WithInfo>(messages: T[], rootID?: MessageI
     messages[0]!
   const path: T[] = []
   let node: T | undefined = root
-  for (let i = 0; i < messages.length; i++) {
-    if (!node) break
+  const seen = readLinked ? new Set<MessageID>() : undefined
+  for (let i = 0; readLinked || i < messages.length; i++) {
+    if (!node || seen?.has(node.info.id)) break
+    seen?.add(node.info.id)
     path.push(node)
     const next: MessageID | undefined = node.info.selectedChildID
-    node = next ? byId.get(next) : undefined
+    node = next ? (byId.get(next) ?? readLinked?.(next)) : undefined
   }
   return path
 }

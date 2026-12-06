@@ -22,7 +22,7 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   const calls: Call[] = []
   let config = {
     default_agent: "build",
-    permission: { edit: "ask", bash: "ask", webfetch: "ask" },
+    permission: { edit: "ask", bash: { "*": "deny", "git *": "allow" } },
     mcp: {
       "ctx-local": {
         type: "local",
@@ -79,6 +79,9 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
 
   await expect(section.locator('[data-agent="child"] [data-action="set-default-agent"]')).toHaveCount(0)
   await expect(section.locator('[data-agent="hidden"] [data-action="set-default-agent"]')).toHaveCount(0)
+
+  await expect(section.locator('[data-permission="bash"] select')).toHaveValue("custom")
+  await expect(section.locator('[data-permission="webfetch"] select')).toHaveValue("inherit")
 
   // 权限：把文件编辑改成拒绝，写入的是配置对象。
   await section.locator('[data-permission="edit"] select').selectOption("deny")

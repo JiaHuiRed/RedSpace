@@ -19,6 +19,7 @@ export type ComposerFile = {
   mime: string
   path: string
   size: number
+  source?: "workspace"
 }
 
 export type WriteAttachment = (directory: string, filename: string, data: Uint8Array) => Promise<string>
@@ -126,6 +127,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * 恢复校验：持久化里只允许本会话 .attachments 下的小记录（id/文件名/mime/路径/大小），
  * 绝不恢复 data URL。调用方传 JSON 原文或已解析值都可以；非法项逐条丢弃而不是整份作废。
  */
+function workspacePathInside(path: string, directory: string) {
+  const root = comparablePath(directory)
+  const prefix = root.endsWith("/") ? root : root + "/"
+  const full = comparablePath(path)
+  if (!root || !full.startsWith(prefix)) return false
+  const relative = full.slice(prefix.length)
+  return !relative.includes("\0") && relative.split("/").every((part) => part && part !== "." && part !== "..")
+}
+
 export function readComposerFiles(value: unknown, directory: string): ComposerFile[] {
   let input = value
   if (typeof value === "string") {
@@ -143,16 +153,19 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
   for (const item of input) {
     if (files.length >= MAX_PROMPT_ATTACHMENTS) break
     if (!isRecord(item)) continue
-    const { id, filename, mime, path, size } = item
+    const { id, filename, mime, path, size, source } = item
     if (typeof id !== "string" || !partID.test(id) || ids.has(id)) continue
     if (typeof filename !== "string" || !filename.trim()) continue
     if (typeof mime !== "string" || !SUPPORTED_MIMES.has(mime)) continue
-    if (typeof path !== "string" || !attachmentPathInside(path, directory)) continue
+    if (typeof path !== "string") continue
+    if (source === "workspace") {
+      if (size !== 0 || mime !== "text/plain" || !workspacePathInside(path, directory)) continue
+    } else if (source !== undefined || !attachmentPathInside(path, directory)) continue
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) continue
     if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
     ids.add(id)
     bytes += size
-    files.push({ id, filename, mime, path, size })
+    files.push({ id, filename, mime, path, size, ...(source === "workspace" ? { source } : {}) })
   }
   return files
 }
@@ -266,12 +279,12 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // @ 引用直接把工作区路径挂进附件，不读盘也不复制：服务端按 file:// 自己取内容。
   // 同一路径重复选只保留一条，避免同一份文件被读两遍。
   function attachPath(entry: { filename: string; mime: string; path: string }) {
-    if (disposed) return
+    if (disposed || !workspacePathInside(entry.path, options.directory) || entry.mime !== "text/plain") return
     const existing = files()
-    if (existing.some((file) => file.path === entry.path)) return
+    if (existing.some((file) => file.path === entry.path) || existing.length >= MAX_PROMPT_ATTACHMENTS) return
     const next = [
       ...existing,
-      { id: Identifier.ascending("part"), filename: entry.filename, mime: entry.mime, path: entry.path, size: 0 },
+      { id: Identifier.ascending("part"), filename: entry.filename, mime: entry.mime, path: entry.path, size: 0, source: "workspace" as const },
     ]
     setFiles(next)
     persist(options.storageKey, next)

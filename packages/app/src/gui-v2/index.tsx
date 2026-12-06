@@ -46,6 +46,7 @@ import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
 
+const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
 export type GuiV2ShellProps = DesktopLifecycle & {
@@ -376,6 +377,22 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [homeSelection, setHomeSelection] = createSignal<WorkbenchSelection>()
   const homeTarget = () => homeSelection()?.target
   const [readerDirectory, setReaderDirectory] = createSignal<string>()
+  // Shell owns one terminal until Close. Navigation may hide the viewport without disposing its process.
+  const [terminal, setTerminal] = createSignal<{ client: OpencodeClient; directory: string; serverUrl?: string }>()
+  const [terminalVisible, setTerminalVisible] = createSignal(false)
+  function toggleTerminal() {
+    if (terminal()) {
+      setTerminalVisible((show) => !show)
+      return
+    }
+    const sdk = client()
+    const directory = codeHome()
+      ? homeTarget()?.directory
+      : (route().sessionID ? readerDirectory() : owner()?.directory)
+    if (!sdk || !directory || directory === "/") return
+    setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
+    setTerminalVisible(true)
+  }
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
   )
@@ -749,6 +766,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           }}
         />
         <WorkspaceRail
+            onToggleTerminal={toggleTerminal}
           expanded={railOpen()}
           setExpanded={resizeRail}
           mode={mode()}
@@ -907,7 +925,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                 <WorkbenchHome
                                   client={client()!}
                                   serverKey={props.serverKey}
-                                  serverUrl={props.serverUrl}
                                   eventSource={eventSource()}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
@@ -934,7 +951,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                         desktop={props}
                         client={sdk}
                         serverKey={props.serverKey}
-                        serverUrl={props.serverUrl}
                         eventSource={eventSource()}
                         mode={mode()}
                         owner={owner()!}
@@ -954,6 +970,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           </main>
         </WorkspaceSplit>
+        <Show when={terminal()} keyed>
+          {(target) => (
+            <Suspense fallback={null}>
+              <V2Terminal
+                {...target}
+                hidden={mode() !== "code" || !terminalVisible()}
+                onClose={() => {
+                  setTerminalVisible(false)
+                  setTerminal(undefined)
+                }}
+              />
+            </Suspense>
+          )}
+        </Show>
       </div>
     </ReaderReflow.Provider>
   )

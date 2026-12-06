@@ -16,6 +16,7 @@ import "./workspace-rail.css"
 export const ReaderReflow = createContext<(hold: (change: () => void) => void) => () => void>()
 
 type RailProps = {
+  onToggleTerminal?: () => void
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
@@ -318,7 +319,7 @@ function RailBody(props: RailProps) {
             title={language.t("terminal.open")}
             onClick={() => {
               if (narrow() && props.expanded) close()
-              window.dispatchEvent(new Event("gui-v2:toggle-terminal"))
+              props.onToggleTerminal?.()
             }}
           >
             <Icon name="terminal" />

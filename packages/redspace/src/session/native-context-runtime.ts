@@ -27,8 +27,8 @@ export function history(sessionID: SessionID, spec: NativeCompaction.Spec, block
   const active = blocks ?? ContextCompaction.list(sessionID)
   const anchors = new Set(active.map((block) => block.anchorID))
   const covered = new Set(active.flatMap((block) => block.sourceMessageIDs))
+  let count = 0
   function* visible() {
-    let count = 0
     // 261017 Red 过滤下推到分页层：被覆盖的消息连 part 都不再读（旧顺序是整页 hydrate
     // 完再 continue，长会话每轮都要把已折叠的正文从库里捞出来再扔掉）。
     const wanted = (info: MessageV2.Info) => !covered.has(info.id) || anchors.has(info.id)
@@ -37,7 +37,11 @@ export function history(sessionID: SessionID, spec: NativeCompaction.Spec, block
       yield message
     }
   }
-  return MessageV2.filterCompactedOrdered(visible(), active.length === 0)
+  return MessageV2.filterCompactedOrdered(visible(), active.length === 0, (messageID) => {
+    const node = MessageV2.readStored({ sessionID, messageID })
+    if (node && ++count > spec.maxMessages) throw new Error("Native history exceeds the configured message budget")
+    return node
+  })
 }
 
 export function project(

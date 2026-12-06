@@ -33,13 +33,14 @@ export function SettingsCode(props: { client: OpencodeClient }) {
   const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
   const permission = (key: "edit" | "bash" | "webfetch") => {
     const value = (config() as Config | undefined)?.permission
-    if (!value) return "ask"
-    if (typeof value === "string") return value
-    const entry = value[key] ?? value["*"]
-    return typeof entry === "string" ? entry : "ask"
+    const entry = typeof value === "object" ? value[key] : undefined
+    if (entry && typeof entry === "object") return "custom"
+    return entry ?? "inherit"
   }
   const mcpEntries = () => Object.entries((config() as Config | undefined)?.mcp ?? {})
   const actions = [
+    { value: "inherit", label: t("settings.code.permissions.inherit"), disabled: true },
+    { value: "custom", label: t("settings.code.permissions.custom"), disabled: true },
     { value: "allow", label: t("settings.code.permissions.allow") },
     { value: "ask", label: t("settings.code.permissions.ask") },
     { value: "deny", label: t("settings.code.permissions.deny") },

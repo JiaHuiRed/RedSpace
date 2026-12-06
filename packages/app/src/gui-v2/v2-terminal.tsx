@@ -5,6 +5,7 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
 import { t } from "./strings"
+import "./v2-terminal.css"
 
 let ghostty:
   | Promise<{
@@ -27,6 +28,7 @@ export function V2Terminal(props: {
   client: OpencodeClient
   directory: string
   serverUrl?: string
+  hidden?: boolean
   onClose: () => void
 }) {
   const { client, directory } = props
@@ -178,11 +180,12 @@ export function V2Terminal(props: {
   })
 
   return (
-    <section class="gui-v2-terminal" data-slot="terminal" aria-label={t("terminal.title")}>
+    <section class="gui-v2-terminal" data-slot="terminal" hidden={props.hidden} aria-label={t("terminal.title")}>
       <header class="gui-v2-terminal-head">
         <span data-slot="terminal-state" data-phase={phase()}>
           {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
         </span>
+        <span data-slot="terminal-directory" title={directory}>{directory}</span>
         <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
           {t("terminal.close")}
         </button>
