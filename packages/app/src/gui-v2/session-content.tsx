@@ -588,6 +588,14 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
     </Show>
   )
   const parts = createMemo(() => props.row.parts.filter((part) => visible(part, user())))
+  // 未送达的用户消息：queued 等本轮结束，steer 等下一步；pending_steer 是忙碌引导的
+  // 待领取形态，对读者与 steer 同义。送达后不再标记，与普通消息一致。
+  const undelivered = createMemo(() => {
+    const info = props.row.info
+    if (info.role !== "user") return
+    if (info.delivery === "queued") return "queued"
+    return info.delivery === "steer" || info.delivery === "pending_steer" ? "steer" : undefined
+  })
   // provider 失败可能只留下 assistant 行上的 error，没有可显示的 part；不能因此整行空白。
   const error = createMemo(() => {
     const info = props.row.info
@@ -600,8 +608,16 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
         data-slot="row"
         data-row-id={props.row.info.id}
         data-role={props.row.info.role}
+        data-delivery={undelivered()}
       >
         <header class="session-reader-row-head">
+          <Show when={undelivered()}>
+            {(state) => (
+              <span class="session-reader-delivery" data-slot="delivery" data-state={state()}>
+                {t(state() === "queued" ? "reader.queue" : "reader.queue.next")}
+              </span>
+            )}
+          </Show>
           <Show when={!user()}>
             <span class="gui-v2-byline-avatar" aria-hidden="true">
               {avatar()}
