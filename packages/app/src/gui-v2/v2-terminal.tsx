@@ -1,0 +1,192 @@
+// V2 的工程终端：一个 pty 会话 + ghostty-web 渲染，resize 走 HTTP，输入输出走 WebSocket。
+// 不复用 V1 的 Terminal 组件，因为它绑在 V1 的 context 树上；这里只保留必要协议。
+import { createSignal, onCleanup, onMount } from "solid-js"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { FitAddon, Terminal as Term } from "ghostty-web"
+import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
+import { t } from "./strings"
+
+let ghostty:
+  | Promise<{
+      mod: typeof import("ghostty-web")
+      runtime: Awaited<ReturnType<typeof import("ghostty-web").Ghostty.load>>
+    }>
+  | undefined
+function loadGhostty() {
+  if (ghostty) return ghostty
+  ghostty = import("ghostty-web")
+    .then(async (mod) => ({ mod, runtime: await mod.Ghostty.load() }))
+    .catch((error) => {
+      ghostty = undefined
+      throw error
+    })
+  return ghostty
+}
+
+export function V2Terminal(props: {
+  client: OpencodeClient
+  directory: string
+  serverKey: string
+  onClose: () => void
+}) {
+  let container!: HTMLDivElement
+  let term: Term | undefined
+  let fit: FitAddon | undefined
+  let socket: WebSocket | undefined
+  let disposed = false
+  let ptyID: string | undefined
+  let cursor = 0
+  let lastSize: { cols: number; rows: number } | undefined
+  let sizeTimer: ReturnType<typeof setTimeout> | undefined
+
+  const [phase, setPhase] = createSignal<"loading" | "ready" | "error">("loading")
+  const [error, setError] = createSignal<string>()
+
+  // 尺寸变化只在停下来 100 ms 后同步一次，避免拖动窗口时刷爆 pty 更新。
+  function pushSize(cols: number, rows: number) {
+    if (!ptyID) return
+    if (lastSize?.cols === cols && lastSize?.rows === rows) return
+    lastSize = { cols, rows }
+    void props.client.pty.update({ ptyID, size: { cols, rows } }).catch(() => {
+      // 尺寸同步失败不影响继续输入；下一次 resize 会重试。
+    })
+  }
+
+  function scheduleSize(cols: number, rows: number) {
+    if (disposed || !ptyID) return
+    if (lastSize?.cols === cols && lastSize?.rows === rows) return
+    if (!lastSize) return pushSize(cols, rows)
+    if (sizeTimer !== undefined) return
+    sizeTimer = setTimeout(() => {
+      sizeTimer = undefined
+      if (disposed || !term) return
+      pushSize(term.cols, term.rows)
+    }, 100)
+  }
+
+  async function connect(id: string) {
+    const token = await props.client.pty
+      .connectToken(
+        { ptyID: id, directory: props.directory },
+        { throwOnError: false, headers: { "x-redcode-ticket": "1" } },
+      )
+      .catch(() => undefined)
+    if (disposed) return
+    const ticket = token?.data?.ticket
+    const origin = props.serverKey || location.origin
+    const url = terminalWebSocketURL({
+      url: origin,
+      id,
+      directory: props.directory,
+      cursor,
+      ticket,
+      sameOrigin: origin === location.origin,
+    })
+    const ws = new WebSocket(url)
+    ws.binaryType = "arraybuffer"
+    socket = ws
+    ws.addEventListener("open", () => {
+      if (disposed || !term) return
+      setPhase("ready")
+      pushSize(term.cols, term.rows)
+    })
+    ws.addEventListener("message", (event: MessageEvent) => {
+      if (disposed || !term) return
+      if (event.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(event.data)
+        // 0 号字首是控制帧（光标位置），不是终端输出。
+        if (bytes[0] === 0) {
+          try {
+            const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(1))) as { cursor?: unknown }
+            if (typeof meta.cursor === "number" && Number.isSafeInteger(meta.cursor)) cursor = meta.cursor
+          } catch {
+            // 控制帧解析失败直接忽略，不影响输出。
+          }
+        }
+        return
+      }
+      const data = typeof event.data === "string" ? event.data : ""
+      if (!data) return
+      cursor += data.length
+      term.write(data)
+    })
+    ws.addEventListener("close", () => {
+      if (disposed) return
+      setPhase("error")
+      setError(t("terminal.disconnected"))
+    })
+  }
+
+  async function start() {
+    try {
+      const { mod, runtime } = await loadGhostty()
+      if (disposed) return
+      const created = await props.client.pty.create(
+        { directory: props.directory, cwd: props.directory, title: "V2" },
+        { throwOnError: true },
+      )
+      const id = created.data?.id
+      if (!id) throw new Error(t("terminal.failed"))
+      ptyID = id
+      if (disposed) return
+
+      const next = new mod.Terminal({
+        cursorBlink: true,
+        cursorStyle: "bar",
+        fontSize: 13,
+        allowTransparency: false,
+        convertEol: false,
+        scrollback: 10_000,
+        ghostty: runtime,
+      })
+      term = next
+      const addon = new mod.FitAddon()
+      fit = addon
+      next.loadAddon(addon)
+      next.open(container)
+      addon.fit()
+      next.focus()
+
+      next.onData((data) => {
+        if (socket?.readyState === WebSocket.OPEN) socket.send(data)
+      })
+      next.onResize((size) => scheduleSize(size.cols, size.rows))
+      addon.observeResize()
+
+      await connect(id)
+    } catch (cause) {
+      if (disposed) return
+      setPhase("error")
+      setError(cause instanceof Error ? cause.message : t("terminal.failed"))
+    }
+  }
+
+  onMount(() => {
+    void start()
+  })
+
+  onCleanup(() => {
+    disposed = true
+    if (sizeTimer !== undefined) clearTimeout(sizeTimer)
+    socket?.close(1000)
+    socket = undefined
+    fit?.dispose?.()
+    term?.dispose()
+    if (ptyID) void props.client.pty.remove({ ptyID }).catch(() => undefined)
+  })
+
+  return (
+    <section class="gui-v2-terminal" data-slot="terminal" aria-label={t("terminal.title")}>
+      <header class="gui-v2-terminal-head">
+        <span data-slot="terminal-state">{phase() === "error" ? t("terminal.failed") : t("terminal.title")}</span>
+        <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
+          {t("terminal.close")}
+        </button>
+      </header>
+      <div class="gui-v2-terminal-body" ref={container} data-slot="terminal-screen" />
+      <p class="gui-v2-terminal-error" data-slot="terminal-error" hidden={phase() !== "error"}>
+        {error()}
+      </p>
+    </section>
+  )
+}

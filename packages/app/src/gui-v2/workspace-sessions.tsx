@@ -1,6 +1,19 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createEffect, createSignal, For, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js"
+import {
+  createEffect,
+  createSignal,
+  For,
+  lazy,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+  Switch,
+  type JSX,
+} from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { sessionTitle } from "@/utils/session-title"
@@ -10,6 +23,7 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
+const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
@@ -147,6 +161,14 @@ export function WorkspaceSessions(props: {
       pathKey(draftDirectory() ?? "") === pathKey(directory)
     )
   }
+  // 终端由左栏按钮触发；面板挂在会话页底部，关闭即结束 pty。
+  const [terminalOpen, setTerminalOpen] = createSignal(false)
+  onMount(() => {
+    const toggle = () => setTerminalOpen((open) => !open)
+    window.addEventListener("gui-v2:toggle-terminal", toggle)
+    onCleanup(() => window.removeEventListener("gui-v2:toggle-terminal", toggle))
+  })
+
   const created = (session: DraftSession) => {
     const directory = draftDirectory()
     if (!directory || !stillOnDraft(directory)) return
@@ -570,6 +592,16 @@ export function WorkspaceSessions(props: {
           )}
         </Match>
       </Switch>
+      <Show when={terminalOpen()}>
+        <Suspense fallback={null}>
+          <V2Terminal
+            client={props.client}
+            directory={props.owner.directory}
+            serverKey={props.serverKey}
+            onClose={() => setTerminalOpen(false)}
+          />
+        </Suspense>
+      </Show>
     </>
   )
 }

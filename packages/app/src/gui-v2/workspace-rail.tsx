@@ -313,6 +313,20 @@ function RailBody(props: RailProps) {
           <button
             type="button"
             class="gui-v2-rail-control"
+            data-action="rail-terminal"
+            aria-label={language.t("terminal.open")}
+            title={language.t("terminal.open")}
+            onClick={() => {
+              if (narrow() && props.expanded) close()
+              window.dispatchEvent(new Event("gui-v2:toggle-terminal"))
+            }}
+          >
+            <Icon name="terminal" />
+            <span class="gui-v2-rail-label">{language.t("terminal.open")}</span>
+          </button>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
             data-action="rail-browser"
             aria-label={language.t("file.view.browser")}
             title={language.t("file.view.browser")}
