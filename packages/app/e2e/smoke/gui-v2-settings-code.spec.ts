@@ -1,0 +1,82 @@
+// 设置的工程页：agents、permissions、MCP 都从 /global/config 读写。
+import { expect, test, type Route } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture } from "./session-timeline.fixture"
+
+test.use({ trace: "off" })
+
+const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+
+type Call = { method: string; path: string; body?: unknown }
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body ?? null),
+  })
+}
+
+test("the code settings page lists agents, edits permissions and toggles MCP", async ({ page }) => {
+  const calls: Call[] = []
+  let config = {
+    default_agent: "build",
+    permission: { edit: "ask", bash: "ask", webfetch: "ask" },
+    mcp: { "ctx-local": { type: "local", enabled: true, command: ["node", "server.js"] } },
+  }
+
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/global/config",
+    async (route) => {
+      const method = route.request().method()
+      if (method === "GET") return json(route, config)
+      // SDK 的 {config} 会被映射成请求体本身。
+      const body = route.request().postDataJSON() as typeof config
+      calls.push({ method, path: "/global/config", body })
+      if (body) config = body
+      return json(route, config)
+    },
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/agent",
+    (route) =>
+      json(route, [
+        { name: "build", displayName: "Build", description: "Default coding agent" },
+        { name: "plan", displayName: "Plan", description: "Read-only planning" },
+      ]),
+  )
+
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+
+  const section = page.locator('[data-slot="settings-code"]')
+  await expect(section).toBeVisible()
+  await expect(section.locator('[data-agent="build"]')).toContainText("Build")
+  await expect(section.locator('[data-agent="build"]')).toContainText("Default")
+
+  // 权限：把文件编辑改成拒绝，写入的是配置对象。
+  await section.locator('[data-permission="edit"] select').selectOption("deny")
+  await expect.poll(() => calls.length).toBe(1)
+  expect((calls[0]!.body as { permission: { edit: string } }).permission.edit).toBe("deny")
+
+  // MCP：切换启用状态。
+  const toggle = section.locator('[data-mcp="ctx-local"] [data-action="toggle-mcp"]')
+  await expect(toggle).toHaveAttribute("data-enabled", "")
+  await toggle.click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect((calls[1]!.body as { mcp: Record<string, { enabled?: boolean }> }).mcp["ctx-local"]!.enabled).toBe(false)
+
+  // 默认 agent 换成 plan。
+  await section.locator('[data-agent="plan"] [data-action="set-default-agent"]').click()
+  await expect.poll(() => calls.length).toBe(3)
+  expect((calls[2]!.body as { default_agent: string }).default_agent).toBe("plan")
+})

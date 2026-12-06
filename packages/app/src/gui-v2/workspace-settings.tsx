@@ -17,15 +17,17 @@ import {
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { MusicIcon, musicLabels } from "./music-panel"
+import { SettingsCode } from "./workspace-settings-code"
 import "./workspace-settings.css"
 
-export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models"
+export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
   { value: "appearance", label: "settings.general.section.appearance", icon: "photo" },
   { value: "providers", label: "settings.providers.title", icon: "providers" },
   { value: "models", label: "settings.models.title", icon: "models" },
+  { value: "code", label: "settings.code.agents", icon: "terminal" },
 ] as const
 
 const SCHEME_LABELS = {
@@ -46,11 +48,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
 // V1 preference storage for the whole V2 window: the same settings.v3 key and
 // media file, the same theme keys, and the same theme CSS application. It does
 // not mount the V1 app, its router or its event stream.
-export function WorkspaceSettings(props: {
-  client?: OpencodeClient
-  expanded: boolean
-  closeRail: () => void
-}) {
+export function WorkspaceSettings(props: { client?: OpencodeClient; expanded: boolean; closeRail: () => void }) {
   const [section, setSection] = createSignal<WorkspaceSettingsSection>()
   const [connectIntent, setConnectIntent] = createSignal(false)
 
@@ -360,6 +358,9 @@ function SettingsDialog(props: {
                 onConnectHandled={props.onConnectHandled}
               />
             </Match>
+            <Match when={props.section === "code"}>
+              <SettingsCode client={props.client!} />
+            </Match>
             <Match when={props.section === "models"}>
               <ModelsSection client={props.client} />
             </Match>
@@ -418,11 +419,7 @@ function GeneralSection() {
             {language.t("settings.general.action.upload")}
           </button>
           <Show when={workspaceProfile.avatar()}>
-            <button
-              type="button"
-              class="gui-v2-settings-link"
-              onClick={() => workspaceSettingsActions.setAvatar("")}
-            >
+            <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
               {language.t("settings.general.action.remove")}
             </button>
           </Show>
@@ -467,9 +464,7 @@ function AppearanceSection() {
           value={workspaceTheme().themeId}
           onChange={(event) => workspaceSettingsActions.setTheme(event.currentTarget.value)}
         >
-          <For each={workspaceTheme().themes}>
-            {(theme) => <option value={theme.id}>{theme.name}</option>}
-          </For>
+          <For each={workspaceTheme().themes}>{(theme) => <option value={theme.id}>{theme.name}</option>}</For>
         </select>
         <small>{language.t("settings.general.row.theme.description")}</small>
       </label>
@@ -528,9 +523,7 @@ function ImageRow(props: { label: string; value: string; onPick: (value: string)
     <div class="gui-v2-settings-row">
       <span>{props.label}</span>
       <div class="gui-v2-settings-avatar-row">
-        <Show when={props.value}>
-          {(src) => <img class="gui-v2-settings-wall-thumb" src={src()} alt="" />}
-        </Show>
+        <Show when={props.value}>{(src) => <img class="gui-v2-settings-wall-thumb" src={src()} alt="" />}</Show>
         <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
           {language.t("settings.general.action.upload")}
         </button>
