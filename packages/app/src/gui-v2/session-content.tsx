@@ -587,6 +587,8 @@ export type SessionMessageActions = {
   rewindable?: (row: SessionFeedRow) => boolean
   versions?: (messageID: string) => SessionVersionNav | undefined
   switching?: () => string | undefined
+  fork?: (messageID: string) => void
+  forking?: () => boolean
 }
 
 export type SessionMessageContentProps = {
@@ -709,6 +711,19 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
               onClick={() => props.actions?.revert?.(props.row.info.id)}
             >
               {reverting() ? t("reader.revert.busy") : t("reader.revert")}
+            </button>
+          </Show>
+          <Show when={user() && props.actions?.fork && props.actions.rewindable?.(props.row)}>
+            <button
+              type="button"
+              class="session-reader-row-action"
+              data-action="fork-message"
+              aria-label={t("reader.fork")}
+              title={t("reader.fork.hint")}
+              disabled={!!props.actions?.forking?.()}
+              onClick={() => props.actions?.fork?.(props.row.info.id)}
+            >
+              {t("reader.fork")}
             </button>
           </Show>
         </header>

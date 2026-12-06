@@ -525,6 +525,12 @@ export function WorkspaceSessions(props: {
                 sessionID={row.id}
                 session={row}
                 onUnauthorized={props.onUnauthorized}
+                onOpenSession={(session) => {
+                  // 分叉已由服务端建好；这里只换路由，逐页会话列表下次进入时再重读。
+                  recent = undefined
+                  const owner = props.mode === "chat" ? (session.companionID ?? props.owner.id) : session.projectID
+                  location.hash = workspaceHref(props.mode, owner, session.id)
+                }}
                 companionName={props.mode === "chat" ? props.owner.title : undefined}
                 desktop={props.desktop}
                 registerHandoff={props.registerHandoff}

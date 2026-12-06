@@ -1,0 +1,172 @@
+// 输入区三件套：/ 命令、! 直接执行、@ 文件；以及从用户轮次分叉出新会话。
+// 全部走真实路由与请求体，不靠按钮成功响应伪造历史。
+import { expect, test, type Page, type Route } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture } from "./session-timeline.fixture"
+
+test.use({ trace: "off" })
+
+const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+const id = fixture.sourceID
+const directory = fixture.directory
+const session = fixture.sessions.find((item) => item.id === id)!
+
+type Part = { type: string; text?: string }
+type Row = { info: { id: string; role: "user" | "assistant"; time: { created: number } }; parts: Part[] }
+
+const loaded = ((fixture.messages[id] ?? []).slice(0, 4) as unknown as Row[]).slice()
+const users = loaded.filter((row) => row.info.role === "user")
+const firstBody = users[0]!.parts.find((part) => part.type === "text")?.text ?? ""
+
+type Command = { method: string; path: string; body?: unknown; url?: string }
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body ?? null),
+  })
+}
+
+async function open(
+  page: Page,
+  options: {
+    commands: Command[]
+    searches: string[]
+    files?: (query: string) => string[]
+    forkID?: string | null
+  },
+) {
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: loaded }),
+  })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${id}`,
+    (route) => json(route, session),
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${id}/shell`,
+    async (route) => {
+      options.commands.push({ method: "POST", path: "shell", body: route.request().postDataJSON() })
+      return json(route, {})
+    },
+  )
+  await page.route(
+    (url) => url.port === PORT && /^\/session\/[^/]+\/fork$/.test(url.pathname),
+    async (route) => {
+      options.commands.push({
+        method: "POST",
+        path: "fork",
+        body: route.request().postDataJSON(),
+        url: new URL(route.request().url()).pathname,
+      })
+      if (!options.forkID) return json(route, { error: { message: "nope" } }, 500)
+      return json(route, {
+        ...session,
+        id: options.forkID,
+        slug: "forked",
+        title: "Forked",
+      })
+    },
+  )
+  // 分叉出来的会话要能被打开：详情和消息列表都给空集，避免导航后报错。
+  if (options.forkID) {
+    await page.route(
+      (url) => url.port === PORT && url.pathname === `/session/${options.forkID}`,
+      (route) => json(route, { ...session, id: options.forkID!, slug: "forked", title: "Forked" }),
+    )
+    await page.route(
+      (url) => url.port === PORT && url.pathname === `/session/${options.forkID}/message`,
+      (route) => json(route, { items: [] }),
+    )
+  }
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/command",
+    (route) => json(route, [{ name: "init", description: "Create AGENTS.md" }]),
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/find/file",
+    (route) => {
+      const query = new URL(route.request().url()).searchParams.get("query") ?? ""
+      options.searches.push(query)
+      return json(route, options.files?.(query) ?? [])
+    },
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}/${id}`)
+  const reader = page.locator('main [data-component="session-reader"]')
+  await expect(reader.locator('[data-slot="row"]').first()).toBeVisible()
+  return reader
+}
+
+test("the composer completes slash commands, files and runs shell text directly", async ({ page }) => {
+  const commands: Command[] = []
+  const searches: string[] = []
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const reader = await open(page, {
+    commands,
+    searches,
+    files: (query) => (query.startsWith("ap") ? ["src/app.ts"] : []),
+  })
+  const draft = reader.locator('textarea[data-slot="draft"]')
+  const list = page.locator('[data-slot="composer-completion"]')
+
+  // / 命令：候选来自真实 /command，Enter 只补全不发请求。
+  await draft.click()
+  await draft.type("/in")
+  await expect(list).toBeVisible()
+  await expect(list.locator('[data-item-id="init"]')).toBeVisible()
+  await draft.press("Enter")
+  await expect(draft).toHaveValue("/init ")
+  await expect(list).toHaveCount(0)
+  await expect.poll(() => commands.length).toBe(0)
+
+  // @ 文件：走 /find/file，选中后插入路径。
+  await draft.fill("look at @ap")
+  await expect.poll(() => searches.includes("ap")).toBe(true)
+  await expect(list.locator('[data-item-id="src/app.ts"]')).toBeVisible()
+  await draft.press("Enter")
+  await expect(draft).toHaveValue("look at @src/app.ts")
+
+  // ! 直接执行：走 /session/:id/shell，清空输入，不产生消息请求。
+  await draft.fill("!rg --files")
+  await draft.press("Enter")
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0]).toMatchObject({ method: "POST", path: "shell" })
+  expect((commands[0]!.body as { command: string }).command).toBe("rg --files")
+  await expect(draft).toHaveValue("")
+})
+
+test("forking a turn opens a new session with the original text as its draft", async ({ page }) => {
+  const commands: Command[] = []
+  const searches: string[] = []
+  const forkID = "ses_smoke_fork"
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const reader = await open(page, { commands, searches, forkID })
+  const row = page.locator(`[data-slot="viewport"] [data-row-id="${users[0]!.info.id}"]`)
+  await row.hover()
+  await row.locator('[data-action="fork-message"]').click()
+  await expect.poll(() => commands.length).toBe(1)
+  expect(commands[0]).toMatchObject({ method: "POST", path: "fork" })
+  expect((commands[0]!.body as { messageID: string }).messageID).toBe(users[0]!.info.id)
+  // 宿主换到新会话路由，原消息正文成为新会话草稿。
+  await expect.poll(() => page.url()).toContain(forkID)
+  const next = page.locator('main [data-component="session-reader"] textarea[data-slot="draft"]')
+  await expect(next).toHaveValue(firstBody)
+})
+
+test("a failed fork reports it and keeps the current session", async ({ page }) => {
+  const commands: Command[] = []
+  const searches: string[] = []
+  await open(page, { commands, searches, forkID: null })
+  const before = page.url()
+  const row = page.locator(`[data-slot="viewport"] [data-row-id="${users[0]!.info.id}"]`)
+  await row.hover()
+  await row.locator('[data-action="fork-message"]').click()
+  await expect(page.locator('[data-slot="rewind-error"]')).toBeVisible()
+  expect(page.url()).toBe(before)
+})

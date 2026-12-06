@@ -227,7 +227,10 @@ async function mount(
   feed: FeedControl,
   client: OpencodeClient = {} as OpencodeClient,
   props: Partial<
-    Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff">
+    Pick<
+      SessionReaderProps,
+      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession"
+    >
   > = {},
 ) {
   const root = document.createElement("div")
@@ -3149,6 +3152,262 @@ test("a branch switched elsewhere re-reads the window and the version groups", a
       properties: { sessionID },
     } as unknown as Event)
     await waitFor(() => loads > before, "version groups reloaded")
+  } finally {
+    view.dispose()
+  }
+})
+
+// ── ! 直接执行与 / 命令 ────────────────────────────────────────────────
+
+type DirectCall =
+  | { kind: "shell"; params: Record<string, unknown> }
+  | { kind: "command"; params: Record<string, unknown> }
+  | { kind: "prompt"; params: PromptPayload }
+
+function directClient(options: {
+  calls: DirectCall[]
+  commands?: Array<{ name: string; description?: string }>
+  fail?: "shell" | "command"
+  files?: (query: string) => string[]
+  searches?: string[]
+}) {
+  const reject = () => Promise.reject(Object.assign(new Error("server rejected"), { cause: { status: 500 } }))
+  // 命令表在 onMount 异步读取；用例要等它落地，否则 /init 会被当成普通消息。
+  let markReady!: () => void
+  const ready = new Promise<void>((resolve) => (markReady = resolve))
+  const client = {
+    session: {
+      status: async () => ({ data: {} }),
+      shell: (params: Record<string, unknown>) => {
+        options.calls.push({ kind: "shell", params })
+        return options.fail === "shell" ? reject() : Promise.resolve({ data: {} })
+      },
+      command: (params: Record<string, unknown>) => {
+        options.calls.push({ kind: "command", params })
+        return options.fail === "command" ? reject() : Promise.resolve({ data: {} })
+      },
+      promptAsync: (params: PromptPayload) => {
+        options.calls.push({ kind: "prompt", params })
+        return Promise.resolve({ data: {} })
+      },
+    },
+    command: {
+      list: async () => {
+        markReady()
+        return { data: options.commands ?? [] }
+      },
+    },
+    find: {
+      files: async (params: { query: string }) => {
+        options.searches?.push(params.query)
+        return { data: options.files?.(params.query) ?? [] }
+      },
+    },
+    config: { providers: async () => ({ data: { providers: [] } }) },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+  return { client, ready }
+}
+
+test("a leading ! runs the text as a shell command and leaves no message attempt", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "!rg --files -g *.ts")
+    sendButton(view.root).click()
+    await waitFor(() => calls.length === 1, "shell request")
+    expect(calls[0]).toMatchObject({ kind: "shell", params: { command: "rg --files -g *.ts", sessionID, directory } })
+    await waitFor(() => calls.length === 1 && draftField(view.root).value === "", "editor cleared")
+    // 命令不是一条可确认的消息：不能落未确认槽，也不能再走 promptAsync。
+    expect(calls.some((call) => call.kind === "prompt")).toBe(false)
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a known slash command goes through the command endpoint with its arguments", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, commands: [{ name: "init", description: "Create AGENTS.md" }] })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "/init --minimal")
+    sendButton(view.root).click()
+    await waitFor(() => calls.length === 1, "command request")
+    expect(calls[0]).toMatchObject({
+      kind: "command",
+      params: { command: "init", arguments: "--minimal", sessionID, directory },
+    })
+    expect(calls.some((call) => call.kind === "prompt")).toBe(false)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("an unknown slash command is still delivered as a normal message", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, commands: [{ name: "init" }] })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "/definitely-not-a-command")
+    sendButton(view.root).click()
+    await waitFor(() => calls.length === 1, "prompt request")
+    expect(calls[0]!.kind).toBe("prompt")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a rejected shell command returns the exact text to the editor", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, fail: "shell" })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "!git status")
+    sendButton(view.root).click()
+    await waitFor(() => calls.length === 1, "shell request")
+    await waitFor(() => draftField(view.root).value === "!git status", "text restored")
+    expect(view.root.querySelector('[data-slot="send-error"]')?.textContent).toContain("may have run")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("slash opens the command list and Enter completes it without sending", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, commands: [{ name: "init", description: "Create AGENTS.md" }] })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "/in")
+    await waitFor(() => !!view.root.querySelector('[data-slot="composer-completion"]'), "completion list")
+    const items = () =>
+      [...view.root.querySelectorAll("[data-item-id]")].map((item) => item.getAttribute("data-item-id"))
+    expect(items()).toEqual(["init"])
+    const textarea = draftField(view.root)
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await waitFor(() => textarea.value === "/init ", "command inserted")
+    // 补全里的 Enter 只选候选，绝不发送。
+    expect(calls).toHaveLength(0)
+    expect(view.root.querySelector('[data-slot="composer-completion"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("at-sign searches files and inserts the chosen path", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const searches: string[] = []
+  const { client, ready } = directClient({
+    calls,
+    files: (query) => (query.startsWith("sr") ? ["src/app.ts", "src/main.ts"] : []),
+    searches,
+  })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "@sr")
+    await waitFor(() => view.root.querySelectorAll("[data-item-id]").length === 2, "file list")
+    const textarea = draftField(view.root)
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await waitFor(() => textarea.value === "@src/app.ts", "path inserted")
+    expect(searches[0]).toBe("sr")
+    expect(calls).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("Escape closes the list and keeps what was typed", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, files: () => ["src/app.ts"] })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "@sr")
+    await waitFor(() => !!view.root.querySelector('[data-slot="composer-completion"]'), "list open")
+    const textarea = draftField(view.root)
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    await waitFor(() => !view.root.querySelector('[data-slot="composer-completion"]'), "list closed")
+    expect(textarea.value).toBe("@sr")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("forking a user turn opens the new session with its text as the draft", async () => {
+  resetReaderStorage()
+  const forks: Array<{ sessionID: string; messageID: string; directory?: string }> = []
+  const opened: Session[] = []
+  const forked = {
+    id: "ses_forked",
+    slug: "fork",
+    title: "Fork",
+    time: { created: 9, updated: 9 },
+  } as unknown as Session
+  const client = {
+    session: {
+      status: async () => ({ data: {} }),
+      fork: async (params: { sessionID: string; messageID: string; directory?: string }) => {
+        forks.push(params)
+        return { data: forked }
+      },
+    },
+    config: { providers: async () => ({ data: { providers: [] } }) },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)] })
+  const view = await mount(feed, client, { onOpenSession: (session) => opened.push(session) })
+  try {
+    const button = view.root.querySelector<HTMLButtonElement>('[data-action="fork-message"]')
+    expect(button).not.toBeNull()
+    button!.click()
+    await waitFor(() => opened.length === 1, "host navigation")
+    expect(forks).toEqual([{ sessionID, messageID: "msg_one", directory }])
+    expect(opened[0]!.id).toBe("ses_forked")
+    // 目标消息正文成为新会话草稿；原会话内容不动。
+    expect(localStorage.getItem(readerDraftKey(serverKey, directory, "ses_forked")) ?? "").toContain("FIRST_BODY")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a failed fork reports it and stays in the current session", async () => {
+  resetReaderStorage()
+  const opened: Session[] = []
+  const client = {
+    session: {
+      status: async () => ({ data: {} }),
+      fork: async () => Promise.reject(Object.assign(new Error("no"), { cause: { status: 500 } })),
+    },
+    config: { providers: async () => ({ data: { providers: [] } }) },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client, { onOpenSession: (session) => opened.push(session) })
+  try {
+    view.root.querySelector<HTMLButtonElement>('[data-action="fork-message"]')!.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="rewind-error"]'), "fork error")
+    expect(opened).toHaveLength(0)
   } finally {
     view.dispose()
   }

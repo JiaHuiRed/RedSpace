@@ -1,4 +1,4 @@
-import type { MessageVersionGroup, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import type { Command, MessageVersionGroup, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -32,6 +32,8 @@ import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent, type SessionMessageActions } from "./session-content"
+import { ComposerCompletion, type CompletionItem } from "./composer-completion"
+import { activeTrigger, replaceTrigger, type Trigger } from "./composer-triggers"
 import { SessionQueue } from "./session-queue"
 import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
@@ -84,6 +86,8 @@ export type SessionReaderProps = {
   mode?: "code" | "chat"
   writeAttachment?: WriteAttachment
   onUnauthorized?: () => void
+  // 分叉会新建会话；导航由宿主决定，reader 不直接改 hash。
+  onOpenSession?: (session: Session) => void
   onTitleChange?: (id: string, title: string) => void
   onEditorReady?: (editor: HTMLTextAreaElement) => void
   // 会话行身份：prompt_async 不会从 session 继承 agent（服务端落到 default agent），
@@ -880,6 +884,7 @@ export function SessionReader(props: SessionReaderProps) {
     reverting?: string
     restoring?: string
     switching?: string
+    forking?: boolean
     error?: string
   }>({})
   const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
@@ -1085,12 +1090,41 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   // 稳定对象：行只读取函数返回的当前值，不因每次渲染重建 props 而重算。
+  // 分叉复制目标之前的历史，所选消息本身只进新会话草稿，等用户改完再发。
+  async function forkAt(messageID: string) {
+    const sessionID = liveSessionID
+    if (!sessionID || !props.onOpenSession || rewind.forking) return
+    rewind.forking = true
+    rewind.error = undefined
+    try {
+      const { data } = await props.client.session.fork(
+        { directory: props.directory, sessionID, messageID },
+        { throwOnError: true },
+      )
+      const row = feed.rows.find((item) => item.info.id === messageID)
+      const text = row ? messageText(row) : ""
+      const targetDirectory = data.directory ?? props.directory
+      const key = readerDraftKey(props.serverKey, targetDirectory, data.id)
+      if (text.trim() && !readDraft(key)) writeDraft(key, text, false)
+      props.onOpenSession(data)
+    } catch (error) {
+      if (disposed) return
+      const detail = errorDetail(error)
+      const base = t("reader.fork.failed")
+      setRewind({ error: detail ? `${base} ${detail}` : base })
+    } finally {
+      rewind.forking = false
+    }
+  }
+
   const messageActions: SessionMessageActions = {
     revert: (id) => void revertTo(id),
     reverting: () => rewind.reverting,
     rewindable,
     versions: versionsFor,
     switching: () => rewind.switching,
+    fork: (id) => void forkAt(id),
+    forking: () => !!rewind.forking,
   }
 
   // 刷新后只看一次：找到本次稳定 part 就放下一条，找不到就保持未确认等用户取回/放弃。
@@ -1458,6 +1492,197 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
+  // 斜杠命令与 shell 不产生需要确认的文本 part，服务端也没有按 messageID 幂等的槽；
+  // 因此它们不进未确认队列，失败只把原文放回输入框，绝不自动重试。
+  let commandList: Command[] | undefined
+  async function loadCommands() {
+    if (commandList) return
+    try {
+      const { data } = await props.client.command.list({ directory: props.directory }, { throwOnError: true })
+      commandList = Array.isArray(data) ? data : []
+    } catch {
+      // 命令表读不到只影响 / 的识别与补全，普通消息不受影响。
+      commandList = []
+    }
+  }
+
+  function commandOf(text: string) {
+    if (!commandList?.length || !text.startsWith("/")) return
+    const [name, ...rest] = text.slice(1).split(" ")
+    if (!name || !commandList.some((item) => item.name === name)) return
+    return { name, args: rest.join(" ") }
+  }
+
+  // ── / 命令与 @ 文件补全 ────────────────────────────────────────────
+  // 候选只影响输入框文本与发送分支；真正的权限、附件预算仍由各自入口校验。
+  const [completion, setCompletion] = createSignal<Trigger | undefined>()
+  const [completionItems, setCompletionItems] = createSignal<CompletionItem[]>([])
+  const [completionActive, setCompletionActive] = createSignal(0)
+  const [completionLoading, setCompletionLoading] = createSignal(false)
+  let completionGeneration = 0
+  let completionTimer: ReturnType<typeof setTimeout> | undefined
+
+  function closeCompletion() {
+    completionGeneration++
+    if (completionTimer) clearTimeout(completionTimer)
+    completionTimer = undefined
+    setCompletionItems([])
+    setCompletionActive(0)
+    setCompletionLoading(false)
+    setCompletion(undefined)
+  }
+
+  function commandItems(query: string): CompletionItem[] {
+    const needle = query.toLowerCase()
+    return (commandList ?? [])
+      .filter((item) => item.name.toLowerCase().includes(needle))
+      .slice(0, 20)
+      .map((item) => ({ id: item.name, label: `/${item.name}`, detail: item.description }))
+  }
+
+  function refreshCompletion() {
+    if (!draftElement) return
+    const trigger = activeTrigger(draftElement.value, draftElement.selectionStart ?? 0)
+    if (!trigger) return closeCompletion()
+    setCompletion(trigger)
+    if (trigger.kind === "command") {
+      setCompletionLoading(false)
+      setCompletionItems(commandItems(trigger.query))
+      setCompletionActive(0)
+      return
+    }
+    // 文件搜索进后台：只在最后一次输入后 150 ms 发请求，避免每敲一个字符一次往返。
+    const generation = ++completionGeneration
+    setCompletionLoading(true)
+    if (completionTimer) clearTimeout(completionTimer)
+    completionTimer = setTimeout(() => {
+      completionTimer = undefined
+      void props.client.find
+        .files({ directory: props.directory, query: trigger.query, type: "file", limit: 20 }, { throwOnError: true })
+        .then(({ data }) => {
+          if (generation !== completionGeneration) return
+          setCompletionItems((Array.isArray(data) ? data : []).map((path: string) => ({ id: path, label: path })))
+          setCompletionActive(0)
+        })
+        .catch(() => {
+          if (generation !== completionGeneration) return
+          setCompletionItems([])
+        })
+        .finally(() => {
+          if (generation !== completionGeneration) return
+          setCompletionLoading(false)
+        })
+    }, 150)
+  }
+
+  // 选中后光标留在原处（不提焦点到列表），继续敲参数或下一句。
+  function pickCompletion(item: CompletionItem) {
+    const trigger = completion()
+    if (!trigger || !draftElement) return
+    const next = replaceTrigger(draftElement.value, trigger, trigger.kind === "command" ? item.id : `@${item.id}`)
+    draftElement.value = next.value
+    draftElement.setSelectionRange(next.caret, next.caret)
+    draftVersion++
+    setHasText(next.value.trim().length > 0)
+    scheduleDraft(next.value)
+    closeCompletion()
+    draftElement.focus({ preventScroll: true })
+  }
+
+  // 打开候选时接管方向键与 Enter/Tab，避免 Enter 直接把半截命令发出去。
+  function completionKey(event: KeyboardEvent): boolean {
+    if (!completion()) return false
+    if (event.key === "Escape") {
+      event.preventDefault()
+      closeCompletion()
+      return true
+    }
+    const items = completionItems()
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!items.length) return false
+      event.preventDefault()
+      const step = event.key === "ArrowDown" ? 1 : -1
+      setCompletionActive((index) => (index + step + items.length) % items.length)
+      return true
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      const item = items[completionActive()]
+      if (!item) return false
+      event.preventDefault()
+      pickCompletion(item)
+      return true
+    }
+    return false
+  }
+
+  // 用户已经开始写下一稿时不覆盖；原文由错误提示说明，不能悄悄塞回别人的新内容里。
+  function restoreText(text: string) {
+    if (disposed || !draftElement || draftElement.value) return
+    draftElement.value = text
+    draft = text
+    draftDirty = true
+    scheduleDraft(text)
+    draftElement.focus({ preventScroll: true })
+  }
+
+  async function sendDirect(
+    input: { kind: "shell"; text: string } | { kind: "command"; text: string; name: string; args: string },
+  ) {
+    const sessionID = liveSessionID
+    if (!sessionID) return
+    const directory = props.directory
+    const selection = identity()
+    // shell 与 command 都要求具体 agent；未选时用与 V1 相同的默认入口。
+    const agentName = agent() ?? "build"
+    const original = input.kind === "shell" ? `!${input.text}` : input.text
+    takeDraft()
+    setSendError(null)
+    inFlight = true
+    setSending(true)
+    try {
+      if (input.kind === "shell") {
+        await props.client.session.shell(
+          {
+            directory,
+            sessionID,
+            agent: agentName,
+            ...(selection.model
+              ? { model: { providerID: selection.model.providerID, modelID: selection.model.modelID } }
+              : {}),
+            command: input.text,
+          },
+          { throwOnError: true },
+        )
+      } else {
+        await props.client.session.command(
+          {
+            directory,
+            sessionID,
+            agent: agentName,
+            command: input.name,
+            arguments: input.args,
+            ...(selection.model
+              ? {
+                  model: `${selection.model.providerID}/${selection.model.modelID}`,
+                  ...(selection.variant ? { variant: selection.variant } : {}),
+                }
+              : {}),
+          },
+          { throwOnError: true },
+        )
+      }
+    } catch (error) {
+      if (disposed) return
+      const detail = errorDetail(error)
+      const base = t(input.kind === "shell" ? "reader.shell.failed" : "reader.command.failed")
+      setSendError(detail ? `${base} ${detail}` : base)
+      restoreText(original)
+    } finally {
+      inFlight = false
+      setSending(false)
+    }
+  }
+
   async function send() {
     if (inFlight || pendingRoute()) return
     // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
@@ -1469,6 +1694,20 @@ export function SessionReader(props: SessionReaderProps) {
     }
     const text = draftElement?.value ?? draft
     if (!sendable()) return
+
+    // ! 与 /name 直接执行命令：它们没有可确认的文本 part，也不该进未确认队列。
+    if (liveSessionID && !running()) {
+      const shellText = text.startsWith("!") ? text.slice(1).trim() : ""
+      if (shellText) {
+        void sendDirect({ kind: "shell", text: shellText })
+        return
+      }
+      const command = commandOf(text)
+      if (command) {
+        void sendDirect({ kind: "command", text, ...command })
+        return
+      }
+    }
 
     // 点击那一刻固定会话/目录/身份：确认往返期间切走，不能把 A 的内容发进 B。
     // 每次显式发送都是新 attempt：服务端没有按 messageID 幂等执行，旧 ID 不能复用。
@@ -1565,6 +1804,8 @@ export function SessionReader(props: SessionReaderProps) {
 
   onMount(() => {
     if (liveSessionID) void loadVersions()
+    // 命令表只影响 / 的识别；失败时按“没有命令”处理，不阻塞普通发送。
+    void loadCommands()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()
@@ -1970,8 +2211,15 @@ export function SessionReader(props: SessionReaderProps) {
               draftVersion++
               setHasText(event.currentTarget.value.trim().length > 0)
               scheduleDraft(event.currentTarget.value)
+              refreshCompletion()
+            }}
+            onClick={() => refreshCompletion()}
+            onKeyUp={(event) => {
+              // 光标移动后触发词会变（例如 Esc 关闭、方向键回到命令中间），只重算不弹新的。
+              if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") refreshCompletion()
             }}
             onKeyDown={(event) => {
+              if (completionKey(event)) return
               if (event.key !== "Enter" || event.shiftKey) return
               // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
               if (event.isComposing || event.keyCode === 229 || composing) return
@@ -1982,6 +2230,16 @@ export function SessionReader(props: SessionReaderProps) {
             onCompositionStart={() => (composing = true)}
             onCompositionEnd={() => (composing = false)}
           />
+          <Show when={completion()}>
+            <ComposerCompletion
+              kind={completion()!.kind}
+              items={completionItems()}
+              active={completionActive()}
+              loading={completionLoading()}
+              onPick={pickCompletion}
+              onHover={setCompletionActive}
+            />
+          </Show>
           <div class="session-reader-compose-actions">
             <Show when={props.writeAttachment}>
               <ComposerFilesButton files={attachments} />
