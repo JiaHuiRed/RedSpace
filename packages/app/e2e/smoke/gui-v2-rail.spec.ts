@@ -62,8 +62,13 @@ test("opening and closing the rail holds the editor selection, current reader an
   await page.setViewportSize({ width: 1100, height: 740 })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   let subscriptions = 0
-  page.on("request", (req) => {
-    if (new URL(req.url()).pathname.endsWith("/event")) subscriptions++
+  // The default fixture closes SSE immediately, which makes a normal reconnect look like a reader remount.
+  const held = Promise.withResolvers<void>()
+  page.once("close", () => held.resolve())
+  await page.route((url) => url.pathname === "/global/event" || url.pathname === "/event", async (route) => {
+    subscriptions++
+    await held.promise
+    if (!page.isClosed()) await route.fallback()
   })
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
   const viewport = page.locator('[data-slot="viewport"]')
@@ -83,7 +88,7 @@ test("opening and closing the rail holds the editor selection, current reader an
     )!
     return { id: row.dataset.rowId!, offset: row.getBoundingClientRect().top - base }
   })
-  const baseline = subscriptions
+  await expect.poll(() => subscriptions).toBe(1)
   for (const expected of ["open", "closed"]) {
     await toggle(page).click()
     await expect(shell(page)).toHaveAttribute("data-sidebar", expected)
@@ -107,7 +112,8 @@ test("opening and closing the rail holds the editor selection, current reader an
       )
       .toBeLessThanOrEqual(1)
   }
-  expect(subscriptions).toBe(baseline)
+  expect(subscriptions).toBe(1)
+  held.resolve()
 })
 
 test("narrow rail overlays the canvas, dismisses on Escape, and New opens a local draft", async ({ page }, info) => {
