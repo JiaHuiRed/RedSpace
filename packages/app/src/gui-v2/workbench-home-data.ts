@@ -8,7 +8,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
 import { pathKey } from "@/utils/path-key"
-import type { GuiV2Locale } from "./strings"
+import { guiV2Locale, type GuiV2Locale } from "./strings"
 import type { Usage } from "@/pages/home-usage.data"
 
 // Code 首页的视图数据：完全走 SDK，按当前项目/目录取数。
@@ -16,7 +16,8 @@ import type { Usage } from "@/pages/home-usage.data"
 
 export type WorkbenchStatus = "loading" | "error" | "unauthorized" | "ready" | "refreshing" | "stale"
 export type WorkbenchConnection = "loading" | "ready" | "error"
-export type Lane = "working" | "attention" | "idle"
+export type Collection = "working" | "idle" | "archived"
+export type CollectionPhase = "unloaded" | "loading" | "ready" | "error"
 
 /** 首页草稿目标：owner 是项目，directory 是精确目录，sessionID 是草稿路由占位。 */
 export type HomeDraftTarget = { ownerID: string; directory: string; sessionID: string }
@@ -26,8 +27,6 @@ export type HomeDraftRoute = { ownerID: string; sessionID: string }
 export type HomeUsageRange = "all" | "30d" | "7d"
 export const HOME_USAGE_RANGES: readonly HomeUsageRange[] = ["all", "30d", "7d"]
 export const HOME_SESSION_LIMIT = 64
-// V1 看板空闲列只展示最近的 9 条；工作中与需关注不占它的额度。
-export const HOME_IDLE_LIMIT = 9
 
 const HOME_PLACE = "RedCode.gui-v2.workbench-home.v1:"
 
@@ -44,18 +43,43 @@ export function directoryName(directory: string) {
   )
 }
 
+const dayStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { month: "2-digit", day: "2-digit" })
+const hourStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { hour: "2-digit", minute: "2-digit" })
+
+function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+export function sessionStamp(session: Session) {
+  const value = session.time?.updated ?? session.time?.created
+  if (!value) return ""
+  const date = new Date(value)
+  const now = new Date()
+  const labels = workbenchLabels(guiV2Locale)
+  if (sameDay(date, now)) return `${labels.today} ${hourStamp.format(date)}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  return sameDay(date, yesterday) ? labels.yesterday : dayStamp.format(date)
+}
+
 export function compareSessions(a: Session, b: Session) {
   return (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0)
 }
 
-export function sessionBelongs(session: Session, projectID: string, archived = false) {
+export function sessionOwnerMatches(session: Session, ownerID: string, chatDirectory?: string) {
+  return chatDirectory !== undefined
+    ? session.mode === "chat" &&
+        session.companionID === ownerID &&
+        pathKey(session.directory) === pathKey(chatDirectory)
+    : session.mode !== "chat" && session.projectID === ownerID
+}
+
+export function sessionBelongs(session: Session, projectID: string, archived = false, chatDirectory?: string) {
   if (!session?.id || !session.directory || session.parentID) return false
-  if (session.projectID !== projectID) return false
-  if (session.mode === "chat") return false
+  if (!sessionOwnerMatches(session, projectID, chatDirectory)) return false
   return archived ? session.time?.archived != null : session.time?.archived == null
 }
 
-/** 看板收到事件后按会话 ID 就地替换，不重建整行；超出上限的旧行丢掉。 */
+/** 按会话 ID 合并事件更新，保留最近更新的会话。 */
 export function upsertHomeSession(rows: readonly Session[], session: Session, limit = HOME_SESSION_LIMIT) {
   const next = rows.filter((row) => row.id !== session.id)
   next.push(session)
@@ -78,7 +102,7 @@ export function statusMapOf(value: unknown): Record<string, SessionStatus> {
   return next
 }
 
-/** 挂起的权限/提问按 requestID 记账：同一会话可能同时有多条请求，答一条不能把整列移出「需关注」。 */
+/** 按 requestID 记录挂起的权限和提问，同一会话可以同时有多条。 */
 export type AttentionRequests = { permissions: Record<string, string>; questions: Record<string, string> }
 
 export function attentionRequests(
@@ -103,61 +127,56 @@ export function attentionOf(permissions: readonly PermissionRequest[], questions
   }
 }
 
-/** 有权限/提问挂着时算「需关注」，它在等人而不在跑；busy/retry 才拍成「工作中」。 */
-export function laneOf(
-  session: Session,
-  statuses: Readonly<Record<string, SessionStatus>>,
-  attention: { permissions: ReadonlySet<string>; questions: ReadonlySet<string> },
-): Lane {
-  if (attention.permissions.has(session.id) || attention.questions.has(session.id)) return "attention"
-  const type = statuses[session.id]?.type
-  return type && type !== "idle" ? "working" : "idle"
+type PendingSessions = { permissions: ReadonlySet<string>; questions: ReadonlySet<string> }
+
+export function pendingReason(sessionID: string, pending: PendingSessions) {
+  const question = pending.questions.has(sessionID)
+  if (pending.permissions.has(sessionID)) return question ? "awaitingBoth" : "awaitingApproval"
+  if (question) return "awaitingAnswer"
 }
 
 export function laneBuckets(
   rows: readonly Session[],
   statuses: Readonly<Record<string, SessionStatus>>,
-  attention: { permissions: ReadonlySet<string>; questions: ReadonlySet<string> },
-  showAllIdle = false,
+  attention: PendingSessions,
 ) {
-  const working: Session[] = []
-  const needs: Session[] = []
+  const waiting: Session[] = []
+  const running: Session[] = []
   const idle: Session[] = []
   for (const session of rows) {
-    const lane = laneOf(session, statuses, attention)
-    if (lane === "working") working.push(session)
-    else if (lane === "attention") needs.push(session)
+    const status = statuses[session.id]?.type
+    if (pendingReason(session.id, attention)) waiting.push(session)
+    else if (status === "busy" || status === "retry") running.push(session)
     else idle.push(session)
   }
-  const shown = showAllIdle ? idle.length : Math.min(idle.length, HOME_IDLE_LIMIT)
-  return [
-    { id: "working" as const, rows: working, hidden: 0 },
-    { id: "attention" as const, rows: needs, hidden: 0 },
-    { id: "idle" as const, rows: idle.slice(0, shown), hidden: idle.length - shown },
-  ]
-}
-
-export function filterHomeSessions(rows: readonly Session[], query: string) {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return [...rows]
-  return rows.filter((row) => (row.title ?? "").toLowerCase().includes(needle))
+  return { working: [...waiting, ...running], idle }
 }
 
 export async function loadHomeSessions(
   client: OpencodeClient,
-  input: { directory: string; projectID: string; archived: boolean; limit?: number },
+  input: { directory: string; projectID: string; archived: boolean; chat?: boolean; limit?: number },
   signal: AbortSignal,
 ) {
   const options = { signal, throwOnError: true } as const
   const limit = input.limit ?? HOME_SESSION_LIMIT
-  const result = input.archived
-    ? await client.experimental.session.list(
-        { directory: input.directory, roots: true, archivedOnly: true, mode: "code", limit },
-        options,
-      )
-    : await client.session.list({ directory: input.directory, scope: "project", roots: true, limit }, options)
+  const result =
+    input.archived || input.chat
+      ? await client.experimental.session.list(
+          {
+            directory: input.directory,
+            roots: true,
+            ...(input.archived && { archivedOnly: true }),
+            mode: input.chat ? "chat" : "code",
+            ...(input.chat && { companionID: input.projectID, withUserMessages: true }),
+            limit,
+          },
+          options,
+        )
+      : await client.session.list({ directory: input.directory, scope: "project", roots: true, limit }, options)
   return (result.data ?? [])
-    .filter((session) => sessionBelongs(session, input.projectID, input.archived))
+    .filter((session) =>
+      sessionBelongs(session, input.projectID, input.archived, input.chat ? input.directory : undefined),
+    )
     .sort(compareSessions)
 }
 
@@ -259,7 +278,7 @@ const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
 ])
 
 /**
- * 首页看板的一条事件连接：只订阅、不改服务端。断线按既有退避重连；
+ * 灵动岛的项目事件连接：只订阅、不改服务端。断线按既有退避重连；
  * 连接建立后由调用方重新取一次快照，补上断开期间的变化。
  */
 export function subscribeHomeEvents(
@@ -351,23 +370,24 @@ const LABELS = {
     noProject: "还没有可用项目",
     noProjectHint: "打开一个 Git 项目或文件夹，第一句话会创建在它下面。",
     greetings: ["早，今天先动哪一块？", "中午好，先吃饭。", "下午好，接着来。", "晚上好，收个尾？", "夜深了，慢慢来。"],
-    board: "会话看板",
-    archived: "已归档会话",
-    search: "搜索会话",
-    archive: "查看已归档会话",
-    unarchive: "显示会话看板",
-    archiveSession: "归档会话",
-    unarchiveSession: "取消归档",
+    archiveTab: "已归档",
+    archiveAction: "归档",
+    restoreAction: "恢复",
+    search: "搜索本项目会话",
     working: "工作中",
-    attention: "需关注",
+    running: "运行中",
+    retrying: "重试中",
+    activity: "会话动态",
+    awaitingApproval: "待授权",
+    awaitingAnswer: "待回答",
+    awaitingBoth: "待授权 · 待回答",
+    changedLines: (added: number, removed: number) => `新增 ${added} 行，删除 ${removed} 行`,
     idle: "空闲",
-    emptyLane: "暂无会话",
-    hidden: (count: number) => `另有 ${count} 条较早的空闲会话`,
+    emptyList: "暂无会话",
     today: "今天",
     yesterday: "昨天",
-    boardError: "会话列表读取失败。",
-    boardEmpty: "这个工作区还没有会话。",
-    boardFilterEmpty: "没有匹配的会话。",
+    listError: "会话列表读取失败。",
+    noMatches: "没有匹配的会话。",
     archivedEmpty: "还没有已归档会话。",
     compacting: "压缩中",
     actionError: "操作没有完成，请重试。",
@@ -409,24 +429,31 @@ const LABELS = {
     folderError: "Could not create a workspace in that folder.",
     noProject: "No project yet",
     noProjectHint: "Open a Git project or folder; your first message will be created there.",
-    greetings: ["Morning. What should we pick up first?", "Noon. Eat something first.", "Afternoon. Let's keep going.", "Evening. Shall we wrap this up?", "Late night. Take it slow."],
-    board: "Session board",
-    archived: "Archived sessions",
-    search: "Search sessions",
-    archive: "View archived sessions",
-    unarchive: "Show session board",
-    archiveSession: "Archive session",
-    unarchiveSession: "Unarchive session",
+    greetings: [
+      "Morning. What should we pick up first?",
+      "Noon. Eat something first.",
+      "Afternoon. Let's keep going.",
+      "Evening. Shall we wrap this up?",
+      "Late night. Take it slow.",
+    ],
+    archiveTab: "Archived",
+    archiveAction: "Archive",
+    restoreAction: "Restore",
+    search: "Search project sessions",
     working: "Working",
-    attention: "Needs attention",
+    running: "Running",
+    retrying: "Retrying",
+    activity: "Session activity",
+    awaitingApproval: "Awaiting approval",
+    awaitingAnswer: "Awaiting answer",
+    awaitingBoth: "Awaiting approval & answer",
+    changedLines: (added: number, removed: number) => `${added} lines added, ${removed} removed`,
     idle: "Idle",
-    emptyLane: "Nothing here",
-    hidden: (count: number) => `${count} more older idle sessions`,
+    emptyList: "Nothing here",
     today: "Today",
     yesterday: "Yesterday",
-    boardError: "Could not read the session list.",
-    boardEmpty: "No sessions in this workspace yet.",
-    boardFilterEmpty: "No matching sessions.",
+    listError: "Could not read the session list.",
+    noMatches: "No matching sessions.",
     archivedEmpty: "No archived sessions yet.",
     compacting: "Compacting",
     actionError: "That action did not complete. Try again.",
@@ -468,24 +495,31 @@ const LABELS = {
     folderError: "このフォルダーではワークスペースを作れません。",
     noProject: "利用できるプロジェクトがありません",
     noProjectHint: "Git プロジェクトかフォルダーを開くと、最初のメッセージがその下に作成されます。",
-    greetings: ["おはよう。今日はどれから始めますか？", "お昼です。先にご飯を。", "こんにちは。続きを進めましょう。", "こんばんは。そろそろ締めますか？", "夜も更けました。ゆっくりいきましょう。"],
-    board: "セッションボード",
-    archived: "アーカイブ済み",
-    search: "セッションを検索",
-    archive: "アーカイブを表示",
-    unarchive: "セッションボードに戻す",
-    archiveSession: "セッションをアーカイブ",
-    unarchiveSession: "アーカイブを解除",
+    greetings: [
+      "おはよう。今日はどれから始めますか？",
+      "お昼です。先にご飯を。",
+      "こんにちは。続きを進めましょう。",
+      "こんばんは。そろそろ締めますか？",
+      "夜も更けました。ゆっくりいきましょう。",
+    ],
+    archiveTab: "アーカイブ",
+    archiveAction: "保管",
+    restoreAction: "戻す",
+    search: "プロジェクトの会話を検索",
     working: "作業中",
-    attention: "要確認",
+    running: "実行中",
+    retrying: "再試行中",
+    activity: "セッションの動き",
+    awaitingApproval: "許可待ち",
+    awaitingAnswer: "回答待ち",
+    awaitingBoth: "許可・回答待ち",
+    changedLines: (added: number, removed: number) => `${added} 行追加、${removed} 行削除`,
     idle: "待機中",
-    emptyLane: "ここにはありません",
-    hidden: (count: number) => `古い待機セッションが他に ${count} 件あります`,
+    emptyList: "ここにはありません",
     today: "今日",
     yesterday: "昨日",
-    boardError: "セッション一覧を読み込めませんでした。",
-    boardEmpty: "このワークスペースにはまだセッションがありません。",
-    boardFilterEmpty: "一致するセッションがありません。",
+    listError: "セッション一覧を読み込めませんでした。",
+    noMatches: "一致するセッションがありません。",
     archivedEmpty: "アーカイブ済みのセッションはまだありません。",
     compacting: "圧縮中",
     actionError: "操作を完了できませんでした。もう一度お試しください。",

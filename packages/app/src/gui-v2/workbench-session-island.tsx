@@ -1,0 +1,534 @@
+import type {
+  Event,
+  OpencodeClient,
+  PermissionRequest,
+  QuestionRequest,
+  Session,
+  SessionStatus,
+} from "@redcode-ai/sdk/v2/client"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
+import { createStore, produce, reconcile } from "solid-js/store"
+import { pathKey } from "@/utils/path-key"
+import type { MusicPlayer } from "./music-player"
+import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
+import {
+  HOME_SESSION_LIMIT,
+  compareSessions,
+  laneBuckets,
+  loadHomeAttention,
+  loadHomeSessions,
+  loadHomeStatuses,
+  pendingReason,
+  removeHomeSession,
+  sessionBelongs,
+  sessionOwnerMatches,
+  subscribeHomeEvents,
+  upsertHomeSession,
+  workbenchLabels,
+  type AttentionRequests,
+  type Collection,
+  type CollectionPhase,
+} from "./workbench-home-data"
+import { setSessionArchived } from "./session-archive"
+import { guiV2Locale } from "./strings"
+import { responseStatus } from "./workspace-sessions"
+
+type LivePhase = Exclude<CollectionPhase, "unloaded">
+
+type SessionScope = { client: OpencodeClient; directory: string; projectID: string }
+type IslandProps = {
+  directories?: readonly string[]
+  mode?: "code" | "chat"
+  preload?: boolean
+  currentSessionID?: string
+  onUnauthorized?: () => void
+}
+
+export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProps & { music?: MusicPlayer }) {
+  const [sessions, setSessions] = createSignal<IslandSessions>()
+  const scope = createMemo(() => {
+    const { client, directory, projectID } = props
+    if (client && directory && projectID) return { client, directory, projectID }
+  })
+  return (
+    <>
+      <Show when={scope()}>
+        {(ready) => (
+          <SessionData
+            {...ready()}
+            directories={props.directories}
+            mode={props.mode}
+            preload={props.preload}
+            currentSessionID={props.currentSessionID}
+            onUnauthorized={props.onUnauthorized}
+            publish={setSessions}
+          />
+        )}
+      </Show>
+      <ActivityIsland mode={props.mode} music={props.music} sessions={sessions()} />
+    </>
+  )
+}
+
+function SessionData(props: SessionScope & IslandProps & { publish: (model?: IslandSessions) => void }) {
+  const labels = createMemo(() => workbenchLabels(guiV2Locale))
+  const [store, setStore] = createStore({
+    watching: false,
+    rows: [] as Session[],
+    archivedRows: [] as Session[],
+    archivePhase: "unloaded" as CollectionPhase,
+    statuses: {} as Record<string, SessionStatus>,
+    parents: {} as Record<string, string>,
+    // requestID → sessionID：同一会话可挂着多条请求，答一条只删那一条。
+    permissionRequests: {} as Record<string, string>,
+    questionRequests: {} as Record<string, string>,
+    phase: "loading" as LivePhase,
+    actionError: false,
+  })
+  const [pendingWrites, setPendingWrite] = createStore<Record<string, boolean | undefined>>({})
+  const lineageInFlight = new Map<string, AbortSignal>()
+  type Buffered = { event: Event; directory?: string }
+  let active: { controller: AbortController; events: Buffered[]; done: boolean } | undefined
+  let scope: AbortController
+  let archiveChanges: Map<string, Session | undefined> | undefined
+
+  const directories = createMemo(
+    () => {
+      const dirs = new Map<string, string>()
+      for (const directory of [props.directory, ...(props.directories ?? [])])
+        if (directory) dirs.set(pathKey(directory), directory)
+      return [...dirs.values()]
+    },
+    [],
+    { equals: (a, b) => a.length === b.length && a.every((value, i) => value === b[i]) },
+  )
+
+  const chatDirectory = () => (props.mode === "chat" ? props.directory : undefined)
+
+  function rootOf(id: string) {
+    const seen = new Set<string>()
+    let current = id
+    while (store.parents[current] && !seen.has(current)) {
+      seen.add(current)
+      current = store.parents[current]
+    }
+    return current
+  }
+
+  const rootStatuses = createMemo(() => {
+    const next: Record<string, SessionStatus> = {}
+    for (const [id, status] of Object.entries(store.statuses)) {
+      if (status.type !== "idle") next[rootOf(id)] = status
+    }
+    return next
+  })
+
+  // Resolve only active/attention sessions, not all children of all visible roots.
+  function rememberLineage(id: string, directory: string) {
+    const signal = active?.controller.signal
+    if (!id || !signal || signal.aborted || store.rows.some((row) => row.id === id)) return
+    const key = rootOf(id)
+    if (store.rows.some((row) => row.id === key) || lineageInFlight.get(key) === signal) return
+    const { client, projectID } = props
+    if (!client.session.get) return
+    lineageInFlight.set(key, signal)
+    void (async () => {
+      let current = key
+      const seen = new Set<string>()
+      while (current && !seen.has(current) && seen.size < 16 && !signal.aborted) {
+        seen.add(current)
+        if (store.rows.some((row) => row.id === current)) break
+        const { data } = await client.session.get({ directory, sessionID: current }, { signal, throwOnError: true })
+        if (signal.aborted || !data?.parentID || !sessionOwnerMatches(data, projectID, chatDirectory())) break
+        setStore("parents", current, data.parentID)
+        current = data.parentID
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        if (lineageInFlight.get(key) === signal) lineageInFlight.delete(key)
+      })
+  }
+
+  const attention = createMemo(() => ({
+    permissions: new Set(Object.values(store.permissionRequests).map(rootOf)),
+    questions: new Set(Object.values(store.questionRequests).map(rootOf)),
+  }))
+  const live = createMemo(() => laneBuckets(store.rows, rootStatuses(), attention()))
+  const rowsFor = (key: Collection) => (key === "archived" ? store.archivedRows : live()[key])
+  const phaseFor = (key: Collection) => (key === "archived" ? store.archivePhase : store.phase)
+  // 只按当前 props 取一次快照；在途请求被新作用域 abort，迟到结果由 run 身份丢弃。
+  // 快照在途时收到的事件先入队，快照落地后按序重放——旧响应不能盖掉更新的会话/状态。
+  function startLoad(options: { preserve?: boolean } = {}) {
+    const { client, directory, projectID } = props
+    if (!directory || !projectID) {
+      setStore({
+        rows: [],
+        statuses: {},
+        permissionRequests: {},
+        questionRequests: {},
+        phase: "ready",
+      })
+      return
+    }
+    active?.controller.abort()
+    const controller = new AbortController()
+    const run = { controller, events: [] as Buffered[], done: false }
+    active = run
+    const owns = () => active === run && !controller.signal.aborted
+    if (!options.preserve) setStore("phase", "loading")
+
+    const sessions = loadHomeSessions(
+      client,
+      { directory, projectID, archived: false, chat: props.mode === "chat" },
+      controller.signal,
+    )
+    const auxiliary = Promise.all(
+      directories().map(async (scope) => {
+        try {
+          const [statuses, attention] = await Promise.all([
+            loadHomeStatuses(client, scope, controller.signal),
+            loadHomeAttention(client, scope, controller.signal),
+          ])
+          return { scope, statuses, attention }
+        } catch (error) {
+          // A deleted worktree must not block the selected project.
+          if (pathKey(scope) === pathKey(directory)) throw error
+          return undefined
+        }
+      }),
+    )
+
+    void Promise.all([sessions, auxiliary]).then(
+      ([rows, extra]) => {
+        if (!owns()) return
+        run.done = true
+        const statuses: Record<string, SessionStatus> = {}
+        const attention: AttentionRequests = { permissions: {}, questions: {} }
+        const actors = new Map<string, string>()
+        for (const result of extra) {
+          if (!result) continue
+          for (const [id, status] of Object.entries(result.statuses)) {
+            if (status.type === "idle") continue
+            statuses[id] = status
+            actors.set(id, result.scope)
+          }
+          Object.assign(attention.permissions, result.attention.permissions)
+          Object.assign(attention.questions, result.attention.questions)
+          for (const id of [
+            ...Object.values(result.attention.permissions),
+            ...Object.values(result.attention.questions),
+          ])
+            actors.set(id, result.scope)
+        }
+        setStore({ rows, phase: "ready" })
+        setStore("statuses", reconcile(statuses))
+        setStore("permissionRequests", reconcile(attention.permissions))
+        setStore("questionRequests", reconcile(attention.questions))
+        // Replay the live update after the snapshots, never the other way around.
+        for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
+        for (const [id, scope] of actors) rememberLineage(id, scope)
+      },
+      (error: unknown) => {
+        if (!owns()) return
+        run.done = true
+        if (responseStatus(error) === 401) {
+          run.events.length = 0
+          props.onUnauthorized?.()
+          return
+        }
+        // 后台补拉失败时保留已有会话，并把在途事件继续落到旧快照上；
+        // 只有首载/首屏失败才显示错误态。
+        if (options.preserve && store.rows.length > 0) {
+          for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
+          return
+        }
+        run.events.length = 0
+        setStore("phase", "error")
+      },
+    )
+  }
+
+  function loadArchives(refresh = false) {
+    if (archiveChanges || (store.archivePhase !== "unloaded" && !refresh)) return
+    const { client, directory, projectID } = props
+    if (!directory || !projectID) return
+    const { signal } = scope
+    const changes = new Map<string, Session | undefined>()
+    archiveChanges = changes
+    if (store.archivePhase !== "ready") setStore("archivePhase", "loading")
+    const snapshots = directories().map(async (worktree) => {
+      try {
+        return await loadHomeSessions(
+          client,
+          { directory: worktree, projectID, archived: true, chat: props.mode === "chat" },
+          signal,
+        )
+      } catch (error) {
+        if (pathKey(worktree) !== pathKey(directory) && responseStatus(error) === 404) return []
+        throw error
+      }
+    })
+    void Promise.all(snapshots).then(
+      (groups) => {
+        if (signal.aborted) return
+        const byID = new Map(groups.flat().map((row) => [row.id, row]))
+        for (const [id, row] of changes) {
+          if (row) byID.set(id, row)
+          else byID.delete(id)
+        }
+        const rows = [...byID.values()].sort(compareSessions).slice(0, HOME_SESSION_LIMIT)
+        archiveChanges = undefined
+        setStore({ archivedRows: rows, archivePhase: "ready" })
+      },
+      (error: unknown) => {
+        if (signal.aborted) return
+        archiveChanges = undefined
+        if (responseStatus(error) === 401) return props.onUnauthorized?.()
+        if (store.archivePhase !== "ready") setStore("archivePhase", "error")
+      },
+    )
+  }
+
+  function syncArchive(id: string, info?: Session) {
+    if (store.archivePhase === "unloaded") return
+    const row = info && sessionBelongs(info, props.projectID, true, chatDirectory()) ? info : undefined
+    archiveChanges?.set(id, row)
+    if (row) setStore("archivedRows", (rows) => upsertHomeSession(rows, row))
+    else if (store.archivedRows.some((item) => item.id === id)) {
+      setStore("archivedRows", (rows) => removeHomeSession(rows, id))
+    }
+  }
+
+  createEffect(
+    on(
+      [() => props.client, () => props.directory, () => props.projectID, () => props.mode, directories],
+      () => {
+        scope = new AbortController()
+        archiveChanges = undefined
+        setPendingWrite(reconcile({}))
+        onCleanup(() => {
+          scope.abort()
+          active?.controller.abort()
+        })
+        setStore({
+          rows: [],
+          archivedRows: [],
+          archivePhase: "unloaded",
+          watching: false,
+          statuses: {},
+          permissionRequests: {},
+          questionRequests: {},
+          phase: "loading",
+          actionError: false,
+        })
+        setStore("statuses", reconcile({}))
+        setStore("parents", reconcile({}))
+        setStore("permissionRequests", reconcile({}))
+        setStore("questionRequests", reconcile({}))
+      },
+      { defer: false },
+    ),
+  )
+
+  function watchProject() {
+    if (store.watching) return
+    setStore("watching", true)
+    startLoad()
+  }
+
+  createEffect(() => {
+    if (props.preload && !store.watching) watchProject()
+  })
+
+  createEffect(
+    on(
+      () => store.watching && props.client,
+      (client) => {
+        if (!client) return
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        subscribeHomeEvents(client, handleEvent, controller.signal)
+      },
+      { defer: false },
+    ),
+  )
+
+  function removeStatus(sessionID: string) {
+    setStore(
+      "statuses",
+      produce((statuses) => {
+        delete statuses[sessionID]
+      }),
+    )
+  }
+
+  function addRequest(kind: "permissionRequests" | "questionRequests", requestID: string, sessionID: string) {
+    if (!requestID || !sessionID) return
+    setStore(kind, requestID, sessionID)
+  }
+
+  function dropRequest(kind: "permissionRequests" | "questionRequests", requestID: string) {
+    if (!requestID) return
+    setStore(
+      kind,
+      produce((requests) => {
+        delete requests[requestID]
+      }),
+    )
+  }
+
+  function forgetSessionAttention(sessionID: string) {
+    for (const kind of ["permissionRequests", "questionRequests"] as const) {
+      setStore(
+        kind,
+        produce((requests) => {
+          for (const [id, owner] of Object.entries(requests)) {
+            if (owner === sessionID) delete requests[id]
+          }
+        }),
+      )
+    }
+  }
+
+  function handleEvent(event: Event | "connected", directory?: string) {
+    if (event === "connected") {
+      // 快照先于订阅完成也可能丢事件；首连和重连都做一次订阅后的权威补拉。
+      startLoad({ preserve: true })
+      if (store.archivePhase !== "unloaded") loadArchives(true)
+      return
+    }
+    if (
+      directory &&
+      event.type !== "session.created" &&
+      event.type !== "session.updated" &&
+      !directories().some((scope) => pathKey(scope) === pathKey(directory))
+    )
+      return
+    if (event.type === "session.created" || event.type === "session.updated") {
+      syncArchive(event.properties.info.id, event.properties.info)
+    } else if (event.type === "session.deleted") {
+      syncArchive(event.properties.sessionID)
+    }
+    // 快照在途：事件先排队，等快照落地后重放，保证旧响应不覆盖更新的会话/状态。
+    if (active && !active.done && !active.controller.signal.aborted) {
+      active.events.push({ event, directory })
+      return
+    }
+    applyEvent(event, directory)
+  }
+
+  function applyEvent(event: Event, directory = props.directory) {
+    switch (event.type) {
+      case "session.created":
+      case "session.updated": {
+        const info = event.properties.info
+        if (!info?.id) return
+        if (info.parentID && sessionOwnerMatches(info, props.projectID, chatDirectory()))
+          setStore("parents", info.id, info.parentID)
+        const present = store.rows.some((row) => row.id === info.id)
+        if (sessionBelongs(info, props.projectID, false, chatDirectory())) {
+          setStore("rows", (rows) => upsertHomeSession(rows, info))
+        } else if (present) {
+          setStore("rows", (rows) => removeHomeSession(rows, info.id))
+        }
+        return
+      }
+      case "session.deleted": {
+        setStore("rows", (rows) => removeHomeSession(rows, event.properties.sessionID))
+        removeStatus(event.properties.sessionID)
+        forgetSessionAttention(event.properties.sessionID)
+        return
+      }
+      case "session.status": {
+        const { sessionID, status } = event.properties
+        if (!sessionID) return
+        if (status.type === "idle") removeStatus(sessionID)
+        else {
+          setStore("statuses", sessionID, status)
+          rememberLineage(sessionID, directory)
+        }
+        return
+      }
+      case "session.idle": {
+        removeStatus(event.properties.sessionID)
+        return
+      }
+      case "permission.asked": {
+        const request = event.properties as PermissionRequest
+        addRequest("permissionRequests", request.id, request.sessionID)
+        rememberLineage(request.sessionID, directory)
+        return
+      }
+      case "permission.replied": {
+        // 只删被答复的请求，其他待处理事项继续显示在会话上。
+        dropRequest("permissionRequests", event.properties.requestID)
+        return
+      }
+      case "question.asked": {
+        const request = event.properties as QuestionRequest
+        addRequest("questionRequests", request.id, request.sessionID)
+        rememberLineage(request.sessionID, directory)
+        return
+      }
+      case "question.replied":
+      case "question.rejected": {
+        dropRequest("questionRequests", event.properties.requestID)
+        return
+      }
+      default:
+        // message.* / token 级事件只影响会话正文，无需重新读取会话列表。
+        return
+    }
+  }
+
+  async function toggleArchive(session: Session, archived: boolean) {
+    if (pendingWrites[session.id]) return
+    const { signal } = scope
+    setPendingWrite(session.id, true)
+    setStore("actionError", false)
+    try {
+      const info = await setSessionArchived(props.client, session, !archived, signal)
+      if (signal.aborted) return
+      handleEvent(
+        { id: session.id, type: "session.updated", properties: { sessionID: session.id, info } },
+        session.directory,
+      )
+    } catch (error) {
+      if (signal.aborted) return
+      if (responseStatus(error) === 401) return props.onUnauthorized?.()
+      setStore("actionError", true)
+    } finally {
+      if (!signal.aborted) setPendingWrite(session.id, undefined)
+    }
+  }
+
+  function waitingLabel(sessionID: string) {
+    const key = pendingReason(sessionID, attention())
+    return key && labels()[key]
+  }
+
+  const model: IslandSessions = {
+    get projectID() {
+      return props.projectID
+    },
+    get currentSessionID() {
+      return props.currentSessionID
+    },
+    rowsFor,
+    phaseFor,
+    waitingLabel,
+    loadArchives,
+    runningLabel: (id) => (rootStatuses()[id]?.type === "retry" ? labels().retrying : labels().running),
+    onBrowse: watchProject,
+    retryLive: startLoad,
+    busy: (id) => !!pendingWrites[id],
+    get actionError() {
+      return store.actionError
+    },
+    onToggle: toggleArchive,
+  }
+  onMount(() => props.publish(model))
+  onCleanup(() => props.publish(undefined))
+  return null
+}

@@ -26,7 +26,15 @@ import { closeBrowserPreview, openHtmlPreview } from "./browser-preview"
 import type { UpdateCheckResult, UpdateInstallResult } from "./updater"
 import type { SidecarState } from "./sidecar-supervisor"
 import type { PetHostClient } from "@redcode-ai/ui/pet-host-client"
-import { getMainWindows, getPinchZoomEnabled, openExternalURL, setPinchZoomEnabled, setTitlebar, updateTitlebar } from "./windows"
+import {
+  musicLibrary,
+  getMainWindows,
+  getPinchZoomEnabled,
+  openExternalURL,
+  setPinchZoomEnabled,
+  setTitlebar,
+  updateTitlebar,
+} from "./windows"
 import { openPathChecked } from "./path-actions"
 import { windowDisplayState } from "./window-display-state"
 
@@ -211,6 +219,16 @@ export function registerIpcHandlers(deps: Deps) {
     const store = getStore(name)
     return Object.keys(store.store).length
   })
+
+  ipcMain.handle("music:list", () => musicLibrary.list())
+  ipcMain.handle("music:choose", async (event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner) return
+    const result = await dialog.showOpenDialog(owner, { properties: ["openDirectory"] })
+    if (!result.canceled && result.filePaths[0]) return musicLibrary.add(result.filePaths[0])
+  })
+  ipcMain.handle("music:lyrics", (_event, url: string) => musicLibrary.lyrics(url))
+  ipcMain.handle("music:remove", (_event, id: string) => musicLibrary.remove(id))
 
   ipcMain.handle(
     "open-directory-picker",

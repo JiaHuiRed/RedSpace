@@ -1069,3 +1069,16 @@
     transition: none;
   }
 }
+
+
+.session-reader-archive {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--v2-border-border-base);
+  color: var(--v2-text-text-muted);
+  font-size: 13px;
+}

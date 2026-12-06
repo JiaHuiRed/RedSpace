@@ -66,6 +66,7 @@ import {
 } from "./session-draft"
 import { readPersistedDraftValue } from "./draft-storage"
 import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
+import { setSessionArchived } from "./session-archive"
 import { t } from "./strings"
 import "./session-reader.css"
 
@@ -82,6 +83,7 @@ export type SessionReaderProps = {
   serverKey: string
   mode?: "code" | "chat"
   writeAttachment?: WriteAttachment
+  onUnauthorized?: () => void
   onTitleChange?: (id: string, title: string) => void
   onEditorReady?: (editor: HTMLTextAreaElement) => void
   // 会话行身份：prompt_async 不会从 session 继承 agent（服务端落到 default agent），
@@ -275,6 +277,40 @@ const nextFrame = (signal: AbortSignal) =>
     signal.addEventListener("abort", cancel, { once: true })
   })
 
+function ArchivedSessionBar(props: {
+  client: OpencodeClient
+  session: Session
+  onRestore: (session: Session) => void
+  onUnauthorized?: () => void
+}) {
+  const [state, setState] = createSignal<"ready" | "saving" | "error">("ready")
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  async function restore() {
+    if (state() === "saving") return
+    setState("saving")
+    try {
+      const row = await setSessionArchived(props.client, props.session, false, controller.signal)
+      if (!controller.signal.aborted) props.onRestore(row)
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (responseStatus(error) === 401 && props.onUnauthorized) return props.onUnauthorized()
+      setState("error")
+    }
+  }
+  return (
+    <div class="session-reader-archive" data-slot="archived-session">
+      <span>{t("reader.archived")}</span>
+      <Show when={state() === "error"}>
+        <span role="alert">{t("reader.restoreFailed")}</span>
+      </Show>
+      <button type="button" class="gui-v2-button" disabled={state() === "saving"} onClick={() => void restore()}>
+        {t("reader.restore")}
+      </button>
+    </div>
+  )
+}
+
 export function SessionReader(props: SessionReaderProps) {
   // 阅读意图、锚行与展开状态存在组件外：离开再回来时恢复（审计 F02）。新建草稿没有历史，不记。
   const view =
@@ -313,6 +349,7 @@ export function SessionReader(props: SessionReaderProps) {
       ),
   )
   const [latestSession, setLatestSession] = createSignal(props.session)
+  const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)
     onCleanup(
       feed.subscribe((event) => {
@@ -458,7 +495,7 @@ export function SessionReader(props: SessionReaderProps) {
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
   const sendable = () =>
-    !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0 || hasNotes())
+    !archived() && !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0 || hasNotes())
 
   function atBottom(element: HTMLDivElement) {
     return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
@@ -1669,7 +1706,7 @@ export function SessionReader(props: SessionReaderProps) {
       data-draft={props.draft ? "" : undefined}
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
-      <Show when={props.mode === "code" && liveSessionID}>
+      <Show when={props.mode === "code" && liveSessionID && !archived()}>
         <ProjectPanel
           client={props.client}
           directory={props.directory}
@@ -1816,7 +1853,7 @@ export function SessionReader(props: SessionReaderProps) {
             {t("reader.latest")}
           </button>
         </Show>
-        <Show when={props.mode === "code" && props.session && liveSessionID}>
+        <Show when={props.mode === "code" && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
             client={props.client}
             directory={props.directory}
@@ -1831,7 +1868,7 @@ export function SessionReader(props: SessionReaderProps) {
           />
         </Show>
       </div>
-      <Show when={liveSessionID}>
+      <Show when={liveSessionID && !archived()}>
         <SessionControls
           client={props.client}
           serverKey={props.serverKey}
@@ -1841,215 +1878,232 @@ export function SessionReader(props: SessionReaderProps) {
           onRunningChange={setRunning}
         />
       </Show>
-      <div
-        class="session-reader-composer"
-        onDragOver={(e) => {
-          if (props.writeAttachment && e.dataTransfer?.types.includes("Files")) e.preventDefault()
-        }}
-        onDrop={(e) => {
-          if (!props.writeAttachment || !e.dataTransfer?.files.length) return
-          e.preventDefault()
-          void attachments.add(Array.from(e.dataTransfer.files))
-        }}
-      >
-        <Show when={notes}>
-          {(draft) => (
-            <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
-          )}
-        </Show>
-        {/* 回滚栏只列已加载窗口里仍在等待恢复的消息；更早的边界用「全部恢复」兜底。 */}
-        <Show when={liveSessionID && !props.session?.parentID}>
-          <SessionRevert
-            items={rolled()}
-            busy={locked()}
-            restoring={rewind.restoring}
-            onRestore={(id) => void restoreTo(id)}
-            onRestoreAll={() => void restoreAll()}
-            focusDraft={() => draftElement?.focus({ preventScroll: true })}
+      <Show
+        when={!archived()}
+        fallback={
+          <ArchivedSessionBar
+            client={props.client}
+            session={latestSession()!}
+            onUnauthorized={props.onUnauthorized}
+            onRestore={(session) => {
+              setLatestSession(session)
+              draftElement?.focus({ preventScroll: true })
+            }}
           />
-          <Show when={rewind.error}>
+        }
+      >
+        <div
+          class="session-reader-composer"
+          onDragOver={(e) => {
+            if (props.writeAttachment && e.dataTransfer?.types.includes("Files")) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            if (!props.writeAttachment || !e.dataTransfer?.files.length) return
+            e.preventDefault()
+            void attachments.add(Array.from(e.dataTransfer.files))
+          }}
+        >
+          <Show when={notes}>
+            {(draft) => (
+              <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
+            )}
+          </Show>
+          {/* 回滚栏只列已加载窗口里仍在等待恢复的消息；更早的边界用「全部恢复」兜底。 */}
+          <Show when={liveSessionID && !props.session?.parentID}>
+            <SessionRevert
+              items={rolled()}
+              busy={locked()}
+              restoring={rewind.restoring}
+              onRestore={(id) => void restoreTo(id)}
+              onRestoreAll={() => void restoreAll()}
+              focusDraft={() => draftElement?.focus({ preventScroll: true })}
+            />
+            <Show when={rewind.error}>
+              {(message) => (
+                <p class="session-reader-action-error" role="alert" data-slot="rewind-error">
+                  {message()}
+                </p>
+              )}
+            </Show>
+          </Show>
+          {/* 子代理会话没有队列操作（与 V1 一致）；新建草稿还没有会话，也无从排队。 */}
+          <Show when={liveSessionID && !props.session?.parentID}>
+            <SessionQueue
+              client={props.client}
+              directory={props.directory}
+              sessionID={liveSessionID!}
+              rows={feed.rows}
+              onWithdrawn={forgetUnconfirmed}
+              focusDraft={() => draftElement?.focus({ preventScroll: true })}
+            />
+          </Show>
+          <textarea
+            class="session-reader-draft"
+            data-slot="draft"
+            ref={draftElement}
+            aria-label={t("reader.draft.label")}
+            placeholder={t("reader.draft.placeholder")}
+            rows={3}
+            value={draft}
+            onPaste={(e) => {
+              if (!props.writeAttachment || !e.clipboardData) return
+              const { files, text } = classifyClipboard(e.clipboardData)
+              if (!files.length) return
+              e.preventDefault()
+              if (text) {
+                const field = e.currentTarget
+                const value = normalizePaste(text)
+                // Chromium's editing command replaces the selection as one native undo step
+                // and fires input. Don't insert a second time when it succeeds.
+                if (document.activeElement !== field || !document.execCommand?.("insertText", false, value)) {
+                  const start = field.selectionStart
+                  field.value = field.value.slice(0, start) + value + field.value.slice(field.selectionEnd)
+                  field.setSelectionRange(start + value.length, start + value.length)
+                  field.dispatchEvent(
+                    new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }),
+                  )
+                }
+              }
+              void attachments.add(files)
+            }}
+            onInput={(event) => {
+              draftVersion++
+              setHasText(event.currentTarget.value.trim().length > 0)
+              scheduleDraft(event.currentTarget.value)
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey) return
+              // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
+              if (event.isComposing || event.keyCode === 229 || composing) return
+              if (!sendable() || sending() || unconfirmed()) return
+              event.preventDefault()
+              void send()
+            }}
+            onCompositionStart={() => (composing = true)}
+            onCompositionEnd={() => (composing = false)}
+          />
+          <div class="session-reader-compose-actions">
+            <Show when={props.writeAttachment}>
+              <ComposerFilesButton files={attachments} />
+            </Show>
+            <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
+            <SessionModelPicker
+              client={props.client}
+              feed={feed}
+              directory={props.directory}
+              serverKey={props.serverKey}
+              initialModel={props.draft ? storedIdentity?.model : props.model}
+              initialVariant={props.draft ? storedIdentity?.variant : props.variant}
+              onSelect={chooseModel}
+            />
+            <Show when={props.mode === "code"}>
+              <SessionAgentPicker
+                client={props.client}
+                directory={props.directory}
+                agent={agent()}
+                onSelect={chooseAgent}
+              />
+            </Show>
+            <Show when={running()}>
+              <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+            </Show>
+            <Show
+              when={props.session && liveSessionID}
+              fallback={<p class="session-reader-hint">{t("reader.draft.hint")}</p>}
+            >
+              <ReaderContextUsage
+                client={props.client}
+                directory={props.directory}
+                sessionID={liveSessionID!}
+                session={latestSession()}
+                feed={feed}
+                busy={running()}
+              />
+            </Show>
+            <button
+              type="button"
+              class="gui-v2-button session-reader-send"
+              data-action="send-message"
+              data-state={sending() ? "sending" : undefined}
+              aria-busy={sending()}
+              disabled={sending() || !sendable() || !!unconfirmed()}
+              onClick={() => void send()}
+            >
+              {sending()
+                ? t("reader.sending")
+                : running() && busyDelivery() === "queue"
+                  ? t("reader.enqueue")
+                  : t("reader.send")}
+            </button>
+          </div>
+          <Show when={props.draft && prepared() && !sending() && !pendingRoute()}>
+            <div class="session-reader-draft-actions" data-slot="draft-session">
+              <button type="button" class="gui-v2-button" data-action="open-draft-session" onClick={openPrepared}>
+                {t("reader.openSession")}
+              </button>
+            </div>
+          </Show>
+          <Show when={unconfirmed()}>
+            {(item) => (
+              <div
+                class="session-reader-unconfirmed"
+                data-slot="unconfirmed"
+                data-state={item().status}
+                hidden={sending() && !sendError()}
+                role="group"
+                aria-label={t("reader.unconfirmed")}
+              >
+                <p class="session-reader-unconfirmed-label">{t("reader.unconfirmed")}</p>
+                <p class="session-reader-unconfirmed-text">{item().text}</p>
+                <Show when={item().files?.length}>
+                  <p class="session-reader-unconfirmed-text">
+                    {item()
+                      .files?.map((f) => f.filename)
+                      .join(", ")}
+                  </p>
+                </Show>
+                <ReviewCommentList notes={item().comments ?? []} />
+                <div class="session-reader-unconfirmed-actions">
+                  <button
+                    type="button"
+                    class="gui-v2-button"
+                    data-action="recover-send"
+                    disabled={
+                      sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()
+                    }
+                    onClick={recoverUnconfirmed}
+                  >
+                    {t("reader.recover")}
+                  </button>
+                  <button
+                    type="button"
+                    class="gui-v2-button"
+                    data-action="discard-send"
+                    disabled={sending()}
+                    onClick={discardUnconfirmed}
+                  >
+                    {t("reader.discard")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </Show>
+          <Show when={sendError()}>
             {(message) => (
-              <p class="session-reader-action-error" role="alert" data-slot="rewind-error">
+              <p class="session-reader-error" data-slot="send-error" role="alert">
                 {message()}
               </p>
             )}
           </Show>
-        </Show>
-        {/* 子代理会话没有队列操作（与 V1 一致）；新建草稿还没有会话，也无从排队。 */}
-        <Show when={liveSessionID && !props.session?.parentID}>
-          <SessionQueue
-            client={props.client}
-            directory={props.directory}
-            sessionID={liveSessionID!}
-            rows={feed.rows}
-            onWithdrawn={forgetUnconfirmed}
-            focusDraft={() => draftElement?.focus({ preventScroll: true })}
-          />
-        </Show>
-        <textarea
-          class="session-reader-draft"
-          data-slot="draft"
-          ref={draftElement}
-          aria-label={t("reader.draft.label")}
-          placeholder={t("reader.draft.placeholder")}
-          rows={3}
-          value={initialDraft}
-          onPaste={(e) => {
-            if (!props.writeAttachment || !e.clipboardData) return
-            const { files, text } = classifyClipboard(e.clipboardData)
-            if (!files.length) return
-            e.preventDefault()
-            if (text) {
-              const field = e.currentTarget
-              const value = normalizePaste(text)
-              // Chromium's editing command replaces the selection as one native undo step
-              // and fires input. Don't insert a second time when it succeeds.
-              if (document.activeElement !== field || !document.execCommand?.("insertText", false, value)) {
-                const start = field.selectionStart
-                field.value = field.value.slice(0, start) + value + field.value.slice(field.selectionEnd)
-                field.setSelectionRange(start + value.length, start + value.length)
-                field.dispatchEvent(
-                  new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: value }),
-                )
-              }
-            }
-            void attachments.add(files)
-          }}
-          onInput={(event) => {
-            draftVersion++
-            setHasText(event.currentTarget.value.trim().length > 0)
-            scheduleDraft(event.currentTarget.value)
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey) return
-            // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
-            if (event.isComposing || event.keyCode === 229 || composing) return
-            if (!sendable() || sending() || unconfirmed()) return
-            event.preventDefault()
-            void send()
-          }}
-          onCompositionStart={() => (composing = true)}
-          onCompositionEnd={() => (composing = false)}
-        />
-        <div class="session-reader-compose-actions">
-          <Show when={props.writeAttachment}>
-            <ComposerFilesButton files={attachments} />
+          <Show when={!sendError() && feed.lastError}>
+            {(error) => (
+              <p class="session-reader-error" data-slot="session-error" role="alert">
+                {error().message}
+              </p>
+            )}
           </Show>
-          <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
-          <SessionModelPicker
-            client={props.client}
-            feed={feed}
-            directory={props.directory}
-            serverKey={props.serverKey}
-            initialModel={props.draft ? storedIdentity?.model : props.model}
-            initialVariant={props.draft ? storedIdentity?.variant : props.variant}
-            onSelect={chooseModel}
-          />
-          <Show when={props.mode === "code"}>
-            <SessionAgentPicker
-              client={props.client}
-              directory={props.directory}
-              agent={agent()}
-              onSelect={chooseAgent}
-            />
-          </Show>
-          <Show when={running()}>
-            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
-          </Show>
-          <Show
-            when={props.session && liveSessionID}
-            fallback={<p class="session-reader-hint">{t("reader.draft.hint")}</p>}
-          >
-            <ReaderContextUsage
-              client={props.client}
-              directory={props.directory}
-              sessionID={liveSessionID!}
-              session={latestSession()}
-              feed={feed}
-              busy={running()}
-            />
-          </Show>
-          <button
-            type="button"
-            class="gui-v2-button session-reader-send"
-            data-action="send-message"
-            data-state={sending() ? "sending" : undefined}
-            aria-busy={sending()}
-            disabled={sending() || !sendable() || !!unconfirmed()}
-            onClick={() => void send()}
-          >
-            {sending()
-              ? t("reader.sending")
-              : running() && busyDelivery() === "queue"
-                ? t("reader.enqueue")
-                : t("reader.send")}
-          </button>
         </div>
-        <Show when={props.draft && prepared() && !sending() && !pendingRoute()}>
-          <div class="session-reader-draft-actions" data-slot="draft-session">
-            <button type="button" class="gui-v2-button" data-action="open-draft-session" onClick={openPrepared}>
-              {t("reader.openSession")}
-            </button>
-          </div>
-        </Show>
-        <Show when={unconfirmed()}>
-          {(item) => (
-            <div
-              class="session-reader-unconfirmed"
-              data-slot="unconfirmed"
-              data-state={item().status}
-              hidden={sending() && !sendError()}
-              role="group"
-              aria-label={t("reader.unconfirmed")}
-            >
-              <p class="session-reader-unconfirmed-label">{t("reader.unconfirmed")}</p>
-              <p class="session-reader-unconfirmed-text">{item().text}</p>
-              <Show when={item().files?.length}>
-                <p class="session-reader-unconfirmed-text">
-                  {item()
-                    .files?.map((f) => f.filename)
-                    .join(", ")}
-                </p>
-              </Show>
-              <ReviewCommentList notes={item().comments ?? []} />
-              <div class="session-reader-unconfirmed-actions">
-                <button
-                  type="button"
-                  class="gui-v2-button"
-                  data-action="recover-send"
-                  disabled={sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()}
-                  onClick={recoverUnconfirmed}
-                >
-                  {t("reader.recover")}
-                </button>
-                <button
-                  type="button"
-                  class="gui-v2-button"
-                  data-action="discard-send"
-                  disabled={sending()}
-                  onClick={discardUnconfirmed}
-                >
-                  {t("reader.discard")}
-                </button>
-              </div>
-            </div>
-          )}
-        </Show>
-        <Show when={sendError()}>
-          {(message) => (
-            <p class="session-reader-error" data-slot="send-error" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <Show when={!sendError() && feed.lastError}>
-          {(error) => (
-            <p class="session-reader-error" data-slot="session-error" role="alert">
-              {error().message}
-            </p>
-          )}
-        </Show>
-      </div>
+      </Show>
       <Show when={props.homeContext}>
         {(context) => (
           <div class="workbench-home-context">
