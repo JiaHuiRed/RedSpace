@@ -1,5 +1,5 @@
 // 会话级动作：重命名、分享、删除。全部以服务端返回为准，失败留在菜单里说明。
-import { createSignal, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 
@@ -10,6 +10,8 @@ export function SessionMenu(props: {
   onRenamed: (title: string) => void
   onDeleted: () => void
 }) {
+  let mounted = true
+  onCleanup(() => (mounted = false))
   const [open, setOpen] = createSignal(false)
   const [renaming, setRenaming] = createSignal(false)
   const [draft, setDraft] = createSignal("")
@@ -17,6 +19,9 @@ export function SessionMenu(props: {
   const [busy, setBusy] = createSignal<"rename" | "share" | "delete" | undefined>()
   const [error, setError] = createSignal<string>()
   const [shared, setShared] = createSignal<string>()
+
+  const [shareState, setShareState] = createSignal<boolean>()
+  const isShared = () => shareState() ?? !!props.session.share
 
   function close() {
     setOpen(false)
@@ -52,7 +57,8 @@ export function SessionMenu(props: {
     setBusy("share")
     setError(undefined)
     try {
-      const result = props.session.share
+      const wasShared = isShared()
+      const result = wasShared
         ? await props.client.session.unshare(
             { directory: props.directory, sessionID: props.session.id },
             { throwOnError: true },
@@ -62,15 +68,16 @@ export function SessionMenu(props: {
             { throwOnError: true },
           )
       const url = result.data?.share?.url
+      setShareState(!!url)
+      setShared(url)
       if (url) {
-        setShared(url)
         // 复制失败不影响分享本身；链接仍在菜单里可见。
         await navigator.clipboard?.writeText(url).catch(() => undefined)
       } else {
         setOpen(false)
       }
     } catch {
-      setError(props.session.share ? t("session.unshare.failed") : t("session.share.failed"))
+      setError(isShared() ? t("session.unshare.failed") : t("session.share.failed"))
     } finally {
       setBusy(undefined)
     }
@@ -83,6 +90,7 @@ export function SessionMenu(props: {
       setConfirmDelete(true)
       return
     }
+    const route = location.hash
     setBusy("delete")
     setError(undefined)
     try {
@@ -90,7 +98,7 @@ export function SessionMenu(props: {
         { directory: props.directory, sessionID: props.session.id },
         { throwOnError: true },
       )
-      props.onDeleted()
+      if (mounted && route === location.hash) props.onDeleted()
     } catch {
       setError(t("session.delete.failed"))
       setConfirmDelete(false)
@@ -139,7 +147,7 @@ export function SessionMenu(props: {
                 >
                   {busy() === "share"
                     ? t("session.share.busy")
-                    : props.session.share
+                    : isShared()
                       ? t("session.unshare")
                       : t("session.share")}
                 </button>

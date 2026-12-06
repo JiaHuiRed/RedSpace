@@ -22,13 +22,14 @@ import {
   removeHomeSession,
   sessionBelongs,
   sessionOwnerMatches,
-  subscribeHomeEvents,
+  HOME_EVENT_TYPES,
   upsertHomeSession,
   workbenchLabels,
   type AttentionRequests,
   type Collection,
   type CollectionPhase,
 } from "./workbench-home-data"
+import { createEventSource, type WorkspaceEventSource } from "./session-event-source"
 import { setSessionArchived } from "./session-archive"
 import { guiV2Locale } from "./strings"
 import { responseStatus } from "./workspace-sessions"
@@ -37,6 +38,7 @@ type LivePhase = Exclude<CollectionPhase, "unloaded">
 
 type SessionScope = { client: OpencodeClient; directory: string; projectID: string }
 type IslandProps = {
+  eventSource?: WorkspaceEventSource
   directories?: readonly string[]
   mode?: "code" | "chat"
   preload?: boolean
@@ -56,6 +58,7 @@ export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProp
         {(ready) => (
           <SessionData
             {...ready()}
+            eventSource={props.eventSource}
             directories={props.directories}
             mode={props.mode}
             preload={props.preload}
@@ -343,12 +346,18 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
 
   createEffect(
     on(
-      () => store.watching && props.client,
-      (client) => {
+      () => [store.watching && props.client, props.eventSource] as const,
+      ([client, shared]) => {
         if (!client) return
-        const controller = new AbortController()
-        onCleanup(() => controller.abort())
-        subscribeHomeEvents(client, handleEvent, controller.signal)
+        const source = shared ?? createEventSource(client)
+        onCleanup(
+          source.listenGlobal(
+            (event, directory) => {
+              if (HOME_EVENT_TYPES.has(event.type)) handleEvent(event, directory)
+            },
+            () => handleEvent("connected"),
+          ),
+        )
       },
       { defer: false },
     ),

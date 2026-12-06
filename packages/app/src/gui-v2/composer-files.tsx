@@ -333,40 +333,42 @@ export function createComposerFiles(options: ComposerFilesOptions) {
 
 /**
  * 挂在编辑框旁：按钮打开桌面文件选择，列表可逐项移除；部分失败保留成功项并就地提示。
- * 只由有 writeAttachment 的桌面宿主挂载。
+ * Web 不提供桌面选文件，但 @ 引用仍须能逐条移除。
  */
-export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles> }) {
+export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
   let picker: HTMLInputElement | undefined
 
   return (
     <div class="composer-files" data-component="composer-files" aria-busy={props.files.busy()}>
-      <button
-        type="button"
-        class="gui-v2-button composer-files-attach"
-        data-action="attach-files"
-        aria-label={text.attach}
-        title={text.picker}
-        disabled={props.files.busy()}
-        onClick={() => picker?.click()}
-      >
-        <span aria-hidden="true">+</span>
-      </button>
-      <input
-        ref={picker}
-        class="composer-files-picker"
-        data-slot="attachment-picker"
-        type="file"
-        multiple
-        accept={PICKER_ACCEPT}
-        aria-label={text.picker}
-        tabIndex={-1}
-        onChange={(event) => {
-          const selected = Array.from(event.currentTarget.files ?? [])
-          // 清空 value 才能再次选中同一个文件。
-          event.currentTarget.value = ""
-          if (selected.length > 0) void props.files.add(selected)
-        }}
-      />
+      <Show when={props.canPick !== false}>
+        <button
+          type="button"
+          class="gui-v2-button composer-files-attach"
+          data-action="attach-files"
+          aria-label={text.attach}
+          title={text.picker}
+          disabled={props.files.busy()}
+          onClick={() => picker?.click()}
+        >
+          <span aria-hidden="true">+</span>
+        </button>
+        <input
+          ref={picker}
+          class="composer-files-picker"
+          data-slot="attachment-picker"
+          type="file"
+          multiple
+          accept={PICKER_ACCEPT}
+          aria-label={text.picker}
+          tabIndex={-1}
+          onChange={(event) => {
+            const selected = Array.from(event.currentTarget.files ?? [])
+            // 清空 value 才能再次选中同一个文件。
+            event.currentTarget.value = ""
+            if (selected.length > 0) void props.files.add(selected)
+          }}
+        />
+      </Show>
       <Show when={props.files.busy()}>
         <span class="composer-files-busy" role="status">
           {text.busy}

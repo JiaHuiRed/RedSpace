@@ -23,7 +23,14 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   let config = {
     default_agent: "build",
     permission: { edit: "ask", bash: "ask", webfetch: "ask" },
-    mcp: { "ctx-local": { type: "local", enabled: true, command: ["node", "server.js"] } },
+    mcp: {
+      "ctx-local": {
+        type: "local",
+        enabled: true,
+        command: ["node", "server.js"],
+        environment: { LOCAL_ONLY: "placeholder" },
+      },
+    },
   }
 
   await mockRedCodeServer(page, {
@@ -41,7 +48,12 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
       // SDK 的 {config} 会被映射成请求体本身。
       const body = route.request().postDataJSON() as typeof config
       calls.push({ method, path: "/global/config", body })
-      if (body) config = body
+      config = {
+        ...config,
+        default_agent: body.default_agent ?? config.default_agent,
+        permission: { ...config.permission, ...body.permission },
+        mcp: { "ctx-local": { ...config.mcp["ctx-local"], ...body.mcp?.["ctx-local"] } },
+      }
       return json(route, config)
     },
   )
@@ -50,7 +62,9 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
     (route) =>
       json(route, [
         { name: "build", displayName: "Build", description: "Default coding agent" },
-        { name: "plan", displayName: "Plan", description: "Read-only planning" },
+        { name: "plan", displayName: "Plan", description: "Read-only planning", mode: "primary" },
+        { name: "child", mode: "subagent" },
+        { name: "hidden", mode: "primary", hidden: true },
       ]),
   )
 
@@ -63,27 +77,30 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   await expect(section.locator('[data-agent="build"]')).toContainText("Build")
   await expect(section.locator('[data-agent="build"]')).toContainText("Default")
 
+  await expect(section.locator('[data-agent="child"] [data-action="set-default-agent"]')).toHaveCount(0)
+  await expect(section.locator('[data-agent="hidden"] [data-action="set-default-agent"]')).toHaveCount(0)
+
   // 权限：把文件编辑改成拒绝，写入的是配置对象。
   await section.locator('[data-permission="edit"] select').selectOption("deny")
   await expect.poll(() => calls.length).toBe(1)
-  expect((calls[0]!.body as { permission: { edit: string } }).permission.edit).toBe("deny")
+  expect(calls[0]!.body).toEqual({ permission: { edit: "deny" } })
 
   // MCP：切换启用状态。状态文案随语言变化，这里只认请求结果。
   const toggle = section.locator('[data-mcp="ctx-local"] [data-action="toggle-mcp"]')
   await expect(toggle).toBeVisible()
   await toggle.click()
   await expect.poll(() => calls.length).toBe(2)
-  expect((calls[1]!.body as { mcp: Record<string, { enabled?: boolean }> }).mcp["ctx-local"]!.enabled).toBe(false)
+  expect(calls[1]!.body).toEqual({ mcp: { "ctx-local": { enabled: false } } })
 
   // 默认 agent 换成 plan。
   await section.locator('[data-agent="plan"] [data-action="set-default-agent"]').click()
   await expect.poll(() => calls.length).toBe(3)
-  expect((calls[2]!.body as { default_agent: string }).default_agent).toBe("plan")
+  expect(calls[2]!.body).toEqual({ default_agent: "plan" })
 })
 
 test("commands can be added and removed from the keys page", async ({ page }) => {
   const calls: Call[] = []
-  let config = {
+  let config: { default_agent: string; command: Record<string, { template: string; description?: string }> } = {
     default_agent: "build",
     command: {
       review: { template: "Review $ARGUMENTS and list the risks", description: "Risk review" },
@@ -104,7 +121,10 @@ test("commands can be added and removed from the keys page", async ({ page }) =>
       if (method === "GET") return json(route, config)
       const body = route.request().postDataJSON() as typeof config & Record<string, unknown>
       calls.push({ method, path: "/global/config", body })
-      config = body as typeof config
+      for (const [name, entry] of Object.entries(body.command ?? {})) {
+        if (entry.template) config.command[name] = entry
+        else delete config.command[name]
+      }
       return json(route, config)
     },
   )
@@ -125,7 +145,8 @@ test("commands can be added and removed from the keys page", async ({ page }) =>
   // 删除自定义命令。
   await section.locator('[data-action="command-remove"]').click()
   await expect.poll(() => calls.length).toBe(1)
-  // 删掉最后一条后留在配置里的是空对象，不是缺键。\n  expect(Object.keys((calls[0]!.body as { command?: Record<string, unknown> }).command ?? {})).toHaveLength(0)
+  expect(calls[0]!.body).toEqual({ command: { review: { template: "" } } })
+  await expect(section).not.toContainText("/review")
 
   // 新增一条。
   await section.locator('[data-action="command-add"]').click()

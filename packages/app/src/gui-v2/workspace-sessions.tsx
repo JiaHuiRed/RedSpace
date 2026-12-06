@@ -103,6 +103,8 @@ export function WorkspaceSessions(props: {
   registerHandoff?: RegisterHandoff
   client: OpencodeClient
   serverKey: string
+  serverUrl?: string
+  eventSource?: import("./session-event-source").SessionEventSource
   mode: ProductMode
   owner: WorkspaceEntry
   sessionID?: string
@@ -369,6 +371,7 @@ export function WorkspaceSessions(props: {
                 onRenamed={(title) => applyTitle(row.id, title)}
                 onDeleted={() => {
                   recent = undefined
+                  if (!mounted || location.hash !== workspaceHref(props.mode, props.owner.id, row.id)) return
                   location.hash = workspaceHref(props.mode, props.owner.id)
                 }}
               />
@@ -561,12 +564,14 @@ export function WorkspaceSessions(props: {
                 serverKey={props.serverKey}
                 mode={props.mode}
                 directory={row.directory}
+                eventSource={props.eventSource}
                 sessionID={row.id}
                 session={row}
                 onUnauthorized={props.onUnauthorized}
                 onOpenSession={(session) => {
                   // 分叉已由服务端建好；这里只换路由，逐页会话列表下次进入时再重读。
                   recent = undefined
+                  if (!mounted) return
                   const owner = props.mode === "chat" ? (session.companionID ?? props.owner.id) : session.projectID
                   location.hash = workspaceHref(props.mode, owner, session.id)
                 }}
@@ -592,15 +597,17 @@ export function WorkspaceSessions(props: {
           )}
         </Match>
       </Switch>
-      <Show when={terminalOpen()}>
-        <Suspense fallback={null}>
-          <V2Terminal
-            client={props.client}
-            directory={props.owner.directory}
-            serverKey={props.serverKey}
-            onClose={() => setTerminalOpen(false)}
-          />
-        </Suspense>
+      <Show when={terminalOpen() && (props.sessionID && !draftMode() ? session()?.directory : draftDirectory())} keyed>
+        {(directory) => (
+          <Suspense fallback={null}>
+            <V2Terminal
+              client={props.client}
+              directory={directory}
+              serverUrl={props.serverUrl}
+              onClose={() => setTerminalOpen(false)}
+            />
+          </Suspense>
+        )}
       </Show>
     </>
   )

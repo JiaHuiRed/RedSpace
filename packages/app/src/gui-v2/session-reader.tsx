@@ -26,6 +26,7 @@ import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
+import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
@@ -87,6 +88,7 @@ export type SessionReaderProps = {
   writeAttachment?: WriteAttachment
   onUnauthorized?: () => void
   // 分叉会新建会话；导航由宿主决定，reader 不直接改 hash。
+  eventSource?: SessionEventSource
   onOpenSession?: (session: Session) => void
   onTitleChange?: (id: string, title: string) => void
   onEditorReady?: (editor: HTMLTextAreaElement) => void
@@ -338,6 +340,7 @@ export function SessionReader(props: SessionReaderProps) {
   const liveSessionID = props.draft ? undefined : props.sessionID
   const feed: SessionFeed = liveSessionID
     ? createSessionFeed(props.client, props.directory, liveSessionID, {
+        source: props.eventSource,
         following: () => stick,
         networkGeneration: () => props.desktop?.networkGeneration,
       })
@@ -952,6 +955,24 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.focus({ preventScroll: true })
   }
 
+  function draftReceiver() {
+    const version = draftVersion
+    const files = attachments.files()
+    const comments = notes?.items()
+    const addingFile = attachments.busy()
+    return (text: string) => {
+      if (
+        addingFile ||
+        version !== draftVersion ||
+        files !== attachments.files() ||
+        comments !== notes?.items() ||
+        attachments.busy()
+      )
+        return
+      fillDraft(text)
+    }
+  }
+
   function actionError(error: unknown, conflict: string, fallback: string) {
     return responseStatus(error) === 409 ? conflict : fallback
   }
@@ -976,6 +997,7 @@ export function SessionReader(props: SessionReaderProps) {
   async function revertTo(messageID: string) {
     const sessionID = liveSessionID
     if (!sessionID || locked()) return
+    const receive = draftReceiver()
     setRewind({ reverting: messageID, error: undefined })
     try {
       await settle()
@@ -986,7 +1008,7 @@ export function SessionReader(props: SessionReaderProps) {
       if (disposed || liveSessionID !== sessionID) return
       setLatestSession(result.data)
       const row = feed.rows.find((item) => item.info.id === messageID)
-      fillDraft(row ? messageText(row) : "")
+      receive(row ? messageText(row) : "")
       void loadVersions()
     } catch (error) {
       if (disposed || liveSessionID !== sessionID) return
@@ -1005,6 +1027,7 @@ export function SessionReader(props: SessionReaderProps) {
     const next = target
       ? rows.find((row) => row.info.role === "user" && compareTime(row.info, target.info) > 0)
       : undefined
+    const receive = draftReceiver()
     setRewind({ restoring: id, error: undefined })
     try {
       await settle()
@@ -1016,7 +1039,7 @@ export function SessionReader(props: SessionReaderProps) {
         : await props.client.session.unrevert({ directory: props.directory, sessionID }, { throwOnError: true })
       if (disposed || liveSessionID !== sessionID) return
       setLatestSession(result.data)
-      fillDraft(next ? messageText(next) : "")
+      receive(next ? messageText(next) : "")
     } catch (error) {
       if (disposed || liveSessionID !== sessionID) return
       setRewind({ error: actionError(error, t("reader.revert.running"), t("reader.revert.failed")) })
@@ -1028,6 +1051,7 @@ export function SessionReader(props: SessionReaderProps) {
   async function restoreAll() {
     const sessionID = liveSessionID
     if (!sessionID || locked()) return
+    const receive = draftReceiver()
     setRewind({ restoring: "all", error: undefined })
     try {
       await settle()
@@ -1037,7 +1061,7 @@ export function SessionReader(props: SessionReaderProps) {
       )
       if (disposed || liveSessionID !== sessionID) return
       setLatestSession(result.data)
-      fillDraft("")
+      receive("")
     } catch (error) {
       if (disposed || liveSessionID !== sessionID) return
       setRewind({ error: actionError(error, t("reader.revert.running"), t("reader.revert.failed")) })
@@ -1094,6 +1118,9 @@ export function SessionReader(props: SessionReaderProps) {
   async function forkAt(messageID: string) {
     const sessionID = liveSessionID
     if (!sessionID || !props.onOpenSession || rewind.forking) return
+    const route = location.hash
+    const row = feed.rows.find((item) => item.info.id === messageID)
+    const text = row ? messageText(row) : ""
     rewind.forking = true
     rewind.error = undefined
     try {
@@ -1101,19 +1128,17 @@ export function SessionReader(props: SessionReaderProps) {
         { directory: props.directory, sessionID, messageID },
         { throwOnError: true },
       )
-      const row = feed.rows.find((item) => item.info.id === messageID)
-      const text = row ? messageText(row) : ""
       const targetDirectory = data.directory ?? props.directory
       const key = readerDraftKey(props.serverKey, targetDirectory, data.id)
       if (text.trim() && !readDraft(key)) writeDraft(key, text, false)
-      props.onOpenSession(data)
+      if (!disposed && route === location.hash) props.onOpenSession(data)
     } catch (error) {
       if (disposed) return
       const detail = errorDetail(error)
       const base = t("reader.fork.failed")
       setRewind({ error: detail ? `${base} ${detail}` : base })
     } finally {
-      rewind.forking = false
+      if (!disposed) rewind.forking = false
     }
   }
 
@@ -1631,8 +1656,7 @@ export function SessionReader(props: SessionReaderProps) {
   function restoreText(text: string) {
     if (disposed || !draftElement || draftElement.value) return
     draftElement.value = text
-    draft = text
-    draftDirty = true
+    setHasText(!!text.trim())
     scheduleDraft(text)
     draftElement.focus({ preventScroll: true })
   }
@@ -1642,12 +1666,17 @@ export function SessionReader(props: SessionReaderProps) {
   ) {
     const sessionID = liveSessionID
     if (!sessionID) return
+    if (attachments.files().length || hasNotes()) {
+      setSendError(t("reader.command.attachments"))
+      return
+    }
+    const wasReverted = !!revertPoint()
     const directory = props.directory
     const selection = identity()
     // shell 与 command 都要求具体 agent；未选时用与 V1 相同的默认入口。
     const agentName = agent() ?? "build"
     const original = input.kind === "shell" ? `!${input.text}` : input.text
-    takeDraft()
+    const version = takeDraft()
     setSendError(null)
     inFlight = true
     setSending(true)
@@ -1688,10 +1717,12 @@ export function SessionReader(props: SessionReaderProps) {
       const detail = errorDetail(error)
       const base = t(input.kind === "shell" ? "reader.shell.failed" : "reader.command.failed")
       setSendError(detail ? `${base} ${detail}` : base)
-      restoreText(original)
+      if (draftVersion === version && !attachments.files().length && !attachments.busy() && !hasNotes())
+        restoreText(original)
     } finally {
       inFlight = false
       setSending(false)
+      if (wasReverted && !disposed) void loadVersions()
     }
   }
 
@@ -1747,6 +1778,7 @@ export function SessionReader(props: SessionReaderProps) {
     const persisted = writeUnconfirmed(unconfirmedKey, pending)
     setUnconfirmed(pending)
     if (bucket && persisted) notifyDraftChange(bucket)
+    const wasReverted = !!revertPoint()
     const version = takeDraft()
 
     inFlight = true
@@ -1761,7 +1793,7 @@ export function SessionReader(props: SessionReaderProps) {
       inFlight = false
       setSending(false)
       // 回滚后的重发会把旧后缀分岛、新消息接成兄弟版本；确认后刷新版本组。
-      if (liveSessionID) void loadVersions()
+      if (liveSessionID && wasReverted && !disposed) void loadVersions()
     }
   }
 
@@ -2253,8 +2285,8 @@ export function SessionReader(props: SessionReaderProps) {
             />
           </Show>
           <div class="session-reader-compose-actions">
-            <Show when={props.writeAttachment}>
-              <ComposerFilesButton files={attachments} />
+            <Show when={props.writeAttachment || attachments.files().length || attachments.error()}>
+              <ComposerFilesButton files={attachments} canPick={!!props.writeAttachment} />
             </Show>
             <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
             <SessionModelPicker

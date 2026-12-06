@@ -26,9 +26,11 @@ function loadGhostty() {
 export function V2Terminal(props: {
   client: OpencodeClient
   directory: string
-  serverKey: string
+  serverUrl?: string
   onClose: () => void
 }) {
+  const { client, directory } = props
+  const removePty = (ptyID: string) => client.pty.remove({ ptyID, directory }).catch(() => undefined)
   let container!: HTMLDivElement
   let term: Term | undefined
   let fit: FitAddon | undefined
@@ -47,7 +49,7 @@ export function V2Terminal(props: {
     if (!ptyID) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     lastSize = { cols, rows }
-    void props.client.pty.update({ ptyID, directory: props.directory, size: { cols, rows } }).catch(() => {
+    void client.pty.update({ ptyID, directory: directory, size: { cols, rows } }).catch(() => {
       // 尺寸同步失败不影响继续输入；下一次 resize 会重试。
     })
   }
@@ -65,19 +67,16 @@ export function V2Terminal(props: {
   }
 
   async function connect(id: string) {
-    const token = await props.client.pty
-      .connectToken(
-        { ptyID: id, directory: props.directory },
-        { throwOnError: false, headers: { "x-redcode-ticket": "1" } },
-      )
+    const token = await client.pty
+      .connectToken({ ptyID: id, directory: directory }, { throwOnError: false, headers: { "x-redcode-ticket": "1" } })
       .catch(() => undefined)
     if (disposed) return
     const ticket = token?.data?.ticket
-    const origin = props.serverKey || location.origin
+    const origin = props.serverUrl || location.origin
     const url = terminalWebSocketURL({
       url: origin,
       id,
-      directory: props.directory,
+      directory: directory,
       cursor,
       ticket,
       sameOrigin: origin === location.origin,
@@ -121,14 +120,17 @@ export function V2Terminal(props: {
     try {
       const { mod, runtime } = await loadGhostty()
       if (disposed) return
-      const created = await props.client.pty.create(
-        { directory: props.directory, cwd: props.directory, title: "V2" },
+      const created = await client.pty.create(
+        { directory: directory, cwd: directory, title: "V2" },
         { throwOnError: true },
       )
       const id = created.data?.id
       if (!id) throw new Error(t("terminal.failed"))
+      if (disposed) {
+        await removePty(id)
+        return
+      }
       ptyID = id
-      if (disposed) return
 
       const next = new mod.Terminal({
         cursorBlink: true,
@@ -172,13 +174,15 @@ export function V2Terminal(props: {
     socket = undefined
     fit?.dispose?.()
     term?.dispose()
-    if (ptyID) void props.client.pty.remove({ ptyID, directory: props.directory }).catch(() => undefined)
+    if (ptyID) void removePty(ptyID)
   })
 
   return (
     <section class="gui-v2-terminal" data-slot="terminal" aria-label={t("terminal.title")}>
       <header class="gui-v2-terminal-head">
-        <span data-slot="terminal-state">{phase() === "error" ? t("terminal.failed") : t("terminal.title")}</span>
+        <span data-slot="terminal-state" data-phase={phase()}>
+          {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
+        </span>
         <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
           {t("terminal.close")}
         </button>

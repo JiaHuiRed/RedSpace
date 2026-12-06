@@ -175,7 +175,10 @@ async function verifyStage() {
   }
   const html = readAsarFile(archive, "out/renderer/v2.html").toString("utf8")
   const { version } = JSON.parse(await readFile(join(projectDir, "package.json"), "utf8"))
-  if (JSON.parse(readAsarFile(archive, "package.json")).version !== version || !html.includes(`RedSpace v${version}</title>`))
+  if (
+    JSON.parse(readAsarFile(archive, "package.json")).version !== version ||
+    !html.includes(`RedSpace v${version}</title>`)
+  )
     throw new Error("Packaged app or V2 window title differs from the desktop version.")
   const missingRefs = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)]
     .map((match) => match[1])
@@ -246,7 +249,7 @@ async function main() {
     await writeFile(join(stageDir, "v2-preview.json"), JSON.stringify(report, null, 2) + "\n")
     await writeFile(
       join(stageDir, "Start-V2.cmd"),
-      '@echo off\r\nstart "" "%~dp0win-unpacked\\RedSpace Dev.exe" --gui-v2\r\n',
+      '@echo off\r\nstart "" "%~dp0win-unpacked\\RedSpace Dev.exe" --gui-v2 --trial\r\n',
       "ascii",
     )
     // The verify directory must never ride into current.
@@ -271,7 +274,7 @@ async function main() {
     await rename(stageDir, currentDir)
     await writeFile(
       publicLauncherPath,
-      '@echo off\r\nstart "" "%~dp0current\\win-unpacked\\RedSpace Dev.exe" --gui-v2\r\n',
+      '@echo off\r\nstart "" "%~dp0current\\win-unpacked\\RedSpace Dev.exe" --gui-v2 --trial\r\n',
       "ascii",
     )
     if (moved) {

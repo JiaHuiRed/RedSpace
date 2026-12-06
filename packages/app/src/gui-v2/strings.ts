@@ -94,6 +94,8 @@ const en = {
   "reader.shell.active": "Shell mode",
   "reader.shell.hint": "Type a command and press Enter. It runs in the project folder without asking the model.",
   "reader.shell.failed": "The command may have run. Check the session before sending it again.",
+  "reader.command.attachments":
+    "Commands cannot send attachments or review comments. Remove them first or send a normal message.",
   "reader.command.failed": "The command was not accepted.",
   "reader.command.unknown": "No such command here. Send it as a message instead?",
   "reader.command": "Commands",
@@ -352,6 +354,7 @@ const zh: Record<GuiV2Key, string> = {
   "reader.shell.active": "Shell 模式",
   "reader.shell.hint": "输入命令后回车，会在项目目录里直接执行，不经过模型。",
   "reader.shell.failed": "命令可能已经执行，重发前请先检查会话。",
+  "reader.command.attachments": "命令不能附带附件或行内评论。请先移除，或改发普通消息。",
   "reader.command.failed": "命令没有被接受。",
   "reader.command.unknown": "这里没有这个命令，要当作普通消息发送吗？",
   "reader.command": "命令",
@@ -605,6 +608,8 @@ const ja: Record<GuiV2Key, string> = {
   "reader.shell.active": "シェルモード",
   "reader.shell.hint": "コマンドを入力して Enter。モデルを介さずプロジェクトで直接実行します。",
   "reader.shell.failed": "コマンドは実行済みかもしれません。再送する前にセッションを確認してください。",
+  "reader.command.attachments":
+    "コマンドに添付ファイルやレビューコメントは含められません。取り除くか、通常のメッセージとして送信してください。",
   "reader.command.failed": "コマンドを受け付けませんでした。",
   "reader.command.unknown": "ここにそのコマンドはありません。通常のメッセージとして送りますか？",
   "reader.command": "コマンド",

@@ -495,6 +495,32 @@ it.effect("writes permission rules and drops a tool set back to inherit", () =>
   ),
 )
 
+for (const name of ["redcode.json", "redcode.jsonc"] as const)
+  it.effect(`keeps permission shorthand and updates only named commands in ${name}`, () =>
+    withGlobalConfig(
+      { name, config: { command: { old: { template: "old" }, keep: { template: "keep" } } } },
+      ({ dir }) =>
+        Effect.gen(function* () {
+          const file = path.join(dir, name)
+          yield* AppFileSystem.use.writeFileStringAtomic(
+            file,
+            JSON.stringify({
+              permission: "deny",
+              command: { old: { template: "old" }, keep: { template: "keep" } },
+            }),
+          )
+          yield* Config.use.updateGlobal({
+            permission: { edit: "ask" },
+            command: { old: { template: "" }, next: { template: "next" } },
+          })
+          const raw = yield* AppFileSystem.use.readFileString(file)
+          const parsed = ConfigParse.schema(Config.Info, ConfigParse.jsonc(raw, file), file)
+          expect(parsed.permission).toEqual({ "*": "deny", edit: "ask" })
+          expect(parsed.command).toEqual({ keep: { template: "keep" }, next: { template: "next" } })
+        }),
+    ),
+  )
+
 // 261031 Red MCP 面板的白名单三态：不写 tools = 开放全部，但 patchJsonc 是深合并，
 // 不显式清掉就会保留旧白名单（GUI 清空保存后又被读回旧规则）；tools: [] 是「屏蔽全部」，
 // 必须原样落盘，不能被当成「没写」删掉。

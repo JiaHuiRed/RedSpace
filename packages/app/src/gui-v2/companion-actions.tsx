@@ -1,6 +1,6 @@
 // Chat 侧的伙伴动作：新建伙伴、改名字。人设正文仍由伙伴工作区里的文件承载。
-import { createSignal, Show } from "solid-js"
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal, onCleanup, Show } from "solid-js"
+import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 
 function requestID() {
@@ -9,10 +9,13 @@ function requestID() {
 
 export function CompanionCreate(props: {
   client: OpencodeClient
-  onCreated: (id: string) => void
+  onCreated: (profile: CompanionInfo) => void
   onError: (message: string) => void
 }) {
   const [busy, setBusy] = createSignal(false)
+
+  let active = true
+  onCleanup(() => (active = false))
 
   async function create() {
     if (busy()) return
@@ -22,11 +25,11 @@ export function CompanionCreate(props: {
         { companionCreateInput: { requestID: requestID() } },
         { throwOnError: true },
       )
-      const id = data?.profile?.id
-      if (!id) throw new Error(t("companion.create.failed"))
-      props.onCreated(id)
+      const profile = data?.profile
+      if (!profile?.id || !profile.directory) throw new Error(t("companion.create.failed"))
+      if (active) props.onCreated(profile)
     } catch {
-      props.onError(t("companion.create.failed"))
+      if (active) props.onError(t("companion.create.failed"))
     } finally {
       setBusy(false)
     }

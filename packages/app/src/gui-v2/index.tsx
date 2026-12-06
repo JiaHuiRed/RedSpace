@@ -16,6 +16,7 @@ import {
   Switch,
   type JSX,
 } from "solid-js"
+import { createEventSource } from "./session-event-source"
 import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
@@ -50,6 +51,7 @@ const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHom
 export type GuiV2ShellProps = DesktopLifecycle & {
   connect: () => Promise<OpencodeClient>
   serverKey: string
+  serverUrl?: string
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
@@ -133,7 +135,12 @@ function Loading() {
   )
 }
 
-function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[]; client?: OpencodeClient }) {
+function WorkspaceDirectory(props: {
+  mode: ProductMode
+  items: WorkspaceEntry[]
+  client?: OpencodeClient
+  onCompanionCreated: (profile: CompanionInfo) => void
+}) {
   const [query, setQuery] = createSignal("")
   // 伙伴改名后先认本地结果，等服务端下次列目录再以服务端为准。
   const [renamed, setRenamed] = createSignal<Record<string, string>>({})
@@ -175,7 +182,7 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[];
         <Show when={props.mode === "chat" && props.client}>
           <CompanionCreate
             client={props.client!}
-            onCreated={(id) => (location.hash = workspaceHref("chat", id))}
+            onCreated={props.onCompanionCreated}
             onError={(message) => setQuery(message)}
           />
         </Show>
@@ -235,18 +242,20 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[];
   )
 }
 
+function companionEntry(companion: CompanionInfo): WorkspaceEntry {
+  return {
+    id: companion.id,
+    title: companion.name?.trim() || companion.id,
+    directory: companion.directory,
+    detail: companion.soulID,
+  }
+}
+
 async function loadCompanions(client: OpencodeClient, signal: AbortSignal): Promise<WorkspaceEntry[]> {
   const result = await client.companion.list({ signal, throwOnError: true })
   return result.data.flatMap((companion: CompanionInfo) => {
     if (!companion?.id || !companion.directory) return []
-    return [
-      {
-        id: companion.id,
-        title: companion.name?.trim() || companion.id,
-        directory: companion.directory,
-        detail: companion.soulID,
-      },
-    ]
+    return [companionEntry(companion)]
   })
 }
 
@@ -466,6 +475,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const value = connection()
     return value.status === "ready" ? value.client : undefined
   }
+  const eventSource = createMemo(() => {
+    const sdk = client()
+    if (sdk) return createEventSource(sdk, () => props.networkGeneration)
+  })
   const islandScope = createMemo(() => {
     const source = client()
     const project = codeHome()
@@ -521,6 +534,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         setList(cached && failed === "error" ? { status: "stale", items: cached } : { status: failed })
       },
     )
+  }
+
+  function companionCreated(profile: CompanionInfo) {
+    const current = workspaceLink(location.hash).location
+    if (mode() !== "chat" || current.mode !== "chat" || current.ownerID) return
+    active?.controller.abort()
+    const next = [...items().filter((item) => item.id !== profile.id), companionEntry(profile)]
+    catalogs.set(catalogKey("chat"), next)
+    setList({ status: "ready", items: next })
+    location.hash = workspaceHref("chat", profile.id)
   }
 
   function accept(client: OpencodeClient) {
@@ -685,6 +708,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </div>
           <WorkbenchSessionIsland
             {...islandScope()}
+            eventSource={eventSource()}
             mode={mode()}
             music={music}
             preload={codeHome()}
@@ -863,8 +887,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                               when={codeHome()}
                               fallback={
                                 <Show
-                                  when={items().length === 0}
-                                  fallback={<WorkspaceDirectory mode={mode()} items={items()} client={client()} />}
+                                  when={mode() !== "chat" && items().length === 0}
+                                  fallback={
+                                    <WorkspaceDirectory
+                                      mode={mode()}
+                                      items={items()}
+                                      client={client()}
+                                      onCompanionCreated={companionCreated}
+                                    />
+                                  }
                                 >
                                   <p class="gui-v2-state" data-state="empty">
                                     {empty()}
@@ -876,6 +907,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                 <WorkbenchHome
                                   client={client()!}
                                   serverKey={props.serverKey}
+                                  serverUrl={props.serverUrl}
+                                  eventSource={eventSource()}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={props.chooseDirectory ? folderButton : undefined}
@@ -901,6 +934,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                         desktop={props}
                         client={sdk}
                         serverKey={props.serverKey}
+                        serverUrl={props.serverUrl}
+                        eventSource={eventSource()}
                         mode={mode()}
                         owner={owner()!}
                         sessionID={folderHandle() ? "new" : route().sessionID}

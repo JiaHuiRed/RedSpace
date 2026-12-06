@@ -261,10 +261,7 @@ export function writeHomePlace(serverKey: string, place: { projectID: string; di
   }
 }
 
-const RECONNECT_BASE_MS = 1_000
-const RECONNECT_MAX_MS = 15_000
-const HOME_STREAM_YIELD_MS = 8
-const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
+export const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
   "session.created",
   "session.updated",
   "session.deleted",
@@ -276,58 +273,6 @@ const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
   "question.replied",
   "question.rejected",
 ])
-
-/**
- * 灵动岛的项目事件连接：只订阅、不改服务端。断线按既有退避重连；
- * 连接建立后由调用方重新取一次快照，补上断开期间的变化。
- */
-export function subscribeHomeEvents(
-  client: OpencodeClient,
-  handle: (event: Event | "connected", directory?: string) => void,
-  signal: AbortSignal,
-) {
-  void (async () => {
-    let delay = RECONNECT_BASE_MS
-    while (!signal.aborted) {
-      const attempt = new AbortController()
-      const abort = () => attempt.abort()
-      signal.addEventListener("abort", abort)
-      try {
-        const events = await client.global.event({
-          headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
-          signal: attempt.signal,
-          sseMaxRetryAttempts: 2,
-        })
-        let sliceStart = performance.now()
-        for await (const event of events.stream) {
-          if (signal.aborted) break
-          if (performance.now() - sliceStart >= HOME_STREAM_YIELD_MS) {
-            await new Promise<void>((resume) => setTimeout(resume, 0))
-            if (signal.aborted) break
-            sliceStart = performance.now()
-          }
-          if (event.payload.type === "server.connected") {
-            delay = RECONNECT_BASE_MS
-            handle("connected")
-            continue
-          }
-          delay = RECONNECT_BASE_MS
-          const payload = event.payload as Event
-          if (HOME_EVENT_TYPES.has(payload.type)) handle(payload, event.directory)
-        }
-      } catch {
-        // 断流重连；取消时直接退出，不把取消当失败事件。
-        if (signal.aborted) break
-      } finally {
-        signal.removeEventListener("abort", abort)
-        attempt.abort()
-      }
-      if (signal.aborted) break
-      await new Promise<void>((resume) => setTimeout(resume, delay))
-      delay = Math.min(delay * 2, RECONNECT_MAX_MS)
-    }
-  })()
-}
 
 /**
  * 首页用量面板的折叠态。V1 默认收起；V2 的宽窗首页把用量放在右栏直接展示，
@@ -560,6 +505,15 @@ export function intlLocale(locale: GuiV2Locale) {
 
 export function greetingFor(locale: GuiV2Locale, hour: number) {
   const labels = workbenchLabels(locale)
-  const index = hour >= 5 && hour < 11 ? 0 : hour >= 11 && hour < 13 ? 1 : hour >= 13 && hour < 18 ? 2 : hour >= 18 && hour < 23 ? 3 : 4
+  const index =
+    hour >= 5 && hour < 11
+      ? 0
+      : hour >= 11 && hour < 13
+        ? 1
+        : hour >= 13 && hour < 18
+          ? 2
+          : hour >= 18 && hour < 23
+            ? 3
+            : 4
   return labels.greetings[index] ?? labels.greetings[0]
 }

@@ -26,6 +26,8 @@ export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTa
 export function WorkbenchHome(props: {
   client: OpencodeClient
   serverKey: string
+  serverUrl?: string
+  eventSource?: import("./session-event-source").SessionEventSource
   projects: WorkspaceEntry[]
   folderButton?: () => JSX.Element
   readFolder: (ownerID: string, handle: string) => string | undefined
@@ -254,6 +256,8 @@ export function WorkbenchHome(props: {
             <WorkspaceSessions
               client={props.client}
               serverKey={props.serverKey}
+              serverUrl={props.serverUrl}
+              eventSource={props.eventSource}
               mode="code"
               owner={project()!}
               sessionID="new"

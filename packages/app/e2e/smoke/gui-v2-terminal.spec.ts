@@ -8,7 +8,8 @@ test.use({ trace: "off" })
 const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 const id = fixture.sourceID
 const directory = fixture.directory
-const session = fixture.sessions.find((item) => item.id === id)!
+const worktree = directory + "/worktrees/terminal"
+const session = { ...fixture.sessions.find((item) => item.id === id)!, directory: worktree }
 
 type Part = { type: string; text?: string }
 type Row = { info: { id: string; role: "user" | "assistant"; time: { created: number } }; parts: Part[] }
@@ -27,11 +28,25 @@ function json(route: Route, body: unknown, status = 200) {
 
 test("the rail opens a terminal, creates one pty, and closing it ends that pty", async ({ page }) => {
   const calls: Call[] = []
+  const received: string[] = []
+  const lateCreate = Promise.withResolvers<void>()
+  let requests = 0
+  let wsURL: URL | undefined
+  await page.routeWebSocket(
+    (url) => url.pathname === "/pty/pty_live/connect",
+    (socket) => {
+      wsURL = new URL(socket.url())
+      socket.onMessage((message) => {
+        received.push(String(message))
+        socket.send("echo: " + message)
+      })
+    },
+  )
   await mockRedCodeServer(page, {
     provider: fixture.provider,
     directory,
-    project: fixture.project,
-    sessions: fixture.sessions,
+    project: { ...fixture.project, sandboxes: [worktree] },
+    sessions: [session],
     pageMessages: () => ({ items: loaded }),
   })
   await page.route(
@@ -42,12 +57,15 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
     (url) => url.port === PORT && url.pathname === "/pty",
     async (route) => {
       calls.push({ method: route.request().method(), path: "/pty" })
-      return json(route, { id: "pty_smoke", title: "V2" })
+      requests++
+      expect(route.request().postDataJSON().cwd).toBe(worktree)
+      if (requests === 2) await lateCreate.promise
+      return json(route, { id: requests === 1 ? "pty_live" : "pty_late", title: "V2" })
     },
   )
   await page.route(
     (url) => url.port === PORT && /^\/pty\/[^/]+\/connect-token$/.test(url.pathname),
-    (route) => json(route, { error: { message: "no tickets in tests" } }, 404),
+    (route) => json(route, { ticket: "terminal-test-ticket" }),
   )
   await page.route(
     (url) => url.port === PORT && /^\/pty\/[^/]+$/.test(url.pathname),
@@ -65,7 +83,12 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
   await page.locator('[data-action="rail-terminal"]').click()
   const panel = page.locator('[data-slot="terminal"]')
   await expect(panel).toBeVisible()
-  await expect.poll(() => calls.some((call) => call.method === "POST" && call.path === "/pty")).toBe(true)
+  await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
+  expect(wsURL?.port).toBe(PORT)
+  expect(wsURL?.searchParams.get("directory")).toBe(worktree)
+  expect(wsURL?.searchParams.get("ticket")).toBe("terminal-test-ticket")
+  await page.keyboard.press("a")
+  await expect.poll(() => received.join("")).toContain("a")
 
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(page.locator('[data-slot="terminal"]')).toHaveCount(0)
@@ -74,7 +97,24 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
     .poll(() =>
       calls.some(
         (call) =>
-          call.method === "DELETE" && call.path.startsWith("/pty/pty_smoke") && call.path.includes("directory="),
+          call.method === "DELETE" &&
+          call.path.startsWith("/pty/pty_live") &&
+          new URL(call.path, "http://localhost").searchParams.get("directory") === worktree,
+      ),
+    )
+    .toBe(true)
+  await page.locator('[data-action="rail-terminal"]').click()
+  await expect.poll(() => requests).toBe(2)
+  await panel.locator('[data-action="close-terminal"]').click()
+  await expect(panel).toHaveCount(0)
+  lateCreate.resolve()
+  await expect
+    .poll(() =>
+      calls.some(
+        (call) =>
+          call.method === "DELETE" &&
+          call.path.startsWith("/pty/pty_late") &&
+          new URL(call.path, "http://localhost").searchParams.get("directory") === worktree,
       ),
     )
     .toBe(true)

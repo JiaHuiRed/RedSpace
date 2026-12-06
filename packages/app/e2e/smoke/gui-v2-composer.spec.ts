@@ -36,6 +36,7 @@ async function open(
     searches: string[]
     files?: (query: string) => string[]
     forkID?: string | null
+    forkGate?: Promise<void>
   },
 ) {
   await mockRedCodeServer(page, {
@@ -65,6 +66,7 @@ async function open(
         body: route.request().postDataJSON(),
         url: new URL(route.request().url()).pathname,
       })
+      await options.forkGate
       if (!options.forkID) return json(route, { error: { message: "nope" } }, 500)
       return json(route, {
         ...session,
@@ -132,8 +134,15 @@ test("the composer completes slash commands, files and runs shell text directly"
   await draft.press("Enter")
   await expect(draft).toHaveValue("look at @src/app.ts")
 
-  // ! 直接执行：走 /session/:id/shell，清空输入，不产生消息请求。
+  // 已添加的 @ 文件不能被 shell 静默吃掉。
   await draft.fill("!rg --files")
+  await draft.press("Enter")
+  await expect(reader.getByText("Commands cannot send attachments", { exact: false })).toBeVisible()
+  await expect(draft).toHaveValue("!rg --files")
+  expect(commands).toHaveLength(0)
+  await reader.locator('[data-action="remove-attachment"]').click()
+
+  // 移除附件后走 /session/:id/shell，清空输入，不产生消息请求。
   await draft.press("Enter")
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0]).toMatchObject({ method: "POST", path: "shell" })
@@ -157,6 +166,28 @@ test("forking a turn opens a new session with the original text as its draft", a
   await expect.poll(() => page.url()).toContain(forkID)
   const next = page.locator('main [data-component="session-reader"] textarea[data-slot="draft"]')
   await expect(next).toHaveValue(firstBody)
+})
+
+test("a late fork does not navigate away from the project the user opened", async ({ page }) => {
+  const commands: Command[] = []
+  const gate = Promise.withResolvers<void>()
+  const forkID = "ses_smoke_late_fork"
+  await open(page, { commands, searches: [], forkID, forkGate: gate.promise })
+  const row = page.locator(`[data-slot="viewport"] [data-row-id="${users[0]!.info.id}"]`)
+  await row.hover()
+  await row.locator('[data-action="fork-message"]').click()
+  await expect.poll(() => commands.length).toBe(1)
+  const projectHash = `#code/${fixture.project.id}`
+  await page.evaluate((hash) => (location.hash = hash), projectHash)
+  await expect(page.locator('main [data-component="session-reader"]')).toHaveCount(0)
+  const response = page.waitForResponse((item) => item.url().includes("/fork") && item.status() === 200)
+  gate.resolve()
+  await response
+  // The late response still seeds the new session's draft for later use.
+  await expect
+    .poll(() => page.evaluate((text) => Object.values(localStorage).some((value) => value.includes(text)), firstBody))
+    .toBe(true)
+  expect(new URL(page.url()).hash).toBe(projectHash)
 })
 
 test("a failed fork reports it and keeps the current session", async ({ page }) => {
