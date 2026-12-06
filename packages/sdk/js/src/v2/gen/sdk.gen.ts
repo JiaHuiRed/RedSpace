@@ -4014,6 +4014,7 @@ export class Session2 extends HeyApiClient {
       workspace?: string
       messageID?: string
       patch?: boolean | "true" | "false"
+      file?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4027,6 +4028,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "query", key: "messageID" },
             { in: "query", key: "patch" },
+            { in: "query", key: "file" },
           ],
         },
       ],

@@ -8670,6 +8670,10 @@ export type SessionDiffData = {
     workspace?: string
     messageID?: string
     patch?: boolean | "true" | "false"
+    /**
+     * Only return the named file from this snapshot.
+     */
+    file?: string
   }
   url: "/session/{sessionID}/diff"
 }

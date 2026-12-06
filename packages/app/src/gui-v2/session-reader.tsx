@@ -12,6 +12,8 @@ import {
   useContext,
   type JSX,
 } from "solid-js"
+import { buildContextParts } from "@/components/prompt-input/build-request-parts"
+import { formatCommentNote } from "@/utils/comment-note"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
@@ -25,6 +27,8 @@ import type { RegisterHandoff } from "./handoff"
 import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
+import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
+import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent } from "./session-content"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns } from "./reader-insights"
@@ -54,7 +58,8 @@ import {
   type DraftSession,
   type StoredSend,
 } from "./session-draft"
-import { ComposerFilesButton, createComposerFiles, type ComposerFile, type WriteAttachment } from "./composer-files"
+import { readPersistedDraftValue } from "./draft-storage"
+import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
 import { t } from "./strings"
 import "./session-reader.css"
 
@@ -93,7 +98,7 @@ export type SessionDraftContext = {
   isCurrent?: () => boolean
 }
 
-type SendAttempt = { text: string; messageID: string; partID: string; files?: readonly ComposerFile[] }
+type SendAttempt = Omit<StoredSend, "status">
 type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
 
 // 等附件落盘后再收尾时保留当时的持久身份，附件写完再复核一次写权限。
@@ -162,7 +167,9 @@ function responseStatus(error: unknown) {
 function receipt(part: Part, sessionID: string, attempt: SendAttempt) {
   if (part.sessionID !== sessionID || part.messageID !== attempt.messageID || part.id !== attempt.partID) return false
   if (attempt.text.trim()) return part.type === "text" && part.text === attempt.text
-  return part.type === "file" && !!attempt.files?.length && part.filename === attempt.files[0]?.filename
+  if (attempt.files?.length) return part.type === "file" && part.filename === attempt.files[0]?.filename
+  const note = attempt.comments?.[0]
+  return !!note && part.type === "text" && part.text === formatCommentNote(commentContext(note))
 }
 
 async function messageExists(
@@ -231,9 +238,10 @@ function preparedForBucket(bucket: string | undefined, draft: SessionDraftContex
   return stored
 }
 
-function sendParts(attempt: SendAttempt) {
+function sendParts(attempt: SendAttempt, directory: string) {
   return [
     ...(attempt.text.trim() ? [{ id: attempt.partID, type: "text" as const, text: attempt.text }] : []),
+    ...buildContextParts((attempt.comments ?? []).map(commentContext), directory),
     ...(attempt.files ?? []).map((file) => ({
       id: file.id,
       type: "file" as const,
@@ -261,7 +269,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
-  let review: (() => void) | undefined
+  let review: ((note?: ReviewComment) => void) | undefined
   const assistant = createMemo(() => {
     const identity = workspaceAssistant(props.soul)
     return props.companionName ? { ...identity, name: props.companionName } : identity
@@ -307,6 +315,15 @@ export function SessionReader(props: SessionReaderProps) {
     ? readerUnconfirmedKey(props.serverKey, props.directory, liveSessionID)
     : newDraftAttemptKey(bucket!)
   const attachmentsKey = liveSessionID ? `${draftKey}:files` : newDraftFilesKey(bucket!)
+  const notes =
+    liveSessionID && props.mode === "code"
+      ? createReviewDraft(`${draftKey}:comments`, (query, signal) =>
+          props.client.find
+            .files({ directory: props.directory, query, dirs: "true", limit: 10 }, { signal, throwOnError: true })
+            .then((result) => result.data),
+        )
+      : undefined
+  const hasNotes = () => !!notes?.items().length
   const initialDraft = readDraft(draftKey)
   const attachments = createComposerFiles({
     directory: props.directory,
@@ -412,7 +429,8 @@ export function SessionReader(props: SessionReaderProps) {
   let composing = false
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
-  const sendable = () => !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0)
+  const sendable = () =>
+    !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0 || hasNotes())
 
   function atBottom(element: HTMLDivElement) {
     return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
@@ -675,15 +693,18 @@ export function SessionReader(props: SessionReaderProps) {
     clearDraftTimer()
     setHasText(false)
     attachments.replace([])
+    if (hasNotes()) notes?.replace([])
     return ++draftVersion
   }
 
   function restoreIntoDraft(attempt: SendAttempt) {
-    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy()) return false
+    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy() || hasNotes())
+      return false
     draftElement.value = attempt.text
     draftVersion++
     setHasText(!!attempt.text.trim())
     if (attempt.files?.length) attachments.replace(attempt.files)
+    if (attempt.comments?.length) notes?.replace(attempt.comments)
     scheduleDraft(attempt.text)
     return true
   }
@@ -778,7 +799,10 @@ export function SessionReader(props: SessionReaderProps) {
       const existing = readUnconfirmed(key, target.directory)
       // 目标槽已有别的 attempt 时不覆盖也不丢本地副本；本次只导航。
       if (!existing || (existing.messageID === stored.messageID && existing.partID === stored.partID)) {
-        if (!existing) writeUnconfirmed(key, stored)
+        if (!existing && !writeUnconfirmed(key, stored)) {
+          setSendError(t("reader.transferFailed"))
+          return
+        }
         clearUnconfirmed(stored)
       }
     }
@@ -949,7 +973,7 @@ export function SessionReader(props: SessionReaderProps) {
               directory: input.directory,
               sessionID: target.id,
               messageID: input.attempt.messageID,
-              parts: sendParts(input.attempt),
+              parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
             { signal, throwOnError: true },
@@ -1019,7 +1043,7 @@ export function SessionReader(props: SessionReaderProps) {
               directory: input.directory,
               sessionID: input.sessionID,
               messageID: input.attempt.messageID,
-              parts: sendParts(input.attempt),
+              parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
             { throwOnError: true, signal },
@@ -1096,10 +1120,12 @@ export function SessionReader(props: SessionReaderProps) {
     // 先移交编辑框，再发请求；后端确认可能超过 8 秒，期间用户可以从空白写下一句。
     // Part IDs belong to the new message, not to the recoverable attachment chip.
     const files = attachments.files().map((f) => ({ ...f, id: Identifier.ascending("part") }))
+    const comments = notes?.items().map((note) => ({ ...note, id: Identifier.ascending("part") })) ?? []
     const attempt: SendAttempt = {
       text,
       messageID: Identifier.ascending("message"),
-      partID: text.trim() ? Identifier.ascending("part") : files[0]!.id,
+      partID: text.trim() ? Identifier.ascending("part") : (files[0]?.id ?? comments[0]!.id),
+      ...(comments.length ? { comments } : {}),
       ...(files.length ? { files } : {}),
     }
     const selection: SendSelection = {
@@ -1189,16 +1215,19 @@ export function SessionReader(props: SessionReaderProps) {
         props.registerHandoff(() => {
           flushDraft()
           const files = attachments.files()
-          const savedFiles = files.length ? readDraftFiles(attachmentsKey, props.directory) : []
+          const savedFiles = files.length
+            ? readComposerFiles(readPersistedDraftValue(attachmentsKey), props.directory)
+            : []
           const pending = unconfirmed()
           const stored = readUnconfirmed(unconfirmedKey, props.directory)
           const sessionID = liveSessionID ?? prepared()?.id
           return {
-            hasDraft: !!draft || files.length > 0 || attachments.busy(),
+            hasDraft: !!draft || files.length > 0 || attachments.busy() || hasNotes(),
             hasUnconfirmed: !!(pending || stored),
             saved:
               !draftDirty &&
-              (!draft || readDraft(draftKey) === draft) &&
+              (notes?.saved() ?? true) &&
+              (!draft || readPersistedDraftValue(draftKey) === draft) &&
               !attachments.busy() &&
               files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
               (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
@@ -1321,6 +1350,7 @@ export function SessionReader(props: SessionReaderProps) {
           directory={props.directory}
           sessionID={liveSessionID!}
           onPreview={inspector && ((target) => inspector.html(props.directory, target))}
+          review={notes}
           registerReview={(open) => {
             review = open
           }}
@@ -1479,6 +1509,11 @@ export function SessionReader(props: SessionReaderProps) {
           void attachments.add(Array.from(e.dataTransfer.files))
         }}
       >
+        <Show when={notes}>
+          {(draft) => (
+            <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
+          )}
+        </Show>
         <textarea
           class="session-reader-draft"
           data-slot="draft"
@@ -1604,12 +1639,13 @@ export function SessionReader(props: SessionReaderProps) {
                     .join(", ")}
                 </p>
               </Show>
+              <ReviewCommentList notes={item().comments ?? []} />
               <div class="session-reader-unconfirmed-actions">
                 <button
                   type="button"
                   class="gui-v2-button"
                   data-action="recover-send"
-                  disabled={sending() || hasText() || !!attachments.files().length || attachments.busy()}
+                  disabled={sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()}
                   onClick={recoverUnconfirmed}
                 >
                   {t("reader.recover")}

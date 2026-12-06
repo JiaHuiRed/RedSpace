@@ -7560,6 +7560,15 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "Only return the named file from this snapshot."
+            },
+            "required": false
           }
         ],
         "responses": {

@@ -566,3 +566,106 @@
     border-top: 0;
   }
 }
+
+.gui-v2-review-gutter {
+  display: inline-block;
+  width: 5ch;
+  margin-inline-end: 0.5ch;
+  padding: 0 0.5ch;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  text-align: end;
+  user-select: none;
+}
+button.gui-v2-review-gutter {
+  cursor: pointer;
+}
+button.gui-v2-review-gutter:is(:hover, :focus-visible),
+.gui-v2-project-diff-line[data-selected] {
+  background: var(--workbench-tint);
+  color: var(--workbench-accent);
+}
+.gui-v2-project-diff-line code {
+  font: inherit;
+}
+.gui-v2-review-list {
+  display: grid;
+  gap: 4px;
+  max-height: 9rem;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.gui-v2-review-list li,
+.gui-v2-review-editor,
+.gui-v2-review-sent {
+  border-inline-start: 2px solid var(--workbench-accent);
+  background: var(--workbench-tint);
+  padding: 4px 8px;
+  white-space: normal;
+}
+.gui-v2-review-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+.gui-v2-review-body {
+  flex: 1 1 12ch;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gui-v2-review-location {
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--workbench-accent);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.gui-v2-review-editor {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 5px;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+  --text-strong: var(--v2-text-text-base);
+  --text-weak: var(--v2-text-text-muted);
+  --surface-base: var(--v2-background-bg-base);
+  --surface-raised-stronger-non-alpha: var(--v2-background-bg-layer-01);
+  --border-base: var(--v2-border-border-base);
+  --radius-md: 5px;
+  --font-family-sans: system-ui, sans-serif;
+}
+.gui-v2-review-editor textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 5px;
+  color: var(--v2-text-text-base);
+  background: var(--v2-background-bg-base);
+  font: inherit;
+}
+.gui-v2-review-editor button + button {
+  margin-inline-start: 6px;
+}
+.gui-v2-review-sent strong {
+  font-size: 12px;
+  color: var(--v2-text-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-review-excerpt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

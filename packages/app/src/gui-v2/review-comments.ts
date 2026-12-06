@@ -1,0 +1,89 @@
+import { createSignal } from "solid-js"
+import { selectionFromLines } from "@/context/file/types"
+import type { ReviewRevision } from "@/utils/comment-note"
+import { readDraftValue, readPersistedDraftValue, writeDraftValue } from "./draft-storage"
+
+export type ReviewSource = "file" | ReviewRevision["source"]
+export type ReviewComment = {
+  id: string
+  path: string
+  source: ReviewSource
+  side: ReviewRevision["side"]
+  start: number
+  end: number
+  preview: string
+  comment: string
+}
+
+export const PREVIEW_LIMIT = 4096
+
+export function readReviewComments(value: unknown): ReviewComment[] {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (c): c is ReviewComment =>
+      c &&
+      typeof c.id === "string" &&
+      c.id.length > 0 &&
+      typeof c.path === "string" &&
+      c.path.length > 0 &&
+      (c.source === "file" || c.source === "worktree" || c.source === "session") &&
+      (c.side === "deletions" || c.side === "additions") &&
+      Number.isSafeInteger(c.start) &&
+      c.start > 0 &&
+      Number.isSafeInteger(c.end) &&
+      c.end >= c.start &&
+      typeof c.comment === "string" &&
+      !!c.comment.trim() &&
+      typeof c.preview === "string" &&
+      c.preview.length <= PREVIEW_LIMIT,
+  )
+}
+
+export function createReviewDraft(key: string, search: (query: string, signal: AbortSignal) => Promise<string[]>) {
+  const [items, setItems] = createSignal(readReviewComments(readDraftValue(key)))
+  const encode = (notes: ReviewComment[]) => (notes.length ? JSON.stringify(notes) : "")
+  function replace(notes: ReviewComment[]) {
+    setItems(notes)
+    writeDraftValue(key, encode(notes), true)
+  }
+  return {
+    items,
+    search,
+    replace,
+    saved: () => !items().length || readPersistedDraftValue(key) === encode(items()),
+    put(note: ReviewComment) {
+      const list = items()
+      replace(
+        list.some((item) => item.id === note.id)
+          ? list.map((item) => (item.id === note.id ? note : item))
+          : [...list, note],
+      )
+    },
+    remove(id: string) {
+      replace(items().filter((item) => item.id !== id))
+    },
+  }
+}
+
+export type ReviewDraft = ReturnType<typeof createReviewDraft>
+
+export function commentContext(note: ReviewComment) {
+  return {
+    key: note.id,
+    type: "file" as const,
+    partID: note.id,
+    path: note.path,
+    selection: selectionFromLines(note),
+    comment: note.comment,
+    preview: note.preview,
+    commentOrigin: note.source === "file" ? ("file" as const) : ("review" as const),
+    revision: note.source === "file" ? undefined : { source: note.source, side: note.side },
+  }
+}

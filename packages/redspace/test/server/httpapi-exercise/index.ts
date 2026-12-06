@@ -25,6 +25,7 @@ import { sql } from "drizzle-orm"
 import { OpenApi } from "effect/http-api"
 import { TestLLMServer } from "../../lib/llm-server"
 import { Database } from "../../../src/storage/db"
+import { Storage } from "../../../src/storage/storage"
 import { ContextSnapshot } from "../../../src/session/context-snapshot"
 import { Reminder } from "../../../src/reminder/reminder"
 import { Companion } from "../../../src/companion/companion"
@@ -1707,9 +1708,37 @@ const scenarios: Scenario[] = [
     }),
   http.protected
     .get("/session/{sessionID}/diff", "session.diff")
-    .seeded((ctx) => ctx.session({ title: "Diff session" }))
-    .at((ctx) => ({ path: route("/session/{sessionID}/diff", { sessionID: ctx.state.id }), headers: ctx.headers() }))
-    .json(200, array),
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "Diff session" })
+        const file = "src/旧 name.ts"
+        const patch = "@@ -12 +12 @@\n-old\n+new\n"
+        yield* Storage.Service.use((storage) =>
+          storage.write(
+            ["session_diff", session.id],
+            [
+              { file, patch, additions: 1, deletions: 1, status: "modified" },
+              { file: "other.ts", patch: "+other", additions: 1, deletions: 0, status: "added" },
+            ],
+          ),
+        ).pipe(Effect.provide(Storage.defaultLayer), Effect.orDie)
+        return { session, file, patch }
+      }),
+    )
+    .at((ctx) => ({
+      path:
+        route("/session/{sessionID}/diff", { sessionID: ctx.state.session.id }) +
+        "?file=" +
+        encodeURIComponent(ctx.state.file),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(body.length === 1, "expected only the requested snapshot file")
+      const [diff] = body
+      object(diff)
+      check(diff.file === ctx.state.file && diff.patch === ctx.state.patch, "selected file and patch should match")
+    }),
   http.protected
     .get("/session/{sessionID}/message", "session.messages")
     .seeded((ctx) => ctx.session({ title: "Messages session" }))
@@ -2039,21 +2068,52 @@ const scenarios: Scenario[] = [
         const session = yield* ctx.session({ title: "Async prompt session" })
         yield* ctx.llmText("fake async assistant")
         yield* ctx.llmText("fake async assistant")
-        return session
+        const note = {
+          path: "retired.ts",
+          selection: { startLine: 12, startChar: 0, endLine: 12, endChar: 0 },
+          origin: "review",
+          comment: "Keep this behavior",
+          preview: "return previous",
+          revision: { source: "session", side: "deletions" },
+        }
+        return {
+          session,
+          messageID: MessageID.ascending(),
+          partID: PartID.ascending(),
+          text: "The user made the following comment regarding line 12 of retired.ts: Keep this behavior\n[Session snapshot, before the change]\nreturn previous",
+          note,
+        }
       }),
     )
     .at((ctx) => ({
-      path: route("/session/{sessionID}/prompt_async", { sessionID: ctx.state.id }),
+      path: route("/session/{sessionID}/prompt_async", { sessionID: ctx.state.session.id }),
       headers: ctx.headers(),
       body: {
         agent: "build",
         model: { providerID: "test", modelID: "test-model" },
-        parts: [{ type: "text", text: "hello async" }],
+        messageID: ctx.state.messageID,
+        parts: [
+          {
+            id: ctx.state.partID,
+            type: "text",
+            synthetic: true,
+            text: ctx.state.text,
+            metadata: { RedCodeComment: ctx.state.note },
+          },
+        ],
       },
     }))
     .status(204, (ctx) =>
       Effect.gen(function* () {
         yield* ctx.llmWait(1)
+        const messages = yield* ctx.messages(ctx.state.session.id)
+        const user = messages.find((msg) => msg.info.id === ctx.state.messageID)
+        const saved = user?.parts.find((part) => part.id === ctx.state.partID)
+        check(
+          saved?.type === "text" && saved.synthetic === true && saved.text === ctx.state.text,
+          "expected the exact comment receipt",
+        )
+        check(stable(saved.metadata?.RedCodeComment) === stable(ctx.state.note), "review metadata should survive the send")
       }),
     ),
   // 261031 Red 打断发送：空闲会话上 cancel 为 no-op，直接提交新消息开新轮；busy 打断的

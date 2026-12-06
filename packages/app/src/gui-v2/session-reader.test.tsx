@@ -14,6 +14,7 @@ import {
   newDraftKey,
   newDraftSessionKey,
   newDraftTextKey,
+  writeDraftFiles,
   writeDraftIdentity,
   writeDraftSession,
   writeDraftText,
@@ -21,6 +22,7 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
+import type { ReaderHandoff } from "./handoff"
 
 const directory = "D:/gui-v2-reader-test"
 const sessionID = "ses_reader_test"
@@ -192,7 +194,9 @@ async function waitForText(root: HTMLElement, text: string) {
 async function mount(
   feed: FeedControl,
   client: OpencodeClient = {} as OpencodeClient,
-  props: Partial<Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop">> = {},
+  props: Partial<
+    Pick<SessionReaderProps, "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff">
+  > = {},
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -1959,6 +1963,22 @@ test("a Chat draft creates with the companion and never passes a Soul", async ()
   }
 })
 
+function rejectStorageWrites() {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!
+  const storage = localStorage
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.getItem(key),
+      removeItem: (key: string) => storage.removeItem(key),
+      setItem() {
+        throw new DOMException("full", "QuotaExceededError")
+      },
+    },
+  })
+  return { [Symbol.dispose]: () => Object.defineProperty(globalThis, "localStorage", original) }
+}
+
 test("a mounted draft can still finish its authorized send when storage rejects writes", async () => {
   resetDraftBucket()
   const accepted = new Map<string, PromptPayload>()
@@ -1968,9 +1988,7 @@ test("a mounted draft can still finish its authorized send when storage rejects 
   })
   const view = await mountDraft(client.client)
   try {
-    using noStorage = spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new DOMException("full", "QuotaExceededError")
-    })
+    using noStorage = rejectStorageWrites()
     typeDraft(view.root, "confirm in memory")
     sendButton(view.root).click()
     await waitFor(() => view.created.length === 1, "in-memory first send")
@@ -2278,5 +2296,114 @@ test("an unanswered first create is aborted at the 30 second deadline", async ()
   } finally {
     vi.useRealTimers()
     view.dispose()
+  }
+})
+
+test("a comment-only send survives a rejection, remount and exact-part acknowledgement", async () => {
+  resetReaderStorage()
+  const key = `${readerDraftKey(serverKey, directory, sessionID)}:comments`
+  const note = {
+    id: "draft",
+    path: "removed.ts",
+    source: "session",
+    side: "deletions",
+    start: 42,
+    end: 43,
+    preview: "old first\nold second",
+    comment: "Keep the normalization",
+  }
+  localStorage.setItem(key, JSON.stringify([note]))
+  const failed = sendClient({ prompt: () => Promise.reject(new Error("rejected", { cause: { status: 400 } })) })
+  const first = await mount(fakeFeed({ rows }), failed.client, { mode: "code" })
+  try {
+    sendButton(first.root).click()
+    await waitFor(
+      () => !sendButton(first.root).disabled && !!first.root.querySelector('[data-slot="send-error"]'),
+      "review restored",
+    )
+    expect(JSON.parse(localStorage.getItem(key)!)[0]).toMatchObject({ comment: note.comment, preview: note.preview })
+    expect(failed.prompts).toHaveLength(1)
+  } finally {
+    first.dispose()
+  }
+  const { client, prompts } = sendClient({ lookup: () => storedUser(prompts[0]!) })
+  const second = await mount(fakeFeed({ rows }), client, { mode: "code" })
+  try {
+    sendButton(second.root).click()
+    await waitFor(() => !second.root.querySelector('[data-slot="unconfirmed"]'), "comment confirmed")
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]!.parts).toHaveLength(1)
+    expect(prompts[0]!.parts[0]).toMatchObject({
+      type: "text",
+      synthetic: true,
+      metadata: {
+        RedCodeComment: { path: note.path, preview: note.preview, revision: { source: "session", side: "deletions" } },
+      },
+    })
+    expect(prompts[0]!.parts[0]!.text).toContain("old first\nold second")
+    expect(localStorage.getItem(key)).toBeNull()
+  } finally {
+    second.dispose()
+    localStorage.removeItem(key)
+  }
+})
+
+test("V1 handoff requires the remounted reader's draft and attachments to be on disk", async () => {
+  resetReaderStorage()
+  const key = readerDraftKey(serverKey, directory, sessionID)
+  const filesKey = key + ":files"
+  const file = { ...draftAttachment(), path: directory + "/.attachments/note.txt" }
+  {
+    using denyWrites = rejectStorageWrites()
+    expect(writeDraftText(key, "local draft")).toBe(false)
+    expect(writeDraftFiles(filesKey, [file])).toBe(false)
+  }
+  let read!: () => ReaderHandoff
+  const view = await mount(fakeFeed({ rows }), undefined, {
+    registerHandoff: (handoff) => {
+      read = handoff
+      return () => {}
+    },
+  })
+  try {
+    expect(read()).toMatchObject({ hasDraft: true, saved: false })
+    writeDraftText(key, "local draft")
+    expect(read().saved).toBe(false)
+    writeDraftFiles(filesKey, [file])
+    expect(read().saved).toBe(true)
+  } finally {
+    view.dispose()
+    writeDraftText(key, "")
+    writeDraftFiles(filesKey, [])
+  }
+})
+
+test("opening a prepared session retains its failed send until the destination can persist it", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const id = "ses_handoff_retry"
+  const target = readerUnconfirmedKey(serverKey, draftDirectory, id)
+  localStorage.removeItem(target)
+  const attempt = { text: "please retry", messageID: "msg_move", partID: "prt_move", status: "failed" as const }
+  writeDraftSession(bucket, { id, directory: draftDirectory, projectID: draftOwner, mode: "code" })
+  writeStoredSend(newDraftAttemptKey(bucket), attempt)
+  const view = await mountDraft(makeDraftClient({}).client)
+  try {
+    const open = view.root.querySelector<HTMLButtonElement>('[data-action="open-draft-session"]')!
+    {
+      using denyWrites = rejectStorageWrites()
+      open.click()
+      expect(view.created).toHaveLength(0)
+      expect(JSON.parse(localStorage.getItem(newDraftAttemptKey(bucket))!)).toEqual(attempt)
+      expect(localStorage.getItem(target)).toBeNull()
+    }
+    open.click()
+    expect(view.created.map((session) => session.id)).toEqual([id])
+    expect(JSON.parse(localStorage.getItem(target)!)).toEqual(attempt)
+    expect(localStorage.getItem(newDraftAttemptKey(bucket))).toBeNull()
+  } finally {
+    view.dispose()
+    localStorage.removeItem(target)
+    resetDraftBucket()
   }
 })

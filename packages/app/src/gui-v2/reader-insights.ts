@@ -1,3 +1,4 @@
+import { readCommentPart } from "@/utils/comment-note"
 import { createMemo, mapArray, type Accessor } from "solid-js"
 import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import type {
@@ -343,7 +344,7 @@ function readerTool(part: ToolPart): ReaderTurnTool | undefined {
 function readerUserText(row: SessionFeedRow): string {
   const text = row.parts
     .filter((part): part is Extract<Part, { type: "text" }> => part.type === "text" && /\S/.test(part.text))
-    .map((part) => part.text.trim())
+    .map((part) => readCommentPart(part)?.comment ?? part.text.trim())
     .join("\n")
   if (text) return text
   const files = row.parts

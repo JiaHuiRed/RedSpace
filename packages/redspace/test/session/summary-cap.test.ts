@@ -118,6 +118,9 @@ describe("SessionSummary.diff patch=false", () => {
         { file: "b.ts", additions: 1, deletions: 0, status: "modified" },
       ])
       expect(meta.some((x) => "patch" in x)).toBe(false)
+      expect(yield * summary.diff({ sessionID, file: "b.ts" })).toEqual([full[1]!])
+      expect(yield * summary.diff({ sessionID, file: "a.ts", patch: false })).toEqual([meta[0]!])
+      expect(yield * summary.diff({ sessionID, file: "missing" })).toEqual([])
       yield* storage.remove(["session_diff", sessionID])
     }),
   )

@@ -4,6 +4,10 @@ const volatileDrafts = new Map<string, string>()
 
 export function readDraftValue(key: string) {
   if (volatileDrafts.has(key)) return volatileDrafts.get(key) ?? ""
+  return readPersistedDraftValue(key)
+}
+
+export function readPersistedDraftValue(key: string) {
   try {
     if (typeof localStorage !== "undefined") return localStorage.getItem(key) ?? ""
   } catch {

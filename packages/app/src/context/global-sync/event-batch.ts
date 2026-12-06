@@ -19,8 +19,8 @@ export function createEventBatch() {
   const snapshotAt = new Map<string, number>()
 
   const key = (directory: string, payload: Event) => {
-    if (payload.type === "session.status") return `session.status:${directory}:${payload.properties.sessionID}`
-    if (payload.type === "lsp.updated") return `lsp.updated:${directory}`
+    if (payload.type === "session.status") return `${epoch}:session.status:${directory}:${payload.properties.sessionID}`
+    if (payload.type === "lsp.updated") return `${epoch}:lsp.updated:${directory}`
     if (payload.type === "message.part.updated") {
       const part = payload.properties.part
       return `message.part.updated:${deltaKey(directory, part.messageID, part.id, epoch)}`
@@ -43,13 +43,7 @@ export function createEventBatch() {
     const at = arrival++
     if (k) {
       const i = coalesced.get(k)
-      if (i !== undefined) {
-        if (payload.type === "message.part.updated") active[i].replaced = true
-        else {
-          active[i] = { directory, payload, at }
-          return
-        }
-      }
+      if (i !== undefined) active[i].replaced = true
       coalesced.set(k, active.length)
     }
     if (payload.type === "message.part.updated") {

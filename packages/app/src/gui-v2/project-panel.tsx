@@ -1,5 +1,6 @@
 import type { FileContent, FileNode, OpencodeClient, VcsFileDiff } from "@redcode-ai/sdk/v2/client"
-import { copyText } from "@redcode-ai/ui/clipboard"
+import { ReviewCode, type ReadingPosition } from "./review-code"
+import type { ReviewComment, ReviewDraft } from "./review-comments"
 import {
   createEffect,
   createMemo,
@@ -14,7 +15,7 @@ import {
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { isHtmlPreviewFile, type HtmlPreviewTarget } from "./html-preview-path"
-import { projectT, projectWindow, type ProjectPanelKey } from "./project-panel.strings"
+import { projectT, type ProjectPanelKey } from "./project-panel.strings"
 import "./project-panel.css"
 
 export type ProjectPanelProps = {
@@ -22,7 +23,8 @@ export type ProjectPanelProps = {
   directory: string
   sessionID: string
   onPreview?: (target: HtmlPreviewTarget) => void
-  registerReview?: (open: () => void) => void
+  review?: ReviewDraft
+  registerReview?: (open: (note?: ReviewComment) => void) => void
 }
 
 type Tab = "files" | "changes"
@@ -46,183 +48,6 @@ const STATUS_LABEL: Record<NonNullable<VcsFileDiff["status"]>, ProjectPanelKey> 
   added: "changes.added",
   deleted: "changes.deleted",
   modified: "changes.modified",
-}
-
-const DIFF_PAGE_LINES = 400
-
-type DiffKind = "hunk" | "file" | "meta" | "add" | "del" | "context"
-type DiffLine = { line: string; kind: DiffKind }
-
-// 逐行分类：只有首个 @@ 之前才可能是文件头，避免把正文里恰好以 --- / +++ 开头的行当头部。
-function diffKind(line: string, inHunk: boolean): DiffKind {
-  if (line.startsWith("@@")) return "hunk"
-  if (!inHunk) return line.startsWith("+++ ") || line.startsWith("--- ") ? "file" : "meta"
-  if (line.startsWith("\\")) return "meta"
-  if (line.startsWith("+")) return "add"
-  if (line.startsWith("-")) return "del"
-  return "context"
-}
-
-// 行数与 hunk 存在性一次扫描得出：只数换行、不切行，大 patch 也不提前建行对象。
-function scanPatch(patch: string) {
-  let lines = 1
-  let hasHunk = false
-  let at = 0
-  for (;;) {
-    if (!hasHunk && patch.startsWith("@@", at)) hasHunk = true
-    const newline = patch.indexOf("\n", at)
-    if (newline === -1) return { lines, hasHunk }
-    lines += 1
-    at = newline + 1
-  }
-}
-
-// 只构造当前页的行对象：页前的行只跳过换行与 "@@" 前缀，不切片、不建对象。
-function diffWindow(patch: string, page: number, total: number) {
-  const start = Math.min(page * DIFF_PAGE_LINES, Math.max(0, total - 1))
-  const rows: DiffLine[] = []
-  let at = 0
-  let index = 0
-  let inHunk = false
-  while (index < start) {
-    if (!inHunk && patch.startsWith("@@", at)) inHunk = true
-    const newline = patch.indexOf("\n", at)
-    if (newline === -1) break
-    at = newline + 1
-    index += 1
-  }
-  while (index < total && index < start + DIFF_PAGE_LINES) {
-    const newline = patch.indexOf("\n", at)
-    const end = newline === -1 ? patch.length : newline
-    const line = patch.slice(at, end)
-    rows.push({ line, kind: diffKind(line, inHunk) })
-    if (line.startsWith("@@")) inHunk = true
-    if (newline === -1) break
-    at = newline + 1
-    index += 1
-  }
-  return { rows, start }
-}
-
-// 工作区 patch 由服务端 vcs.diff 生成，这里只做行分类与分段，不重算、不拼接正文。
-type ReadingOffset = { top: number }
-type DiffOffset = ReadingOffset & { page: number }
-
-function restoreOffset(node: HTMLElement, position: ReadingOffset) {
-  queueMicrotask(() => {
-    if (node.isConnected) node.scrollTop = position.top
-  })
-}
-
-function DiffBody(props: { patch?: string; position: DiffOffset }) {
-  const patch = () => props.patch ?? ""
-  const shape = createMemo(() => scanPatch(patch()))
-  const pages = createMemo(() => Math.max(1, Math.ceil(shape().lines / DIFF_PAGE_LINES)))
-  const initial = Math.min(Math.max(props.position.page, 0), pages() - 1)
-  props.position.page = initial
-  const [page, setPage] = createSignal(initial)
-  const segment = createMemo(() => diffWindow(patch(), page(), shape().lines))
-  const bounded = () => shape().lines > DIFF_PAGE_LINES
-  const [copyState, setCopyState] = createSignal<"idle" | "copied" | "error">("idle")
-  let pre: HTMLPreElement | undefined
-  let copyTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => {
-    if (copyTimer) clearTimeout(copyTimer)
-  })
-
-  function goToPage(target: number) {
-    const next = Math.min(Math.max(target, 0), pages() - 1)
-    if (next === page()) return
-    props.position.page = next
-    props.position.top = 0
-    setPage(next)
-    if (pre) pre.scrollTop = 0
-  }
-
-  async function copyPatch() {
-    const copied = await copyText(patch()).catch(() => false)
-    if (copyTimer) clearTimeout(copyTimer)
-    setCopyState(copied ? "copied" : "error")
-    if (copied) copyTimer = setTimeout(() => setCopyState("idle"), 2000)
-  }
-
-  return (
-    <Show
-      when={shape().hasHunk}
-      fallback={
-        <p class="gui-v2-project-state" data-slot="diff-empty">
-          {projectT("changes.emptyPatch")}
-        </p>
-      }
-    >
-      <Show when={bounded()}>
-        <div class="gui-v2-project-diffnav" data-slot="diff-window">
-          <span class="gui-v2-project-diffrange">
-            {projectWindow(segment().start + 1, segment().start + segment().rows.length, shape().lines)}
-          </span>
-          <span class="gui-v2-project-diffpager">
-            <button
-              type="button"
-              data-action="project-panel-diff-first"
-              disabled={page() === 0}
-              onClick={() => goToPage(0)}
-            >
-              {projectT("changes.first")}
-            </button>
-            <button
-              type="button"
-              data-action="project-panel-diff-prev"
-              disabled={page() === 0}
-              onClick={() => goToPage(page() - 1)}
-            >
-              {projectT("changes.prev")}
-            </button>
-            <button
-              type="button"
-              data-action="project-panel-diff-next"
-              disabled={page() === pages() - 1}
-              onClick={() => goToPage(page() + 1)}
-            >
-              {projectT("changes.next")}
-            </button>
-            <button
-              type="button"
-              data-action="project-panel-diff-last"
-              disabled={page() === pages() - 1}
-              onClick={() => goToPage(pages() - 1)}
-            >
-              {projectT("changes.last")}
-            </button>
-          </span>
-          <button type="button" data-action="project-panel-diff-copy" onClick={() => void copyPatch()}>
-            {projectT(copyState() === "copied" ? "changes.copied" : "changes.copy")}
-          </button>
-          <Show when={copyState() === "error"}>
-            <span class="gui-v2-project-copyfail" data-slot="diff-copy-error" role="alert">
-              {projectT("changes.copyFailed")}
-            </span>
-          </Show>
-        </div>
-      </Show>
-      <pre
-        class="gui-v2-project-pre gui-v2-project-diff"
-        data-slot="diff"
-        ref={(el) => {
-          pre = el
-          restoreOffset(el, props.position)
-        }}
-        onScroll={(event) => (props.position.top = event.currentTarget.scrollTop)}
-      >
-        <For each={segment().rows}>
-          {(row) => (
-            <span class="gui-v2-project-diff-line" data-kind={row.kind}>
-              {row.line || " "}
-            </span>
-          )}
-        </For>
-      </pre>
-    </Show>
-  )
 }
 
 type FolderProps = {
@@ -350,7 +175,13 @@ function Folder(props: FolderProps) {
   )
 }
 
-function FileView(props: { file: FileState; position: ReadingOffset; onRetry: (path: string) => void }) {
+function FileView(props: {
+  file: FileState
+  position: ReadingPosition
+  review?: ReviewDraft
+  focus?: ReviewComment
+  onRetry: (path: string) => void
+}) {
   const content = () => (props.file.status === "ready" ? props.file.content : undefined)
   const encoded = () => {
     const value = content()
@@ -419,14 +250,14 @@ function FileView(props: { file: FileState; position: ReadingOffset; onRetry: (p
                 </p>
               }
             >
-              <pre
-                class="gui-v2-project-pre"
-                data-slot="file-text"
-                ref={(el) => restoreOffset(el, props.position)}
-                onScroll={(event) => (props.position.top = event.currentTarget.scrollTop)}
-              >
-                {value.content}
-              </pre>
+              <ReviewCode
+                path={props.file.path!}
+                content={value.content}
+                source="file"
+                position={props.position}
+                review={props.review}
+                focus={props.focus}
+              />
             </Show>
           </Show>
         )}
@@ -435,14 +266,86 @@ function FileView(props: { file: FileState; position: ReadingOffset; onRetry: (p
   )
 }
 
-function ChangesView(props: {
-  changes: ChangesState
-  position: DiffOffset
-  scope: ChangeScope
-  onScope: (scope: ChangeScope) => void
-  onRefresh: () => void
-  onSelect: (path: string) => void
-}) {
+function SessionPatch(
+  props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
+    path: string
+    position: ReadingPosition
+    focus?: ReviewComment
+  },
+) {
+  const [attempt, setAttempt] = createSignal(0)
+  const [patch, setPatch] = createSignal<{ content: string } | "error">()
+  createEffect(() => {
+    attempt()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setPatch(undefined)
+    const file = props.path
+    void props.client.session
+      .diff(
+        { directory: props.directory, sessionID: props.sessionID, file },
+        {
+          signal: controller.signal,
+          throwOnError: true,
+        },
+      )
+      .then(
+        (result) => {
+          if (!controller.signal.aborted)
+            setPatch({ content: result.data.find((item) => item.file === file)?.patch ?? "" })
+        },
+        () => {
+          if (!controller.signal.aborted) setPatch("error")
+        },
+      )
+  })
+  const loaded = () => {
+    const value = patch()
+    return typeof value === "object" ? value : undefined
+  }
+  return (
+    <Switch
+      fallback={
+        <p class="gui-v2-project-state" role="status">
+          {projectT("changes.loading")}
+        </p>
+      }
+    >
+      <Match when={patch() === "error"}>
+        <div class="gui-v2-project-state" role="alert">
+          {projectT("changes.error")}
+          <button type="button" class="gui-v2-button" onClick={() => setAttempt((n) => n + 1)}>
+            {projectT("changes.retry")}
+          </button>
+        </div>
+      </Match>
+      <Match when={loaded()} keyed>
+        {(data) => (
+          <ReviewCode
+            content={data.content}
+            path={props.path}
+            source="session"
+            position={props.position}
+            review={props.review}
+            focus={props.focus}
+          />
+        )}
+      </Match>
+    </Switch>
+  )
+}
+
+function ChangesView(
+  props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
+    focus?: ReviewComment
+    changes: ChangesState
+    position: ReadingPosition
+    scope: ChangeScope
+    onScope: (scope: ChangeScope) => void
+    onRefresh: () => void
+    onSelect: (path: string) => void
+  },
+) {
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
   // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
   const initialLoad = () =>
@@ -491,7 +394,13 @@ function ChangesView(props: {
         </Match>
         <Match when={props.changes.status === "ready" && props.changes.items.length === 0}>
           <p class="gui-v2-project-state" data-slot="changes-empty" data-state="empty">
-            {projectT(props.scope === "session" ? "changes.sessionEmpty" : "changes.empty")}
+            {projectT(
+              props.focus?.source === props.scope
+                ? "review.missing"
+                : props.scope === "session"
+                  ? "changes.sessionEmpty"
+                  : "changes.empty",
+            )}
           </p>
         </Match>
       </Switch>
@@ -527,7 +436,7 @@ function ChangesView(props: {
               keyed
               fallback={
                 <p class="gui-v2-project-state" data-slot="changes-none">
-                  {projectT("changes.none")}
+                  {projectT(props.focus?.source === props.scope ? "review.missing" : "changes.none")}
                 </p>
               }
             >
@@ -546,8 +455,28 @@ function ChangesView(props: {
                       <span data-kind="add">+{item.additions}</span> <span data-kind="del">−{item.deletions}</span>
                     </span>
                   </div>
-                  <Show when={props.scope === "worktree"}>
-                    <DiffBody patch={item.patch} position={props.position} />
+                  <Show
+                    when={props.scope === "worktree"}
+                    fallback={
+                      <SessionPatch
+                        client={props.client}
+                        directory={props.directory}
+                        sessionID={props.sessionID}
+                        path={item.file}
+                        position={props.position}
+                        review={props.review}
+                        focus={props.focus}
+                      />
+                    }
+                  >
+                    <ReviewCode
+                      content={item.patch ?? ""}
+                      source="worktree"
+                      path={item.file}
+                      position={props.position}
+                      review={props.review}
+                      focus={props.focus}
+                    />
                   </Show>
                 </>
               )}
@@ -579,8 +508,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
   const dirSeq = new Map<string, number>()
   let fileSeq = 0
   let changesSeq = 0
-  const filePosition = { top: 0 }
-  const diffPosition: DiffOffset = { top: 0, page: 0 }
+  const [focus, setFocus] = createSignal<ReviewComment>()
+  const filePosition = { top: 0, page: 0 }
+  const diffPosition: ReadingPosition = { top: 0, page: 0 }
 
   const owns = (signal: AbortSignal) => !disposed && controller.signal === signal && !signal.aborted
 
@@ -606,7 +536,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function readFile(path: string) {
-    if (path !== state.file.path) filePosition.top = 0
+    if (path !== state.file.path) filePosition.top = filePosition.page = 0
     const signal = controller.signal
     const seq = ++fileSeq
     setState("file", { status: "loading", path, content: undefined })
@@ -629,8 +559,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     const seq = ++changesSeq
     setState("changes", "status", "loading")
     const options = { signal, throwOnError: true } as const
-    // The session endpoint has no single-file patch projection. Don't download an entire
-    // multi-megabyte snapshot just to list filenames, or substitute the current worktree patch.
+    // Fetch counts for the list; SessionPatch requests only the selected snapshot file.
     const result =
       state.scope === "worktree"
         ? props.client.vcs.diff({ directory: props.directory, mode: "git" }, options).then((r) => r.data)
@@ -686,6 +615,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (!state.open) return
     controller.abort()
     controller = new AbortController()
+    setFocus(undefined)
     setState("open", false)
     releaseContent()
     if (refocus) toggleRef?.focus()
@@ -703,14 +633,34 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   // reader 的 review 胶囊只拿这一个入口：关闭时先开再落到变更页，已开则复用页签切换。
-  function openReview() {
+  function openReview(note?: ReviewComment) {
     if (disposed) return
+    if (note) {
+      setFocus({ ...note })
+      if (note.source === "file") {
+        if (state.file.path !== note.path) {
+          filePosition.top = filePosition.page = 0
+          setState("file", { path: note.path, status: "idle", content: undefined })
+        }
+        setState("tab", "files")
+        if (!state.open) openPanel()
+        else loadTab()
+        if (state.file.status === "idle" || state.file.status === "error") readFile(note.path)
+        return
+      }
+      if (state.scope !== note.source) {
+        setState("scope", note.source)
+        setState("changes", { status: "idle", items: [], selected: undefined })
+      }
+      selectChange(note.path)
+    }
     if (!state.open) {
       setState("tab", "changes")
       openPanel()
       return
     }
     selectTab("changes")
+    if (state.changes.status === "idle") loadChanges()
   }
 
   createEffect(() => {
@@ -737,7 +687,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function onEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !state.open) return
+    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !state.open) return
     event.preventDefault()
     event.stopPropagation()
     closePanel(true)
@@ -773,7 +723,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
         setState("expanded", reconcile({}))
         setState("file", "path", undefined)
         setState("changes", "selected", undefined)
-        filePosition.top = diffPosition.top = 0
+        setFocus(undefined)
+        filePosition.top = filePosition.page = diffPosition.top = 0
         diffPosition.page = 0
         if (state.open) loadTab()
       },
@@ -851,12 +802,21 @@ export function ProjectPanel(props: ProjectPanelProps) {
                   selected={state.file.path}
                   onToggle={toggleDir}
                   onRetry={loadDir}
-                  onSelect={readFile}
+                  onSelect={(path) => {
+                    setFocus(undefined)
+                    readFile(path)
+                  }}
                   onPreview={props.onPreview}
                 />
               </nav>
               <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>
-                <FileView file={state.file} position={filePosition} onRetry={readFile} />
+                <FileView
+                  file={state.file}
+                  position={filePosition}
+                  onRetry={readFile}
+                  review={props.review}
+                  focus={focus()}
+                />
               </div>
             </div>
           </div>
@@ -868,10 +828,16 @@ export function ProjectPanel(props: ProjectPanelProps) {
             class="gui-v2-project-pane"
           >
             <ChangesView
+              client={props.client}
+              directory={props.directory}
+              sessionID={props.sessionID}
+              review={props.review}
+              focus={focus()}
               changes={state.changes}
               position={diffPosition}
               scope={state.scope}
               onScope={(scope) => {
+                setFocus(undefined)
                 setState("scope", scope)
                 setState("changes", { items: [], selected: undefined })
                 diffPosition.top = 0
@@ -879,7 +845,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 loadChanges()
               }}
               onRefresh={loadChanges}
-              onSelect={selectChange}
+              onSelect={(path) => {
+                setFocus(undefined)
+                selectChange(path)
+              }}
             />
           </div>
         </section>

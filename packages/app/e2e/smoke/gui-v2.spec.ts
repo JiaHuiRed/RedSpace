@@ -703,3 +703,115 @@ test("reading a historical row stays anchored when content above it expands", as
   await rows.first().evaluate((row) => { (row as HTMLElement).style.paddingBottom = "220px" })
   await expect.poll(async () => Math.abs((await offset()) - before)).toBeLessThan(2)
 })
+
+test("inline review carries source ranges and the selected snapshot into the originating conversation", async ({
+  page,
+}) => {
+  const session = fixture.sourceID
+  const path = "main.ts"
+  const url = `/v2.html#code/${fixture.project.id}/${session}`
+  const file = { file: path, additions: 1, deletions: 1, status: "modified" }
+  const source = "alpha\nbeta\ngamma"
+  const snapshot = "@@ -12 +29 @@\n-historical value\n+snapshot value"
+  const reads: Array<string | null> = []
+  type InputPart = { id: string; type: string; text?: string; metadata?: { RedCodeComment?: { comment: string } } }
+  let submitted: { messageID: string; parts: InputPart[] } | undefined
+  const receipt = () => ({
+    info: { ...pageMessages(session, 1).items[0]!.info, id: submitted!.messageID, role: "user", sessionID: session },
+    parts: submitted!.parts.map((part) => ({ ...part, messageID: submitted!.messageID, sessionID: session })),
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/file"), (route) => route.fulfill({ json: [{ type: "file", name: path, path }] }))
+  await page.route(api("/file/content"), (route) => route.fulfill({ json: { type: "text", content: source } }))
+  await page.route(api("/find/file"), (route) => route.fulfill({ json: ["helper.ts"] }))
+  await page.route(api("/vcs/diff"), (route) =>
+    route.fulfill({ json: [{ ...file, patch: "@@ -1 +1 @@\n-old live\n+live value" }] }),
+  )
+  await page.route(api(`/session/${session}/diff`), (route) => {
+    const params = new URL(route.request().url()).searchParams
+    reads.push(params.get("file"))
+    return route.fulfill({ json: [params.get("file") === path ? { ...file, patch: snapshot } : file] })
+  })
+  await page.route(api(`/session/${session}/prompt_async`), (route) => {
+    submitted = route.request().postDataJSON()
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(
+    (u) => u.pathname.startsWith(`/session/${session}/message/`),
+    (route) =>
+      submitted && new URL(route.request().url()).pathname.endsWith(submitted.messageID)
+        ? route.fulfill({ json: receipt() })
+        : route.fallback(),
+  )
+  await page.route(api(`/session/${session}/message`), (route) =>
+    submitted ? route.fulfill({ json: [receipt()] }) : route.fallback(),
+  )
+
+  await page.goto(url)
+  const panel = page.locator('[data-component="project-panel"]')
+  const composer = page.locator(".session-reader-composer")
+  await page.locator('[data-action="project-panel"]').click()
+  await panel.locator('[data-action="project-panel-file"]').click()
+  await panel.locator('[data-line="2"]').click()
+  await panel.locator('[data-line="3"]').click({ modifiers: ["Shift"] })
+  const editor = panel.locator('[data-slot="line-comment-textarea"]')
+  await editor.fill("review the range @help")
+  await panel.locator('[data-slot="line-comment-mention-item"]').click()
+  await expect(editor).toHaveValue("review the range @helper.ts ")
+  await panel.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(composer).toContainText("main.ts:2–3")
+  await panel.locator('[data-action="project-panel-tab-changes"]').click()
+  await panel.locator('[data-action="project-panel-change"]').click()
+  await panel.getByRole("button", { name: "Comment on line 1 · After", exact: true }).click()
+  await panel.locator('[data-slot="line-comment-textarea"]').fill("temporary note")
+  await panel.getByRole("button", { name: "Save", exact: true }).click()
+  await composer.locator("li").filter({ hasText: "temporary note" }).getByRole("button", { name: "Remove" }).click()
+  await panel.locator('[data-slot="change-scope"]').selectOption("session")
+  await panel.locator('[data-action="project-panel-change"]').click()
+  await expect(panel).toContainText("historical value")
+  await panel.locator('[data-side="deletions"][data-line="12"]').click()
+  await panel.locator('[data-slot="line-comment-textarea"]').fill("why was this removed?")
+  await panel.getByRole("button", { name: "Save", exact: true }).click()
+
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.targetID}`)
+  await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
+  await expect(composer.locator('[data-slot="review-comments"]')).toHaveCount(0)
+  await page.goto(url)
+  await page.reload()
+  await expect(composer.locator("li")).toHaveCount(2)
+  await composer.getByRole("button", { name: /main.ts:12/ }).click()
+  await expect(panel.locator('[data-line="12"]')).toBeFocused()
+  await panel.getByRole("button", { name: "Edit", exact: true }).click()
+  await panel.locator('[data-slot="line-comment-textarea"]').fill("retain the historical value")
+  await panel.getByRole("button", { name: "Save", exact: true }).click()
+  await composer.locator('[data-action="send-message"]').click()
+  await expect.poll(() => submitted?.parts.length).toBe(4)
+  expect(submitted!.parts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "file", filename: "helper.ts" }),
+      expect.objectContaining({ type: "file", url: expect.stringMatching(/main\.ts\?start=2&end=3$/) }),
+      expect.objectContaining({
+        type: "text",
+        metadata: {
+          RedCodeComment: expect.objectContaining({ comment: "review the range @helper.ts", origin: "file" }),
+        },
+      }),
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("historical value"),
+        metadata: {
+          RedCodeComment: expect.objectContaining({
+            comment: "retain the historical value",
+            preview: "historical value",
+            revision: { source: "session", side: "deletions" },
+          }),
+        },
+      }),
+    ]),
+  )
+  await expect(composer.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
+  expect(reads).toContain(path)
+  await page.reload()
+  await expect(page.locator('[data-slot="sent-review-comment"]')).toHaveCount(2)
+  await expect(page.locator('[data-slot="sent-review-comment"]').last()).toContainText("retain the historical value")
+})

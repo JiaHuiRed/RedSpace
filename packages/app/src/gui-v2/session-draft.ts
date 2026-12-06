@@ -1,3 +1,4 @@
+import { readReviewComments, type ReviewComment } from "./review-comments"
 import { pathKey } from "@/utils/path-key"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
 import { readComposerFiles, type ComposerFile } from "./composer-files"
@@ -32,6 +33,7 @@ export type StoredSend = {
   partID: string
   status: "pending" | "failed"
   files?: readonly ComposerFile[]
+  comments?: ReviewComment[]
 }
 
 export function newDraftKey(serverKey: string, mode: "code" | "chat", ownerID: string, directory: string) {
@@ -87,6 +89,7 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
       messageID: value.messageID,
       partID: value.partID,
       status: value.status,
+      ...(value.comments ? { comments: readReviewComments(value.comments) } : {}),
       ...(value.files ? { files: readComposerFiles(value.files, directory) } : {}),
     }
   } catch {
@@ -227,7 +230,12 @@ export function writeDraftIdentity(bucket: string, value: DraftIdentity | undefi
   }
 }
 
-type LocalDraftKey = { serverKey: string; directory: string; sessionID: string; kind: "text" | "files" | "send" }
+type LocalDraftKey = {
+  serverKey: string
+  directory: string
+  sessionID: string
+  kind: "text" | "files" | "comments" | "send"
+}
 
 // 旧版「点新建就先建会话」留下的本地草稿仍挂在已有会话 ID 上；这里只枚举本机 V2 自己的
 // 存储键，不读取任何消息正文，也不依据标题猜测旧空会话。
@@ -238,8 +246,8 @@ function localDraftKey(key: string): LocalDraftKey | undefined {
   ] as const) {
     if (!key.startsWith(prefix)) continue
     let raw = key.slice(prefix.length)
-    const files = raw.endsWith(":files")
-    if (files) raw = raw.slice(0, -":files".length)
+    const suffix = kind === "text" && [":files", ":comments"].find((value) => raw.endsWith(value))
+    if (suffix) raw = raw.slice(0, -suffix.length)
     let value: unknown
     try {
       value = JSON.parse(raw)
@@ -254,7 +262,7 @@ function localDraftKey(key: string): LocalDraftKey | undefined {
       serverKey,
       directory,
       sessionID,
-      kind: files ? "files" : kind,
+      kind: suffix === ":files" ? "files" : suffix === ":comments" ? "comments" : kind,
     }
   }
 }
@@ -278,6 +286,8 @@ export function localSessionDrafts(serverKey: string, directory: string, project
     if (!value) continue
     if (entry.kind === "files") {
       if (readComposerFiles(value, entry.directory).length === 0) continue
+    } else if (entry.kind === "comments") {
+      if (!readReviewComments(value).length) continue
     } else if (entry.kind === "send") {
       if (!readStoredSend(key, entry.directory)) continue
     } else if (!value.trim()) continue

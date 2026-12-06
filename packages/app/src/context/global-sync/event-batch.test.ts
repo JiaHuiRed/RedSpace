@@ -129,6 +129,21 @@ describe("createEventBatch", () => {
     expect(drain(batch).map((event) => event.at)).toEqual([0, 1, 2, 3, 4])
   })
 
+  test("session status stays after idle and never crosses an instance reset", () => {
+    const status = (type: "busy" | "idle") =>
+      ({
+        type: "session.status",
+        properties: { sessionID: "s1", status: { type } },
+      }) as Event
+    const batch = createEventBatch()
+    batch.push("d", status("busy"))
+    batch.push("d", { type: "session.idle", properties: { sessionID: "s1" } } as Event)
+    batch.push("d", status("busy"))
+    batch.push("d", { type: "server.instance.disposed", properties: { directory: "d" } } as Event)
+    batch.push("d", status("idle"))
+    expect(drain(batch).map((event) => event.at)).toEqual([1, 2, 3, 4])
+  })
+
   test("跨 flush 边界不丢不重", () => {
     const batch = createEventBatch()
     batch.push("d", updated("p1", "A"))
