@@ -71,6 +71,7 @@ import {
 import { readPersistedDraftValue } from "./draft-storage"
 import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
 import { setSessionArchived } from "./session-archive"
+import { isTypingKey, matchesSendShortcut, shortcutAria, shortcutLabel, workspaceSendBinding } from "./workspace-shortcuts"
 import { t } from "./strings"
 import "./session-reader.css"
 
@@ -1649,7 +1650,7 @@ export function SessionReader(props: SessionReaderProps) {
       setCompletionActive((index) => (index + step + items.length) % items.length)
       return true
     }
-    if (event.key === "Enter" || event.key === "Tab") {
+    if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
       const item = items[completionActive()]
       if (!item) return false
       event.preventDefault()
@@ -2270,10 +2271,9 @@ export function SessionReader(props: SessionReaderProps) {
               if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") refreshCompletion()
             }}
             onKeyDown={(event) => {
-              if (completionKey(event)) return
-              if (event.key !== "Enter" || event.shiftKey) return
               // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
-              if (event.isComposing || event.keyCode === 229 || composing) return
+              if (isTypingKey(event) || composing) return
+              if (completionKey(event) || !matchesSendShortcut(event)) return
               if (!sendable() || sending() || unconfirmed()) return
               event.preventDefault()
               void send()
@@ -2318,7 +2318,13 @@ export function SessionReader(props: SessionReaderProps) {
             </Show>
             <Show
               when={props.session && liveSessionID}
-              fallback={<p class="session-reader-hint">{t("reader.draft.hint")}</p>}
+              fallback={
+                <p class="session-reader-hint">
+                  {workspaceSendBinding() === "enter"
+                    ? t("reader.draft.hint")
+                    : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
+                </p>
+              }
             >
               <ReaderContextUsage
                 client={props.client}
@@ -2332,7 +2338,8 @@ export function SessionReader(props: SessionReaderProps) {
             <button
               type="button"
               class="gui-v2-button session-reader-send"
-              data-action="send-message"
+            data-action="send-message"
+            aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
               data-state={sending() ? "sending" : undefined}
               aria-busy={sending()}
               disabled={sending() || !sendable() || !!unconfirmed()}

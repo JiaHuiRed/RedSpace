@@ -10,6 +10,8 @@
 
 ### [Unreleased]
 
+- **GUI V2 快捷键**：设置里可改灵动岛会话搜索、工程终端和桌面附件的组合键，也可停用或恢复默认。发送可选 Enter 或 Ctrl+Enter；改键立即生效，重开仍保留。见[快捷键](docs/plans/2026-12-04-gui-v2.md#快捷键)。
+
 - **GUI V2 会话搜索**：Code 和 Chat 都能按关键词查找首屏以外的旧消息，点结果可跳到原文或工具输出，不丢当前草稿。见[查找整段会话](docs/plans/2026-12-04-gui-v2.md#查找整段会话)。
 
 - **GUI V2 引用与设置**：`@` 选中的文件随消息作为 file part 发送；设置页改用 V2 自己的排版，新增命令与按键页，可增删自定义斜杠命令。见[文件引用与设置重做](docs/plans/2026-12-04-gui-v2.md#文件引用与设置重做)。
@@ -6004,4 +6006,3 @@ npm install -g @tarquinen/opencode-dcp
 ### [0.0.1] - 2026-05-24
 
 - 项目 Fork：基于 opencode (sst.dev) 二次开发，品牌重命名 opencode → RedCode
-

@@ -7,6 +7,7 @@ import { sessionStamp, workbenchLabels, type Collection, type CollectionPhase } 
 import { sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
 import { MusicCaption, MusicIcon, MusicPanel, musicLabels } from "./music-panel"
 import type { MusicPlayer } from "./music-player"
+import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
@@ -38,7 +39,8 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
   const triggers = new Map<Tab, HTMLButtonElement>()
-  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"
+  const binding = () => workspaceBinding(searchShortcut)
+  const shortcut = () => shortcutLabel(binding())
   let root!: HTMLDivElement
   let panel: HTMLElement | undefined
   let search: HTMLInputElement | undefined
@@ -144,8 +146,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
 
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (event.defaultPrevented || isTypingKey(event)) return
       if (event.key === "Escape" && open()) {
+        if (document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"]')) return
         event.preventDefault()
         if (needle() && root.contains(document.activeElement)) {
           setQuery("")
@@ -156,13 +159,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       if (
         !props.sessions ||
         (props.mode === "chat" && musicMode()) ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "k"
+        !matchesWorkspaceShortcut(searchShortcut, event)
       )
         return
-      if (document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"]')) return
       event.preventDefault()
       const active = document.activeElement
       if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
@@ -362,7 +361,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                   autocomplete="off"
                   aria-label={labels.search}
                   placeholder={labels.search}
-                  aria-keyshortcuts="Control+K Meta+K"
+                  aria-keyshortcuts={shortcutAria(binding())}
                   value={query()}
                   onFocus={() => {
                     cancelClose()
@@ -379,7 +378,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                     }
                   }}
                 />
-                <kbd aria-hidden="true">{shortcut}</kbd>
+                <Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>
               </label>
               <div class="workbench-island-list">
                 <For each={visibleGroups()}>

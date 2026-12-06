@@ -53,6 +53,7 @@ export function SettingsRow(props: {
 }
 
 export function SettingsSelect(props: {
+  label?: string
   value: string
   options: { value: string; label: string; disabled?: boolean }[]
   disabled?: boolean
@@ -61,6 +62,7 @@ export function SettingsSelect(props: {
   return (
     <select
       class="gui-v2-settings-select"
+      aria-label={props.label}
       value={props.value}
       disabled={props.disabled}
       onChange={(event) => props.onChange(event.currentTarget.value)}

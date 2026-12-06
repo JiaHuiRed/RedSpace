@@ -8,6 +8,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import { WorkspaceSettings } from "./workspace-settings"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
+import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
 import { t } from "./strings"
 import "./workspace-rail.css"
 
@@ -316,6 +317,7 @@ function RailBody(props: RailProps) {
             class="gui-v2-rail-control"
             data-action="rail-terminal"
             aria-label={language.t("terminal.open")}
+            aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
             title={language.t("terminal.open")}
             onClick={() => {
               if (narrow() && props.expanded) close()

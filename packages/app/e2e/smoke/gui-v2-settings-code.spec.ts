@@ -1,7 +1,7 @@
 // 设置的工程页：agents、permissions、MCP 都从 /global/config 读写。
 import { expect, test, type Route } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
-import { fixture } from "./session-timeline.fixture"
+import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
 
@@ -160,4 +160,69 @@ test("commands can be added and removed from the keys page", async ({ page }) =>
   await expect.poll(() => calls.length).toBe(2)
   const saved = (calls[1]!.body as { command: Record<string, { template: string }> }).command
   expect(saved.ship!.template).toBe("Ship $ARGUMENTS")
+})
+
+test("shortcut remapping preserves the draft, rejects conflicts, and survives reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("settings.v3")) return
+    localStorage.setItem("settings.v3", JSON.stringify({ keybinds: { "terminal.toggle": "alt+8" } }))
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const editor = page.locator('main textarea[data-slot="draft"]')
+  const dialog = page.getByRole("dialog", { name: "Settings" })
+  const openKeys = async () => {
+    await page.locator('[data-action="open-settings"]').click()
+    await dialog.locator('[data-section="keys"]').click()
+  }
+  const search = page.locator('[data-slot="island-search"]')
+  const row = dialog.locator('[data-keybind="v2.session.search"]')
+  const edit = row.locator('[data-action="shortcut-record"]')
+  const modified = "Alt+7"
+
+  await editor.fill("Keep this draft")
+  await openKeys()
+  await edit.click()
+  await edit.press("Alt+8")
+  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText("Toggle terminal")
+  await edit.press("ControlOrMeta+c")
+  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText("reserved")
+  await edit.press("Escape")
+  await expect(edit).toBeFocused()
+  await expect(edit).toHaveAttribute("aria-pressed", "false")
+
+  await edit.press("Enter")
+  await edit.press(modified)
+  await expect(edit).toContainText(/Alt.*7|⌥.*7/)
+  await page.keyboard.press("Escape")
+
+  await editor.focus()
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(search).toHaveCount(0)
+  await page.keyboard.press(modified)
+  await expect(search).toBeFocused()
+  await expect(search).toHaveAttribute("aria-keyshortcuts", modified)
+  await page.keyboard.press("Escape")
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue("Keep this draft")
+
+  await page.reload()
+  await expect(editor).toHaveValue("Keep this draft")
+  await editor.focus()
+  await page.keyboard.press(modified)
+  await expect(search).toBeFocused()
+  await page.keyboard.press("Escape")
+
+  await openKeys()
+  await edit.click()
+  await edit.press("Delete")
+  await expect(edit).toContainText("Unassigned")
+
+  const reset = row.locator('[data-action="shortcut-reset"]')
+  await reset.click()
+  await expect(edit).toBeFocused()
+  await expect(reset).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(search).toBeFocused()
 })

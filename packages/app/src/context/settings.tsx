@@ -390,12 +390,10 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
           setStore("keybinds", action, keybind)
         },
         reset(action: string) {
-          setStore("keybinds", (current) => {
-            if (!Object.prototype.hasOwnProperty.call(current, action)) return current
-            const next = { ...current }
-            delete next[action]
-            return next
-          })
+          if (!Object.hasOwn(store.keybinds, action)) return
+          const next = { ...store.keybinds }
+          delete next[action]
+          setStore("keybinds", reconcile(next))
         },
         resetAll() {
           setStore("keybinds", reconcile({}))

@@ -38,6 +38,7 @@ import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { WorkspaceSplit } from "./workspace-split"
 import { workspaceAppearance } from "./workspace-settings-state"
+import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
@@ -394,16 +395,26 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // Shell owns one terminal until Close. Navigation may hide the viewport without disposing its process.
   const [terminal, setTerminal] = createSignal<{ client: OpencodeClient; directory: string; serverUrl?: string }>()
   const [terminalVisible, setTerminalVisible] = createSignal(false)
+  let terminalReturnTo: HTMLElement | undefined
   function toggleTerminal() {
-    if (terminal()) {
-      setTerminalVisible((show) => !show)
-      return
+    if (mode() !== "code") return false
+    const active = document.activeElement
+    if (terminalVisible()) {
+      const restore = active?.closest('[data-slot="terminal"]') && terminalReturnTo?.isConnected
+      setTerminalVisible(false)
+      if (restore) terminalReturnTo?.focus({ preventScroll: true })
+      terminalReturnTo = undefined
+      return true
     }
-    const sdk = client()
-    const directory = codeHome() ? homeTarget()?.directory : route().sessionID ? readerDirectory() : owner()?.directory
-    if (!sdk || !directory || directory === "/") return
-    setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
+    if (!terminal()) {
+      const sdk = client()
+      const directory = codeHome() ? homeTarget()?.directory : route().sessionID ? readerDirectory() : owner()?.directory
+      if (!sdk || !directory || directory === "/") return false
+      setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
+    }
+    terminalReturnTo = active instanceof HTMLElement && active !== document.body ? active : undefined
     setTerminalVisible(true)
+    return true
   }
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
@@ -765,6 +776,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
 
   onMount(() => {
+    const terminalKey = (event: KeyboardEvent) => {
+      if (!matchesWorkspaceShortcut(terminalShortcut, event) || !toggleTerminal()) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    // The toggle must also close a focused terminal without sending the chord to its PTY.
+    document.addEventListener("keydown", terminalKey, true)
+    onCleanup(() => document.removeEventListener("keydown", terminalKey, true))
     // 已经回到 V2，上一次的 V1 提示凭条完成使命；若草稿仍在，下次返回会重新生成。
     writeGuiV2Handoff()
     window.addEventListener("hashchange", applyLocation)
@@ -1081,7 +1100,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               <V2Terminal
                 {...target}
                 hidden={mode() !== "code" || !terminalVisible()}
+                focusOnOpen={terminalVisible()}
                 onClose={() => {
+                  terminalReturnTo = undefined
                   setTerminalVisible(false)
                   setTerminal(undefined)
                 }}

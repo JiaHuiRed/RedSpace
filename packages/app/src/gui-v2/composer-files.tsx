@@ -9,8 +9,9 @@ import {
 import { ACCEPTED_FILE_TYPES, attachmentMime, extName, isArchiveFile } from "@/components/prompt-input/files"
 import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
-import { For, Show, createSignal, getOwner, onCleanup } from "solid-js"
+import { For, Show, createSignal, getOwner, onCleanup, onMount } from "solid-js"
 import { guiV2Locale } from "./strings"
+import { attachShortcut, matchesWorkspaceShortcut, shortcutAria, workspaceBinding } from "./workspace-shortcuts"
 import "./composer-files.css"
 
 export type ComposerFile = {
@@ -350,6 +351,18 @@ export function createComposerFiles(options: ComposerFilesOptions) {
  */
 export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
   let picker: HTMLInputElement | undefined
+  onMount(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (!picker?.isConnected || props.canPick === false || props.files.busy() || !(event.target instanceof Node)) return
+      // A child task or settings field must not attach to the main draft behind it.
+      if (!picker.closest(".session-reader-composer")?.contains(event.target)) return
+      if (!matchesWorkspaceShortcut(attachShortcut, event)) return
+      event.preventDefault()
+      picker.click()
+    }
+    document.addEventListener("keydown", keydown)
+    onCleanup(() => document.removeEventListener("keydown", keydown))
+  })
 
   return (
     <div class="composer-files" data-component="composer-files" aria-busy={props.files.busy()}>
@@ -359,6 +372,7 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           class="gui-v2-button composer-files-attach"
           data-action="attach-files"
           aria-label={text.attach}
+          aria-keyshortcuts={shortcutAria(workspaceBinding(attachShortcut))}
           title={text.picker}
           disabled={props.files.busy()}
           onClick={() => picker?.click()}

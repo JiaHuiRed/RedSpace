@@ -510,7 +510,7 @@
 .gui-v2-settings-panel-head p {
   margin: 6px 0 0;
   max-width: 62ch;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.58));
+  color: var(--v2-text-text-muted);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -527,12 +527,12 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: none;
-  color: var(--text-strong-base, rgba(0, 0, 0, 0.86));
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-settings-group-head p {
   margin: 4px 0 0;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.52));
+  color: var(--v2-text-text-muted);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -540,7 +540,7 @@
 .gui-v2-settings-rows {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--v2-border-border-muted);
   border-radius: 10px;
   overflow: hidden;
 }
@@ -552,11 +552,11 @@
   gap: 16px;
   min-height: 44px;
   padding: 9px 14px;
-  background: var(--surface-raised-base, rgba(255, 255, 255, 0.6));
+  background: var(--v2-background-bg-layer-02);
 }
 
 .gui-v2-settings-row + .gui-v2-settings-row {
-  border-top: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.08));
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 
 .gui-v2-settings-row-copy {
@@ -569,13 +569,13 @@
 .gui-v2-settings-row-label {
   font-size: 13px;
   line-height: 1.4;
-  color: var(--text-base, rgba(0, 0, 0, 0.82));
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-settings-row-hint {
   font-size: 11px;
   line-height: 1.45;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
 }
 
 .gui-v2-settings-row-control {
@@ -588,7 +588,7 @@
 
 .gui-v2-settings-row-value {
   overflow: hidden;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -596,7 +596,7 @@
 
 .gui-v2-settings-button {
   padding: 4px 10px;
-  border: 1px solid var(--border-strong-base, rgba(0, 0, 0, 0.18));
+  border: 1px solid var(--v2-border-border-base);
   border-radius: 7px;
   background: transparent;
   color: inherit;
@@ -607,12 +607,12 @@
 }
 
 .gui-v2-settings-button:hover:not(:disabled) {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.05));
+  background: var(--v2-overlay-simple-overlay-hover);
 }
 
 .gui-v2-settings-button[data-tone="quiet"] {
   border-color: transparent;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.55));
+  color: var(--v2-text-text-muted);
 }
 
 .gui-v2-settings-button:disabled {
@@ -624,9 +624,9 @@
 .gui-v2-settings-input {
   min-width: 110px;
   padding: 4px 8px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.16));
+  border: 1px solid var(--v2-border-border-base);
   border-radius: 7px;
-  background: var(--surface-base, #fff);
+  background: var(--v2-background-bg-layer-01);
   color: inherit;
   font: inherit;
   font-size: 12px;
@@ -638,27 +638,68 @@
 
 .gui-v2-settings-kbd {
   padding: 2px 7px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.14));
+  border: 1px solid var(--v2-border-border-base);
   border-bottom-width: 2px;
   border-radius: 5px;
-  background: var(--surface-raised-base, rgba(255, 255, 255, 0.8));
+  background: var(--v2-background-bg-layer-01);
   font-family: var(--font-family-mono, ui-monospace, monospace);
   font-size: 11px;
+}
+
+.gui-v2-settings-panel[data-slot="settings-keys"] > .gui-v2-settings-panel-body {
+  display: grid;
+  gap: 20px;
+}
+
+.gui-v2-settings-shortcut {
+  display: grid;
+  place-items: center;
+  min-width: 80px;
+  min-height: 30px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gui-v2-settings-panel :is(button, select, input):focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-settings-shortcut:hover,
+.gui-v2-settings-shortcut[aria-pressed="true"] {
+  border-color: var(--v2-border-border-base);
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-shortcuts [data-keybind] .gui-v2-settings-row-control {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gui-v2-settings-shortcuts > [role="alert"] {
+  margin-top: 8px;
 }
 
 .gui-v2-settings-error {
   margin: 0;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--surface-critical-weak, rgba(180, 35, 24, 0.08));
-  color: var(--text-critical-base, #b42318);
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
   font-size: 12px;
 }
 
 .gui-v2-settings-empty {
   margin: 0;
   padding: 12px 14px;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
   font-size: 12px;
 }
 
@@ -668,13 +709,13 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border-top: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.08));
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 
 .gui-v2-settings-form {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.1));
+  border: 1px solid var(--v2-border-border-muted);
   border-radius: 10px;
 }
 

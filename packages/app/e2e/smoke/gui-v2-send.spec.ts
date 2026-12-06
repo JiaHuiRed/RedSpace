@@ -170,6 +170,38 @@ test("one explicit send, IME and a new draft while the first message is being ac
   expect(calls).toBe(1)
 })
 
+test("the changed send shortcut leaves Enter for new lines", async ({ page }) => {
+  const session = fixture.sessions.find((row) => row.id === fixture.sourceID)!
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const posts: Array<{ parts: Array<{ text: string }> }> = []
+  await page.route(
+    (url) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") &&
+      url.pathname === `/session/${session.id}/prompt_async`,
+    (route) => {
+      posts.push(route.request().postDataJSON())
+      return route.fulfill({ status: 204 })
+    },
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+  const editor = page.locator('main textarea[data-slot="draft"]')
+  await expect(editor).toBeVisible()
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="keys"]').click()
+  await page.locator('[data-keybind="v2.prompt.send"] select').selectOption("mod+enter")
+  await page.keyboard.press("Escape")
+
+  await editor.fill("First line")
+  await editor.press("Enter")
+  await page.keyboard.type("Second line")
+  await expect(editor).toHaveValue("First line\nSecond line")
+  expect(posts).toHaveLength(0)
+
+  await editor.press("ControlOrMeta+Enter")
+  await expect.poll(() => posts.length).toBe(1)
+  expect(posts[0]?.parts).toMatchObject([{ type: "text", text: "First line\nSecond line" }])
+})
+
 test("pending decisions and stopping stay with the selected session and never replay the draft", async ({ page }) => {
   const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
   const api = (path: string) => (url: URL) =>

@@ -50,6 +50,20 @@ export function normalizeKey(key: string) {
   return key.toLowerCase()
 }
 
+export function recordKeybind(event: KeyboardEvent) {
+  if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return
+  const key = normalizeKey(event.key)
+  if (!key) return
+  return [
+    (IS_MAC ? event.metaKey : event.ctrlKey) && "mod",
+    IS_MAC && event.ctrlKey && "ctrl",
+    !IS_MAC && event.metaKey && "meta",
+    event.altKey && "alt",
+    event.shiftKey && "shift",
+    key,
+  ].filter(Boolean).join("+")
+}
+
 function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, alt: boolean) {
   const mask = (ctrl ? 1 : 0) | (meta ? 2 : 0) | (shift ? 4 : 0) | (alt ? 8 : 0)
   return `${key}:${mask}`

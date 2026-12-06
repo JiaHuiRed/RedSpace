@@ -7,12 +7,11 @@ import { IconButton } from "@redcode-ai/ui/icon-button"
 import { TextField } from "@redcode-ai/ui/text-field"
 import { showToast } from "@redcode-ai/ui/toast"
 import fuzzysort from "fuzzysort"
-import { formatKeybind, normalizeKey, parseKeybind, useCommand } from "@/context/command"
+import { formatKeybind, parseKeybind, recordKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { SettingsList } from "./settings-list"
 
-const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 const PALETTE_ID = "command.palette"
 const DEFAULT_PALETTE_KEYBIND = "mod+shift+p"
 
@@ -63,32 +62,6 @@ function groupFor(id: string): KeybindGroup {
   return "General"
 }
 
-function isModifier(key: string) {
-  return key === "Shift" || key === "Control" || key === "Alt" || key === "Meta"
-}
-
-// 261106 Red 本地拷贝删除，改用 command.tsx 导出的同一实现（键位规整必须单一来源）。
-
-function recordKeybind(event: KeyboardEvent) {
-  if (isModifier(event.key)) return
-
-  const parts: string[] = []
-
-  const mod = IS_MAC ? event.metaKey : event.ctrlKey
-  if (mod) parts.push("mod")
-
-  if (IS_MAC && event.ctrlKey) parts.push("ctrl")
-  if (!IS_MAC && event.metaKey) parts.push("meta")
-  if (event.altKey) parts.push("alt")
-  if (event.shiftKey) parts.push("shift")
-
-  const key = normalizeKey(event.key)
-  if (!key) return
-  parts.push(key)
-
-  return parts.join("+")
-}
-
 function signatures(config: string | undefined) {
   if (!config) return []
   const sigs: string[] = []
@@ -130,6 +103,7 @@ function listFor(command: CommandContext, map: KeybindMap, palette: string) {
 
   for (const [id, value] of Object.entries(map)) {
     if (typeof value !== "string") continue
+    if (id.startsWith("v2.")) continue
     if (out.has(id)) continue
     out.set(id, { title: id, group: groupFor(id) })
   }

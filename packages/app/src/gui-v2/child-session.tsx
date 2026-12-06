@@ -7,6 +7,7 @@ import { errorMessage } from "@/utils/session-helpers"
 import { createSessionFeed, type SessionEventSource } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
 import { guiV2Locale, t } from "./strings"
+import { matchesSendShortcut, shortcutAria, workspaceSendBinding } from "./workspace-shortcuts"
 import "./session-content.css"
 import "./child-session.css"
 
@@ -406,6 +407,7 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
   let latestGeneration = 0
   let viewport: HTMLDivElement | undefined
   let textarea: HTMLTextAreaElement | undefined
+  let composing = false
 
   function saveDraft() {
     if (typeof localStorage === "undefined") return
@@ -890,12 +892,13 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
             saveDraft()
           }}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey) return
-            if (event.isComposing || event.keyCode === 229) return
+            if (composing || !matchesSendShortcut(event)) return
             if (!canSend()) return
             event.preventDefault()
             void send()
           }}
+          onCompositionStart={() => (composing = true)}
+          onCompositionEnd={() => (composing = false)}
         />
         <div class="child-session-actions">
           <span class="child-session-count" data-state={tooLong() ? "error" : undefined}>
@@ -905,6 +908,7 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
             type="button"
             class="gui-v2-button"
             data-action="send-child-guidance"
+            aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
             aria-busy={sending()}
             disabled={!canSend()}
             onClick={() => void send()}

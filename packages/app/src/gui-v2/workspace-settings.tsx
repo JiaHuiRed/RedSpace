@@ -23,6 +23,7 @@ import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
+import { setWorkspaceKeybinds } from "./workspace-shortcuts"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
@@ -66,6 +67,8 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
 // media file, the same theme keys, and the same theme CSS application. It does
 // not mount the V1 app, its router or its event stream.
 export function WorkspaceSettings(props: { client?: OpencodeClient; expanded: boolean; closeRail: () => void }) {
+  setWorkspaceKeybinds("loading")
+  onCleanup(() => setWorkspaceKeybinds(undefined))
   const [section, setSection] = createSignal<WorkspaceSettingsSection>()
   const [connectIntent, setConnectIntent] = createSignal(false)
 
@@ -125,6 +128,7 @@ export function WorkspaceSettings(props: { client?: OpencodeClient; expanded: bo
 function SettingsBridge() {
   const settings = useSettings()
   const theme = useTheme()
+  setWorkspaceKeybinds(settings.keybinds)
 
   createEffect(() => {
     setWorkspaceProfile({
@@ -393,11 +397,12 @@ function SettingsDialog(props: {
                 {(client) => <SettingsFiles client={client} />}
               </Show>
             </Match>
-            <Match when={props.section === "keys" || props.section === "code"}>
+            <Match when={props.section === "keys"}>
+              <SettingsKeys client={props.client} />
+            </Match>
+            <Match when={props.section === "code"}>
               <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) =>
-                  props.section === "keys" ? <SettingsKeys client={client} /> : <SettingsCode client={client} />
-                }
+                {(client) => <SettingsCode client={client} />}
               </Show>
             </Match>
             <Match when={props.section === "models"}>

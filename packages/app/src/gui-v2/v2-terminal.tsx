@@ -1,6 +1,6 @@
 // V2 的工程终端：一个 pty 会话 + ghostty-web 渲染，resize 走 HTTP，输入输出走 WebSocket。
 // 不复用 V1 的 Terminal 组件，因为它绑在 V1 的 context 树上；这里只保留必要协议。
-import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
+import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
@@ -29,6 +29,7 @@ export function V2Terminal(props: {
   directory: string
   serverUrl?: string
   hidden?: boolean
+  focusOnOpen: boolean
   onClose: () => void
 }) {
   const { client, directory } = props
@@ -149,7 +150,7 @@ export function V2Terminal(props: {
       next.loadAddon(addon)
       next.open(container)
       addon.fit()
-      next.focus()
+      if (!props.hidden) next.focus()
 
       next.onData((data) => {
         if (socket?.readyState === WebSocket.OPEN) socket.send(data)
@@ -170,6 +171,13 @@ export function V2Terminal(props: {
     const frame = requestAnimationFrame(() => fit?.fit())
     onCleanup(() => cancelAnimationFrame(frame))
   })
+  // Explicit reopening returns the PTY to keyboard use. Returning to Code
+  // after navigation only reveals it; it should not take the new view's focus.
+  createEffect(
+    on(() => props.focusOnOpen, (opened) => {
+      if (opened && !props.hidden) term?.focus()
+    }),
+  )
 
   onMount(() => {
     void start()
