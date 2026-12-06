@@ -1,10 +1,13 @@
 export const rendererProtocol = "oc"
 export const rendererHost = "renderer"
 
-// V1 is the default entry. V2 is opt-in per process launch: no stored setting,
-// no hidden switch, and the pet window keeps its own HTML.
+// V2 is the default entry. V1 stays reachable for one release through an
+// explicit `--gui-v1` launch flag; there is no stored setting and the pet
+// window keeps its own HTML. `--gui-v2` is still accepted so existing launch
+// scripts keep working.
 export function rendererEntry(argv: readonly string[] = process.argv) {
-  return argv.includes("--gui-v2") ? "v2.html" : "index.html"
+  if (argv.includes("--gui-v1")) return "index.html"
+  return "v2.html"
 }
 
 export function rendererPage(html: string, devUrl = process.env.ELECTRON_RENDERER_URL) {

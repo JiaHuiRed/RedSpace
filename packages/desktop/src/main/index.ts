@@ -88,7 +88,9 @@ const TEST_ONBOARDING = process.env.REDCODE_TEST_ONBOARDING === "1"
 const TEST_HOME = process.env.REDCODE_TEST_HOME
 // A trial exe reads the usual projects/providers, but must not become the installed
 // handler for deep links, Windows notifications or the shared desktop pet.
-const registerDesktop = !TEST_HOME && rendererEntry() !== "v2.html"
+// 试用包用 --trial 明确声明「不要接管系统集成」；正式包不论跑 V1 还是 V2 都照常登记。
+const TRIAL = process.argv.includes("--trial")
+const registerDesktop = !TEST_HOME && !TRIAL
 const jsCallStackFeature = "DocumentPolicyIncludeJSCallStacksInCrashReports"
 
 let logger: ReturnType<typeof initLogging>
