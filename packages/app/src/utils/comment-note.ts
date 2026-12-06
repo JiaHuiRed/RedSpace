@@ -1,6 +1,10 @@
+import type { Part } from "@redcode-ai/sdk/v2/client"
 import type { FileSelection } from "@/context/file"
 
+export type ReviewRevision = { source: "worktree" | "session"; side: "additions" | "deletions" }
+
 export type PromptComment = {
+  revision?: ReviewRevision
   path: string
   selection?: FileSelection
   comment: string
@@ -31,6 +35,7 @@ export function createCommentMetadata(input: PromptComment) {
       comment: input.comment,
       preview: input.preview,
       origin: input.origin,
+      ...(input.revision && { revision: input.revision }),
     },
   }
 }
@@ -44,7 +49,13 @@ export function readCommentMetadata(value: unknown) {
   if (typeof path !== "string" || typeof comment !== "string") return
   const preview = (meta as { preview?: unknown }).preview
   const origin = (meta as { origin?: unknown }).origin
+  const revision = (meta as { revision?: Partial<ReviewRevision> }).revision
   return {
+    ...(revision &&
+      (revision.source === "worktree" || revision.source === "session") &&
+      (revision.side === "additions" || revision.side === "deletions") && {
+        revision: { source: revision.source, side: revision.side },
+      }),
     path,
     selection: selection((meta as { selection?: unknown }).selection),
     comment,
@@ -53,7 +64,7 @@ export function readCommentMetadata(value: unknown) {
   } satisfies PromptComment
 }
 
-export function formatCommentNote(input: { path: string; selection?: FileSelection; comment: string }) {
+export function formatCommentNote(input: PromptComment) {
   const start = input.selection ? Math.min(input.selection.startLine, input.selection.endLine) : undefined
   const end = input.selection ? Math.max(input.selection.startLine, input.selection.endLine) : undefined
   const range =
@@ -62,10 +73,14 @@ export function formatCommentNote(input: { path: string; selection?: FileSelecti
       : start === end
         ? `line ${start}`
         : `lines ${start} through ${end}`
-  return `The user made the following comment regarding ${range} of ${input.path}: ${input.comment}`
+  const note = `The user made the following comment regarding ${range} of ${input.path}: ${input.comment}`
+  if (!input.revision) return note
+  const source = input.revision.source === "session" ? "Session snapshot" : "Working tree diff"
+  const side = input.revision.side === "deletions" ? "before" : "after"
+  return `${note}\n[${source}, ${side} the change]\n${input.preview ?? ""}`
 }
 
-export function parseCommentNote(text: string) {
+export function parseCommentNote(text: string): PromptComment | undefined {
   const match = text.match(
     /^The user made the following comment regarding (this file|line (\d+)|lines (\d+) through (\d+)) of (.+?): ([\s\S]+)$/,
   )
@@ -85,4 +100,8 @@ export function parseCommentNote(text: string) {
         : undefined,
     comment: match[6],
   } satisfies PromptComment
+}
+
+export function readCommentPart(part: Part): PromptComment | undefined {
+  if (part.type === "text" && part.synthetic) return readCommentMetadata(part.metadata) ?? parseCommentNote(part.text)
 }

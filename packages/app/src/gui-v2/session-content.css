@@ -75,7 +75,7 @@ button.gui-v2-byline-avatar {
   letter-spacing: normal;
   text-transform: none;
 }
-.session-reader-list > .session-reader-row[data-role="user"] {
+.session-reader-window-item > .session-reader-row[data-role="user"] {
   align-self: flex-end;
   max-width: 88%;
 }

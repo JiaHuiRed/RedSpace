@@ -276,6 +276,7 @@ export function WorkbenchHome(props: {
           client={props.client}
           projectID={project()!.id}
           directory={target()?.directory ?? project()!.directory}
+          directories={trees()}
           onUnauthorized={props.onUnauthorized}
         />
       </Show>

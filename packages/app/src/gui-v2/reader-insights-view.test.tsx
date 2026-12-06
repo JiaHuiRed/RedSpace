@@ -468,6 +468,10 @@ test("turn stats use the whole turn duration and let a tool jump to its original
   try {
     expect(view.root.textContent).toContain("3.5s")
     expect(view.root.textContent).toContain("2 tool calls")
+    expect(view.root.querySelector('[data-action="open-turn-tool"]')).toBeNull()
+    const details = view.root.querySelector<HTMLDetailsElement>('details[data-slot="turn-stats"]')!
+    details.open = true
+    details.dispatchEvent(new Event("toggle"))
     const buttons = view.root.querySelectorAll<HTMLButtonElement>('[data-action="open-turn-tool"]')
     expect(buttons).toHaveLength(2)
     buttons[1]!.click()

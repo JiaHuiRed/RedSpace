@@ -51,6 +51,7 @@ import { setNavigate } from "@/utils/notification-click"
 import { Worktree as WorktreeState } from "@/utils/worktree"
 import { setSessionHandoff } from "@/utils/session-handoff"
 import { createPrefetch } from "./layout/prefetch"
+import { createReminderNotifications } from "./layout/reminder-notifications"
 import { createSDKNotificationToasts } from "./layout/notification-toasts"
 import { PetLayer } from "@/pet/pet-layer"
 import { useProductMode, useProductSession } from "@/context/product-mode"
@@ -341,6 +342,16 @@ export default function Layout(props: ParentProps) {
     if (!next) return
     setLocale(next)
   }
+
+  createReminderNotifications({
+    sdk: globalSDK,
+    platform,
+    title: () => language.t("settings.reminder.title"),
+    open: () =>
+      void import("@/components/dialog-settings").then(({ DialogSettings }) =>
+        dialog.show(() => <DialogSettings initialTab="reminders" />),
+      ),
+  })
 
   createSDKNotificationToasts({
     globalSDK,

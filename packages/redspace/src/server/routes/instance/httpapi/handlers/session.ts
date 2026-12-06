@@ -282,6 +282,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         sessionID: ctx.params.sessionID,
         messageID: ctx.query.messageID,
         patch: ctx.query.patch,
+        file: ctx.query.file,
       })
     })
 

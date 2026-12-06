@@ -244,6 +244,19 @@ export function writeHomePlace(serverKey: string, place: { projectID: string; di
 
 const RECONNECT_BASE_MS = 1_000
 const RECONNECT_MAX_MS = 15_000
+const HOME_STREAM_YIELD_MS = 8
+const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
+  "session.created",
+  "session.updated",
+  "session.deleted",
+  "session.status",
+  "session.idle",
+  "permission.asked",
+  "permission.replied",
+  "question.asked",
+  "question.replied",
+  "question.rejected",
+])
 
 /**
  * 首页看板的一条事件连接：只订阅、不改服务端。断线按既有退避重连；
@@ -251,7 +264,7 @@ const RECONNECT_MAX_MS = 15_000
  */
 export function subscribeHomeEvents(
   client: OpencodeClient,
-  handle: (event: Event | "connected") => void,
+  handle: (event: Event | "connected", directory?: string) => void,
   signal: AbortSignal,
 ) {
   void (async () => {
@@ -266,15 +279,22 @@ export function subscribeHomeEvents(
           signal: attempt.signal,
           sseMaxRetryAttempts: 2,
         })
+        let sliceStart = performance.now()
         for await (const event of events.stream) {
           if (signal.aborted) break
+          if (performance.now() - sliceStart >= HOME_STREAM_YIELD_MS) {
+            await new Promise<void>((resume) => setTimeout(resume, 0))
+            if (signal.aborted) break
+            sliceStart = performance.now()
+          }
           if (event.payload.type === "server.connected") {
             delay = RECONNECT_BASE_MS
             handle("connected")
             continue
           }
           delay = RECONNECT_BASE_MS
-          handle(event.payload as Event)
+          const payload = event.payload as Event
+          if (HOME_EVENT_TYPES.has(payload.type)) handle(payload, event.directory)
         }
       } catch {
         // 断流重连；取消时直接退出，不把取消当失败事件。

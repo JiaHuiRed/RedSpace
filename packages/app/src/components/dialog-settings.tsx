@@ -35,6 +35,7 @@ const SettingsPersonalization = lazy(() =>
 const SettingsChatCompanion = lazy(() =>
   import("./settings-chat-companion").then((m) => ({ default: m.SettingsChatCompanion })),
 )
+const SettingsReminders = lazy(() => import("./settings-reminders").then((m) => ({ default: m.SettingsReminders })))
 const SettingsFiles = lazy(() => import("./settings-files").then((m) => ({ default: m.SettingsFiles })))
 const SettingsDiagnostics = lazy(() =>
   import("./settings-diagnostics").then((m) => ({ default: m.SettingsDiagnostics })),
@@ -206,6 +207,9 @@ export const DialogSettings: Component<{ initialTab?: string }> = (props) => {
               <Switch>
                 <Match when={selected() === "chat"}>
                   <SettingsChatCompanion />
+                </Match>
+                <Match when={selected() === "reminders"}>
+                  <SettingsReminders />
                 </Match>
                 <Match when={selected() === "personalization"}>
                   <SettingsPersonalization />

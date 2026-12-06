@@ -1,3 +1,4 @@
+import { readDraftValue, writeDraftValue } from "./draft-storage"
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_PROMPT_ATTACHMENTS,
@@ -167,22 +168,11 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
 }
 
 function restore(options: ComposerFilesOptions) {
-  try {
-    if (typeof localStorage === "undefined") return []
-    return readComposerFiles(localStorage.getItem(options.storageKey), options.directory)
-  } catch {
-    return []
-  }
+  return readComposerFiles(readDraftValue(options.storageKey), options.directory)
 }
 
 function persist(storageKey: string, files: readonly ComposerFile[]) {
-  try {
-    if (typeof localStorage === "undefined") return
-    if (files.length > 0) localStorage.setItem(storageKey, JSON.stringify(files))
-    else localStorage.removeItem(storageKey)
-  } catch {
-    // 配额或隐私模式只影响刷新恢复，不影响本次附件。
-  }
+  writeDraftValue(storageKey, files.length ? JSON.stringify(files) : "", true)
 }
 
 function fileExtension(file: File, mime: string) {

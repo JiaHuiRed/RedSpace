@@ -12,6 +12,8 @@ import {
   useContext,
   type JSX,
 } from "solid-js"
+import { buildContextParts } from "@/components/prompt-input/build-request-parts"
+import { formatCommentNote } from "@/utils/comment-note"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
@@ -25,8 +27,11 @@ import type { RegisterHandoff } from "./handoff"
 import { createSessionFeed, type SessionFeed } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
+import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
+import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent } from "./session-content"
-import { buildReaderTurns } from "./reader-insights"
+import { readerWindow } from "./reader-window"
+import { createReaderTurns } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
@@ -53,7 +58,8 @@ import {
   type DraftSession,
   type StoredSend,
 } from "./session-draft"
-import { ComposerFilesButton, createComposerFiles, type ComposerFile, type WriteAttachment } from "./composer-files"
+import { readPersistedDraftValue } from "./draft-storage"
+import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
 import { t } from "./strings"
 import "./session-reader.css"
 
@@ -92,7 +98,7 @@ export type SessionDraftContext = {
   isCurrent?: () => boolean
 }
 
-type SendAttempt = { text: string; messageID: string; partID: string; files?: readonly ComposerFile[] }
+type SendAttempt = Omit<StoredSend, "status">
 type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
 
 // 等附件落盘后再收尾时保留当时的持久身份，附件写完再复核一次写权限。
@@ -161,7 +167,9 @@ function responseStatus(error: unknown) {
 function receipt(part: Part, sessionID: string, attempt: SendAttempt) {
   if (part.sessionID !== sessionID || part.messageID !== attempt.messageID || part.id !== attempt.partID) return false
   if (attempt.text.trim()) return part.type === "text" && part.text === attempt.text
-  return part.type === "file" && !!attempt.files?.length && part.filename === attempt.files[0]?.filename
+  if (attempt.files?.length) return part.type === "file" && part.filename === attempt.files[0]?.filename
+  const note = attempt.comments?.[0]
+  return !!note && part.type === "text" && part.text === formatCommentNote(commentContext(note))
 }
 
 async function messageExists(
@@ -230,9 +238,10 @@ function preparedForBucket(bucket: string | undefined, draft: SessionDraftContex
   return stored
 }
 
-function sendParts(attempt: SendAttempt) {
+function sendParts(attempt: SendAttempt, directory: string) {
   return [
     ...(attempt.text.trim() ? [{ id: attempt.partID, type: "text" as const, text: attempt.text }] : []),
+    ...buildContextParts((attempt.comments ?? []).map(commentContext), directory),
     ...(attempt.files ?? []).map((file) => ({
       id: file.id,
       type: "file" as const,
@@ -260,7 +269,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
-  let review: (() => void) | undefined
+  let review: ((note?: ReviewComment) => void) | undefined
   const assistant = createMemo(() => {
     const identity = workspaceAssistant(props.soul)
     return props.companionName ? { ...identity, name: props.companionName } : identity
@@ -273,7 +282,7 @@ export function SessionReader(props: SessionReaderProps) {
         networkGeneration: () => props.desktop?.networkGeneration,
       })
     : EMPTY_FEED
-  const turns = createMemo(() => buildReaderTurns(feed.rows))
+  const turns = createReaderTurns(() => feed.rows)
   const endings = createMemo(
     () =>
       new Map(
@@ -306,6 +315,15 @@ export function SessionReader(props: SessionReaderProps) {
     ? readerUnconfirmedKey(props.serverKey, props.directory, liveSessionID)
     : newDraftAttemptKey(bucket!)
   const attachmentsKey = liveSessionID ? `${draftKey}:files` : newDraftFilesKey(bucket!)
+  const notes =
+    liveSessionID && props.mode === "code"
+      ? createReviewDraft(`${draftKey}:comments`, (query, signal) =>
+          props.client.find
+            .files({ directory: props.directory, query, dirs: "true", limit: 10 }, { signal, throwOnError: true })
+            .then((result) => result.data),
+        )
+      : undefined
+  const hasNotes = () => !!notes?.items().length
   const initialDraft = readDraft(draftKey)
   const attachments = createComposerFiles({
     directory: props.directory,
@@ -315,6 +333,51 @@ export function SessionReader(props: SessionReaderProps) {
 
   let viewport: HTMLDivElement | undefined
   let content: HTMLDivElement | undefined
+  let rowList: HTMLDivElement | undefined
+  const rowWindow = readerWindow(
+    () => feed.rows,
+    (row) => row.info.id,
+  )
+  let windowFrame: number | undefined
+  let rowListWidth = 0
+
+  function refreshWindow(preserve = true) {
+    const element = viewport
+    const list = rowList
+    if (!element?.clientHeight || !list || props.desktop?.displayActive === false) return
+    const base = element.getBoundingClientRect().top
+    const anchor = !stick && preserve ? visibleAnchor() : undefined
+    const previousTop = element.scrollTop
+    rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight)
+    if (!anchor?.node.isConnected) return
+    const desired = anchor.contentTop - previousTop
+    const delta = anchor.node.getBoundingClientRect().top - base - desired
+    if (Math.abs(delta) < 1) return
+    element.scrollTop += delta
+    lastTop = element.scrollTop
+  }
+
+  function scheduleWindow() {
+    if (windowFrame !== undefined) return
+    windowFrame = requestAnimationFrame(() => {
+      windowFrame = undefined
+      if (!disposed && !prepending) refreshWindow()
+    })
+  }
+
+  // Locate loaded but unmounted messages by stable ID, then mount the destination before opening a tool.
+  function mountRow(id: string, offset = 0) {
+    const element = viewport
+    const list = rowList
+    const top = rowWindow.top(id)
+    if (!element || !list || top === undefined) return
+    if (!findRow(id)) {
+      element.scrollTop += list.getBoundingClientRect().top - element.getBoundingClientRect().top + top - offset
+      lastTop = element.scrollTop
+      refreshWindow(false)
+    }
+    return findRow(id)
+  }
   let draft = initialDraft
   let draftDirty = false
   let draftTimer: ReturnType<typeof setTimeout> | undefined
@@ -325,6 +388,8 @@ export function SessionReader(props: SessionReaderProps) {
   let lastTop = 0
   let disposed = false
   let anchorTimer: ReturnType<typeof setTimeout> | undefined
+  let settledAnchor: { node: HTMLElement; offset: number } | undefined
+  let prepending = false
   // 每次显式“回最新”都递增；在途前插不得用旧锚点覆盖新的阅读意图。
   let readGeneration = 0
   let followFrame: number | undefined
@@ -364,7 +429,8 @@ export function SessionReader(props: SessionReaderProps) {
   let composing = false
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
-  const sendable = () => !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0)
+  const sendable = () =>
+    !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0 || hasNotes())
 
   function atBottom(element: HTMLDivElement) {
     return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
@@ -373,6 +439,9 @@ export function SessionReader(props: SessionReaderProps) {
   function followNow() {
     const element = viewport
     if (!element || !stick || props.desktop?.displayActive === false) return
+    element.scrollTop = element.scrollHeight
+    refreshWindow(false)
+    // Mounting estimated tail rows can resize or clamp the viewport synchronously.
     element.scrollTop = element.scrollHeight
     lastTop = element.scrollTop
   }
@@ -405,12 +474,16 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     if (!element || props.desktop?.displayActive === false) return
     const top = element.scrollTop
-    // 恢复期间的滚动一律当作用户接管：不再把视口搬去旧锚点。
-    restoreRun = undefined
+    if (Math.abs(top - lastTop) > 1) {
+      settledAnchor = undefined
+      // 用户动了位置才接管；观察器与显式补偿导致的 scroll 事件不是新的阅读意图。
+      restoreRun = undefined
+    }
     // 程序化滚动的目标是同步更新 lastTop，这里只认用户造成的位移方向。
     if (top < lastTop - 2) setFollowing(false)
     else if (atBottom(element)) setFollowing(true)
     lastTop = top
+    refreshWindow()
     scheduleAnchor()
   }
 
@@ -422,6 +495,7 @@ export function SessionReader(props: SessionReaderProps) {
     for (const row of element.querySelectorAll<HTMLElement>('[data-slot="row"]')) {
       const rect = row.getBoundingClientRect()
       if (rect.bottom <= base + 1) continue
+      if (rect.top >= base + element.clientHeight && element.clientHeight > 0) break
       const id = row.dataset.rowId
       if (id) return { id, node: row, contentTop: rect.top - base + scrollTop }
     }
@@ -440,31 +514,36 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function jumpToRow(messageID: string, partID?: string) {
-    const row = findRow(messageID)
-    if (!row || !viewport) return
+    if (!viewport || rowWindow.top(messageID) === undefined) return
     readGeneration++
     restoreRun = undefined
     restoreTarget = undefined
     setFollowing(false)
+    const row = mountRow(messageID)
+    if (!row) return
     const tool =
       partID && [...row.querySelectorAll<HTMLElement>("[data-part-id]")].find((el) => el.dataset.partId === partID)
     if (tool) tool.querySelector<HTMLButtonElement>('.session-reader-toggle[aria-expanded="false"]')?.click()
     const target = tool || row
     viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
     lastTop = viewport.scrollTop
+    refreshWindow()
     rememberAnchor()
   }
 
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
   function rememberAnchor() {
     const element = viewport
-    if (!view || !element?.isConnected || !element.clientHeight || stick || restoreRun) return
-    const anchor = anchorRow()
-    if (anchor) view.anchor = { id: anchor.id, offset: anchor.contentTop - element.scrollTop }
+    if (!element?.isConnected || !element.clientHeight || stick || restoreRun) return
+    const anchor = visibleAnchor()
+    if (!anchor) return
+    const offset = anchor.contentTop - element.scrollTop
+    settledAnchor = { node: anchor.node, offset }
+    if (view) view.anchor = { id: anchor.id, offset }
   }
 
   function scheduleAnchor() {
-    if (!view || anchorTimer !== undefined) return
+    if (anchorTimer !== undefined) return
     anchorTimer = setTimeout(() => {
       anchorTimer = undefined
       if (!disposed) rememberAnchor()
@@ -480,11 +559,13 @@ export function SessionReader(props: SessionReaderProps) {
     for (let page = 0; ; page++) {
       await nextFrame()
       if (disposed || restoreRun !== run || !element) return
-      const node = findRow(target.id)
+      const node = mountRow(target.id, target.offset)
       if (node) {
         restoreRun = undefined
         element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
         lastTop = element.scrollTop
+        refreshWindow()
+        rememberAnchor()
         return
       }
       if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
@@ -514,23 +595,27 @@ export function SessionReader(props: SessionReaderProps) {
   )
 
   async function loadOlder() {
-    if (feed.loadingOlder || !feed.more || feed.status !== "ready") return
+    if (prepending || feed.loadingOlder || !feed.more || feed.status !== "ready") return
     const element = viewport
     const before = element ? { scrollTop: element.scrollTop, height: element.scrollHeight } : undefined
     const anchor = anchorRow()
+    const oldVirtualTop = anchor && rowWindow.top(anchor.id)
     const generation = readGeneration
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
     restoreRun = undefined
     setFollowing(false)
+    prepending = true
 
     try {
       await feed.loadOlder()
     } catch {
+      prepending = false
       // feed 自己负责错误态；分页失败时保留当前画面，不制造未处理拒绝。
       return
     }
 
     requestAnimationFrame(() => {
+      prepending = false
       if (disposed || !element) return
       // 用户可能在请求期间继续滚动，或已点“回最新”。后者以新意图为准，旧补偿作废。
       if (generation !== readGeneration || stick) return
@@ -544,11 +629,15 @@ export function SessionReader(props: SessionReaderProps) {
         // 不能用点击前的视口位置直接夺回滚动。
         const contentTop = node.getBoundingClientRect().top - base + current
         element.scrollTop = current + (contentTop - anchor.contentTop)
+      } else if (oldVirtualTop !== undefined && anchor && rowWindow.top(anchor.id) !== undefined) {
+        element.scrollTop = current + rowWindow.top(anchor.id)! - oldVirtualTop
       } else if (before) {
         // 锚行被窗口替换时退化为保持“距底距离”；仍以当前滚动位置为基准。
         element.scrollTop = element.scrollHeight - (before.height - current)
       }
       lastTop = element.scrollTop
+      refreshWindow()
+      rememberAnchor()
     })
   }
 
@@ -604,15 +693,18 @@ export function SessionReader(props: SessionReaderProps) {
     clearDraftTimer()
     setHasText(false)
     attachments.replace([])
+    if (hasNotes()) notes?.replace([])
     return ++draftVersion
   }
 
   function restoreIntoDraft(attempt: SendAttempt) {
-    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy()) return false
+    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy() || hasNotes())
+      return false
     draftElement.value = attempt.text
     draftVersion++
     setHasText(!!attempt.text.trim())
     if (attempt.files?.length) attachments.replace(attempt.files)
+    if (attempt.comments?.length) notes?.replace(attempt.comments)
     scheduleDraft(attempt.text)
     return true
   }
@@ -707,7 +799,10 @@ export function SessionReader(props: SessionReaderProps) {
       const existing = readUnconfirmed(key, target.directory)
       // 目标槽已有别的 attempt 时不覆盖也不丢本地副本；本次只导航。
       if (!existing || (existing.messageID === stored.messageID && existing.partID === stored.partID)) {
-        if (!existing) writeUnconfirmed(key, stored)
+        if (!existing && !writeUnconfirmed(key, stored)) {
+          setSendError(t("reader.transferFailed"))
+          return
+        }
         clearUnconfirmed(stored)
       }
     }
@@ -748,15 +843,13 @@ export function SessionReader(props: SessionReaderProps) {
     const moveText = next.trim().length > 0 && !readDraft(targetDraftKey)
     const nextFiles = attachments.files()
     const moveFiles = nextFiles.length > 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
-    if (moveText) {
-      writeDraft(targetDraftKey, next)
+    if (moveText && writeDraft(targetDraftKey, next, false)) {
       writeDraft(draftKey, "")
       draft = ""
       draftDirty = false
       clearDraftTimer()
     }
-    if (moveFiles) {
-      writeDraftFiles(targetFilesKey, nextFiles)
+    if (moveFiles && writeDraftFiles(targetFilesKey, nextFiles, false)) {
       attachments.replace([])
     }
     props.draft?.onCreated(target)
@@ -880,7 +973,7 @@ export function SessionReader(props: SessionReaderProps) {
               directory: input.directory,
               sessionID: target.id,
               messageID: input.attempt.messageID,
-              parts: sendParts(input.attempt),
+              parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
             { signal, throwOnError: true },
@@ -950,7 +1043,7 @@ export function SessionReader(props: SessionReaderProps) {
               directory: input.directory,
               sessionID: input.sessionID,
               messageID: input.attempt.messageID,
-              parts: sendParts(input.attempt),
+              parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
             { throwOnError: true, signal },
@@ -1027,10 +1120,12 @@ export function SessionReader(props: SessionReaderProps) {
     // 先移交编辑框，再发请求；后端确认可能超过 8 秒，期间用户可以从空白写下一句。
     // Part IDs belong to the new message, not to the recoverable attachment chip.
     const files = attachments.files().map((f) => ({ ...f, id: Identifier.ascending("part") }))
+    const comments = notes?.items().map((note) => ({ ...note, id: Identifier.ascending("part") })) ?? []
     const attempt: SendAttempt = {
       text,
       messageID: Identifier.ascending("message"),
-      partID: text.trim() ? Identifier.ascending("part") : files[0]!.id,
+      partID: text.trim() ? Identifier.ascending("part") : (files[0]?.id ?? comments[0]!.id),
+      ...(comments.length ? { comments } : {}),
       ...(files.length ? { files } : {}),
     }
     const selection: SendSelection = {
@@ -1102,23 +1197,37 @@ export function SessionReader(props: SessionReaderProps) {
     scheduleFollow()
   })
 
+  createEffect(() => {
+    // ID-keyed measurements survive prepend plus tail trim, even if the count is unchanged.
+    feed.rows.map((row) => row.info.id)
+    rowWindow.prune()
+    scheduleWindow()
+  })
+
   onMount(() => {
+    rowWindow.observe(() => {
+      if (stick) scheduleFollow()
+      else scheduleWindow()
+    })
     if (draftElement) props.onEditorReady?.(draftElement)
     if (props.registerHandoff)
       onCleanup(
         props.registerHandoff(() => {
           flushDraft()
           const files = attachments.files()
-          const savedFiles = files.length ? readDraftFiles(attachmentsKey, props.directory) : []
+          const savedFiles = files.length
+            ? readComposerFiles(readPersistedDraftValue(attachmentsKey), props.directory)
+            : []
           const pending = unconfirmed()
           const stored = readUnconfirmed(unconfirmedKey, props.directory)
           const sessionID = liveSessionID ?? prepared()?.id
           return {
-            hasDraft: !!draft || files.length > 0 || attachments.busy(),
+            hasDraft: !!draft || files.length > 0 || attachments.busy() || hasNotes(),
             hasUnconfirmed: !!(pending || stored),
             saved:
               !draftDirty &&
-              (!draft || readDraft(draftKey) === draft) &&
+              (notes?.saved() ?? true) &&
+              (!draft || readPersistedDraftValue(draftKey) === draft) &&
               !attachments.busy() &&
               files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
               (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
@@ -1160,6 +1269,7 @@ export function SessionReader(props: SessionReaderProps) {
         const after = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
         element.scrollTop += after - before
         lastTop = element.scrollTop
+        rememberAnchor()
       })
       onCleanup(release)
     }
@@ -1169,8 +1279,29 @@ export function SessionReader(props: SessionReaderProps) {
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(() => {
-            // 观察常驻内容包装层与视口：流式加长、字体回流、输入框变高都走同一个调度器。
-            if (stick) scheduleFollow()
+            const width = rowList?.clientWidth ?? 0
+            if (width > 0 && width !== rowListWidth) {
+              if (rowListWidth) rowWindow.invalidateWidth()
+              rowListWidth = width
+              scheduleWindow()
+            }
+            if (stick) return scheduleFollow()
+            // The browser's scroll anchor is disabled. Preserve the settled reading row
+            // when an image/font/stream expands above it, not when only the tail grows.
+            const anchor = settledAnchor
+            if (
+              !anchor?.node.isConnected ||
+              restoreRun ||
+              prepending ||
+              disposed ||
+              props.desktop?.displayActive === false ||
+              Math.abs(element.scrollTop - lastTop) > 1
+            )
+              return
+            const offset = anchor.node.getBoundingClientRect().top - element.getBoundingClientRect().top
+            if (Math.abs(offset - anchor.offset) < 1) return
+            element.scrollTop += offset - anchor.offset
+            lastTop = element.scrollTop
           })
     observer?.observe(element)
     if (content) observer?.observe(content)
@@ -1185,6 +1316,7 @@ export function SessionReader(props: SessionReaderProps) {
       disposed = true
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
+      if (windowFrame !== undefined) cancelAnimationFrame(windowFrame)
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       followFrame = undefined
       if (anchorTimer !== undefined) clearTimeout(anchorTimer)
@@ -1218,6 +1350,7 @@ export function SessionReader(props: SessionReaderProps) {
           directory={props.directory}
           sessionID={liveSessionID!}
           onPreview={inspector && ((target) => inspector.html(props.directory, target))}
+          review={notes}
           registerReview={(open) => {
             review = open
           }}
@@ -1270,24 +1403,36 @@ export function SessionReader(props: SessionReaderProps) {
                   </Show>
                 </div>
                 <MarkedProvider deferMedia>
-                  <For each={feed.rows}>
-                    {(row) => (
-                      <>
-                        <SessionMessageContent
-                          row={row}
-                          client={props.client}
-                          directory={props.directory}
-                          sessionID={liveSessionID!}
-                          view={view}
-                          assistant={assistant()}
-                          source={feed.source}
-                        />
-                        <Show when={endings().get(row.info.id)}>
-                          {(turn) => <ReaderTurnStats turn={turn()} onTool={jumpToRow} />}
-                        </Show>
-                      </>
-                    )}
-                  </For>
+                  <div
+                    class="session-reader-window"
+                    ref={rowList}
+                    style={{
+                      "padding-top": `${rowWindow.before()}px`,
+                      "padding-bottom": `${rowWindow.after()}px`,
+                    }}
+                  >
+                    <For each={rowWindow.rows()}>
+                      {(row) => {
+                        const ending = createMemo(() => endings().get(row.info.id))
+                        return (
+                          <div class="session-reader-window-item" ref={(el) => rowWindow.bind(el, row.info.id)}>
+                            <SessionMessageContent
+                              row={row}
+                              client={props.client}
+                              directory={props.directory}
+                              sessionID={liveSessionID!}
+                              view={view}
+                              assistant={assistant()}
+                              source={feed.source}
+                            />
+                            <Show when={ending()}>
+                              {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
+                            </Show>
+                          </div>
+                        )
+                      }}
+                    </For>
+                  </div>
                 </MarkedProvider>
                 <Show when={feed.newer}>
                   <button
@@ -1364,6 +1509,11 @@ export function SessionReader(props: SessionReaderProps) {
           void attachments.add(Array.from(e.dataTransfer.files))
         }}
       >
+        <Show when={notes}>
+          {(draft) => (
+            <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
+          )}
+        </Show>
         <textarea
           class="session-reader-draft"
           data-slot="draft"
@@ -1489,12 +1639,13 @@ export function SessionReader(props: SessionReaderProps) {
                     .join(", ")}
                 </p>
               </Show>
+              <ReviewCommentList notes={item().comments ?? []} />
               <div class="session-reader-unconfirmed-actions">
                 <button
                   type="button"
                   class="gui-v2-button"
                   data-action="recover-send"
-                  disabled={sending() || hasText() || !!attachments.files().length || attachments.busy()}
+                  disabled={sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()}
                   onClick={recoverUnconfirmed}
                 >
                   {t("reader.recover")}
