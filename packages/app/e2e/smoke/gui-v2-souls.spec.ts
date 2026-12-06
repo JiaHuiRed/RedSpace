@@ -79,6 +79,7 @@ test("the souls page shows cards and opens the companion folder", async ({ page 
   )
 
   await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.screenshot({ path: testInfo.outputPath("rail-glass.png") })
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="souls"]').click()
 

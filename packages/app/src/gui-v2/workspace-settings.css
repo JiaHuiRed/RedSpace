@@ -98,13 +98,23 @@
   max-height: min(600px, calc(100dvh - 32px));
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 14px;
-  background: var(--v2-background-bg-layer-01);
+  border-radius: 16px;
+  /* 浮层透出背后的界面，磨砂才有内容可糊；再压一层环境光防止纯色背景下糊成一块。 */
+  background:
+    radial-gradient(120% 40% at 12% 0%, rgba(168, 196, 255, 0.12), transparent 68%),
+    radial-gradient(110% 36% at 92% 100%, rgba(214, 176, 255, 0.1), transparent 70%),
+    color-mix(in srgb, var(--v2-background-bg-layer-01) 90%, transparent);
+  backdrop-filter: blur(22px) saturate(165%);
   color: var(--v2-text-text-base);
-  box-shadow: 0 24px 80px #0005;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    0 24px 80px #0006,
+    0 0 64px rgba(176, 196, 255, 0.12);
 }
 .gui-v2-settings::backdrop {
-  background: #14121d78;
+  background: color-mix(in srgb, #14121d 62%, transparent);
+  backdrop-filter: blur(2px);
 }
 .gui-v2-settings-head {
   display: flex;
