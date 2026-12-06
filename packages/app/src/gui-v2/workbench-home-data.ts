@@ -27,8 +27,6 @@ export type HomeDraftRoute = { ownerID: string; sessionID: string }
 export type HomeUsageRange = "all" | "30d" | "7d"
 export const HOME_USAGE_RANGES: readonly HomeUsageRange[] = ["all", "30d", "7d"]
 export const HOME_SESSION_LIMIT = 64
-// 历史默认只展示最近 9 条，进行中的会话始终完整显示。
-export const HOME_IDLE_LIMIT = 9
 
 const HOME_PLACE = "RedCode.gui-v2.workbench-home.v1:"
 
@@ -74,7 +72,7 @@ export function sessionBelongs(session: Session, projectID: string, archived = f
   return archived ? session.time?.archived != null : session.time?.archived == null
 }
 
-/** 看板收到事件后按会话 ID 就地替换，不重建整行；超出上限的旧行丢掉。 */
+/** 按会话 ID 合并事件更新，保留最近更新的会话。 */
 export function upsertHomeSession(rows: readonly Session[], session: Session, limit = HOME_SESSION_LIMIT) {
   const next = rows.filter((row) => row.id !== session.id)
   next.push(session)
@@ -145,12 +143,6 @@ export function laneBuckets(
     else idle.push(session)
   }
   return { working: [...waiting, ...running], idle }
-}
-
-export function filterHomeSessions(rows: readonly Session[], query: string) {
-  const needle = query.trim().toLowerCase()
-  if (!needle) return [...rows]
-  return rows.filter((row) => (row.title ?? "").toLowerCase().includes(needle))
 }
 
 export async function loadHomeSessions(
@@ -269,7 +261,7 @@ const HOME_EVENT_TYPES: ReadonlySet<Event["type"]> = new Set([
 ])
 
 /**
- * 首页看板的一条事件连接：只订阅、不改服务端。断线按既有退避重连；
+ * 灵动岛的项目事件连接：只订阅、不改服务端。断线按既有退避重连；
  * 连接建立后由调用方重新取一次快照，补上断开期间的变化。
  */
 export function subscribeHomeEvents(
@@ -361,16 +353,10 @@ const LABELS = {
     noProject: "还没有可用项目",
     noProjectHint: "打开一个 Git 项目或文件夹，第一句话会创建在它下面。",
     greetings: ["早，今天先动哪一块？", "中午好，先吃饭。", "下午好，接着来。", "晚上好，收个尾？", "夜深了，慢慢来。"],
-    board: "会话看板",
-    archived: "已归档会话",
     archiveTab: "已归档",
     archiveAction: "归档",
     restoreAction: "恢复",
-    search: "搜索会话",
-    archive: "查看已归档会话",
-    unarchive: "显示会话看板",
-    archiveSession: "归档会话",
-    unarchiveSession: "取消归档",
+    search: "搜索本项目会话",
     working: "工作中",
     running: "运行中",
     retrying: "重试中",
@@ -378,16 +364,13 @@ const LABELS = {
     awaitingApproval: "待授权",
     awaitingAnswer: "待回答",
     awaitingBoth: "待授权 · 待回答",
-    history: "历史对话",
     changedLines: (added: number, removed: number) => `新增 ${added} 行，删除 ${removed} 行`,
     idle: "空闲",
-    emptyLane: "暂无会话",
-    hidden: (count: number) => `另有 ${count} 条较早的空闲会话`,
+    emptyList: "暂无会话",
     today: "今天",
     yesterday: "昨天",
-    boardError: "会话列表读取失败。",
-    boardEmpty: "这个工作区还没有会话。",
-    boardFilterEmpty: "没有匹配的会话。",
+    listError: "会话列表读取失败。",
+    noMatches: "没有匹配的会话。",
     archivedEmpty: "还没有已归档会话。",
     compacting: "压缩中",
     actionError: "操作没有完成，请重试。",
@@ -436,16 +419,10 @@ const LABELS = {
       "Evening. Shall we wrap this up?",
       "Late night. Take it slow.",
     ],
-    board: "Session board",
-    archived: "Archived sessions",
     archiveTab: "Archived",
     archiveAction: "Archive",
     restoreAction: "Restore",
-    search: "Search sessions",
-    archive: "View archived sessions",
-    unarchive: "Show session board",
-    archiveSession: "Archive session",
-    unarchiveSession: "Unarchive session",
+    search: "Search project sessions",
     working: "Working",
     running: "Running",
     retrying: "Retrying",
@@ -453,16 +430,13 @@ const LABELS = {
     awaitingApproval: "Awaiting approval",
     awaitingAnswer: "Awaiting answer",
     awaitingBoth: "Awaiting approval & answer",
-    history: "Conversation history",
     changedLines: (added: number, removed: number) => `${added} lines added, ${removed} removed`,
     idle: "Idle",
-    emptyLane: "Nothing here",
-    hidden: (count: number) => `${count} more older idle sessions`,
+    emptyList: "Nothing here",
     today: "Today",
     yesterday: "Yesterday",
-    boardError: "Could not read the session list.",
-    boardEmpty: "No sessions in this workspace yet.",
-    boardFilterEmpty: "No matching sessions.",
+    listError: "Could not read the session list.",
+    noMatches: "No matching sessions.",
     archivedEmpty: "No archived sessions yet.",
     compacting: "Compacting",
     actionError: "That action did not complete. Try again.",
@@ -511,16 +485,10 @@ const LABELS = {
       "こんばんは。そろそろ締めますか？",
       "夜も更けました。ゆっくりいきましょう。",
     ],
-    board: "セッションボード",
-    archived: "アーカイブ済み",
     archiveTab: "アーカイブ",
     archiveAction: "保管",
     restoreAction: "戻す",
-    search: "セッションを検索",
-    archive: "アーカイブを表示",
-    unarchive: "セッションボードに戻す",
-    archiveSession: "セッションをアーカイブ",
-    unarchiveSession: "アーカイブを解除",
+    search: "プロジェクトの会話を検索",
     working: "作業中",
     running: "実行中",
     retrying: "再試行中",
@@ -528,16 +496,13 @@ const LABELS = {
     awaitingApproval: "許可待ち",
     awaitingAnswer: "回答待ち",
     awaitingBoth: "許可・回答待ち",
-    history: "会話履歴",
     changedLines: (added: number, removed: number) => `${added} 行追加、${removed} 行削除`,
     idle: "待機中",
-    emptyLane: "ここにはありません",
-    hidden: (count: number) => `古い待機セッションが他に ${count} 件あります`,
+    emptyList: "ここにはありません",
     today: "今日",
     yesterday: "昨日",
-    boardError: "セッション一覧を読み込めませんでした。",
-    boardEmpty: "このワークスペースにはまだセッションがありません。",
-    boardFilterEmpty: "一致するセッションがありません。",
+    listError: "セッション一覧を読み込めませんでした。",
+    noMatches: "一致するセッションがありません。",
     archivedEmpty: "アーカイブ済みのセッションはまだありません。",
     compacting: "圧縮中",
     actionError: "操作を完了できませんでした。もう一度お試しください。",

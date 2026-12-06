@@ -7,7 +7,6 @@ import type { RegisterHandoff } from "./handoff"
 import { guiV2Locale, t } from "./strings"
 import { filterWorkspaceCatalog } from "./workspace-catalog"
 import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
-import { WorkbenchBoard } from "./workbench-home-board"
 import { WorkbenchUsage } from "./workbench-home-usage"
 import {
   directoryName,
@@ -22,6 +21,8 @@ import "./workbench-home.css"
 
 const copy = workbenchLabels(guiV2Locale)
 
+export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTarget }
+
 export function WorkbenchHome(props: {
   client: OpencodeClient
   serverKey: string
@@ -31,7 +32,7 @@ export function WorkbenchHome(props: {
   rememberFolder: (ownerID: string, directory: string) => Promise<string>
   writeAttachment?: AttachmentWriter
   registerHandoff: RegisterHandoff
-  onTarget: (target: HomeDraftTarget | undefined) => void
+  onSelection: (selection: WorkbenchSelection | undefined) => void
   onUnauthorized: () => void
 }) {
   const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
@@ -72,10 +73,13 @@ export function WorkbenchHome(props: {
       ? [...new Set([owner.directory, ...(owner.sandboxes ?? []), target()?.directory].filter(usableDirectory))]
       : []
   })
-  createEffect(() => props.onTarget(target()))
+  createEffect(() => {
+    const selected = project()
+    props.onSelection(selected && { project: selected, target: target() })
+  })
   onCleanup(() => {
     choiceGeneration++
-    props.onTarget(undefined)
+    props.onSelection(undefined)
   })
   createEffect(
     on(
@@ -274,13 +278,6 @@ export function WorkbenchHome(props: {
             onUnauthorized={props.onUnauthorized}
           />
         </aside>
-        <WorkbenchBoard
-          client={props.client}
-          projectID={project()!.id}
-          directory={target()?.directory ?? project()!.directory}
-          directories={trees()}
-          onUnauthorized={props.onUnauthorized}
-        />
       </Show>
     </section>
   )

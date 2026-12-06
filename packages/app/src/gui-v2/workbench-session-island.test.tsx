@@ -9,7 +9,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import { WorkbenchBoard } from "./workbench-home-board"
+import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { workbenchLabels } from "./workbench-home-data"
 import { guiV2Locale } from "./strings"
 
@@ -75,13 +75,15 @@ function createStream() {
   }
 }
 
-function createBoardClient(input: {
-  sessions?: Session[]
-  archived?: Session[]
-  statuses?: Record<string, SessionStatus>
-  permissions?: PermissionRequest[]
-  questions?: QuestionRequest[]
-} = {}) {
+function createIslandClient(
+  input: {
+    sessions?: Session[]
+    archived?: Session[]
+    statuses?: Record<string, SessionStatus>
+    permissions?: PermissionRequest[]
+    questions?: QuestionRequest[]
+  } = {},
+) {
   const calls = {
     list: [] as unknown[],
     experimentalList: [] as unknown[],
@@ -154,12 +156,22 @@ async function waitFor(check: () => boolean, label = "UI state") {
 }
 
 const mount = (client: OpencodeClient, project = projectID) =>
-  cleanups.push(render(() => <WorkbenchBoard client={client} directory={directory} projectID={project} />, document.body))
+  cleanups.push(
+    render(
+      () => <WorkbenchSessionIsland preload client={client} directory={directory} projectID={project} />,
+      document.body,
+    ),
+  )
 
-function waitingLabelOf(sessionID: string) {
-  return document.querySelector(
-    `[data-component="kanban-card"][data-session-id="${sessionID}"] .workbench-home-card-waiting`,
-  )?.textContent
+function statusOf(id: string) {
+  return document.querySelector(`.workbench-island-row[data-session-id="${id}"] [data-slot=island-row-status]`)
+    ?.textContent
+}
+
+function setSearch(value: string) {
+  const input = document.querySelector<HTMLInputElement>("[data-slot=island-search]")!
+  input.value = value
+  input.dispatchEvent(new Event("input", { bubbles: true }))
 }
 
 test("working includes pending and retrying sessions exactly once, with pending sessions first", async () => {
@@ -167,7 +179,7 @@ test("working includes pending and retrying sessions exactly once, with pending 
   const busy = session("ses_busy", "Working session", { time: { created: 1, updated: 3 } })
   const waiting = session("ses_wait", "Waiting session", { time: { created: 1, updated: 1 } })
   const retrying = session("ses_retry", "Retrying session", { time: { created: 1, updated: 4 } })
-  const { client } = createBoardClient({
+  const { client } = createIslandClient({
     sessions: [idle, busy, waiting, retrying],
     statuses: {
       ses_busy: { type: "busy" },
@@ -178,50 +190,87 @@ test("working includes pending and retrying sessions exactly once, with pending 
   })
   mount(client)
 
-  await waitFor(() => !!document.querySelector('[data-session-id="ses_idle"]'))
-  expect(Array.from(document.querySelectorAll<HTMLElement>(".home-board-lane"), (el) => el.dataset.lane)).toEqual([
-    "working",
-    "idle",
-  ])
-  const working = document.querySelectorAll<HTMLElement>('[data-component="kanban-card"][data-lane="working"]')
+  await waitFor(() => islandTab("working").querySelector("b")?.textContent === "3")
+  expect(document.querySelector(".workbench-island-row")).toBeNull()
+  hoverTab("working")
+  const working = document.querySelectorAll<HTMLElement>("[data-collection=working] .workbench-island-row")
   expect(Array.from(working, (el) => el.dataset.sessionId)).toEqual(["ses_wait", "ses_retry", "ses_busy"])
-  expect(document.querySelector('[data-action="home-activity"] b')?.textContent).toBe("3")
-  expect(waitingLabelOf("ses_wait")).toBe(labels.awaitingApproval)
-  expect(document.querySelector('[data-lane="idle"] [data-session-id="ses_idle"]')).not.toBeNull()
+  expect(statusOf("ses_retry")).toBe(labels.retrying)
+  expect(statusOf("ses_wait")).toBe(labels.awaitingApproval)
+  hoverTab("idle")
+  expect(document.querySelector('[data-collection="idle"] [data-session-id="ses_idle"]')).not.toBeNull()
   expect(document.querySelector<HTMLAnchorElement>('[data-session-id="ses_idle"] a')?.getAttribute("href")).toBe(
     "#code/proj_1/ses_idle",
   )
 })
 
-test("search filters only the rows already loaded", async () => {
-  const { client, calls } = createBoardClient({
-    sessions: [session("ses_alpha", "Alpha task"), session("ses_beta", "Beta task")],
+test("a title search spans all three collections, preserves counts and uses one archive snapshot", async () => {
+  const archived = session("ses_old", "Review notes", { time: { created: 1, updated: 2, archived: 10 } })
+  const { client, calls } = createIslandClient({
+    sessions: [
+      session("ses_busy", "REView patch"),
+      session("ses_idle", "Review result"),
+      session("ses_other", "Notes"),
+    ],
+    archived: [archived],
+    statuses: { ses_busy: { type: "busy" } },
   })
   mount(client)
-  await waitFor(() => !!document.querySelector('[data-session-id="ses_beta"]'))
-
-  const input = document.querySelector<HTMLInputElement>('[data-slot="home-board-search"]')!
-  input.value = "alpha"
-  input.dispatchEvent(new Event("input", { bubbles: true }))
-
-  await waitFor(() => !document.querySelector('[data-session-id="ses_beta"]'))
-  expect(document.querySelector('[data-session-id="ses_alpha"]')).not.toBeNull()
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-session-id="ses_busy"]'))
+  expect(calls.experimentalList).toHaveLength(0)
+  setSearch("  REview  ")
+  await waitFor(() => !!document.querySelector("[data-collection=archived] [data-session-id=ses_old]"))
+  expect(
+    Array.from(document.querySelectorAll<HTMLElement>(".workbench-island-row"), (row) => row.dataset.sessionId),
+  ).toEqual(["ses_busy", "ses_idle", "ses_old"])
+  expect(islandTab("idle").querySelector("b")?.textContent).toBe("2")
+  setSearch("absent")
+  expect(document.querySelector(".workbench-island-message")?.textContent).toBe(labels.noMatches)
+  setSearch("")
+  expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(1)
+  expect(calls.experimentalList).toHaveLength(1)
   expect(calls.list).toHaveLength(1)
 })
 
-test("the activity island follows live work even when the board search hides it", async () => {
-  const { client, calls, stream } = createBoardClient({
+test("the search shortcut restores the draft focus and respects IME composition", async () => {
+  const { client } = createIslandClient({ sessions: [session("ses_one", "One")] })
+  const draft = document.createElement("textarea")
+  document.body.append(draft)
+  mount(client)
+  draft.focus()
+  draft.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }))
+  const input = document.querySelector<HTMLInputElement>("[data-slot=island-search]")!
+  expect(document.activeElement).toBe(input)
+  setSearch("One")
+  await waitFor(() => !!document.querySelector(".workbench-island-row a"))
+  const link = document.querySelector<HTMLAnchorElement>(".workbench-island-row a")!
+  let followed = 0
+  link.addEventListener("click", (event) => {
+    event.preventDefault()
+    followed++
+  })
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }))
+  expect(followed).toBe(0)
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  expect(followed).toBe(1)
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+  expect(input.value).toBe("")
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+  expect(document.querySelector(".workbench-island-popover")).toBeNull()
+  expect(document.activeElement).toBe(draft)
+})
+
+test("the island follows live work and multiple outstanding requests without a second list read", async () => {
+  const { client, calls, stream } = createIslandClient({
     sessions: [session("ses_active", "Review"), session("ses_wait", "Waiting"), session("ses_idle", "Notes")],
     statuses: { ses_active: { type: "busy" } },
     questions: [question("q_1", "ses_wait")],
   })
   mount(client)
-  const trigger = () => document.querySelector<HTMLButtonElement>('[data-action="home-activity"]')
-  await waitFor(() => trigger()?.querySelector("b")?.textContent === "2")
-  const search = document.querySelector<HTMLInputElement>('[data-slot="home-board-search"]')!
-  search.value = "Notes"
-  search.dispatchEvent(new Event("input", { bubbles: true }))
-  trigger()!.click()
+  const trigger = () => islandTab("working")
+  await waitFor(() => trigger().querySelector("b")?.textContent === "2")
+  hoverTab("working")
   const links = () => Array.from(document.querySelectorAll<HTMLAnchorElement>(".workbench-island-list a"))
   expect(links().map((link) => link.hash)).toEqual(["#code/proj_1/ses_wait", "#code/proj_1/ses_active"])
   const details = () => links().map((link) => link.querySelector("small")?.textContent)
@@ -256,13 +305,13 @@ function hoverTab(group: string) {
   islandTab(group).dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }))
 }
 
-test("hover browses all loaded history and reuses the archive for inline actions and the full board", async () => {
+test("hover browses all loaded history and reuses the archive for inline actions", async () => {
   const history = Array.from({ length: 12 }, (_, n) => session(`ses_${n}`, `History ${n}`))
   const old = session("ses_old", "Archived", { time: { created: 1, updated: 2, archived: 10 } })
-  const { client, calls } = createBoardClient({ sessions: history, archived: [old] })
+  const { client, calls } = createIslandClient({ sessions: history, archived: [old] })
   mount(client)
   await waitFor(() => islandTab("idle")?.querySelector("b")?.textContent === "12")
-  expect(document.querySelectorAll('[data-component="kanban-card"]')).toHaveLength(9)
+  expect(document.querySelector(".workbench-island-list")).toBeNull()
   hoverTab("idle")
   expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(12)
   expect(calls.experimentalList).toHaveLength(0)
@@ -281,29 +330,33 @@ test("hover browses all loaded history and reuses the archive for inline actions
   await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "12")
   expect(islandTab("archived").getAttribute("aria-expanded")).toBe("true")
   expect(calls.update[1]).toMatchObject({ sessionID: "ses_0", directory, unarchive: true })
-  document.querySelector<HTMLButtonElement>('[data-action="home-board-toggle-archived"]')!.click()
-  expect(document.querySelectorAll('[data-component="kanban-card"]')).toHaveLength(1)
+  expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(1)
   expect(calls.experimentalList).toHaveLength(1)
   expect(calls.list).toHaveLength(1)
 })
 
-test("the archive includes sibling worktrees and restores a session in its original directory", async () => {
+test("an open archive picks up a newly resolved worktree and restores in the original directory", async () => {
   const sibling = "D:/other-worktree"
   const old = session("ses_old", "From another tree", {
     directory: sibling,
     time: { created: 1, updated: 2, archived: 3 },
   })
-  const { client, calls } = createBoardClient()
+  const { client, calls } = createIslandClient()
   Object.assign(client.experimental.session, {
     list: async (params: { directory: string }) => ({ data: params.directory === sibling ? [old] : [] }),
   })
+  const [trees, setTrees] = createSignal<string[]>([])
   cleanups.push(
     render(
-      () => <WorkbenchBoard client={client} directory={directory} directories={[sibling]} projectID={projectID} />,
+      () => (
+        <WorkbenchSessionIsland client={client} directory={directory} directories={trees()} projectID={projectID} />
+      ),
       document.body,
     ),
   )
   hoverTab("archived")
+  await waitFor(() => islandTab("archived").querySelector("b")?.textContent === "0")
+  setTrees([sibling])
   await waitFor(() => !!document.querySelector("[data-action=island-restore]"))
   document.querySelector<HTMLButtonElement>("[data-action=island-restore]")!.click()
   await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
@@ -311,13 +364,12 @@ test("the archive includes sibling worktrees and restores a session in its origi
 })
 
 test("the reader switcher waits for interaction and keeps the same project snapshot across conversations", async () => {
-  const { client, calls } = createBoardClient({ sessions: [session("ses_a", "A"), session("ses_b", "B")] })
+  const { client, calls } = createIslandClient({ sessions: [session("ses_a", "A"), session("ses_b", "B")] })
   const [current, setCurrent] = createSignal("ses_a")
   cleanups.push(
     render(
       () => (
-        <WorkbenchBoard
-          islandOnly
+        <WorkbenchSessionIsland
           client={client}
           directory={directory}
           projectID={projectID}
@@ -344,12 +396,15 @@ test("the reader switcher waits for interaction and keeps the same project snaps
 test("archive snapshots preserve newer events and never leak rows after a project switch", async () => {
   const first = Promise.withResolvers<{ data: Session[] }>()
   const second = Promise.withResolvers<{ data: Session[] }>()
-  const { client, stream } = createBoardClient()
+  const { client, stream } = createIslandClient()
   let reads = 0
   Object.assign(client.experimental.session, { list: () => (++reads === 1 ? first.promise : second.promise) })
   const [project, setProject] = createSignal(projectID)
   cleanups.push(
-    render(() => <WorkbenchBoard client={client} directory={directory} projectID={project()} />, document.body),
+    render(
+      () => <WorkbenchSessionIsland preload client={client} directory={directory} projectID={project()} />,
+      document.body,
+    ),
   )
   hoverTab("archived")
   const old = session("ses_old", "Archived", { time: { created: 1, updated: 1, archived: 1 } })
@@ -368,12 +423,13 @@ test("archive snapshots preserve newer events and never leak rows after a projec
   expect(document.querySelector("[data-session-id=ses_old]")).toBeNull()
 })
 
-test("archiving removes the card through session.update with the session directory", async () => {
-  const { client, calls } = createBoardClient({ sessions: [session("ses_live", "Live")] })
+test("archiving removes the session through session.update with the session directory", async () => {
+  const { client, calls } = createIslandClient({ sessions: [session("ses_live", "Live")] })
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_live"]'))
 
-  document.querySelector<HTMLButtonElement>('[data-action="home-archive"][data-session-id="ses_live"]')!.click()
+  document.querySelector<HTMLButtonElement>('[data-session-id="ses_live"] [data-action="island-archive"]')!.click()
   await waitFor(() => !document.querySelector('[data-session-id="ses_live"]'))
 
   const update = calls.update[0] as { sessionID: string; directory: string; time?: { archived?: number } }
@@ -384,23 +440,27 @@ test("archiving removes the card through session.update with the session directo
 
 test("archived view loads archivedOnly and unarchives through session.update", async () => {
   const old = session("ses_old", "Archived", { time: { created: 1, updated: 2, archived: 10 } })
-  const { client, calls } = createBoardClient({ sessions: [session("ses_live", "Live")], archived: [old] })
+  const { client, calls } = createIslandClient({ sessions: [session("ses_live", "Live")], archived: [old] })
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_live"]'))
 
-  document.querySelector<HTMLButtonElement>('[data-action="home-board-toggle-archived"]')!.click()
+  hoverTab("archived")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_old"]'))
   expect(calls.experimentalList[0]).toMatchObject({ archivedOnly: true, mode: "code", directory })
-  expect(document.querySelectorAll(".home-board-lane")).toHaveLength(1)
+  expect(document.querySelector(".workbench-island-list [data-collection]")?.getAttribute("data-collection")).toBe(
+    "archived",
+  )
 
-  document.querySelector<HTMLButtonElement>('[data-action="home-unarchive"][data-session-id="ses_old"]')!.click()
+  document.querySelector<HTMLButtonElement>('[data-session-id="ses_old"] [data-action="island-restore"]')!.click()
   await waitFor(() => !document.querySelector('[data-session-id="ses_old"]'))
   expect(calls.update[0]).toMatchObject({ sessionID: "ses_old", directory, unarchive: true })
 })
 
 test("one SSE stream drives lane moves without re-reading the table", async () => {
-  const { client, calls, stream } = createBoardClient({ sessions: [session("ses_1", "One")] })
+  const { client, calls, stream } = createIslandClient({ sessions: [session("ses_1", "One")] })
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_1"]'))
   expect(calls.events).toBe(1)
   const lists = calls.list.length
@@ -410,7 +470,8 @@ test("one SSE stream drives lane moves without re-reading the table", async () =
     type: "session.status",
     properties: { sessionID: "ses_1", status: { type: "busy" } },
   } as SdkEvent)
-  await waitFor(() => !!document.querySelector('[data-lane="working"] [data-session-id="ses_1"]'), "working lane")
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-collection="working"] [data-session-id="ses_1"]'), "working lane")
 
   // token 级事件不得触发整表重读。
   stream.push({
@@ -422,41 +483,45 @@ test("one SSE stream drives lane moves without re-reading the table", async () =
   expect(calls.list).toHaveLength(lists)
 
   stream.push({ id: "evt_permission", type: "permission.asked", properties: permission("per_1", "ses_1") } as SdkEvent)
-  await waitFor(() => waitingLabelOf("ses_1") === labels.awaitingApproval, "approval label")
+  await waitFor(() => statusOf("ses_1") === labels.awaitingApproval, "approval label")
 
   stream.push({
     id: "evt_replied",
     type: "permission.replied",
     properties: { sessionID: "ses_1", requestID: "per_1", reply: "once" },
   } as SdkEvent)
-  await waitFor(() => !waitingLabelOf("ses_1"), "approval cleared")
-  expect(document.querySelector('[data-lane="working"] [data-session-id="ses_1"]')).not.toBeNull()
+  await waitFor(() => statusOf("ses_1") === labels.running, "approval cleared")
+  expect(document.querySelector('[data-collection="working"] [data-session-id="ses_1"]')).not.toBeNull()
 })
 
 test("question.asked and question.replied move the same way", async () => {
-  const { client, stream } = createBoardClient({ sessions: [session("ses_1", "One")] })
+  const { client, stream } = createIslandClient({ sessions: [session("ses_1", "One")] })
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_1"]'))
 
   stream.push({ id: "evt_question", type: "question.asked", properties: question("q_1", "ses_1") } as SdkEvent)
-  await waitFor(() => waitingLabelOf("ses_1") === labels.awaitingAnswer, "pending question")
-  expect(document.querySelector('[data-lane="working"] [data-session-id="ses_1"]')).not.toBeNull()
+  hoverTab("working")
+  await waitFor(() => statusOf("ses_1") === labels.awaitingAnswer, "pending question")
+  expect(document.querySelector('[data-collection="working"] [data-session-id="ses_1"]')).not.toBeNull()
 
   stream.push({
     id: "evt_question_replied",
     type: "question.replied",
     properties: { sessionID: "ses_1", requestID: "q_1", answers: [["Yes"]] },
   } as SdkEvent)
-  await waitFor(() => !!document.querySelector('[data-lane="idle"] [data-session-id="ses_1"]'), "back to idle")
+  hoverTab("idle")
+  await waitFor(() => !!document.querySelector('[data-collection="idle"] [data-session-id="ses_1"]'), "back to idle")
 })
 
 test("a session stays working until its last pending permission is answered", async () => {
-  const { client, stream } = createBoardClient({
+  const { client, stream } = createIslandClient({
     sessions: [session("ses_1", "One")],
     permissions: [permission("per_1", "ses_1"), permission("per_2", "ses_1")],
   })
   mount(client)
-  await waitFor(() => waitingLabelOf("ses_1") === labels.awaitingApproval, "initial pending approval")
+  hoverTab("working")
+  await waitFor(() => statusOf("ses_1") === labels.awaitingApproval, "initial pending approval")
 
   stream.push({
     id: "evt_reply_one",
@@ -464,14 +529,18 @@ test("a session stays working until its last pending permission is answered", as
     properties: { sessionID: "ses_1", requestID: "per_1", reply: "once" },
   } as SdkEvent)
   await Bun.sleep(40)
-  expect(waitingLabelOf("ses_1")).toBe(labels.awaitingApproval)
+  expect(statusOf("ses_1")).toBe(labels.awaitingApproval)
 
   stream.push({
     id: "evt_reply_two",
     type: "permission.replied",
     properties: { sessionID: "ses_1", requestID: "per_2", reply: "once" },
   } as SdkEvent)
-  await waitFor(() => !!document.querySelector('[data-lane="idle"] [data-session-id="ses_1"]'), "returns to history")
+  hoverTab("idle")
+  await waitFor(
+    () => !!document.querySelector('[data-collection="idle"] [data-session-id="ses_1"]'),
+    "returns to history",
+  )
 })
 
 test("initial snapshot and live replies roll a sibling worktree's child activity up to the root", async () => {
@@ -502,14 +571,22 @@ test("initial snapshot and live replies roll a sibling worktree's child activity
   } as unknown as OpencodeClient
   cleanups.push(
     render(
-      () => <WorkbenchBoard client={client} projectID={projectID} directory={directory} directories={[sibling]} />,
+      () => (
+        <WorkbenchSessionIsland
+          preload
+          client={client}
+          projectID={projectID}
+          directory={directory}
+          directories={[sibling]}
+        />
+      ),
       document.body,
     ),
   )
-  const lane = (name: string) => document.querySelector(`[data-lane="${name}"] [data-session-id="${root.id}"]`)
-  await waitFor(() => waitingLabelOf(root.id) === labels.awaitingApproval, "child approval reaches the root")
+  hoverTab("working")
+  const lane = (name: string) => document.querySelector(`[data-collection="${name}"] [data-session-id="${root.id}"]`)
+  await waitFor(() => statusOf(root.id) === labels.awaitingApproval, "child approval reaches the root")
   expect(lane("working")).not.toBeNull()
-  document.querySelector<HTMLButtonElement>('[data-action="home-activity"]')!.click()
   expect(document.querySelector(".workbench-island-list small")?.textContent).toBe(labels.awaitingApproval)
   stream.push(
     {
@@ -522,6 +599,7 @@ test("initial snapshot and live replies roll a sibling worktree's child activity
   await waitFor(() => document.querySelector(".workbench-island-list small")?.textContent === labels.running)
   expect(lane("working")).not.toBeNull()
   stream.push({ id: "child_idle", type: "session.idle", properties: { sessionID: child.id } } as SdkEvent, sibling)
+  hoverTab("idle")
   await waitFor(() => !!lane("idle"), "child finished")
 })
 
@@ -553,6 +631,7 @@ test("a snapshot in flight cannot overwrite sessions or statuses that arrived wh
     },
   } as unknown as OpencodeClient
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_1"]'), "initial row")
 
   // The first SSE connection must fetch again: its subscription did not protect the initial snapshot.
@@ -577,8 +656,9 @@ test("a snapshot in flight cannot overwrite sessions or statuses that arrived wh
   secondStatus.resolve({ data: {} })
 
   await waitFor(() => !!document.querySelector('[data-session-id="ses_2"]'), "buffered session survives snapshot")
+  hoverTab("working")
   await waitFor(
-    () => !!document.querySelector('[data-lane="working"] [data-session-id="ses_1"]'),
+    () => !!document.querySelector('[data-collection="working"] [data-session-id="ses_1"]'),
     "buffered status survives snapshot",
   )
 })
@@ -604,10 +684,14 @@ test("an in-flight snapshot from the previous project cannot land after the swit
 
   const [project, setProject] = createSignal("proj_1")
   cleanups.push(
-    render(() => <WorkbenchBoard client={client} directory={directory} projectID={project()} />, document.body),
+    render(
+      () => <WorkbenchSessionIsland preload client={client} directory={directory} projectID={project()} />,
+      document.body,
+    ),
   )
   await waitFor(() => calls === 1, "first snapshot")
   setProject("proj_2")
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_new"]'), "second snapshot")
   pending.resolve({ data: [session("ses_old", "Old", { projectID: "proj_1" })] })
   await Bun.sleep(30)
@@ -616,15 +700,16 @@ test("an in-flight snapshot from the previous project cannot land after the swit
   expect(document.querySelector('[data-session-id="ses_new"]')).not.toBeNull()
 })
 
-test("a failed action keeps the card and surfaces the action error", async () => {
-  const { client } = createBoardClient({ sessions: [session("ses_live", "Live")] })
+test("a failed action keeps the session and surfaces the action error", async () => {
+  const { client } = createIslandClient({ sessions: [session("ses_live", "Live")] })
   ;(client.session.update as unknown as () => Promise<unknown>) = async () => {
     throw new Error("boom")
   }
   mount(client)
+  hoverTab("idle")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_live"]'))
 
-  document.querySelector<HTMLButtonElement>('[data-action="home-archive"][data-session-id="ses_live"]')!.click()
-  await waitFor(() => !!document.querySelector(".workbench-home-board-alert"))
+  document.querySelector<HTMLButtonElement>('[data-session-id="ses_live"] [data-action="island-archive"]')!.click()
+  await waitFor(() => !!document.querySelector('.workbench-island-popover [role="alert"]'))
   expect(document.querySelector('[data-session-id="ses_live"]')).not.toBeNull()
 })

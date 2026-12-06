@@ -674,6 +674,55 @@ test("recent links keep their rows across session switches and a collapsed rail"
   expect(recents()?.querySelector('[data-rail-session="ses_alpha"]') === relinked).toBe(true)
 })
 
+test("the header searches the project selected on Code home and releases its shortcut when leaving Code", async () => {
+  const other = { id: "proj_other", worktree: "/workspace/other", name: "Other project" }
+  const otherRow = {
+    ...sessions[0],
+    id: "ses_other",
+    projectID: other.id,
+    directory: other.worktree,
+    title: "Other notes",
+  }
+  const client = clientFor((url) => {
+    if (url.pathname === "/project") return Response.json([project, other])
+    if (url.pathname === "/global/event") return openStream(url)
+    if (url.pathname === "/session") return Response.json([...sessions, otherRow])
+    if (url.pathname === "/session/status") return Response.json({})
+    if (url.pathname === "/session/" + otherRow.id) return Response.json(otherRow)
+    return emptyFallback(url)
+  })
+  renderShell(client)
+  const islands = () => document.querySelectorAll(".gui-v2-header .workbench-island")
+  const idle = () => document.querySelector<HTMLButtonElement>("[data-island-tab=idle]")
+  const search = () => document.querySelector<HTMLInputElement>("[data-slot=island-search]")
+  const shortcut = () => new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true })
+  await waitFor(() => idle()?.querySelector("b")?.textContent === String(sessions.length))
+  expect(islands()).toHaveLength(1)
+  openHomeProjects()
+  const option = () => document.querySelector<HTMLButtonElement>(`[data-home-project-id="${other.id}"]`)
+  await waitFor(() => !!option())
+  option()!.click()
+  await waitFor(() => idle()?.querySelector("b")?.textContent === "1")
+  document.dispatchEvent(shortcut())
+  await waitFor(() => !!search() && document.activeElement === search())
+  search()!.value = "notes"
+  search()!.dispatchEvent(new Event("input", { bubbles: true }))
+  const links = () =>
+    Array.from(document.querySelectorAll(".workbench-island-row a"), (link) => link.getAttribute("href"))
+  const href = `#code/${other.id}/${otherRow.id}`
+  await waitFor(() => links().includes(href))
+  expect(links()).toEqual([href])
+  go(href)
+  await waitFor(() => !search() && islands().length === 1)
+  go(`#code/${other.id}`)
+  await waitFor(() => !!document.querySelector('[data-workspace="code"]') && islands().length === 1)
+  expect(document.dispatchEvent(shortcut())).toBe(false)
+  await waitFor(() => !!search() && document.activeElement === search())
+  go("#chat")
+  await waitFor(() => islands().length === 0)
+  expect(document.dispatchEvent(shortcut())).toBe(true)
+})
+
 test("the home drafts in the project it shows, keeps each project's text, and creates once in that directory", async () => {
   const alpha = { id: "proj_alpha", worktree: "/workspace/alpha", name: "Alpha project" }
   const beta = { id: "proj_beta", worktree: "/workspace/beta", name: "Beta project" }

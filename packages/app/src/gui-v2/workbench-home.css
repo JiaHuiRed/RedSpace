@@ -21,12 +21,9 @@
   --wb-ink: light-dark(#282528, #f3edf1);
   --wb-muted: light-dark(#6b6467, #bbb2b8);
   --wb-red: light-dark(#a83249, #ff91a1);
-  --wb-working: light-dark(#397e75, #83c9bb);
-  --wb-attention: light-dark(#9b6719, #e4b76d);
-  --wb-idle: light-dark(#72737c, #b8b7c3);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(350px, 32%);
-  grid-template-areas: "compose usage" "board board";
+  grid-template-areas: "compose usage";
   gap: clamp(28px, 3.7vh, 44px) clamp(18px, 1.6vw, 30px);
   align-items: start;
   padding-block: 0 20px;
@@ -238,18 +235,19 @@
   container-type: inline-size;
   align-self: stretch;
 }
-.workbench-home-board-view {
-  grid-area: board;
-  min-width: 0;
-}
 .workbench-home:not(:has(.workbench-home-usage)) {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "compose";
 }
+@container gui-v2-split (min-width: 901px) {
+  .gui-v2-main[data-home][data-workspace="code"]:has(.workbench-home) {
+    padding-block-start: clamp(36px, calc(36dvh - 194px), 300px);
+  }
+}
 @container gui-v2-split (max-width: 900px) {
   .workbench-home {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "compose" "usage" "board";
+    grid-template-areas: "compose" "usage";
     gap: 22px;
   }
 }

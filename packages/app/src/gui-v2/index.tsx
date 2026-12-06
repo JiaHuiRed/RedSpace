@@ -25,7 +25,7 @@ import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { WorkspaceSplit } from "./workspace-split"
 import { workspaceAppearance } from "./workspace-settings-state"
-import type { HomeDraftTarget } from "./workbench-home-data"
+import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
@@ -41,8 +41,8 @@ import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
 
-const ProjectBoard = lazy(() =>
-  import("./workbench-home-board").then(({ WorkbenchBoard }) => ({ default: WorkbenchBoard })),
+const SessionIsland = lazy(() =>
+  import("./workbench-session-island").then(({ WorkbenchSessionIsland }) => ({ default: WorkbenchSessionIsland })),
 )
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
@@ -344,7 +344,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       if (readHandoff === read) readHandoff = undefined
     }
   }
-  const [homeTarget, setHomeTarget] = createSignal<HomeDraftTarget>()
+  const [homeSelection, setHomeSelection] = createSignal<WorkbenchSelection>()
+  const homeTarget = () => homeSelection()?.target
   const [readerDirectory, setReaderDirectory] = createSignal<string>()
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
@@ -445,6 +446,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const value = connection()
     return value.status === "ready" ? value.client : undefined
   }
+  const islandScope = createMemo(() => {
+    if (mode() !== "code") return
+    const source = client()
+    const project = codeHome() ? homeSelection()?.project : owner()
+    if (!source || !project) return
+    const selected = codeHome() ? homeTarget()?.directory : route().sessionID && (draftDirectory() ?? readerDirectory())
+    const directories = project.sandboxes ?? []
+    return {
+      client: source,
+      projectID: project.id,
+      directory: (project.id === "global" && selected) || project.directory,
+      directories: selected ? [...directories, selected] : directories,
+    }
+  })
 
   function owns(target: ProductMode, run: { controller: AbortController }) {
     return !disposed && active === run && !run.controller.signal.aborted && mode() === target
@@ -642,15 +657,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
-          <Show when={mode() === "code" && owner() && !!route().sessionID && client()}>
-            {(source) => (
+          <Show when={islandScope()}>
+            {(scope) => (
               <Suspense>
-                <ProjectBoard
-                  islandOnly
-                  client={source()}
-                  projectID={owner()!.id}
-                  directory={owner()!.directory}
-                  directories={owner()!.sandboxes}
+                <SessionIsland
+                  {...scope()}
+                  preload={codeHome()}
                   currentSessionID={route().sessionID}
                   onUnauthorized={() => setList({ status: "unauthorized" })}
                 />
@@ -832,7 +844,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}
                                   rememberFolder={(id, directory) => rememberFolder(props.serverKey, id, directory)}
                                   registerHandoff={registerHandoff}
-                                  onTarget={setHomeTarget}
+                                  onSelection={setHomeSelection}
                                   onUnauthorized={() => setList({ status: "unauthorized" })}
                                 />
                               </Suspense>

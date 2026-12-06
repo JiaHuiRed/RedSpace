@@ -1,0 +1,280 @@
+.workbench-island {
+  -webkit-app-region: no-drag;
+  position: relative;
+  isolation: isolate;
+  z-index: 3;
+  max-width: 100%;
+  color: #fff8f5;
+}
+.workbench-island-bar {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  max-width: 100%;
+  border: 1px solid #ffffff25;
+  border-radius: 999px;
+  background: linear-gradient(155deg, #343039, #211e25);
+  box-shadow: 0 3px 8px #1e152321;
+}
+.workbench-island-bar [data-component="seal-icon"] {
+  display: block;
+  width: 23px;
+  height: 23px;
+  margin: 0 5px 0 3px;
+  flex: none;
+}
+.workbench-island-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 29px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #e5dce3;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.workbench-island-bar button b {
+  min-width: 1ch;
+  color: #c3b7c1;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.workbench-island-bar button[data-pending] b {
+  color: #f2cb93;
+}
+.workbench-island-bar button[aria-expanded="true"] {
+  background: #ffffff1b;
+  color: #fff8f5;
+}
+.workbench-island :is(button, a):focus-visible {
+  outline: 2px solid #f2cb93;
+  outline-offset: -2px;
+}
+.workbench-island[data-open] .workbench-island-bar {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.workbench-island-popover {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: max(100%, min(400px, calc(100vw - 20px)));
+  box-sizing: border-box;
+  padding: 42px 8px 8px;
+  border: 1px solid #ffffff2b;
+  border-radius: 20px;
+  background: linear-gradient(155deg, #343039, #211e25);
+  color: #fff8f5;
+  box-shadow: 0 12px 30px #16101940;
+  transform-origin: 20px 16px;
+}
+.workbench-island-list {
+  max-height: min(37dvh, 310px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-top: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: #6d6370 transparent;
+}
+.workbench-island-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 10px;
+  padding-inline-end: 5px;
+}
+.workbench-island-row:is(:hover, :focus-within) {
+  background: #ffffff10;
+}
+.workbench-island-row a {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 39px;
+  padding: 5px 6px 5px 9px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 13px;
+}
+.workbench-island-row a > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: #9a949f;
+}
+[data-collection="working"] .workbench-island-row a > i {
+  background: #88d6ba;
+}
+.workbench-island-list a[data-waiting] > i {
+  background: #efbb76;
+}
+.workbench-island-entry {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.workbench-island-entry strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 520;
+}
+.workbench-island-entry small {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  color: #c9bec9;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.workbench-island-diff {
+  display: inline-flex;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  color: #96d2bc;
+}
+.workbench-island-diff > :last-child {
+  color: #eea9ae;
+}
+.workbench-island-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 3px;
+  padding: 5px 7px;
+  min-height: 34px;
+  color: #c9bec9;
+  border-block: 1px solid #ffffff24;
+}
+.workbench-island-search:focus-within {
+  border-bottom-color: #edbd91;
+}
+.workbench-island-search input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff8f5;
+  color-scheme: dark;
+  font: inherit;
+  font-size: 13px;
+}
+.workbench-island-search input::placeholder {
+  color: #c1b6c0;
+}
+.workbench-island-search kbd {
+  border: 1px solid #ffffff29;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.workbench-island-group {
+  margin: 6px 9px 1px;
+  color: #c9bec9;
+  font-size: 11px;
+}
+.workbench-island-row a[data-waiting] [data-slot="island-row-status"] {
+  color: #efcb91;
+}
+.workbench-island-action,
+.workbench-island-message button {
+  flex: none;
+  min-height: 28px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #ccbfca;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.workbench-island-action:is(:hover, :focus-visible),
+.workbench-island-message button {
+  background: #ffffff19;
+  color: #fff8f5;
+}
+.workbench-island-action:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+.workbench-island-message {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  color: #d4cbd2;
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workbench-island-popover {
+    animation: workbench-island-open 170ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes workbench-island-open {
+    from {
+      opacity: 0;
+      transform: scale(0.94, 0.87);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+.gui-v2-header:has(.workbench-island) {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.gui-v2-header:has(.workbench-island) .gui-v2-header-end {
+  justify-self: end;
+}
+.gui-v2-header .workbench-island-popover {
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  transform-origin: center 16px;
+}
+.workbench-island-row a[aria-current="page"] strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 590px) {
+  .gui-v2-header:has(.workbench-island) {
+    grid-template-columns: 1fr auto;
+    gap: 4px;
+  }
+  .gui-v2-header:has(.workbench-island) .gui-v2-header-end {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .workbench-island {
+    justify-self: center;
+    grid-column: 1 / -1;
+  }
+}
