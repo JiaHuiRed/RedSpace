@@ -1300,3 +1300,31 @@
 .gui-v2-terminal-error[hidden] {
   display: none;
 }
+
+/* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
+.gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.gui-v2-catalog li {
+  position: relative;
+}
+
+.gui-v2-companion-create {
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong-base, rgba(0, 0, 0, 0.2));
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gui-v2-companion-create:hover {
+  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+}

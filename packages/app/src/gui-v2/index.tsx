@@ -30,6 +30,7 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { CompanionCreate, CompanionMenu } from "./companion-actions"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
   WorkspaceSessions,
@@ -132,8 +133,10 @@ function Loading() {
   )
 }
 
-function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[] }) {
+function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[]; client?: OpencodeClient }) {
   const [query, setQuery] = createSignal("")
+  // 伙伴改名后先认本地结果，等服务端下次列目录再以服务端为准。
+  const [renamed, setRenamed] = createSignal<Record<string, string>>({})
   let search!: HTMLInputElement
   const matches = createMemo(() => filterWorkspaceCatalog(props.items, query()))
   const open = (entry: WorkspaceEntry) => workspaceHref(props.mode, entry.id)
@@ -169,6 +172,13 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[] 
             }}
           />
         </label>
+        <Show when={props.mode === "chat" && props.client}>
+          <CompanionCreate
+            client={props.client!}
+            onCreated={(id) => (location.hash = workspaceHref("chat", id))}
+            onError={(message) => setQuery(message)}
+          />
+        </Show>
       </div>
       <Show
         when={matches().length}
@@ -203,11 +213,19 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[] 
                     />
                   </span>
                   <span class="gui-v2-entry-copy">
-                    <span class="gui-v2-item-title">{item.title}</span>
+                    <span class="gui-v2-item-title">{renamed()[item.id] ?? item.title}</span>
                     <span class="gui-v2-item-detail">{item.detail}</span>
                   </span>
                   <Icon name="chevron-right" class="gui-v2-entry-chevron" />
                 </a>
+                <Show when={props.mode === "chat" && props.client}>
+                  <CompanionMenu
+                    client={props.client!}
+                    companionID={item.id}
+                    name={renamed()[item.id] ?? item.title}
+                    onRenamed={(name) => setRenamed((current) => ({ ...current, [item.id]: name }))}
+                  />
+                </Show>
               </li>
             )}
           </For>
@@ -846,7 +864,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                               fallback={
                                 <Show
                                   when={items().length === 0}
-                                  fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
+                                  fallback={<WorkspaceDirectory mode={mode()} items={items()} client={client()} />}
                                 >
                                   <p class="gui-v2-state" data-state="empty">
                                     {empty()}
