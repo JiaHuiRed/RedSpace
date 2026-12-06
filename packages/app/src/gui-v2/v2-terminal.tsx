@@ -47,7 +47,7 @@ export function V2Terminal(props: {
     if (!ptyID) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     lastSize = { cols, rows }
-    void props.client.pty.update({ ptyID, size: { cols, rows } }).catch(() => {
+    void props.client.pty.update({ ptyID, directory: props.directory, size: { cols, rows } }).catch(() => {
       // 尺寸同步失败不影响继续输入；下一次 resize 会重试。
     })
   }
@@ -172,7 +172,7 @@ export function V2Terminal(props: {
     socket = undefined
     fit?.dispose?.()
     term?.dispose()
-    if (ptyID) void props.client.pty.remove({ ptyID }).catch(() => undefined)
+    if (ptyID) void props.client.pty.remove({ ptyID, directory: props.directory }).catch(() => undefined)
   })
 
   return (

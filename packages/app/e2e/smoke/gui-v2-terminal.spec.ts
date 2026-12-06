@@ -52,7 +52,8 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
   await page.route(
     (url) => url.port === PORT && /^\/pty\/[^/]+$/.test(url.pathname),
     async (route) => {
-      calls.push({ method: route.request().method(), path: new URL(route.request().url()).pathname })
+      const target = new URL(route.request().url())
+      calls.push({ method: route.request().method(), path: target.pathname + target.search })
       if (route.request().method() === "DELETE") return json(route, true)
       return json(route, { id: "pty_smoke" })
     },
@@ -68,5 +69,13 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
 
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(page.locator('[data-slot="terminal"]')).toHaveCount(0)
-  await expect.poll(() => calls.some((call) => call.method === "DELETE" && call.path === "/pty/pty_smoke")).toBe(true)
+  // 关闭必须带上 directory，否则服务端按目录索引找不到这条 pty，shell 会残留。
+  await expect
+    .poll(() =>
+      calls.some(
+        (call) =>
+          call.method === "DELETE" && call.path.startsWith("/pty/pty_smoke") && call.path.includes("directory="),
+      ),
+    )
+    .toBe(true)
 })
