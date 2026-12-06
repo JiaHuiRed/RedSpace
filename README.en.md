@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.0.0/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.1.0/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedCode)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -30,7 +30,7 @@ From the repository root, run the command for the interface you want:
 | Terminal (TUI) | `bun dev`             |
 | Desktop (GUI)  | `bun run dev:desktop` |
 
-**Try the new 1.0 workbench on Windows:** From the repository root, run `bun run --cwd packages/desktop build` and then `bun run --cwd packages/desktop package:v2-preview`. Open `packages/desktop/dist/gui-v2-preview/Start-V2.cmd`. Start a conversation from Home, see usage and sessions that need your attention, and open HTML output or a subagent beside the conversation. The standard desktop launcher still opens V1. See the [migration checklist](docs/plans/2026-12-04-gui-v2.md) for remaining gaps.
+**New workbench:** The desktop app opens the new workbench by default: start a conversation from Home, see usage and sessions that need your attention, and open HTML output or a subagent beside the conversation. To use the old interface, launch the desktop app with `--gui-v1`. See the [migration checklist](docs/plans/2026-12-04-gui-v2.md) for what has moved and what remains before the old interface is retired.
 
 Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模型) (instructions in Chinese). RedSpace does not include model credits. If you use an API key, keep it in `~/.redcode/redcode.local.jsonc` on your machine and out of Git.
 
