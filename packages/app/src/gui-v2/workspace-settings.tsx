@@ -1,4 +1,5 @@
 import { ReminderSettingsPanel } from "@/components/settings-reminders"
+import type { DesktopLifecycle, DesktopUpdate } from "./desktop-lifecycle"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
@@ -66,7 +67,11 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
 // V1 preference storage for the whole V2 window: the same settings.v3 key and
 // media file, the same theme keys, and the same theme CSS application. It does
 // not mount the V1 app, its router or its event stream.
-export function WorkspaceSettings(props: { client?: OpencodeClient; expanded: boolean; closeRail: () => void }) {
+type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate">
+
+export function WorkspaceSettings(
+  props: DesktopUpdates & { client?: OpencodeClient; expanded: boolean; closeRail: () => void },
+) {
   setWorkspaceKeybinds("loading")
   onCleanup(() => setWorkspaceKeybinds(undefined))
   const [section, setSection] = createSignal<WorkspaceSettingsSection>()
@@ -108,6 +113,8 @@ export function WorkspaceSettings(props: { client?: OpencodeClient; expanded: bo
             {(current) => (
               <SettingsDialog
                 section={current()}
+                checkDesktopUpdate={props.checkDesktopUpdate}
+                installDesktopUpdate={props.installDesktopUpdate}
                 client={props.client}
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
@@ -159,6 +166,7 @@ function SettingsBridge() {
   // transcript rows update when a soul avatar changes. A bound soul without a
   // saved image keeps its id and never borrows the global assistant avatar.
   onMount(() => {
+    workspaceSettingsActions.notificationEnabled = (kind) => settings.notifications[kind]()
     workspaceSettingsActions.setScheme = (next) => theme.setColorScheme(next)
     workspaceSettingsActions.setTheme = (id) => theme.setTheme(id)
     workspaceSettingsActions.loadThemes = () => {
@@ -189,6 +197,7 @@ function SettingsBridge() {
   })
 
   onCleanup(() => {
+    workspaceSettingsActions.notificationEnabled = () => false
     setWorkspaceAssistantResolver(undefined)
     workspaceSettingsActions.setScheme = () => {}
     workspaceSettingsActions.setTheme = () => {}
@@ -318,16 +327,19 @@ function SchemeStrip(props: { vertical?: boolean; onPick?: () => void }) {
   )
 }
 
-function SettingsDialog(props: {
-  section: WorkspaceSettingsSection
-  client?: OpencodeClient
-  connectIntent: boolean
-  onConnectHandled: () => void
-  onNavigate: (section: WorkspaceSettingsSection) => void
-  onClose: () => void
-}) {
+function SettingsDialog(
+  props: DesktopUpdates & {
+    section: WorkspaceSettingsSection
+    client?: OpencodeClient
+    connectIntent: boolean
+    onConnectHandled: () => void
+    onNavigate: (section: WorkspaceSettingsSection) => void
+    onClose: () => void
+  },
+) {
   const language = useLanguage()
   let dialog!: HTMLDialogElement
+  let pressedBackdrop = false
   onMount(() => {
     if (!dialog.open) dialog.showModal()
   })
@@ -337,8 +349,12 @@ function SettingsDialog(props: {
       class="gui-v2-settings"
       aria-labelledby="gui-v2-settings-title"
       onClose={() => props.onClose()}
+      onPointerDown={(event) => {
+        pressedBackdrop = event.target === event.currentTarget
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) dialog.close()
+        if (pressedBackdrop && event.target === event.currentTarget) dialog.close()
+        pressedBackdrop = false
       }}
     >
       <header class="gui-v2-settings-head">
@@ -377,7 +393,13 @@ function SettingsDialog(props: {
               </Show>
             </Match>
             <Match when={props.section === "general"}>
-              <GeneralSection />
+              <GeneralSection desktop={!!props.checkDesktopUpdate} />
+              <Show when={props.checkDesktopUpdate}>
+                <DesktopUpdateSettings
+                  checkDesktopUpdate={props.checkDesktopUpdate}
+                  installDesktopUpdate={props.installDesktopUpdate}
+                />
+              </Show>
             </Match>
             <Match when={props.section === "appearance"}>
               <AppearanceSection />
@@ -415,8 +437,61 @@ function SettingsDialog(props: {
   )
 }
 
-function GeneralSection() {
+function DesktopUpdateSettings(props: DesktopUpdates) {
+  const [busy, setBusy] = createSignal(false)
+  const [result, setResult] = createSignal<DesktopUpdate>()
+  const [installFailed, setInstallFailed] = createSignal(false)
+  async function check() {
+    if (busy() || !props.checkDesktopUpdate) return
+    setBusy(true)
+    setInstallFailed(false)
+    try {
+      setResult(await props.checkDesktopUpdate())
+    } catch {
+      setResult({ available: false, status: "failed" })
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function install() {
+    if (busy() || !result()?.available || !props.installDesktopUpdate) return
+    setBusy(true)
+    try {
+      setInstallFailed(!(await props.installDesktopUpdate()))
+    } catch {
+      setInstallFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div class="gui-v2-settings-section" data-slot="desktop-updates">
+      <h3>{t("desktop.update.title")}</h3>
+      <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void check()}>
+        {t("desktop.update.check")}
+      </button>
+      <Show when={result()}>
+        {(checked) => (
+          <p role="status">
+            {t(`desktop.update.${checked().status}`)} {checked().version}
+          </p>
+        )}
+      </Show>
+      <Show when={result()?.available && props.installDesktopUpdate}>
+        <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void install()}>
+          {t("desktop.update.install")}
+        </button>
+      </Show>
+      <Show when={installFailed()}>
+        <p role="alert">{t("desktop.update.installFailed")}</p>
+      </Show>
+    </div>
+  )
+}
+
+function GeneralSection(props: { desktop: boolean }) {
   const language = useLanguage()
+  const { notifications } = useSettings()
   const [error, setError] = createSignal<string>()
   let fileInput: HTMLInputElement | undefined
   const readAvatar = (file: File | undefined) => {
@@ -439,6 +514,34 @@ function GeneralSection() {
   return (
     <div class="gui-v2-settings-section">
       <h3>{language.t("settings.tab.general")}</h3>
+      <Show when={props.desktop}>
+        <div class="gui-v2-settings-row">
+          <label>
+            <input
+              type="checkbox"
+              checked={notifications.agent()}
+              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
+            />{" "}
+            {t("desktop.notify.general")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={notifications.permissions()}
+              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
+            />{" "}
+            {t("desktop.notify.approval")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={notifications.errors()}
+              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
+            />{" "}
+            {t("desktop.notify.error")}
+          </label>
+        </div>
+      </Show>
       <label class="gui-v2-settings-field">
         <span>{language.t("settings.general.row.displayName.title")}</span>
         <input

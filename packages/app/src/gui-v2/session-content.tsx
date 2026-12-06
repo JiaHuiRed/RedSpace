@@ -29,6 +29,8 @@ const local = {
     image: "Image",
     preview: "Preview",
     previewLoading: "Loading preview…",
+    original: "View original",
+    originalFailed: "Could not load the original image.",
     previewFailed: "Preview unavailable.",
     previewClose: "Close preview",
     profile: "Edit your profile",
@@ -39,6 +41,8 @@ const local = {
     image: "图片",
     preview: "预览",
     previewLoading: "正在加载预览…",
+    original: "查看原图",
+    originalFailed: "原图加载失败。",
     previewFailed: "无法加载预览。",
     previewClose: "关闭预览",
     profile: "编辑我的头像和显示名",
@@ -49,6 +53,8 @@ const local = {
     image: "画像",
     preview: "プレビュー",
     previewLoading: "プレビューを読み込み中…",
+    original: "元画像を表示",
+    originalFailed: "元画像を読み込めませんでした。",
     previewFailed: "プレビューを読み込めませんでした。",
     previewClose: "プレビューを閉じる",
     profile: "プロフィールを編集",
@@ -224,6 +230,7 @@ function AttachmentReference(props: {
   const available = () => (props.tool ? source() === "tool" : source() === "data")
   const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
   const [src, setSrc] = createSignal<string>()
+  const [original, setOriginal] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")
   let objectUrl: string | undefined
   // 一次只认领一个在途请求：关闭/卸载即作废，迟到的响应不得再建 Blob URL 或改状态。
   let controller: AbortController | undefined
@@ -238,6 +245,7 @@ function AttachmentReference(props: {
     objectUrl = undefined
     setSrc(undefined)
     setState("idle")
+    setOriginal("idle")
   }
 
   onCleanup(() => {
@@ -254,19 +262,26 @@ function AttachmentReference(props: {
       setState("ready")
       return
     }
+    await load(false)
+  }
+
+  async function load(full: boolean) {
+    const tool = props.tool
+    if (!tool || controller) return
     const current = ++generation
     const pending = new AbortController()
     controller = pending
-    setState("loading")
+    if (full) setOriginal("loading")
+    else setState("loading")
     const result = await props.client.session
       .toolAttachment(
         {
           sessionID: props.sessionID,
-          messageID: props.tool.messageID,
-          partID: props.tool.partID,
-          index: String(props.tool.index),
+          messageID: tool.messageID,
+          partID: tool.partID,
+          index: String(tool.index),
           directory: props.directory,
-          variant: "thumbnail",
+          ...(full ? {} : { variant: "thumbnail" as const }),
         },
         { throwOnError: false, signal: pending.signal },
       )
@@ -276,12 +291,16 @@ function AttachmentReference(props: {
     if (disposed || current !== generation) return
     controller = undefined
     const data = result?.data
-    if (!(data instanceof Blob) || !data.type.startsWith("image/")) return setState("failed")
-    const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(data) : undefined
-    if (!url) return setState("failed")
+    const url =
+      data instanceof Blob && data.type.startsWith("image/") && typeof URL.createObjectURL === "function"
+        ? URL.createObjectURL(data)
+        : undefined
+    if (!url) return full ? setOriginal("failed") : setState("failed")
+    if (objectUrl) URL.revokeObjectURL(objectUrl)
     objectUrl = url
     setSrc(url)
-    setState("ready")
+    if (full) setOriginal("ready")
+    else setState("ready")
   }
 
   return (
@@ -302,10 +321,26 @@ function AttachmentReference(props: {
             {state() === "loading" ? text("previewLoading") : text("preview")}
           </button>
         </Show>
+        <Show when={props.tool && state() === "ready" && original() !== "ready"}>
+          <button
+            type="button"
+            class="session-content-attachment-toggle"
+            data-action="original-attachment"
+            disabled={original() === "loading"}
+            onClick={() => void load(true)}
+          >
+            {original() === "loading" ? text("previewLoading") : text("original")}
+          </button>
+        </Show>
       </span>
       <Show when={state() === "failed"}>
         <span class="session-content-attachment-error" role="status">
           {text("previewFailed")}
+        </span>
+      </Show>
+      <Show when={original() === "failed"}>
+        <span class="session-content-attachment-error" role="status">
+          {text("originalFailed")}
         </span>
       </Show>
       <Show when={src()}>

@@ -2245,6 +2245,12 @@ it.instance("delivers a queued message retained behind a completed compaction bo
     expect((yield* llm.inputs).every((input) => JSON.stringify(input).includes("queued before compaction"))).toBe(true)
     expect(JSON.stringify((yield* llm.inputs)[1])).toContain("retained queue tool result")
     expect(result.info.role === "assistant" && result.info.parentID).toBe(queued.id)
+    const streaming = yield* MessageV2.filterCompactedEffect(chat.id)
+    const estimated = MessageV2.filterCompacted(MessageV2.stream(chat.id))
+    expect(estimated.map((message) => message.info.id)).toEqual(streaming.map((message) => message.info.id))
+    expect(estimated.flatMap((message) => message.parts).some((part) =>
+      part.type === "tool" && part.state.status === "completed" && part.state.output.includes("retained queue tool result")
+    )).toBe(true)
     expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id }))).toBe("delivered")
   }),
 )

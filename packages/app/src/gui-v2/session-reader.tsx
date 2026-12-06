@@ -71,7 +71,13 @@ import {
 import { readPersistedDraftValue } from "./draft-storage"
 import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
 import { setSessionArchived } from "./session-archive"
-import { isTypingKey, matchesSendShortcut, shortcutAria, shortcutLabel, workspaceSendBinding } from "./workspace-shortcuts"
+import {
+  isTypingKey,
+  matchesSendShortcut,
+  shortcutAria,
+  shortcutLabel,
+  workspaceSendBinding,
+} from "./workspace-shortcuts"
 import { t } from "./strings"
 import "./session-reader.css"
 
@@ -1865,28 +1871,51 @@ export function SessionReader(props: SessionReaderProps) {
     if (draftElement) props.onEditorReady?.(draftElement)
     if (props.registerHandoff)
       onCleanup(
-        props.registerHandoff(() => {
-          flushDraft()
-          const files = attachments.files()
-          const savedFiles = files.length
-            ? readComposerFiles(readPersistedDraftValue(attachmentsKey), props.directory)
-            : []
-          const pending = unconfirmed()
-          const stored = readUnconfirmed(unconfirmedKey, props.directory)
-          const sessionID = liveSessionID ?? prepared()?.id
-          return {
-            hasDraft: !!draft || files.length > 0 || attachments.busy() || hasNotes(),
-            hasUnconfirmed: !!(pending || stored),
-            saved:
-              !draftDirty &&
-              (notes?.saved() ?? true) &&
-              (!draft || readPersistedDraftValue(draftKey) === draft) &&
-              !attachments.busy() &&
-              files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
-              (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
-            session: sessionID ? { directory: props.directory, sessionID } : undefined,
-          }
-        }),
+        props.registerHandoff(
+          () => {
+            flushDraft()
+            const files = attachments.files()
+            const savedFiles = files.length
+              ? readComposerFiles(readPersistedDraftValue(attachmentsKey), props.directory)
+              : []
+            const pending = unconfirmed()
+            const stored = readUnconfirmed(unconfirmedKey, props.directory)
+            const sessionID = liveSessionID ?? prepared()?.id
+            return {
+              hasDraft: !!draft || files.length > 0 || attachments.busy() || hasNotes(),
+              hasUnconfirmed: !!(pending || stored),
+              saved:
+                !draftDirty &&
+                (notes?.saved() ?? true) &&
+                (!draft || readPersistedDraftValue(draftKey) === draft) &&
+                !attachments.busy() &&
+                files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
+                (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
+              session: sessionID ? { directory: props.directory, sessionID } : undefined,
+            }
+          },
+          (targetBucket, text) => {
+            if (disposed || !props.draft || bucket !== targetBucket || !draftElement) return "not-mounted"
+            if (
+              inFlight ||
+              composing ||
+              draftElement.value ||
+              draft ||
+              attachments.files().length ||
+              attachments.busy() ||
+              hasNotes() ||
+              unconfirmed() ||
+              readUnconfirmed(unconfirmedKey, props.directory)
+            )
+              return "occupied"
+            draftElement.value = text
+            draftVersion++
+            setHasText(!!text.trim())
+            scheduleDraft(text)
+            flushDraft()
+            return "applied"
+          },
+        ),
       )
     // 上次未确认的发送单独存着；刷新后按稳定 ID 对账一次，失败/未知都交给显式操作。
     const stored = readUnconfirmed(unconfirmedKey, props.directory)
@@ -2338,8 +2367,8 @@ export function SessionReader(props: SessionReaderProps) {
             <button
               type="button"
               class="gui-v2-button session-reader-send"
-            data-action="send-message"
-            aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
+              data-action="send-message"
+              aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
               data-state={sending() ? "sending" : undefined}
               aria-busy={sending()}
               disabled={sending() || !sendable() || !!unconfirmed()}

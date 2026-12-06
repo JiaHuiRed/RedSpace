@@ -319,6 +319,12 @@ test("tool attachments load a bounded thumbnail through the session API only on 
     const image = view.root.querySelector<HTMLImageElement>('[data-slot="attachment-preview"]')!
     expect(image.getAttribute("src")).toBe(urls.created[0])
 
+    view.root.querySelector<HTMLButtonElement>('[data-action="original-attachment"]')!.click()
+    await waitFor(() => urls.created.length === 2, "original loaded")
+    expect(calls[1]?.params).not.toHaveProperty("variant")
+    expect(urls.revoked).toEqual([urls.created[0]])
+    expect(view.root.querySelector('[data-slot="attachment-preview"]')?.getAttribute("src")).toBe(urls.created[1])
+
     button.click()
     await waitFor(() => !view.root.querySelector('[data-slot="attachment-preview"]'), "preview closed")
     expect(urls.revoked).toEqual(urls.created)

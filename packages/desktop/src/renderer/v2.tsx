@@ -10,13 +10,14 @@
 //     `networkGeneration` / `sidecarFailure` / `displayActive`.
 // Credentials are passed to the SDK Authorization header and never logged.
 import { createSdkForServer, GuiV2Shell } from "@redcode-ai/app/gui-v2"
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { ErrorBoundary, createSignal, onCleanup, onMount } from "solid-js"
 import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
 import { platformFetch } from "./fetch"
 import { subscribeDeepLinks } from "./deep-link-listener"
 import { notifyDesktop } from "./notifications"
+import { checkUpdateForWindow, installUpdateForWindow } from "./update-bridge"
 import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarFailure } from "./host-bridge"
 
 const root = document.getElementById("root")
@@ -85,6 +86,37 @@ if (navigator.userAgent.includes("Mac")) {
   window.api.onZoomFactorChanged(inset)
 }
 
+async function checkDesktopUpdate() {
+  const config = await window.api.getWindowConfig().catch(() => ({ updaterEnabled: false }))
+  const result = await checkUpdateForWindow(config, () => window.api.checkUpdate())
+  const status =
+    result.status === "failed"
+      ? "failed"
+      : result.status === "disabled"
+        ? "disabled"
+        : result.updateAvailable
+          ? "available"
+          : "current"
+  return { status, available: result.updateAvailable, version: result.version } as const
+}
+
+async function installDesktopUpdate() {
+  const config = await window.api.getWindowConfig().catch(() => ({ updaterEnabled: false }))
+  return (await installUpdateForWindow(config, () => window.api.installUpdate())).status === "downloaded"
+}
+
+function notify(title: string, description: string, open: () => void) {
+  return notifyDesktop({
+    title,
+    description,
+    href: "workspace",
+    api: window.api,
+    document,
+    Notification,
+    handleNotificationClick: open,
+  })
+}
+
 function App() {
   // 261205 Red GUI V2 审计 F13/F14：现有 preload 已经提供 Network Service 重启通知、
   // sidecar 恢复状态与显式重启；这里只做订阅和契约映射，订阅随根组件清理。
@@ -95,6 +127,7 @@ function App() {
 
   onMount(() => {
     const api = window.api
+    if (typeof api.getPinchZoomEnabled === "function") void import("./webview-zoom")
     // 无头 e2e 的最小 window.api 只有连接、目录与附件；恢复信号按存在性接线，
     // 缺失时退化为 no-op，不影响 shell 启动。
     const offNetwork =
@@ -143,17 +176,11 @@ function App() {
       serverUrl={serverUrl()}
       connect={() => connect(setServerUrl)}
       subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
-      notifyReminder={(title, description, open) =>
-        notifyDesktop({
-          title,
-          description,
-          href: "reminders",
-          api: window.api,
-          document,
-          Notification,
-          handleNotificationClick: open,
-        })
-      }
+      notifyReminder={notify}
+      notifyTask={notify}
+      checkDesktopUpdate={checkDesktopUpdate}
+      installDesktopUpdate={installDesktopUpdate}
+      subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
       onReturn={returnToV1}
       chooseDirectory={chooseDirectory}
       musicLibrary={window.api.musicLibrary}
@@ -166,4 +193,50 @@ function App() {
   )
 }
 
-render(() => <App />, root!)
+function FatalV2Renderer(props: { error: unknown }) {
+  const [exported, setExported] = createSignal<"busy" | "failed" | "done">()
+  const zh = navigator.language.startsWith("zh")
+  onMount(() => {
+    const error = props.error instanceof Error ? props.error : undefined
+    void window.api
+      .recordFatalRendererError?.({
+        error: error ? `${error.name}: ${error.message.slice(0, 1000)}` : "Unknown renderer failure",
+        // Do not store routing, auth tokens or external draft prompts in a crash report URL.
+        url: location.origin + location.pathname,
+        version: window.api.appVersion,
+        platform: "desktop",
+      })
+      .catch(() => undefined)
+  })
+  async function exportLogs() {
+    if (exported() === "busy" || !window.api.exportDebugLogs) return
+    setExported("busy")
+    try {
+      await window.api.exportDebugLogs()
+      setExported("done")
+    } catch {
+      setExported("failed")
+    }
+  }
+  return (
+    <main style={{ padding: "2rem" }} role="alert" data-slot="v2-fatal">
+      <h1>{zh ? "RedSpace 工作台未能加载" : "The RedSpace workspace could not load"}</h1>
+      <button type="button" onClick={() => location.reload()}>
+        {zh ? "重新加载" : "Reload"}
+      </button>{" "}
+      <button type="button" disabled={exported() === "busy"} onClick={() => void exportLogs()}>
+        {zh ? "导出本机诊断日志" : "Export local diagnostics"}
+      </button>
+      <p role="status">{exported() === "failed" ? (zh ? "导出失败" : "Could not export logs") : ""}</p>
+    </main>
+  )
+}
+
+render(
+  () => (
+    <ErrorBoundary fallback={(error) => <FatalV2Renderer error={error} />}>
+      <App />
+    </ErrorBoundary>
+  ),
+  root!,
+)

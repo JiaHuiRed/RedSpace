@@ -33,11 +33,12 @@ import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
-import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff } from "./handoff"
+import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff, type SeedDraft } from "./handoff"
 import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { WorkspaceSplit } from "./workspace-split"
-import { workspaceAppearance } from "./workspace-settings-state"
+import { subscribeTaskNotifications } from "./workspace-task-notifications"
+import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
 import type { MusicLibrary } from "./music-files"
@@ -383,10 +384,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 返回 V1 只交接当前视图：Reader 上报同步事实（含未落盘输入），有内容先确认，
   // 没内容保持原来的一步返回。
   let readHandoff: (() => ReaderHandoff) | undefined
-  const registerHandoff: RegisterHandoff = (read) => {
+  let seedMountedDraft: SeedDraft | undefined
+  const registerHandoff: RegisterHandoff = (read, seed) => {
     readHandoff = read
+    seedMountedDraft = seed
     return () => {
-      if (readHandoff === read) readHandoff = undefined
+      if (readHandoff !== read) return
+      readHandoff = undefined
+      seedMountedDraft = undefined
     }
   }
   const [homeSelection, setHomeSelection] = createSignal<WorkbenchSelection>()
@@ -408,7 +413,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     }
     if (!terminal()) {
       const sdk = client()
-      const directory = codeHome() ? homeTarget()?.directory : route().sessionID ? readerDirectory() : owner()?.directory
+      const directory = codeHome()
+        ? homeTarget()?.directory
+        : route().sessionID
+          ? readerDirectory()
+          : owner()?.directory
       if (!sdk || !directory || directory === "/") return false
       setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
     }
@@ -561,10 +570,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           if (!ownsLink()) return
           const href =
             target.openProject && atRoot ? workspaceHref("code", data.id) : workspaceHref("code", data.id, draft)
-          if (!target.openProject && target.prompt && href !== location.hash) {
+          if (!target.openProject && target.prompt) {
             const bucket = newDraftKey(props.serverKey, "code", data.id, directory)
             const key = newDraftTextKey(bucket)
+            const mounted = href === location.hash ? seedMountedDraft?.(bucket, target.prompt) : undefined
             if (
+              (!mounted || mounted === "not-mounted") &&
               !readDraftText(key) &&
               !readDraftFiles(newDraftFilesKey(bucket), directory).length &&
               !readStoredSend(newDraftAttemptKey(bucket), directory)
@@ -585,6 +596,31 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const sdk = client()
     if (sdk) return createEventSource(sdk, () => props.networkGeneration)
   })
+  createEffect(
+    on([client, eventSource], ([sdk, source]) => {
+      if (!sdk || !source || !props.notifyTask) return
+      onCleanup(
+        subscribeTaskNotifications(
+          sdk,
+          source,
+          (kind) =>
+            workspaceSettingsActions.notificationEnabled(
+              kind === "approval" ? "permissions" : kind === "error" ? "errors" : "agent",
+            ),
+          (kind, session) => {
+            const ownerID = session.companionID ?? session.projectID
+            if (!ownerID) return
+            const href = workspaceHref(session.companionID ? "chat" : "code", ownerID, session.id)
+            void props
+              .notifyTask?.(t(`desktop.notify.${kind}`), session.title, () => {
+                if (!disposed && client() === sdk) location.hash = href
+              })
+              .catch(() => undefined)
+          },
+        ),
+      )
+    }),
+  )
   const islandScope = createMemo(() => {
     const source = client()
     const project = codeHome()
@@ -787,6 +823,27 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     // 已经回到 V2，上一次的 V1 提示凭条完成使命；若草稿仍在，下次返回会重新生成。
     writeGuiV2Handoff()
     window.addEventListener("hashchange", applyLocation)
+    const unsubscribeMenu = props.subscribeDesktopMenu?.((command) => {
+      if (disposed) return
+      if (command === "settings.open") {
+        window.dispatchEvent(new CustomEvent("gui-v2:settings"))
+        return
+      }
+      if (command === "session.new") {
+        document.querySelector<HTMLButtonElement>('[data-action="rail-new"]')?.click()
+        return
+      }
+      if (command === "project.open" && props.chooseDirectory && client()) {
+        const pick = props.chooseDirectory
+        void pick()
+          .then((directory) => {
+            if (!directory || disposed) return
+            const link = "redcode://open-project?" + new URLSearchParams({ directory })
+            setPendingDeepLinks((pending) => [...pending, link].slice(-32))
+          })
+          .catch(() => setLinkError(true))
+      }
+    })
     const unsubscribe = props.subscribeDeepLinks?.((urls) => {
       setLinkError(false)
       setPendingDeepLinks((pending) => [...pending, ...urls].slice(-32))
@@ -794,6 +851,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     connect()
     onCleanup(() => {
       unsubscribe?.()
+      unsubscribeMenu?.()
       linkRequest?.abort()
       window.removeEventListener("hashchange", applyLocation)
       disposed = true
@@ -891,6 +949,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
+          checkDesktopUpdate={props.checkDesktopUpdate}
+          installDesktopUpdate={props.installDesktopUpdate}
           expanded={railOpen()}
           setExpanded={resizeRail}
           mode={mode()}

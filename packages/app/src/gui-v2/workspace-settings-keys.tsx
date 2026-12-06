@@ -257,7 +257,7 @@ function CommandSettings(props: { client: OpencodeClient }) {
           <div class="gui-v2-settings-empty-row">
             <SettingsButton
               action="command-add"
-              disabled={config.loading || !!config.error}
+              disabled={busy() || config.loading || !!config.error}
               onClick={() => setAdding(true)}
             >
               {t("settings.keys.commands.add")}

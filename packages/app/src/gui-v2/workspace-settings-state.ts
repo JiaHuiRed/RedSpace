@@ -35,6 +35,7 @@ export const workspaceTheme = workspaceThemeState
 export const workspaceAppearance = workspaceAppearanceState
 
 type WorkspaceSettingsActions = {
+  notificationEnabled: (kind: "agent" | "permissions" | "errors") => boolean
   setScheme: (scheme: SidebarScheme) => void
   setTheme: (themeID: string) => void
   // Theme ids come from the Vite theme glob; only the appearance pane asks
@@ -51,6 +52,7 @@ type WorkspaceSettingsActions = {
 // Assigned by the bridge under the real providers. Until it mounts (or in a
 // provider-less shell) the chrome stays inert instead of fabricating saves.
 export const workspaceSettingsActions: WorkspaceSettingsActions = {
+  notificationEnabled: () => false,
   setScheme: () => {},
   setTheme: () => {},
   loadThemes: () => {},

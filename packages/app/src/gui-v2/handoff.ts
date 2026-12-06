@@ -10,7 +10,8 @@ export type ReaderHandoff = {
   saved: boolean
   session?: { directory: string; sessionID: string }
 }
-export type RegisterHandoff = (read: () => ReaderHandoff) => () => void
+export type SeedDraft = (bucket: string, text: string) => "applied" | "occupied" | "not-mounted"
+export type RegisterHandoff = (read: () => ReaderHandoff, seedDraft?: SeedDraft) => () => void
 export type GuiV2Handoff = {
   serverKey: string
   mode: ProductMode

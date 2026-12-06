@@ -1,16 +1,33 @@
 import { createSignal, Show } from "solid-js"
 import { guiV2Locale } from "./strings"
 
+export type DesktopUpdate = {
+  available: boolean
+  status: "available" | "current" | "disabled" | "failed"
+  version?: string
+}
 export type DesktopLifecycle = {
+  checkDesktopUpdate?: () => Promise<DesktopUpdate>
+  installDesktopUpdate?: () => Promise<boolean>
+  subscribeDesktopMenu?: (receive: (command: string) => void) => () => void
+  notifyTask?: (title: string, text: string, open: () => void) => Promise<boolean>
   networkGeneration?: number
   displayActive?: boolean
   sidecarFailure?: { reason: string; retry: () => Promise<void> }
 }
 
 const copy = {
-  en: { stopped: "The local service stopped.", restart: "Restart service", failed: "Could not restart the service. Try again." },
+  en: {
+    stopped: "The local service stopped.",
+    restart: "Restart service",
+    failed: "Could not restart the service. Try again.",
+  },
   zh: { stopped: "本地服务已停止。", restart: "重新启动服务", failed: "服务未能重新启动，可以再试一次。" },
-  ja: { stopped: "ローカルサービスが停止しました。", restart: "サービスを再起動", failed: "再起動できませんでした。もう一度お試しください。" },
+  ja: {
+    stopped: "ローカルサービスが停止しました。",
+    restart: "サービスを再起動",
+    failed: "再起動できませんでした。もう一度お試しください。",
+  },
 }[guiV2Locale]
 
 export function SidecarNotice(props: { failure: NonNullable<DesktopLifecycle["sidecarFailure"]> }) {

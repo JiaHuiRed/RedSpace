@@ -6,6 +6,7 @@ import { PlatformProvider } from "@/context/platform"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
+import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { WorkspaceSettings } from "./workspace-settings"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
@@ -16,7 +17,7 @@ import "./workspace-rail.css"
 // the navigation, owns the visible row and the single correction to scrollTop.
 export const ReaderReflow = createContext<(hold: (change: () => void) => void) => () => void>()
 
-type RailProps = {
+type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate"> & {
   onToggleTerminal?: () => void
   expanded: boolean
   setExpanded: (expanded: boolean) => void
@@ -404,6 +405,8 @@ function RailBody(props: RailProps) {
           </Show>
         </div>
         <WorkspaceSettings
+          checkDesktopUpdate={props.checkDesktopUpdate}
+          installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
           expanded={props.expanded}
           closeRail={() => {

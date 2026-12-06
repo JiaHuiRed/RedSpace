@@ -1792,7 +1792,12 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
   // 260824 Red: 循环从新往回扫依赖 chrono 逆序输入，但 compaction.ts 的 estimate 回填
   // 传入的是正序/展示序（[parent, summary, tail, 后续]），折叠因此从不生效 → 分割线
   // before/after 恒为全量估算。按 compareTime 归一化为逆序后任意输入顺序都稳定。
-  return filterCompactedOrdered([...msgs].sort((a, b) => compareTime(b.info, a.info)))
+  const ordered = [...msgs].sort((a, b) => compareTime(b.info, a.info))
+  let byID: Map<MessageID, WithParts> | undefined
+  return filterCompactedOrdered(ordered, true, (id) => {
+    byID ??= new Map(ordered.map((message) => [message.info.id, message]))
+    return byID.get(id)
+  })
 }
 
 /**

@@ -122,9 +122,7 @@ test("the gui-v2:settings event opens the general page that hosts the user avata
 })
 
 test("stored provider headers stay masked instead of rendering as plain text", async () => {
-  shell(() => (
-    <ProvidersSection client={fakeClient()} connectIntent={false} onConnectHandled={() => {}} />
-  ))
+  shell(() => <ProvidersSection client={fakeClient()} connectIntent={false} onConnectHandled={() => {}} />)
   await waitFor(() => !!document.querySelector('[data-provider-id="anthropic"]'))
   document.querySelector<HTMLButtonElement>('[data-action="edit-provider"]')!.click()
   await Promise.resolve()
@@ -146,4 +144,31 @@ test("model visibility writes the shared preference and emits the catalog event"
   await Promise.resolve()
   const saved = JSON.parse(localStorage.getItem("RedCode.global.dat:model") ?? "null")
   expect(saved?.user).toEqual([{ providerID: "anthropic", modelID: "claude", visibility: "hide" }])
+})
+
+test("desktop update checks are explicit and a disabled build cannot install", async () => {
+  let checked = 0
+  let installed = 0
+  shell(() => (
+    <WorkspaceSettings
+      expanded
+      closeRail={() => {}}
+      checkDesktopUpdate={async () => {
+        checked++
+        return { available: false, status: "disabled" }
+      }}
+      installDesktopUpdate={async () => {
+        installed++
+        return true
+      }}
+    />
+  ))
+  document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
+  const panel = document.querySelector('[data-slot="desktop-updates"]')!
+  expect(checked).toBe(0)
+  panel.querySelector("button")!.click()
+  await waitFor(() => !!panel.querySelector('[role="status"]'))
+  expect(panel.querySelector('[role="status"]')?.textContent).toContain("disabled")
+  expect(checked).toBe(1)
+  expect(installed).toBe(0)
 })
