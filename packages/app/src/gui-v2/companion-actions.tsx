@@ -1,8 +1,8 @@
 // Chat 侧的伙伴动作：新建伙伴、改名字。人设正文仍由伙伴工作区里的文件承载。
-import { createSignal, Show } from "solid-js"
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { useSettings } from "@/context/settings"
+import { createSignal, onCleanup, Show } from "solid-js"
+import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
+import { workspaceSettingsActions } from "./workspace-settings-state"
 import { t } from "./strings"
 
 function requestID() {
@@ -11,10 +11,13 @@ function requestID() {
 
 export function CompanionCreate(props: {
   client: OpencodeClient
-  onCreated: (id: string) => void
+  onCreated: (profile: CompanionInfo) => void
   onError: (message: string) => void
 }) {
   const [busy, setBusy] = createSignal(false)
+
+  let active = true
+  onCleanup(() => (active = false))
 
   async function create() {
     if (busy()) return
@@ -24,11 +27,11 @@ export function CompanionCreate(props: {
         { companionCreateInput: { requestID: requestID() } },
         { throwOnError: true },
       )
-      const id = data?.profile?.id
-      if (!id) throw new Error(t("companion.create.failed"))
-      props.onCreated(id)
+      const profile = data?.profile
+      if (!profile?.id || !profile.directory) throw new Error(t("companion.create.failed"))
+      if (active) props.onCreated(profile)
     } catch {
-      props.onError(t("companion.create.failed"))
+      if (active) props.onError(t("companion.create.failed"))
     } finally {
       setBusy(false)
     }
@@ -57,8 +60,36 @@ export function CompanionMenu(props: {
   const [draft, setDraft] = createSignal("")
   const [userDraft, setUserDraft] = createSignal("")
   const [busy, setBusy] = createSignal(false)
-  let avatarInput: HTMLInputElement | undefined
   const [error, setError] = createSignal<string>()
+
+  let avatarInput: HTMLInputElement | undefined
+  let mounted = true
+  onCleanup(() => (mounted = false))
+
+  async function pickAvatar(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file || busy()) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const image = await prepareSoulAvatar(file)
+      const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
+      if (!mounted) return
+      const soulID = data?.profile?.soulID
+      if (!soulID) throw new Error("missing soul")
+      if (!workspaceSettingsActions.setSoulAvatar(soulID, image)) {
+        setError(t("companion.avatar.unavailable"))
+        return
+      }
+      setOpen(false)
+    } catch {
+      if (mounted) setError(t("companion.avatar.failed"))
+    } finally {
+      if (mounted) setBusy(false)
+    }
+  }
 
   async function rename(event: Event) {
     event.preventDefault()
@@ -82,36 +113,6 @@ export function CompanionMenu(props: {
       setOpen(false)
     } catch {
       setError(t("companion.rename.failed"))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // 头像只存在本机 personalization 里，按 soulID 记住；与名字分开保存。
-  async function pickAvatar(event: Event) {
-    const input = event.currentTarget as HTMLInputElement
-    const file = input.files?.[0]
-    input.value = ""
-    if (!file || busy()) return
-    setBusy(true)
-    setError(undefined)
-    try {
-      // 设置上下文只在真正点选头像时取，列表页未挂 provider 也不会在渲染期抛错。
-      const image = await prepareSoulAvatar(file)
-      const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
-      const soulID = data?.profile?.soulID
-      if (!soulID) throw new Error("missing soul")
-      // 头像存在本机设置里；列表页没有设置上下文时明确说不可用，不用静默失败。
-      let settings: ReturnType<typeof useSettings> | undefined
-      try {
-        settings = useSettings()
-      } catch {
-        throw new Error(t("companion.avatar.unavailable"))
-      }
-      settings.personalization.setSoulAvatar(soulID, image)
-      setOpen(false)
-    } catch {
-      setError(t("companion.avatar.failed"))
     } finally {
       setBusy(false)
     }

@@ -88,6 +88,11 @@ test("opening and closing the rail holds the editor selection, current reader an
     )!
     return { id: row.dataset.rowId!, offset: row.getBoundingClientRect().top - base }
   })
+  await page.locator('[data-action="island-toggle"]').click()
+  await expect(page.locator('[data-slot="island-search"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await editor.focus()
+  await editor.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(2, 5))
   await expect.poll(() => subscriptions).toBe(1)
   for (const expected of ["open", "closed"]) {
     await toggle(page).click()

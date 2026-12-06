@@ -2243,6 +2243,7 @@ it.instance("delivers a queued message retained behind a completed compaction bo
     const result = yield* prompt.loop({ sessionID: chat.id })
     expect(yield* llm.calls).toBe(2)
     expect((yield* llm.inputs).every((input) => JSON.stringify(input).includes("queued before compaction"))).toBe(true)
+    expect(JSON.stringify((yield* llm.inputs)[1])).toContain("retained queue tool result")
     expect(result.info.role === "assistant" && result.info.parentID).toBe(queued.id)
     expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id }))).toBe("delivered")
   }),
@@ -4971,14 +4972,15 @@ it.instance(
       const sessions = yield* Session.Service
       const chat = yield* sessions.create({ title: "Pinned" })
 
-      yield* llm.fail("boom")
+      yield* llm.error(400, { error: { message: "Non-retryable fixture failure", type: "invalid_request_error" } })
       yield* user(chat.id, "hello")
 
       const [a, b] = yield* Effect.all([prompt.loop({ sessionID: chat.id }), prompt.loop({ sessionID: chat.id })], {
         concurrency: "unbounded",
       })
       expect(a.info.id).toBe(b.info.id)
-      expect(a.info.role).toBe("assistant")
+      expect(a.info.role === "assistant" && a.info.error).toBeTruthy()
+      expect(yield* llm.calls).toBe(1)
     }),
   3_000,
 )

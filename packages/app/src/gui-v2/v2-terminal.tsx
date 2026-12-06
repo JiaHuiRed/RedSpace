@@ -1,10 +1,11 @@
 // V2 的工程终端：一个 pty 会话 + ghostty-web 渲染，resize 走 HTTP，输入输出走 WebSocket。
 // 不复用 V1 的 Terminal 组件，因为它绑在 V1 的 context 树上；这里只保留必要协议。
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
 import { t } from "./strings"
+import "./v2-terminal.css"
 
 let ghostty:
   | Promise<{
@@ -26,9 +27,12 @@ function loadGhostty() {
 export function V2Terminal(props: {
   client: OpencodeClient
   directory: string
-  serverKey: string
+  serverUrl?: string
+  hidden?: boolean
   onClose: () => void
 }) {
+  const { client, directory } = props
+  const removePty = (ptyID: string) => client.pty.remove({ ptyID, directory }).catch(() => undefined)
   let container!: HTMLDivElement
   let term: Term | undefined
   let fit: FitAddon | undefined
@@ -44,16 +48,16 @@ export function V2Terminal(props: {
 
   // 尺寸变化只在停下来 100 ms 后同步一次，避免拖动窗口时刷爆 pty 更新。
   function pushSize(cols: number, rows: number) {
-    if (!ptyID) return
+    if (!ptyID || props.hidden) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     lastSize = { cols, rows }
-    void props.client.pty.update({ ptyID, directory: props.directory, size: { cols, rows } }).catch(() => {
+    void client.pty.update({ ptyID, directory: directory, size: { cols, rows } }).catch(() => {
       // 尺寸同步失败不影响继续输入；下一次 resize 会重试。
     })
   }
 
   function scheduleSize(cols: number, rows: number) {
-    if (disposed || !ptyID) return
+    if (disposed || !ptyID || props.hidden) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     if (!lastSize) return pushSize(cols, rows)
     if (sizeTimer !== undefined) return
@@ -65,19 +69,16 @@ export function V2Terminal(props: {
   }
 
   async function connect(id: string) {
-    const token = await props.client.pty
-      .connectToken(
-        { ptyID: id, directory: props.directory },
-        { throwOnError: false, headers: { "x-redcode-ticket": "1" } },
-      )
+    const token = await client.pty
+      .connectToken({ ptyID: id, directory: directory }, { throwOnError: false, headers: { "x-redcode-ticket": "1" } })
       .catch(() => undefined)
     if (disposed) return
     const ticket = token?.data?.ticket
-    const origin = props.serverKey || location.origin
+    const origin = props.serverUrl || location.origin
     const url = terminalWebSocketURL({
       url: origin,
       id,
-      directory: props.directory,
+      directory: directory,
       cursor,
       ticket,
       sameOrigin: origin === location.origin,
@@ -121,14 +122,17 @@ export function V2Terminal(props: {
     try {
       const { mod, runtime } = await loadGhostty()
       if (disposed) return
-      const created = await props.client.pty.create(
-        { directory: props.directory, cwd: props.directory, title: "V2" },
+      const created = await client.pty.create(
+        { directory: directory, cwd: directory, title: "V2" },
         { throwOnError: true },
       )
       const id = created.data?.id
       if (!id) throw new Error(t("terminal.failed"))
+      if (disposed) {
+        await removePty(id)
+        return
+      }
       ptyID = id
-      if (disposed) return
 
       const next = new mod.Terminal({
         cursorBlink: true,
@@ -161,6 +165,12 @@ export function V2Terminal(props: {
     }
   }
 
+  createEffect(() => {
+    if (props.hidden) return
+    const frame = requestAnimationFrame(() => fit?.fit())
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
+
   onMount(() => {
     void start()
   })
@@ -172,13 +182,18 @@ export function V2Terminal(props: {
     socket = undefined
     fit?.dispose?.()
     term?.dispose()
-    if (ptyID) void props.client.pty.remove({ ptyID, directory: props.directory }).catch(() => undefined)
+    if (ptyID) void removePty(ptyID)
   })
 
   return (
-    <section class="gui-v2-terminal" data-slot="terminal" aria-label={t("terminal.title")}>
+    <section class="gui-v2-terminal" data-slot="terminal" hidden={props.hidden} aria-label={t("terminal.title")}>
       <header class="gui-v2-terminal-head">
-        <span data-slot="terminal-state">{phase() === "error" ? t("terminal.failed") : t("terminal.title")}</span>
+        <span data-slot="terminal-state" data-phase={phase()}>
+          {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
+        </span>
+        <span data-slot="terminal-directory" title={directory}>
+          {directory}
+        </span>
         <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
           {t("terminal.close")}
         </button>

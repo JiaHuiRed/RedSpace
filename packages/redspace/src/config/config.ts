@@ -541,10 +541,10 @@ function globalConfigFile() {
   return candidates[0]
 }
 
-function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
+function patchJsonc(input: string, patch: unknown, path: string[] = [], replace = false): string {
   // MCP 表单中的字典是完整值：{} 清空，移除一行不能被深合并恢复。
   const mcpDictionary = path.length === 3 && path[0] === "mcp" && ["environment", "headers"].includes(path[2])
-  if (!isRecord(patch) || mcpDictionary) {
+  if (!isRecord(patch) || mcpDictionary || replace) {
     const edits = modify(input, path, patch, {
       formattingOptions: {
         insertSpaces: true,
@@ -578,6 +578,12 @@ function writableGlobal(info: Info) {
     patched.agent = agent as Info["agent"]
   }
   if (patched.permission) patched.permission = writablePermission(patched.permission)
+  // A blank template resets just that global command, without serializing the merged command table.
+  if (patched.command) {
+    patched.command = Object.fromEntries(
+      Object.entries(patched.command).map(([name, value]) => [name, value.template === "" ? undefined : value]),
+    ) as Info["command"]
+  }
   if (patched.mcp) {
     patched.mcp = Object.fromEntries(
       Object.entries(patched.mcp).map(([name, value]) => {
@@ -1195,7 +1201,11 @@ export const layer = Layer.effect(
         if (changed) yield* fs.writeFileStringAtomic(file, serialized).pipe(Effect.orDie)
         next = merged
       } else {
-        const updated = patchJsonc(before, patch)
+        const raw: unknown = patch.permission === undefined ? undefined : ConfigParse.jsonc(before, file)
+        const permission = isRecord(raw) ? raw.permission : undefined
+        const normalized =
+          typeof permission === "string" ? patchJsonc(before, { "*": permission }, ["permission"], true) : before
+        const updated = patchJsonc(normalized, patch)
         next = ConfigParse.schema(Info, ConfigParse.jsonc(updated, file), file)
         changed = updated !== before
         if (changed) yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)

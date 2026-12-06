@@ -19,7 +19,7 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { Config } from "@/config/config"
 import { Session as SessionNs } from "@/session/session"
 import { errorMessage } from "../../src/util/error"
-import { reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, reply, TestLLMServer } from "../lib/llm-server"
 import path from "path"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance, tmpdirScoped } from "../fixture/fixture"
@@ -937,7 +937,9 @@ describe("HttpApi SDK", () => {
           yield* prompt("Set up history.")
           const gate = Promise.withResolvers<void>()
           yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
-          yield* llm.push(reply().wait(gate.promise).streamError("The active turn failed."))
+          yield* llm.push(interrupted
+            ? reply().wait(gate.promise).hang().item()
+            : httpError(400, { error: { message: "The active turn failed.", type: "invalid_request_error" } }, gate.promise))
           const active = yield* prompt("Hold this request until the compaction is accepted.").pipe(Effect.forkChild)
           yield* llm.wait(2).pipe(Effect.timeout("10 seconds"))
           yield* llm.text("## Goal\nSummarize the prior work.")

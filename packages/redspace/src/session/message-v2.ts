@@ -1748,7 +1748,7 @@ export function getVisibleInfo(input: { sessionID: SessionID; messageID: Message
   })
 }
 
-export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: SessionID; messageID: MessageID }) {
+export function readStored(input: { sessionID: SessionID; messageID: MessageID }): WithParts | undefined {
   const row = Database.use((db) =>
     db
       .select()
@@ -1756,11 +1756,13 @@ export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: Ses
       .where(and(eq(MessageTable.id, input.messageID), eq(MessageTable.session_id, input.sessionID)))
       .get(),
   )
-  if (!row) return yield* new NotFoundError({ message: `Message not found: ${input.messageID}` })
-  return {
-    info: info(row),
-    parts: parts(input.messageID),
-  }
+  return row ? { info: info(row), parts: parts(input.messageID) } : undefined
+}
+
+export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: SessionID; messageID: MessageID }) {
+  const message = readStored(input)
+  if (!message) return yield* new NotFoundError({ message: `Message not found: ${input.messageID}` })
+  return message
 })
 
 // 261113 Red 判据见 ./summary-complete.ts —— 独立成模块供 TUI 复用（不拖模型/数据库依赖）。
@@ -1810,7 +1812,11 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
  * tree（默认 true）控制消息树可见路径过滤；false 供覆盖段被下推掏空的 native
  * 路径使用（链有缺口，走链会截断），见函数内 finding 2 注释。
  */
-export function filterCompactedOrdered(ordered: Iterable<WithParts>, tree = true) {
+export function filterCompactedOrdered(
+  ordered: Iterable<WithParts>,
+  tree = true,
+  readLinked?: (id: MessageID) => WithParts | undefined,
+) {
   const result = [] as WithParts[]
   const completed = new Set<string>()
   let retain: MessageID | undefined
@@ -1845,7 +1851,9 @@ export function filterCompactedOrdered(ordered: Iterable<WithParts>, tree = true
   //   恰好覆盖全集合。前提：集合无覆盖缺口——native 的下推过滤会掏空链中段
   //   （anchor 断头，走链截断在首个缺口），由调用方传 tree=false 退出；跨覆盖
   //   段续走等分支写入方（2d）落地时做。
-  const chain = tree ? visiblePath(result) : result
+  // A queued turn can have an old creation time but be linked after the compaction boundary.
+  // Resolve only selected edges missing from the loaded tail; do not reopen the compacted prefix.
+  const chain = tree ? visiblePath(result, undefined, readLinked) : result
   const compactionIndex = chain.findLastIndex(
     (msg) =>
       msg.info.role === "user" &&
@@ -1879,7 +1887,7 @@ export function filterCompactedOrdered(ordered: Iterable<WithParts>, tree = true
 
 export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {
   // stream() 已是逆序（新→旧），直接走 Ordered 那条，扫到压缩边界就不再翻页。
-  return filterCompactedOrdered(stream(sessionID))
+  return filterCompactedOrdered(stream(sessionID), true, (messageID) => readStored({ sessionID, messageID }))
 })
 
 // 260814 Red 消息先后一律用 compareTime（time.created + ID tie-break），ID 只做 identity。

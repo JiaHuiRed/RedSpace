@@ -20,7 +20,8 @@ import {
 import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
-import { SSE_MAX_RETRY_ATTEMPTS } from "@/utils/sse-log"
+import { createEventSource, type SessionEventSource } from "./session-event-source"
+export type { SessionEventSource } from "./session-event-source"
 
 // GUI V2 会话数据面（M2 · G04 的一部分）：
 // - 一个有界 reader，只服务当前所选会话；首拉、旧页、重连都走同一条 display 读取。
@@ -42,9 +43,6 @@ const LATEST_LIMIT = 200
 // 定位窗口与首屏同量级：目标前 20 条 + 目标 + 其后 19 条（共 40 条）。
 const AROUND_SIDE = INITIAL_LIMIT / 2
 const FLUSH_MS = 16
-const STREAM_YIELD_MS = 8
-const RECONNECT_BASE_MS = 256
-const RECONNECT_MAX_MS = 2000
 
 // 与 directory-sync 的 display store 保持同一份可见内容契约：patch/step 标记不进行。
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
@@ -60,10 +58,6 @@ export type SessionFeedOptions = {
   following?: () => boolean
   networkGeneration?: () => number | undefined
   source?: SessionEventSource
-}
-
-export type SessionEventSource = {
-  listen(directory: string, event: (value: Event) => void, connected: () => void): () => void
 }
 
 export type SessionFeed = {
@@ -157,82 +151,6 @@ function sortParts(parts: Iterable<Part>): Part[] {
   const reasoning = sorted.filter((part) => part.type === "reasoning")
   if (reasoning.length === 0 || reasoning.length === sorted.length) return sorted
   return [...reasoning, ...sorted.filter((part) => part.type !== "reasoning")]
-}
-
-// A split reader owns a separate journal/window, but observes the parent's transport.
-// Select the directory before batching: a child can run in an isolated worktree.
-function createEventSource(client: OpencodeClient, generation?: () => number | undefined): SessionEventSource {
-  type Observer = { event(value: Event): void; connected(): void }
-  const directories = new Map<string, Set<Observer>>()
-  let transport = new AbortController()
-  async function run(signal: AbortSignal) {
-    let delay = RECONNECT_BASE_MS
-    while (!signal.aborted) {
-      const attempt = new AbortController()
-      const abort = () => attempt.abort()
-      signal.addEventListener("abort", abort)
-      try {
-        const events = await client.global.event({
-          headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
-          signal: attempt.signal,
-          sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
-        })
-        let sliceStart: number | undefined
-        for await (const event of events.stream) {
-          if (signal.aborted) break
-          const now = performance.now()
-          sliceStart ??= now
-          if (now - sliceStart >= STREAM_YIELD_MS) {
-            await new Promise<void>((resume) => setTimeout(resume, 0))
-            if (signal.aborted) break
-            sliceStart = performance.now()
-          }
-          if (event.payload.type === "server.connected") {
-            for (const group of directories.values()) for (const listener of group) listener.connected()
-            continue
-          }
-          const group = directories.get(pathKey(event.directory ?? "global"))
-          if (!group) continue
-          delay = RECONNECT_BASE_MS
-          for (const listener of group) listener.event(event.payload as Event)
-        }
-      } catch {
-        // A failed SSE iterator retries unless the owner disposed or replaced this transport.
-        if (signal.aborted) break
-      } finally {
-        signal.removeEventListener("abort", abort)
-        attempt.abort()
-      }
-      if (signal.aborted) break
-      await new Promise<void>((resume) => setTimeout(resume, delay))
-      delay = Math.min(delay * 2, RECONNECT_MAX_MS)
-    }
-  }
-  void run(transport.signal)
-  if (generation) {
-    createEffect(on(generation, () => {
-      transport.abort()
-      transport = new AbortController()
-      void run(transport.signal)
-    }, { defer: true }))
-  }
-  onCleanup(() => {
-    transport.abort()
-    directories.clear()
-  })
-  return {
-    listen(directory, event, connected) {
-      const key = pathKey(directory)
-      const group = directories.get(key) ?? new Set<Observer>()
-      const observer = { event, connected }
-      directories.set(key, group)
-      group.add(observer)
-      return () => {
-        group.delete(observer)
-        if (!group.size) directories.delete(key)
-      }
-    },
-  }
 }
 
 export function createSessionFeed(

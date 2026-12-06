@@ -1,4 +1,16 @@
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { pollReminderNotifications } from "@/pages/layout/reminder-notifications"
+import { collectNewSessionDeepLinks, collectOpenProjectDeepLinks } from "@/pages/layout/deep-links"
+import {
+  newDraftAttemptKey,
+  newDraftFilesKey,
+  newDraftKey,
+  newDraftTextKey,
+  readDraftFiles,
+  readDraftText,
+  readStoredSend,
+  writeDraftText,
+} from "./session-draft"
 import { Icon } from "@redcode-ai/ui/icon"
 import {
   batch,
@@ -16,6 +28,7 @@ import {
   Switch,
   type JSX,
 } from "solid-js"
+import { createEventSource } from "./session-event-source"
 import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
@@ -45,11 +58,15 @@ import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
 
+const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
 export type GuiV2ShellProps = DesktopLifecycle & {
   connect: () => Promise<OpencodeClient>
   serverKey: string
+  serverUrl?: string
+  subscribeDeepLinks?: (receive: (urls: string[]) => void) => () => void
+  notifyReminder?: (title: string, text: string, open: () => void) => Promise<boolean>
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
@@ -133,7 +150,12 @@ function Loading() {
   )
 }
 
-function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[]; client?: OpencodeClient }) {
+function WorkspaceDirectory(props: {
+  mode: ProductMode
+  items: WorkspaceEntry[]
+  client?: OpencodeClient
+  onCompanionCreated: (profile: CompanionInfo) => void
+}) {
   const [query, setQuery] = createSignal("")
   // 伙伴改名后先认本地结果，等服务端下次列目录再以服务端为准。
   const [renamed, setRenamed] = createSignal<Record<string, string>>({})
@@ -175,7 +197,7 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[];
         <Show when={props.mode === "chat" && props.client}>
           <CompanionCreate
             client={props.client!}
-            onCreated={(id) => (location.hash = workspaceHref("chat", id))}
+            onCreated={props.onCompanionCreated}
             onError={(message) => setQuery(message)}
           />
         </Show>
@@ -235,18 +257,20 @@ function WorkspaceDirectory(props: { mode: ProductMode; items: WorkspaceEntry[];
   )
 }
 
+function companionEntry(companion: CompanionInfo): WorkspaceEntry {
+  return {
+    id: companion.id,
+    title: companion.name?.trim() || companion.id,
+    directory: companion.directory,
+    detail: companion.soulID,
+  }
+}
+
 async function loadCompanions(client: OpencodeClient, signal: AbortSignal): Promise<WorkspaceEntry[]> {
   const result = await client.companion.list({ signal, throwOnError: true })
   return result.data.flatMap((companion: CompanionInfo) => {
     if (!companion?.id || !companion.directory) return []
-    return [
-      {
-        id: companion.id,
-        title: companion.name?.trim() || companion.id,
-        directory: companion.directory,
-        detail: companion.soulID,
-      },
-    ]
+    return [companionEntry(companion)]
   })
 }
 
@@ -367,6 +391,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [homeSelection, setHomeSelection] = createSignal<WorkbenchSelection>()
   const homeTarget = () => homeSelection()?.target
   const [readerDirectory, setReaderDirectory] = createSignal<string>()
+  // Shell owns one terminal until Close. Navigation may hide the viewport without disposing its process.
+  const [terminal, setTerminal] = createSignal<{ client: OpencodeClient; directory: string; serverUrl?: string }>()
+  const [terminalVisible, setTerminalVisible] = createSignal(false)
+  function toggleTerminal() {
+    if (terminal()) {
+      setTerminalVisible((show) => !show)
+      return
+    }
+    const sdk = client()
+    const directory = codeHome() ? homeTarget()?.directory : route().sessionID ? readerDirectory() : owner()?.directory
+    if (!sdk || !directory || directory === "/") return
+    setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
+    setTerminalVisible(true)
+  }
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
   )
@@ -466,6 +504,76 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const value = connection()
     return value.status === "ready" ? value.client : undefined
   }
+  const [reminders, setReminders] = createSignal<{ id: number; text: string }[]>([])
+  let nextReminder = 0
+  const openReminders = () =>
+    window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "reminders" } }))
+  createEffect(
+    on([client, () => props.networkGeneration], ([sdk]) => {
+      const api = sdk?.global?.reminder
+      if (!api) return
+      onCleanup(
+        pollReminderNotifications(api, async (text) => {
+          const notified = await props.notifyReminder?.(t("settings.reminders"), text, openReminders).catch(() => false)
+          if (!notified && !disposed && client() === sdk)
+            setReminders((rows) => [...rows.slice(-7), { id: ++nextReminder, text }])
+        }),
+      )
+    }),
+  )
+
+  const [pendingDeepLinks, setPendingDeepLinks] = createSignal<string[]>([])
+  let linkRequest: AbortController | undefined
+  createEffect(
+    on([client, pendingDeepLinks], ([sdk, urls]) => {
+      if (!sdk || !urls.length) return
+      setPendingDeepLinks([])
+      const targets = [
+        ...collectOpenProjectDeepLinks(urls).map((directory) => ({ directory, openProject: true as const })),
+        ...collectNewSessionDeepLinks(urls).map((link) => ({ ...link, openProject: false as const })),
+      ]
+      const target = targets.at(-1)
+      if (!target) return
+      const directory = target.directory.trim()
+      if (!/^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(directory) || folderIdentity(directory) === "/") return
+      const routeAtStart = location.hash
+      linkRequest?.abort()
+      const run = new AbortController()
+      linkRequest = run
+      const ownsLink = () => !disposed && !run.signal.aborted && client() === sdk && location.hash === routeAtStart
+      void (async () => {
+        try {
+          const { data } = await sdk.project.current({ directory }, { signal: run.signal, throwOnError: true })
+          if (!ownsLink() || !data?.id || !data.worktree) return
+          const atRoot = data.id !== "global" && folderIdentity(directory) === folderIdentity(data.worktree)
+          const draft = atRoot ? "new" : await rememberFolder(props.serverKey, data.id, directory)
+          if (!ownsLink()) return
+          const href =
+            target.openProject && atRoot ? workspaceHref("code", data.id) : workspaceHref("code", data.id, draft)
+          if (!target.openProject && target.prompt && href !== location.hash) {
+            const bucket = newDraftKey(props.serverKey, "code", data.id, directory)
+            const key = newDraftTextKey(bucket)
+            if (
+              !readDraftText(key) &&
+              !readDraftFiles(newDraftFilesKey(bucket), directory).length &&
+              !readStoredSend(newDraftAttemptKey(bucket), directory)
+            )
+              writeDraftText(key, target.prompt)
+          }
+          location.hash = href
+          if (mode() === "code" && !items().some((entry) => entry.id === data.id)) startLoad(sdk)
+        } catch {
+          if (ownsLink()) setLinkError(true)
+        }
+      })()
+    }),
+  )
+  const [linkError, setLinkError] = createSignal(false)
+
+  const eventSource = createMemo(() => {
+    const sdk = client()
+    if (sdk) return createEventSource(sdk, () => props.networkGeneration)
+  })
   const islandScope = createMemo(() => {
     const source = client()
     const project = codeHome()
@@ -521,6 +629,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         setList(cached && failed === "error" ? { status: "stale", items: cached } : { status: failed })
       },
     )
+  }
+
+  function companionCreated(profile: CompanionInfo) {
+    const current = workspaceLink(location.hash).location
+    if (mode() !== "chat" || current.mode !== "chat" || current.ownerID) return
+    active?.controller.abort()
+    const next = [...items().filter((item) => item.id !== profile.id), companionEntry(profile)]
+    catalogs.set(catalogKey("chat"), next)
+    setList({ status: "ready", items: next })
+    location.hash = workspaceHref("chat", profile.id)
   }
 
   function accept(client: OpencodeClient) {
@@ -650,8 +768,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     // 已经回到 V2，上一次的 V1 提示凭条完成使命；若草稿仍在，下次返回会重新生成。
     writeGuiV2Handoff()
     window.addEventListener("hashchange", applyLocation)
+    const unsubscribe = props.subscribeDeepLinks?.((urls) => {
+      setLinkError(false)
+      setPendingDeepLinks((pending) => [...pending, ...urls].slice(-32))
+    })
     connect()
     onCleanup(() => {
+      unsubscribe?.()
+      linkRequest?.abort()
       window.removeEventListener("hashchange", applyLocation)
       disposed = true
       active?.controller.abort()
@@ -685,6 +809,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </div>
           <WorkbenchSessionIsland
             {...islandScope()}
+            eventSource={eventSource()}
             mode={mode()}
             music={music}
             preload={codeHome()}
@@ -698,6 +823,27 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             {props.windowControls}
           </div>
         </header>
+        <Show when={linkError()}>
+          <div class="gui-v2-reminder" role="alert">
+            <span>{t("link.failed")}</span>
+            <button type="button" onClick={() => setLinkError(false)}>
+              {t("nav.dismiss")}
+            </button>
+          </div>
+        </Show>
+        <For each={reminders()}>
+          {(row) => (
+            <div class="gui-v2-reminder" data-slot="reminder-notice" role="status">
+              <span>{row.text}</span>
+              <button type="button" onClick={openReminders}>
+                {t("settings.reminders")}
+              </button>
+              <button type="button" onClick={() => setReminders((rows) => rows.filter((entry) => entry.id !== row.id))}>
+                {t("nav.dismiss")}
+              </button>
+            </div>
+          )}
+        </For>
         <Show when={handoff()}>
           {(data) => (
             <GuiV2HandoffPrompt
@@ -725,6 +871,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           }}
         />
         <WorkspaceRail
+          onToggleTerminal={toggleTerminal}
           expanded={railOpen()}
           setExpanded={resizeRail}
           mode={mode()}
@@ -863,8 +1010,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                               when={codeHome()}
                               fallback={
                                 <Show
-                                  when={items().length === 0}
-                                  fallback={<WorkspaceDirectory mode={mode()} items={items()} client={client()} />}
+                                  when={mode() !== "chat" && items().length === 0}
+                                  fallback={
+                                    <WorkspaceDirectory
+                                      mode={mode()}
+                                      items={items()}
+                                      client={client()}
+                                      onCompanionCreated={companionCreated}
+                                    />
+                                  }
                                 >
                                   <p class="gui-v2-state" data-state="empty">
                                     {empty()}
@@ -876,6 +1030,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                 <WorkbenchHome
                                   client={client()!}
                                   serverKey={props.serverKey}
+                                  eventSource={eventSource()}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={props.chooseDirectory ? folderButton : undefined}
@@ -901,6 +1056,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                         desktop={props}
                         client={sdk}
                         serverKey={props.serverKey}
+                        eventSource={eventSource()}
                         mode={mode()}
                         owner={owner()!}
                         sessionID={folderHandle() ? "new" : route().sessionID}
@@ -919,6 +1075,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           </main>
         </WorkspaceSplit>
+        <Show when={terminal()} keyed>
+          {(target) => (
+            <Suspense fallback={null}>
+              <V2Terminal
+                {...target}
+                hidden={mode() !== "code" || !terminalVisible()}
+                onClose={() => {
+                  setTerminalVisible(false)
+                  setTerminal(undefined)
+                }}
+              />
+            </Suspense>
+          )}
+        </Show>
       </div>
     </ReaderReflow.Provider>
   )

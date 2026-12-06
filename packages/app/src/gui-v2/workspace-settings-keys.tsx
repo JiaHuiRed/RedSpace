@@ -29,14 +29,14 @@ export function SettingsKeys(props: { client: OpencodeClient }) {
 
   const commands = () => Object.entries((config() as Config | undefined)?.command ?? {})
 
-  async function write(patch: (current: Config) => Config) {
+  async function write(patch: Config) {
     if (busy()) return
     setBusy(true)
     setError(undefined)
     try {
-      const current = (await readConfig(props.client)) as Config
-      await props.client.global.config.update({ config: patch(current) as Config }, { throwOnError: true })
+      await props.client.global.config.update({ config: patch }, { throwOnError: true })
       await refetch()
+      return true
     } catch {
       setError(t("settings.keys.failed"))
     } finally {
@@ -49,10 +49,9 @@ export function SettingsKeys(props: { client: OpencodeClient }) {
     const key = name().trim().replace(/^\/+/, "")
     const body = template().trim()
     if (!key || !body) return
-    void write((current) => ({
-      ...current,
-      command: { ...current.command, [key]: { ...current.command?.[key], template: body } },
-    })).then(() => {
+    if (config()?.command?.[key]) return
+    void write({ command: { [key]: { template: body } } }).then((saved) => {
+      if (!saved) return
       setAdding(false)
       setName("")
       setTemplate("")
@@ -81,13 +80,7 @@ export function SettingsKeys(props: { client: OpencodeClient }) {
                   action="command-remove"
                   tone="quiet"
                   disabled={busy()}
-                  onClick={() =>
-                    void write((current) => {
-                      const next = { ...current.command }
-                      delete next[key]
-                      return { ...current, command: next }
-                    })
-                  }
+                  onClick={() => void write({ command: { [key]: { template: "" } } })}
                 >
                   {t("settings.keys.commands.remove")}
                 </SettingsButton>

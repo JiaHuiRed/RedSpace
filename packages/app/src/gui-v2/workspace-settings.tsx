@@ -1,3 +1,4 @@
+import { ReminderSettingsPanel } from "@/components/settings-reminders"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
@@ -25,7 +26,7 @@ import { SettingsFiles } from "./workspace-settings-files"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
@@ -36,6 +37,7 @@ const SETTINGS_SECTIONS = [
   { value: "files", label: "settings.files.tab", icon: "file-tree" },
   { value: "code", label: "settings.code.title", icon: "terminal" },
   { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
+  { value: "reminders", label: "settings.reminders", icon: "bullet-list" },
 ] as const
 
 const SCHEME_LABELS = {
@@ -48,7 +50,14 @@ type SettingsDetail = { section?: string; action?: string }
 
 function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSettingsSection {
   const value = detail?.section
-  if (value === "providers" || value === "models" || value === "appearance" || value === "general") return value
+  if (
+    value === "providers" ||
+    value === "models" ||
+    value === "appearance" ||
+    value === "general" ||
+    value === "reminders"
+  )
+    return value
   return "general"
 }
 
@@ -157,6 +166,10 @@ function SettingsBridge() {
     }
     workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
     workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
+    workspaceSettingsActions.setSoulAvatar = (id, value) => {
+      settings.personalization.setSoulAvatar(id, value)
+      return true
+    }
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
@@ -178,6 +191,7 @@ function SettingsBridge() {
     workspaceSettingsActions.loadThemes = () => {}
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
+    workspaceSettingsActions.setSoulAvatar = () => false
     workspaceSettingsActions.setChatBackground = () => {}
     workspaceSettingsActions.setHomeBackground = () => {}
     workspaceSettingsActions.setWallpaperDim = () => {}
@@ -346,13 +360,18 @@ function SettingsDialog(props: {
                 onClick={() => props.onNavigate(item.value)}
               >
                 <Icon name={item.icon} />
-                <span>{t(item.label as "settings.tab.general")}</span>
+                <span>{t(item.label)}</span>
               </button>
             )}
           </For>
         </nav>
         <section class="gui-v2-settings-content">
           <Switch>
+            <Match when={props.section === "reminders"}>
+              <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
+                {(api) => <ReminderSettingsPanel api={api} />}
+              </Show>
+            </Match>
             <Match when={props.section === "general"}>
               <GeneralSection />
             </Match>
@@ -370,13 +389,16 @@ function SettingsDialog(props: {
               <SettingsSouls client={props.client!} />
             </Match>
             <Match when={props.section === "files"}>
-              <SettingsFiles client={props.client!} />
+              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                {(client) => <SettingsFiles client={client} />}
+              </Show>
             </Match>
-            <Match when={props.section === "keys"}>
-              <SettingsKeys client={props.client!} />
-            </Match>
-            <Match when={props.section === "code"}>
-              <SettingsCode client={props.client!} />
+            <Match when={props.section === "keys" || props.section === "code"}>
+              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                {(client) =>
+                  props.section === "keys" ? <SettingsKeys client={client} /> : <SettingsCode client={client} />
+                }
+              </Show>
             </Match>
             <Match when={props.section === "models"}>
               <ModelsSection client={props.client} />

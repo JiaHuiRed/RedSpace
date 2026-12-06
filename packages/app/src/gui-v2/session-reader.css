@@ -1248,59 +1248,6 @@
   color: var(--text-critical-base, #b42318);
 }
 
-/* 工程终端：贴底覆盖，关闭即结束 pty；高度可用拖拽留给后续。 */
-.gui-v2-terminal {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  height: 300px;
-  border-top: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  background: var(--surface-base, #111);
-  color: var(--text-base, #eee);
-}
-
-.gui-v2-terminal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border-weak-base, rgba(255, 255, 255, 0.08));
-  font-size: 12px;
-}
-
-.gui-v2-terminal-head button {
-  padding: 3px 10px;
-  border: 1px solid var(--border-weak-base, rgba(255, 255, 255, 0.16));
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.gui-v2-terminal-body {
-  flex: 1;
-  min-height: 0;
-  padding: 6px 10px;
-  overflow: hidden;
-}
-
-.gui-v2-terminal-error {
-  margin: 0;
-  padding: 6px 12px;
-  color: var(--text-critical-base, #f97066);
-  font-size: 11px;
-}
-
-.gui-v2-terminal-error[hidden] {
-  display: none;
-}
-
 /* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
 .gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
   position: absolute;

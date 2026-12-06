@@ -58,18 +58,11 @@ async function open(page: Page, options: { calls: Call[]; fail?: "update" | "sha
   await page.route(
     (url) => url.port === PORT && url.pathname === `/session/${id}/share`,
     async (route) => {
-      options.calls.push({ method: route.request().method(), path: "share" })
+      const method = route.request().method()
+      options.calls.push({ method, path: "share" })
       if (options.fail === "share") return json(route, { error: { message: "nope" } }, 500)
-      shared = true
-      return json(route, { ...session, title, share: { url: "https://example.test/s/1" } })
-    },
-  )
-  await page.route(
-    (url) => url.port === PORT && url.pathname === `/session/${id}/unshare`,
-    async (route) => {
-      options.calls.push({ method: route.request().method(), path: "unshare" })
-      shared = false
-      return json(route, { ...session, title })
+      shared = method === "POST"
+      return json(route, { ...session, title, ...(shared ? { share: { url: "https://example.test/s/1" } } : {}) })
     },
   )
   await page.goto(`/v2.html#code/${fixture.project.id}/${id}`)
@@ -99,6 +92,11 @@ test("sharing shows the link and the menu offers to stop sharing", async ({ page
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]).toMatchObject({ method: "POST", path: "share" })
   await expect(page.locator('[data-slot="session-share-link"]')).toContainText("https://example.test/s/1")
+  await menu.locator('[data-action="session-share"]').click()
+  await expect.poll(() => calls.map((call) => call.method)).toEqual(["POST", "DELETE"])
+  await menu.locator('[data-action="session-menu"]').click()
+  await menu.locator('[data-action="session-share"]').click()
+  await expect.poll(() => calls.map((call) => call.method)).toEqual(["POST", "DELETE", "POST"])
 })
 
 test("deleting takes two clicks and returns to the session list", async ({ page }) => {

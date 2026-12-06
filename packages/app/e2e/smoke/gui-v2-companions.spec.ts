@@ -35,14 +35,18 @@ test("creating a companion posts once and opens it", async ({ page }) => {
   await page.route(
     (url) => url.port === PORT && url.pathname === "/companion",
     async (route) => {
-      if (route.request().method() === "GET") return json(route, companions)
+      if (route.request().method() === "GET") return json(route, [])
       calls.push({ method: "POST", path: "/companion", body: route.request().postDataJSON() })
-      return json(route, { profile: { id: "comp_new", name: "New" } })
+      return json(route, { profile: { id: "comp_new", name: "New", directory: "C:/RedCode/companions/comp_new" } })
     },
   )
   await page.route(
     (url) => url.port === PORT && url.pathname === "/companion/comp_new",
-    (route) => json(route, { profile: { id: "comp_new", name: "New" }, user: { name: "You" } }),
+    (route) =>
+      json(route, {
+        profile: { id: "comp_new", name: "New", directory: "C:/RedCode/companions/comp_new" },
+        user: { name: "You" },
+      }),
   )
 
   await page.goto("/v2.html#chat")
@@ -53,6 +57,7 @@ test("creating a companion posts once and opens it", async ({ page }) => {
   expect(calls[0]!.method).toBe("POST")
   expect((calls[0]!.body as { requestID?: string }).requestID).toBeTruthy()
   await expect.poll(() => page.url()).toContain("comp_new")
+  await expect(page.locator(".gui-v2-crumbs [aria-current=page]")).toHaveText("New")
 })
 
 test("renaming a companion patches once and updates the row", async ({ page }) => {

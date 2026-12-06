@@ -100,6 +100,11 @@ test("one explicit send, IME and a new draft while the first message is being ac
       json: { providers: [{ id: "other", name: "Other", models: { small: { id: "small", name: "Small" } } }] },
     }),
   )
+  let versionReads = 0
+  await page.route(isAPI(`/session/${session.id}/message-versions`), (route) => {
+    versionReads++
+    return route.fulfill({ json: [] })
+  })
   const post = Promise.withResolvers<Route>()
   let calls = 0
   await page.route(isAPI(`/session/${session.id}/prompt_async`), (r) => {
@@ -111,6 +116,7 @@ test("one explicit send, IME and a new draft while the first message is being ac
   const editor = page.locator('textarea[data-slot="draft"]')
   const send = page.locator('[data-action="send-message"]')
   await expect(editor).toBeVisible()
+  await expect.poll(() => versionReads).toBe(1)
   await page.locator('[data-action="choose-model"]').click()
   await page.locator(".mep-provider-row").click()
   await page.locator('.mep-fly-row[data-provider-id="other"]').click()
@@ -158,6 +164,7 @@ test("one explicit send, IME and a new draft while the first message is being ac
   })
   await expect(send).toBeEnabled()
   await expect(editor).toHaveValue("second draft")
+  expect(versionReads).toBe(1)
   await page.reload()
   await expect(editor).toHaveValue("second draft")
   expect(calls).toBe(1)

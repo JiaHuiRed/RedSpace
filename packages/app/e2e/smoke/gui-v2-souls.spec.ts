@@ -20,8 +20,7 @@ const soul = `# 知微
 银白长发、浅色龙角，喜欢鸡腿的小龙娘。
 `
 
-test("the souls page shows cards and opens the companion folder", async ({ page }, testInfo) => {
-  const opened: string[] = []
+test("companion settings open local paths and share saved avatars with Chat", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const target = window as unknown as { api?: { openPath?: (path: string) => Promise<void> }; __opened?: string }
     target.__opened = ""
@@ -119,6 +118,7 @@ test("the souls page shows cards and opens the companion folder", async ({ page 
   })
   await expect(card.locator(".gui-v2-companion-card-avatar img")).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+  const original = await card.locator(".gui-v2-companion-card-avatar img").getAttribute("src")
 
   // 文件页：按伙伴分组列出人设/身份/用户档案/记忆，点开交给系统编辑器。
   await page.locator('[data-section="files"]').click()
@@ -130,4 +130,29 @@ test("the souls page shows cards and opens the companion folder", async ({ page 
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
     .toBe("C:/RedCode/companions/comp_a/SOUL.md")
   await page.screenshot({ path: testInfo.outputPath("files-page.png") })
+
+  await page.keyboard.press("Escape")
+  await page.goto("/v2.html#chat")
+  const menu = page.locator('[data-slot="companion-menu"]')
+  await menu.locator('[data-action="companion-menu"]').click()
+  await menu.locator('[data-slot="companion-avatar-input"]').evaluate(async (field) => {
+    const input = field as HTMLInputElement
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 256
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#1452cd"
+    ctx.fillRect(0, 0, 256, 256)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+    const files = new DataTransfer()
+    files.items.add(new File([blob!], "new-avatar.png", { type: "image/png" }))
+    input.files = files.files
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await expect(menu.locator('[data-action="companion-avatar"]')).toHaveCount(0)
+  await page.reload()
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="souls"]').click()
+  const saved = card.locator(".gui-v2-companion-card-avatar img")
+  await expect(saved).toBeVisible()
+  await expect(saved).not.toHaveAttribute("src", original!)
 })

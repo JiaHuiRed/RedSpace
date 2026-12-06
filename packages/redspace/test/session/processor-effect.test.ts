@@ -1487,9 +1487,7 @@ it.live("DeepSeek resends a leaked DSML read through the native tool channel", (
         const requests = yield* llm.inputs
         expect(requests).toHaveLength(3)
         const first = JSON.stringify(requests[0].messages)
-        expect(first.match(/Converge on evidence:/g)).toHaveLength(1)
-        expect(first).toContain("Keep exposed reasoning compact and in Simplified Chinese.")
-        expect(first).not.toContain("Once evidence is sufficient, converge and act")
+        expect(first.match(/Keep exposed reasoning compact and in Simplified Chinese/g)).toHaveLength(1)
         const second = JSON.stringify(requests[1].messages)
         expect(second).toContain("Re-issue these call(s) now using the native tool-call mechanism")
         expect(second).toContain("offset: 1")

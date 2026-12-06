@@ -1,11 +1,9 @@
 // V2 设置里的工程项：agents、permissions、MCP。
-// 全部读全局 config，改一个键再整体写回，不另造配置协议。
+// 读取有效配置供展示；写回只发送用户修改的字段。
 import { createResource, createSignal, For, Show } from "solid-js"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
-
-type ConfigPatch = (config: Config) => Config
 
 async function readConfig(client: OpencodeClient) {
   const { data } = await client.global.config.get({ throwOnError: true })
@@ -18,13 +16,12 @@ export function SettingsCode(props: { client: OpencodeClient }) {
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
 
-  async function write(key: string, patch: ConfigPatch) {
+  async function write(key: string, patch: Config) {
     if (busy()) return
     setBusy(key)
     setError(undefined)
     try {
-      const current = (await readConfig(props.client)) as Config
-      await props.client.global.config.update({ config: patch(current) as Config }, { throwOnError: true })
+      await props.client.global.config.update({ config: patch }, { throwOnError: true })
       await refetch()
     } catch {
       setError(t("settings.code.failed"))
@@ -36,13 +33,14 @@ export function SettingsCode(props: { client: OpencodeClient }) {
   const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
   const permission = (key: "edit" | "bash" | "webfetch") => {
     const value = (config() as Config | undefined)?.permission
-    if (!value) return "ask"
-    if (typeof value === "string") return value
-    const entry = (value as Record<string, unknown>)[key]
-    return typeof entry === "string" ? entry : "ask"
+    const entry = typeof value === "object" ? value[key] : undefined
+    if (entry && typeof entry === "object") return "custom"
+    return entry ?? "inherit"
   }
   const mcpEntries = () => Object.entries((config() as Config | undefined)?.mcp ?? {})
   const actions = [
+    { value: "inherit", label: t("settings.code.permissions.inherit"), disabled: true },
+    { value: "custom", label: t("settings.code.permissions.custom"), disabled: true },
     { value: "allow", label: t("settings.code.permissions.allow") },
     { value: "ask", label: t("settings.code.permissions.ask") },
     { value: "deny", label: t("settings.code.permissions.deny") },
@@ -67,11 +65,11 @@ export function SettingsCode(props: { client: OpencodeClient }) {
               item={{ "data-agent": agent.name }}
               value={defaultAgent() === agent.name ? t("settings.code.agents.default") : undefined}
             >
-              <Show when={defaultAgent() !== agent.name}>
+              <Show when={defaultAgent() !== agent.name && agent.mode !== "subagent" && !agent.hidden}>
                 <SettingsButton
                   action="set-default-agent"
                   disabled={!!busy()}
-                  onClick={() => void write("agent", (current) => ({ ...current, default_agent: agent.name }))}
+                  onClick={() => void write("agent", { default_agent: agent.name })}
                 >
                   {t("settings.code.agents.makeDefault")}
                 </SettingsButton>
@@ -93,11 +91,7 @@ export function SettingsCode(props: { client: OpencodeClient }) {
                 options={actions}
                 disabled={!!busy()}
                 onChange={(action) =>
-                  void write("permission", (current) => {
-                    const existing = current.permission
-                    const next = existing && typeof existing === "object" ? { ...existing } : { "*": existing ?? "ask" }
-                    return { ...current, permission: { ...next, [key]: action } as Config["permission"] }
-                  })
+                  void write("permission", { permission: { [key]: action } as Config["permission"] })
                 }
               />
             </SettingsRow>
@@ -126,15 +120,7 @@ export function SettingsCode(props: { client: OpencodeClient }) {
                   action="toggle-mcp"
                   tone={(entry as { enabled?: boolean }).enabled !== false ? "quiet" : "default"}
                   disabled={!!busy()}
-                  onClick={() =>
-                    void write("mcp", (current) => ({
-                      ...current,
-                      mcp: {
-                        ...current.mcp,
-                        [name]: { ...(entry as object), enabled: (entry as { enabled?: boolean }).enabled === false },
-                      },
-                    }))
-                  }
+                  onClick={() => void write("mcp", { mcp: { [name]: { enabled: entry.enabled === false } } })}
                 >
                   {(entry as { enabled?: boolean }).enabled !== false
                     ? t("settings.code.mcp.disable")

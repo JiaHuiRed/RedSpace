@@ -1,3 +1,4 @@
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Button } from "@redcode-ai/ui/button"
 import { DateTime, IANAZone } from "luxon"
 import { For, Show, onCleanup, onMount } from "solid-js"
@@ -6,8 +7,12 @@ import { useGlobalSDK } from "@/context/global-sdk"
 import { useLanguage } from "@/context/language"
 
 export function SettingsReminders() {
+  return <ReminderSettingsPanel api={useGlobalSDK().client.global.reminder} />
+}
+
+export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["reminder"] }) {
   const language = useLanguage()
-  const api = useGlobalSDK().client.global.reminder
+  const api = props.api
   type Data = NonNullable<Awaited<ReturnType<typeof api.list>>["data"]>
   const [state, set] = createStore({
     text: "",

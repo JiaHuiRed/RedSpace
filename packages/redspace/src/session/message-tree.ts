@@ -34,7 +34,7 @@ export function hasExplicitBranches(messages: readonly WithInfo[]): boolean {
 /**
  * 可见路径：线性历史（无显式树字段）原序返回（同一数组引用，零分配零变更）；
  * 树模式从 root 沿 selectedChildID 正向走链，悬空指针与环都按「路径到此为止」
- * 终止——步数上界就是消息数，不需要额外防环结构。
+ * 终止。仅在调用方提供按 ID 补读时，已走过的节点另行去重，避免跨窗口的坏边成环。
  * 输入必须是规范序（time_created, id 升序），或「tail_start 起的链连续后缀」
  * （filterCompactedOrdered **重排前**的时序收集集：root 探测落到首元素，走链
  * 恰好覆盖全集合。不能在重排后的模型序上走链——保留尾在模型序里位于摘要之后、
@@ -46,7 +46,11 @@ export function hasExplicitBranches(messages: readonly WithInfo[]): boolean {
  * split-turn 用例抓到）。selectedChildID 是唯一无歧义的链。
  * rootID 供重根会话（编辑首条消息）显式指定；未重根会话时序探测即可。
  */
-export function visiblePath<T extends WithInfo>(messages: T[], rootID?: MessageID): T[] {
+export function visiblePath<T extends WithInfo>(
+  messages: T[],
+  rootID?: MessageID,
+  readLinked?: (id: MessageID) => T | undefined,
+): T[] {
   if (messages.length === 0 || !hasExplicitBranches(messages)) return messages
   const byId = new Map(messages.map((m) => [m.info.id, m]))
   const root = (rootID && byId.get(rootID)) ||
@@ -54,11 +58,13 @@ export function visiblePath<T extends WithInfo>(messages: T[], rootID?: MessageI
     messages[0]!
   const path: T[] = []
   let node: T | undefined = root
-  for (let i = 0; i < messages.length; i++) {
-    if (!node) break
+  const seen = readLinked ? new Set<MessageID>() : undefined
+  for (let i = 0; readLinked || i < messages.length; i++) {
+    if (!node || seen?.has(node.info.id)) break
+    seen?.add(node.info.id)
     path.push(node)
     const next: MessageID | undefined = node.info.selectedChildID
-    node = next ? byId.get(next) : undefined
+    node = next ? (byId.get(next) ?? readLinked?.(next)) : undefined
   }
   return path
 }

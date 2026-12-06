@@ -37,6 +37,7 @@ async function open(
     versions?: () => unknown[]
     lists: URL[]
     revertStatus?: number
+    revertGate?: Promise<void>
   },
 ) {
   await mockRedCodeServer(page, {
@@ -57,6 +58,7 @@ async function open(
       async (route) => {
         const body = route.request().postDataJSON()
         options.commands.push({ method: "POST", path: name, body })
+        if (name === "revert") await options.revertGate
         if (options.revertStatus && name === "revert")
           return json(route, { error: { message: "busy" } }, options.revertStatus)
         return json(route, reply(body))
@@ -134,6 +136,21 @@ test("rewinding a user turn puts its text in the editor and the dock restores th
   expect(commands[3]).toEqual({ method: "POST", path: "unrevert", body: null })
   await expect(dock).toHaveCount(0)
   await expect(draft).toHaveValue("")
+})
+
+test("a rewind response does not overwrite a newer draft", async ({ page }) => {
+  const commands: Command[] = []
+  const gate = Promise.withResolvers<void>()
+  const reader = await open(page, { commands, lists: [], revertGate: gate.promise })
+  const draft = reader.locator('textarea[data-slot="draft"]')
+  const row = page.locator(`[data-slot="viewport"] [data-row-id="${users[0]!.info.id}"]`)
+  await row.hover()
+  await row.locator('[data-action="revert-message"]').click()
+  await expect.poll(() => commands.length).toBe(1)
+  await draft.fill("typed while the rewind was in flight")
+  gate.resolve()
+  await expect(reader.locator('[data-slot="revert-dock"]')).toBeVisible()
+  await expect(draft).toHaveValue("typed while the rewind was in flight")
 })
 
 test("a busy server keeps the draft and the transcript on a failed rewind", async ({ page }) => {

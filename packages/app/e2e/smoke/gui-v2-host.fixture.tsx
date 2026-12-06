@@ -1,0 +1,24 @@
+import { render } from "solid-js/web"
+import { createSdkForServer, GuiV2Shell } from "../../src/gui-v2"
+import { resolveBrowserConnection } from "../../src/utils/browser-server"
+
+const host = window as Window & { firstDeepLink?: string }
+const { target } = resolveBrowserConnection()
+render(
+  () => (
+    <GuiV2Shell
+      serverKey="desktop:test"
+      serverUrl={target.url}
+      connect={async () => createSdkForServer({ server: target })}
+      chooseDirectory={async () => undefined}
+      onReturn={() => undefined}
+      subscribeDeepLinks={(receive) => {
+        if (host.firstDeepLink) receive([host.firstDeepLink])
+        const listener = (event: Event) => receive((event as CustomEvent<string[]>).detail)
+        host.addEventListener("fixture:deep-link", listener)
+        return () => host.removeEventListener("fixture:deep-link", listener)
+      }}
+    />
+  ),
+  document.getElementById("root")!,
+)

@@ -73,6 +73,7 @@ if (root instanceof HTMLElement) {
     () => (
       <GuiV2Shell
         serverKey={server ? server.origin + server.pathname : ""}
+        serverUrl={target.url}
         connect={connect}
         signIn={signIn}
         onReturn={returnToV1}

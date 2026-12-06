@@ -15,12 +15,15 @@ import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
 import { platformFetch } from "./fetch"
+import { subscribeDeepLinks } from "./deep-link-listener"
+import { notifyDesktop } from "./notifications"
 import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarFailure } from "./host-bridge"
 
 const root = document.getElementById("root")
 
-async function connect() {
+async function connect(onUrl: (url: string) => void) {
   const { url, username, password } = await window.api.awaitInitialization(() => undefined)
+  onUrl(url)
   return createSdkForServer({
     server: { url, username: username ?? undefined, password: password ?? undefined },
     fetch: platformFetch,
@@ -85,6 +88,7 @@ if (navigator.userAgent.includes("Mac")) {
 function App() {
   // 261205 Red GUI V2 审计 F13/F14：现有 preload 已经提供 Network Service 重启通知、
   // sidecar 恢复状态与显式重启；这里只做订阅和契约映射，订阅随根组件清理。
+  const [serverUrl, setServerUrl] = createSignal<string>()
   const [networkGeneration, setNetworkGeneration] = createSignal(0)
   const [windowState, setWindowState] = createSignal<WindowDisplayState>()
   const [failure, setFailure] = createSignal<SidecarFailure>()
@@ -136,7 +140,20 @@ function App() {
   return (
     <GuiV2Shell
       serverKey="desktop:local"
-      connect={connect}
+      serverUrl={serverUrl()}
+      connect={() => connect(setServerUrl)}
+      subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
+      notifyReminder={(title, description, open) =>
+        notifyDesktop({
+          title,
+          description,
+          href: "reminders",
+          api: window.api,
+          document,
+          Notification,
+          handleNotificationClick: open,
+        })
+      }
       onReturn={returnToV1}
       chooseDirectory={chooseDirectory}
       musicLibrary={window.api.musicLibrary}

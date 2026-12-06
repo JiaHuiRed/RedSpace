@@ -436,7 +436,7 @@ test("desktop recovery replaces the transport without replacing the reader or re
   const streams: AbortSignal[] = []
   let posts = 0
   const client = clientFor((url, request) => {
-    if (request.method === "POST") posts++
+    if (request.method === "POST" && url.pathname.startsWith("/session")) posts++
     if (url.pathname === "/global/event") {
       streams.push(request.signal)
       return openStream(url)
