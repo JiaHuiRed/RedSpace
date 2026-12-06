@@ -1,6 +1,6 @@
 // V2 的工程终端：一个 pty 会话 + ghostty-web 渲染，resize 走 HTTP，输入输出走 WebSocket。
 // 不复用 V1 的 Terminal 组件，因为它绑在 V1 的 context 树上；这里只保留必要协议。
-import { createSignal, onCleanup, onMount } from "solid-js"
+import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
@@ -48,7 +48,7 @@ export function V2Terminal(props: {
 
   // 尺寸变化只在停下来 100 ms 后同步一次，避免拖动窗口时刷爆 pty 更新。
   function pushSize(cols: number, rows: number) {
-    if (!ptyID) return
+    if (!ptyID || props.hidden) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     lastSize = { cols, rows }
     void client.pty.update({ ptyID, directory: directory, size: { cols, rows } }).catch(() => {
@@ -57,7 +57,7 @@ export function V2Terminal(props: {
   }
 
   function scheduleSize(cols: number, rows: number) {
-    if (disposed || !ptyID) return
+    if (disposed || !ptyID || props.hidden) return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     if (!lastSize) return pushSize(cols, rows)
     if (sizeTimer !== undefined) return
@@ -165,6 +165,12 @@ export function V2Terminal(props: {
     }
   }
 
+  createEffect(() => {
+    if (props.hidden) return
+    const frame = requestAnimationFrame(() => fit?.fit())
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
+
   onMount(() => {
     void start()
   })
@@ -185,7 +191,9 @@ export function V2Terminal(props: {
         <span data-slot="terminal-state" data-phase={phase()}>
           {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
         </span>
-        <span data-slot="terminal-directory" title={directory}>{directory}</span>
+        <span data-slot="terminal-directory" title={directory}>
+          {directory}
+        </span>
         <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>
           {t("terminal.close")}
         </button>

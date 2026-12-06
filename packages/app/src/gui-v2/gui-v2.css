@@ -715,3 +715,18 @@ body {
     padding-inline: 7px;
   }
 }
+
+
+.gui-v2-reminder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-weak-base);
+  background: var(--surface-raised-base, var(--surface-base));
+}
+
+.gui-v2-reminder > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}

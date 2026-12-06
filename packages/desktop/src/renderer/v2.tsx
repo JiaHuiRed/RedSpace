@@ -15,6 +15,8 @@ import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
 import { platformFetch } from "./fetch"
+import { subscribeDeepLinks } from "./deep-link-listener"
+import { notifyDesktop } from "./notifications"
 import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarFailure } from "./host-bridge"
 
 const root = document.getElementById("root")
@@ -140,6 +142,18 @@ function App() {
       serverKey="desktop:local"
       serverUrl={serverUrl()}
       connect={() => connect(setServerUrl)}
+      subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
+      notifyReminder={(title, description, open) =>
+        notifyDesktop({
+          title,
+          description,
+          href: "reminders",
+          api: window.api,
+          document,
+          Notification,
+          handleNotificationClick: open,
+        })
+      }
       onReturn={returnToV1}
       chooseDirectory={chooseDirectory}
       musicLibrary={window.api.musicLibrary}

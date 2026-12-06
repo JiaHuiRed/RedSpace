@@ -2,7 +2,17 @@ import { expect, test } from "bun:test"
 import type { SessionFeedRow } from "./session-feed"
 import { rewindSuccessor } from "./rewind-window"
 
-const row = (id: string) => ({ info: { id, role: "user" }, parts: [] }) as SessionFeedRow
+const row = (id: string): SessionFeedRow => ({
+  info: {
+    id,
+    sessionID: "ses_test",
+    role: "user",
+    time: { created: 0 },
+    agent: "build",
+    model: { providerID: "fixture", modelID: "model" },
+  },
+  parts: [],
+})
 const allowed = () => true
 
 test("partial history cannot move the boundary backward or restore an unseen suffix", () => {

@@ -1669,8 +1669,14 @@ export const layer = Layer.effect(
               (m.info.delivery !== "queued" && m.info.delivery !== "pending_steer"),
           ),
         )
-        const claimed = claimedUserID && msgs.find((message) => message.info.id === claimedUserID)?.info
-        const lastUser = claimed && claimed.role === "user" ? claimed : latestUser
+        // A claimed turn is logically newer than the compaction trigger even when its timestamp is older.
+        // A subsequent steer still takes precedence, as it does outside compacted history.
+        const claimed = claimedUserID ? msgs.find((message) => message.info.id === claimedUserID)?.info : undefined
+        const lastUser =
+          claimed?.role === "user" &&
+          !(latestUser?.delivery === "steer" && MessageV2.compareTime(latestUser, claimed) > 0)
+            ? claimed
+            : latestUser
 
         // 261007 Red 中断或请求失败会留下未完成的 assistant；下一次显式 loop 优先领取仍 queued 的 turn，
         // 不重放旧用户消息。失败当次不会自动续跑，见 docs/notes/implemented/feature/2026-08-14-busy-enter-steer-or-queue.md。
