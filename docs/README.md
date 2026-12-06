@@ -15,6 +15,8 @@
 
 [GUI V2 总纲与施工账本](plans/2026-12-04-gui-v2.md)：完整前端的迁移范围、G01–G10 TODO、当前证据和回退条件。[会话渲染调查](notes/proposed/architecture/2026-12-04-session-rendering.md)保留三仓源码对照。
 
+[GUI V2 第三方复审（2026-12-07）](audits/2026-12-07-gui-v2-third-party-followup.md)：九项问题的修复确认、深链草稿与 token 估算的剩余边界，以及固定提交的 CI 证据和 Windows 原生验收范围。
+
 两个留在根下的配置属于运行时契约，不进分类目录：
 
 - `injection-registry.jsonc` — 注入项登记表，`script/check-injection-registry.ts` 读取
