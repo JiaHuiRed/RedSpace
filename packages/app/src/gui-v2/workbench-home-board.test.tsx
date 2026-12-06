@@ -189,6 +189,33 @@ test("search filters only the rows already loaded", async () => {
   expect(calls.list).toHaveLength(1)
 })
 
+test("the activity island follows live work even when the board search hides it", async () => {
+  const { client, calls, stream } = createBoardClient({
+    sessions: [session("ses_active", "Review"), session("ses_wait", "Waiting"), session("ses_idle", "Notes")],
+    statuses: { ses_active: { type: "busy" } },
+    questions: [question("q_1", "ses_wait")],
+  })
+  mount(client)
+  const trigger = () => document.querySelector<HTMLButtonElement>('[data-action="home-activity"]')
+  await waitFor(() => !!trigger())
+  const search = document.querySelector<HTMLInputElement>('[data-slot="home-board-search"]')!
+  search.value = "Notes"
+  search.dispatchEvent(new Event("input", { bubbles: true }))
+  trigger()!.click()
+  const links = () => Array.from(document.querySelectorAll<HTMLAnchorElement>(".workbench-island-list a"))
+  expect(links().map((link) => link.hash)).toEqual(["#code/proj_1/ses_wait", "#code/proj_1/ses_active"])
+  stream.push({
+    id: "reply",
+    type: "question.replied",
+    properties: { sessionID: "ses_wait", requestID: "q_1", answers: [] },
+  } as SdkEvent)
+  await waitFor(() => links().length === 1)
+  stream.push({ id: "done", type: "session.idle", properties: { sessionID: "ses_active" } } as SdkEvent)
+  await waitFor(() => !!document.querySelector(".workbench-island-idle"))
+  expect(links()).toHaveLength(0)
+  expect(calls.list).toHaveLength(1)
+})
+
 test("archiving removes the card through session.update with the session directory", async () => {
   const { client, calls } = createBoardClient({ sessions: [session("ses_live", "Live")] })
   mount(client)

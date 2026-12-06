@@ -231,8 +231,10 @@ export function WorkbenchHome(props: {
   return (
     <section class="workbench-home" data-component="workbench-home" aria-label={t("catalog.workbench")}>
       <section class="workbench-home-compose" aria-label={t("sessions.new")}>
-        <WordmarkV2 class="workbench-wordmark" />
-        <h1 data-slot="mode-title">{greeting}</h1>
+        <header class="workbench-home-hero">
+          <WordmarkV2 class="workbench-wordmark" />
+          <h1 data-slot="mode-title">{greeting}</h1>
+        </header>
         <Show
           when={draftKey()}
           keyed

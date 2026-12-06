@@ -5,8 +5,6 @@ import { createSessionContextFormatter } from "@/components/session/session-cont
 import {
   calendarDays,
   heatLevel,
-  HEAT_DARK,
-  HEAT_LIGHT,
   SERIES_DARK,
   SERIES_LIGHT,
   SERIES_OTHER_DARK,
@@ -223,7 +221,6 @@ export function WorkbenchUsage(props: {
       .map((day) => day.output)
       .filter((value) => value > 0)
       .sort((a, b) => a - b)
-    const ramp = dark() ? HEAT_DARK : HEAT_LIGHT
     const weeks: { day: string; level: number; output: number; messages: number }[][] = []
     for (let index = 0; index < days.length; index += 7) {
       weeks.push(
@@ -231,14 +228,14 @@ export function WorkbenchUsage(props: {
           const entry = byDay.get(day)
           return {
             day,
-            level: heatLevel(entry?.output ?? 0, sorted, ramp.length),
+            level: heatLevel(entry?.output ?? 0, sorted, 5),
             output: entry?.output ?? 0,
             messages: entry?.messages ?? 0,
           }
         }),
       )
     }
-    return weeks.map((week) => ({ week, ramp }))
+    return weeks
   })
 
   const bars = createMemo(() => {
@@ -259,6 +256,7 @@ export function WorkbenchUsage(props: {
         fallback={
           <>
             <div class="workbench-home-usage-head">
+              <h2>{labels().usage}</h2>
               <div class="workbench-home-segments" role="tablist" aria-label={labels().usage}>
                 <For each={["overview", "models"] as const}>
                   {(option) => (
@@ -331,34 +329,35 @@ export function WorkbenchUsage(props: {
                   <>
                     <Show when={tab() === "overview"}>
                       <div class="workbench-home-usage-ring-line">
-                        <div class="workbench-home-usage-ring">
-                          <StatsRing stats={ring()} />
-                          <span>{ring().cacheHitPct !== null ? `${ring().cacheHitPct!.toFixed(1)}%` : "—"}</span>
-                        </div>
-                        <div class="workbench-home-usage-cost">
+                        <div class="workbench-home-usage-metric">
                           <span>{labels().cacheHit}</span>
-                          <strong>
-                            {labels().cost} {costText()}
-                          </strong>
+                          <div class="workbench-home-usage-rate">
+                            <strong>{ring().cacheHitPct !== null ? `${ring().cacheHitPct!.toFixed(1)}%` : "—"}</strong>
+                            <span class="workbench-home-usage-ring" aria-hidden="true">
+                              <StatsRing stats={ring()} />
+                            </span>
+                          </div>
                         </div>
-                        <div class="workbench-home-heat" aria-label={labels().usage}>
-                          <For each={heat()}>
-                            {(entry) => (
-                              <div class="workbench-home-heat-week">
-                                <For each={entry.week}>
-                                  {(day) => (
-                                    <i
-                                      title={`${day.day} · ${number(day.output)} ${labels().tokensOut} · ${day.messages}`}
-                                      style={{
-                                        background: day.level < 0 ? "transparent" : entry.ramp[day.level],
-                                      }}
-                                    />
-                                  )}
-                                </For>
-                              </div>
-                            )}
-                          </For>
+                        <div class="workbench-home-usage-cost workbench-home-usage-metric">
+                          <span>{labels().cost}</span>
+                          <strong>{costText()}</strong>
                         </div>
+                      </div>
+                      <div class="workbench-home-heat" aria-label={labels().usage}>
+                        <For each={heat()}>
+                          {(week) => (
+                            <div class="workbench-home-heat-week">
+                              <For each={week}>
+                                {(day) => (
+                                  <i
+                                    title={`${day.day} · ${number(day.output)} ${labels().tokensOut} · ${day.messages}`}
+                                    data-level={day.level}
+                                  />
+                                )}
+                              </For>
+                            </div>
+                          )}
+                        </For>
                       </div>
                       <div class="workbench-home-usage-tiles">
                         <div class="workbench-home-tile">
@@ -392,9 +391,7 @@ export function WorkbenchUsage(props: {
                         <div class="workbench-home-tile">
                           <span>{labels().peakHour}</span>
                           <b>
-                            {data().peakHour === undefined
-                              ? "—"
-                              : `${String(data().peakHour).padStart(2, "0")}:00`}
+                            {data().peakHour === undefined ? "—" : `${String(data().peakHour).padStart(2, "0")}:00`}
                           </b>
                         </div>
                       </div>

@@ -7,7 +7,7 @@ import type {
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import {
@@ -34,6 +34,7 @@ type BoardPhase = "loading" | "ready" | "error"
 
 const EMPTY_ATTENTION = { permissions: new Set<string>(), questions: new Set<string>() }
 const dayStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { month: "2-digit", day: "2-digit" })
+const hourStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { hour: "2-digit", minute: "2-digit" })
 
 function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
@@ -126,15 +127,16 @@ export function WorkbenchBoard(props: {
     permissions: new Set(Object.values(store.permissionRequests).map(rootOf)),
     questions: new Set(Object.values(store.questionRequests).map(rootOf)),
   }))
-  const filtered = createMemo(() => filterHomeSessions(store.rows, store.query))
-  const showAllIdle = () => store.view === "archived" || store.query.trim().length > 0
-  const columns = createMemo(() =>
+  const buckets = (rows: Session[], showAllIdle: boolean) =>
     laneBuckets(
-      filtered(),
+      rows,
       store.view === "archived" ? {} : rootStatuses(),
       store.view === "archived" ? EMPTY_ATTENTION : attention(),
-      showAllIdle(),
-    ),
+      showAllIdle,
+    )
+  const projectColumns = createMemo(() => buckets(store.rows, store.view === "archived"))
+  const columns = createMemo(() =>
+    store.query.trim() ? buckets(filterHomeSessions(store.rows, store.query), true) : projectColumns(),
   )
   const hasRows = createMemo(() => columns().some((column) => column.rows.length > 0))
   let searchInput: HTMLInputElement | undefined
@@ -417,7 +419,16 @@ export function WorkbenchBoard(props: {
   return (
     <section class="workbench-home-board-view" data-view={store.view} aria-label={labels().board}>
       <header class="workbench-home-board-header">
-        <h2>{store.view === "archived" ? labels().archived : labels().board}</h2>
+        <div class="workbench-home-board-heading">
+          <h2>{store.view === "archived" ? labels().archived : labels().board}</h2>
+          <Show when={store.view === "board" && store.phase === "ready"}>
+            <ActivityIsland
+              projectID={props.projectID}
+              working={projectColumns()[0]!.rows}
+              attention={projectColumns()[1]!.rows}
+            />
+          </Show>
+        </div>
         <div class="workbench-home-board-tools">
           <label class="workbench-home-search">
             <Icon name="magnifying-glass" size="small" />
@@ -479,7 +490,12 @@ export function WorkbenchBoard(props: {
           fallback={
             <div class="workbench-home-board-alert" role="alert">
               <span>{labels().boardError}</span>
-              <button type="button" class="gui-v2-button" data-action="home-board-retry" onClick={() => setAttempt((n) => n + 1)}>
+              <button
+                type="button"
+                class="gui-v2-button"
+                data-action="home-board-retry"
+                onClick={() => setAttempt((n) => n + 1)}
+              >
                 {labels().retry}
               </button>
             </div>
@@ -500,7 +516,7 @@ export function WorkbenchBoard(props: {
                     <div class="workbench-home-lane-head">
                       <i data-tone={column.id} aria-hidden="true" />
                       <span>{laneLabel(column.id)}</span>
-                      <b>{column.rows.length}</b>
+                      <b>{column.rows.length + column.hidden}</b>
                     </div>
                     <div class="workbench-home-lane-rows">
                       <Show
@@ -535,6 +551,101 @@ export function WorkbenchBoard(props: {
   )
 }
 
+function ActivityIsland(props: { projectID: string; working: Session[]; attention: Session[] }) {
+  const labels = workbenchLabels(guiV2Locale)
+  const panelID = createUniqueId()
+  const [open, setOpen] = createSignal(false)
+  const active = () => props.working.length + props.attention.length > 0
+  let root: HTMLDivElement | undefined
+  let trigger: HTMLButtonElement | undefined
+
+  createEffect(() => {
+    if (!active()) setOpen(false)
+    if (!open()) return
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener("pointerdown", dismissOutside)
+    onCleanup(() => document.removeEventListener("pointerdown", dismissOutside))
+  })
+
+  return (
+    <div
+      class="workbench-island"
+      ref={root}
+      data-open={open() || undefined}
+      onFocusOut={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open()) return
+        event.stopPropagation()
+        setOpen(false)
+        trigger?.focus({ preventScroll: true })
+      }}
+    >
+      <Show
+        when={active()}
+        fallback={
+          <span class="workbench-island-idle">
+            <i />
+            {labels.noActivity}
+          </span>
+        }
+      >
+        <button
+          type="button"
+          ref={trigger}
+          data-action="home-activity"
+          aria-expanded={open()}
+          aria-controls={open() ? panelID : undefined}
+          title={labels.activity}
+          onClick={() => setOpen(!open())}
+        >
+          <Show when={props.working.length > 0}>
+            <span>
+              <i class="workbench-island-signal" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </i>
+              {labels.working}
+              <b>{props.working.length}</b>
+            </span>
+          </Show>
+          <Show when={props.attention.length > 0}>
+            <span>
+              <i class="workbench-island-dot" aria-hidden="true" />
+              {labels.attention}
+              <b>{props.attention.length}</b>
+            </span>
+          </Show>
+          <Icon name="chevron-down" size="small" />
+        </button>
+        <Show when={open()}>
+          <section id={panelID} class="workbench-island-popover" aria-label={labels.activity}>
+            <div class="workbench-island-list">
+              <For each={["attention", "working"] as const}>
+                {(lane) => (
+                  <For each={props[lane]}>
+                    {(session) => (
+                      <a href={workspaceHref("code", props.projectID, session.id)}>
+                        <i data-tone={lane} />
+                        <span>{sessionDisplayTitle(session.title)}</span>
+                        <small>{labels[lane]}</small>
+                      </a>
+                    )}
+                  </For>
+                )}
+              </For>
+            </div>
+          </section>
+        </Show>
+      </Show>
+    </div>
+  )
+}
+
 function BoardCard(props: {
   session: Session
   projectID: string
@@ -550,18 +661,20 @@ function BoardCard(props: {
     if (!value) return ""
     const date = new Date(value)
     const now = new Date()
-    if (sameDay(date, now)) return labels().today
+    if (sameDay(date, now)) return `${labels().today} ${hourStamp.format(date)}`
     const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
     if (sameDay(date, yesterday)) return labels().yesterday
     return dayStamp.format(date)
   }
   return (
-    <div data-component="kanban-card" data-lane={props.lane} data-session-id={props.session.id} class="workbench-home-card">
+    <div
+      data-component="kanban-card"
+      data-lane={props.lane}
+      data-session-id={props.session.id}
+      class="workbench-home-card"
+    >
       <a class="workbench-home-card-link" href={workspaceHref("code", props.projectID, props.session.id)}>
         <span class="workbench-home-card-title">
-          <Show when={props.lane !== "idle"}>
-            <i class="workbench-home-card-dot" data-tone={props.lane} aria-hidden="true" />
-          </Show>
           <span class="workbench-home-card-title-text">{title()}</span>
           <Show when={props.session.time?.compacting}>
             <span class="workbench-home-card-badge">{labels().compacting}</span>
@@ -569,6 +682,19 @@ function BoardCard(props: {
         </span>
         <span class="workbench-home-card-meta">
           <span class="workbench-home-card-date">{stamp()}</span>
+          <Show when={props.session.summary}>
+            {(summary) => (
+              <Show when={summary().additions > 0 || summary().deletions > 0}>
+                <span
+                  class="workbench-home-card-diff"
+                  aria-label={labels().changedLines(summary().additions, summary().deletions)}
+                >
+                  <span>+{summary().additions}</span>
+                  <span>−{summary().deletions}</span>
+                </span>
+              </Show>
+            )}
+          </Show>
         </span>
       </a>
       <button

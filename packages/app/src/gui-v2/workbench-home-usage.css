@@ -1,26 +1,17 @@
-/*
- * V2 首页用量面板。视觉配方取自 V1 pages/home-usage.tsx + USAGE_SURFACE：
- * bg-layer-01 浮起面、1px 边框、rounded-pane、floating 阴影，图表用同一组
- * home-usage.data 色板。V2 独立入口不加载 V1 index.css / Tailwind 工具类，
- * 所以这里用语义 token 写成普通 CSS。
- */
-
 .workbench-home-usage-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  justify-content: space-between;
+  gap: 20px;
   width: 100%;
+  height: 100%;
   min-width: 0;
-  align-self: flex-start;
-  padding: 12px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 12px;
-  background: var(--v2-background-bg-layer-01);
-  box-shadow:
-    inset 0 1px 0 var(--v2-alpha-light-10),
-    var(--v2-elevation-floating);
-  color: var(--v2-text-text-base);
-  font-size: 12px;
+  padding: clamp(17px, 5cqi, 25px);
+  border: 1px solid var(--wb-line);
+  border-radius: 22px;
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  font-size: 13px;
 }
 
 /* 收起态只是一条指标带，浮起面交给按钮本身，避免双层面框。 */
@@ -30,6 +21,7 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+  height: auto;
 }
 
 .workbench-home-usage-head {
@@ -39,6 +31,12 @@
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+.workbench-home-usage-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
 }
 
 .workbench-home-usage-range {
@@ -55,7 +53,7 @@
   gap: 2px;
   padding: 2px;
   border-radius: 6px;
-  background: var(--v2-background-bg-deep);
+  background: var(--wb-soft);
 }
 
 .workbench-home-segments button {
@@ -163,53 +161,47 @@
 }
 
 .workbench-home-usage-ring-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 15px;
+  align-items: start;
+}
+.workbench-home-usage-metric {
   min-width: 0;
 }
-
-.workbench-home-usage-ring {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-}
-
-.workbench-home-usage-ring > span {
-  position: absolute;
-  font-size: 10px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--v2-text-text-base);
-}
-
-.workbench-home-usage-cost {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.workbench-home-usage-cost span {
-  font-size: 11px;
-  color: var(--v2-text-text-muted);
-}
-
-.workbench-home-usage-cost strong {
+.workbench-home-usage-metric > span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--wb-muted);
   font-size: 12px;
-  font-weight: 530;
+}
+.workbench-home-usage-metric strong {
+  display: block;
+  color: var(--wb-ink);
+  font-size: clamp(23px, 7.2cqi, 36px);
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
-  color: var(--v2-text-text-base);
-  white-space: nowrap;
+  line-height: 1.15;
+  letter-spacing: -0.055em;
+  overflow-wrap: anywhere;
+}
+.workbench-home-usage-rate {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.workbench-home-usage-ring svg {
+  display: block;
+  width: 20px;
+  height: 20px;
 }
 
 .workbench-home-heat {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(4px, 1fr);
   gap: 3px;
-  margin-left: auto;
+  width: 100%;
   min-width: 0;
   overflow-x: auto;
   padding-bottom: 2px;
@@ -224,17 +216,34 @@
 
 .workbench-home-heat-week i {
   display: block;
-  width: 11px;
-  height: 11px;
+  width: 100%;
+  height: clamp(6px, 2.1cqi, 10px);
   border-radius: 2px;
-  border: 1px solid color-mix(in srgb, var(--v2-border-border-base) 40%, transparent);
+  background: var(--wb-soft);
+}
+.workbench-home-heat-week i[data-level="0"] {
+  background: light-dark(#f4dce0, #532e3b);
+}
+.workbench-home-heat-week i[data-level="1"] {
+  background: light-dark(#ebb7bf, #824253);
+}
+.workbench-home-heat-week i[data-level="2"] {
+  background: light-dark(#d98b9c, #ae6076);
+}
+.workbench-home-heat-week i[data-level="3"] {
+  background: light-dark(#ba586f, #d68c9c);
+}
+.workbench-home-heat-week i[data-level="4"] {
+  background: light-dark(#89314d, #f3b7c0);
 }
 
 .workbench-home-usage-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 8px;
   min-width: 0;
+  padding-top: 15px;
+  border-top: 1px solid var(--wb-line);
 }
 
 .workbench-home-tile {
@@ -242,25 +251,21 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
-  background: var(--v2-background-bg-layer-02);
 }
 
 .workbench-home-tile span {
   overflow: hidden;
-  color: var(--v2-text-text-muted);
-  font-size: 11px;
+  color: var(--wb-muted);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .workbench-home-tile b {
   overflow: hidden;
-  color: var(--v2-text-text-base);
-  font-size: 14px;
-  font-weight: 530;
+  color: var(--wb-ink);
+  font-size: 17px;
+  font-weight: 570;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -272,6 +277,15 @@
   align-items: flex-end;
   gap: 3px;
   overflow-x: auto;
+}
+@container (max-width: 340px) {
+  .workbench-home-usage-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workbench-home-usage-ring svg {
+    width: 14px;
+    height: 14px;
+  }
 }
 
 .workbench-home-bar {
