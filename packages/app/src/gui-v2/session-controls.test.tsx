@@ -75,6 +75,7 @@ function createFeed() {
     },
     async loadOlder() {},
     async loadLatest() {},
+    loadAround: async () => false,
     retry() {},
     subscribe(listener) {
       eventListeners.add(listener)

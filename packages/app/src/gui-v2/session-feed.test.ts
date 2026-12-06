@@ -1419,4 +1419,438 @@ describe("createSessionFeed", () => {
     off()
     harness.dispose()
   })
+
+  describe("loadAround", () => {
+    const historyOf = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        info: message(
+          "ses_feed",
+          `msg_${String(index + 1).padStart(3, "0")}`,
+          (index + 1) % 2 === 0 ? "assistant" : "user",
+          100 + index,
+        ),
+        parts: [] as Part[],
+      }))
+    const idsOf = (feed: SessionFeed) => feed.rows.map((row) => row.info.id)
+
+    test("loads one contiguous window around a target far outside the held window with bounded cursor reads", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async (query) => {
+          if (query.before === "msg_210") return page(history.slice(189, 209), "older-more")
+          if (query.after === "msg_209") return page(history.slice(209, 229), "newer-more")
+          return page(history.slice(360), "older")
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        expect(idsOf(harness.feed)).toEqual(history.slice(360).map((row) => row.info.id))
+        const seen = harness.calls.messages.length
+
+        expect(await harness.feed.loadAround("msg_210", new AbortController().signal)).toBe(true)
+
+        const ids = idsOf(harness.feed)
+        expect(ids).toHaveLength(40)
+        expect(ids[0]).toBe("msg_190")
+        expect(ids.at(-1)).toBe("msg_229")
+        expect(ids).toContain("msg_210")
+        expect(harness.feed.more).toBe(true)
+        expect(harness.feed.newer).toBe(true)
+        expect(harness.feed.status).toBe("ready")
+
+        // 只从目标游标读两段：前 20 条 + 目标及其后 19 条；不从最新页开始逐页扫。
+        const reads = harness.calls.messages.slice(seen)
+        expect(reads).toHaveLength(2)
+        expect(reads[0]).toMatchObject({
+          sessionID: "ses_feed",
+          directory: "/gui-v2/session-feed",
+          limit: 20,
+          before: "msg_210",
+          view: "display",
+          attachments: "reference",
+        })
+        expect(reads[1]).toMatchObject({ sessionID: "ses_feed", limit: 20, after: "msg_209" })
+        expect(reads.every((call) => call.before !== undefined || call.after !== undefined)).toBe(true)
+        expect(reads.every((call) => (call.limit ?? 0) <= 21)).toBe(true)
+        // 目标行取自显示分页（当前分支），不单独读可能命中 detached 兄弟行的 session.message。
+        expect(harness.calls.single).toHaveLength(0)
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("returns true for an already loaded row without another read", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async () => page(history.slice(360), "older"),
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const seen = harness.calls.messages.length
+        const rows = harness.feed.rows
+
+        expect(await harness.feed.loadAround("msg_390", new AbortController().signal)).toBe(true)
+        expect(harness.calls.messages).toHaveLength(seen)
+        expect(harness.feed.rows).toBe(rows)
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("a deleted target resolves false and keeps the held window", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async (query) => {
+          if (query.before === "msg_gone") throw Object.assign(new Error("bad request"), { cause: { status: 400 } })
+          return page(history.slice(360), "older")
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const before = idsOf(harness.feed)
+
+        expect(await harness.feed.loadAround("msg_gone", new AbortController().signal)).toBe(false)
+        expect(idsOf(harness.feed)).toEqual(before)
+        expect(harness.feed.more).toBe(true)
+        expect(harness.feed.newer).toBe(false)
+        expect(harness.feed.status).toBe("ready")
+        // 定位驱逐了在途补拉：失败路径也要把 journal 水位重新推进。
+        await waitFor(() => harness.calls.changes.some((call) => call.after === "0"))
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("does not splice a target removed while the locate read is in flight", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      let resolveForward!: (value: { data: Row[]; response: { headers: Headers } }) => void
+      let forwardStarted!: () => void
+      const forward = new Promise<void>((resolve) => {
+        forwardStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async (query) => {
+          if (query.before === "msg_210") return page(history.slice(189, 209), "older-more")
+          if (query.after === "msg_209") {
+            forwardStarted()
+            return new Promise((resolve) => {
+              resolveForward = resolve
+            })
+          }
+          return page(history.slice(360), "older")
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const before = idsOf(harness.feed)
+        const loading = harness.feed.loadAround("msg_210", new AbortController().signal)
+        await forward
+
+        harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_210"))
+        await settleMicrotasks()
+        resolveForward(page(history.slice(209, 229), "newer-more"))
+
+        expect(await loading).toBe(false)
+        expect(idsOf(harness.feed)).toEqual(before)
+        expect(harness.feed.status).toBe("ready")
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("rejects a target that is no longer on the selected branch instead of splicing it", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async (query) => {
+          if (query.before === "msg_210") return page(history.slice(189, 209), "older-more")
+          // msg_210 已切走：显示分页的下一段从 msg_211 开始。
+          if (query.after === "msg_209") return page(history.slice(210, 230), "newer-more")
+          return page(history.slice(360), "older")
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const before = idsOf(harness.feed)
+
+        expect(await harness.feed.loadAround("msg_210", new AbortController().signal)).toBe(false)
+        expect(idsOf(harness.feed)).toEqual(before)
+        expect(harness.feed.status).toBe("ready")
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("a newer locate replaces an in-flight locate and the stale page cannot commit", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      let staleSignal: AbortSignal | undefined
+      let staleStarted!: () => void
+      const started = new Promise<void>((resolve) => {
+        staleStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: (query, request) => {
+          if (query.before === "msg_210") {
+            staleSignal = request?.signal
+            staleStarted()
+            return rejectOnAbort(request?.signal)
+          }
+          if (query.before === "msg_390") return Promise.resolve(page(history.slice(369, 389), "older-more"))
+          if (query.after === "msg_389") return Promise.resolve(page(history.slice(389, 400)))
+          return Promise.resolve(page(history.slice(0, 40), "older"))
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const stale = harness.feed.loadAround("msg_210", new AbortController().signal)
+        await started
+        expect(staleSignal?.aborted).toBe(false)
+
+        const fresh = harness.feed.loadAround("msg_390", new AbortController().signal)
+        expect(staleSignal?.aborted).toBe(true)
+
+        const staleResult = await settled(stale)
+        expect((staleResult.error as Error | undefined)?.name).toBe("AbortError")
+        expect(await fresh).toBe(true)
+
+        const ids = idsOf(harness.feed)
+        expect(ids).toHaveLength(31)
+        expect(ids[0]).toBe("msg_370")
+        expect(ids.at(-1)).toBe("msg_400")
+        expect(ids).toContain("msg_390")
+        expect(ids).not.toContain("msg_210")
+        expect(harness.feed.more).toBe(true)
+        expect(harness.feed.newer).toBe(false)
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("jump to latest evicts an in-flight locate without letting its window commit", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      let locateSignal: AbortSignal | undefined
+      let locateStarted!: () => void
+      const started = new Promise<void>((resolve) => {
+        locateStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: (query, request) => {
+          if (query.before === "msg_100") {
+            locateSignal = request?.signal
+            locateStarted()
+            return rejectOnAbort(request?.signal)
+          }
+          if (query.limit === 40) return Promise.resolve(page(history.slice(0, 40), "older"))
+          return Promise.resolve(page(history.slice(200)))
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const locate = harness.feed.loadAround("msg_100", new AbortController().signal)
+        await started
+        expect(locateSignal?.aborted).toBe(false)
+
+        const latest = harness.feed.loadLatest()
+        expect(locateSignal?.aborted).toBe(true)
+        const locateResult = await settled(locate)
+        expect((locateResult.error as Error | undefined)?.name).toBe("AbortError")
+        expect((await settled(latest)).error).toBeUndefined()
+
+        const ids = idsOf(harness.feed)
+        expect(ids).toHaveLength(200)
+        expect(ids[0]).toBe("msg_201")
+        expect(ids.at(-1)).toBe("msg_400")
+        expect(ids).not.toContain("msg_100")
+        expect(harness.feed.newer).toBe(false)
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("an external abort rejects the locate and keeps the held window", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      let locateSignal: AbortSignal | undefined
+      let locateStarted!: () => void
+      const started = new Promise<void>((resolve) => {
+        locateStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: (query, request) => {
+          if (query.before === "msg_210") {
+            locateSignal = request?.signal
+            locateStarted()
+            return rejectOnAbort(request?.signal)
+          }
+          return Promise.resolve(page(history.slice(360), "older"))
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const before = idsOf(harness.feed)
+        const controller = new AbortController()
+        const loading = harness.feed.loadAround("msg_210", controller.signal)
+        await started
+        expect(locateSignal?.aborted).toBe(false)
+
+        controller.abort()
+        expect(locateSignal?.aborted).toBe(true)
+        const result = await settled(loading)
+        expect((result.error as Error | undefined)?.name).toBe("AbortError")
+        expect(idsOf(harness.feed)).toEqual(before)
+        expect(harness.feed.status).toBe("ready")
+        // 取消路径也补 journal，水位不会停在旧值。
+        await waitFor(() => harness.calls.changes.some((call) => call.after === "0"))
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("dispose aborts an in-flight locate without committing it", async () => {
+      const journal = createJournal()
+      const history = historyOf(400)
+      let locateSignal: AbortSignal | undefined
+      let locateStarted!: () => void
+      const started = new Promise<void>((resolve) => {
+        locateStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: (query, request) => {
+          if (query.before === "msg_210") {
+            locateSignal = request?.signal
+            locateStarted()
+            return rejectOnAbort(request?.signal)
+          }
+          return Promise.resolve(page(history.slice(360), "older"))
+        },
+      })
+
+      await waitFor(() => harness.feed.status === "ready")
+      const before = idsOf(harness.feed)
+      const loading = harness.feed.loadAround("msg_210", new AbortController().signal)
+      await started
+      harness.dispose()
+
+      expect(locateSignal?.aborted).toBe(true)
+      const result = await settled(loading)
+      expect((result.error as Error | undefined)?.name).toBe("AbortError")
+      expect(idsOf(harness.feed)).toEqual(before)
+    })
+
+    test("locating the first visible message fills only the newer side, then the latest locate closes the newer gap", async () => {
+      const journal = createJournal()
+      const history = historyOf(300)
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async (query) => {
+          if (query.before === "msg_001") return page([])
+          if (query.after === "msg_001") return page(history.slice(1, 21), "newer-more")
+          if (query.before === "msg_002") return page(history.slice(0, 1))
+          if (query.before === "msg_300") return page(history.slice(279, 299), "older-more")
+          if (query.after === "msg_299") return page(history.slice(299, 300))
+          return page(history.slice(260), "older")
+        },
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        expect(await harness.feed.loadAround("msg_001", new AbortController().signal)).toBe(true)
+
+        let ids = idsOf(harness.feed)
+        expect(ids).toHaveLength(21)
+        expect(ids[0]).toBe("msg_001")
+        expect(ids.at(-1)).toBe("msg_021")
+        expect(harness.feed.more).toBe(false)
+        expect(harness.feed.newer).toBe(true)
+
+        expect(await harness.feed.loadAround("msg_300", new AbortController().signal)).toBe(true)
+
+        ids = idsOf(harness.feed)
+        expect(ids).toHaveLength(21)
+        expect(ids[0]).toBe("msg_280")
+        expect(ids.at(-1)).toBe("msg_300")
+        expect(harness.feed.more).toBe(true)
+        expect(harness.feed.newer).toBe(false)
+      } finally {
+        harness.dispose()
+      }
+    })
+
+    test("a reconnect snapshot keeps the located anchor when it still has a newer gap", async () => {
+      const journal = createJournal()
+      journal.advance(1)
+      const history = historyOf(500)
+      const rowsByID = new Map(history.map((row) => [row.info.id, row]))
+      let reset = false
+      let retainedStarted!: () => void
+      const retained = new Promise<void>((resolve) => {
+        retainedStarted = resolve
+      })
+      const harness = setup({
+        changes: (query) => {
+          if (reset && query.after !== "-1") {
+            reset = false
+            const cursor = Number(query.after)
+            return { latest: cursor, oldest: 0, cursor, changes: [], hasMore: false, reset: true }
+          }
+          return journal.page(query)
+        },
+        messages: async (query) => {
+          if (query.before === "msg_210") return page(history.slice(189, 209), "older-more")
+          if (query.after === "msg_209") return page(history.slice(209, 229), "newer-more")
+          if (query.after === "msg_190") {
+            retainedStarted()
+            return page(history.slice(190, 190 + (query.limit ?? 0)), "older-more")
+          }
+          return page(history.slice(460), "older")
+        },
+        message: async (messageID) => rowsByID.get(messageID),
+      })
+
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        expect(await harness.feed.loadAround("msg_210", new AbortController().signal)).toBe(true)
+        expect(harness.feed.rows[0]!.info.id).toBe("msg_190")
+        expect(harness.feed.newer).toBe(true)
+
+        reset = true
+        harness.stream()!.push("/gui-v2/session-feed", connected())
+        await retained
+        await flushTick()
+
+        expect(harness.calls.single).toContain("msg_190")
+        expect(harness.feed.rows[0]!.info.id).toBe("msg_190")
+        expect(harness.feed.rows.some((row) => row.info.id === "msg_210")).toBe(true)
+        expect(harness.feed.rows.at(-1)!.info.id).toBe("msg_389")
+        expect(harness.feed.newer).toBe(true)
+        // 没有被最新页替换。
+        expect(idsOf(harness.feed)).not.toContain("msg_461")
+      } finally {
+        harness.dispose()
+      }
+    })
+  })
 })

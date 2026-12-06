@@ -119,7 +119,7 @@ function streaming(info: Message) {
   return info.role === "assistant" && typeof (info as AssistantMessage).time.completed !== "number"
 }
 
-function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean }) {
+function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean; partID?: string }) {
   const [image, setImage] = createSignal<{ href: string; alt: string }>()
   // deferMedia 的解析器把图片产成 a[data-image-preview]；这里只接管点击，正文里不会有 <img>。
   const previewable = (event: MouseEvent) => {
@@ -140,7 +140,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
   }
 
   return (
-    <div class="session-reader-text" data-slot="text" data-markdown="" onClick={previewable}>
+    <div class="session-reader-text" data-slot="text" data-part-id={props.partID} data-markdown="" onClick={previewable}>
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
       <Show when={image()}>
         {(current) => (
@@ -164,9 +164,9 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
   )
 }
 
-function PlainText(props: { text: string }) {
+function PlainText(props: { text: string; partID?: string }) {
   return (
-    <p class="session-reader-text" data-slot="text">
+    <p class="session-reader-text" data-slot="text" data-part-id={props.partID}>
       {props.text}
     </p>
   )
@@ -504,9 +504,14 @@ function PartBlock(props: {
           when={note()}
           fallback={
             props.info.role === "assistant" ? (
-              <MarkdownText text={part.text} cacheKey={`text:${part.id}`} streaming={streaming(props.info)} />
+              <MarkdownText
+                partID={part.id}
+                text={part.text}
+                cacheKey={`text:${part.id}`}
+                streaming={streaming(props.info)}
+              />
             ) : (
-              <PlainText text={part.text} />
+              <PlainText partID={part.id} text={part.text} />
             )
           }
         >
@@ -524,7 +529,7 @@ function PartBlock(props: {
                 : path
             }
             return (
-              <div class="gui-v2-review-sent" data-slot="sent-review-comment">
+              <div class="gui-v2-review-sent" data-slot="sent-review-comment" data-part-id={part.id}>
                 <strong>{place()}</strong>
                 <PlainText text={comment().comment} />
               </div>

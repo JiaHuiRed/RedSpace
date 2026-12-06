@@ -29,6 +29,7 @@ import {
 } from "./reader-insights"
 import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import { SessionSearch, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale } from "./strings"
 import "./reader-insights.css"
@@ -70,6 +71,10 @@ export type ReaderCapsulesProps = {
   onReview?: () => void
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
+  /** 轮次页的全会话搜索：传入后「轮次」标签顶部出现搜索面板，命中交给 reader 定位。 */
+  onSearchHit?: SessionSearchLocate
+  /** 显式清除或提交新搜索时清掉正文旧高亮；窄窗自动收起不调用。 */
+  onClearSearch?: () => void
 }
 
 type CapsuleTab = "review" | "context" | "outline" | "plan" | "status"
@@ -967,6 +972,23 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 
   const outlineTab = () => (
     <div class="reader-capsule-section" data-slot="outline-panel">
+      {/* 只有 reader（Code）传了定位回调才挂搜索面板；大纲本身仍只覆盖已加载窗口。 */}
+      <Show when={props.onSearchHit}>
+        {(onSearchHit) => (
+          <SessionSearch
+            client={props.client}
+            directory={props.directory}
+            sessionID={props.sessionID}
+            onLocate={async (hit, query, signal) => {
+              const located = await onSearchHit()(hit, query, signal)
+              // 窄窗里定位成功后收回胶囊入口，让正文可见；桌面并排保持面板。
+              if (located && !wideViewport()) setOpen(false)
+              return located
+            }}
+            onClear={props.onClearSearch}
+          />
+        )}
+      </Show>
       <Show
         when={turns().length > 0}
         fallback={<p class="reader-insight-empty">{readerText("outline.empty")}</p>}

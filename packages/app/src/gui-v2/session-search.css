@@ -1,0 +1,243 @@
+/*
+ * GUI V2 全会话搜索：Code 轮次胶囊顶部与 Chat 阅读器折叠面板共用。
+ * 只使用 v2 token；按钮沿用 gui-v2-button，字号与 reader 面板一致（12px / 11px）。
+ */
+
+[data-component="session-search"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-search-query {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 胶囊「轮次」列表是同一列，搜索面板与轮次之间留一点分隔但不加边框。 */
+.reader-capsule-section > [data-component="session-search"] {
+  margin-bottom: 4px;
+}
+
+.session-search-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.session-search-toggle:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.session-search-toggle:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.session-search-toggle-mark {
+  flex: none;
+  color: var(--v2-text-text-faint);
+  font-size: 10px;
+}
+
+.session-search-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Chat 折叠面板展开时整体限高：小窗里正文与下方输入框都留在屏内，面板内部滚动。 */
+[data-collapsible="true"] .session-search-body {
+  max-height: min(42vh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-height: 640px) {
+  [data-collapsible="true"] .session-search-body {
+    max-height: 34vh;
+  }
+}
+
+.session-search-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: 12px;
+}
+
+.session-search-input::placeholder {
+  color: var(--v2-text-text-faint);
+}
+
+.session-search-input:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -1px;
+}
+
+.session-search-submit {
+  flex: none;
+  min-height: 28px;
+  padding-block: 3px;
+}
+
+.session-search-clear {
+  flex: none;
+  min-height: 22px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.session-search-clear:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.session-search-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding-inline: 2px;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-search-status-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-search-error {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--v2-state-fg-danger);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 每页只挂服务端返回的一页命中（请求 limit≤20），列表本身不再靠 max-height 假装有界。 */
+.session-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-search-empty {
+  margin: 0;
+  padding: 8px 6px;
+  color: var(--v2-text-text-faint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.session-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.session-search-hit:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.session-search-hit:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -1px;
+}
+
+.session-search-hit[data-locating="true"] {
+  opacity: 0.7;
+}
+
+.session-search-hit-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+}
+
+.session-search-hit-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.session-search-mark {
+  background: transparent;
+  color: var(--v2-state-fg-info);
+  font-weight: 600;
+}
+
+.session-search-pages {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  color: var(--v2-text-text-faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-search-page {
+  min-width: 28px;
+  min-height: 24px;
+  padding: 1px 8px;
+}

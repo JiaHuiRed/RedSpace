@@ -141,6 +141,14 @@ function fakeFeed(seed: {
     async loadLatest() {
       setNewer(false)
     },
+    async loadAround(id, signal) {
+      if (signal.aborted) return false
+      if (rows.some((row) => row.info.id === id)) return true
+      if (!seed.older?.some((row) => row.info.id === id)) return false
+      setRows(reconcile([...seed.older, ...seed.rows]))
+      setMore(false)
+      return true
+    },
     retry() {
       setStatus("ready")
     },
@@ -673,7 +681,7 @@ test("reopening puts the first visible row back at its offset instead of jumping
   }
 })
 
-test("an anchor outside the first window loads older pages until it is found", async () => {
+test("reopening an off-window anchor reads its neighborhood without walking from the tail", async () => {
   const geometry = mockGeometry({ msg_old: [0, 100], msg_new: [100, 900] })
   const seed = () =>
     fakeFeed({
@@ -690,7 +698,10 @@ test("an anchor outside the first window loads older pages until it is found", a
     expect(sessionView(serverKey, directory, sessionID).anchor).toEqual({ id: "msg_old", offset: -50 })
     first.dispose()
 
-    const second = await mount(seed())
+    const reopened = seed()
+    using around = spyOn(reopened, "loadAround")
+    using older = spyOn(reopened, "loadOlder")
+    const second = await mount(reopened)
     try {
       expect(lastFeedOptions?.following?.()).toBe(false)
       await waitFor(
@@ -698,6 +709,8 @@ test("an anchor outside the first window loads older pages until it is found", a
         "the restored row inside the loaded older page",
       )
       expect(second.root.querySelector('[data-row-id="msg_old"]')).not.toBeNull()
+      expect(around.mock.calls.map(([id]) => id)).toEqual(["msg_old"])
+      expect(older).not.toHaveBeenCalled()
     } finally {
       second.dispose()
     }
@@ -725,6 +738,95 @@ test("an anchor for a message that is gone falls back to following the latest", 
     }
   } finally {
     geometry()
+  }
+})
+
+async function searchHit(root: HTMLElement, q: string) {
+  root.querySelector<HTMLButtonElement>('[data-action="toggle-session-search"]')!.click()
+  const input = root.querySelector<HTMLInputElement>('[data-slot="session-search-input"]')!
+  input.value = q
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+  await waitFor(() => !!root.querySelector('[data-action="locate-search-hit"]'), "the server search hit")
+  return root.querySelector<HTMLButtonElement>('[data-action="locate-search-hit"]')!
+}
+
+function historyClient(messageID: string, partID: string) {
+  return {
+    session: {
+      query: async ({ q }: { q: string }) => ({
+        data: {
+          scannedParts: 12,
+          results: [{ sessionID, messageID, partID, text: q, role: "assistant", createdAt: 1, offset: 0 }],
+        },
+      }),
+    },
+  } as unknown as OpencodeClient
+}
+
+test("going back to latest cancels a pending search navigation even with no newer gap", async () => {
+  const geometry = mockGeometry({ msg_current: [0, 1000] })
+  const feed = fakeFeed({ rows: [row("msg_current", "user", "current turn")] })
+  const response = Promise.withResolvers<boolean>()
+  using load = spyOn(feed, "loadAround").mockReturnValue(response.promise)
+  const view = await mount(feed, historyClient("msg_far", "part_far"), { mode: "chat" })
+  try {
+    const draft = typeDraft(view.root, "keep the next draft")
+    scroll(view.root.querySelector<HTMLDivElement>('[data-slot="viewport"]')!, 250)
+    const hit = await searchHit(view.root, "old remark")
+    hit.click()
+    await waitFor(() => load.mock.calls.length === 1, "old window request")
+    view.root.querySelector<HTMLButtonElement>('[data-slot="latest"]')!.click()
+    expect(load.mock.calls[0]![1].aborted).toBe(true)
+    response.resolve(true)
+    await waitFor(() => hit.getAttribute("aria-busy") !== "true", "cancelled locate")
+    expect(view.root.querySelector('[data-slot="search-error"], [data-search-target]')?.textContent).toBeUndefined()
+    expect(lastFeedOptions?.following?.()).toBe(true)
+    expect(draftField(view.root) === draft).toBe(true)
+    expect(draft.value).toBe("keep the next draft")
+  } finally {
+    response.resolve(false)
+    view.dispose()
+    geometry()
+  }
+})
+
+test("a disappeared hit isn't reported as located against different text in the same message", async () => {
+  const feed = fakeFeed({ rows })
+  const view = await mount(feed, historyClient("msg_assistant", "deleted_part"), { mode: "chat" })
+  try {
+    const hit = await searchHit(view.root, "ASSISTANT_TEXT")
+    hit.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="search-error"]'), "unreachable part")
+    expect(view.root.querySelector('[data-search-target]')?.textContent).toBeUndefined()
+    expect(view.root.querySelector('[data-part-id="part_tool"] [aria-expanded]')?.getAttribute("aria-expanded")).toBe(
+      "false",
+    )
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a literal tool-name hit locates only its disclosure, not neighboring assistant text", async () => {
+  const view = await mount(fakeFeed({ rows }), historyClient("msg_assistant", "part_tool"), { mode: "chat" })
+  try {
+    const hit = await searchHit(view.root, "bash")
+    hit.click()
+    await waitFor(() => !!view.root.querySelector("[data-search-target]"), "tool name on its disclosure")
+    expect(view.root.querySelector<HTMLElement>("[data-search-target]")?.dataset.partId).toBe("part_tool")
+    expect(view.root.querySelector('[data-part-id="part_tool"] [aria-expanded]')?.getAttribute("aria-expanded")).toBe(
+      "true",
+    )
+    expect(view.root.querySelector('[data-slot="reasoning"] [aria-expanded]')?.getAttribute("aria-expanded")).toBe(
+      "false",
+    )
+    if (!view.root.querySelector('[data-action="clear-session-search"]')) {
+      view.root.querySelector<HTMLButtonElement>('[data-action="toggle-session-search"]')!.click()
+    }
+    view.root.querySelector<HTMLButtonElement>('[data-action="clear-session-search"]')!.click()
+    expect(view.root.querySelector("[data-search-target]")?.textContent).toBeUndefined()
+  } finally {
+    view.dispose()
   }
 })
 

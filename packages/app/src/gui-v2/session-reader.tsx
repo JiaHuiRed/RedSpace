@@ -16,6 +16,7 @@ import { buildContextParts } from "@/components/prompt-input/build-request-parts
 import { formatCommentNote } from "@/utils/comment-note"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
+import type { SessionSearchHit } from "@/pages/session/search-scope"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
@@ -31,6 +32,8 @@ import { commentContext, createReviewDraft, type ReviewComment } from "./review-
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent } from "./session-content"
 import { SessionQueue } from "./session-queue"
+import { SessionSearch } from "./session-search"
+import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
@@ -111,8 +114,6 @@ const ATTEMPT_ABANDONED = Symbol("draft-attempt-abandoned")
 const AT_BOTTOM_PX = 24
 // 滚动停下这么久后记一次锚行；卸载前再补一次。
 const ANCHOR_MS = 150
-// 恢复锚行最多前插这些页（窗口上限 400 条：首屏 40 + 每页 80）。
-const RESTORE_PAGES = 6
 const DRAFT_STORAGE = "RedCode.gui-v2.reader.draft.v1"
 // 一次只保留一份未确认发送：按下发送即把原文从编辑框移到这里，确认后按 ID 清除。
 const UNCONFIRMED_STORAGE = "RedCode.gui-v2.reader.unconfirmed.v1"
@@ -202,6 +203,7 @@ const EMPTY_FEED: SessionFeed = {
   lastError: undefined,
   loadOlder: async () => {},
   loadLatest: async () => {},
+  loadAround: async () => false,
   retry: () => {},
   subscribe: () => () => {},
 }
@@ -255,7 +257,21 @@ function sendParts(attempt: SendAttempt, directory: string) {
 
 type Anchor = { id: string; contentTop: number }
 
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+// A hidden Electron window may not paint another frame. Leaving the reader must still release the pending jump.
+const nextFrame = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve()
+    const finish = () => {
+      signal.removeEventListener("abort", cancel)
+      resolve()
+    }
+    const cancel = () => {
+      cancelAnimationFrame(frame)
+      finish()
+    }
+    const frame = requestAnimationFrame(finish)
+    signal.addEventListener("abort", cancel, { once: true })
+  })
 
 export function SessionReader(props: SessionReaderProps) {
   // 阅读意图、锚行与展开状态存在组件外：离开再回来时恢复（审计 F02）。新建草稿没有历史，不记。
@@ -266,7 +282,8 @@ export function SessionReader(props: SessionReaderProps) {
   let stick = view?.follow ?? true
   // 上次离开时在读历史：首屏就绪后把保存的锚行放回原偏移。用户滚动或「回最新」会取消它。
   let restoreTarget = stick ? undefined : view?.anchor
-  let restoreRun: object | undefined
+  let locating: AbortController | undefined
+  let searchMark: ReturnType<typeof markSearchPart>
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
@@ -350,6 +367,7 @@ export function SessionReader(props: SessionReaderProps) {
     const anchor = !stick && preserve ? visibleAnchor() : undefined
     const previousTop = element.scrollTop
     rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight)
+    if (searchMark && !searchMark.part.isConnected) clearSearchMark()
     if (!anchor?.node.isConnected) return
     const desired = anchor.contentTop - previousTop
     const delta = anchor.node.getBoundingClientRect().top - base - desired
@@ -391,7 +409,7 @@ export function SessionReader(props: SessionReaderProps) {
   let anchorTimer: ReturnType<typeof setTimeout> | undefined
   let settledAnchor: { node: HTMLElement; offset: number } | undefined
   let prepending = false
-  // 每次显式“回最新”都递增；在途前插不得用旧锚点覆盖新的阅读意图。
+  // A newer navigation owns the viewport, including when it targets a row already on screen.
   let readGeneration = 0
   let followFrame: number | undefined
 
@@ -475,14 +493,11 @@ export function SessionReader(props: SessionReaderProps) {
     const element = viewport
     if (!element || props.desktop?.displayActive === false) return
     const top = element.scrollTop
-    if (Math.abs(top - lastTop) > 1) {
-      settledAnchor = undefined
-      // 用户动了位置才接管；观察器与显式补偿导致的 scroll 事件不是新的阅读意图。
-      restoreRun = undefined
+    if (Math.abs(top - lastTop) > 1) settledAnchor = undefined
+    if (!locating) {
+      if (top < lastTop - 2) setFollowing(false)
+      else if (!feed.newer && atBottom(element)) setFollowing(true)
     }
-    // 程序化滚动的目标是同步更新 lastTop，这里只认用户造成的位移方向。
-    if (top < lastTop - 2) setFollowing(false)
-    else if (atBottom(element)) setFollowing(true)
     lastTop = top
     refreshWindow()
     scheduleAnchor()
@@ -508,24 +523,92 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function findRow(id: string) {
-    const element = viewport
-    return element
-      ? Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find((row) => row.dataset.rowId === id)
-      : undefined
+    if (!rowList) return
+    const rows = rowList.querySelectorAll<HTMLElement>(':scope > .session-reader-window-item > [data-slot="row"]')
+    return Array.from(rows).find((row) => row.dataset.rowId === id)
+  }
+
+  function clearSearchMark() {
+    searchMark?.clear()
+    searchMark = undefined
+  }
+
+  function cancelLocate() {
+    locating?.abort()
+    locating = undefined
+  }
+
+  function beginNavigation() {
+    cancelLocate()
+    clearSearchMark()
+    restoreTarget = undefined
+    settledAnchor = undefined
+    return ++readGeneration
+  }
+
+  function openPart(row: HTMLElement, id: string) {
+    // Search only the reader's own parts and disclosures, never similarly named markup inside Markdown.
+    const part = [...row.querySelectorAll<HTMLElement>(":scope > .session-reader-row-body > [data-part-id]")].find(
+      (el) => el.dataset.partId === id,
+    )
+    if (part?.dataset.slot === "tool")
+      part.querySelector<HTMLButtonElement>(':scope > .gui-v2-tool-head > button[aria-expanded="false"]')?.click()
+    return part
+  }
+
+  async function readRow(messageID: string, signal: AbortSignal, offset = 0) {
+    // Even an already-loaded destination supersedes an in-flight return to the tail.
+    if (await feed.loadAround(messageID, signal)) {
+      if (!signal.aborted && !disposed) return mountRow(messageID, offset)
+    }
+  }
+
+  async function locateSearchHit(hit: SessionSearchHit, query: string, requested: AbortSignal) {
+    if (requested.aborted || !viewport || hit.sessionID !== liveSessionID) return false
+    beginNavigation()
+    const run = (locating = new AbortController())
+    const signal = AbortSignal.any([run.signal, requested])
+    try {
+      const row = await readRow(hit.messageID, signal)
+      signal.throwIfAborted()
+      if (!row) return false
+      setFollowing(false)
+      const part = openPart(row, hit.partID)
+      if (!part) return false
+      // The virtual row and any tool fold have mounted; let Markdown commit its text before matching.
+      await nextFrame(signal)
+      signal.throwIfAborted()
+      if (disposed || !part.isConnected) return false
+      searchMark = markSearchPart(part, query)
+      if (!searchMark) return false
+      const rect = searchMark.range.getClientRects()[0] ?? part.getBoundingClientRect()
+      // Leave some of the original context above the hit, including the tool's header where it fits.
+      viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top - Math.min(160, viewport.clientHeight / 3)
+      const pre = searchMark.range.startContainer.parentElement?.closest("pre")
+      if (pre && pre.scrollWidth > pre.clientWidth) {
+        const bounds = pre.getBoundingClientRect()
+        if (rect.left < bounds.left || rect.right > bounds.right) pre.scrollLeft += rect.left - bounds.left - 8
+      }
+      lastTop = viewport.scrollTop
+      // Mounting the overscan above this point can change the spacer height. Keep the
+      // visible anchor we just scrolled to, as when jumping from the turn outline.
+      refreshWindow()
+      return true
+    } finally {
+      if (locating === run) {
+        locating = undefined
+        rememberAnchor()
+      }
+    }
   }
 
   function jumpToRow(messageID: string, partID?: string) {
     if (!viewport || rowWindow.top(messageID) === undefined) return
-    readGeneration++
-    restoreRun = undefined
-    restoreTarget = undefined
+    beginNavigation()
     setFollowing(false)
     const row = mountRow(messageID)
     if (!row) return
-    const tool =
-      partID && [...row.querySelectorAll<HTMLElement>("[data-part-id]")].find((el) => el.dataset.partId === partID)
-    if (tool) tool.querySelector<HTMLButtonElement>('.session-reader-toggle[aria-expanded="false"]')?.click()
-    const target = tool || row
+    const target = (partID && openPart(row, partID)) || row
     viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
     lastTop = viewport.scrollTop
     refreshWindow()
@@ -535,7 +618,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
   function rememberAnchor() {
     const element = viewport
-    if (!element?.isConnected || !element.clientHeight || stick || restoreRun) return
+    if (!element?.isConnected || !element.clientHeight || stick || locating) return
     const anchor = visibleAnchor()
     if (!anchor) return
     const offset = anchor.contentTop - element.scrollTop
@@ -551,32 +634,33 @@ export function SessionReader(props: SessionReaderProps) {
     }, ANCHOR_MS)
   }
 
-  // 上次在读历史：把锚行放回原偏移。它不在首屏窗口时按需前插旧页，找到为止；
-  // 窗口到顶或这条消息已不在会话里，就退回跟随最新，不做循环补偿。
+  // A search can leave its anchor thousands of messages back. Reopen the same bounded window
+  // rather than paging from the tail or dropping the anchor after six pages.
   async function restoreReading(target: NonNullable<SessionViewState["anchor"]>) {
     const element = viewport
-    const run = {}
-    restoreRun = run
-    for (let page = 0; ; page++) {
-      await nextFrame()
-      if (disposed || restoreRun !== run || !element) return
-      const node = mountRow(target.id, target.offset)
+    if (!element) return
+    beginNavigation()
+    const run = (locating = new AbortController())
+    try {
+      await nextFrame(run.signal)
+      if (run.signal.aborted) return
+      const node = await readRow(target.id, run.signal, target.offset)
+      if (run.signal.aborted) return
       if (node) {
-        restoreRun = undefined
         element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
         lastTop = element.scrollTop
         refreshWindow()
-        rememberAnchor()
         return
       }
-      if (page === RESTORE_PAGES || !feed.more || feed.loadingOlder || feed.status !== "ready") break
-      const firstID = feed.rows[0]?.info.id
-      await feed.loadOlder()
-      if (feed.rows[0]?.info.id === firstID) break
+    } catch {
+      // A missing anchor or unavailable history leaves the existing window intact.
+    } finally {
+      if (locating === run) {
+        locating = undefined
+        rememberAnchor()
+      }
     }
-    if (disposed || restoreRun !== run) return
-    restoreRun = undefined
-    await jumpLatest()
+    if (!run.signal.aborted && !disposed) await jumpLatest()
   }
 
   createEffect(
@@ -585,6 +669,7 @@ export function SessionReader(props: SessionReaderProps) {
       (active, previous) => {
         if (active === false) {
           rememberAnchor()
+          cancelLocate()
           return
         }
         if (previous !== false || !firstReady) return
@@ -601,9 +686,8 @@ export function SessionReader(props: SessionReaderProps) {
     const before = element ? { scrollTop: element.scrollTop, height: element.scrollHeight } : undefined
     const anchor = anchorRow()
     const oldVirtualTop = anchor && rowWindow.top(anchor.id)
-    const generation = readGeneration
+    const generation = beginNavigation()
     // 显式读旧页即停止追尾；新到的尾部消息不能把正在读的行抽走。
-    restoreRun = undefined
     setFollowing(false)
     prepending = true
 
@@ -643,8 +727,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   async function jumpLatest() {
-    const generation = ++readGeneration
-    restoreRun = undefined
+    const generation = beginNavigation()
     setLatestFailed(false)
     if (feed.newer) {
       try {
@@ -1301,7 +1384,7 @@ export function SessionReader(props: SessionReaderProps) {
             const anchor = settledAnchor
             if (
               !anchor?.node.isConnected ||
-              restoreRun ||
+              locating ||
               prepending ||
               disposed ||
               props.desktop?.displayActive === false ||
@@ -1324,6 +1407,8 @@ export function SessionReader(props: SessionReaderProps) {
       // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
       rememberAnchor()
       disposed = true
+      cancelLocate()
+      clearSearchMark()
       window.removeEventListener("pagehide", onPageHide)
       observer?.disconnect()
       if (windowFrame !== undefined) cancelAnimationFrame(windowFrame)
@@ -1366,6 +1451,18 @@ export function SessionReader(props: SessionReaderProps) {
           }}
         />
       </Show>
+      <Show when={props.mode === "chat" && liveSessionID}>
+        {(id) => (
+          <SessionSearch
+            client={props.client}
+            directory={props.directory}
+            sessionID={id()}
+            onLocate={locateSearchHit}
+            onClear={clearSearchMark}
+            collapsible
+          />
+        )}
+      </Show>
       <div class="session-reader-stage">
         <div
           class="session-reader-viewport"
@@ -1374,6 +1471,9 @@ export function SessionReader(props: SessionReaderProps) {
           tabIndex={0}
           aria-label={t("reader.viewport")}
           onScroll={onScroll}
+          onWheel={cancelLocate}
+          onPointerDown={cancelLocate}
+          onKeyDown={cancelLocate}
         >
           {/* 常驻包装层让尺寸观察在加载态也能订阅；状态切换不会把已读行无条件卸掉。 */}
           <div class="session-reader-stream" ref={content}>
@@ -1494,6 +1594,8 @@ export function SessionReader(props: SessionReaderProps) {
             feed={feed}
             busy={running()}
             onJump={jumpToRow}
+            onSearchHit={locateSearchHit}
+            onClearSearch={clearSearchMark}
             onReview={() => review?.()}
           />
         </Show>

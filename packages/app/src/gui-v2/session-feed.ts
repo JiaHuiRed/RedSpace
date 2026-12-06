@@ -31,11 +31,16 @@ import { SSE_MAX_RETRY_ATTEMPTS } from "@/utils/sse-log"
 //   既不让旧快照丢字，也不会把同一段文字叠两次。
 // - 旧窗口保留时，journal 只更新/删除已有行（allowInsert=false），新消息不跨缺口拼接；
 //   需要回底部时由 loadLatest() 按权威窗口替换。
+// - 搜索定位（loadAround）把目标消息 id 当 before/after 游标，一次装一段包含目标的连续
+//   窗口；目标行取自当前分支的显示分页，而不是会读到 detached 兄弟行的 session.message。
+//   页首对不上目标就拒绝定位，不把非当前分支的历史拼进窗口。
 // 计划见 docs/plans/2026-12-04-gui-v2.md §三「同步和命令是两份契约」。
 
 const INITIAL_LIMIT = 40
 const OLDER_LIMIT = 80
 const LATEST_LIMIT = 200
+// 定位窗口与首屏同量级：目标前 20 条 + 目标 + 其后 19 条（共 40 条）。
+const AROUND_SIDE = INITIAL_LIMIT / 2
 const FLUSH_MS = 16
 const STREAM_YIELD_MS = 8
 const RECONNECT_BASE_MS = 256
@@ -71,6 +76,9 @@ export type SessionFeed = {
   readonly lastError: SessionFeedError | undefined
   loadOlder(): Promise<void>
   loadLatest(): Promise<void>
+  // 定位到指定消息：已加载直接 true；否则装一段包含目标的连续窗口。
+  // 目标不存在/已不在当前分支时 false，读取失败或读取代次被取代时 reject；原窗口保持不变。
+  loadAround(messageID: string, signal: AbortSignal): Promise<boolean>
   retry(): void
   // 复用现有 SSE 流：发送确认不另开订阅，只观察已经过目录过滤的事件。
   subscribe(listener: (event: Event) => void): () => void
@@ -99,14 +107,15 @@ function createReadSlot() {
   let current: { id: number; controller: AbortController } | undefined
   let sequence = 0
   return {
-    begin(): ReadLease {
+    begin(external?: AbortSignal): ReadLease {
       current?.controller.abort()
       const controller = new AbortController()
       const id = ++sequence
       current = { id, controller }
+      const signal = external ? AbortSignal.any([controller.signal, external]) : controller.signal
       return {
-        signal: controller.signal,
-        isCurrent: () => current?.id === id && !controller.signal.aborted,
+        signal,
+        isCurrent: () => current?.id === id && !signal.aborted,
         end: () => {
           if (current?.id === id) current = undefined
         },
@@ -123,6 +132,15 @@ const isAbortError = (error: unknown) =>
   error !== null && typeof error === "object" && "name" in error && error.name === "AbortError"
 
 const abortError = () => new DOMException("superseded", "AbortError")
+
+// before/after 接受原始消息 id，服务端先把它解析成游标；目标删除后解析失败是 400，
+// 会话/消息行彻底不存在是 404。SDK 的 throwOnError 把 HTTP 状态放在 error.cause.status；
+// 定位只需要保持原窗口，不把「目标没了」当网络故障上抛。
+const isMissingMessageError = (error: unknown) => {
+  if (typeof error !== "object" || error === null) return false
+  const cause = (error as { cause?: { status?: unknown } }).cause
+  return cause?.status === 400 || cause?.status === 404
+}
 
 function sessionErrorMessage(error: NonNullable<EventSessionError["properties"]["error"]>) {
   const data = "data" in error ? error.data : undefined
@@ -239,8 +257,9 @@ export function createSessionFeed(
   let olderPromise: Promise<void> | undefined
   let catchUpRun: { controller: AbortController } | undefined
   let catchUpQueued = false
-  // “回最新”的意图代次：排队中的旧意图被后一次点击取代后必须作废，不能自行替换窗口。
-  let latestIntent = 0
+  // 整窗意图代次（回最新/定位共用）：排队中的旧意图被后一次点击取代后必须作废，
+  // 不能自行替换窗口。
+  let windowIntent = 0
 
   // 串行读所有权：补拉（changes→快照→逐条→apply）和分页/回底部互斥，
   // 权威写入永不交错，避免一次旧页提交清掉另一次读取的活动正文保护。
@@ -835,14 +854,15 @@ export function createSessionFeed(
   const loadOlder = (): Promise<void> => {
     if (olderPromise) return olderPromise
     if (disposed || !hasSnapshot || state.status !== "ready" || !state.more) return Promise.resolve()
-    const before = state.rows[0]?.info.id
-    if (!before) return Promise.resolve()
 
     const lease = olderReads.begin()
     setState("loadingOlder", true)
     const token = { promise: Promise.resolve() as Promise<void> }
     const promise = exclusive(async () => {
-      if (disposed) {
+      // 锚点在串行任务里取：排队的窗口替换（回最新/定位）可能已经换了首行，
+      // 不能拿旧窗口的首条去读再拼进新窗口。
+      const before = state.rows[0]?.info.id
+      if (disposed || !hasSnapshot || state.status !== "ready" || !state.more || !before) {
         if (olderPromise === token.promise) {
           olderPromise = undefined
           setState("loadingOlder", false)
@@ -886,19 +906,98 @@ export function createSessionFeed(
     return promise
   }
 
+  // 定位到指定消息。已加载直接成功；否则以目标 id 作游标，一次装一段连续窗口：
+  // 目标前 20 条 + 目标 + 其后 19 条，与首屏同量级，不随会话长度增长，也不从最新逐页回溯。
+  // 邻页只含当前分支；session.message 仍可能读到已分离的版本，不能用来拼接历史。
+  const loadAround = (messageID: string, signal: AbortSignal): Promise<boolean> => {
+    if (disposed || signal.aborted) return Promise.reject(abortError())
+    flush()
+    if (state.rows.some((row) => row.info.id === messageID)) {
+      // 已加载的行不用重读；但这次定位比在途窗口读取更新，旧读取不能再替换窗口。
+      windowIntent++
+      olderReads.abort()
+      windowReads.abort()
+      return Promise.resolve(true)
+    }
+
+    const intent = ++windowIntent
+    olderReads.abort()
+    catchUpRun?.controller.abort()
+    windowReads.abort()
+    const lease = windowReads.begin(signal)
+
+    return exclusive(async () => {
+      let reading = false
+      try {
+        if (disposed || intent !== windowIntent || !lease.isCurrent()) throw abortError()
+        beginAuthoritative()
+        reading = true
+        flush()
+        resetLive()
+
+        const read = (bounds: { before?: string; after?: string }, limit = AROUND_SIDE) =>
+          fetchPage({ ...bounds, limit, signal: lease.signal })
+        const older = await read({ before: messageID })
+        const previous = older.data.at(-1)?.info.id
+        lease.signal.throwIfAborted()
+        const forward = await read({ after: previous ?? messageID })
+        let raw = [...older.data, ...forward.data]
+        if (!previous) {
+          // No predecessor: fetch the selected branch's first row from its successor (or sole tail row).
+          lease.signal.throwIfAborted()
+          const first = await read({ before: forward.data[0]?.info.id }, 1)
+          raw = [...first.data, ...forward.data]
+        }
+        flush()
+        if (!lease.isCurrent() || disposed || intent !== windowIntent) throw abortError()
+        const rows = normalizePage(raw)
+        const tail = rows.at(-1)?.info
+        if (!forward.cursor && tail) {
+          // Keep newer live rows received after the authoritative tail was read.
+          for (const row of state.rows) {
+            if (dirtyMessages.has(row.info.id) && compareTime(row.info, tail) > 0) rows.push(row)
+          }
+        }
+        const capped = capWindow(rows, "newer")
+        if (!capped.rows.some((row) => row.info.id === messageID)) return false
+        batch(() => {
+          commitRows(capped.rows)
+          setState("more", !!older.cursor || capped.removed > 0)
+          setState("newer", !!forward.cursor)
+          hasSnapshot = true
+          setState("status", "ready")
+        })
+        return true
+      } catch (error) {
+        if (disposed || !lease.isCurrent() || intent !== windowIntent) throw abortError()
+        if (isMissingMessageError(error)) return false
+        throw error
+      } finally {
+        if (reading) {
+          resetLive()
+          endAuthoritative()
+        }
+        lease.end()
+        // 定位驱逐了在途补拉；成功、失败或取消都要补一次 journal，避免水位停在旧值。
+        // 被更新的意图取代时它的任务排在补拉前，仍会先按新意图换窗。
+        if (!disposed) requestCatchUp()
+      }
+    })
+  }
+
   const loadLatest = (): Promise<void> => {
     if (disposed) return Promise.reject(abortError())
     if (!hasSnapshot) return Promise.resolve()
     // 显式回到底部优先：驱逐在途旧页/补拉/窗口读取（含 catchup 的快照 HTTP），
     // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
-    const intent = ++latestIntent
+    const intent = ++windowIntent
     olderReads.abort()
     catchUpRun?.controller.abort()
     windowReads.abort()
     return exclusive(async () => {
-      // 同一批排队里的旧意图已被后一次“回最新”取代，不能再替换窗口。
-      if (disposed || intent !== latestIntent) throw abortError()
-      await snapshotWindow("replace", () => !disposed && intent === latestIntent)
+      // 同一批排队里的旧意图已被后一次“回最新/定位”取代，不能再替换窗口。
+      if (disposed || intent !== windowIntent) throw abortError()
+      await snapshotWindow("replace", () => !disposed && intent === windowIntent)
       requestCatchUp()
     })
   }
@@ -990,6 +1089,7 @@ export function createSessionFeed(
     },
     loadOlder,
     loadLatest,
+    loadAround,
     retry,
     subscribe,
     subscribeConnected,
