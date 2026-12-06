@@ -53,21 +53,29 @@ export function CompanionMenu(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const [draft, setDraft] = createSignal("")
+  const [userDraft, setUserDraft] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
 
   async function rename(event: Event) {
     event.preventDefault()
     const name = draft().trim()
-    if (!name || busy()) return
+    const userName = userDraft().trim()
+    if ((!name && !userName) || busy()) return
     setBusy(true)
     setError(undefined)
     try {
       await props.client.companion.update(
-        { id: props.companionID, companionUpdateInput: { name } },
+        {
+          id: props.companionID,
+          companionUpdateInput: {
+            ...(name ? { name } : {}),
+            ...(userName ? { userName } : {}),
+          },
+        },
         { throwOnError: true },
       )
-      props.onRenamed(name)
+      if (name) props.onRenamed(name)
       setOpen(false)
     } catch {
       setError(t("companion.rename.failed"))
@@ -108,7 +116,19 @@ export function CompanionMenu(props: {
               }
             }}
           />
-          <button type="submit" data-action="companion-rename-save" disabled={busy() || !draft().trim()}>
+          <input
+            type="text"
+            data-slot="companion-user-input"
+            aria-label={t("companion.userName")}
+            placeholder={t("companion.userName.placeholder")}
+            value={userDraft()}
+            onInput={(event) => setUserDraft(event.currentTarget.value)}
+          />
+          <button
+            type="submit"
+            data-action="companion-rename-save"
+            disabled={busy() || (!draft().trim() && !userDraft().trim())}
+          >
             {busy() ? t("companion.rename.busy") : t("companion.rename.save")}
           </button>
           <Show when={error()}>
