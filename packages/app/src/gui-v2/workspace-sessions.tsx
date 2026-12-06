@@ -9,6 +9,7 @@ import { guiV2Locale, t } from "./strings"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 
+import { SessionMenu } from "./session-menu"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
@@ -332,10 +333,26 @@ export function WorkspaceSessions(props: {
             <a href={workspaceHref(props.mode, props.owner.id)}>{props.owner.title}</a>
           </Show>
         </nav>
-        <h1 class="gui-v2-title">
-          {titleValue() ||
-            (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
-        </h1>
+        <div class="gui-v2-title-row">
+          <h1 class="gui-v2-title">
+            {titleValue() ||
+              (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
+          </h1>
+          <Show when={session()} keyed>
+            {(row) => (
+              <SessionMenu
+                client={props.client}
+                directory={row.directory}
+                session={row}
+                onRenamed={(title) => applyTitle(row.id, title)}
+                onDeleted={() => {
+                  recent = undefined
+                  location.hash = workspaceHref(props.mode, props.owner.id)
+                }}
+              />
+            )}
+          </Show>
+        </div>
         <Show when={props.mode === "code" ? (session()?.directory ?? draftDirectory()) : undefined} keyed>
           {(directory) => (
             <p class="gui-v2-subtitle" data-slot="session-directory" title={directory}>

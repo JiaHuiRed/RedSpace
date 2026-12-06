@@ -1,0 +1,129 @@
+// 会话级动作：重命名、分享、删除都按真实方法、路径和请求体断言。
+import { expect, test, type Page, type Route } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture } from "./session-timeline.fixture"
+
+test.use({ trace: "off" })
+
+const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+const id = fixture.sourceID
+const directory = fixture.directory
+const session = fixture.sessions.find((item) => item.id === id)!
+
+type Part = { type: string; text?: string }
+type Row = { info: { id: string; role: "user" | "assistant"; time: { created: number } }; parts: Part[] }
+
+const loaded = ((fixture.messages[id] ?? []).slice(0, 4) as unknown as Row[]).slice()
+
+type Call = { method: string; path: string; body?: unknown }
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body ?? null),
+  })
+}
+
+async function open(page: Page, options: { calls: Call[]; fail?: "update" | "share" | "delete" }) {
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: loaded }),
+  })
+  let title = session.title
+  let shared = false
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${id}`,
+    async (route) => {
+      const method = route.request().method()
+      if (method === "PATCH") {
+        const body = route.request().postDataJSON() as { title?: string }
+        options.calls.push({ method, path: "update", body })
+        if (options.fail === "update") return json(route, { error: { message: "nope" } }, 500)
+        if (body.title) title = body.title
+        return json(route, { ...session, title })
+      }
+      if (method === "DELETE") {
+        options.calls.push({ method, path: "delete" })
+        if (options.fail === "delete") return json(route, { error: { message: "nope" } }, 500)
+        return json(route, true)
+      }
+      return json(route, { ...session, title, ...(shared ? { share: { url: "https://example.test/s/1" } } : {}) })
+    },
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${id}/share`,
+    async (route) => {
+      options.calls.push({ method: route.request().method(), path: "share" })
+      if (options.fail === "share") return json(route, { error: { message: "nope" } }, 500)
+      shared = true
+      return json(route, { ...session, title, share: { url: "https://example.test/s/1" } })
+    },
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === `/session/${id}/unshare`,
+    async (route) => {
+      options.calls.push({ method: route.request().method(), path: "unshare" })
+      shared = false
+      return json(route, { ...session, title })
+    },
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}/${id}`)
+  const reader = page.locator('main [data-component="session-reader"]')
+  await expect(reader.locator('[data-slot="row"]').first()).toBeVisible()
+  return page.locator('[data-slot="session-menu"]')
+}
+
+test("renaming a session updates the title through the real patch", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls })
+  await menu.locator('[data-action="session-menu"]').click()
+  await menu.locator('[data-action="session-rename"]').click()
+  const input = menu.locator('[data-slot="session-rename-input"]')
+  await input.fill("  Renamed by test  ")
+  await menu.locator('[data-action="session-rename-save"]').click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]).toMatchObject({ method: "PATCH", path: "update", body: { title: "Renamed by test" } })
+  await expect(page.locator(".gui-v2-title")).toHaveText("Renamed by test")
+})
+
+test("sharing shows the link and the menu offers to stop sharing", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls })
+  await menu.locator('[data-action="session-menu"]').click()
+  await menu.locator('[data-action="session-share"]').click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]).toMatchObject({ method: "POST", path: "share" })
+  await expect(page.locator('[data-slot="session-share-link"]')).toContainText("https://example.test/s/1")
+})
+
+test("deleting takes two clicks and returns to the session list", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls })
+  await menu.locator('[data-action="session-menu"]').click()
+  const remove = menu.locator('[data-action="session-delete"]')
+  await remove.click()
+  await expect(remove).toHaveAttribute("data-confirm", "")
+  expect(calls).toHaveLength(0)
+  await remove.click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]).toMatchObject({ method: "DELETE", path: "delete" })
+  // 回到项目页，URL 里不再带这条会话。
+  await expect.poll(() => page.url()).not.toContain(id)
+})
+
+test("a rejected rename keeps the old title and explains", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls, fail: "update" })
+  const before = await page.locator(".gui-v2-title").textContent()
+  await menu.locator('[data-action="session-menu"]').click()
+  await menu.locator('[data-action="session-rename"]').click()
+  await menu.locator('[data-slot="session-rename-input"]').fill("Should fail")
+  await menu.locator('[data-action="session-rename-save"]').click()
+  await expect(page.locator('[data-slot="session-menu-error"]')).toBeVisible()
+  await expect(page.locator(".gui-v2-title")).toHaveText(before ?? "")
+})

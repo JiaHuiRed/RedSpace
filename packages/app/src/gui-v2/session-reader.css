@@ -1142,3 +1142,108 @@
   color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
   font-size: 12px;
 }
+
+/* 会话级动作：标题旁的菜单，面板贴按钮右侧，删除需二次确认。 */
+.gui-v2-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gui-v2-title-row .gui-v2-title {
+  min-width: 0;
+}
+
+.gui-v2-session-menu {
+  position: relative;
+  flex: none;
+}
+
+.gui-v2-session-menu-trigger {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-weak-base, rgba(0, 0, 0, 0.55));
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gui-v2-session-menu-trigger:hover,
+.gui-v2-session-menu-trigger[aria-expanded="true"] {
+  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+  color: inherit;
+}
+
+.gui-v2-session-menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+  background: var(--surface-raised-base, #fff);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+}
+
+.gui-v2-session-menu-panel button {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gui-v2-session-menu-panel button:hover {
+  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+}
+
+.gui-v2-session-menu-panel button[data-confirm] {
+  color: var(--text-critical-base, #b42318);
+}
+
+.gui-v2-session-menu-form {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+}
+
+.gui-v2-session-menu-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.16));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
+.gui-v2-session-menu-note,
+.gui-v2-session-menu-error {
+  margin: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.gui-v2-session-menu-note a {
+  display: block;
+  color: var(--text-interactive-base, #2563eb);
+}
+
+.gui-v2-session-menu-error {
+  color: var(--text-critical-base, #b42318);
+}
