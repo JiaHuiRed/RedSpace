@@ -119,4 +119,15 @@ test("the souls page shows cards and opens the companion folder", async ({ page 
   })
   await expect(card.locator(".gui-v2-companion-card-avatar img")).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
+
+  // 文件页：按伙伴分组列出人设/身份/用户档案/记忆，点开交给系统编辑器。
+  await page.locator('[data-section="files"]').click()
+  await expect(page.locator('[data-slot="settings-files"]')).toBeVisible()
+  await expect(page.locator('[data-file="soul"]')).toBeVisible()
+  await expect(page.locator('[data-file="memory"]')).toBeVisible()
+  await page.locator('[data-file="soul"] [data-action="open-file-soul"]').click()
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
+    .toBe("C:/RedCode/companions/comp_a/SOUL.md")
+  await page.screenshot({ path: testInfo.outputPath("files-page.png") })
 })

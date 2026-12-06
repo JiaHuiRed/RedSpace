@@ -21,9 +21,11 @@ import { t } from "./strings"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
+import { SettingsFiles } from "./workspace-settings-files"
 import "./workspace-settings.css"
 
-export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls"
+export type WorkspaceSettingsSection =
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
@@ -31,6 +33,7 @@ const SETTINGS_SECTIONS = [
   { value: "providers", label: "settings.providers.title", icon: "providers" },
   { value: "models", label: "settings.models.title", icon: "models" },
   { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
+  { value: "files", label: "settings.files.tab", icon: "file-tree" },
   { value: "code", label: "settings.code.title", icon: "terminal" },
   { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
 ] as const
@@ -365,6 +368,9 @@ function SettingsDialog(props: {
             </Match>
             <Match when={props.section === "souls"}>
               <SettingsSouls client={props.client!} />
+            </Match>
+            <Match when={props.section === "files"}>
+              <SettingsFiles client={props.client!} />
             </Match>
             <Match when={props.section === "keys"}>
               <SettingsKeys client={props.client!} />
