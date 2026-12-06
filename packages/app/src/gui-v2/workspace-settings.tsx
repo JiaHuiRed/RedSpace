@@ -18,16 +18,18 @@ import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } 
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { MusicIcon, musicLabels } from "./music-panel"
 import { SettingsCode } from "./workspace-settings-code"
+import { SettingsKeys } from "./workspace-settings-keys"
 import "./workspace-settings.css"
 
-export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code"
+export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code" | "keys"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
   { value: "appearance", label: "settings.general.section.appearance", icon: "photo" },
   { value: "providers", label: "settings.providers.title", icon: "providers" },
   { value: "models", label: "settings.models.title", icon: "models" },
-  { value: "code", label: "settings.code.agents", icon: "terminal" },
+  { value: "code", label: "settings.code.title", icon: "terminal" },
+  { value: "keys", label: "settings.keys.title", icon: "bullet-list" },
 ] as const
 
 const SCHEME_LABELS = {
@@ -357,6 +359,9 @@ function SettingsDialog(props: {
                 connectIntent={props.connectIntent}
                 onConnectHandled={props.onConnectHandled}
               />
+            </Match>
+            <Match when={props.section === "keys"}>
+              <SettingsKeys client={props.client!} />
             </Match>
             <Match when={props.section === "code"}>
               <SettingsCode client={props.client!} />

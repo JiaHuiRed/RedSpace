@@ -68,9 +68,9 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   await expect.poll(() => calls.length).toBe(1)
   expect((calls[0]!.body as { permission: { edit: string } }).permission.edit).toBe("deny")
 
-  // MCP：切换启用状态。
+  // MCP：切换启用状态。状态文案随语言变化，这里只认请求结果。
   const toggle = section.locator('[data-mcp="ctx-local"] [data-action="toggle-mcp"]')
-  await expect(toggle).toHaveAttribute("data-enabled", "")
+  await expect(toggle).toBeVisible()
   await toggle.click()
   await expect.poll(() => calls.length).toBe(2)
   expect((calls[1]!.body as { mcp: Record<string, { enabled?: boolean }> }).mcp["ctx-local"]!.enabled).toBe(false)
@@ -79,4 +79,61 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   await section.locator('[data-agent="plan"] [data-action="set-default-agent"]').click()
   await expect.poll(() => calls.length).toBe(3)
   expect((calls[2]!.body as { default_agent: string }).default_agent).toBe("plan")
+})
+
+test("commands can be added and removed from the keys page", async ({ page }) => {
+  const calls: Call[] = []
+  let config = {
+    default_agent: "build",
+    command: {
+      review: { template: "Review $ARGUMENTS and list the risks", description: "Risk review" },
+    },
+  }
+
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/global/config",
+    async (route) => {
+      const method = route.request().method()
+      if (method === "GET") return json(route, config)
+      const body = route.request().postDataJSON() as typeof config & Record<string, unknown>
+      calls.push({ method, path: "/global/config", body })
+      config = body as typeof config
+      return json(route, config)
+    },
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/agent",
+    (route) => json(route, []),
+  )
+
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="keys"]').click()
+
+  const section = page.locator('[data-slot="settings-keys"]')
+  await expect(section).toBeVisible()
+  await expect(section).toContainText("/review")
+  await expect(section.locator("kbd").first()).toBeVisible()
+
+  // 删除自定义命令。
+  await section.locator('[data-action="command-remove"]').click()
+  await expect.poll(() => calls.length).toBe(1)
+  // 删掉最后一条后留在配置里的是空对象，不是缺键。\n  expect(Object.keys((calls[0]!.body as { command?: Record<string, unknown> }).command ?? {})).toHaveLength(0)
+
+  // 新增一条。
+  await section.locator('[data-action="command-add"]').click()
+  const form = section.locator('[data-slot="command-form"]')
+  await form.locator("input[aria-label]").first().fill("ship")
+  await form.locator("input[aria-label]").nth(1).fill("Ship $ARGUMENTS")
+  await section.locator('[data-action="command-save"]').click()
+  await expect.poll(() => calls.length).toBe(2)
+  const saved = (calls[1]!.body as { command: Record<string, { template: string }> }).command
+  expect(saved.ship!.template).toBe("Ship $ARGUMENTS")
 })

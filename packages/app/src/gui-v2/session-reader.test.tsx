@@ -3335,6 +3335,37 @@ test("at-sign searches files and inserts the chosen path", async () => {
   }
 })
 
+test("a picked @file is sent as a file part next to the mention text", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client, ready } = directClient({ calls, files: (query) => (query.startsWith("sr") ? ["src/app.ts"] : []) })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1)] })
+  const view = await mount(feed, client)
+  await ready
+  try {
+    typeDraft(view.root, "@sr")
+    await waitFor(() => view.root.querySelectorAll("[data-item-id]").length === 1, "file list")
+    const textarea = draftField(view.root)
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await waitFor(() => textarea.value === "@src/app.ts", "path inserted")
+    textarea.value = "@src/app.ts 看一下"
+    textarea.dispatchEvent(new Event("input", { bubbles: true }))
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await waitFor(() => calls.some((call) => call.kind === "prompt"), "prompt sent")
+    const sent = calls.find((call) => call.kind === "prompt")
+    const parts = (sent as { kind: "prompt"; params: PromptPayload }).params.parts as Array<Record<string, unknown>>
+    const file = parts.find((part) => part.type === "file")
+    expect(file).toBeTruthy()
+    expect(String(file!.url)).toContain("src/app.ts")
+    expect(file!.mime).toBe("text/plain")
+    // 正文仍保留 @path，模型能看到引用来源。
+    const text = parts.find((part) => part.type === "text")
+    expect(String(text!.text)).toContain("@src/app.ts")
+  } finally {
+    view.dispose()
+  }
+})
+
 test("Escape closes the list and keeps what was typed", async () => {
   resetReaderStorage()
   const calls: DirectCall[] = []

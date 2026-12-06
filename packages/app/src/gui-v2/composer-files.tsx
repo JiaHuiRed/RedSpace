@@ -35,14 +35,7 @@ const partID = /^prt_[0-9A-Za-z]+$/
 
 // 261205 Red V2 附件只收图片、纯文本与 PDF：压缩包在 V2 没有消费链路，
 // 二进制嗅探失败的文件同样拒绝，避免把打不开的 part 写进会话。
-const SUPPORTED_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "application/pdf",
-  "text/plain",
-])
+const SUPPORTED_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"])
 
 const MIME_EXTENSION: Record<string, string> = {
   "image/png": "png",
@@ -55,9 +48,7 @@ const MIME_EXTENSION: Record<string, string> = {
 
 // 与 files.ts 的归档判定共用同一入口，避免选择器放行、存储层拒绝的两套名单。
 const PICKER_ACCEPT = ACCEPTED_FILE_TYPES.filter((type) =>
-  type.startsWith(".")
-    ? !isArchiveFile({ name: `file${type}`, type: "" })
-    : !isArchiveFile({ name: "file", type }),
+  type.startsWith(".") ? !isArchiveFile({ name: `file${type}`, type: "" }) : !isArchiveFile({ name: "file", type }),
 ).join(",")
 
 // core（packages/redspace/src/session/image-tokens.ts）按 MAX_ATTACHMENT_BASE64_BYTES = 5 MiB
@@ -108,8 +99,7 @@ const text = {
   },
 }[guiV2Locale]
 
-const windowsPath = (value: string) =>
-  value[1] === ":" || value.startsWith("\\\\") || value.startsWith("//")
+const windowsPath = (value: string) => value[1] === ":" || value.startsWith("\\\\") || value.startsWith("//")
 
 // 路径比较只用于判断“是否在本会话的 .attachments 下”：
 // Windows 盘符/UNC 大小写不敏感，统一小写；其余平台保持原样。
@@ -273,6 +263,20 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     }
   }
 
+  // @ 引用直接把工作区路径挂进附件，不读盘也不复制：服务端按 file:// 自己取内容。
+  // 同一路径重复选只保留一条，避免同一份文件被读两遍。
+  function attachPath(entry: { filename: string; mime: string; path: string }) {
+    if (disposed) return
+    const existing = files()
+    if (existing.some((file) => file.path === entry.path)) return
+    const next = [
+      ...existing,
+      { id: Identifier.ascending("part"), filename: entry.filename, mime: entry.mime, path: entry.path, size: 0 },
+    ]
+    setFiles(next)
+    persist(options.storageKey, next)
+  }
+
   async function add(selection: File[]): Promise<void> {
     if (disposed || selection.length === 0) return
     const forGeneration = generation
@@ -324,7 +328,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // 组件卸载即失效旧 generation；无 owner 的场景（测试/缓存实例）由调用方显式 dispose()。
   if (getOwner()) onCleanup(dispose)
 
-  return { files, busy, error, add, remove, replace, dispose }
+  return { files, busy, error, add, attachPath, remove, replace, dispose }
 }
 
 /**
@@ -372,7 +376,12 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
         <ul class="composer-files-list" aria-label={text.list}>
           <For each={props.files.files()}>
             {(file) => (
-              <li class="composer-files-item" data-slot="attachment" data-id={file.id} title={`${file.filename} · ${file.mime}`}>
+              <li
+                class="composer-files-item"
+                data-slot="attachment"
+                data-id={file.id}
+                title={`${file.filename} · ${file.mime}`}
+              >
                 <span class="composer-files-name">{file.filename}</span>
                 <button
                   type="button"

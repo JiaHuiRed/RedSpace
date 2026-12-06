@@ -1,0 +1,119 @@
+// 设置页共用的排版原语：分组、行、控件。只负责视觉与最小无障碍，不懂业务。
+import { For, Show, type JSX } from "solid-js"
+
+export function SettingsPanel(props: { title: string; description?: string; slot?: string; children: JSX.Element }) {
+  return (
+    <div class="gui-v2-settings-panel" data-component="settings-panel" data-slot={props.slot}>
+      <header class="gui-v2-settings-panel-head">
+        <h2>{props.title}</h2>
+        <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
+      </header>
+      <div class="gui-v2-settings-panel-body">{props.children}</div>
+    </div>
+  )
+}
+
+export function SettingsGroup(props: { title?: string; description?: string; children: JSX.Element }) {
+  return (
+    <section class="gui-v2-settings-group">
+      <Show when={props.title}>
+        {(title) => (
+          <header class="gui-v2-settings-group-head">
+            <h3>{title()}</h3>
+            <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
+          </header>
+        )}
+      </Show>
+      <div class="gui-v2-settings-rows">{props.children}</div>
+    </section>
+  )
+}
+
+export function SettingsRow(props: {
+  label: string
+  hint?: string
+  /** 行尾的说明文字，用于展示当前值或状态。 */
+  value?: string
+  /** 行级 data-* 标记，供测试和样式定位，例如 data-agent。 */
+  item?: Record<string, string>
+  children?: JSX.Element
+}) {
+  return (
+    <div class="gui-v2-settings-row" data-component="settings-row" {...props.item}>
+      <div class="gui-v2-settings-row-copy">
+        <span class="gui-v2-settings-row-label">{props.label}</span>
+        <Show when={props.hint}>{(hint) => <span class="gui-v2-settings-row-hint">{hint()}</span>}</Show>
+      </div>
+      <div class="gui-v2-settings-row-control">
+        <Show when={props.value}>{(value) => <span class="gui-v2-settings-row-value">{value()}</span>}</Show>
+        {props.children}
+      </div>
+    </div>
+  )
+}
+
+export function SettingsSelect(props: {
+  value: string
+  options: { value: string; label: string }[]
+  disabled?: boolean
+  onChange: (value: string) => void
+}) {
+  return (
+    <select
+      class="gui-v2-settings-select"
+      value={props.value}
+      disabled={props.disabled}
+      onChange={(event) => props.onChange(event.currentTarget.value)}
+    >
+      <For each={props.options}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+    </select>
+  )
+}
+
+export function SettingsInput(props: {
+  value: string
+  placeholder?: string
+  label: string
+  disabled?: boolean
+  onInput: (value: string) => void
+  onCommit?: () => void
+}) {
+  return (
+    <input
+      class="gui-v2-settings-input"
+      type="text"
+      aria-label={props.label}
+      placeholder={props.placeholder}
+      value={props.value}
+      disabled={props.disabled}
+      onInput={(event) => props.onInput(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault()
+          props.onCommit?.()
+        }
+      }}
+    />
+  )
+}
+
+export function SettingsButton(props: {
+  children: JSX.Element
+  action: string
+  tone?: "default" | "quiet" | "danger"
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      class="gui-v2-settings-button"
+      data-action={props.action}
+      data-tone={props.tone ?? "default"}
+      disabled={props.disabled}
+      onClick={() => props.onClick()}
+    >
+      {props.children}
+    </button>
+  )
+}

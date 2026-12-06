@@ -1580,6 +1580,18 @@ export function SessionReader(props: SessionReaderProps) {
     const trigger = completion()
     if (!trigger || !draftElement) return
     const next = replaceTrigger(draftElement.value, trigger, trigger.kind === "command" ? item.id : `@${item.id}`)
+    // 引用文件时正文留 @path 供阅读，同时挂一条 file part：服务端按 file:// 读内容，
+    // 与 V1 的 buildRequestParts 一致（mime 统一 text/plain，二进制请走附件按钮）。
+    if (trigger.kind === "mention") {
+      const absolute = /^([A-Za-z]:[\\/]|\/\/|\/)/.test(item.id)
+        ? item.id
+        : `${props.directory.replace(/[\\/]+$/, "")}/${item.id}`
+      attachments.attachPath({
+        filename: item.id.split(/[\\/]/).pop() || item.id,
+        mime: "text/plain",
+        path: absolute,
+      })
+    }
     draftElement.value = next.value
     draftElement.setSelectionRange(next.caret, next.caret)
     draftVersion++
