@@ -165,15 +165,16 @@ export function WorkspaceSessions(props: {
     location.hash = workspaceHref(props.mode, owner, session.id)
   }
 
-  const belongs = (session: Session) =>
+  const belongsToOwner = (session: Session) =>
     !!session.directory &&
     !session.parentID &&
-    session.time?.archived == null &&
     (props.mode === "code"
       ? session.mode !== "chat" && session.projectID === props.owner.id
       : session.mode === "chat" &&
         session.companionID === props.owner.id &&
         pathKey(session.directory) === pathKey(props.owner.directory))
+
+  const isRecent = (session: Session) => session.time?.archived == null && belongsToOwner(session)
 
   // 旧版「点新建就先建会话」留下的草稿仍挂在已有会话 ID 上；只在确有本机草稿时补入口。
   // 「最近」有 100 行上限；找草稿按本机确有内容的 ID 核对归属，不取一页空会话再猜，也不读消息正文。
@@ -185,7 +186,7 @@ export function WorkspaceSessions(props: {
       if (signal.aborted) return
       if (known.has(id)) continue
       const result = await props.client.session.get({ directory, sessionID: id }, { signal }).catch(() => undefined)
-      if (result?.data?.id === id && belongs(result.data)) found.push(result.data)
+      if (result?.data?.id === id && isRecent(result.data)) found.push(result.data)
     }
     if (!signal.aborted) setLocalDrafts(found.sort((a, b) => b.time.updated - a.time.updated))
   }
@@ -220,7 +221,9 @@ export function WorkspaceSessions(props: {
           const { data } = await props.client.session.get({ directory, sessionID: id }, options)
           // The single-session API looks up the ID globally. Don't mount a reader for a
           // pasted link until its recorded project/mode or companion matches the route.
-          return data.id === id && belongs(data) ? { kind: "session", row: data } : { kind: "missing" }
+          return data.id === id && belongsToOwner(data) && (props.mode === "code" || data.time?.archived == null)
+            ? { kind: "session", row: data }
+            : { kind: "missing" }
         }
         const result =
           props.mode === "code"
@@ -239,7 +242,7 @@ export function WorkspaceSessions(props: {
                 },
                 options,
               )
-        return { kind: "list", rows: result.data.filter(belongs) }
+        return { kind: "list", rows: result.data.filter(isRecent) }
       }
       void load().then(
         (next) => {
@@ -523,6 +526,7 @@ export function WorkspaceSessions(props: {
                 directory={row.directory}
                 sessionID={row.id}
                 session={row}
+                onUnauthorized={props.onUnauthorized}
                 companionName={props.mode === "chat" ? props.owner.title : undefined}
                 desktop={props.desktop}
                 registerHandoff={props.registerHandoff}

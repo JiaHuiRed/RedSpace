@@ -8,7 +8,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
 import { pathKey } from "@/utils/path-key"
-import type { GuiV2Locale } from "./strings"
+import { guiV2Locale, type GuiV2Locale } from "./strings"
 import type { Usage } from "@/pages/home-usage.data"
 
 // Code 首页的视图数据：完全走 SDK，按当前项目/目录取数。
@@ -16,7 +16,8 @@ import type { Usage } from "@/pages/home-usage.data"
 
 export type WorkbenchStatus = "loading" | "error" | "unauthorized" | "ready" | "refreshing" | "stale"
 export type WorkbenchConnection = "loading" | "ready" | "error"
-export type Lane = "working" | "attention" | "idle"
+export type Collection = "working" | "idle" | "archived"
+export type CollectionPhase = "unloaded" | "loading" | "ready" | "error"
 
 /** 首页草稿目标：owner 是项目，directory 是精确目录，sessionID 是草稿路由占位。 */
 export type HomeDraftTarget = { ownerID: string; directory: string; sessionID: string }
@@ -26,7 +27,7 @@ export type HomeDraftRoute = { ownerID: string; sessionID: string }
 export type HomeUsageRange = "all" | "30d" | "7d"
 export const HOME_USAGE_RANGES: readonly HomeUsageRange[] = ["all", "30d", "7d"]
 export const HOME_SESSION_LIMIT = 64
-// V1 看板空闲列只展示最近的 9 条；工作中与需关注不占它的额度。
+// 历史默认只展示最近 9 条，进行中的会话始终完整显示。
 export const HOME_IDLE_LIMIT = 9
 
 const HOME_PLACE = "RedCode.gui-v2.workbench-home.v1:"
@@ -42,6 +43,24 @@ export function directoryName(directory: string) {
       .split(/[\\/]/)
       .pop() || directory
   )
+}
+
+const dayStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { month: "2-digit", day: "2-digit" })
+const hourStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { hour: "2-digit", minute: "2-digit" })
+
+function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+export function sessionStamp(session: Session) {
+  const value = session.time?.updated ?? session.time?.created
+  if (!value) return ""
+  const date = new Date(value)
+  const now = new Date()
+  const labels = workbenchLabels(guiV2Locale)
+  if (sameDay(date, now)) return `${labels.today} ${hourStamp.format(date)}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  return sameDay(date, yesterday) ? labels.yesterday : dayStamp.format(date)
 }
 
 export function compareSessions(a: Session, b: Session) {
@@ -78,7 +97,7 @@ export function statusMapOf(value: unknown): Record<string, SessionStatus> {
   return next
 }
 
-/** 挂起的权限/提问按 requestID 记账：同一会话可能同时有多条请求，答一条不能把整列移出「需关注」。 */
+/** 按 requestID 记录挂起的权限和提问，同一会话可以同时有多条。 */
 export type AttentionRequests = { permissions: Record<string, string>; questions: Record<string, string> }
 
 export function attentionRequests(
@@ -103,38 +122,29 @@ export function attentionOf(permissions: readonly PermissionRequest[], questions
   }
 }
 
-/** 有权限/提问挂着时算「需关注」，它在等人而不在跑；busy/retry 才拍成「工作中」。 */
-export function laneOf(
-  session: Session,
-  statuses: Readonly<Record<string, SessionStatus>>,
-  attention: { permissions: ReadonlySet<string>; questions: ReadonlySet<string> },
-): Lane {
-  if (attention.permissions.has(session.id) || attention.questions.has(session.id)) return "attention"
-  const type = statuses[session.id]?.type
-  return type && type !== "idle" ? "working" : "idle"
+type PendingSessions = { permissions: ReadonlySet<string>; questions: ReadonlySet<string> }
+
+export function pendingReason(sessionID: string, pending: PendingSessions) {
+  const question = pending.questions.has(sessionID)
+  if (pending.permissions.has(sessionID)) return question ? "awaitingBoth" : "awaitingApproval"
+  if (question) return "awaitingAnswer"
 }
 
 export function laneBuckets(
   rows: readonly Session[],
   statuses: Readonly<Record<string, SessionStatus>>,
-  attention: { permissions: ReadonlySet<string>; questions: ReadonlySet<string> },
-  showAllIdle = false,
+  attention: PendingSessions,
 ) {
-  const working: Session[] = []
-  const needs: Session[] = []
+  const waiting: Session[] = []
+  const running: Session[] = []
   const idle: Session[] = []
   for (const session of rows) {
-    const lane = laneOf(session, statuses, attention)
-    if (lane === "working") working.push(session)
-    else if (lane === "attention") needs.push(session)
+    const status = statuses[session.id]?.type
+    if (pendingReason(session.id, attention)) waiting.push(session)
+    else if (status === "busy" || status === "retry") running.push(session)
     else idle.push(session)
   }
-  const shown = showAllIdle ? idle.length : Math.min(idle.length, HOME_IDLE_LIMIT)
-  return [
-    { id: "working" as const, rows: working, hidden: 0 },
-    { id: "attention" as const, rows: needs, hidden: 0 },
-    { id: "idle" as const, rows: idle.slice(0, shown), hidden: idle.length - shown },
-  ]
+  return { working: [...waiting, ...running], idle }
 }
 
 export function filterHomeSessions(rows: readonly Session[], query: string) {
@@ -353,16 +363,23 @@ const LABELS = {
     greetings: ["早，今天先动哪一块？", "中午好，先吃饭。", "下午好，接着来。", "晚上好，收个尾？", "夜深了，慢慢来。"],
     board: "会话看板",
     archived: "已归档会话",
+    archiveTab: "已归档",
+    archiveAction: "归档",
+    restoreAction: "恢复",
     search: "搜索会话",
     archive: "查看已归档会话",
     unarchive: "显示会话看板",
     archiveSession: "归档会话",
     unarchiveSession: "取消归档",
     working: "工作中",
+    running: "运行中",
+    retrying: "重试中",
     activity: "会话动态",
-    noActivity: "当前无待办",
+    awaitingApproval: "待授权",
+    awaitingAnswer: "待回答",
+    awaitingBoth: "待授权 · 待回答",
+    history: "历史对话",
     changedLines: (added: number, removed: number) => `新增 ${added} 行，删除 ${removed} 行`,
-    attention: "需关注",
     idle: "空闲",
     emptyLane: "暂无会话",
     hidden: (count: number) => `另有 ${count} 条较早的空闲会话`,
@@ -412,19 +429,32 @@ const LABELS = {
     folderError: "Could not create a workspace in that folder.",
     noProject: "No project yet",
     noProjectHint: "Open a Git project or folder; your first message will be created there.",
-    greetings: ["Morning. What should we pick up first?", "Noon. Eat something first.", "Afternoon. Let's keep going.", "Evening. Shall we wrap this up?", "Late night. Take it slow."],
+    greetings: [
+      "Morning. What should we pick up first?",
+      "Noon. Eat something first.",
+      "Afternoon. Let's keep going.",
+      "Evening. Shall we wrap this up?",
+      "Late night. Take it slow.",
+    ],
     board: "Session board",
     archived: "Archived sessions",
+    archiveTab: "Archived",
+    archiveAction: "Archive",
+    restoreAction: "Restore",
     search: "Search sessions",
     archive: "View archived sessions",
     unarchive: "Show session board",
     archiveSession: "Archive session",
     unarchiveSession: "Unarchive session",
     working: "Working",
+    running: "Running",
+    retrying: "Retrying",
     activity: "Session activity",
-    noActivity: "All quiet",
+    awaitingApproval: "Awaiting approval",
+    awaitingAnswer: "Awaiting answer",
+    awaitingBoth: "Awaiting approval & answer",
+    history: "Conversation history",
     changedLines: (added: number, removed: number) => `${added} lines added, ${removed} removed`,
-    attention: "Needs attention",
     idle: "Idle",
     emptyLane: "Nothing here",
     hidden: (count: number) => `${count} more older idle sessions`,
@@ -474,19 +504,32 @@ const LABELS = {
     folderError: "このフォルダーではワークスペースを作れません。",
     noProject: "利用できるプロジェクトがありません",
     noProjectHint: "Git プロジェクトかフォルダーを開くと、最初のメッセージがその下に作成されます。",
-    greetings: ["おはよう。今日はどれから始めますか？", "お昼です。先にご飯を。", "こんにちは。続きを進めましょう。", "こんばんは。そろそろ締めますか？", "夜も更けました。ゆっくりいきましょう。"],
+    greetings: [
+      "おはよう。今日はどれから始めますか？",
+      "お昼です。先にご飯を。",
+      "こんにちは。続きを進めましょう。",
+      "こんばんは。そろそろ締めますか？",
+      "夜も更けました。ゆっくりいきましょう。",
+    ],
     board: "セッションボード",
     archived: "アーカイブ済み",
+    archiveTab: "アーカイブ",
+    archiveAction: "保管",
+    restoreAction: "戻す",
     search: "セッションを検索",
     archive: "アーカイブを表示",
     unarchive: "セッションボードに戻す",
     archiveSession: "セッションをアーカイブ",
     unarchiveSession: "アーカイブを解除",
     working: "作業中",
+    running: "実行中",
+    retrying: "再試行中",
     activity: "セッションの動き",
-    noActivity: "すべて待機中",
+    awaitingApproval: "許可待ち",
+    awaitingAnswer: "回答待ち",
+    awaitingBoth: "許可・回答待ち",
+    history: "会話履歴",
     changedLines: (added: number, removed: number) => `${added} 行追加、${removed} 行削除`,
-    attention: "要確認",
     idle: "待機中",
     emptyLane: "ここにはありません",
     hidden: (count: number) => `古い待機セッションが他に ${count} 件あります`,

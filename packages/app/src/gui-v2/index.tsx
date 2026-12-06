@@ -41,6 +41,9 @@ import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
 
+const ProjectBoard = lazy(() =>
+  import("./workbench-home-board").then(({ WorkbenchBoard }) => ({ default: WorkbenchBoard })),
+)
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
 export type GuiV2ShellProps = DesktopLifecycle & {
@@ -639,6 +642,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
+          <Show when={mode() === "code" && owner() && !!route().sessionID && client()}>
+            {(source) => (
+              <Suspense>
+                <ProjectBoard
+                  islandOnly
+                  client={source()}
+                  projectID={owner()!.id}
+                  directory={owner()!.directory}
+                  directories={owner()!.sandboxes}
+                  currentSessionID={route().sessionID}
+                  onUnauthorized={() => setList({ status: "unauthorized" })}
+                />
+              </Suspense>
+            )}
+          </Show>
           <div class="gui-v2-header-end">
             <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
               {t("return")}

@@ -7,42 +7,40 @@ import type {
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, For, Index, on, onCleanup, Show } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
+import { ActivityIsland } from "./workbench-activity-island"
 import {
   filterHomeSessions,
-  intlLocale,
+  HOME_IDLE_LIMIT,
+  HOME_SESSION_LIMIT,
+  compareSessions,
+  sessionStamp,
   laneBuckets,
   loadHomeAttention,
   loadHomeSessions,
   loadHomeStatuses,
+  pendingReason,
   removeHomeSession,
   sessionBelongs,
   subscribeHomeEvents,
   upsertHomeSession,
   workbenchLabels,
   type AttentionRequests,
-  type Lane,
+  type Collection,
+  type CollectionPhase,
 } from "./workbench-home-data"
+import { setSessionArchived } from "./session-archive"
 import { guiV2Locale } from "./strings"
 import { responseStatus, sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
 import "./workbench-home-board.css"
 
 type BoardView = "board" | "archived"
-type BoardPhase = "loading" | "ready" | "error"
-
-const EMPTY_ATTENTION = { permissions: new Set<string>(), questions: new Set<string>() }
-const dayStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { month: "2-digit", day: "2-digit" })
-const hourStamp = new Intl.DateTimeFormat(intlLocale(guiV2Locale), { hour: "2-digit", minute: "2-digit" })
-
-function sameDay(a: Date, b: Date) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
-}
+type BoardPhase = Exclude<CollectionPhase, "unloaded">
 
 /**
- * Code 首页看板：只读当前项目/目录的根会话，按 V1 的三列规则（工作中/需关注/空闲）
- * 展示，状态与授权/提问都走 SDK 快照 + 同一条事件流增量更新。
+ * Code 首页按根会话展示工作与历史。状态、授权和提问共享 SDK 快照与事件流。
  * 归档/取消归档是唯一写操作；所有请求都带当前作用域的 AbortSignal。
  */
 export function WorkbenchBoard(props: {
@@ -50,12 +48,17 @@ export function WorkbenchBoard(props: {
   directory: string
   directories?: readonly string[]
   projectID: string
+  islandOnly?: boolean
+  currentSessionID?: string
   onUnauthorized?: () => void
 }) {
   const labels = createMemo(() => workbenchLabels(guiV2Locale))
   const [store, setStore] = createStore({
     view: "board" as BoardView,
+    watching: !props.islandOnly,
     rows: [] as Session[],
+    archivedRows: [] as Session[],
+    archivePhase: "unloaded" as CollectionPhase,
     statuses: {} as Record<string, SessionStatus>,
     parents: {} as Record<string, string>,
     // requestID → sessionID：同一会话可挂着多条请求，答一条只删那一条。
@@ -65,11 +68,12 @@ export function WorkbenchBoard(props: {
     phase: "loading" as BoardPhase,
     actionError: false,
   })
-  const [attempt, setAttempt] = createSignal(0)
-  const [busy, setBusy] = createSignal<string>()
+  const [pendingWrites, setPendingWrite] = createStore<Record<string, boolean | undefined>>({})
   const lineageInFlight = new Map<string, AbortSignal>()
   type Buffered = { event: Event; directory?: string }
   let active: { controller: AbortController; events: Buffered[]; done: boolean } | undefined
+  let scope: AbortController
+  let archiveChanges: Map<string, Session | undefined> | undefined
 
   const directories = () => {
     const dirs = new Map<string, string>()
@@ -127,17 +131,19 @@ export function WorkbenchBoard(props: {
     permissions: new Set(Object.values(store.permissionRequests).map(rootOf)),
     questions: new Set(Object.values(store.questionRequests).map(rootOf)),
   }))
-  const buckets = (rows: Session[], showAllIdle: boolean) =>
-    laneBuckets(
-      rows,
-      store.view === "archived" ? {} : rootStatuses(),
-      store.view === "archived" ? EMPTY_ATTENTION : attention(),
-      showAllIdle,
-    )
-  const projectColumns = createMemo(() => buckets(store.rows, store.view === "archived"))
-  const columns = createMemo(() =>
-    store.query.trim() ? buckets(filterHomeSessions(store.rows, store.query), true) : projectColumns(),
-  )
+  const live = createMemo(() => laneBuckets(store.rows, rootStatuses(), attention()))
+  const rowsFor = (key: Collection) => (key === "archived" ? store.archivedRows : live()[key])
+  const phaseFor = (key: Collection) => (key === "archived" ? store.archivePhase : store.phase)
+  const boardPhase = () => phaseFor(store.view === "archived" ? "archived" : "working")
+  const columns = createMemo(() => {
+    const keys: Collection[] = store.view === "archived" ? ["archived"] : ["working", "idle"]
+    return keys.map((id) => {
+      const query = store.query.trim()
+      const matches = query ? filterHomeSessions(rowsFor(id), query) : rowsFor(id)
+      const rows = id === "idle" && !query ? matches.slice(0, HOME_IDLE_LIMIT) : matches
+      return { id, rows, hidden: matches.length - rows.length }
+    })
+  })
   const hasRows = createMemo(() => columns().some((column) => column.rows.length > 0))
   let searchInput: HTMLInputElement | undefined
 
@@ -145,7 +151,6 @@ export function WorkbenchBoard(props: {
   // 快照在途时收到的事件先入队，快照落地后按序重放——旧响应不能盖掉更新的会话/状态。
   function startLoad(options: { preserve?: boolean } = {}) {
     const { client, directory, projectID } = props
-    const view = store.view
     if (!directory || !projectID) {
       setStore({
         rows: [],
@@ -163,25 +168,22 @@ export function WorkbenchBoard(props: {
     const owns = () => active === run && !controller.signal.aborted
     if (!options.preserve) setStore("phase", "loading")
 
-    const archived = view === "archived"
-    const sessions = loadHomeSessions(client, { directory, projectID, archived }, controller.signal)
-    const auxiliary = archived
-      ? Promise.resolve([])
-      : Promise.all(
-          directories().map(async (scope) => {
-            try {
-              const [statuses, attention] = await Promise.all([
-                loadHomeStatuses(client, scope, controller.signal),
-                loadHomeAttention(client, scope, controller.signal),
-              ])
-              return { scope, statuses, attention }
-            } catch (error) {
-              // A deleted worktree must not block the selected project's board.
-              if (pathKey(scope) === pathKey(directory)) throw error
-              return undefined
-            }
-          }),
-        )
+    const sessions = loadHomeSessions(client, { directory, projectID, archived: false }, controller.signal)
+    const auxiliary = Promise.all(
+      directories().map(async (scope) => {
+        try {
+          const [statuses, attention] = await Promise.all([
+            loadHomeStatuses(client, scope, controller.signal),
+            loadHomeAttention(client, scope, controller.signal),
+          ])
+          return { scope, statuses, attention }
+        } catch (error) {
+          // A deleted worktree must not block the selected project's board.
+          if (pathKey(scope) === pathKey(directory)) throw error
+          return undefined
+        }
+      }),
+    )
 
     void Promise.all([sessions, auxiliary]).then(
       ([rows, extra]) => {
@@ -205,7 +207,7 @@ export function WorkbenchBoard(props: {
           ])
             actors.set(id, result.scope)
         }
-        setStore({ rows, phase: "ready", actionError: false })
+        setStore({ rows, phase: "ready" })
         setStore("statuses", reconcile(statuses))
         setStore("permissionRequests", reconcile(attention.permissions))
         setStore("questionRequests", reconcile(attention.questions))
@@ -233,20 +235,69 @@ export function WorkbenchBoard(props: {
     )
   }
 
+  function loadArchives(refresh = false) {
+    if (archiveChanges || (store.archivePhase !== "unloaded" && !refresh)) return
+    const { client, directory, projectID } = props
+    if (!directory || !projectID) return
+    const { signal } = scope
+    const changes = new Map<string, Session | undefined>()
+    archiveChanges = changes
+    if (store.archivePhase !== "ready") setStore("archivePhase", "loading")
+    const snapshots = directories().map(async (worktree) => {
+      try {
+        return await loadHomeSessions(client, { directory: worktree, projectID, archived: true }, signal)
+      } catch (error) {
+        if (pathKey(worktree) !== pathKey(directory) && responseStatus(error) === 404) return []
+        throw error
+      }
+    })
+    void Promise.all(snapshots).then(
+      (groups) => {
+        if (signal.aborted) return
+        const byID = new Map(groups.flat().map((row) => [row.id, row]))
+        for (const [id, row] of changes) {
+          if (row) byID.set(id, row)
+          else byID.delete(id)
+        }
+        const rows = [...byID.values()].sort(compareSessions).slice(0, HOME_SESSION_LIMIT)
+        archiveChanges = undefined
+        setStore({ archivedRows: rows, archivePhase: "ready" })
+      },
+      (error: unknown) => {
+        if (signal.aborted) return
+        archiveChanges = undefined
+        if (responseStatus(error) === 401) return props.onUnauthorized?.()
+        if (store.archivePhase !== "ready") setStore("archivePhase", "error")
+      },
+    )
+  }
+
+  function syncArchive(id: string, info?: Session) {
+    if (store.archivePhase === "unloaded") return
+    const row = info && sessionBelongs(info, props.projectID, true) ? info : undefined
+    archiveChanges?.set(id, row)
+    if (row) setStore("archivedRows", (rows) => upsertHomeSession(rows, row))
+    else if (store.archivedRows.some((item) => item.id === id)) {
+      setStore("archivedRows", (rows) => removeHomeSession(rows, id))
+    }
+  }
+
   createEffect(
     on(
-      [
-        () => props.client,
-        () => props.directory,
-        () => props.projectID,
-        () => props.directories,
-        () => store.view,
-        attempt,
-      ],
+      [() => props.client, () => props.directory, () => props.projectID, () => props.directories],
       () => {
-        // 选项目/切视图立刻清空旧行：上一作用域的数据不能挂在新标题下。
+        scope = new AbortController()
+        archiveChanges = undefined
+        setPendingWrite(reconcile({}))
+        onCleanup(() => {
+          scope.abort()
+          active?.controller.abort()
+        })
         setStore({
           rows: [],
+          archivedRows: [],
+          archivePhase: "unloaded",
+          watching: !props.islandOnly,
           statuses: {},
           permissionRequests: {},
           questionRequests: {},
@@ -257,16 +308,21 @@ export function WorkbenchBoard(props: {
         setStore("parents", reconcile({}))
         setStore("permissionRequests", reconcile({}))
         setStore("questionRequests", reconcile({}))
-        startLoad()
+        if (store.watching) startLoad()
       },
       { defer: false },
     ),
   )
 
+  createEffect(() => {
+    if (store.view === "archived" && store.archivePhase === "unloaded") loadArchives()
+  })
+
   createEffect(
     on(
-      () => props.client,
+      () => store.watching && props.client,
       (client) => {
+        if (!client) return
         const controller = new AbortController()
         onCleanup(() => controller.abort())
         subscribeHomeEvents(client, handleEvent, controller.signal)
@@ -276,9 +332,12 @@ export function WorkbenchBoard(props: {
   )
 
   function removeStatus(sessionID: string) {
-    setStore("statuses", produce((statuses) => {
-      delete statuses[sessionID]
-    }))
+    setStore(
+      "statuses",
+      produce((statuses) => {
+        delete statuses[sessionID]
+      }),
+    )
   }
 
   function addRequest(kind: "permissionRequests" | "questionRequests", requestID: string, sessionID: string) {
@@ -288,18 +347,24 @@ export function WorkbenchBoard(props: {
 
   function dropRequest(kind: "permissionRequests" | "questionRequests", requestID: string) {
     if (!requestID) return
-    setStore(kind, produce((requests) => {
-      delete requests[requestID]
-    }))
+    setStore(
+      kind,
+      produce((requests) => {
+        delete requests[requestID]
+      }),
+    )
   }
 
   function forgetSessionAttention(sessionID: string) {
     for (const kind of ["permissionRequests", "questionRequests"] as const) {
-      setStore(kind, produce((requests) => {
-        for (const [id, owner] of Object.entries(requests)) {
-          if (owner === sessionID) delete requests[id]
-        }
-      }))
+      setStore(
+        kind,
+        produce((requests) => {
+          for (const [id, owner] of Object.entries(requests)) {
+            if (owner === sessionID) delete requests[id]
+          }
+        }),
+      )
     }
   }
 
@@ -307,6 +372,7 @@ export function WorkbenchBoard(props: {
     if (event === "connected") {
       // 快照先于订阅完成也可能丢事件；首连和重连都做一次订阅后的权威补拉。
       startLoad({ preserve: true })
+      if (store.archivePhase !== "unloaded") loadArchives(true)
       return
     }
     if (
@@ -316,6 +382,11 @@ export function WorkbenchBoard(props: {
       !directories().some((scope) => pathKey(scope) === pathKey(directory))
     )
       return
+    if (event.type === "session.created" || event.type === "session.updated") {
+      syncArchive(event.properties.info.id, event.properties.info)
+    } else if (event.type === "session.deleted") {
+      syncArchive(event.properties.sessionID)
+    }
     // 快照在途：事件先排队，等快照落地后重放，保证旧响应不覆盖更新的会话/状态。
     if (active && !active.done && !active.controller.signal.aborted) {
       active.events.push({ event, directory })
@@ -331,13 +402,11 @@ export function WorkbenchBoard(props: {
         const info = event.properties.info
         if (!info?.id) return
         if (info.projectID === props.projectID && info.parentID) setStore("parents", info.id, info.parentID)
-        const archived = store.view === "archived"
         const present = store.rows.some((row) => row.id === info.id)
-        if (sessionBelongs(info, props.projectID, archived)) {
+        if (sessionBelongs(info, props.projectID)) {
           setStore("rows", (rows) => upsertHomeSession(rows, info))
         } else if (present) {
           setStore("rows", (rows) => removeHomeSession(rows, info.id))
-          removeStatus(info.id)
         }
         return
       }
@@ -368,7 +437,7 @@ export function WorkbenchBoard(props: {
         return
       }
       case "permission.replied": {
-        // 只删被答复的那条：同会话还有别的挂起请求时继续留在「需关注」。
+        // 只删被答复的请求，其他待处理事项继续显示在会话上。
         dropRequest("permissionRequests", event.properties.requestID)
         return
       }
@@ -390,44 +459,70 @@ export function WorkbenchBoard(props: {
   }
 
   async function toggleArchive(session: Session, archived: boolean) {
-    if (busy()) return
-    setBusy(session.id)
+    if (pendingWrites[session.id]) return
+    const { signal } = scope
+    setPendingWrite(session.id, true)
     setStore("actionError", false)
     try {
-      await props.client.session.update(
-        archived
-          ? { sessionID: session.id, directory: session.directory, unarchive: true }
-          : { sessionID: session.id, directory: session.directory, time: { archived: Date.now() } },
-        { throwOnError: true },
+      const info = await setSessionArchived(props.client, session, !archived, signal)
+      if (signal.aborted) return
+      handleEvent(
+        { id: session.id, type: "session.updated", properties: { sessionID: session.id, info } },
+        session.directory,
       )
-      setStore("rows", (rows) => removeHomeSession(rows, session.id))
-      removeStatus(session.id)
     } catch (error) {
+      if (signal.aborted) return
       if (responseStatus(error) === 401) return props.onUnauthorized?.()
       setStore("actionError", true)
     } finally {
-      setBusy(undefined)
+      if (!signal.aborted) setPendingWrite(session.id, undefined)
     }
   }
 
-  const laneLabel = (lane: Lane) =>
-    lane === "working" ? labels().working : lane === "attention" ? labels().attention : labels().idle
+  function waitingLabel(sessionID: string) {
+    const key = pendingReason(sessionID, attention())
+    return key && labels()[key]
+  }
 
   const emptyLabel = () =>
-    store.query.trim() ? labels().boardFilterEmpty : store.view === "archived" ? labels().archivedEmpty : labels().boardEmpty
+    store.query.trim()
+      ? labels().boardFilterEmpty
+      : store.view === "archived"
+        ? labels().archivedEmpty
+        : labels().boardEmpty
+
+  const island = () => (
+    <Show when={props.projectID} keyed>
+      {(projectID) => (
+        <ActivityIsland
+          projectID={projectID}
+          rowsFor={rowsFor}
+          phaseFor={phaseFor}
+          waitingLabel={waitingLabel}
+          runningLabel={(id) => (rootStatuses()[id]?.type === "retry" ? labels().retrying : labels().running)}
+          loadArchives={loadArchives}
+          currentSessionID={props.currentSessionID}
+          onBrowse={() => {
+            if (store.watching) return
+            setStore("watching", true)
+            startLoad()
+          }}
+          retryLive={startLoad}
+          busy={(id) => !!pendingWrites[id]}
+          actionError={store.actionError}
+          onToggle={toggleArchive}
+        />
+      )}
+    </Show>
+  )
+  if (props.islandOnly) return <div class="workbench-reader-switcher">{island()}</div>
 
   return (
     <section class="workbench-home-board-view" data-view={store.view} aria-label={labels().board}>
       <header class="workbench-home-board-header">
         <div class="workbench-home-board-heading">
           <h2>{store.view === "archived" ? labels().archived : labels().board}</h2>
-          <Show when={store.view === "board" && store.phase === "ready"}>
-            <ActivityIsland
-              projectID={props.projectID}
-              working={projectColumns()[0]!.rows}
-              attention={projectColumns()[1]!.rows}
-            />
-          </Show>
+          {island()}
         </div>
         <div class="workbench-home-board-tools">
           <label class="workbench-home-search">
@@ -466,7 +561,7 @@ export function WorkbenchBoard(props: {
             title={store.view === "archived" ? labels().unarchive : labels().archive}
             onClick={() => setStore("view", (view) => (view === "archived" ? "board" : "archived"))}
           >
-            <Icon name="archive" size="small" />
+            <Icon name={store.view === "archived" ? "arrow-left" : "archive"} size="small" />
           </button>
         </div>
       </header>
@@ -476,7 +571,7 @@ export function WorkbenchBoard(props: {
         </p>
       </Show>
       <Show
-        when={store.phase !== "loading"}
+        when={boardPhase() !== "loading" && boardPhase() !== "unloaded"}
         fallback={
           <div class="workbench-home-board-skeleton" aria-busy="true">
             <span />
@@ -486,7 +581,7 @@ export function WorkbenchBoard(props: {
         }
       >
         <Show
-          when={store.phase !== "error"}
+          when={boardPhase() !== "error"}
           fallback={
             <div class="workbench-home-board-alert" role="alert">
               <span>{labels().boardError}</span>
@@ -494,7 +589,7 @@ export function WorkbenchBoard(props: {
                 type="button"
                 class="gui-v2-button"
                 data-action="home-board-retry"
-                onClick={() => setAttempt((n) => n + 1)}
+                onClick={() => (store.view === "archived" ? loadArchives(true) : startLoad())}
               >
                 {labels().retry}
               </button>
@@ -510,39 +605,43 @@ export function WorkbenchBoard(props: {
             }
           >
             <div class="home-board-grid">
-              <For each={columns()}>
+              <Index each={columns()}>
                 {(column) => (
-                  <section class="home-board-lane" data-lane={column.id} aria-label={laneLabel(column.id)}>
+                  <section class="home-board-lane" data-lane={column().id} aria-label={labels()[column().id]}>
                     <div class="workbench-home-lane-head">
-                      <i data-tone={column.id} aria-hidden="true" />
-                      <span>{laneLabel(column.id)}</span>
-                      <b>{column.rows.length + column.hidden}</b>
+                      <i data-tone={column().id} aria-hidden="true" />
+                      <span>{labels()[column().id]}</span>
+                      <Show when={column().id === "idle" && store.view === "board"}>
+                        <small>{labels().history}</small>
+                      </Show>
+                      <b>{column().rows.length + column().hidden}</b>
                     </div>
                     <div class="workbench-home-lane-rows">
                       <Show
-                        when={column.rows.length > 0}
+                        when={column().rows.length > 0}
                         fallback={<p class="workbench-home-lane-empty">{labels().emptyLane}</p>}
                       >
-                        <For each={column.rows}>
+                        <For each={column().rows}>
                           {(session) => (
                             <BoardCard
                               session={session}
                               projectID={props.projectID}
-                              lane={column.id}
+                              lane={column().id}
+                              waitingLabel={column().id === "working" ? waitingLabel(session.id) : undefined}
                               archived={store.view === "archived"}
-                              busy={busy() === session.id}
+                              busy={!!pendingWrites[session.id]}
                               onToggle={(archived) => void toggleArchive(session, archived)}
                             />
                           )}
                         </For>
-                        <Show when={column.hidden}>
-                          <p class="workbench-home-lane-hidden">{labels().hidden(column.hidden ?? 0)}</p>
+                        <Show when={column().hidden}>
+                          <p class="workbench-home-lane-hidden">{labels().hidden(column().hidden ?? 0)}</p>
                         </Show>
                       </Show>
                     </div>
                   </section>
                 )}
-              </For>
+              </Index>
             </div>
           </Show>
         </Show>
@@ -551,121 +650,17 @@ export function WorkbenchBoard(props: {
   )
 }
 
-function ActivityIsland(props: { projectID: string; working: Session[]; attention: Session[] }) {
-  const labels = workbenchLabels(guiV2Locale)
-  const panelID = createUniqueId()
-  const [open, setOpen] = createSignal(false)
-  const active = () => props.working.length + props.attention.length > 0
-  let root: HTMLDivElement | undefined
-  let trigger: HTMLButtonElement | undefined
-
-  createEffect(() => {
-    if (!active()) setOpen(false)
-    if (!open()) return
-    const dismissOutside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !root?.contains(event.target)) setOpen(false)
-    }
-    document.addEventListener("pointerdown", dismissOutside)
-    onCleanup(() => document.removeEventListener("pointerdown", dismissOutside))
-  })
-
-  return (
-    <div
-      class="workbench-island"
-      ref={root}
-      data-open={open() || undefined}
-      onFocusOut={(event) => {
-        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open()) return
-        event.stopPropagation()
-        setOpen(false)
-        trigger?.focus({ preventScroll: true })
-      }}
-    >
-      <Show
-        when={active()}
-        fallback={
-          <span class="workbench-island-idle">
-            <i />
-            {labels.noActivity}
-          </span>
-        }
-      >
-        <button
-          type="button"
-          ref={trigger}
-          data-action="home-activity"
-          aria-expanded={open()}
-          aria-controls={open() ? panelID : undefined}
-          title={labels.activity}
-          onClick={() => setOpen(!open())}
-        >
-          <Show when={props.working.length > 0}>
-            <span>
-              <i class="workbench-island-signal" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </i>
-              {labels.working}
-              <b>{props.working.length}</b>
-            </span>
-          </Show>
-          <Show when={props.attention.length > 0}>
-            <span>
-              <i class="workbench-island-dot" aria-hidden="true" />
-              {labels.attention}
-              <b>{props.attention.length}</b>
-            </span>
-          </Show>
-          <Icon name="chevron-down" size="small" />
-        </button>
-        <Show when={open()}>
-          <section id={panelID} class="workbench-island-popover" aria-label={labels.activity}>
-            <div class="workbench-island-list">
-              <For each={["attention", "working"] as const}>
-                {(lane) => (
-                  <For each={props[lane]}>
-                    {(session) => (
-                      <a href={workspaceHref("code", props.projectID, session.id)}>
-                        <i data-tone={lane} />
-                        <span>{sessionDisplayTitle(session.title)}</span>
-                        <small>{labels[lane]}</small>
-                      </a>
-                    )}
-                  </For>
-                )}
-              </For>
-            </div>
-          </section>
-        </Show>
-      </Show>
-    </div>
-  )
-}
-
 function BoardCard(props: {
   session: Session
   projectID: string
-  lane: Lane
+  lane: Collection
+  waitingLabel?: string
   archived: boolean
   busy: boolean
   onToggle: (archived: boolean) => void
 }) {
   const labels = () => workbenchLabels(guiV2Locale)
   const title = () => sessionDisplayTitle(props.session.title)
-  const stamp = () => {
-    const value = props.session.time?.updated ?? props.session.time?.created
-    if (!value) return ""
-    const date = new Date(value)
-    const now = new Date()
-    if (sameDay(date, now)) return `${labels().today} ${hourStamp.format(date)}`
-    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
-    if (sameDay(date, yesterday)) return labels().yesterday
-    return dayStamp.format(date)
-  }
   return (
     <div
       data-component="kanban-card"
@@ -681,7 +676,10 @@ function BoardCard(props: {
           </Show>
         </span>
         <span class="workbench-home-card-meta">
-          <span class="workbench-home-card-date">{stamp()}</span>
+          <Show when={props.waitingLabel}>
+            {(reason) => <span class="workbench-home-card-waiting">{reason()}</span>}
+          </Show>
+          <span class="workbench-home-card-date">{sessionStamp(props.session)}</span>
           <Show when={props.session.summary}>
             {(summary) => (
               <Show when={summary().additions > 0 || summary().deletions > 0}>
@@ -707,7 +705,7 @@ function BoardCard(props: {
         disabled={props.busy}
         onClick={() => props.onToggle(props.archived)}
       >
-        <Icon name="archive" size="small" />
+        <Icon name={props.archived ? "arrow-undo-down" : "archive"} size="small" />
       </button>
     </div>
   )
