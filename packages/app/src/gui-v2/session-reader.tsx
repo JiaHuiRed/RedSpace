@@ -1,4 +1,4 @@
-import type { OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
+import type { MessageVersionGroup, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -12,26 +12,28 @@ import {
   useContext,
   type JSX,
 } from "solid-js"
+import { createStore } from "solid-js/store"
 import { buildContextParts } from "@/components/prompt-input/build-request-parts"
 import { formatCommentNote } from "@/utils/comment-note"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
 import type { SessionSearchHit } from "@/pages/session/search-scope"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
-import { Identifier } from "@/utils/id"
+import { compareTime, Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
 import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
-import { createSessionFeed, type SessionFeed } from "./session-feed"
+import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
-import { SessionMessageContent } from "./session-content"
+import { SessionMessageContent, type SessionMessageActions } from "./session-content"
 import { SessionQueue } from "./session-queue"
+import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
 import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
@@ -314,6 +316,13 @@ export function SessionReader(props: SessionReaderProps) {
   if (liveSessionID)
     onCleanup(
       feed.subscribe((event) => {
+        if (event.type === "message.branches.switched") {
+          if (event.properties.sessionID !== liveSessionID) return
+          // 另一个窗口换了分支：本窗口的行已经不可信，重读当前分支并没刷新版本组。
+          void feed.loadLatest()
+          void loadVersions()
+          return
+        }
         if (event.type !== "session.updated") return
         const { info } = event.properties
         if (info.id !== liveSessionID) return
@@ -829,6 +838,224 @@ export function SessionReader(props: SessionReaderProps) {
     if (!unconfirmed()) setSendError(null)
   }
 
+  // 回滚、恢复和切版本都可能改工作树或换分支：同一时刻只放行一个，结果以服务端返回的会话为准。
+  const [rewind, setRewind] = createStore<{
+    reverting?: string
+    restoring?: string
+    switching?: string
+    error?: string
+  }>({})
+  const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
+  let versionGeneration = 0
+
+  const revertPoint = () => latestSession()?.revert
+
+  // 版本导航是可选元数据：读不到就不显示切换器，不影响阅读和发送。
+  async function loadVersions() {
+    const sessionID = liveSessionID
+    if (!sessionID) return
+    const generation = ++versionGeneration
+    try {
+      const result = await props.client.session.messageVersions(
+        { directory: props.directory, sessionID },
+        { throwOnError: true },
+      )
+      if (disposed || generation !== versionGeneration) return
+      // 端点缺失或代理返回非数组时按「没有兄弟版本」处理，不让导航元数据拖垮阅读器。
+      setVersionGroups(Array.isArray(result.data) ? result.data : [])
+    } catch {
+      // 读不到就保留上一次的版本组：服务端暂时不可达不代表没有分支。
+    }
+  }
+
+  function versionsFor(messageID: string) {
+    const group = versionGroups().find((entry) => entry.versions.some((version) => version.messageID === messageID))
+    if (!group) return
+    const index = group.versions.findIndex((version) => version.messageID === messageID)
+    if (index < 0) return
+    const step = (delta: number) => {
+      const next = group.versions[index + delta]
+      if (next) void switchVersion(next.messageID)
+    }
+    return { index: index + 1, count: group.versions.length, prev: () => step(-1), next: () => step(1) }
+  }
+
+  // 正文取最长的那条非合成文本，与 V1 还原提示词的口径一致；附件不在此处还原。
+  function messageText(row: SessionFeedRow) {
+    const part = row.parts
+      .filter((item): item is TextPart => item.type === "text" && !item.synthetic && !item.ignored)
+      .reduce<TextPart | undefined>(
+        (best, item) => (!best || item.text.length > best.text.length ? item : best),
+        undefined,
+      )
+    return part?.text ?? ""
+  }
+
+  // steering 回执是系统写的记录，不是用户可回滚的一轮；等待发送的消息还没进入分支。
+  function rewindable(row: SessionFeedRow) {
+    if (row.info.role !== "user") return false
+    if (row.info.delivery === "queued" || row.info.delivery === "pending_steer") return false
+    return !row.parts.some((part) => part.type === "text" && part.metadata?.task_steer_record !== undefined)
+  }
+
+  // 回滚的正文就是要改的那份：替换当前草稿里的附件与行评，避免带着错的上下文重发。
+  function fillDraft(value: string) {
+    if (!draftElement) return
+    draftElement.value = value
+    draftVersion++
+    setHasText(!!value.trim())
+    scheduleDraft(value)
+    attachments.replace([])
+    if (hasNotes()) notes?.replace([])
+    draftElement.focus({ preventScroll: true })
+  }
+
+  function actionError(error: unknown, conflict: string, fallback: string) {
+    return responseStatus(error) === 409 ? conflict : fallback
+  }
+
+  // 服务端要求不在运行：和 V1 一样先停下当前回复，再改分支或工作树。
+  // POST /abort 只代表受理，等状态真的空闲（最多两秒）再去改，避免撞上 409。
+  async function settle() {
+    const sessionID = liveSessionID
+    if (!sessionID || !running()) return
+    await props.client.session
+      .abort({ directory: props.directory, sessionID }, { throwOnError: false })
+      .catch(() => undefined)
+    const until = Date.now() + 2000
+    while (running() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 80))
+  }
+
+  function locked() {
+    return !!rewind.reverting || !!rewind.restoring || !!rewind.switching
+  }
+
+  // 回滚：边界消息起的内容移出当前分支（库里仍保留），正文回到编辑框等待重发。
+  async function revertTo(messageID: string) {
+    const sessionID = liveSessionID
+    if (!sessionID || locked()) return
+    setRewind({ reverting: messageID, error: undefined })
+    try {
+      await settle()
+      const result = await props.client.session.revert(
+        { directory: props.directory, sessionID, messageID },
+        { throwOnError: true },
+      )
+      if (disposed || liveSessionID !== sessionID) return
+      setLatestSession(result.data)
+      const row = feed.rows.find((item) => item.info.id === messageID)
+      fillDraft(row ? messageText(row) : "")
+      void loadVersions()
+    } catch (error) {
+      if (disposed || liveSessionID !== sessionID) return
+      setRewind({ error: actionError(error, t("reader.revert.running"), t("reader.revert.failed")) })
+    } finally {
+      if (!disposed) setRewind("reverting", undefined)
+    }
+  }
+
+  // 恢复某条：把它的下一条用户消息作为新边界；没有下一条就是全部恢复。
+  async function restoreTo(id: string) {
+    const sessionID = liveSessionID
+    if (!sessionID || locked()) return
+    const rows = feed.rows
+    const target = rows.find((row) => row.info.id === id)
+    const next = target
+      ? rows.find((row) => row.info.role === "user" && compareTime(row.info, target.info) > 0)
+      : undefined
+    setRewind({ restoring: id, error: undefined })
+    try {
+      await settle()
+      const result = next
+        ? await props.client.session.revert(
+            { directory: props.directory, sessionID, messageID: next.info.id },
+            { throwOnError: true },
+          )
+        : await props.client.session.unrevert({ directory: props.directory, sessionID }, { throwOnError: true })
+      if (disposed || liveSessionID !== sessionID) return
+      setLatestSession(result.data)
+      fillDraft(next ? messageText(next) : "")
+    } catch (error) {
+      if (disposed || liveSessionID !== sessionID) return
+      setRewind({ error: actionError(error, t("reader.revert.running"), t("reader.revert.failed")) })
+    } finally {
+      if (!disposed) setRewind("restoring", undefined)
+    }
+  }
+
+  async function restoreAll() {
+    const sessionID = liveSessionID
+    if (!sessionID || locked()) return
+    setRewind({ restoring: "all", error: undefined })
+    try {
+      await settle()
+      const result = await props.client.session.unrevert(
+        { directory: props.directory, sessionID },
+        { throwOnError: true },
+      )
+      if (disposed || liveSessionID !== sessionID) return
+      setLatestSession(result.data)
+      fillDraft("")
+    } catch (error) {
+      if (disposed || liveSessionID !== sessionID) return
+      setRewind({ error: actionError(error, t("reader.revert.running"), t("reader.revert.failed")) })
+    } finally {
+      if (!disposed) setRewind("restoring", undefined)
+    }
+  }
+
+  // 切版本会换分支并可能改文件：旧窗口的行不再可信，重读尾部再刷新版本组。
+  async function switchVersion(messageID: string) {
+    const sessionID = liveSessionID
+    if (!sessionID || locked()) return
+    setRewind({ switching: messageID, error: undefined })
+    try {
+      await settle()
+      const result = await props.client.session.selectVersion(
+        { directory: props.directory, sessionID, messageID },
+        { throwOnError: true },
+      )
+      if (disposed || liveSessionID !== sessionID) return
+      setLatestSession(result.data)
+      await feed.loadLatest()
+      void loadVersions()
+    } catch (error) {
+      if (disposed || liveSessionID !== sessionID) return
+      setRewind({ error: actionError(error, t("reader.version.running"), t("reader.version.failed")) })
+    } finally {
+      if (!disposed) setRewind("switching", undefined)
+    }
+  }
+
+  // 恢复栏只覆盖已加载窗口：回滚点更早时用「全部恢复」，不假装能列出整个会话。
+  const rolled = createMemo<RevertItem[]>(() => {
+    const point = revertPoint()
+    if (!point) return []
+    const rows = feed.rows
+    const index = rows.findIndex((row) => row.info.id === point.messageID)
+    return rows
+      .slice(index >= 0 ? index : 0)
+      .filter((row) => row.info.role === "user" && rewindable(row))
+      .map((row) => ({
+        id: row.info.id,
+        text:
+          messageText(row)
+            .match(/\S[^\r\n]*/)?.[0]
+            .trimEnd() ??
+          row.parts.find((part) => part.type === "file")?.filename ??
+          t("reader.file"),
+      }))
+  })
+
+  // 稳定对象：行只读取函数返回的当前值，不因每次渲染重建 props 而重算。
+  const messageActions: SessionMessageActions = {
+    revert: (id) => void revertTo(id),
+    reverting: () => rewind.reverting,
+    rewindable,
+    versions: versionsFor,
+    switching: () => rewind.switching,
+  }
+
   // 刷新后只看一次：找到本次稳定 part 就放下一条，找不到就保持未确认等用户取回/放弃。
   async function reconcileUnconfirmed(stored: UnconfirmedSend) {
     setUnconfirmed(stored)
@@ -1245,6 +1472,8 @@ export function SessionReader(props: SessionReaderProps) {
     } finally {
       inFlight = false
       setSending(false)
+      // 回滚后的重发会把旧后缀分岛、新消息接成兄弟版本；确认后刷新版本组。
+      if (liveSessionID) void loadVersions()
     }
   }
 
@@ -1298,6 +1527,7 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   onMount(() => {
+    if (liveSessionID) void loadVersions()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()
@@ -1534,6 +1764,7 @@ export function SessionReader(props: SessionReaderProps) {
                               view={view}
                               assistant={assistant()}
                               source={feed.source}
+                              actions={messageActions}
                             />
                             <Show when={ending()}>
                               {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
@@ -1625,6 +1856,24 @@ export function SessionReader(props: SessionReaderProps) {
           {(draft) => (
             <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
           )}
+        </Show>
+        {/* 回滚栏只列已加载窗口里仍在等待恢复的消息；更早的边界用「全部恢复」兜底。 */}
+        <Show when={liveSessionID && !props.session?.parentID}>
+          <SessionRevert
+            items={rolled()}
+            busy={locked()}
+            restoring={rewind.restoring}
+            onRestore={(id) => void restoreTo(id)}
+            onRestoreAll={() => void restoreAll()}
+            focusDraft={() => draftElement?.focus({ preventScroll: true })}
+          />
+          <Show when={rewind.error}>
+            {(message) => (
+              <p class="session-reader-action-error" role="alert" data-slot="rewind-error">
+                {message()}
+              </p>
+            )}
+          </Show>
         </Show>
         {/* 子代理会话没有队列操作（与 V1 一致）；新建草稿还没有会话，也无从排队。 */}
         <Show when={liveSessionID && !props.session?.parentID}>

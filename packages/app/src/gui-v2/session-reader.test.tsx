@@ -1,5 +1,13 @@
 import { beforeEach, expect, spyOn, test, vi } from "bun:test"
-import type { Event, Message, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import type {
+  Event,
+  Message,
+  MessageVersionGroup,
+  OpencodeClient,
+  Part,
+  Session,
+  TextPart,
+} from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { render } from "solid-js/web"
@@ -798,7 +806,7 @@ test("a disappeared hit isn't reported as located against different text in the 
     const hit = await searchHit(view.root, "ASSISTANT_TEXT")
     hit.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="search-error"]'), "unreachable part")
-    expect(view.root.querySelector('[data-search-target]')?.textContent).toBeUndefined()
+    expect(view.root.querySelector("[data-search-target]")?.textContent).toBeUndefined()
     expect(view.root.querySelector('[data-part-id="part_tool"] [aria-expanded]')?.getAttribute("aria-expanded")).toBe(
       "false",
     )
@@ -2536,7 +2544,15 @@ function queuedRow(id: string, text: string, delivery: QueueDelivery, parts?: Pa
 }
 
 function filePart(messageID: string, id: string, filename: string): Part {
-  return { id, sessionID, messageID, type: "file", mime: "text/plain", filename, url: `file://${directory}/${filename}` }
+  return {
+    id,
+    sessionID,
+    messageID,
+    type: "file",
+    mime: "text/plain",
+    filename,
+    url: `file://${directory}/${filename}`,
+  }
 }
 
 type QueueReply = { status?: number; error?: string; wait?: Promise<void>; throw?: unknown }
@@ -2611,7 +2627,10 @@ test("waiting messages are listed above the editor and marked in the transcript 
     // 普通与已送达的用户消息不带未送达标记。
     expect(view.root.querySelector('[data-row-id="msg_user"]')?.hasAttribute("data-delivery")).toBe(false)
     feed.putRow(queuedRow("msg_steering", "guide the task", "delivered"))
-    await waitFor(() => !view.root.querySelector('[data-row-id="msg_steering"][data-delivery]'), "delivered row unmarked")
+    await waitFor(
+      () => !view.root.querySelector('[data-row-id="msg_steering"][data-delivery]'),
+      "delivered row unmarked",
+    )
     expect(queueItems(view.root).map((item) => item.dataset.messageId)).toEqual(["msg_queued"])
   } finally {
     view.dispose()
@@ -2882,6 +2901,254 @@ test("focus moves to the next waiting message when the focused entry is withdraw
     expect(document.activeElement === queueButton(view.root, "queue-send")).toBe(true)
     queueButton(view.root, "queue-send")!.click()
     await waitFor(() => calls.deliver.length === 1 && document.activeElement === draftField(view.root), "back to draft")
+  } finally {
+    view.dispose()
+  }
+})
+
+// ── 回滚、恢复与兄弟版本 ────────────────────────────────────────────────
+
+type SessionCall =
+  | { kind: "revert"; params: { sessionID: string; messageID: string; directory: string } }
+  | { kind: "unrevert"; params: { sessionID: string; directory: string } }
+  | { kind: "select"; params: { sessionID: string; messageID: string; directory: string } }
+
+function rewindSession(revert?: { messageID: string }) {
+  return {
+    id: sessionID,
+    slug: "rewind",
+    title: "Rewind",
+    time: { created: 1, updated: 2 },
+    ...(revert ? { revert } : {}),
+  } as unknown as Session
+}
+
+function rewindClient(options: {
+  calls: SessionCall[]
+  groups?: () => MessageVersionGroup[]
+  conflict?: "revert" | "unrevert" | "select"
+}) {
+  const respond = (kind: "revert" | "unrevert" | "select", params: Record<string, unknown>, value: Session) => {
+    options.calls.push({ kind, params } as SessionCall)
+    if (options.conflict === kind)
+      return Promise.reject(Object.assign(new Error("conflict"), { cause: { status: 409 } }))
+    return Promise.resolve({ data: value })
+  }
+  return {
+    session: {
+      revert: (params: { messageID: string }) =>
+        respond("revert", params as never, rewindSession({ messageID: params.messageID })),
+      unrevert: (params: Record<string, unknown>) => respond("unrevert", params, rewindSession()),
+      selectVersion: (params: { messageID: string }) => respond("select", params as never, rewindSession()),
+      messageVersions: async () => ({ data: options.groups?.() ?? [] }),
+      abort: async () => ({ data: true }),
+    },
+  } as unknown as OpencodeClient
+}
+
+const revertButtons = (root: HTMLElement) => [
+  ...root.querySelectorAll<HTMLButtonElement>('[data-action="revert-message"]'),
+]
+const revertDock = (root: HTMLElement) => root.querySelector<HTMLElement>('[data-slot="revert-dock"]')
+const restoreButtons = (root: HTMLElement) => [
+  ...root.querySelectorAll<HTMLButtonElement>('[data-slot="revert-dock"] [data-action="restore-message"]'),
+]
+const openDock = async (root: HTMLElement) => {
+  const toggle = revertDock(root)?.querySelector<HTMLButtonElement>('[data-action="toggle-revert-dock"]')
+  if (toggle?.getAttribute("aria-expanded") !== "true") toggle?.click()
+  await waitFor(() => restoreButtons(root).length > 0, "restore buttons")
+}
+
+test("rewinding a turn returns its text to the editor and lists every rolled user turn", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const client = rewindClient({ calls })
+  const feed = fakeFeed({
+    rows: [
+      row("msg_one", "user", "FIRST_BODY", 1),
+      row("msg_a", "assistant", "ANSWER", 2),
+      row("msg_two", "user", "SECOND_BODY", 3),
+    ],
+  })
+  const view = await mount(feed, client)
+  try {
+    // 只有用户轮次带入口；助手答复和空态都不是回滚点。
+    expect(
+      revertButtons(view.root).map((button) => button.closest("[data-row-id]")?.getAttribute("data-row-id")),
+    ).toEqual(["msg_one", "msg_two"])
+    revertButtons(view.root)[0]!.click()
+    await waitFor(() => calls.length === 1, "revert request")
+    expect(calls[0]).toEqual({
+      kind: "revert",
+      params: { sessionID, messageID: "msg_one", directory },
+    })
+    await waitFor(() => draftField(view.root).value === "FIRST_BODY", "rewound text in the editor")
+    // 后缀消息仍在正文里（服务端要等下一次发送才分岛），恢复栏负责说明它们可恢复。
+    expect(revertDock(view.root)).not.toBeNull()
+    await openDock(view.root)
+    expect(
+      restoreButtons(view.root).map((button) => button.closest("[data-message-id]")?.getAttribute("data-message-id")),
+    ).toEqual(["msg_one", "msg_two"])
+  } finally {
+    view.dispose()
+  }
+})
+
+test("restoring moves the boundary to the next user turn and the last restore unreverts everything", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const client = rewindClient({ calls })
+  const feed = fakeFeed({
+    rows: [
+      row("msg_one", "user", "FIRST_BODY", 1),
+      row("msg_a", "assistant", "ANSWER", 2),
+      row("msg_two", "user", "SECOND_BODY", 3),
+    ],
+  })
+  const view = await mount(feed, client)
+  try {
+    revertButtons(view.root)[0]!.click()
+    await waitFor(() => !!revertDock(view.root), "dock after rewind")
+    await openDock(view.root)
+
+    // 恢复第一条 = 把边界推到下一条用户消息；它的正文随之回到编辑框。
+    restoreButtons(view.root)[0]!.click()
+    await waitFor(() => calls.length === 2, "restore request")
+    expect(calls[1]).toEqual({
+      kind: "revert",
+      params: { sessionID, messageID: "msg_two", directory },
+    })
+    await waitFor(() => draftField(view.root).value === "SECOND_BODY", "next turn in the editor")
+    await openDock(view.root)
+    expect(
+      restoreButtons(view.root).map((button) => button.closest("[data-message-id]")?.getAttribute("data-message-id")),
+    ).toEqual(["msg_two"])
+
+    // 最后一条没有后继：全部恢复。
+    restoreButtons(view.root)[0]!.click()
+    await waitFor(() => calls.length === 3, "unrevert request")
+    expect(calls[2]).toEqual({ kind: "unrevert", params: { sessionID, directory } })
+    await waitFor(() => !revertDock(view.root), "dock cleared")
+    expect(draftField(view.root).value).toBe("")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a conflicted rewind reports it and leaves the transcript and draft untouched", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const client = rewindClient({ calls, conflict: "revert" })
+  const feed = fakeFeed({
+    rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)],
+  })
+  const view = await mount(feed, client)
+  try {
+    typeDraft(view.root, "next draft")
+    revertButtons(view.root)[0]!.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="rewind-error"]'), "conflict notice")
+    expect(view.root.querySelector('[data-slot="rewind-error"]')?.textContent).toBe(
+      "Stop the current reply before rewinding.",
+    )
+    // 失败不能把用户正在写的下一稿换掉，也不该凭空出现恢复栏。
+    expect(draftField(view.root).value).toBe("next draft")
+    expect(revertDock(view.root)).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("waiting messages and steering receipts are not rewind points", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const client = rewindClient({ calls })
+  const steerRecord: Row = {
+    info: message("msg_steer", "user", 3),
+    parts: [
+      {
+        id: "part_steer",
+        sessionID,
+        messageID: "msg_steer",
+        type: "text",
+        text: "steered",
+        metadata: { task_steer_record: { at: 1 } },
+      } as TextPart,
+    ],
+  }
+  const queued: Row = {
+    info: { ...message("msg_queued", "user", 4), delivery: "queued" } as Message,
+    parts: [{ id: "part_queued", sessionID, messageID: "msg_queued", type: "text", text: "later" } as TextPart],
+  }
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), steerRecord, queued] })
+  const view = await mount(feed, client)
+  try {
+    expect(
+      revertButtons(view.root).map((button) => button.closest("[data-row-id]")?.getAttribute("data-row-id")),
+    ).toEqual(["msg_one"])
+  } finally {
+    view.dispose()
+  }
+})
+
+test("sibling versions switch from the user row and re-read the window", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  const groups: MessageVersionGroup[] = [
+    {
+      versions: [
+        { messageID: "msg_one", timeCreated: 1 },
+        { messageID: "msg_alt", timeCreated: 2 },
+      ],
+      current: "msg_one",
+    },
+  ]
+  const client = rewindClient({ calls, groups: () => groups })
+  const feed = fakeFeed({
+    rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)],
+  })
+  const view = await mount(feed, client)
+  try {
+    await waitFor(() => !!view.root.querySelector('[data-slot="versions"]'), "version navigation")
+    const versions = view.root.querySelector('[data-slot="versions"]')!
+    expect(versions.textContent).toContain("1/2")
+    const previous = versions.querySelector<HTMLButtonElement>('[data-action="version-prev"]')!
+    const next = versions.querySelector<HTMLButtonElement>('[data-action="version-next"]')!
+    // 已在第一个版本：往前的方向不可用，往后的可切。
+    expect(previous.disabled).toBe(true)
+    expect(next.disabled).toBe(false)
+    next.click()
+    await waitFor(() => calls.length === 1, "select request")
+    expect(calls[0]).toEqual({
+      kind: "select",
+      params: { sessionID, messageID: "msg_alt", directory },
+    })
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a branch switched elsewhere re-reads the window and the version groups", async () => {
+  resetReaderStorage()
+  const calls: SessionCall[] = []
+  let loads = 0
+  const client = rewindClient({
+    calls,
+    groups: () => {
+      loads++
+      return []
+    },
+  })
+  const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)] })
+  const view = await mount(feed, client)
+  try {
+    await waitFor(() => loads >= 1, "initial version load")
+    const before = loads
+    feed.pushEvent({
+      id: "evt_branches",
+      type: "message.branches.switched",
+      properties: { sessionID },
+    } as unknown as Event)
+    await waitFor(() => loads > before, "version groups reloaded")
   } finally {
     view.dispose()
   }

@@ -140,7 +140,13 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
   }
 
   return (
-    <div class="session-reader-text" data-slot="text" data-part-id={props.partID} data-markdown="" onClick={previewable}>
+    <div
+      class="session-reader-text"
+      data-slot="text"
+      data-part-id={props.partID}
+      data-markdown=""
+      onClick={previewable}
+    >
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
       <Show when={image()}>
         {(current) => (
@@ -571,6 +577,18 @@ function PartBlock(props: {
   }
 }
 
+export type SessionVersionNav = { index: number; count: number; prev: () => void; next: () => void }
+
+// 行级会话动作由阅读器提供：回滚会改工作树，切版本会换分支，组件只发意图。
+// 在途标记用取值函数，让每行读取当前状态，而不依赖外层每次重建的 props 对象。
+export type SessionMessageActions = {
+  revert?: (messageID: string) => void
+  reverting?: () => string | undefined
+  rewindable?: (row: SessionFeedRow) => boolean
+  versions?: (messageID: string) => SessionVersionNav | undefined
+  switching?: () => string | undefined
+}
+
 export type SessionMessageContentProps = {
   row: SessionFeedRow
   client: OpencodeClient
@@ -580,6 +598,7 @@ export type SessionMessageContentProps = {
   source?: SessionEventSource
   // 会话的视图状态：折叠开合记在这里，阅读器卸载后保留。
   view?: SessionViewState
+  actions?: SessionMessageActions
 }
 
 export function SessionMessageContent(props: SessionMessageContentProps) {
@@ -606,6 +625,10 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
     const info = props.row.info
     return info.role === "assistant" && info.error ? (errorDetail(info.error) ?? info.error.name) : undefined
   })
+  const version = createMemo(() =>
+    user() && props.actions?.versions ? props.actions.versions(props.row.info.id) : undefined,
+  )
+  const reverting = () => props.actions?.reverting?.() === props.row.info.id
   return (
     <Show when={parts().length > 0 || !!error()}>
       <article
@@ -644,6 +667,50 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             </button>
           </Show>
           <TurnUsage message={props.row.info} />
+          <Show when={version()}>
+            {(nav) => (
+              <span class="session-reader-versions" data-slot="versions">
+                <button
+                  type="button"
+                  class="session-reader-version-step"
+                  data-action="version-prev"
+                  aria-label={t("reader.version.prev")}
+                  title={t("reader.version.prev")}
+                  disabled={!!props.actions?.switching?.() || nav().index <= 1}
+                  onClick={() => nav().prev()}
+                >
+                  ‹
+                </button>
+                <span class="session-reader-version-count" aria-live="polite">
+                  {nav().index}/{nav().count}
+                </span>
+                <button
+                  type="button"
+                  class="session-reader-version-step"
+                  data-action="version-next"
+                  aria-label={t("reader.version.next")}
+                  title={t("reader.version.next")}
+                  disabled={!!props.actions?.switching?.() || nav().index >= nav().count}
+                  onClick={() => nav().next()}
+                >
+                  ›
+                </button>
+              </span>
+            )}
+          </Show>
+          <Show when={user() && props.actions?.revert && props.actions.rewindable?.(props.row)}>
+            <button
+              type="button"
+              class="session-reader-row-action"
+              data-action="revert-message"
+              aria-label={t("reader.revert.label")}
+              title={t("reader.revert.label")}
+              disabled={!!props.actions?.reverting?.()}
+              onClick={() => props.actions?.revert?.(props.row.info.id)}
+            >
+              {reverting() ? t("reader.revert.busy") : t("reader.revert")}
+            </button>
+          </Show>
         </header>
         <div class="session-reader-row-body">
           <For each={parts()}>

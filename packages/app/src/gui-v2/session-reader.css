@@ -764,6 +764,204 @@
   opacity: 0.6;
 }
 
+/* 旧消息回滚：已回滚的消息与等待队列同一套「你的附加内容」视觉。 */
+.session-reader-revert {
+  display: grid;
+  gap: 4px;
+}
+
+.session-reader-revert-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-inline-start: 2px solid var(--v2-state-fg-warning);
+  background: var(--workbench-tint);
+  color: var(--v2-text-text-base);
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+  text-align: start;
+  cursor: pointer;
+}
+
+.session-reader-revert-toggle:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.session-reader-revert-toggle:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.session-reader-revert-label {
+  flex: none;
+  color: var(--v2-state-fg-warning);
+  font-weight: 600;
+}
+
+.session-reader-revert-preview {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-reader-revert-mark {
+  flex: none;
+  color: var(--v2-text-text-muted);
+}
+
+.session-reader-revert-body {
+  display: grid;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-inline-start: 2px solid var(--v2-state-fg-warning);
+  background: var(--workbench-tint);
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+
+.session-reader-revert-hint {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+}
+
+.session-reader-revert-list {
+  display: grid;
+  gap: 2px;
+  max-height: 9rem;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.session-reader-revert-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-reader-revert-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-reader-revert-item .gui-v2-button {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 9px;
+}
+
+.session-reader-revert-all {
+  justify-self: start;
+  min-height: 26px;
+  padding: 2px 9px;
+}
+
+.session-reader-action-error {
+  margin: 0;
+  color: var(--v2-state-fg-danger);
+  font-size: 12px;
+}
+
+/* 行上的回滚与版本切换：只在用户消息头出现，与轮末统计同一行。 */
+/* 平时淡出，指针进入这一行或键盘聚焦时才显示，避免每轮都挂着一个按钮。 */
+.session-reader-row-action {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.session-reader-row:hover .session-reader-row-action,
+.session-reader-row:focus-within .session-reader-row-action,
+.session-reader-row-action:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .session-reader-row-action {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-reader-row-action {
+    transition: none;
+  }
+}
+
+.session-reader-row-action:hover {
+  border-color: var(--v2-border-border-base);
+  color: var(--v2-text-text-base);
+}
+
+.session-reader-row-action:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.session-reader-row-action:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.session-reader-versions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}
+
+.session-reader-version-step {
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.session-reader-version-step:not(:disabled):hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.session-reader-version-step:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+
+.session-reader-version-step:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.session-reader-version-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* 输入区上方的等待队列：与行评列表同一套“你的附加内容”视觉，操作就地完成。 */
 .session-reader-queue {
   display: grid;
@@ -783,7 +981,9 @@
   padding: 4px 8px;
   border-inline-start: 2px solid var(--workbench-accent);
   background: var(--workbench-tint);
-  font: 12px/1.5 system-ui, sans-serif;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
 }
 
 .session-reader-queue-state {
