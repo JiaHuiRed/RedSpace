@@ -1,6 +1,8 @@
 // Chat 侧的伙伴动作：新建伙伴、改名字。人设正文仍由伙伴工作区里的文件承载。
 import { createSignal, onCleanup, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
+import { workspaceSettingsActions } from "./workspace-settings-state"
 import { t } from "./strings"
 
 function requestID() {
@@ -59,6 +61,35 @@ export function CompanionMenu(props: {
   const [userDraft, setUserDraft] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+
+  let avatarInput: HTMLInputElement | undefined
+  let mounted = true
+  onCleanup(() => (mounted = false))
+
+  async function pickAvatar(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file || busy()) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const image = await prepareSoulAvatar(file)
+      const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
+      if (!mounted) return
+      const soulID = data?.profile?.soulID
+      if (!soulID) throw new Error("missing soul")
+      if (!workspaceSettingsActions.setSoulAvatar(soulID, image)) {
+        setError(t("companion.avatar.unavailable"))
+        return
+      }
+      setOpen(false)
+    } catch {
+      if (mounted) setError(t("companion.avatar.failed"))
+    } finally {
+      if (mounted) setBusy(false)
+    }
+  }
 
   async function rename(event: Event) {
     event.preventDefault()
@@ -134,6 +165,17 @@ export function CompanionMenu(props: {
           >
             {busy() ? t("companion.rename.busy") : t("companion.rename.save")}
           </button>
+          <button type="button" data-action="companion-avatar" disabled={busy()} onClick={() => avatarInput?.click()}>
+            {t("companion.avatar")}
+          </button>
+          <input
+            ref={avatarInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            data-slot="companion-avatar-input"
+            hidden
+            onChange={(event) => void pickAvatar(event)}
+          />
           <Show when={error()}>
             {(message) => (
               <p class="gui-v2-session-menu-error" role="alert" data-slot="companion-menu-error">

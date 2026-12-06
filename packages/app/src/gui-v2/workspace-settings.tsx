@@ -17,19 +17,22 @@ import {
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { MusicIcon, musicLabels } from "./music-panel"
+import { t } from "./strings"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
+import { SettingsSouls } from "./workspace-settings-souls"
 import "./workspace-settings.css"
 
-export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code" | "keys"
+export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
-  { value: "appearance", label: "settings.general.section.appearance", icon: "photo" },
+  { value: "appearance", label: "settings.appearance.title", icon: "photo" },
   { value: "providers", label: "settings.providers.title", icon: "providers" },
   { value: "models", label: "settings.models.title", icon: "models" },
+  { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
   { value: "code", label: "settings.code.title", icon: "terminal" },
-  { value: "keys", label: "settings.keys.title", icon: "bullet-list" },
+  { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
 ] as const
 
 const SCHEME_LABELS = {
@@ -151,6 +154,10 @@ function SettingsBridge() {
     }
     workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
     workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
+    workspaceSettingsActions.setSoulAvatar = (id, value) => {
+      settings.personalization.setSoulAvatar(id, value)
+      return true
+    }
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
@@ -172,6 +179,7 @@ function SettingsBridge() {
     workspaceSettingsActions.loadThemes = () => {}
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
+    workspaceSettingsActions.setSoulAvatar = () => false
     workspaceSettingsActions.setChatBackground = () => {}
     workspaceSettingsActions.setHomeBackground = () => {}
     workspaceSettingsActions.setWallpaperDim = () => {}
@@ -340,7 +348,7 @@ function SettingsDialog(props: {
                 onClick={() => props.onNavigate(item.value)}
               >
                 <Icon name={item.icon} />
-                <span>{language.t(item.label)}</span>
+                <span>{t(item.label as "settings.tab.general")}</span>
               </button>
             )}
           </For>
@@ -359,6 +367,9 @@ function SettingsDialog(props: {
                 connectIntent={props.connectIntent}
                 onConnectHandled={props.onConnectHandled}
               />
+            </Match>
+            <Match when={props.section === "souls"}>
+              <SettingsSouls client={props.client!} />
             </Match>
             <Match when={props.section === "keys"}>
               <SettingsKeys client={props.client!} />
