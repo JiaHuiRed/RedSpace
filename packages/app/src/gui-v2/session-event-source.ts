@@ -12,14 +12,18 @@ export type SessionEventSource = {
 }
 
 export type WorkspaceEventSource = SessionEventSource & {
-  listenGlobal(event: (value: Event, directory?: string) => void, connected: () => void): () => void
+  listenGlobal(
+    event: (value: Event, directory?: string) => void,
+    connected: () => void,
+    disconnected?: () => void,
+  ): () => void
 }
 
 // The shell shares transport. Each reader still owns its journal and filters by directory.
 export function createEventSource(client: OpencodeClient, generation?: () => number | undefined): WorkspaceEventSource {
   type Observer = { event(value: Event): void; connected(): void }
   const directories = new Map<string, Set<Observer>>()
-  type GlobalObserver = { event(value: Event, directory?: string): void; connected(): void }
+  type GlobalObserver = { event(value: Event, directory?: string): void; connected(): void; disconnected?(): void }
   const global = new Set<GlobalObserver>()
   let transport: AbortController | undefined
   function start() {
@@ -30,6 +34,7 @@ export function createEventSource(client: OpencodeClient, generation?: () => num
   function stop() {
     transport?.abort()
     transport = undefined
+    for (const listener of global) listener.disconnected?.()
   }
   function idle() {
     if (!directories.size && !global.size) stop()
@@ -75,6 +80,7 @@ export function createEventSource(client: OpencodeClient, generation?: () => num
         attempt.abort()
       }
       if (signal.aborted) break
+      for (const listener of global) listener.disconnected?.()
       await new Promise<void>((resume) => setTimeout(resume, delay))
       delay = Math.min(delay * 2, RECONNECT_MAX_MS)
     }
@@ -110,8 +116,8 @@ export function createEventSource(client: OpencodeClient, generation?: () => num
         idle()
       }
     },
-    listenGlobal(event, connected) {
-      const observer = { event, connected }
+    listenGlobal(event, connected, disconnected) {
+      const observer = { event, connected, disconnected }
       global.add(observer)
       start()
       return () => {

@@ -356,8 +356,16 @@ function OpenFolder(props: {
   )
 }
 
+const OfficePreview = lazy(() => import("./office-preview"))
+
 export function GuiV2Shell(props: GuiV2ShellProps) {
   const music = createMusicPlayer(props.musicLibrary)
+  const [officeOpen, setOfficeOpen] = createSignal(false)
+  let officeTrigger!: HTMLButtonElement
+  const closeOffice = () => {
+    setOfficeOpen(false)
+    officeTrigger?.focus()
+  }
   // 显式 deep link（带 owner）优先于任何本地记忆；只有模式名或空哈希都只是首页，
   // 此时保持 Code 默认，并给一个可选的「继续上次」入口，不自动跳转。
   const entry = workspaceLink(location.hash)
@@ -894,12 +902,41 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />
           <div class="gui-v2-header-end">
+            <button
+              ref={officeTrigger}
+              class="gui-v2-button"
+              data-action="office"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={officeOpen()}
+              onClick={() => setOfficeOpen(true)}
+            >
+              办公室
+            </button>
             <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
               {t("return")}
             </button>
             {props.windowControls}
           </div>
         </header>
+        <Show when={officeOpen()}>
+          <Suspense fallback={<span role="status">办公室加载中…</span>}>
+            <OfficePreview
+              client={client()}
+              eventSource={eventSource()}
+              project={
+                mode() === "code" && islandScope()
+                  ? {
+                      id: islandScope()!.projectID,
+                      directory: islandScope()!.directory,
+                      directories: islandScope()!.directories,
+                    }
+                  : undefined
+              }
+              onClose={closeOffice}
+            />
+          </Suspense>
+        </Show>
         <Show when={linkError()}>
           <div class="gui-v2-reminder" role="alert">
             <span>{t("link.failed")}</span>
