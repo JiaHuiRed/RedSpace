@@ -30,6 +30,7 @@ import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent } from "./session-content"
+import { SessionQueue } from "./session-queue"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
@@ -771,6 +772,15 @@ export function SessionReader(props: SessionReaderProps) {
     if (!stored || sending()) return
     clearUnconfirmed(stored)
     setSendError(null)
+  }
+
+  // Explicit, successful withdrawal only. A 404 or a lost response must not discard the user's only copy.
+  function forgetUnconfirmed(messageID: string) {
+    const current = unconfirmed()
+    const copy = current?.messageID === messageID ? current : readUnconfirmed(unconfirmedKey, props.directory)
+    if (copy?.messageID !== messageID) return
+    clearUnconfirmed(copy)
+    if (!unconfirmed()) setSendError(null)
   }
 
   // 刷新后只看一次：找到本次稳定 part 就放下一条，找不到就保持未确认等用户取回/放弃。
@@ -1564,6 +1574,17 @@ export function SessionReader(props: SessionReaderProps) {
             {(draft) => (
               <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
             )}
+          </Show>
+          {/* 子代理会话没有队列操作（与 V1 一致）；新建草稿还没有会话，也无从排队。 */}
+          <Show when={liveSessionID && !props.session?.parentID}>
+            <SessionQueue
+              client={props.client}
+              directory={props.directory}
+              sessionID={liveSessionID!}
+              rows={feed.rows}
+              onWithdrawn={forgetUnconfirmed}
+              focusDraft={() => draftElement?.focus({ preventScroll: true })}
+            />
           </Show>
           <textarea
             class="session-reader-draft"

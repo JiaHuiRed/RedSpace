@@ -1,5 +1,5 @@
 import { beforeEach, expect, spyOn, test, vi } from "bun:test"
-import type { Event, Message, OpencodeClient, Part, Session } from "@redcode-ai/sdk/v2/client"
+import type { Event, Message, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { render } from "solid-js/web"
@@ -14,6 +14,7 @@ import {
   newDraftKey,
   newDraftSessionKey,
   newDraftTextKey,
+  readStoredSend,
   writeDraftFiles,
   writeDraftIdentity,
   writeDraftSession,
@@ -91,6 +92,9 @@ type FeedControl = SessionFeed & {
   pushNewer(newer: boolean): void
   pushEvent(event: Event): void
   pushRow(row: Row): void
+  // 模拟 feed 处理完一条服务端事件后的行状态：message.updated / part.updated 与 message.removed。
+  putRow(row: Row): void
+  dropRow(messageID: string): void
 }
 
 function fakeFeed(seed: {
@@ -166,6 +170,18 @@ function fakeFeed(seed: {
     },
     pushRow(next) {
       setRows((rows) => [...rows, next])
+    },
+    putRow(next) {
+      setRows((rows) => {
+        const index = rows.findIndex((row) => row.info.id === next.info.id)
+        if (index === -1) return [...rows, next]
+        const copy = rows.slice()
+        copy[index] = next
+        return copy
+      })
+    },
+    dropRow(messageID) {
+      setRows((rows) => rows.filter((row) => row.info.id !== messageID))
     },
   }
 }
@@ -2405,5 +2421,366 @@ test("opening a prepared session retains its failed send until the destination c
     view.dispose()
     localStorage.removeItem(target)
     resetDraftBucket()
+  }
+})
+
+// ---- 等待队列：投出后仍可立即发送、编辑、撤回 ----
+
+type QueueDelivery = "queued" | "pending_steer" | "steer" | "delivered"
+
+function queuedRow(id: string, text: string, delivery: QueueDelivery, parts?: Part[]): Row {
+  const base = row(id, "user", text, 10)
+  return { info: { ...base.info, delivery } as Message, parts: parts ?? base.parts }
+}
+
+function filePart(messageID: string, id: string, filename: string): Part {
+  return { id, sessionID, messageID, type: "file", mime: "text/plain", filename, url: `file://${directory}/${filename}` }
+}
+
+type QueueReply = { status?: number; error?: string; wait?: Promise<void>; throw?: unknown }
+type QueueCall = "deliver" | "edit" | "cancel"
+
+// 队列三个端点的应答与 SDK 同形（{ data, error, response }）；reply() 可在测试中途换下一次应答。
+function queueClient() {
+  const calls: Record<QueueCall, Record<string, unknown>[]> = { deliver: [], edit: [], cancel: [] }
+  const handlers: Record<QueueCall, QueueReply | undefined> = { deliver: undefined, edit: undefined, cancel: undefined }
+  async function respond(kind: QueueCall, params: Record<string, unknown>) {
+    calls[kind].push(params)
+    const reply = handlers[kind]
+    if (reply?.wait) await reply.wait
+    if (reply?.throw) throw reply.throw
+    const status = reply?.status ?? 200
+    return {
+      data: status < 300 ? true : undefined,
+      error: status >= 400 ? (reply?.error ?? "HTTP error") : undefined,
+      response: { status },
+    }
+  }
+  const base = sendClient({}).client as unknown as { session: Record<string, unknown> }
+  const client = {
+    ...base,
+    session: {
+      ...base.session,
+      deliverQueuedMessage: (params: Record<string, unknown>) => respond("deliver", params),
+      editQueuedMessage: (params: Record<string, unknown>) => respond("edit", params),
+      cancelQueuedMessage: (params: Record<string, unknown>) => respond("cancel", params),
+    },
+  } as unknown as OpencodeClient
+  return { client, calls, reply: (kind: QueueCall, value: QueueReply | undefined) => (handlers[kind] = value) }
+}
+
+const queueItems = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-slot="queue-item"]')]
+const queueButton = (root: HTMLElement, action: string) =>
+  root.querySelector<HTMLButtonElement>(`[data-slot="queue"] [data-action="${action}"]`)
+const queueEditor = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>('[data-slot="queue-editor"]')
+const queueText = (root: HTMLElement) => root.querySelector('[data-slot="queue-text"]')?.textContent ?? null
+
+function typeQueue(root: HTMLElement, value: string) {
+  const editor = queueEditor(root)
+  if (!editor) throw new Error("queue editor is not open")
+  editor.value = value
+  editor.dispatchEvent(new InputEvent("input", { bubbles: true, data: value, inputType: "insertText" }))
+}
+
+test("waiting messages are listed above the editor and marked in the transcript until the server moves them on", async () => {
+  resetReaderStorage()
+  const feed = fakeFeed({
+    rows: [
+      ...rows,
+      queuedRow("msg_queued", "  \nfirst line\nsecond line", "queued"),
+      queuedRow("msg_steering", "guide the task", "pending_steer"),
+    ],
+  })
+  const view = await mount(feed, queueClient().client)
+  try {
+    const composer = view.root.querySelector<HTMLElement>(".session-reader-composer")!
+    const list = composer.querySelector('[data-slot="queue"]')!
+    expect(composer.firstElementChild === list).toBe(true)
+    expect(list.nextElementSibling?.matches('[data-slot="draft"]')).toBe(true)
+    const [queued, steering] = queueItems(view.root)
+    expect(queueItems(view.root).map((item) => item.dataset.messageId)).toEqual(["msg_queued", "msg_steering"])
+    expect(queued!.querySelector('[data-slot="queue-text"]')?.textContent).toBe("first line")
+    expect(queued!.querySelector(".session-reader-queue-state")?.textContent).toBe("After this turn")
+    expect(steering!.querySelector(".session-reader-queue-state")?.textContent).toBe("At the next step")
+    const marked = view.root.querySelector('[data-slot="row"][data-row-id="msg_queued"]')!
+    expect(marked.getAttribute("data-delivery")).toBe("queued")
+    expect(marked.querySelector('[data-slot="delivery"]')?.textContent).toBe("After this turn")
+    expect(view.root.querySelector('[data-row-id="msg_steering"]')?.getAttribute("data-delivery")).toBe("steer")
+    // 普通与已送达的用户消息不带未送达标记。
+    expect(view.root.querySelector('[data-row-id="msg_user"]')?.hasAttribute("data-delivery")).toBe(false)
+    feed.putRow(queuedRow("msg_steering", "guide the task", "delivered"))
+    await waitFor(() => !view.root.querySelector('[data-row-id="msg_steering"][data-delivery]'), "delivered row unmarked")
+    expect(queueItems(view.root).map((item) => item.dataset.messageId)).toEqual(["msg_queued"])
+  } finally {
+    view.dispose()
+  }
+})
+
+test("send now delivers the waiting message once and retires the entry without rewriting the transcript", async () => {
+  resetReaderStorage()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const { client, calls, reply } = queueClient()
+  reply("deliver", { wait: gate })
+  const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "after this", "queued")] })
+  const view = await mount(feed, client)
+  try {
+    queueButton(view.root, "queue-send")!.click()
+    await waitFor(() => calls.deliver.length === 1, "deliver request")
+    // 在途：整组禁用，重复点击不再发第二条命令，条目只显示处理中。
+    for (const action of ["queue-send", "queue-edit", "queue-withdraw"])
+      expect(queueButton(view.root, action)?.getAttribute("aria-disabled")).toBe("true")
+    expect(queueText(view.root)).toBe("Updating…")
+    queueButton(view.root, "queue-send")!.click()
+    expect(calls.deliver).toHaveLength(1)
+    release()
+    await waitFor(() => queueItems(view.root).length === 0, "entry retired")
+    expect(calls.deliver).toEqual([{ sessionID, messageID: "msg_queued", directory }])
+    // 正文行归 feed：服务端的 steer 事件回流后才换标记，界面不替它改。
+    expect(view.root.querySelector('[data-row-id="msg_queued"]')?.getAttribute("data-delivery")).toBe("queued")
+    feed.putRow(queuedRow("msg_queued", "after this", "steer"))
+    await waitFor(
+      () => view.root.querySelector('[data-row-id="msg_queued"]')?.getAttribute("data-delivery") === "steer",
+      "steer mark",
+    )
+    expect(queueItems(view.root)).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("editing saves through the server and the preview follows the part event", async () => {
+  resetReaderStorage()
+  const { client, calls } = queueClient()
+  const text = {
+    id: "msg_queued_text",
+    sessionID,
+    messageID: "msg_queued",
+    type: "text",
+    text: "original\nsecond",
+  } as TextPart
+  const file = filePart("msg_queued", "msg_queued_file", "notes.txt")
+  const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "", "queued", [file, text])] })
+  const view = await mount(feed, client)
+  try {
+    expect(queueText(view.root)).toBe("original")
+    queueButton(view.root, "queue-edit")!.click()
+    await waitFor(() => !!queueEditor(view.root), "queue editor")
+    expect(queueEditor(view.root)!.value).toBe("original\nsecond")
+    // 编辑只改正文：随消息排队的附件原样保留，并点名。
+    expect(view.root.querySelector('[data-slot="queue-files"]')?.textContent).toBe("notes.txt")
+    // 空白正文不能保存：服务端会把消息改成空串。
+    typeQueue(view.root, "   ")
+    expect(queueButton(view.root, "queue-save")!.disabled).toBe(true)
+    typeQueue(view.root, "revised wording")
+    await waitFor(() => queueButton(view.root, "queue-save")?.disabled === false, "save enabled")
+    queueButton(view.root, "queue-save")!.click()
+    await waitFor(() => calls.edit.length === 1, "edit request")
+    expect(calls.edit[0]).toEqual({ sessionID, messageID: "msg_queued", directory, text: "revised wording" })
+    await waitFor(() => !queueEditor(view.root), "editor closed")
+    // 新正文来自服务端的 part 事件，界面不自己改写预览。
+    expect(queueText(view.root)).toBe("original")
+    feed.putRow(queuedRow("msg_queued", "", "queued", [file, { ...text, text: "revised wording" }]))
+    await waitFor(() => queueText(view.root) === "revised wording", "preview after the event")
+
+    // Ctrl+Enter 保存，Escape 放弃；组词里的 Enter 不属于保存。
+    queueButton(view.root, "queue-edit")!.click()
+    await waitFor(() => !!queueEditor(view.root), "queue editor reopened")
+    typeQueue(view.root, "via keyboard")
+    queueEditor(view.root)!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, isComposing: true }),
+    )
+    expect(calls.edit).toHaveLength(1)
+    expect(queueEditor(view.root)).not.toBeNull()
+    queueEditor(view.root)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }))
+    await waitFor(() => calls.edit.length === 2, "keyboard save")
+    expect(calls.edit[1]).toMatchObject({ text: "via keyboard" })
+    await waitFor(() => !queueEditor(view.root), "editor closed again")
+    feed.putRow(queuedRow("msg_queued", "", "queued", [file, { ...text, text: "via keyboard" }]))
+    queueButton(view.root, "queue-edit")!.click()
+    await waitFor(() => !!queueEditor(view.root), "queue editor for escape")
+    typeQueue(view.root, "throwaway")
+    queueEditor(view.root)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    await waitFor(() => !queueEditor(view.root), "editor dismissed")
+    expect(calls.edit).toHaveLength(2)
+    expect(queueText(view.root)).toBe("via keyboard")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("withdrawing removes the entry, forgets the matching unconfirmed copy and leaves the transcript row to the feed", async () => {
+  resetReaderStorage()
+  const key = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const { client, calls } = queueClient()
+  const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "never mind", "queued")] })
+  const view = await mount(feed, client)
+  try {
+    // 这条消息若还留着本地未确认副本，撤回后不该再对账：它永远对不上，只会误报未送达。
+    writeStoredSend(key, { text: "never mind", messageID: "msg_queued", partID: "msg_queued_text", status: "pending" })
+    queueButton(view.root, "queue-withdraw")!.click()
+    await waitFor(() => calls.cancel.length === 1, "cancel request")
+    expect(calls.cancel[0]).toEqual({ sessionID, messageID: "msg_queued", directory })
+    await waitFor(() => queueItems(view.root).length === 0, "entry retired")
+    expect(readStoredSend(key, directory)).toBeUndefined()
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')).toBeNull()
+    expect(view.root.querySelector('[data-slot="send-error"]')).toBeNull()
+    // 正文行归 feed：message.removed 回流后才消失。
+    expect(view.root.querySelector('[data-row-id="msg_queued"]')).not.toBeNull()
+    feed.dropRow("msg_queued")
+    await waitFor(() => !view.root.querySelector('[data-row-id="msg_queued"]'), "row removed by the feed")
+  } finally {
+    view.dispose()
+    localStorage.removeItem(key)
+  }
+})
+
+test("network failures and transient queue reservations keep the edit for an explicit retry", async () => {
+  resetReaderStorage()
+  const { client, calls, reply } = queueClient()
+  reply("edit", { status: 500 })
+  const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "keep me", "queued")] })
+  const view = await mount(feed, client)
+  try {
+    queueButton(view.root, "queue-edit")!.click()
+    await waitFor(() => !!queueEditor(view.root), "queue editor")
+    typeQueue(view.root, "new text")
+    queueButton(view.root, "queue-save")!.click()
+    await waitFor(() => !!view.root.querySelector(".session-reader-queue-error"), "item error")
+    expect(view.root.querySelector(".session-reader-queue-error")?.textContent).toBe(
+      "Couldn't update this waiting message. Try again.",
+    )
+    expect(queueEditor(view.root)?.value).toBe("new text")
+    expect(view.root.querySelector('[data-slot="send-error"]')).toBeNull()
+    await waitFor(() => !queueButton(view.root, "queue-save")?.hasAttribute("aria-disabled"), "unlocked")
+    // 网络抛错同样保留条目与输入，不猜服务端结果。
+    reply("edit", { throw: new TypeError("network") })
+    queueButton(view.root, "queue-save")!.click()
+    await waitFor(() => calls.edit.length === 2, "second edit request")
+    await waitFor(() => !queueButton(view.root, "queue-save")?.hasAttribute("aria-disabled"), "unlocked again")
+    expect(queueEditor(view.root)?.value).toBe("new text")
+    expect(queueItems(view.root)).toHaveLength(1)
+    reply("edit", { status: 409 })
+    queueButton(view.root, "queue-save")!.click()
+    await waitForText(view.root, "If the message stays here, you can try again.")
+    expect(queueEditor(view.root)?.value).toBe("new text")
+    // A released reservation leaves delivery=queued and doesn't publish an event.
+    reply("edit", undefined)
+    queueButton(view.root, "queue-save")!.click()
+    await waitFor(() => !queueEditor(view.root), "same edit accepted after release")
+    expect(calls.edit).toHaveLength(4)
+    expect(calls.edit[3]).toEqual({ sessionID, messageID: "msg_queued", directory, text: "new text" })
+    expect(queueItems(view.root)).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a missing queue target does not discard an unconfirmed send or replace its warning", async () => {
+  resetReaderStorage()
+  const key = readerUnconfirmedKey(serverKey, directory, sessionID)
+  const copy = { text: "saved original", messageID: "msg_queued", partID: "prt_original", status: "pending" as const }
+  writeStoredSend(key, copy)
+  const { client, reply } = queueClient()
+  reply("cancel", { status: 404 })
+  const view = await mount(fakeFeed({ rows: [queuedRow("msg_queued", "different part", "queued")] }), client)
+  try {
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "unconfirmed warning")
+    const warning = view.root.querySelector('[data-slot="send-error"]')!.textContent
+    queueButton(view.root, "queue-withdraw")!.click()
+    await waitFor(() => queueItems(view.root).length === 0, "missing target retired")
+    expect(readStoredSend(key, directory)).toEqual(copy)
+    expect(view.root.querySelector('[data-slot="send-error"]')?.textContent).toBe(warning)
+    expect(view.root.querySelector('[data-slot="queue-notice"]')?.textContent).toBe(
+      "This message is no longer in the waiting list.",
+    )
+  } finally {
+    view.dispose()
+    resetReaderStorage()
+  }
+})
+
+test("a waiting message without editable text cannot be edited but can still be sent or withdrawn", async () => {
+  resetReaderStorage()
+  const { client, calls } = queueClient()
+  // 行评是合成正文：服务端编辑只认非合成正文，这里同样不能把它当作可改的文字。
+  const note = {
+    id: "msg_notes_text",
+    sessionID,
+    messageID: "msg_notes",
+    type: "text",
+    synthetic: true,
+    text: "The user made the following comment regarding this file of src/a.ts: looks odd",
+    metadata: { RedCodeComment: { path: "src/a.ts", comment: "looks odd" } },
+  } as Part
+  const feed = fakeFeed({
+    rows: [
+      ...rows,
+      queuedRow("msg_files", "", "queued", [filePart("msg_files", "msg_files_part", "spec.md")]),
+      queuedRow("msg_notes", "", "queued", [note]),
+    ],
+  })
+  const view = await mount(feed, client)
+  try {
+    const [file, comment] = queueItems(view.root)
+    expect(file!.querySelector('[data-slot="queue-text"]')?.textContent).toBe("spec.md")
+    expect(comment!.querySelector('[data-slot="queue-text"]')?.textContent).toBe("Line comments")
+    for (const item of [file!, comment!]) {
+      const edit = item.querySelector<HTMLButtonElement>('[data-action="queue-edit"]')!
+      expect(edit.disabled).toBe(true)
+      expect(edit.title).toBe("Only the text of a waiting message can be edited.")
+      edit.click()
+      expect(item.querySelector('[data-slot="queue-editor"]')).toBeNull()
+    }
+    expect(calls.edit).toHaveLength(0)
+    expect(queueButton(view.root, "queue-send")!.disabled).toBe(false)
+    expect(queueButton(view.root, "queue-withdraw")!.disabled).toBe(false)
+    queueButton(view.root, "queue-withdraw")!.click()
+    await waitFor(() => calls.cancel.length === 1, "cancel request")
+    await waitFor(() => queueItems(view.root).length === 1, "entry retired")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("the entry being edited is dropped with a notice when the server claims it, not silently", async () => {
+  resetReaderStorage()
+  const { client, calls } = queueClient()
+  const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "original", "queued")] })
+  const view = await mount(feed, client)
+  try {
+    queueButton(view.root, "queue-edit")!.click()
+    await waitFor(() => !!queueEditor(view.root), "queue editor")
+    typeQueue(view.root, "unsaved changes")
+    feed.putRow(queuedRow("msg_queued", "original", "steer"))
+    await waitFor(() => !queueEditor(view.root), "editor dropped")
+    expect(view.root.querySelector('[data-slot="queue-notice"]')?.textContent).toBe(
+      "This message is no longer in the waiting list.",
+    )
+    expect(queueItems(view.root)).toHaveLength(0)
+    expect(calls.edit).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("focus moves to the next waiting message when the focused entry is withdrawn", async () => {
+  resetReaderStorage()
+  const { client, calls } = queueClient()
+  const feed = fakeFeed({
+    rows: [...rows, queuedRow("msg_first", "first", "queued"), queuedRow("msg_second", "second", "queued")],
+  })
+  const view = await mount(feed, client)
+  try {
+    const withdraw = queueItems(view.root)[0]!.querySelector<HTMLButtonElement>('[data-action="queue-withdraw"]')!
+    withdraw.focus()
+    expect(document.activeElement === withdraw).toBe(true)
+    withdraw.click()
+    await waitFor(() => calls.cancel.length === 1 && queueItems(view.root).length === 1, "first entry retired")
+    expect(document.activeElement === queueButton(view.root, "queue-send")).toBe(true)
+    queueButton(view.root, "queue-send")!.click()
+    await waitFor(() => calls.deliver.length === 1 && document.activeElement === draftField(view.root), "back to draft")
+  } finally {
+    view.dispose()
   }
 })

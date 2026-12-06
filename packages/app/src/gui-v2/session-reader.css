@@ -753,6 +753,106 @@
   opacity: 0.6;
 }
 
+/* 输入区上方的等待队列：与行评列表同一套“你的附加内容”视觉，操作就地完成。 */
+.session-reader-queue {
+  display: grid;
+  gap: 4px;
+  max-height: 9rem;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.session-reader-queue-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--workbench-accent);
+  background: var(--workbench-tint);
+  font: 12px/1.5 system-ui, sans-serif;
+}
+
+.session-reader-queue-state {
+  flex: none;
+  color: var(--workbench-accent);
+  font-weight: 600;
+}
+
+.session-reader-queue-text {
+  flex: 1 1 12ch;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-reader-queue-item[data-updating] .session-reader-queue-text {
+  color: var(--v2-text-text-muted);
+}
+
+.session-reader-queue-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.session-reader-queue-actions .gui-v2-button {
+  min-height: 26px;
+  padding: 2px 9px;
+}
+
+.session-reader-queue-actions .gui-v2-button:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.session-reader-queue-actions .gui-v2-button[data-tone="primary"]:not(:disabled) {
+  border-color: var(--workbench-accent);
+  color: var(--workbench-accent);
+}
+
+.session-reader-queue-editor {
+  flex: 1 1 100%;
+  width: 100%;
+  min-height: 48px;
+  max-height: 160px;
+  padding: 5px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  resize: vertical;
+}
+
+.session-reader-queue-editor:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.session-reader-queue-files {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.session-reader-queue-error {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--v2-state-fg-danger);
+}
+
+.session-reader-queue-notice {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .session-reader-chevron {
     transition: none;

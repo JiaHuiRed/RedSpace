@@ -82,6 +82,24 @@ button.gui-v2-byline-avatar {
 .session-reader-row[data-role="user"] .session-reader-row-head {
   justify-content: flex-end;
 }
+/* 未送达的用户消息：正文框改虚线，头部左侧标出它还在等；送达后与普通消息一致。 */
+.session-reader-row[data-role="user"][data-delivery] .session-reader-row-body {
+  border-style: dashed;
+}
+.session-reader-delivery {
+  flex: none;
+  margin-inline-end: auto;
+  padding: 0 7px;
+  border: 1px solid var(--workbench-accent);
+  border-radius: 999px;
+  color: var(--workbench-accent);
+  font-size: 11px;
+  line-height: 16px;
+}
+/* 标签已经占走头部左侧的弹性空隙；用量的 auto margin 再分一次会把头像推到中间。 */
+.session-reader-row-head:has(> .session-reader-delivery) .session-reader-usage {
+  margin-inline-start: 0;
+}
 .session-reader-text[data-markdown] {
   white-space: normal;
 }
