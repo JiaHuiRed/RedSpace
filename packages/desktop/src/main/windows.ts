@@ -10,6 +10,7 @@ import { exportDebugLogs, write as writeLog, writeCrashReport, writeResourceSnap
 import { allowRendererPermissions } from "./renderer-permissions"
 import { isTrustedRendererUrl, rendererEntry, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
 import { getStore } from "./store"
+import { createMusicLibrary, musicScheme, type MusicRoot } from "./music-library"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { windowDisplayState } from "./window-display-state"
 
@@ -27,6 +28,7 @@ protocol.registerSchemesAsPrivileged([
       supportFetchAPI: true,
     },
   },
+  { scheme: musicScheme, privileges: { secure: true, standard: true, stream: true } },
 ])
 
 let backgroundColor: string | undefined
@@ -198,7 +200,20 @@ export function createMainWindow() {
   return win
 }
 
+export const musicLibrary = createMusicLibrary(
+  () => {
+    const roots = getStore().get("v2.music.folders")
+    if (!Array.isArray(roots)) return []
+    return roots.filter(
+      (root): root is MusicRoot =>
+        typeof root?.id === "string" && typeof root?.path === "string" && isAbsolute(root.path),
+    )
+  },
+  (roots) => getStore().set("v2.music.folders", roots),
+)
+
 export function registerRendererProtocol() {
+  if (!protocol.isProtocolHandled(musicScheme)) protocol.handle(musicScheme, musicLibrary.serve)
   if (protocol.isProtocolHandled(rendererProtocol)) return
 
   protocol.handle(rendererProtocol, async (request) => {

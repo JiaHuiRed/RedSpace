@@ -204,6 +204,38 @@ test("working includes pending and retrying sessions exactly once, with pending 
   )
 })
 
+test("Chat session groups link only to the selected companion's conversations in this directory", async () => {
+  const companion = "companion_fish"
+  const chat = { mode: "chat" as const, companionID: companion }
+  const conversations = [
+    session("live", "Live", chat),
+    session("stored", "Stored", { ...chat, time: { created: 1, updated: 2, archived: 3 } }),
+    session("other", "Another companion", { ...chat, companionID: "companion_other" }),
+    session("different", "Different directory", { ...chat, directory: directory + "/different" }),
+    session("code", "Code"),
+  ]
+  const { client, calls } = createIslandClient({ archived: conversations })
+  cleanups.push(
+    render(
+      () => <WorkbenchSessionIsland mode="chat" preload client={client} projectID={companion} directory={directory} />,
+      document.body,
+    ),
+  )
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  hoverTab("idle")
+  expect(document.querySelector(".workbench-island-row a")?.getAttribute("href")).toBe("#chat/companion_fish/live")
+  hoverTab("archived")
+  await waitFor(() => islandTab("archived").querySelector("b")?.textContent === "1")
+  expect(document.querySelector(".workbench-island-row a")?.getAttribute("href")).toBe("#chat/companion_fish/stored")
+  expect(calls.list).toHaveLength(0)
+  expect(calls.experimentalList[0]).toMatchObject({
+    directory,
+    mode: "chat",
+    companionID: companion,
+    withUserMessages: true,
+  })
+})
+
 test("a title search spans all three collections, preserves counts and uses one archive snapshot", async () => {
   const archived = session("ses_old", "Review notes", { time: { created: 1, updated: 2, archived: 10 } })
   const { client, calls } = createIslandClient({

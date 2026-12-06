@@ -330,7 +330,7 @@ export function SessionReader(props: SessionReaderProps) {
       ),
   )
   const [latestSession, setLatestSession] = createSignal(props.session)
-  const archived = () => props.mode === "code" && latestSession()?.time?.archived != null
+  const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)
     onCleanup(
       feed.subscribe((event) => {

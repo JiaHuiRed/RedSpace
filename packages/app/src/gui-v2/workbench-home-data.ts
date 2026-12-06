@@ -65,10 +65,17 @@ export function compareSessions(a: Session, b: Session) {
   return (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0)
 }
 
-export function sessionBelongs(session: Session, projectID: string, archived = false) {
+export function sessionOwnerMatches(session: Session, ownerID: string, chatDirectory?: string) {
+  return chatDirectory !== undefined
+    ? session.mode === "chat" &&
+        session.companionID === ownerID &&
+        pathKey(session.directory) === pathKey(chatDirectory)
+    : session.mode !== "chat" && session.projectID === ownerID
+}
+
+export function sessionBelongs(session: Session, projectID: string, archived = false, chatDirectory?: string) {
   if (!session?.id || !session.directory || session.parentID) return false
-  if (session.projectID !== projectID) return false
-  if (session.mode === "chat") return false
+  if (!sessionOwnerMatches(session, projectID, chatDirectory)) return false
   return archived ? session.time?.archived != null : session.time?.archived == null
 }
 
@@ -147,19 +154,29 @@ export function laneBuckets(
 
 export async function loadHomeSessions(
   client: OpencodeClient,
-  input: { directory: string; projectID: string; archived: boolean; limit?: number },
+  input: { directory: string; projectID: string; archived: boolean; chat?: boolean; limit?: number },
   signal: AbortSignal,
 ) {
   const options = { signal, throwOnError: true } as const
   const limit = input.limit ?? HOME_SESSION_LIMIT
-  const result = input.archived
-    ? await client.experimental.session.list(
-        { directory: input.directory, roots: true, archivedOnly: true, mode: "code", limit },
-        options,
-      )
-    : await client.session.list({ directory: input.directory, scope: "project", roots: true, limit }, options)
+  const result =
+    input.archived || input.chat
+      ? await client.experimental.session.list(
+          {
+            directory: input.directory,
+            roots: true,
+            ...(input.archived && { archivedOnly: true }),
+            mode: input.chat ? "chat" : "code",
+            ...(input.chat && { companionID: input.projectID, withUserMessages: true }),
+            limit,
+          },
+          options,
+        )
+      : await client.session.list({ directory: input.directory, scope: "project", roots: true, limit }, options)
   return (result.data ?? [])
-    .filter((session) => sessionBelongs(session, input.projectID, input.archived))
+    .filter((session) =>
+      sessionBelongs(session, input.projectID, input.archived, input.chat ? input.directory : undefined),
+    )
     .sort(compareSessions)
 }
 

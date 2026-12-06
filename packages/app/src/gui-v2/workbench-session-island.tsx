@@ -6,10 +6,11 @@ import type {
   Session,
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
-import { ActivityIsland } from "./workbench-activity-island"
+import type { MusicPlayer } from "./music-player"
+import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
 import {
   HOME_SESSION_LIMIT,
   compareSessions,
@@ -20,6 +21,7 @@ import {
   pendingReason,
   removeHomeSession,
   sessionBelongs,
+  sessionOwnerMatches,
   subscribeHomeEvents,
   upsertHomeSession,
   workbenchLabels,
@@ -33,19 +35,42 @@ import { responseStatus } from "./workspace-sessions"
 
 type LivePhase = Exclude<CollectionPhase, "unloaded">
 
-/**
- * 项目灵动岛按根会话归集各工作树的运行状态、授权与提问。
- * 归档/取消归档是唯一写操作；所有请求都带当前作用域的 AbortSignal。
- */
-export function WorkbenchSessionIsland(props: {
-  client: OpencodeClient
-  directory: string
+type SessionScope = { client: OpencodeClient; directory: string; projectID: string }
+type IslandProps = {
   directories?: readonly string[]
-  projectID: string
+  mode?: "code" | "chat"
   preload?: boolean
   currentSessionID?: string
   onUnauthorized?: () => void
-}) {
+}
+
+export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProps & { music?: MusicPlayer }) {
+  const [sessions, setSessions] = createSignal<IslandSessions>()
+  const scope = createMemo(() => {
+    const { client, directory, projectID } = props
+    if (client && directory && projectID) return { client, directory, projectID }
+  })
+  return (
+    <>
+      <Show when={scope()}>
+        {(ready) => (
+          <SessionData
+            {...ready()}
+            directories={props.directories}
+            mode={props.mode}
+            preload={props.preload}
+            currentSessionID={props.currentSessionID}
+            onUnauthorized={props.onUnauthorized}
+            publish={setSessions}
+          />
+        )}
+      </Show>
+      <ActivityIsland mode={props.mode} music={props.music} sessions={sessions()} />
+    </>
+  )
+}
+
+function SessionData(props: SessionScope & IslandProps & { publish: (model?: IslandSessions) => void }) {
   const labels = createMemo(() => workbenchLabels(guiV2Locale))
   const [store, setStore] = createStore({
     watching: false,
@@ -77,6 +102,8 @@ export function WorkbenchSessionIsland(props: {
     [],
     { equals: (a, b) => a.length === b.length && a.every((value, i) => value === b[i]) },
   )
+
+  const chatDirectory = () => (props.mode === "chat" ? props.directory : undefined)
 
   function rootOf(id: string) {
     const seen = new Set<string>()
@@ -112,7 +139,7 @@ export function WorkbenchSessionIsland(props: {
         seen.add(current)
         if (store.rows.some((row) => row.id === current)) break
         const { data } = await client.session.get({ directory, sessionID: current }, { signal, throwOnError: true })
-        if (signal.aborted || data?.projectID !== projectID || !data.parentID) break
+        if (signal.aborted || !data?.parentID || !sessionOwnerMatches(data, projectID, chatDirectory())) break
         setStore("parents", current, data.parentID)
         current = data.parentID
       }
@@ -151,7 +178,11 @@ export function WorkbenchSessionIsland(props: {
     const owns = () => active === run && !controller.signal.aborted
     if (!options.preserve) setStore("phase", "loading")
 
-    const sessions = loadHomeSessions(client, { directory, projectID, archived: false }, controller.signal)
+    const sessions = loadHomeSessions(
+      client,
+      { directory, projectID, archived: false, chat: props.mode === "chat" },
+      controller.signal,
+    )
     const auxiliary = Promise.all(
       directories().map(async (scope) => {
         try {
@@ -228,7 +259,11 @@ export function WorkbenchSessionIsland(props: {
     if (store.archivePhase !== "ready") setStore("archivePhase", "loading")
     const snapshots = directories().map(async (worktree) => {
       try {
-        return await loadHomeSessions(client, { directory: worktree, projectID, archived: true }, signal)
+        return await loadHomeSessions(
+          client,
+          { directory: worktree, projectID, archived: true, chat: props.mode === "chat" },
+          signal,
+        )
       } catch (error) {
         if (pathKey(worktree) !== pathKey(directory) && responseStatus(error) === 404) return []
         throw error
@@ -257,7 +292,7 @@ export function WorkbenchSessionIsland(props: {
 
   function syncArchive(id: string, info?: Session) {
     if (store.archivePhase === "unloaded") return
-    const row = info && sessionBelongs(info, props.projectID, true) ? info : undefined
+    const row = info && sessionBelongs(info, props.projectID, true, chatDirectory()) ? info : undefined
     archiveChanges?.set(id, row)
     if (row) setStore("archivedRows", (rows) => upsertHomeSession(rows, row))
     else if (store.archivedRows.some((item) => item.id === id)) {
@@ -267,7 +302,7 @@ export function WorkbenchSessionIsland(props: {
 
   createEffect(
     on(
-      [() => props.client, () => props.directory, () => props.projectID, directories],
+      [() => props.client, () => props.directory, () => props.projectID, () => props.mode, directories],
       () => {
         scope = new AbortController()
         archiveChanges = undefined
@@ -389,9 +424,10 @@ export function WorkbenchSessionIsland(props: {
       case "session.updated": {
         const info = event.properties.info
         if (!info?.id) return
-        if (info.projectID === props.projectID && info.parentID) setStore("parents", info.id, info.parentID)
+        if (info.parentID && sessionOwnerMatches(info, props.projectID, chatDirectory()))
+          setStore("parents", info.id, info.parentID)
         const present = store.rows.some((row) => row.id === info.id)
-        if (sessionBelongs(info, props.projectID)) {
+        if (sessionBelongs(info, props.projectID, false, chatDirectory())) {
           setStore("rows", (rows) => upsertHomeSession(rows, info))
         } else if (present) {
           setStore("rows", (rows) => removeHomeSession(rows, info.id))
@@ -472,24 +508,27 @@ export function WorkbenchSessionIsland(props: {
     return key && labels()[key]
   }
 
-  return (
-    <Show when={props.projectID} keyed>
-      {(projectID) => (
-        <ActivityIsland
-          projectID={projectID}
-          rowsFor={rowsFor}
-          phaseFor={phaseFor}
-          waitingLabel={waitingLabel}
-          runningLabel={(id) => (rootStatuses()[id]?.type === "retry" ? labels().retrying : labels().running)}
-          loadArchives={loadArchives}
-          currentSessionID={props.currentSessionID}
-          onBrowse={watchProject}
-          retryLive={startLoad}
-          busy={(id) => !!pendingWrites[id]}
-          actionError={store.actionError}
-          onToggle={toggleArchive}
-        />
-      )}
-    </Show>
-  )
+  const model: IslandSessions = {
+    get projectID() {
+      return props.projectID
+    },
+    get currentSessionID() {
+      return props.currentSessionID
+    },
+    rowsFor,
+    phaseFor,
+    waitingLabel,
+    loadArchives,
+    runningLabel: (id) => (rootStatuses()[id]?.type === "retry" ? labels().retrying : labels().running),
+    onBrowse: watchProject,
+    retryLive: startLoad,
+    busy: (id) => !!pendingWrites[id],
+    get actionError() {
+      return store.actionError
+    },
+    onToggle: toggleArchive,
+  }
+  onMount(() => props.publish(model))
+  onCleanup(() => props.publish(undefined))
+  return null
 }

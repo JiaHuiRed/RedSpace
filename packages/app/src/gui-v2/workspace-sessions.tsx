@@ -221,9 +221,7 @@ export function WorkspaceSessions(props: {
           const { data } = await props.client.session.get({ directory, sessionID: id }, options)
           // The single-session API looks up the ID globally. Don't mount a reader for a
           // pasted link until its recorded project/mode or companion matches the route.
-          return data.id === id && belongsToOwner(data) && (props.mode === "code" || data.time?.archived == null)
-            ? { kind: "session", row: data }
-            : { kind: "missing" }
+          return data.id === id && belongsToOwner(data) ? { kind: "session", row: data } : { kind: "missing" }
         }
         const result =
           props.mode === "code"

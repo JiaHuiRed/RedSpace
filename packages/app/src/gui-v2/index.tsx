@@ -25,6 +25,9 @@ import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { WorkspaceSplit } from "./workspace-split"
 import { workspaceAppearance } from "./workspace-settings-state"
+import { createMusicPlayer } from "./music-player"
+import type { MusicLibrary } from "./music-files"
+import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
@@ -41,15 +44,13 @@ import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
 
-const SessionIsland = lazy(() =>
-  import("./workbench-session-island").then(({ WorkbenchSessionIsland }) => ({ default: WorkbenchSessionIsland })),
-)
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 
 export type GuiV2ShellProps = DesktopLifecycle & {
   connect: () => Promise<OpencodeClient>
   serverKey: string
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
+  musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
   writeAttachment?: AttachmentWriter
   onReturn: () => void
@@ -312,6 +313,7 @@ function OpenFolder(props: {
 }
 
 export function GuiV2Shell(props: GuiV2ShellProps) {
+  const music = createMusicPlayer(props.musicLibrary)
   // 显式 deep link（带 owner）优先于任何本地记忆；只有模式名或空哈希都只是首页，
   // 此时保持 Code 默认，并给一个可选的「继续上次」入口，不自动跳转。
   const entry = workspaceLink(location.hash)
@@ -447,11 +449,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     return value.status === "ready" ? value.client : undefined
   }
   const islandScope = createMemo(() => {
-    if (mode() !== "code") return
     const source = client()
-    const project = codeHome() ? homeSelection()?.project : owner()
+    const project = codeHome()
+      ? homeSelection()?.project
+      : (owner() ?? (mode() === "chat" && !route().ownerID ? items()[0] : undefined))
     if (!source || !project) return
-    const selected = codeHome() ? homeTarget()?.directory : route().sessionID && (draftDirectory() ?? readerDirectory())
+    const selected =
+      mode() === "chat"
+        ? project.directory
+        : codeHome()
+          ? homeTarget()?.directory
+          : route().sessionID && (draftDirectory() ?? readerDirectory())
     const directories = project.sandboxes ?? []
     return {
       client: source,
@@ -657,18 +665,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
-          <Show when={islandScope()}>
-            {(scope) => (
-              <Suspense>
-                <SessionIsland
-                  {...scope()}
-                  preload={codeHome()}
-                  currentSessionID={route().sessionID}
-                  onUnauthorized={() => setList({ status: "unauthorized" })}
-                />
-              </Suspense>
-            )}
-          </Show>
+          <WorkbenchSessionIsland
+            {...islandScope()}
+            mode={mode()}
+            music={music}
+            preload={codeHome()}
+            currentSessionID={route().sessionID}
+            onUnauthorized={() => setList({ status: "unauthorized" })}
+          />
           <div class="gui-v2-header-end">
             <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
               {t("return")}
@@ -686,6 +690,22 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             />
           )}
         </Show>
+        <audio data-slot="music-audio" ref={music.attach} preload="none" hidden />
+        <input
+          type="file"
+          data-slot="music-directory"
+          hidden
+          multiple
+          ref={(node) => {
+            node.setAttribute("webkitdirectory", "")
+            music.bindPicker(node)
+          }}
+          onChange={(event) => {
+            const input = event.currentTarget
+            if (input.files) music.importFiles(input.files)
+            input.value = ""
+          }}
+        />
         <WorkspaceRail
           expanded={railOpen()}
           setExpanded={resizeRail}

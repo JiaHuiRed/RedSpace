@@ -718,8 +718,13 @@ test("the header searches the project selected on Code home and releases its sho
   await waitFor(() => !!document.querySelector('[data-workspace="code"]') && islands().length === 1)
   expect(document.dispatchEvent(shortcut())).toBe(false)
   await waitFor(() => !!search() && document.activeElement === search())
+  const audio = document.querySelector("[data-slot=music-audio]")
+  const globalIsland = islands()[0]
   go("#chat")
-  await waitFor(() => islands().length === 0)
+  await waitFor(() => !idle() && !!document.querySelector("[data-island-tab=music]"))
+  expect(islands()).toHaveLength(1)
+  expect(islands()[0]).toBe(globalIsland)
+  expect(document.querySelector("[data-slot=music-audio]")).toBe(audio)
   expect(document.dispatchEvent(shortcut())).toBe(true)
 })
 

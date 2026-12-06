@@ -67,6 +67,12 @@ const api: ElectronAPI = {
   getSidecarState: () => ipcRenderer.invoke("get-sidecar-state"),
   restartSidecar: () => ipcRenderer.invoke("restart-sidecar"),
 
+  musicLibrary: {
+    list: () => ipcRenderer.invoke("music:list"),
+    choose: () => ipcRenderer.invoke("music:choose"),
+    remove: (id) => ipcRenderer.invoke("music:remove", id),
+    lyrics: (url) => ipcRenderer.invoke("music:lyrics", url),
+  },
   openDirectoryPicker: (opts) => ipcRenderer.invoke("open-directory-picker", opts),
   openFilePicker: (opts) => ipcRenderer.invoke("open-file-picker", opts),
   saveFilePicker: (opts) => ipcRenderer.invoke("save-file-picker", opts),

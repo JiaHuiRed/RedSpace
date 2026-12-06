@@ -16,6 +16,7 @@ import {
 } from "./workspace-settings-state"
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
+import { MusicIcon, musicLabels } from "./music-panel"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection = "general" | "appearance" | "providers" | "models"
@@ -74,7 +75,14 @@ export function WorkspaceSettings(props: {
   // theme providers stay local to the island.
   return (
     <>
-      <RailSettingsFoot expanded={props.expanded} onOpen={open} />
+      <RailSettingsFoot
+        onMusic={() => {
+          props.closeRail()
+          window.dispatchEvent(new Event("gui-v2:toggle-music"))
+        }}
+        expanded={props.expanded}
+        onOpen={open}
+      />
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
@@ -173,6 +181,7 @@ function SettingsBridge() {
 }
 
 function RailSettingsFoot(props: {
+  onMusic: () => void
   expanded: boolean
   onOpen: (section: WorkspaceSettingsSection, connect?: boolean) => void
 }) {
@@ -181,6 +190,17 @@ function RailSettingsFoot(props: {
   const schemeTitle = () => language.t("settings.general.row.colorScheme.title")
   return (
     <div class="gui-v2-rail-foot">
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-music"
+        title={musicLabels.music}
+        aria-label={musicLabels.music}
+        onClick={props.onMusic}
+      >
+        <MusicIcon name="music" />
+        <span class="gui-v2-rail-label">{musicLabels.music}</span>
+      </button>
       <Show
         when={props.expanded}
         fallback={

@@ -1,3 +1,4 @@
+import type { MusicLibrary } from "@redcode-ai/app/music-files"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
 import type { WeixinChatBridge } from "@redcode-ai/app/weixin-chat"
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
@@ -94,6 +95,7 @@ export type ElectronAPI = {
   getSidecarState: () => Promise<SidecarState>
   restartSidecar: () => Promise<void>
 
+  musicLibrary: MusicLibrary
   openDirectoryPicker: (opts?: {
     multiple?: boolean
     title?: string
