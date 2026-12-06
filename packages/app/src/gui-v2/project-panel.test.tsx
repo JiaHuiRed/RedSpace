@@ -317,8 +317,14 @@ test("switching to the session requests only its snapshot summary; a late worktr
     const url = new URL(r.url)
     requests.push(url)
     if (url.pathname === "/vcs/diff") return tree.promise
-    if (url.pathname === "/session/ses_src/diff")
-      return Response.json([{ file: "from-this-session.txt", additions: 2, deletions: 1, status: "modified" }])
+    if (url.pathname === "/session/ses_src/diff") {
+      const item = { file: "from-this-session.txt", additions: 2, deletions: 1, status: "modified" }
+      return Response.json([
+        url.searchParams.get("file") === item.file
+          ? { ...item, patch: "@@ -1 +1,2 @@\n-old snapshot\n+new snapshot\n+second line" }
+          : item,
+      ])
+    }
     return Response.json([])
   })
   cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_src" />, document.body))
@@ -336,7 +342,7 @@ test("switching to the session requests only its snapshot summary; a late worktr
   await Bun.sleep(0)
   expect(row("project-panel-change", "from-worktree.txt")).toBeUndefined()
   row("project-panel-change", "from-this-session.txt")!.click()
-  expect(document.querySelector('[data-slot="diff"]')).toBeNull()
+  await waitFor(() => !!document.querySelector('[data-slot="diff"]')?.textContent?.includes("new snapshot"))
   expect(document.querySelector('[data-slot="changes-list"]')?.textContent).toContain("+2")
 })
 
@@ -559,7 +565,9 @@ test("reopening on the changes tab keeps the scope and restores a selection that
   await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
   expect(row("project-panel-change", "from-this-session.txt")!.getAttribute("aria-current")).toBe("true")
   expect(requests.filter((url) => url.pathname === "/vcs/diff")).toHaveLength(1)
-  expect(requests.filter((url) => url.pathname === "/session/ses_one/diff")).toHaveLength(2)
+  const snapshots = requests.filter((url) => url.pathname === "/session/ses_one/diff")
+  expect(snapshots.filter((url) => url.searchParams.get("patch") === "false")).toHaveLength(2)
+  expect(snapshots.filter((url) => url.searchParams.get("file") === "from-this-session.txt")).toHaveLength(2)
 })
 
 test("refresh keeps the change list and selection; a vanished file loses selection and a failed refresh keeps the list", async () => {

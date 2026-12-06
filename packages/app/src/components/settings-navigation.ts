@@ -11,6 +11,13 @@ export const SETTINGS_SECTIONS = [
     keywords: "chat companion soul identity profile 伙伴 聊天 灵魂 身份 称呼",
   },
   {
+    id: "reminders",
+    icon: "task",
+    group: "personal",
+    key: "settings.reminder.title",
+    keywords: "reminder schedule cron 定时 提醒 日程",
+  },
+  {
     id: "personalization",
     icon: "brain",
     group: "personal",

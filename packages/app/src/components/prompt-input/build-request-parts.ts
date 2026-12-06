@@ -4,7 +4,7 @@ import type { FileSelection } from "@/context/file"
 import { encodeFilePath } from "@/context/file/path"
 import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { Identifier } from "@/utils/id"
-import { createCommentMetadata, formatCommentNote } from "@/utils/comment-note"
+import { createCommentMetadata, formatCommentNote, type ReviewRevision } from "@/utils/comment-note"
 
 type PromptRequestPart = (TextPartInput | FilePartInput | AgentPartInput) & { id: string }
 
@@ -14,6 +14,8 @@ type ContextFile = {
   path: string
   selection?: FileSelection
   comment?: string
+  partID?: string
+  revision?: ReviewRevision
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
@@ -88,6 +90,63 @@ const toOptimisticPart = (part: PromptRequestPart, sessionID: string, messageID:
   }
 }
 
+export function buildContextParts(context: ContextFile[], directory: string, used = new Set<string>()) {
+  return context.flatMap((item) => {
+    const path = absolute(directory, item.path)
+    const url = `file://${encodeFilePath(path)}${fileQuery(item.selection)}`
+    const comment = item.comment?.trim()
+    if (!comment && used.has(url)) return []
+    if (!item.revision) used.add(url)
+
+    const filePart = {
+      id: Identifier.ascending("part"),
+      type: "file",
+      mime: "text/plain",
+      url,
+      filename: getFilename(item.path),
+    } satisfies PromptRequestPart
+
+    if (!comment) return [filePart]
+
+    const mentions = parseCommentMentions(comment).flatMap((path) => {
+      const url = `file://${encodeFilePath(absolute(directory, path))}`
+      if (used.has(url)) return []
+      used.add(url)
+      return [
+        {
+          id: Identifier.ascending("part"),
+          type: "file",
+          mime: "text/plain",
+          url,
+          filename: getFilename(path),
+        } satisfies PromptRequestPart,
+      ]
+    })
+
+    const note = {
+      path: item.path,
+      selection: item.selection,
+      comment,
+      preview: item.preview,
+      origin: item.commentOrigin,
+      revision: item.revision,
+    }
+    return [
+      {
+        id: item.partID ?? Identifier.ascending("part"),
+        type: "text",
+        text: formatCommentNote(note),
+        synthetic: true,
+        metadata: createCommentMetadata(note),
+      } satisfies PromptRequestPart,
+      // A diff line belongs to the displayed revision. Reading the live file by this
+      // number can quote unrelated code, or fail altogether for a deleted file.
+      ...(item.revision ? [] : [filePart]),
+      ...mentions,
+    ]
+  })
+}
+
 export function buildRequestParts(input: BuildRequestPartsInput) {
   const requestParts: PromptRequestPart[] = input.text.trim()
     ? [
@@ -132,57 +191,7 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
     } satisfies PromptRequestPart
   })
 
-  const used = new Set(files.map((part) => part.url))
-  const context = input.context.flatMap((item) => {
-    const path = absolute(input.sessionDirectory, item.path)
-    const url = `file://${encodeFilePath(path)}${fileQuery(item.selection)}`
-    const comment = item.comment?.trim()
-    if (!comment && used.has(url)) return []
-    used.add(url)
-
-    const filePart = {
-      id: Identifier.ascending("part"),
-      type: "file",
-      mime: "text/plain",
-      url,
-      filename: getFilename(item.path),
-    } satisfies PromptRequestPart
-
-    if (!comment) return [filePart]
-
-    const mentions = parseCommentMentions(comment).flatMap((path) => {
-      const url = `file://${encodeFilePath(absolute(input.sessionDirectory, path))}`
-      if (used.has(url)) return []
-      used.add(url)
-      return [
-        {
-          id: Identifier.ascending("part"),
-          type: "file",
-          mime: "text/plain",
-          url,
-          filename: getFilename(path),
-        } satisfies PromptRequestPart,
-      ]
-    })
-
-    return [
-      {
-        id: Identifier.ascending("part"),
-        type: "text",
-        text: formatCommentNote({ path: item.path, selection: item.selection, comment }),
-        synthetic: true,
-        metadata: createCommentMetadata({
-          path: item.path,
-          selection: item.selection,
-          comment,
-          preview: item.preview,
-          origin: item.commentOrigin,
-        }),
-      } satisfies PromptRequestPart,
-      filePart,
-      ...mentions,
-    ]
-  })
+  const context = buildContextParts(input.context, input.sessionDirectory, new Set(files.map((part) => part.url)))
 
   const images = input.images.map((attachment) => {
     // 260629 Red: 优先用落盘路径（attachments.ts 存到 .attachments/），避免 dataUrl 透传时 AI SDK 对 data: URL 处理不一致

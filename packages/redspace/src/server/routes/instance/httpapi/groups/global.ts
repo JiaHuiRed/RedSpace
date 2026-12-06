@@ -1,3 +1,4 @@
+import { Reminder } from "@/reminder/reminder"
 import { Config } from "@/config/config"
 import { BusEvent } from "@/bus/bus-event"
 import { SyncEvent } from "@/sync"
@@ -87,6 +88,23 @@ export const GlobalApi = HttpApi.make("global").add(
           description: "Update global RedCode configuration settings and preferences.",
         }),
       ),
+      HttpApiEndpoint.get("reminderList", "/global/reminder", {
+        success: Schema.Struct({ reminders: Schema.Array(Reminder.State), history: Schema.Array(Reminder.Run) }),
+      }).annotate(OpenApi.Identifier, "global.reminder.list"),
+      HttpApiEndpoint.post("reminderCreate", "/global/reminder", {
+        payload: Reminder.Input,
+        success: Reminder.State,
+        error: HttpApiError.BadRequest,
+      }).annotate(OpenApi.Identifier, "global.reminder.create"),
+      HttpApiEndpoint.post("reminderAction", "/global/reminder/:id/action", {
+        params: { id: Schema.String },
+        payload: Schema.Struct({ action: Reminder.Action }),
+        success: Schema.Boolean,
+        error: HttpApiError.NotFound,
+      }).annotate(OpenApi.Identifier, "global.reminder.action"),
+      HttpApiEndpoint.post("reminderAnnounce", "/global/reminder/announce", {
+        success: Schema.Array(Reminder.Run),
+      }).annotate(OpenApi.Identifier, "global.reminder.announce"),
       HttpApiEndpoint.post("dispose", GlobalPaths.dispose, {
         success: described(Schema.Boolean, "Global disposed"),
       }).annotateMerge(

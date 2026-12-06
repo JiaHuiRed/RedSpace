@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
+import { createRoot, createSignal } from "solid-js"
 import type { AssistantMessage, Part, Provider, Session, ToolPart, UserMessage } from "@redcode-ai/sdk/v2/client"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import {
   buildReaderTurns,
+  createReaderTurns,
   loadReaderProviders,
   readerCumulativeUsage,
   readerContextView,
@@ -125,6 +127,28 @@ test("turns group steps by assistant.parentID even when another user arrives fir
   expect(turns[1]!.assistants.map((step) => step.id)).toEqual(["asst_b1", "asst_b2"])
   expect(turns[0]!.durationMs).toBe(2_500)
   expect(turns[1]!.durationMs).toBe(2_800)
+})
+
+test("updates the active turn without rebuilding a completed turn on the same page", () => {
+  createRoot((dispose) => {
+    const rows = [
+      user("msg_old", 1_000, "old"),
+      assistant({ id: "asst_old", parentID: "msg_old", created: 1_100, completed: 1_500, finish: "stop" }),
+      user("msg_live", 2_000, "live"),
+      assistant({ id: "asst_live", parentID: "msg_live", created: 2_100 }),
+    ]
+    const [current, setCurrent] = createSignal(rows)
+    const turns = createReaderTurns(current)
+    const [old, active] = turns()
+    setCurrent([
+      ...rows.slice(0, 3),
+      assistant({ id: "asst_live", parentID: "msg_live", created: 2_100, completed: 2_500, finish: "stop" }),
+    ])
+    expect(turns()[0]).toBe(old)
+    expect(turns()[1]).not.toBe(active)
+    expect(turns()[1]?.complete).toBe(true)
+    dispose()
+  })
 })
 
 test("a paged-out user row never becomes a fabricated turn", () => {

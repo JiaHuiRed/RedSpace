@@ -160,3 +160,27 @@ test("local draft ids come only from this server and exact directory, and need c
   ])
   expect(pathKey(directory)).toBe(pathKey("D:\\gui-v2-draft-unit\\"))
 })
+
+test("storage rejection keeps the local draft, and a failed transfer leaves the target untouched", () => {
+  const source = newDraftTextKey("storage-rejection-test")
+  const target = newDraftTextKey("storage-rejection-target")
+  writeDraftText(source, "original")
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!
+  const storage = localStorage
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: () => { throw new DOMException("storage full", "QuotaExceededError") },
+    },
+  })
+  try {
+    expect(writeDraftText(source, "newest")).toBe(false)
+    expect(readDraftText(source)).toBe("newest")
+    expect(writeDraftText(target, "newest", false)).toBe(false)
+    expect(readDraftText(target)).toBe("")
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", original)
+    writeDraftText(source, "")
+  }
+})

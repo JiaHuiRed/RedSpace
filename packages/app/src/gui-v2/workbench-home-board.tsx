@@ -8,7 +8,8 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, reconcile } from "solid-js/store"
+import { pathKey } from "@/utils/path-key"
 import {
   filterHomeSessions,
   intlLocale,
@@ -46,6 +47,7 @@ function sameDay(a: Date, b: Date) {
 export function WorkbenchBoard(props: {
   client: OpencodeClient
   directory: string
+  directories?: readonly string[]
   projectID: string
   onUnauthorized?: () => void
 }) {
@@ -54,6 +56,7 @@ export function WorkbenchBoard(props: {
     view: "board" as BoardView,
     rows: [] as Session[],
     statuses: {} as Record<string, SessionStatus>,
+    parents: {} as Record<string, string>,
     // requestID → sessionID：同一会话可挂着多条请求，答一条只删那一条。
     permissionRequests: {} as Record<string, string>,
     questionRequests: {} as Record<string, string>,
@@ -63,19 +66,72 @@ export function WorkbenchBoard(props: {
   })
   const [attempt, setAttempt] = createSignal(0)
   const [busy, setBusy] = createSignal<string>()
-  let active: { controller: AbortController; events: Event[]; done: boolean } | undefined
-  let connectedOnce = false
+  const lineageInFlight = new Map<string, AbortSignal>()
+  type Buffered = { event: Event; directory?: string }
+  let active: { controller: AbortController; events: Buffered[]; done: boolean } | undefined
+
+  const directories = () => {
+    const dirs = new Map<string, string>()
+    for (const directory of [props.directory, ...(props.directories ?? [])])
+      if (directory) dirs.set(pathKey(directory), directory)
+    return [...dirs.values()]
+  }
+
+  function rootOf(id: string) {
+    const seen = new Set<string>()
+    let current = id
+    while (store.parents[current] && !seen.has(current)) {
+      seen.add(current)
+      current = store.parents[current]
+    }
+    return current
+  }
+
+  const rootStatuses = createMemo(() => {
+    const next: Record<string, SessionStatus> = {}
+    for (const [id, status] of Object.entries(store.statuses)) {
+      if (status.type !== "idle") next[rootOf(id)] = status
+    }
+    return next
+  })
+
+  // Resolve only active/attention sessions, not all children of all visible roots.
+  function rememberLineage(id: string, directory: string) {
+    const signal = active?.controller.signal
+    if (!id || !signal || signal.aborted || store.rows.some((row) => row.id === id)) return
+    const key = rootOf(id)
+    if (store.rows.some((row) => row.id === key) || lineageInFlight.get(key) === signal) return
+    const { client, projectID } = props
+    if (!client.session.get) return
+    lineageInFlight.set(key, signal)
+    void (async () => {
+      let current = key
+      const seen = new Set<string>()
+      while (current && !seen.has(current) && seen.size < 16 && !signal.aborted) {
+        seen.add(current)
+        if (store.rows.some((row) => row.id === current)) break
+        const { data } = await client.session.get({ directory, sessionID: current }, { signal, throwOnError: true })
+        if (signal.aborted || data?.projectID !== projectID || !data.parentID) break
+        setStore("parents", current, data.parentID)
+        current = data.parentID
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        if (lineageInFlight.get(key) === signal) lineageInFlight.delete(key)
+      })
+  }
 
   const attention = createMemo(() => ({
-    permissions: new Set(Object.values(store.permissionRequests)),
-    questions: new Set(Object.values(store.questionRequests)),
+    permissions: new Set(Object.values(store.permissionRequests).map(rootOf)),
+    questions: new Set(Object.values(store.questionRequests).map(rootOf)),
   }))
   const filtered = createMemo(() => filterHomeSessions(store.rows, store.query))
   const showAllIdle = () => store.view === "archived" || store.query.trim().length > 0
   const columns = createMemo(() =>
     laneBuckets(
       filtered(),
-      store.view === "archived" ? {} : store.statuses,
+      store.view === "archived" ? {} : rootStatuses(),
       store.view === "archived" ? EMPTY_ATTENTION : attention(),
       showAllIdle(),
     ),
@@ -100,34 +156,60 @@ export function WorkbenchBoard(props: {
     }
     active?.controller.abort()
     const controller = new AbortController()
-    const run = { controller, events: [] as Event[], done: false }
+    const run = { controller, events: [] as Buffered[], done: false }
     active = run
     const owns = () => active === run && !controller.signal.aborted
     if (!options.preserve) setStore("phase", "loading")
 
     const archived = view === "archived"
     const sessions = loadHomeSessions(client, { directory, projectID, archived }, controller.signal)
-    const auxiliary: Promise<{ statuses: Record<string, SessionStatus>; attention: AttentionRequests }> = archived
-      ? Promise.resolve({ statuses: {}, attention: { permissions: {}, questions: {} } })
-      : Promise.all([
-          loadHomeStatuses(client, directory, controller.signal),
-          loadHomeAttention(client, directory, controller.signal),
-        ]).then(([statuses, attention]) => ({ statuses, attention }))
+    const auxiliary = archived
+      ? Promise.resolve([])
+      : Promise.all(
+          directories().map(async (scope) => {
+            try {
+              const [statuses, attention] = await Promise.all([
+                loadHomeStatuses(client, scope, controller.signal),
+                loadHomeAttention(client, scope, controller.signal),
+              ])
+              return { scope, statuses, attention }
+            } catch (error) {
+              // A deleted worktree must not block the selected project's board.
+              if (pathKey(scope) === pathKey(directory)) throw error
+              return undefined
+            }
+          }),
+        )
 
     void Promise.all([sessions, auxiliary]).then(
       ([rows, extra]) => {
         if (!owns()) return
         run.done = true
-        setStore({
-          rows,
-          statuses: extra.statuses,
-          permissionRequests: extra.attention.permissions,
-          questionRequests: extra.attention.questions,
-          phase: "ready",
-          actionError: false,
-        })
-        // 重放在途事件：它们发生在快照请求之后，必须排在旧快照之后应用。
-        for (const event of run.events.splice(0)) applyEvent(event)
+        const statuses: Record<string, SessionStatus> = {}
+        const attention: AttentionRequests = { permissions: {}, questions: {} }
+        const actors = new Map<string, string>()
+        for (const result of extra) {
+          if (!result) continue
+          for (const [id, status] of Object.entries(result.statuses)) {
+            if (status.type === "idle") continue
+            statuses[id] = status
+            actors.set(id, result.scope)
+          }
+          Object.assign(attention.permissions, result.attention.permissions)
+          Object.assign(attention.questions, result.attention.questions)
+          for (const id of [
+            ...Object.values(result.attention.permissions),
+            ...Object.values(result.attention.questions),
+          ])
+            actors.set(id, result.scope)
+        }
+        setStore({ rows, phase: "ready", actionError: false })
+        setStore("statuses", reconcile(statuses))
+        setStore("permissionRequests", reconcile(attention.permissions))
+        setStore("questionRequests", reconcile(attention.questions))
+        // Replay the live update after the snapshots, never the other way around.
+        for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
+        for (const [id, scope] of actors) rememberLineage(id, scope)
       },
       (error: unknown) => {
         if (!owns()) return
@@ -140,7 +222,7 @@ export function WorkbenchBoard(props: {
         // 后台补拉失败时保留已有看板，并把在途事件继续落到旧快照上；
         // 只有首载/首屏失败才显示错误态。
         if (options.preserve && store.rows.length > 0) {
-          for (const event of run.events.splice(0)) applyEvent(event)
+          for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
           return
         }
         run.events.length = 0
@@ -151,7 +233,14 @@ export function WorkbenchBoard(props: {
 
   createEffect(
     on(
-      [() => props.client, () => props.directory, () => props.projectID, () => store.view, attempt],
+      [
+        () => props.client,
+        () => props.directory,
+        () => props.projectID,
+        () => props.directories,
+        () => store.view,
+        attempt,
+      ],
       () => {
         // 选项目/切视图立刻清空旧行：上一作用域的数据不能挂在新标题下。
         setStore({
@@ -162,6 +251,10 @@ export function WorkbenchBoard(props: {
           phase: "loading",
           actionError: false,
         })
+        setStore("statuses", reconcile({}))
+        setStore("parents", reconcile({}))
+        setStore("permissionRequests", reconcile({}))
+        setStore("questionRequests", reconcile({}))
         startLoad()
       },
       { defer: false },
@@ -208,27 +301,34 @@ export function WorkbenchBoard(props: {
     }
   }
 
-  function handleEvent(event: Event | "connected") {
+  function handleEvent(event: Event | "connected", directory?: string) {
     if (event === "connected") {
-      // 首次连接与首次快照并行，跳过重复首拉；重连时补一次快照，别让断线期间的变化丢失。
-      if (connectedOnce || store.phase === "error") startLoad({ preserve: true })
-      connectedOnce = true
+      // 快照先于订阅完成也可能丢事件；首连和重连都做一次订阅后的权威补拉。
+      startLoad({ preserve: true })
       return
     }
+    if (
+      directory &&
+      event.type !== "session.created" &&
+      event.type !== "session.updated" &&
+      !directories().some((scope) => pathKey(scope) === pathKey(directory))
+    )
+      return
     // 快照在途：事件先排队，等快照落地后重放，保证旧响应不覆盖更新的会话/状态。
     if (active && !active.done && !active.controller.signal.aborted) {
-      active.events.push(event)
+      active.events.push({ event, directory })
       return
     }
-    applyEvent(event)
+    applyEvent(event, directory)
   }
 
-  function applyEvent(event: Event) {
+  function applyEvent(event: Event, directory = props.directory) {
     switch (event.type) {
       case "session.created":
       case "session.updated": {
         const info = event.properties.info
         if (!info?.id) return
+        if (info.projectID === props.projectID && info.parentID) setStore("parents", info.id, info.parentID)
         const archived = store.view === "archived"
         const present = store.rows.some((row) => row.id === info.id)
         if (sessionBelongs(info, props.projectID, archived)) {
@@ -249,7 +349,10 @@ export function WorkbenchBoard(props: {
         const { sessionID, status } = event.properties
         if (!sessionID) return
         if (status.type === "idle") removeStatus(sessionID)
-        else setStore("statuses", sessionID, status)
+        else {
+          setStore("statuses", sessionID, status)
+          rememberLineage(sessionID, directory)
+        }
         return
       }
       case "session.idle": {
@@ -259,6 +362,7 @@ export function WorkbenchBoard(props: {
       case "permission.asked": {
         const request = event.properties as PermissionRequest
         addRequest("permissionRequests", request.id, request.sessionID)
+        rememberLineage(request.sessionID, directory)
         return
       }
       case "permission.replied": {
@@ -269,6 +373,7 @@ export function WorkbenchBoard(props: {
       case "question.asked": {
         const request = event.properties as QuestionRequest
         addRequest("questionRequests", request.id, request.sessionID)
+        rememberLineage(request.sessionID, directory)
         return
       }
       case "question.replied":

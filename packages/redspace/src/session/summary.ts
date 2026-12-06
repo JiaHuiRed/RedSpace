@@ -181,6 +181,7 @@ export interface Interface {
     sessionID: SessionID
     messageID?: MessageID
     patch?: boolean
+    file?: string
   }) => Effect.Effect<Snapshot.FileDiff[]>
   readonly computeDiff: (input: {
     messages: MessageV2.WithParts[]
@@ -273,6 +274,7 @@ export const layer = Layer.effect(
       sessionID: SessionID
       messageID?: MessageID
       patch?: boolean
+      file?: string
     }) {
       const diffs = yield* storage
         .read<Snapshot.FileDiff[]>(["session_diff", input.sessionID])
@@ -285,8 +287,9 @@ export const layer = Layer.effect(
       })
       const changed = next.some((item, i) => item.file !== diffs[i]?.file)
       if (changed) yield* storage.write(["session_diff", input.sessionID], next).pipe(Effect.ignore)
-      if (input.patch === false) return next.map(({ patch: _, ...rest }) => rest)
-      return next
+      const selected = input.file === undefined ? next : next.filter((item) => item.file === input.file)
+      if (input.patch === false) return selected.map(({ patch: _, ...rest }) => rest)
+      return selected
     })
 
     return Service.of({ summarize, diff, computeDiff })

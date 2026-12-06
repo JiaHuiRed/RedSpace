@@ -1,3 +1,5 @@
+import { readCommentPart } from "@/utils/comment-note"
+import { reviewLocation } from "./review-comment-list"
 import type {
   AssistantMessage,
   FilePart,
@@ -59,11 +61,14 @@ function text(key: keyof (typeof local)["en"]) {
   return local[guiV2Locale][key]
 }
 
-function visible(part: Part) {
+function visible(part: Part, user: boolean) {
   switch (part.type) {
     case "text":
       // 合成文本默认不展示，但 steering 回执是用户可见的真实历史（与 V1 一致）。
-      return (!part.synthetic || part.metadata?.task_steer_record !== undefined) && /\S/.test(part.text)
+      return (
+        (!part.synthetic || part.metadata?.task_steer_record !== undefined || (user && !!readCommentPart(part))) &&
+        /\S/.test(part.text)
+      )
     case "reasoning":
       return /\S/.test(part.text)
     case "tool":
@@ -492,12 +497,42 @@ function PartBlock(props: {
 }) {
   const part = props.part
   switch (part.type) {
-    case "text":
-      return props.info.role === "assistant" ? (
-        <MarkdownText text={part.text} cacheKey={`text:${part.id}`} streaming={streaming(props.info)} />
-      ) : (
-        <PlainText text={part.text} />
+    case "text": {
+      const note = createMemo(() => props.info.role === "user" && readCommentPart(part))
+      return (
+        <Show
+          when={note()}
+          fallback={
+            props.info.role === "assistant" ? (
+              <MarkdownText text={part.text} cacheKey={`text:${part.id}`} streaming={streaming(props.info)} />
+            ) : (
+              <PlainText text={part.text} />
+            )
+          }
+        >
+          {(comment) => {
+            const place = () => {
+              const { path, selection, revision } = comment()
+              return selection
+                ? reviewLocation({
+                    path,
+                    source: revision?.source ?? "file",
+                    side: revision?.side ?? "additions",
+                    start: selection.startLine,
+                    end: selection.endLine,
+                  })
+                : path
+            }
+            return (
+              <div class="gui-v2-review-sent" data-slot="sent-review-comment">
+                <strong>{place()}</strong>
+                <PlainText text={comment().comment} />
+              </div>
+            )
+          }}
+        </Show>
       )
+    }
     case "reasoning":
       return <ReasoningFold part={part} streaming={streaming(props.info)} view={props.view} />
     case "tool":
@@ -552,7 +587,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
       {(src) => <Avatar src={src} fallback={name()} />}
     </Show>
   )
-  const parts = createMemo(() => props.row.parts.filter(visible))
+  const parts = createMemo(() => props.row.parts.filter((part) => visible(part, user())))
   // provider 失败可能只留下 assistant 行上的 error，没有可显示的 part；不能因此整行空白。
   const error = createMemo(() => {
     const info = props.row.info

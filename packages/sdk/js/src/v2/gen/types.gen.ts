@@ -5729,6 +5729,181 @@ export type GlobalConfigUpdateResponses = {
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
 
+export type GlobalReminderListData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/reminder"
+}
+
+export type GlobalReminderListErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalReminderListError = GlobalReminderListErrors[keyof GlobalReminderListErrors]
+
+export type GlobalReminderListResponses = {
+  /**
+   * Success
+   */
+  200: {
+    reminders: Array<{
+      id: string
+      text: string
+      schedule:
+        | {
+            kind: "once"
+            at: number
+          }
+        | {
+            kind: "weekly"
+            weekday: number
+            hour: number
+            minute: number
+            zone: string
+          }
+      next_at: number
+      paused: boolean
+      created_at: number
+    }>
+    history: Array<{
+      id: string
+      reminder_id: string
+      text: string
+      scheduled_at: number
+      delivered_at: number
+      announced_at: number
+    }>
+  }
+}
+
+export type GlobalReminderListResponse = GlobalReminderListResponses[keyof GlobalReminderListResponses]
+
+export type GlobalReminderCreateData = {
+  body?: {
+    text: string
+    schedule:
+      | {
+          kind: "once"
+          at: number
+        }
+      | {
+          kind: "weekly"
+          weekday: number
+          hour: number
+          minute: number
+          zone: string
+        }
+  }
+  path?: never
+  query?: never
+  url: "/global/reminder"
+}
+
+export type GlobalReminderCreateErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type GlobalReminderCreateError = GlobalReminderCreateErrors[keyof GlobalReminderCreateErrors]
+
+export type GlobalReminderCreateResponses = {
+  /**
+   * Success
+   */
+  200: {
+    id: string
+    text: string
+    schedule:
+      | {
+          kind: "once"
+          at: number
+        }
+      | {
+          kind: "weekly"
+          weekday: number
+          hour: number
+          minute: number
+          zone: string
+        }
+    next_at: number
+    paused: boolean
+    created_at: number
+  }
+}
+
+export type GlobalReminderCreateResponse = GlobalReminderCreateResponses[keyof GlobalReminderCreateResponses]
+
+export type GlobalReminderActionData = {
+  body?: {
+    action: "pause" | "resume" | "run" | "delete"
+  }
+  path: {
+    id: string
+  }
+  query?: never
+  url: "/global/reminder/{id}/action"
+}
+
+export type GlobalReminderActionErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Not found
+   */
+  404: NotFoundError
+}
+
+export type GlobalReminderActionError = GlobalReminderActionErrors[keyof GlobalReminderActionErrors]
+
+export type GlobalReminderActionResponses = {
+  /**
+   * Success
+   */
+  200: boolean
+}
+
+export type GlobalReminderActionResponse = GlobalReminderActionResponses[keyof GlobalReminderActionResponses]
+
+export type GlobalReminderAnnounceData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/reminder/announce"
+}
+
+export type GlobalReminderAnnounceErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalReminderAnnounceError = GlobalReminderAnnounceErrors[keyof GlobalReminderAnnounceErrors]
+
+export type GlobalReminderAnnounceResponses = {
+  /**
+   * Success
+   */
+  200: Array<{
+    id: string
+    reminder_id: string
+    text: string
+    scheduled_at: number
+    delivered_at: number
+    announced_at: number
+  }>
+}
+
+export type GlobalReminderAnnounceResponse = GlobalReminderAnnounceResponses[keyof GlobalReminderAnnounceResponses]
+
 export type GlobalDisposeData = {
   body?: never
   path?: never
@@ -8495,6 +8670,10 @@ export type SessionDiffData = {
     workspace?: string
     messageID?: string
     patch?: boolean | "true" | "false"
+    /**
+     * Only return the named file from this snapshot.
+     */
+    file?: string
   }
   url: "/session/{sessionID}/diff"
 }

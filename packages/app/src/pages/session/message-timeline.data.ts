@@ -1,4 +1,4 @@
-import { parseCommentNote, readCommentMetadata } from "@/utils/comment-note"
+import { readCommentPart } from "@/utils/comment-note"
 import { AssistantMessage, Part, SessionStatus, UserMessage } from "@redcode-ai/sdk/v2"
 import { groupParts, PartGroup, renderable } from "@redcode-ai/ui/message-part"
 import { latestFileDiffs, reasoningHeading, unwrapErrorMessage, type SummaryDiff } from "@redcode-ai/ui/session-turn-data"
@@ -497,8 +497,7 @@ export namespace MessageComment {
   }
 
   export const fromPart = (part: Part): MessageComment | undefined => {
-    if (part.type !== "text" || !part.synthetic) return
-    const next = readCommentMetadata(part.metadata) ?? parseCommentNote(part.text)
+    const next = readCommentPart(part)
     if (!next) return
     return {
       path: next.path,

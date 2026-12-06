@@ -1,3 +1,4 @@
+import { Reminder } from "@/reminder/reminder"
 import { Config } from "@/config/config"
 import { GlobalBus } from "@/bus/global"
 import { ConfigServer } from "@/config/server"
@@ -7,10 +8,10 @@ import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 import * as Log from "@redcode-ai/core/util/log"
-import { Effect, Option, Schema } from "effect"
+import { Clock, Effect, Option, Schema } from "effect"
 import * as Stream from "effect/Stream"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { HttpApiBuilder } from "effect/http-api"
+import { HttpApiBuilder, HttpApiError } from "effect/http-api"
 import * as Sse from "effect/encoding/Sse"
 import { UnknownError } from "../errors"
 import { RootHttpApi } from "../api"
@@ -154,6 +155,22 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
+      .handle("reminderList", () => Effect.sync(() => ({ reminders: Reminder.list(), history: Reminder.history() })))
+      .handle("reminderCreate", ({ payload }) =>
+        Effect.gen(function* () {
+          const result = Reminder.create(payload, yield* Clock.currentTimeMillis)
+          if (!result) return yield* new HttpApiError.BadRequest({})
+          return result
+        }),
+      )
+      .handle("reminderAction", ({ params, payload }) =>
+        Effect.gen(function* () {
+          if (!Reminder.act(params.id, payload.action, yield* Clock.currentTimeMillis))
+            return yield* new HttpApiError.NotFound({})
+          return true
+        }),
+      )
+      .handle("reminderAnnounce", () => Clock.currentTimeMillis.pipe(Effect.map(Reminder.announce)))
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
   }),
