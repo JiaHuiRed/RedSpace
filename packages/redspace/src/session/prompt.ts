@@ -1549,6 +1549,7 @@ export const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       const slog = elog.with({ sessionID })
       let personalRecall: { userID: MessageID; text?: string } | undefined
+      let chatClock: { userID: MessageID; stamp: string } | undefined
       let structured: unknown
       let step = 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
@@ -2437,12 +2438,19 @@ export const layer = Layer.effect(
             ...(skills ? [skills] : []),
             ...(mainCode ? identity : []),
           ]
-          // 260718 Red today's date lives here, not in the cached <env> block above - this
-          // section runs fresh every turn (unlike env/instructions/skills, which are cached per
-          // session), so only this small tail invalidates the provider's prefix cache once a day
-          // instead of everything from <env> onward.
+          // Keep the clock out of the cached environment. Sample when answering a new Chat
+          // message, not when it was queued; tool steps for that message reuse the same stamp.
+          if (personalChat && chatClock?.userID !== lastUser.id) {
+            const now = yield* DateTime.nowAsDate
+            const localTime = now.toLocaleTimeString("en-GB", {
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZoneName: "longOffset",
+            })
+            chatClock = { userID: lastUser.id, stamp: `${now.toDateString()}, ${localTime}` }
+          }
           // injection-registry: date-per-turn
-          system.push(`Today's date: ${new Date().toDateString()}`)
+          system.push(`Today's date: ${chatClock?.stamp ?? new Date().toDateString()}`)
           // 260728 Red expanded rule 3 with concrete forbidden phrases (Chinese+English).
           // User caught another agent telling him "go rest" after hours of no progress — that phrasing
           // is a form of "put it aside" and is explicitly banned at the model level.

@@ -160,6 +160,11 @@ function expectSystemOrder(content: string, ...sections: string[]) {
   }
 }
 
+function dateLine(request: Record<string, unknown>) {
+  const [system] = request.messages as { content: string }[]
+  return system.content.split("\n").find((line) => line.startsWith("Today's date:"))
+}
+
 const mcp = Layer.succeed(
   MCP.Service,
   MCP.Service.of({
@@ -677,6 +682,11 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
     const llm = yield* TestLLMServer
+    const clock = yield* Clock.Clock
+    let now = new Date(2026, 11, 6, 23, 58).getTime()
+    const zone = new Intl.DateTimeFormat("en-GB", { timeZoneName: "longOffset" })
+      .formatToParts(now)
+      .find((part) => part.type === "timeZoneName")?.value
     yield* Effect.gen(function* () {
       const companions = yield* Companion.Service
       const initialized = yield* companions.initialize()
@@ -710,6 +720,7 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
           parts: [{ type: "text", text: "Sort these numbers: 3, 1, 2." }],
         })
         const first = (yield* llm.inputs)[0]
+        expect(dateLine(first)).toBe(`Today's date: Sun Dec 06 2026, 23:58 ${zone}`)
         expect(JSON.stringify(first)).toContain("Sort these numbers: 3, 1, 2.")
         expect(JSON.stringify(first)).toContain(
           "Respond helpfully to the user's messages. Do not assume personal details or a relationship that the user has not shared.",
@@ -764,10 +775,19 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
         }
 
         const named = "Call yourself Luna and call me Rowan. Remember that we chose a silver kite."
-        yield* llm.tool("companion_profile", { action: "update", name: "Luna", userName: "Rowan", sourceQuote: named })
+        yield* llm.toolMatch(
+          () => {
+            // Midnight passes after the first request, before the tool result is sent back.
+            now = new Date(2026, 11, 7, 0, 7).getTime()
+            return true
+          },
+          "companion_profile",
+          { action: "update", name: "Luna", userName: "Rowan", sourceQuote: named },
+        )
         yield* llm.tool("companion_memory", { action: "remember", text: "The user and Luna chose a silver kite." })
         yield* llm.text("Saved the names and the silver kite.")
         yield* prompt.prompt({ sessionID: chat.id, model: ref, parts: [{ type: "text", text: named }] })
+        expect((yield* llm.inputs).slice(-3).map(dateLine)).toEqual(Array(3).fill(dateLine(first)))
         const namedProfile = yield* companions.details(initialized.profile.id)
         expect(namedProfile.companionName).toBe("Luna")
         expect(namedProfile.userName).toBe("Rowan")
@@ -811,7 +831,9 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
           model: other,
           parts: [{ type: "text", text: "Let's continue getting acquainted." }],
         })
-        const activeWire = JSON.stringify((yield* llm.inputs).at(-1))
+        const active = (yield* llm.inputs).at(-1)!
+        expect(dateLine(active)).toBe(`Today's date: Mon Dec 07 2026, 00:07 ${zone}`)
+        const activeWire = JSON.stringify(active)
         expect(activeWire).toContain("### Getting acquainted")
         expect(activeWire).toContain("Conversation name: Luna")
         expect(activeWire).toContain("Preferred name: Rowan")
@@ -833,7 +855,18 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
         expect(JSON.stringify((yield* llm.inputs).at(-1))).not.toContain("### Getting acquainted")
         expect((yield* companions.get(initialized.profile.id))?.introduction).toBe("paused")
         expect(PromptCaches.souls.get(chat.id)).toBe(soul)
-      }).pipe(provideInstance(initialized.profile.directory))
+      }).pipe(
+        provideInstance(initialized.profile.directory),
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: () => now,
+          currentTimeMillis: Effect.sync(() => now),
+          currentTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+          currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+          monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: clock.monotonicTimeNanos,
+          sleep: (duration) => clock.sleep(duration),
+        }),
+      )
     }).pipe(
       Effect.provideService(Companion.directory, path.join(directory, "companions")),
       Effect.provideService(Soul.directory, path.join(directory, "souls")),
@@ -1312,7 +1345,9 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           model: ref,
           parts: [{ type: "text", text: "Inspect the requested file." }],
         })
-        const childWire = JSON.stringify((yield* llm.inputs)[6])
+        const childRequest = (yield* llm.inputs)[6]
+        expect(dateLine(childRequest)).toMatch(/^Today's date: \w{3} \w{3} \d{2} \d{4}$/)
+        const childWire = JSON.stringify(childRequest)
         expect(childWire).toContain("Mira identity sentinel")
         expect(childWire).not.toContain("Engineering memory sentinel")
         expect(childWire).not.toContain("ENGINEERING_PLUGIN_SENTINEL")
@@ -1331,6 +1366,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         yield* llm.text("The code is ready.")
         yield* prompt.prompt({ sessionID: code.id, model: ref, parts: [{ type: "text", text: "Review the code." }] })
         const request = (yield* llm.inputs)[7]
+        expect(dateLine(request)).toMatch(/^Today's date: \w{3} \w{3} \d{2} \d{4}$/)
         const wire = JSON.stringify(request)
         expectSystemOrder(
           (request.messages as { content: string }[])[0].content,
