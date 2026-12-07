@@ -232,6 +232,10 @@
   gap: 8px;
 }
 
+.workbench-home .gui-v2-resume {
+  margin-block-start: 12px;
+}
+
 .workbench-home-empty-actions .gui-v2-resume {
   margin: 0;
 }

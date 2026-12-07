@@ -193,7 +193,6 @@
   padding: 0 2px 16px;
   border-top: 1px solid var(--v2-border-border-muted);
   overflow-y: auto;
-  scrollbar-width: thin;
   overscroll-behavior: contain;
 }
 .gui-v2-rail-section {

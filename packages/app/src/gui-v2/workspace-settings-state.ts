@@ -23,6 +23,7 @@ const [workspaceAppearanceState, setWorkspaceAppearanceState] = createSignal<App
 export { setWorkspaceAppearanceState }
 
 export const workspaceAppearance = workspaceAppearanceState
+export const [workspaceLastSoul, setWorkspaceLastSoul] = createSignal<string>()
 
 // V1 plays one sound per channel: completion, permission prompts and errors.
 // The V2 event stream mounts outside the settings island, so both the lookup of
@@ -36,6 +37,7 @@ type WorkspaceSettingsActions = {
   setSoulAvatar: (id: string, value: string) => boolean
   // Local avatar image for a soul, or "" when none is set on this machine.
   soulAvatar: (id: string | undefined) => string
+  setLastSoul: (id: string) => void
   setChatBackground: (value: string) => void
   setHomeBackground: (value: string) => void
   setWallpaperDim: (value: number) => void
@@ -52,6 +54,7 @@ export const workspaceSettingsActions: WorkspaceSettingsActions = {
   setAvatar: () => {},
   setSoulAvatar: () => false,
   soulAvatar: () => "",
+  setLastSoul: () => {},
   setChatBackground: () => {},
   setHomeBackground: () => {},
   setWallpaperDim: () => {},

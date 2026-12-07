@@ -24,6 +24,7 @@ import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
 import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
+import { workspaceLastSoul, workspaceSettingsActions } from "./workspace-settings-state"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 import type { SessionEventSource } from "./session-event-source"
@@ -544,7 +545,9 @@ export function SessionReader(props: SessionReaderProps) {
     model: props.draft ? (storedIdentity?.model ?? props.model) : props.model,
     variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
   })
-  const [agent, setAgent] = createSignal(props.draft ? (storedIdentity?.agent ?? props.agent) : props.agent)
+  const [agent, setAgent] = createSignal(
+    (props.draft ? (storedIdentity?.agent ?? props.agent) : props.agent) ?? (props.mode === "code" ? "redmind" : undefined),
+  )
   // 已创建但首条消息尚未确认的会话：失败/未知后重试复用它，不另建一条空会话。
   const storedSession = props.draft ? preparedForBucket(bucket, props.draft) : undefined
   // session.soul 是已创建会话的持久事实；草稿选择只存在本机，首发送时交给 session.create。
@@ -1306,19 +1309,21 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   // Soul 在草稿里只是本地选择；已有会话或已 prepared 的会话以服务端事实为准。
-  function chooseSoul(next: string | undefined) {
+  function chooseSoul(next: string | undefined, persistDraft = true) {
     if (!props.draft || prepared()) return
     setSoul(next)
+    if (!persistDraft) return
     if (bucket) writeDraftSoul(bucket, next)
+    if (next && props.mode === "code") workspaceSettingsActions.setLastSoul(next)
   }
 
   function rememberIdentity(next: { model?: ModelSelection; variant?: string; agent?: string }) {
     if (bucket) writeDraftIdentity(bucket, next)
   }
 
-  function chooseModel(model: ModelSelection | undefined, variant?: string) {
+  function chooseModel(model: ModelSelection | undefined, variant?: string, persistDraft = true) {
     setIdentity({ model, variant })
-    rememberIdentity({ model, variant, agent: agent() })
+    if (persistDraft) rememberIdentity({ model, variant, agent: agent() })
   }
 
   function chooseAgent(next: string | undefined) {
@@ -2176,6 +2181,7 @@ export function SessionReader(props: SessionReaderProps) {
       sessionID={liveSessionID ?? prepared()?.id}
       current={liveSessionID ? props.soul : (prepared()?.soul ?? soul())}
       onChange={chooseSoul}
+      preferredSoul={props.draft && props.mode === "code" ? workspaceLastSoul : undefined}
     />
   )
 
@@ -2590,8 +2596,9 @@ export function SessionReader(props: SessionReaderProps) {
               feed={feed}
               directory={props.directory}
               serverKey={props.serverKey}
-              initialModel={props.draft ? storedIdentity?.model : props.model}
-              initialVariant={props.draft ? storedIdentity?.variant : props.variant}
+              initialModel={storedIdentity?.model ?? props.model}
+              initialVariant={storedIdentity?.variant ?? props.variant}
+              restoreRecent={!!props.draft && props.mode === "code"}
               onSelect={chooseModel}
             />
             <Show when={props.mode === "code"}>

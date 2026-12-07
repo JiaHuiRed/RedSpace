@@ -14,8 +14,8 @@ import "./session-soul.css"
  *   mutation route, so an existing session is read-only here.
  * - For Code, the server excludes Souls bound to a companion profile from creation.
  *   The picker applies the same filter from `companion.list`.
- * - When `soul` is omitted, the server chooses the default (or first eligible Soul).
- *   The UI shows "Server default" instead of guessing an identity it cannot guarantee.
+ * - Code drafts can resolve a concrete Soul from the eligible roster and the last selection.
+ *   Locked sessions always show the identity stored on the session.
  * - A draft may still hold a Soul that is no longer selectable (deleted or now bound
  *   to a companion). When the eligible roster is empty, the "Server default" row
  *   stays reachable so the stale choice can be cleared explicitly; the unavailable
@@ -46,8 +46,9 @@ export type SessionSoulProps = {
   sessionID?: string
   /** Draft selection, or the stored `session.soul` for an existing session. */
   current?: string
-  /** Draft-only synchronous local write; undefined means "let the server choose". */
-  onChange?: (soulID: string | undefined) => void
+  /** Undefined until the settings bridge has restored the last selection. */
+  preferredSoul?: () => string | undefined
+  onChange?: (soulID: string | undefined, persistDraft?: boolean) => void
 }
 
 type Copy = {
@@ -61,6 +62,7 @@ type Copy = {
   lockedMissing: string
   unbound: string
   empty: string
+  resolving: string
   loading: string
   loadError: string
   retry: string
@@ -80,6 +82,7 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     lockedMissing: "The pinned Soul is no longer in the registry. The session keeps its original identity.",
     unbound: "No Soul",
     empty: "No Soul identities are available for Code sessions.",
+    resolving: "Resolving…",
     loading: "Loading Souls…",
     loadError: "Couldn't load the Soul list.",
     retry: "Retry",
@@ -97,6 +100,7 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     lockedMissing: "固定的 Soul 已不在注册表中；会话保留原身份。",
     unbound: "未绑定 Soul",
     empty: "当前没有可用于 Code 会话的 Soul。",
+    resolving: "解析中…",
     loading: "正在加载 Soul…",
     loadError: "未能加载 Soul 列表。",
     retry: "重试",
@@ -114,6 +118,7 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     lockedMissing: "固定されたSoulはレジストリにありません。セッションは元のIDを保持します。",
     unbound: "Soulなし",
     empty: "Codeセッションで利用できるSoulがありません。",
+    resolving: "解決中…",
     loading: "Soulを読み込み中…",
     loadError: "Soul一覧を読み込めませんでした。",
     retry: "再試行",
@@ -157,6 +162,13 @@ export function SessionSoul(props: SessionSoulProps) {
     if (!load?.bound) return []
     return codeSoulRoster(load.souls, load.bound)
   })
+  createEffect(() => {
+    const preferred = props.preferredSoul?.()
+    if (preferred === undefined || locked() || props.current) return
+    const roster = eligible()
+    const next = roster.find((soul) => soul.id === preferred) ?? roster[0]
+    if (next) props.onChange?.(next.id, false)
+  })
   const currentSoul = createMemo(() => {
     const id = props.current
     return id ? allSouls().find((soul) => soul.id === id) : undefined
@@ -172,6 +184,7 @@ export function SessionSoul(props: SessionSoulProps) {
     if (props.current) return props.current
     if (locked()) return copy.unbound
     if (state.load.status === "ready" && eligible().length === 0) return copy.unbound
+    if (props.preferredSoul) return copy.resolving
     return copy.defaultLabel
   }
 
@@ -399,6 +412,7 @@ export function SessionSoul(props: SessionSoulProps) {
                   }
                 >
                   <div class="gui-v2-soul-list" role="listbox" aria-label={copy.listLabel} onKeyDown={onListKeyDown}>
+                    <Show when={!props.preferredSoul || (unavailable() && !eligible().length)}>
                     <button
                       type="button"
                       class="gui-v2-soul-option"
@@ -411,7 +425,7 @@ export function SessionSoul(props: SessionSoulProps) {
                         <DefaultIcon />
                       </span>
                       <span class="gui-v2-soul-option-body">
-                        <span class="gui-v2-soul-option-name">{copy.defaultLabel}</span>
+                        <span class="gui-v2-soul-option-name">{props.preferredSoul ? copy.unbound : copy.defaultLabel}</span>
                       </span>
                       <Show when={props.current === undefined}>
                         <span class="gui-v2-soul-check" aria-hidden="true">
@@ -419,6 +433,7 @@ export function SessionSoul(props: SessionSoulProps) {
                         </span>
                       </Show>
                     </button>
+                    </Show>
                     <For each={eligible()}>
                       {(soul) => (
                         <button

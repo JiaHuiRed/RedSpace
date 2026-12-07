@@ -83,7 +83,8 @@ export function SessionModelPicker(props: {
   serverKey?: string
   initialModel?: ModelSelection
   initialVariant?: string
-  onSelect: (model: ModelSelection | undefined, variant?: string) => void
+  restoreRecent?: boolean
+  onSelect: (model: ModelSelection | undefined, variant?: string, persistDraft?: boolean) => void
   /** 已挂会话的同一路 feed：额度随 provider.quota.updated 真实更新，不用另开连接。 */
   feed?: SessionFeed
 }) {
@@ -218,6 +219,17 @@ export function SessionModelPicker(props: {
         models.push(...choices)
       }
       setState({ status: "ready", providers, models })
+      if (props.restoreRecent && !state.model) {
+        const recent = state.recent.find((item) =>
+          models.some((model) => model.providerID === item.providerID && model.id === item.modelID),
+        )
+        const initial = models.find((model) => data.default?.[model.providerID] === model.id) ?? models[0]
+        const model = recent ?? (initial && { providerID: initial.providerID, modelID: initial.id })
+        if (model) {
+          setState({ model, variant: undefined })
+          props.onSelect(model, undefined, false)
+        }
+      }
     } catch {
       if (!controller.signal.aborted && generation === catalogGeneration) setState("status", "error")
     }
@@ -262,6 +274,7 @@ export function SessionModelPicker(props: {
   }
 
   onMount(() => {
+    if (props.restoreRecent && !state.model) void load()
     const onCatalogChanged = () => invalidateCatalog()
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
     onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
@@ -291,7 +304,7 @@ export function SessionModelPicker(props: {
     >
       <summary
         data-action="choose-model"
-        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? t("reader.modelDefault")}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
+        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? labels().selectTitle : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
         onMouseEnter={() => {
           setQuotaHint(true)
           void loadQuota()
@@ -304,7 +317,7 @@ export function SessionModelPicker(props: {
         onBlur={() => setQuotaHint(false)}
       >
         <Icon name="providers" />
-        <span class="gui-v2-model-name">{state.model?.modelID ?? t("reader.modelDefault")}</span>
+        <span class="gui-v2-model-name">{state.model?.modelID ?? (props.restoreRecent ? labels().selectTitle : t("reader.modelDefault"))}</span>
         <Show when={state.variant && state.variant !== "default"}>
           <span class="gui-v2-model-variant" data-effort-tone={tone()}>
             {state.variant}
@@ -336,7 +349,7 @@ export function SessionModelPicker(props: {
                   recent={() => state.recent}
                   currentModel={() => state.model}
                   onModelSelect={select}
-                  onReset={() => select(undefined)}
+                  onReset={props.restoreRecent ? undefined : () => select(undefined)}
                   onManage={() => openSettings("models")}
                   onConnect={() => openSettings("providers", "connect")}
                   effort={{
@@ -378,9 +391,11 @@ export function SessionAgentPicker(props: {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const picker = pickerLayer(load)
+  const currentAgent = () => props.agent || "redmind"
   const name = () =>
-    state.agents.find((row) => row.name === props.agent)?.displayName || props.agent || t("reader.agentDefault")
-  const choose = (agent: string | undefined) => {
+    state.agents.find((row) => row.name === currentAgent())?.displayName ||
+    (currentAgent() === "redmind" ? "RedMind" : currentAgent())
+  const choose = (agent: string) => {
     props.onSelect(agent)
     picker.close(true)
   }
@@ -427,22 +442,16 @@ export function SessionAgentPicker(props: {
           </Show>
           <Show when={state.status === "ready"}>
             <div data-slot="session-agent" class="gui-v2-choice-list" role="group" aria-label={t("reader.agent")}>
-              <button type="button" data-agent-id="" aria-pressed={!props.agent} onClick={() => choose(undefined)}>
-                {t("reader.agentDefault")}
-                <Show when={!props.agent}>
-                  <Icon name="check" />
-                </Show>
-              </button>
-              <For each={state.agents}>
+               <For each={state.agents}>
                 {(a) => (
                   <button
                     type="button"
                     data-agent-id={a.name}
-                    aria-pressed={props.agent === a.name}
+                     aria-pressed={currentAgent() === a.name}
                     onClick={() => choose(a.name)}
                   >
                     {a.displayName || a.name}
-                    <Show when={props.agent === a.name}>
+                     <Show when={currentAgent() === a.name}>
                       <Icon name="check" />
                     </Show>
                   </button>

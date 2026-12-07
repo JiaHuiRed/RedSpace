@@ -10,6 +10,7 @@ import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import {
   setWorkspaceAppearanceState,
+  setWorkspaceLastSoul,
   workspaceAppearance,
   workspaceSettingsActions,
 } from "./workspace-settings-state"
@@ -203,6 +204,7 @@ function ReleaseHighlights(props: { version?: string }) {
 function SettingsBridge() {
   const settings = useSettings()
   setWorkspaceKeybinds(settings.keybinds)
+  createEffect(() => setWorkspaceLastSoul(settings.ready() ? settings.personalization.lastSoul() : undefined))
 
   createEffect(() => {
     setWorkspaceProfile({
@@ -255,6 +257,7 @@ function SettingsBridge() {
       return true
     }
     workspaceSettingsActions.soulAvatar = (id) => settings.personalization.soulAvatar(id)
+    workspaceSettingsActions.setLastSoul = settings.personalization.setLastSoul
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
@@ -278,6 +281,8 @@ function SettingsBridge() {
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
     workspaceSettingsActions.soulAvatar = () => ""
+    workspaceSettingsActions.setLastSoul = () => {}
+    setWorkspaceLastSoul(undefined)
     workspaceSettingsActions.setChatBackground = () => {}
     workspaceSettingsActions.setHomeBackground = () => {}
     workspaceSettingsActions.setWallpaperDim = () => {}
