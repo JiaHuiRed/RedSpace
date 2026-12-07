@@ -191,6 +191,7 @@ function App() {
         networkGeneration={networkGeneration()}
         displayActive={currentDisplayActive()}
         sidecarFailure={failure()}
+        appVersion={window.api.appVersion}
       />
     </WeixinChatContext.Provider>
   )

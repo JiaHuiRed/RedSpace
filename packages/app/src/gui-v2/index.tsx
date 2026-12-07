@@ -81,6 +81,8 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   writeAttachment?: AttachmentWriter
   onReturn: () => void
   windowControls?: JSX.Element
+  // 应用版本，用于「新功能」提示判断；不传就不检查。
+  appVersion?: string
 }
 
 // 「上次位置」只存模式与不透明 ID，按 serverKey 分桶：不存目录、标题或凭据，
@@ -1003,6 +1005,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           sessionID={route().sessionID}
           version={recentsVersion()}
           client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
+          appVersion={props.appVersion}
           directory={
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }

@@ -167,6 +167,7 @@ test("desktop update checks are explicit and a disabled build cannot install", a
     />
   ))
   document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
+  console.log("DIALOG HTML:", (document.querySelector("dialog.gui-v2-settings") as HTMLElement)?.innerHTML.slice(0, 700))
   const panel = document.querySelector('[data-slot="desktop-updates"]')!
   expect(checked).toBe(0)
   panel.querySelector("button")!.click()
@@ -273,4 +274,18 @@ test("sound selectors preview once, persist the channel and honor the enabled sw
   await Promise.resolve()
   expect(played).toEqual(["alert-01", "nope-01"])
   expect(storedSettings().sounds.errors).toBe("nope-01")
+})
+
+test("release notes can be switched off from the general page", async () => {
+  mountIsland(true)
+  document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-action="settings-release-notes"]'))
+  const toggle = () => document.querySelector<HTMLInputElement>('[data-action="settings-release-notes"]')!
+  expect(toggle().checked).toBe(true)
+  toggle().click()
+  await waitFor(() => storedSettings().general.releaseNotes === false)
+  expect(toggle().checked).toBe(false)
+  // 恢复默认，避免影响后续用例。
+  toggle().click()
+  await waitFor(() => storedSettings().general.releaseNotes === true)
 })

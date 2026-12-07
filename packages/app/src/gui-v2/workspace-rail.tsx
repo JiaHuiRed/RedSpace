@@ -32,6 +32,8 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   retitled?: { id: string; title: string }
   // 近期列表的版本：草稿首发转入真实会话后由外壳递增；普通会话间切换不变，不重取列表。
   version?: number
+  // 应用版本，供设置里的「新功能」提示判断。
+  appVersion?: string
 }
 
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
@@ -425,6 +427,7 @@ function RailBody(props: RailProps) {
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
           directory={props.directory}
+          appVersion={props.appVersion}
           expanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()

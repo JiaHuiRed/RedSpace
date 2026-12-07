@@ -26,6 +26,7 @@ import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds } from "./workspace-shortcuts"
+import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
@@ -75,6 +76,8 @@ export function WorkspaceSettings(
     client?: OpencodeClient
     // MCP 的即时连接作用于某个目录的运行实例；不传时走服务端默认实例。
     directory?: string
+    // 应用版本：版本变化且开关开启时展示「新功能」。
+    appVersion?: string
     expanded: boolean
     closeRail: () => void
   },
@@ -116,6 +119,7 @@ export function WorkspaceSettings(
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
+          <ReleaseHighlights version={props.appVersion} />
           <Show when={section()}>
             {(current) => (
               <SettingsDialog
@@ -140,6 +144,41 @@ export function WorkspaceSettings(
 // Mirrors the real V1 stores into module signals. Everything the always-visible
 // rail foot renders comes from those signals; only this bridge and the dialog
 // touch the contexts.
+// 应用版本变化且「新功能」开关开启时弹一次；读写的是 V1 同一份 highlights.v1，
+// 用户在 V1 看过的版本到 V2 不会再弹。
+function ReleaseHighlights(props: { version?: string }) {
+  const settings = useSettings()
+  const [controller, setController] = createSignal<ReturnType<typeof createReleaseHighlights>>()
+  createEffect(() => {
+    if (!props.version || !settings.ready()) return
+    const instance = createReleaseHighlights({
+      version: props.version,
+      enabled: () => settings.general.releaseNotes(),
+    })
+    setController(() => instance)
+    onCleanup(() => {
+      instance.dispose()
+      setController(undefined)
+    })
+  })
+  return (
+    <Show when={controller()}>
+      {(instance) => (
+        <Show when={instance().state() === "ready"}>
+          <ReleaseHighlightsDialog
+            notes={instance().notes()}
+            onDismiss={() => instance().dismiss()}
+            onDisable={() => {
+              settings.general.setReleaseNotes(false)
+              instance().disable()
+            }}
+          />
+        </Show>
+      )}
+    </Show>
+  )
+}
+
 function SettingsBridge() {
   const settings = useSettings()
   const theme = useTheme()
@@ -528,7 +567,8 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
 
 function GeneralSection(props: { desktop: boolean }) {
   const language = useLanguage()
-  const { notifications } = useSettings()
+  const settings = useSettings()
+  const { notifications } = settings
   const [error, setError] = createSignal<string>()
   let fileInput: HTMLInputElement | undefined
   const readAvatar = (file: File | undefined) => {
@@ -628,6 +668,16 @@ function GeneralSection(props: { desktop: boolean }) {
         )}
       </Show>
       <p class="gui-v2-settings-hint">{language.t("settings.general.row.avatar.description")}</p>
+      <label class="gui-v2-settings-row">
+        <span>{language.t("settings.general.row.releaseNotes.title")}</span>
+        <input
+          type="checkbox"
+          data-action="settings-release-notes"
+          checked={settings.general.releaseNotes()}
+          onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
+        />
+        <small>{language.t("settings.general.row.releaseNotes.description")}</small>
+      </label>
       <SoundsSection />
     </div>
   )
