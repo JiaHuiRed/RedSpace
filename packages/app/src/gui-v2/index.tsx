@@ -36,6 +36,7 @@ import { t } from "./strings"
 import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff, type SeedDraft } from "./handoff"
 import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
+import { ProjectPanel } from "./project-panel"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit } from "./workspace-split"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
@@ -406,6 +407,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const catalogs = new Map<string, WorkspaceEntry[]>()
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
   const [railOpen, setRailOpen] = createSignal(false)
+  // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
+  const [projectOpen, setProjectOpen] = createSignal(false)
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
   // 返回 V1 只交接当前视图：Reader 上报同步事实（含未落盘输入），有内容先确认，
   // 没内容保持原来的一步返回。
@@ -1056,6 +1059,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }
           retitled={retitled()}
+          projectOpen={projectOpen()}
+          onToggleProject={() => setProjectOpen((open) => !open)}
         />
         <WorkspaceSplit
           client={client()}
@@ -1082,6 +1087,25 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           }}
           preserve={(change) => (holdReader ? holdReader(change) : change())}
         >
+          <Show
+            when={
+              projectOpen() && client() && route().sessionID && !route().sessionID!.startsWith("new:")
+                ? route().sessionID!
+                : undefined
+            }
+            keyed
+          >
+            {(sessionID) => (
+              <ProjectPanel
+                client={client()!}
+                directory={readerDirectory() ?? draftDirectory() ?? owner()?.directory ?? ""}
+                sessionID={sessionID}
+                open
+                showToggle={false}
+                onOpenChange={setProjectOpen}
+              />
+            )}
+          </Show>
           <main
             data-workspace={mode()}
             data-home={!route().ownerID || undefined}

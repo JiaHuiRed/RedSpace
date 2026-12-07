@@ -25,6 +25,11 @@ export type ProjectPanelProps = {
   onPreview?: (target: HtmlPreviewTarget) => void
   review?: ReviewDraft
   registerReview?: (open: (note?: ReviewComment) => void) => void
+  // 受控开合：外壳把侧栏按钮与面板接到同一个状态；不传时组件自己管。
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  // 外壳把入口放在侧栏时关掉组件自带的开关按钮。
+  showToggle?: boolean
 }
 
 type Tab = "files" | "changes"
@@ -666,6 +671,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("open", true)
     loadTab()
     loadVcs()
+    props.onOpenChange?.(true)
   }
 
   function closePanel(refocus = false) {
@@ -676,12 +682,22 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("open", false)
     releaseContent()
     if (refocus) toggleRef?.focus()
+    props.onOpenChange?.(false)
   }
 
   function togglePanel() {
     if (state.open) closePanel()
     else openPanel()
   }
+
+  // 外壳的侧栏按钮改 open 时直接落到这里；组件自己的开关也回写同一份状态，
+  // 两个入口不会各存一份开合。
+  createEffect(() => {
+    const open = props.open
+    if (open === undefined || open === state.open) return
+    if (open) openPanel()
+    else closePanel()
+  })
 
   function selectTab(tab: Tab) {
     if (state.tab === tab) return
@@ -798,18 +814,25 @@ export function ProjectPanel(props: ProjectPanelProps) {
   })
 
   return (
-    <div data-component="project-panel-shell" onKeyDown={onEscape}>
-      <button
-        ref={toggleRef}
-        type="button"
-        class="gui-v2-button gui-v2-project-toggle"
-        data-action="project-panel"
-        aria-expanded={state.open}
-        aria-controls={bodyID}
-        onClick={togglePanel}
-      >
-        {state.open ? projectT("panel.close") : projectT("panel.open")}
-      </button>
+    <div
+      data-component="project-panel-shell"
+      data-open={state.open ? "" : undefined}
+      data-sidebar={props.showToggle === false ? "" : undefined}
+      onKeyDown={onEscape}
+    >
+      <Show when={props.showToggle !== false}>
+        <button
+          ref={toggleRef}
+          type="button"
+          class="gui-v2-button gui-v2-project-toggle"
+          data-action="project-panel"
+          aria-expanded={state.open}
+          aria-controls={bodyID}
+          onClick={togglePanel}
+        >
+          {state.open ? projectT("panel.close") : projectT("panel.open")}
+        </button>
+      </Show>
       <Show when={state.open}>
         <section
           id={bodyID}

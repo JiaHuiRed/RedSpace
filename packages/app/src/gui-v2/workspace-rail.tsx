@@ -11,6 +11,7 @@ import { MusicIcon, musicLabels } from "./music-panel"
 import { WorkspaceSettings } from "./workspace-settings"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
+import { projectT } from "./project-panel.strings"
 import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
 import { t } from "./strings"
 import "./workspace-rail.css"
@@ -39,6 +40,9 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   appVersion?: string
   // 服务器列表与真实切换（桌面宿主提供）。
   servers?: SettingsServersProps
+  // 文件树面板：不常驻，侧栏按钮开合，状态归外壳。
+  projectOpen?: boolean
+  onToggleProject?: () => void
 }
 
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
@@ -301,6 +305,21 @@ function RailBody(props: RailProps) {
           </Show>
         </nav>
         <div class="gui-v2-rail-actions gui-v2-rail-new-group" role="group" aria-label={t("rail.actions")}>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-project"
+            aria-label={projectT("panel.open")}
+            aria-pressed={props.projectOpen ? "true" : "false"}
+            title={projectT("panel.title")}
+            onClick={() => {
+              if (narrow() && props.expanded) close()
+              props.onToggleProject?.()
+            }}
+          >
+            <Icon name="file-tree" />
+            <span class="gui-v2-rail-label">{projectT("panel.title")}</span>
+          </button>
           <button
             type="button"
             class="gui-v2-rail-control"

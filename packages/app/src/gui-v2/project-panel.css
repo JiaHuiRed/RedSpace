@@ -11,6 +11,40 @@
   padding: 2px 2px 0;
 }
 
+/* 侧栏模式：外壳挂在阅读区左侧，不常驻，点侧栏按钮整栏收起。 */
+[data-component="project-panel-shell"][data-sidebar] {
+  align-self: stretch;
+  width: calc(300px * var(--gui-v2-font-scale, 1));
+  max-width: 42vw;
+  min-height: 0;
+  padding: 16px 12px 16px 16px;
+  border-right: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-02);
+}
+
+[data-component="project-panel-shell"][data-sidebar] [data-component="project-panel"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 侧栏只有 300px 宽：文件树与内容上下排，不套用宽屏的两栏（那条按视口宽度判断，
+   在这里会命中并挤成一条细缝）。 */
+[data-component="project-panel-shell"][data-sidebar] .gui-v2-project-files {
+  flex-direction: column;
+}
+
+[data-component="project-panel-shell"][data-sidebar] .gui-v2-project-tree {
+  flex: 0 0 auto;
+  max-height: 45%;
+  border-right: 0;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+
+[data-component="project-panel-shell"][data-sidebar] .gui-v2-project-file {
+  border-top: 0;
+}
+
 .gui-v2-project-toggle {
   align-self: flex-start;
 }
