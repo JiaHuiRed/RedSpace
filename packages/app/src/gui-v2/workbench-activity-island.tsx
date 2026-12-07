@@ -7,6 +7,7 @@ import { sessionStamp, workbenchLabels, type Collection, type CollectionPhase } 
 import { sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
 import { MusicCaption, MusicIcon, MusicPanel, musicLabels } from "./music-panel"
 import type { MusicPlayer } from "./music-player"
+import { createV2Tooltip } from "./v2-tooltip"
 import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
@@ -57,6 +58,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   let returnTo: HTMLElement | undefined
   let closeTimer: ReturnType<typeof setTimeout> | undefined
   let returningFocus = false
+  const musicTabTip = createV2Tooltip({
+    label: () => (musicMode() ? musicLabels.toSessions : musicLabels.toMusic),
+  })
 
   const label = (group: Tab) =>
     group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
@@ -370,20 +374,23 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
         </For>
         <Show when={props.music}>
           {(p) => (
-            <button
-              type="button"
-              class="music-tab"
-              data-island-tab="music"
-              data-action="music-toggle-mode"
-              ref={modeButton}
-              data-playing={p().state.playing ? "" : undefined}
-              aria-pressed={musicMode()}
-              aria-label={musicMode() ? musicLabels.toSessions : musicLabels.toMusic}
-              title={musicMode() ? musicLabels.toSessions : musicLabels.toMusic}
-              onClick={() => toggleMusic()}
-            >
-              <MusicIcon name="music" />
-            </button>
+            <>
+              <button
+                type="button"
+                class="music-tab"
+                data-island-tab="music"
+                data-action="music-toggle-mode"
+                ref={modeButton}
+                data-playing={p().state.playing ? "" : undefined}
+                aria-pressed={musicMode()}
+                aria-label={musicMode() ? musicLabels.toSessions : musicLabels.toMusic}
+                {...musicTabTip.trigger}
+                onClick={() => toggleMusic()}
+              >
+                <MusicIcon name="music" />
+              </button>
+              {musicTabTip.tooltip()}
+            </>
           )}
         </Show>
       </div>
@@ -455,13 +462,14 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                             const reason = () => group === "working" && sessions().waitingLabel(session.id)
                             const archived = group === "archived"
                             const action = archived ? labels.restoreAction : labels.archiveAction
+                            const rowTip = createV2Tooltip({ label: () => sessionDisplayTitle(session.title) })
                             return (
                               <div class="workbench-island-row" data-session-id={session.id}>
                                 <a
                                   href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)}
                                   aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
                                   data-waiting={reason() ? "" : undefined}
-                                  title={sessionDisplayTitle(session.title)}
+                                  {...rowTip.trigger}
                                 >
                                   <i aria-hidden="true" />
                                   <span class="workbench-island-entry">
@@ -518,6 +526,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                                 >
                                   {action}
                                 </button>
+                                {rowTip.tooltip()}
                               </div>
                             )
                           }}

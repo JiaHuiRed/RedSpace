@@ -1,6 +1,7 @@
 import { Icon } from "@redcode-ai/ui/icon"
 import { onMount, createMemo, createSignal, onCleanup, For, Show } from "solid-js"
 import { guiV2Locale } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import { playModes, type MusicPlayer } from "./music-player"
 import "./music-panel.css"
 
@@ -131,7 +132,7 @@ export function MusicIcon(props: { name: keyof typeof paths }) {
 export function MusicCaption(props: { player: MusicPlayer }) {
   const line = () => props.player.lyric() ?? props.player.current()?.title ?? musicLabels.music
   return (
-    <span class="music-lyric-viewport" title={line()} data-slot="music-caption">
+    <span class="music-lyric-viewport" data-slot="music-caption">
       <Show when={line()} keyed>
         {(text) => <RollingLine text={text} playing={props.player.state.playing} />}
       </Show>
@@ -182,6 +183,19 @@ export function MusicPanel(props: { player: MusicPlayer }) {
   })
   const busy = () => p.state.loading || p.state.picking
   const paused = () => !p.state.playing && !p.state.pending
+  // 原生 title 在深色面板里是浏览器灰框；统一走 V2 主题气泡。
+  const titleTip = createV2Tooltip({ label: () => p.current()?.title ?? "" })
+  const pathTip = createV2Tooltip({
+    label: () => {
+      const track = p.current()
+      return track ? track.folder.name + "/" + track.path : ""
+    },
+  })
+  const modeTip = createV2Tooltip({ label: () => l[p.state.mode] })
+  const prevTip = createV2Tooltip({ label: () => l.previous })
+  const playTip = createV2Tooltip({ label: () => (paused() ? l.play : l.pause) })
+  const nextTip = createV2Tooltip({ label: () => l.next })
+  const volumeTip = createV2Tooltip({ label: () => l.volume })
   function add() {
     void p.add()
   }
@@ -206,10 +220,10 @@ export function MusicPanel(props: { player: MusicPlayer }) {
             <div class="music-now">
               <span class="music-record" data-playing={p.state.playing ? "" : undefined} aria-hidden="true" />
               <div>
-                <strong data-slot="music-title" title={track().title}>
+                <strong data-slot="music-title" {...titleTip.trigger}>
                   {track().title}
                 </strong>
-                <small title={track().folder.name + "/" + track().path}>
+                <small {...pathTip.trigger}>
                   {[track().folder.name, ...track().path.split("/").slice(0, -1)].join(" / ")}
                 </small>
               </div>
@@ -233,7 +247,7 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                 type="button"
                 class="music-mode"
                 data-action="music-mode"
-                title={l[p.state.mode]}
+                {...modeTip.trigger}
                 onClick={() => p.setMode(playModes[(playModes.indexOf(p.state.mode) + 1) % playModes.length])}
               >
                 <MusicIcon name={p.state.mode} />
@@ -243,7 +257,7 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                 <button
                   type="button"
                   aria-label={l.previous}
-                  title={l.previous}
+                  {...prevTip.trigger}
                   data-action="music-prev"
                   onClick={() => p.step(-1)}
                 >
@@ -253,7 +267,7 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                   type="button"
                   class="music-play"
                   aria-label={paused() ? l.play : l.pause}
-                  title={paused() ? l.play : l.pause}
+                  {...playTip.trigger}
                   data-action="music-play"
                   onClick={p.toggle}
                 >
@@ -262,14 +276,14 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                 <button
                   type="button"
                   aria-label={l.next}
-                  title={l.next}
+                  {...nextTip.trigger}
                   data-action="music-next"
                   onClick={() => p.step(1)}
                 >
                   <MusicIcon name="next" />
                 </button>
               </div>
-              <label class="music-volume" title={l.volume}>
+              <label class="music-volume" {...volumeTip.trigger}>
                 <MusicIcon name="volume" />
                 <input
                   type="range"
@@ -308,19 +322,23 @@ export function MusicPanel(props: { player: MusicPlayer }) {
             </Show>
             <div class="music-queue" aria-label={l.queue}>
               <For each={results().slice(0, limit())}>
-                {(row, i) => (
-                  <button
-                    type="button"
-                    class="music-row"
-                    data-action="music-track"
-                    aria-current={track().id === row.id ? "true" : undefined}
-                    title={row.folder.name + "/" + row.path}
-                    onClick={() => p.play(row)}
-                  >
-                    <small>{track().id === row.id ? "♪" : String(i() + 1).padStart(2, "0")}</small>
-                    <span>{row.title}</span>
-                  </button>
-                )}
+                {(row, i) => {
+                  const rowTip = createV2Tooltip({ label: () => row.folder.name + "/" + row.path })
+                  return (
+                    <button
+                      type="button"
+                      class="music-row"
+                      data-action="music-track"
+                      aria-current={track().id === row.id ? "true" : undefined}
+                      {...rowTip.trigger}
+                      onClick={() => p.play(row)}
+                    >
+                      <small>{track().id === row.id ? "♪" : String(i() + 1).padStart(2, "0")}</small>
+                      <span>{row.title}</span>
+                      {rowTip.tooltip()}
+                    </button>
+                  )
+                }}
               </For>
               <Show when={!results().length}>
                 <p role="status">{l.noMatches}</p>
@@ -340,21 +358,27 @@ export function MusicPanel(props: { player: MusicPlayer }) {
             {l.folders} <b>{p.state.folders.length}</b>
           </summary>
           <For each={p.state.folders}>
-            {(folder) => (
-              <div>
-                <span title={folder.name}>{folder.name}</span>
-                <small>{folder.unavailable ? l.unavailable : folder.tracks.length}</small>
-                <button
-                  type="button"
-                  data-action="music-remove"
-                  title={l.remove}
-                  aria-label={l.remove + " · " + folder.name}
-                  onClick={() => void p.remove(folder.id)}
-                >
-                  <Icon name="close-small" size="small" />
-                </button>
-              </div>
-            )}
+            {(folder) => {
+              const folderTip = createV2Tooltip({ label: () => folder.name })
+              const removeTip = createV2Tooltip({ label: () => l.remove })
+              return (
+                <div>
+                  <span {...folderTip.trigger}>{folder.name}</span>
+                  <small>{folder.unavailable ? l.unavailable : folder.tracks.length}</small>
+                  <button
+                    type="button"
+                    data-action="music-remove"
+                    {...removeTip.trigger}
+                    aria-label={l.remove + " · " + folder.name}
+                    onClick={() => void p.remove(folder.id)}
+                  >
+                    <Icon name="close-small" size="small" />
+                  </button>
+                  {folderTip.tooltip()}
+                  {removeTip.tooltip()}
+                </div>
+              )
+            }}
           </For>
         </details>
       </Show>
@@ -370,6 +394,13 @@ export function MusicPanel(props: { player: MusicPlayer }) {
           </p>
         )}
       </Show>
+      {titleTip.tooltip()}
+      {pathTip.tooltip()}
+      {modeTip.tooltip()}
+      {prevTip.tooltip()}
+      {playTip.tooltip()}
+      {nextTip.tooltip()}
+      {volumeTip.tooltip()}
     </div>
   )
 }
