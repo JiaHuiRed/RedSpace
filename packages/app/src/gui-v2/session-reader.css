@@ -456,6 +456,7 @@
 }
 
 .session-reader-jump {
+  flex: none;
   margin-inline-start: auto;
   min-height: 30px;
   padding: 3px 10px;
@@ -468,6 +469,10 @@
   font-size: var(--v2-type-secondary);
   line-height: 1.4;
   cursor: pointer;
+}
+
+.session-reader-jump[aria-hidden="true"] {
+  visibility: hidden;
 }
 
 .session-reader-jump:hover {

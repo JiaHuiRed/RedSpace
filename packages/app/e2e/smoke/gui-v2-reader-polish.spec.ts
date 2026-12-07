@@ -122,3 +122,67 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   await expect(plan).toBeFocused()
   await expect(main.locator('[data-slot="plan-panel"]')).toContainText("合并右侧计划入口")
 })
+
+test("Return to latest keeps the near-tail stats clear of the composer toolbar", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 780 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 780"><defs><linearGradient id="g"><stop stop-color="#26344e"/><stop offset="1" stop-color="#615063"/></linearGradient></defs><path fill="url(#g)" d="M0 0h1440v780H0z"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
+  const [request, response] = fixture.messages[fixture.sourceID]!
+  const reply = [...Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 条：这里是可以滚动查看的会话记录。`), "最后一段：验证结果已经整理好了。"].join("\n\n")
+  const rows = [request!, { ...response!, parts: [{ ...response!.parts[0]!, text: reply }] }]
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const main = page.locator("main")
+  const viewport = main.locator('[data-slot="viewport"]')
+  const stats = viewport.locator('[data-component="reader-turn-stats"]')
+  const latest = main.locator('[data-slot="latest"]')
+  const draft = main.locator('textarea[data-slot="draft"]')
+  await expect(main).toHaveAttribute("data-wallpaper", "")
+  await expect(stats).toBeInViewport({ ratio: 1 })
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 780 })
+    if (width === 390) {
+      const collapse = main.locator('[data-action="collapse-capsules"]')
+      if (await collapse.isVisible()) await collapse.click()
+    }
+    await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+    await draft.fill("这是还没发送的下一句。")
+    const viewportEnd = (await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height
+    await viewport.evaluate((el) => { el.scrollTop -= 18 })
+    await expect(latest).toBeVisible()
+    if (process.env.REDCODE_E2E_CAPTURE_TAIL === "1" && width === 1440) {
+      await main.screenshot({ path: info.outputPath("RedSpace-会话末尾.png"), animations: "disabled" })
+    }
+    // The button must not steal viewport space or crop the final turn's metadata.
+    await expect(stats).toBeInViewport({ ratio: 1 })
+    const view = (await viewport.boundingBox())!
+    expect(Math.abs(view.y + view.height - viewportEnd)).toBeLessThan(1)
+    const button = (await latest.boundingBox())!
+    expect(button.y).toBeGreaterThanOrEqual(view.y + view.height)
+    expect(button.y + button.height).toBeLessThanOrEqual((await draft.boundingBox())!.y)
+    // Return naturally, without clicking the pill. The last bit of wheel inertia may
+    // stop inside the follow tolerance rather than exactly on the last pixel.
+    await viewport.hover()
+    await page.mouse.wheel(0, 14)
+    await expect(latest).toBeHidden()
+    await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+    await expect(stats).toBeInViewport({ ratio: 1 })
+    if (process.env.REDCODE_E2E_CAPTURE_TAIL === "1" && width === 1440) {
+      await main.screenshot({ path: info.outputPath("RedSpace-自然滚到底.png"), animations: "disabled" })
+    }
+
+    await viewport.evaluate((el) => { el.scrollTop -= 70 })
+    await expect(latest).toBeVisible()
+    await latest.click()
+    await expect(latest).toBeHidden()
+    await expect(stats).toBeInViewport({ ratio: 1 })
+    await expect(draft).toHaveValue("这是还没发送的下一句。")
+  }
+})
