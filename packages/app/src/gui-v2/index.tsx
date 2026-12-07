@@ -978,6 +978,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />
           <div class="gui-v2-header-end">
+            <Show when={import.meta.env.DEV}>
+              <Suspense fallback={null}>
+                <GuiV2DebugBar />
+              </Suspense>
+            </Show>
             <button
               ref={officeTrigger}
               class="gui-v2-button"
@@ -1292,12 +1297,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               />
             </Suspense>
           )}
-        </Show>
-        {/* 开发构建的性能 HUD；与 V1 一样没有用户开关。 */}
-        <Show when={import.meta.env.DEV}>
-          <Suspense fallback={null}>
-            <GuiV2DebugBar />
-          </Suspense>
         </Show>
       </div>
     </ReaderReflow.Provider>

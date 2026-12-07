@@ -1,25 +1,50 @@
-/*
- * V2 开发构建的性能 HUD：固定右下角，层级高于固定终端（60）与设置浮层（12），
- * 只在 import.meta.env.DEV 下由外壳挂载。样式只取 v2 主题 token。
- */
+/* The development trace stays available in the header without covering send,
+   terminal, or dialog controls when it is closed. */
 .gui-v2-debug-bar {
-  position: fixed;
-  right: 12px;
-  bottom: 12px;
-  z-index: 70;
-  width: 324px;
-  max-width: calc(100vw - 24px);
-  padding: 2px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02);
-  box-shadow: var(--v2-elevation-floating, 0 8px 24px #0003);
-  color: var(--v2-text-text-base);
-  /* Read-only overlay: never swallow clicks on the workbench underneath. */
-  pointer-events: none;
+  position: relative;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+
+.gui-v2-debug-bar-toggle {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-control);
+  color: var(--v2-text-text-muted);
+  list-style: none;
+  cursor: pointer;
+}
+
+.gui-v2-debug-bar-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.gui-v2-debug-bar-toggle:hover,
+.gui-v2-debug-bar[open] > .gui-v2-debug-bar-toggle {
+  border-color: var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-debug-bar-toggle:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
 }
 
 .gui-v2-debug-bar-grid {
+  position: fixed;
+  z-index: 60;
+  inset-block-start: 54px;
+  inset-inline-end: 12px;
+  width: min(324px, calc(100vw - 24px));
+  padding: 3px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-floating);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1px;

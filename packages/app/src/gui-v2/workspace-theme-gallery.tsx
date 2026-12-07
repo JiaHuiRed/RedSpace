@@ -62,7 +62,12 @@ export function WorkspaceThemeGallery(props: { label: string; hint: string }) {
             >
               <i /><b /><em />
             </span>
-            <span class="gui-v2-theme-name">{theme.name(id)}</span>
+            <span class="gui-v2-theme-name">
+              {theme.name(id)}
+              <Show when={theme.themeId() === id}>
+                <span class="gui-v2-theme-selected" aria-hidden="true">✓</span>
+              </Show>
+            </span>
           </button>
         )}</For>
       </div>

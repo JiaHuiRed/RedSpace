@@ -156,3 +156,92 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect(saved).toBeVisible()
   await expect(saved).not.toHaveAttribute("src", original!)
 })
+
+test("Code partners reuse the avatar card and keep Chat-only Souls out", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 790 })
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    Object.assign(window, { api: { openPath: async (path: string) => { Object.assign(window, { __opened: path }) } } })
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  const api = (path: string) => (url: URL) => url.port === PORT && url.pathname === path
+  const zhiwei = { id: "zhiwei", name: "Zhiwei", displayName: "知微", commitPrefix: "Zhiwei", description: "做界面，也爱挑布局里的小毛病。" }
+  const partners = [
+    zhiwei,
+    { id: "yuqi", name: "Yuqi", displayName: "宋雨琦", commitPrefix: "YuQi", description: "打磨实现和测试。" },
+    { id: "wonyoung", name: "Wonyoung", displayName: "张元英", commitPrefix: "Wonyoung", description: "把变更和风险核对清楚。" },
+    { id: "karina", name: "Karina", displayName: "柳智敏", commitPrefix: "Karina", description: "擅长整理复杂的工作流。" },
+  ]
+  await page.route(api("/soul"), (route) => json(route, [
+    ...partners,
+    { id: "chat-only", name: "Chat", displayName: "聊天伙伴", commitPrefix: "Chat" },
+  ]))
+  await page.route(api("/companion"), (route) => json(route, [{ id: "comp_chat", soulID: "chat-only", directory: "C:/Chat", name: "聊天伙伴" }]))
+  let detailsRead = 0
+  await page.route(api("/soul/zhiwei"), (route) => {
+    detailsRead++
+    return json(route, { ...zhiwei, path: "C:/RedCode/souls/Zhiwei.md" })
+  })
+
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  const settings = page.locator(".gui-v2-settings")
+  const openPartners = async () => {
+    await page.locator('[data-action="open-settings"]').click()
+    await settings.locator('[data-section="partners"]').click()
+  }
+  await openPartners()
+  const grid = settings.locator('[data-slot="code-partner-grid"]')
+  const card = grid.locator('[data-code-soul="zhiwei"]')
+  await expect(settings.locator('[data-section="souls"]')).toHaveText("伙伴")
+  await expect(settings.locator('[data-section="partners"]')).toHaveText("搭档")
+  await expect(grid.locator(".gui-v2-companion-card")).toHaveCount(4)
+  await expect(grid).not.toContainText("聊天伙伴")
+  await expect(card).toContainText(zhiwei.description)
+  await expect(card.locator('[data-action="open-companion-chat"]')).toHaveCount(0)
+  expect(detailsRead).toBe(0)
+  await card.locator('[data-action="open-companion-folder"]').click()
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "__opened"))).toBe("C:/RedCode/souls/")
+  expect(detailsRead).toBe(1)
+
+  await card.locator('[data-slot="companion-avatar-input"]').evaluate(async (field) => {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 256
+    const ctx = canvas.getContext("2d")!
+    const gradient = ctx.createLinearGradient(0, 0, 256, 256)
+    gradient.addColorStop(0, "#dbe0ff")
+    gradient.addColorStop(1, "#ae8fe8")
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.fillStyle = "#fff"
+    ctx.font = "600 112px sans-serif"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    ctx.fillText("知", 128, 128)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([blob!], "zhiwei.png", { type: "image/png" }))
+    const input = field as HTMLInputElement
+    input.files = transfer.files
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  const portrait = card.locator(".gui-v2-companion-card-avatar img")
+  await expect(portrait).toBeVisible()
+  const image = (await portrait.getAttribute("src"))!
+  await page.mouse.move(10, 10)
+  await page.screenshot({ path: info.outputPath("RedSpace-Code搭档.png"), animations: "disabled" })
+
+  await page.keyboard.press("Escape")
+  await page.goto("/v2.html#code")
+  await page.locator('.workbench-home-context [data-action="choose-soul"]').click()
+  const pickerPortrait = page.locator('[data-soul-id="zhiwei"] img')
+  await expect(pickerPortrait).toHaveAttribute("src", image)
+  await expect(page.locator('[data-soul-id="chat-only"]')).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await page.reload()
+  await openPartners()
+  await expect(portrait).toHaveAttribute("src", image)
+  await card.locator('[data-action="companion-avatar-remove"]').click()
+  await expect(portrait).toHaveCount(0)
+})

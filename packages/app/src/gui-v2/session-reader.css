@@ -177,10 +177,14 @@
 }
 
 .session-reader-row[data-role="user"] .session-reader-row-body {
-  padding: 10px 12px;
+  padding: 11px 15px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge) var(--v2-radius-card);
   background: var(--v2-background-bg-base);
+}
+.gui-v2-main[data-reader]:not([data-wallpaper]) .session-reader-row[data-role="user"] .session-reader-row-body {
+  border-color: color-mix(in srgb, var(--v2-workbench-brand) 20%, var(--v2-border-border-muted));
+  background: color-mix(in srgb, var(--v2-workbench-brand) 6%, var(--v2-background-bg-base));
 }
 
 .session-reader-text {
@@ -475,19 +479,24 @@
   position: relative;
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "tools accessories" "composer composer";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "tools" "composer";
   column-gap: 8px;
   min-width: 0;
   padding-inline: var(--session-reader-inline-padding);
 }
 
+.session-reader-compose-shell:has(> .session-reader-accessories) {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: ". tools" "accessories composer";
+}
+
 .session-reader-accessories {
   grid-area: accessories;
   display: flex;
-  align-items: center;
+  align-self: end;
+  flex-direction: column;
   gap: 6px;
-  margin-block-end: 4px;
 }
 
 .session-reader-compose-tools {
@@ -497,6 +506,16 @@
   flex-wrap: wrap;
   gap: 6px;
   margin-block-end: 4px;
+}
+
+@media (max-width: 560px) {
+  .session-reader-compose-shell:has(> .session-reader-accessories) {
+    column-gap: 5px;
+  }
+
+  .session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-kind {
+    display: none;
+  }
 }
 
 /* Let labels truncate before the controls move to a second line in a live session. */
@@ -510,14 +529,15 @@
 
 .session-reader-composer {
   grid-area: composer;
+  min-width: 0;
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 11px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-raised);
 }
 .session-reader-composer:has(> textarea:focus-visible) {
@@ -575,6 +595,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  padding-block-start: 7px;
+  border-block-start: 1px solid var(--v2-border-border-muted);
 }
 
 /* 模型选择器本体在 gui-v2.css；这里只把它纳入输入区布局。 */
@@ -723,11 +745,11 @@
 
 .session-reader-send {
   flex: none;
-  margin-left: auto;
-  min-height: 33px;
-  padding-inline: 17px;
-  border: none;
-  border-radius: var(--v2-radius-pill);
+  margin-inline-start: auto;
+  min-height: 34px;
+  padding-inline: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
   font-weight: 600;
@@ -829,7 +851,10 @@
 
 .session-reader-send:disabled {
   cursor: default;
-  opacity: 0.6;
+  opacity: 1;
+  border-color: var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-muted);
 }
 
 /* provider / 受理失败：正文旁的常驻错误，不把输入区顶掉。 */

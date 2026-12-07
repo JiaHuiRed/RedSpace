@@ -155,33 +155,9 @@
   position: relative;
 }
 
-.session-reader-accessories > :is([data-component="reader-context"], .session-reader-background) {
-  position: static;
-}
-
 .session-reader-accessories .reader-context-popover {
-  inset-inline: auto var(--session-reader-inline-padding);
-  width: min(304px, 100%);
-}
-
-/* Wide readers can use the outer left gutter without shifting the composer. */
-@container gui-v2-split (min-width: 1560px) {
-  .gui-v2-split:not([data-pane]) .session-reader-accessories {
-    position: absolute;
-    grid-area: auto;
-    inset-inline-end: calc(100% + clamp(24px, 4cqi, 80px));
-    inset-block-end: 0;
-    flex-direction: column;
-  }
-
-  .gui-v2-split:not([data-pane]) .session-reader-accessories > :is([data-component="reader-context"], .session-reader-background) {
-    position: relative;
-  }
-
-  .gui-v2-split:not([data-pane]) .session-reader-accessories .reader-context-popover {
-    inset-inline: 0 auto;
-    width: 304px;
-  }
+  inset-inline: 0 auto;
+  width: min(304px, calc(100vw - 76px));
 }
 
 .session-reader-accessories .reader-context-trigger:hover,
@@ -444,8 +420,8 @@
   overflow: hidden;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-02);
-  box-shadow: var(--v2-elevation-floating);
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-raised);
 }
 
 .reader-capsules-bar {
@@ -455,6 +431,7 @@
   gap: 2px;
   padding: 7px 7px 6px;
   border-bottom: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-01);
 }
 
 .reader-capsules-tabs {
@@ -484,8 +461,9 @@
 }
 
 .reader-capsules-tabs button[aria-selected="true"] {
-  background: var(--v2-background-bg-layer-03);
+  background: var(--v2-workbench-brand-wash);
   color: var(--v2-text-text-base);
+  box-shadow: inset 0 -2px var(--v2-workbench-brand);
   font-weight: 600;
 }
 
@@ -949,9 +927,8 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 3px 8px;
-  padding: 6px 9px;
-  border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  padding: 8px 2px 2px;
+  border-block-start: 1px solid var(--v2-border-border-muted);
   list-style: none;
   cursor: pointer;
 }
@@ -981,7 +958,8 @@
 
 .reader-turn-cost--primary strong {
   color: var(--v2-text-text-base);
-  font-size: var(--v2-type-title);
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .reader-turn-stats-model {

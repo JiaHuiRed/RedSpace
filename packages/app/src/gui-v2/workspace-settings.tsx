@@ -20,7 +20,7 @@ import { t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
-import { SettingsSouls } from "./workspace-settings-souls"
+import { SettingsCodePartners, SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
 import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
@@ -31,7 +31,7 @@ import { SettingsServers, type SettingsServersProps } from "./workspace-settings
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced" | "servers"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "partners" | "files" | "reminders" | "advanced" | "servers"
 
 const SETTINGS_GROUPS = [
   {
@@ -39,6 +39,7 @@ const SETTINGS_GROUPS = [
     items: [
       { value: "general", label: "settings.tab.general", icon: "settings-gear" },
       { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
+      { value: "partners", label: "settings.partners.tab", icon: "code-lines" },
       { value: "files", label: "settings.files.tab", icon: "file-tree" },
     ],
   },
@@ -370,7 +371,12 @@ function SettingsDialog(
   }))
   const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
     const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
-      group.items.map((item) => ({ section: item.value, title: t(item.label), pane: t(item.label), aliases: t(group.title) })),
+      group.items.map((item) => ({
+        section: item.value,
+        title: t(item.label),
+        pane: t(item.label),
+        aliases: item.value === "partners" ? `${t(group.title)} Code Soul 头像 avatar` : t(group.title),
+      })),
     )
     const row = (section: WorkspaceSettingsSection, title: string, aliases?: string) => {
       const pane = panes.find((entry) => entry.section === section)
@@ -449,7 +455,10 @@ function SettingsDialog(
       }}
     >
       <header class="gui-v2-settings-head">
-        <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        <div class="gui-v2-settings-brand">
+          <span class="gui-v2-settings-brand-icon" aria-hidden="true"><Icon name="settings-gear" /></span>
+          <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        </div>
         <label class="gui-v2-settings-search">
           <Icon name="magnifying-glass" />
           <input
@@ -565,6 +574,11 @@ function SettingsDialog(
               </Match>
               <Match when={props.section === "souls"}>
                 <SettingsSouls client={props.client!} />
+              </Match>
+              <Match when={props.section === "partners"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsCodePartners client={client} />}
+                </Show>
               </Match>
               <Match when={props.section === "files"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
