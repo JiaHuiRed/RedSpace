@@ -1,6 +1,7 @@
 import { expect, test, type Route } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
+import { openAdvancedSettings, returnToV1FromSettings } from "./gui-v2-settings.fixture"
 
 test.use({ trace: "off" })
 
@@ -457,18 +458,24 @@ test("a new draft typed before the debounce crosses the V1 handoff back to the s
   const editor = page.locator('textarea[data-slot="draft"]')
   await expect(editor).toBeVisible()
 
-  // No wait for the 200ms draft debounce: fill and ask to return immediately.
-  await editor.fill(draft)
   const origin = new URL(page.url()).hash
   const dialog = page.locator('[data-slot="v2-handoff"]')
-  await page.locator('[data-action="return-v1"]').click()
+  await openAdvancedSettings(page)
+  // The native settings modal blocks user typing behind it. In the fixture,
+  // deliver the final input and fallback click in one browser task so this
+  // still exercises the undebounced draft, not a persisted one.
+  await editor.evaluate((node: HTMLTextAreaElement, text) => {
+    node.value = text
+    node.dispatchEvent(new Event("input", { bubbles: true }))
+    document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
+  }, draft)
   await expect(dialog).toBeVisible()
   await dialog.locator('[data-action="handoff-stay"]').click()
   await expect(dialog).toHaveCount(0)
   await expect(page).toHaveURL(new RegExp(`/v2\\.html#code/${fixture.project.id}/new$`))
   await expect(editor).toHaveValue(draft)
 
-  await page.locator('[data-action="return-v1"]').click()
+  await returnToV1FromSettings(page)
   await expect(dialog).toBeVisible()
   await page.evaluate(() => {
     const original = Storage.prototype.setItem
@@ -549,7 +556,7 @@ test("an accepted send with an unknown receipt reconciles its original IDs throu
   // in-memory draft must be reported as handoff facts.
   const next = `next draft ${crypto.randomUUID()}`
   await editor.fill(next)
-  await page.locator('[data-action="return-v1"]').click()
+  await returnToV1FromSettings(page)
   const dialog = page.locator('[data-slot="v2-handoff"]')
   await expect(dialog).toBeVisible()
   await dialog.locator('[data-action="handoff-return"]').click()
@@ -606,7 +613,7 @@ test("a verified session with no local work returns directly to the same V1 sess
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
   await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
-  await page.locator('[data-action="return-v1"]').click()
+  await returnToV1FromSettings(page)
   await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`), { timeout: 30_000 })
   await expect(page.locator('[data-slot="v2-handoff-notice"]')).toHaveCount(0)
 })

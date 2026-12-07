@@ -924,9 +924,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             >
               办公室
             </button>
-            <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
-              {t("return")}
-            </button>
             {props.windowControls}
           </div>
         </header>
@@ -997,6 +994,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
+          onReturnToLegacy={() => returnToV1()}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           expanded={railOpen()}

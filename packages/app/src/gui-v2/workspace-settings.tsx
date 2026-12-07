@@ -29,7 +29,7 @@ import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSele
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
@@ -41,6 +41,7 @@ const SETTINGS_SECTIONS = [
   { value: "code", label: "settings.code.title", icon: "terminal" },
   { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
   { value: "reminders", label: "settings.reminders", icon: "bullet-list" },
+  { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
 ] as const
 
 const SCHEME_LABELS = {
@@ -58,7 +59,8 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "models" ||
     value === "appearance" ||
     value === "general" ||
-    value === "reminders"
+    value === "reminders" ||
+    value === "advanced"
   )
     return value
   return "general"
@@ -71,7 +73,12 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
 type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate">
 
 export function WorkspaceSettings(
-  props: DesktopUpdates & { client?: OpencodeClient; expanded: boolean; closeRail: () => void },
+  props: DesktopUpdates & {
+    client?: OpencodeClient
+    expanded: boolean
+    closeRail: () => void
+    onReturnToLegacy?: () => void
+  },
 ) {
   setWorkspaceKeybinds("loading")
   onCleanup(() => setWorkspaceKeybinds(undefined))
@@ -81,7 +88,7 @@ export function WorkspaceSettings(
   const open = (target: WorkspaceSettingsSection, connect = false) => {
     props.closeRail()
     setConnectIntent(connect)
-    setSection(target)
+    setSection(target === "advanced" && !props.onReturnToLegacy ? "general" : target)
   }
 
   onMount(() => {
@@ -120,6 +127,7 @@ export function WorkspaceSettings(
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
+                onReturnToLegacy={props.onReturnToLegacy}
                 onClose={() => setSection(undefined)}
               />
             )}
@@ -335,6 +343,7 @@ function SettingsDialog(
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
+    onReturnToLegacy?: () => void
     onClose: () => void
   },
 ) {
@@ -372,7 +381,7 @@ function SettingsDialog(
       </header>
       <div class="gui-v2-settings-layout">
         <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>
-          <For each={SETTINGS_SECTIONS}>
+          <For each={SETTINGS_SECTIONS.filter((item) => item.value !== "advanced" || props.onReturnToLegacy)}>
             {(item) => (
               <button
                 type="button"
@@ -430,6 +439,23 @@ function SettingsDialog(
             </Match>
             <Match when={props.section === "models"}>
               <ModelsSection client={props.client} />
+            </Match>
+            <Match when={props.section === "advanced" && props.onReturnToLegacy}>
+              <SettingsPanel title={t("settings.advanced.title")} slot="settings-advanced">
+                <SettingsGroup>
+                  <SettingsRow label={t("settings.advanced.interface")} hint={t("settings.advanced.interfaceDescription")}>
+                    <SettingsButton
+                      action="return-v1"
+                      onClick={() => {
+                        dialog.close()
+                        props.onReturnToLegacy?.()
+                      }}
+                    >
+                      {t("return")}
+                    </SettingsButton>
+                  </SettingsRow>
+                </SettingsGroup>
+              </SettingsPanel>
             </Match>
           </Switch>
         </section>

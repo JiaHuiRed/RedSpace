@@ -19,6 +19,7 @@ export const ReaderReflow = createContext<(hold: (change: () => void) => void) =
 
 type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate"> & {
   onToggleTerminal?: () => void
+  onReturnToLegacy?: () => void
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
@@ -405,6 +406,7 @@ function RailBody(props: RailProps) {
           </Show>
         </div>
         <WorkspaceSettings
+          onReturnToLegacy={props.onReturnToLegacy}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}

@@ -687,13 +687,6 @@ body {
     gap: 6px;
   }
 }
-@media (max-width: 440px) {
-  .gui-v2-header-end [data-action="return-v1"] {
-    padding-inline: 7px;
-  }
-}
-
-
 .gui-v2-reminder {
   display: flex;
   align-items: center;

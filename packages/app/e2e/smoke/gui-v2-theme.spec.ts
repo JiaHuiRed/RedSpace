@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
+import { openAdvancedSettings } from "./gui-v2-settings.fixture"
 
 async function followsSurface(element: Locator) {
   await expect(element).toBeVisible()
@@ -165,4 +166,29 @@ test("home follows its palette in warm RedCode, cream, green and deep blue", asy
     }
   }
   expect(colors.size).toBe(4)
+})
+
+test("the top bar keeps Office, and the V1 escape hatch lives in Advanced settings", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await page.setViewportSize({ width: 1280, height: 780 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  const header = page.locator(".gui-v2-header")
+  await expect(header.locator('[data-action="office"]')).toBeVisible()
+  await expect(header.locator('[data-action="return-v1"]')).toHaveCount(0)
+  if (process.env.REDCODE_E2E_CAPTURE_HEADER_D === "1") {
+    await header.screenshot({ path: info.outputPath("RedSpace-header-D.png"), animations: "disabled" })
+  }
+  const settings = await openAdvancedSettings(page)
+  const pane = settings.locator('[data-slot="settings-advanced"]')
+  await expect(pane.getByRole("button", { name: "返回 V1" })).toBeVisible()
+  if (process.env.REDCODE_E2E_CAPTURE_HEADER_D === "1") {
+    await settings.screenshot({ path: info.outputPath("RedSpace-advanced.png"), animations: "disabled" })
+  }
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+  await page.setViewportSize({ width: 390, height: 740 })
+  const narrow = await openAdvancedSettings(page)
+  await expect(narrow.locator('[data-action="return-v1"]')).toBeVisible()
+  await expect(page.locator('[data-slot="v2-handoff"]')).toHaveCount(0)
 })
