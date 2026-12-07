@@ -101,3 +101,135 @@ test("renaming a companion patches once and updates the row", async ({ page }) =
   expect((calls[0]!.body as { name?: string }).name).toBe("Aster Prime")
   await expect(row.locator(".gui-v2-item-title")).toHaveText("Aster Prime")
 })
+
+test("the row menu saves notes with the preferred name, pauses and finishes onboarding, and removes a local avatar", async ({
+  page,
+}) => {
+  const calls: Call[] = []
+  const preferred =
+    "<!-- redspace:preferred-name -->\nPreferred name: 小敏\n<!-- /redspace:preferred-name -->"
+  const profile = {
+    id: "comp_a",
+    name: "Aster",
+    soulID: "aster-soul",
+    directory: "C:/RedCode/companions/comp_a",
+    createdAt: 1,
+    files: 2,
+    warnings: [] as string[],
+    timezone: "UTC",
+    needsSetup: false,
+  }
+  const state = { user: `${preferred}\n\n旧备注`, introduction: "active" }
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: [],
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/companion",
+    (route) => json(route, [profile]),
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/companion/comp_a",
+    async (route) => {
+      if (route.request().method() !== "GET") {
+        const body = route.request().postDataJSON() as { introduction?: string; user?: string }
+        calls.push({ method: route.request().method(), path: "/companion/comp_a", body })
+        if (body.introduction) state.introduction = body.introduction
+        if (typeof body.user === "string") state.user = body.user
+      }
+      return json(route, {
+        profile: { ...profile, introduction: state.introduction },
+        user: state.user,
+        companionName: "",
+        userName: "",
+        avatar: "",
+        paths: { directory: profile.directory, user: "", identity: "", memory: "", soul: "" },
+      })
+    },
+  )
+
+  await page.goto("/v2.html#chat")
+  const row = page.locator('li[data-entry-id="comp_a"]')
+  await expect(row).toContainText("Aster")
+  const trigger = row.locator('[data-action="companion-menu"]')
+  // 保存成功或换头像后菜单会自己收起；引导按钮则让菜单留着。
+  const openMenu = async () => {
+    if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click()
+    await expect(row.locator('[data-slot="companion-user-notes"]')).toBeVisible()
+  }
+  const openPartnerCard = async () => {
+    await page.locator('[data-action="open-settings"]').click()
+    await page.locator('[data-section="souls"]').click()
+    return page.locator('[data-slot="companion-grid"] [data-companion="comp_a"]')
+  }
+
+  // 备注走整份 USER.md：称呼块原样保留，也不随备注一起提交 userName。
+  await openMenu()
+  const notes = row.locator('[data-slot="companion-user-notes"]')
+  const save = row.locator('[data-action="companion-user-save"]')
+  await expect(notes).toHaveValue("旧备注")
+  await expect(save).toBeDisabled()
+  await notes.fill("新的备注")
+  await save.click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.method).toBe("PATCH")
+  expect(calls[0]!.body).toEqual({ user: `${preferred}\n\n新的备注` })
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+
+  // 菜单打开后 USER.md 在别处被改过：保存前重读对不上，拦下且不发请求。
+  await openMenu()
+  state.user = `${preferred}\n\n别处改过了`
+  await notes.fill("我的备注")
+  await save.click()
+  await expect(row.locator('[data-slot="companion-menu-error"]')).toBeVisible()
+  expect(calls).toHaveLength(1)
+
+  // 引导：进行中可暂停；暂停后仍可完成；完成后整段消失。
+  const pause = row.locator('[data-action="companion-introduction-pause"]')
+  await expect(pause).toBeVisible()
+  await pause.click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect(calls[1]!.body).toEqual({ introduction: "paused" })
+  await expect(pause).toHaveCount(0)
+  await row.locator('[data-action="companion-introduction-complete"]').click()
+  await expect.poll(() => calls.length).toBe(3)
+  expect(calls[2]!.body).toEqual({ introduction: "complete" })
+  await expect(row.locator('[data-slot="companion-introduction"]')).toHaveCount(0)
+
+  // 本机没有头像时菜单里没有「移除」；选一张后才有。
+  const remove = row.locator('[data-action="companion-avatar-remove"]')
+  await expect(remove).toHaveCount(0)
+  await row.locator('[data-slot="companion-avatar-input"]').evaluate(async (field) => {
+    const input = field as HTMLInputElement
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 256
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#1452cd"
+    ctx.fillRect(0, 0, 256, 256)
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+    const files = new DataTransfer()
+    files.items.add(new File([blob!], "avatar.png", { type: "image/png" }))
+    input.files = files.files
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  let card = await openPartnerCard()
+  await expect(card.locator(".gui-v2-companion-card-avatar img")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator(".gui-v2-settings")).toBeHidden()
+
+  // 移除写的是设置页读的同一份本机头像：卡片回到首字母，入口跟着消失。
+  await openMenu()
+  await expect(remove).toBeVisible()
+  await remove.click()
+  await expect(trigger).toHaveAttribute("aria-expanded", "false")
+  await openMenu()
+  await expect(remove).toHaveCount(0)
+  card = await openPartnerCard()
+  await expect(card.locator(".gui-v2-companion-card-avatar img")).toHaveCount(0)
+  await expect(card.locator('[data-action="companion-avatar-remove"]')).toHaveCount(0)
+  expect(calls).toHaveLength(3)
+})

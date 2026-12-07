@@ -5,6 +5,24 @@ import { fixture, pageMessages } from "./session-timeline.fixture"
 const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 
+function json(body: unknown, status = 200) {
+  return {
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body ?? null),
+  }
+}
+
+const patch = (file: string, line: string) => [
+  `diff --git a/${file} b/${file}`,
+  "@@ -1 +1,2 @@",
+  "-old line",
+  `+${line}`,
+  `+${line} again`,
+  "",
+].join("\n")
+
 test("the file tree opens from the rail button, shows a file, and closes again", async ({ page }, info) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route(api("/file"), (route) => {
@@ -52,4 +70,79 @@ test("the file tree opens from the rail button, shows a file, and closes again",
   await rail.click()
   await expect(page.locator('[data-component="project-panel"]')).toHaveCount(0)
   await expect(rail).toHaveAttribute("aria-pressed", "false")
+})
+
+test("the changes tab offers a default-branch comparison only off the default branch and diffs in that directory", async ({
+  page,
+}) => {
+  const requests: URL[] = []
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  // 外壳当前目录一路带到 git 信息与两种 diff；mock 兜底给的是 main/main。
+  await page.route(api("/vcs"), (route) => {
+    requests.push(new URL(route.request().url()))
+    return route.fulfill(json({ branch: "feature/x", default_branch: "main" }))
+  })
+  await page.route(api("/vcs/diff"), (route) => {
+    const url = new URL(route.request().url())
+    requests.push(url)
+    const branch = url.searchParams.get("mode") === "branch"
+    const file = branch ? "branch.ts" : "worktree.ts"
+    return route.fulfill(
+      json([{ file, patch: patch(file, branch ? "branch line" : "worktree line"), additions: 2, deletions: 1, status: "modified" }]),
+    )
+  })
+
+  const session = fixture.sessions[0]!
+  await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+  await page.locator('[data-action="rail-project"]').click()
+  await page.locator('[data-action="project-panel-tab-changes"]').click()
+
+  const panel = page.locator('[data-component="project-panel"]')
+  const scope = panel.locator('[data-slot="change-scope"]')
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
+  await expect(scope.locator('option[value="branch"]')).toHaveCount(1)
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
+
+  await scope.selectOption("branch")
+  // 换来源后列表来自 mode=branch，旧行不留在原地。
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toBeVisible()
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toHaveCount(0)
+  await panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]').click()
+  await expect(panel.locator('[data-slot="diff"]')).toContainText("branch line")
+
+  // 两次读取都按当前目录、且只走 git / branch 两种模式，不落到会话快照。
+  expect(requests.find((url) => url.pathname === "/vcs")!.searchParams.get("directory")).toBe(fixture.directory)
+  const diffs = requests.filter((url) => url.pathname === "/vcs/diff")
+  expect(diffs.map((url) => url.searchParams.get("mode")).sort()).toEqual(["branch", "git"])
+  expect(diffs.every((url) => url.searchParams.get("directory") === fixture.directory)).toBe(true)
+  expect(requests.some((url) => url.pathname.startsWith("/session/"))).toBe(false)
+
+  // 回到工作树来源，列表跟着换回去。
+  await scope.selectOption("worktree")
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
+})
+
+test("a default branch or a missing git answer keeps the comparison out of the changes tab", async ({ page }) => {
+  const modes: (string | null)[] = []
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/vcs"), (route) =>
+    route.fulfill(json({ branch: "main", default_branch: "main" })),
+  )
+  await page.route(api("/vcs/diff"), (route) => {
+    modes.push(new URL(route.request().url()).searchParams.get("mode"))
+    return route.fulfill(json([]))
+  })
+
+  const session = fixture.sessions[0]!
+  await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+  await page.locator('[data-action="rail-project"]').click()
+  await page.locator('[data-action="project-panel-tab-changes"]').click()
+
+  const panel = page.locator('[data-component="project-panel"]')
+  const scope = panel.locator('[data-slot="change-scope"]')
+  await expect(panel.locator('[data-slot="changes-empty"]')).toBeVisible()
+  await expect(scope).toHaveValue("worktree")
+  await expect(scope.locator('option[value="branch"]')).toHaveCount(0)
+  expect(modes).toEqual(["git"])
 })

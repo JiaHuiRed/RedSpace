@@ -51,6 +51,12 @@ export function ProviderConnectOverlay(props: {
   const [code, setCode] = createSignal("")
   const [apiKey, setApiKey] = createSignal("")
   const [formError, setFormError] = createSignal<string>()
+  // Read once, during setup. In dev builds every read of this prop creates a memo owned
+  // by whatever scope performs the read: after an await that is no scope at all, so the
+  // memo outlives this overlay and re-runs against the closed <Show> accessor when the
+  // overlay unmounts. Solid dev throws there, which cuts the parent's onConnected short
+  // and leaves the overlay on screen. The value only decides where the directory starts.
+  const requestedProviderID = props.providerID
 
   let alive = true
   let flow = 0
@@ -114,14 +120,14 @@ export function ProviderConnectOverlay(props: {
         .filter((provider) => provider?.id && !connected.has(provider.id))
         .map((provider) => ({ id: provider.id, name: provider.name || provider.id }))
       setDirectory(entries)
-      if (props.providerID) {
-        const target = entries.find((provider) => provider.id === props.providerID)
-        await begin(target ?? { id: props.providerID, name: props.providerID })
+      if (requestedProviderID) {
+        const target = entries.find((provider) => provider.id === requestedProviderID)
+        await begin(target ?? { id: requestedProviderID, name: requestedProviderID })
       }
     } catch {
       if (!alive) return
-      if (props.providerID) {
-        await begin({ id: props.providerID, name: props.providerID })
+      if (requestedProviderID) {
+        await begin({ id: requestedProviderID, name: requestedProviderID })
         return
       }
       setDirectoryFailed(true)
