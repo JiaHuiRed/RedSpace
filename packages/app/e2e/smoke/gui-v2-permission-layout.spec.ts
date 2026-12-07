@@ -4,7 +4,13 @@ import { fixture } from "./session-timeline.fixture"
 
 test("a long running transcript leaves the complete external-directory decision visible", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 780 })
-  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  const cdp = await page.context().newCDPSession(page)
+  const transparency = (value: string) => cdp.send("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: "dark" },
+    { name: "prefers-reduced-motion", value: "reduce" },
+    { name: "prefers-reduced-transparency", value },
+  ] })
+  await transparency("no-preference")
   await page.addInitScript(() => {
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     localStorage.setItem("redcode-theme-id", "yuqi")
@@ -45,6 +51,7 @@ test("a long running transcript leaves the complete external-directory decision 
   const editor = reader.locator('textarea[data-slot="draft"]')
   await expect(main).toHaveAttribute("data-wallpaper", "")
   await expect(permission).toBeVisible()
+  await expect(permission).toHaveCSS("backdrop-filter", /blur/)
   await expect(editor).toBeVisible()
   await editor.fill("保留这条草稿，先处理权限。")
   const viewport = reader.locator('[data-slot="viewport"]')
@@ -66,6 +73,9 @@ test("a long running transcript leaves the complete external-directory decision 
     await expect(editor).toBeInViewport({ ratio: 1 })
     expect(await controls.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThan(2)
   }
+  await transparency("reduce")
+  await expect(permission).toHaveCSS("backdrop-filter", "none")
+  for (const target of fullyVisible) await expect(target).toBeInViewport({ ratio: 1 })
   await permission.locator('[data-action="permission-reject"]').click()
   await expect(permission).toHaveCount(0)
   expect(replies).toEqual([{ reply: "reject" }])
