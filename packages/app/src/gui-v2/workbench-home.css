@@ -240,7 +240,7 @@
   grid-area: usage;
   min-width: 0;
   container-type: inline-size;
-  align-self: stretch;
+  align-self: start;
 }
 .workbench-home:not(:has(.workbench-home-usage)) {
   grid-template-columns: minmax(0, 1fr);

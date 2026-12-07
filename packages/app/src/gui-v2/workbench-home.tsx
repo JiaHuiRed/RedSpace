@@ -8,7 +8,6 @@ import type { WorkspaceEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
 import { filterWorkspaceCatalog } from "./workspace-catalog"
 import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
-import { WorkbenchHomeBoard } from "./workbench-home-board"
 import { WorkbenchHomeImages } from "./workbench-home-images"
 import { WorkbenchUsage } from "./workbench-home-usage"
 import {
@@ -327,12 +326,6 @@ export function WorkbenchHome(props: {
         <Show when={project()}>
           {(owner) => (
             <Show when={owner().id !== "global" && usableDirectory(owner().directory)}>
-              <WorkbenchHomeBoard
-                client={props.client}
-                project={owner()}
-                eventSource={props.eventSource}
-                onUnauthorized={props.onUnauthorized}
-              />
               <WorkbenchHomeImages
                 client={props.client}
                 projectID={owner().id}
