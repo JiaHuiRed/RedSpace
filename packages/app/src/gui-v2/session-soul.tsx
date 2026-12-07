@@ -2,6 +2,7 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
+import { codeSoulRoster } from "./code-soul-roster"
 import "./session-soul.css"
 
 /**
@@ -154,7 +155,7 @@ export function SessionSoul(props: SessionSoulProps) {
   const eligible = createMemo(() => {
     const load = ready()
     if (!load?.bound) return []
-    return load.souls.filter((soul) => !load.bound!.has(soul.id))
+    return codeSoulRoster(load.souls, load.bound)
   })
   const currentSoul = createMemo(() => {
     const id = props.current

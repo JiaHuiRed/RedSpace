@@ -59,7 +59,7 @@
 }
 .office-scene {
   display: grid;
-  grid-template-columns: 2fr 1fr;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   margin-block: 12px;
   border: 4px solid #17132a;
   box-shadow: inset 0 8px #ffffff11;
@@ -69,7 +69,17 @@
   padding: 18px;
   display: grid;
   gap: 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  align-content: start;
+  min-width: 0;
+  max-height: min(60dvh, 430px);
+  overflow-y: auto;
+}
+
+.office-roster-empty {
+  grid-column: 1 / -1;
+  margin: 10px 0;
+  color: #ddd1ed;
 }
 .office-desk {
   display: grid;
@@ -135,10 +145,7 @@
 .office-desk-name {
   font-size: 16px;
   font-weight: 700;
-}
-.office-desk-name small {
-  font-size: 11px;
-  margin-inline-start: 6px;
+  overflow-wrap: anywhere;
 }
 .office-state {
   font-size: 12px;
@@ -230,6 +237,7 @@
   .office-desks {
     padding: 7px;
     gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 76px), 1fr));
   }
   .office-desk {
     padding: 4px;

@@ -24,6 +24,7 @@ function silentWav() {
 
 test("Office shares one event transport, links verified sessions, and keeps keyboard focus", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)
     let emit: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -62,6 +63,11 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   const chatDirectory = "C:/RedCode/Karina"
   const companionID = "local_companion_17"
   const worktree = "C:/RedCode/SmokeProject-side"
+  const soul = (id: string, displayName: string) => ({ id, name: id, displayName, commitPrefix: "" })
+  let roster = [
+    soul("zhiwei", "知微"), soul("studio", "美术工坊"), soul("forge", "构建工程师"),
+    soul("other", "叫 Other 的员工"), soul("tuner", "调音员"), soul("karina", "敏敏"),
+  ]
   const sessions = [
     { ...first!, soul: "zhiwei", title: "正在构建" },
     { ...second!, soul: "zhiwei", directory: worktree, title: "等待授权" },
@@ -83,7 +89,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
       title: "小厨房排班",
     },
     { ...first!, id: "ses_foreign", projectID: "other-project", soul: "zhiwei", title: "不属于工作区" },
-    { ...first!, id: "ses_unknown", title: "其他会话样例" },
+    { ...first!, id: "ses_unknown", soul: "retired", title: "旧身份会话" },
   ]
   await mockRedCodeServer(page, {
     ...fixture,
@@ -91,6 +97,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     pageMessages,
     sessions,
   })
+  await page.route((url) => url.pathname === "/soul", (route) => route.fulfill({ json: roster }))
   await page.route(
     (url) => url.pathname === "/companion",
     (route) =>
@@ -141,14 +148,18 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   const office = page.getByRole("dialog", { name: "办公室" })
   await expect(office).toBeVisible()
   await expect(office.getByRole("button", { name: "关闭办公室" })).toBeFocused()
-  await expect(office.locator(".office-desk")).toHaveCount(4)
+  await expect(office.locator(".office-desk")).toHaveCount(5)
   const zhiwei = office.getByRole("button", { name: /知微/ })
-  const karina = office.getByRole("button", { name: /敏敏/ })
   await expect(zhiwei).toContainText("等你确认")
-  await expect(karina).toContainText("工作中")
-  await expect(office.getByRole("button", { name: /雨琦/ })).toContainText("未同步")
+  await expect(office.getByRole("button", { name: /美术工坊/ })).toContainText("空闲")
+  await expect(office.getByRole("button", { name: /敏敏/ })).toHaveCount(0)
+  await expect(office.locator('.office-desk[data-soul-id="other"]')).toContainText("空闲")
   expect(await zhiwei.locator("i").evaluate((el) => getComputedStyle(el).animationName)).toBe("none")
   await office.screenshot({ path: info.outputPath("office-overview.png") })
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(office.locator(".office-desk")).toHaveCount(5)
+  expect(await office.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await page.setViewportSize({ width: 1280, height: 800 })
   await zhiwei.click()
   await expect(office.locator(".office-list a").first()).toHaveText("等你确认等待授权")
   await expect(office.getByText("不属于工作区")).toHaveCount(0)
@@ -175,11 +186,19 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await page.evaluate(() => (window as Window & { officeDisconnect?: () => void }).officeDisconnect?.())
   await expect(zhiwei).toContainText("未同步", { timeout: 2_000 })
   await expect(zhiwei).toContainText("等你确认")
+  // Code roster changes are reflected without changing the set of office cameras.
+  await office.getByRole("button", { name: /美术工坊/ }).click()
+  roster = roster.filter((item) => item.id !== "studio").concat(soul("new-tester", "新来的测试员"))
+  await office.locator('[data-action="office-refresh"]').click()
+  await expect(office.getByRole("button", { name: /美术工坊/ })).toHaveCount(0)
+  await expect(office.getByRole("button", { name: /新来的测试员/ })).toContainText("空闲")
+  await expect(office.getByRole("button", { name: /其他会话/ })).toHaveAttribute("aria-pressed", "true")
   await page.keyboard.press("Escape")
   await expect(office).toHaveCount(0)
   await expect(trigger).toBeFocused()
   await trigger.click()
-  await karina.click()
+  await office.getByRole("button", { name: /其他会话/ }).click()
+  await expect(office.getByRole("link", { name: /旧身份会话/ })).toBeVisible()
   await expect(office.getByRole("link", { name: /小厨房排班/ })).toHaveAttribute(
     "href",
     `#chat/${companionID}/ses_chat`,

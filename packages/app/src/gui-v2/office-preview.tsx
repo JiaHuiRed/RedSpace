@@ -1,7 +1,8 @@
 import type { Event, OpencodeClient, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { deskFor, desks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { deskFor, officeDesks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
 import {
   compareSessions,
@@ -23,7 +24,7 @@ type Slice = {
   attention: AttentionRequests
   ready: boolean
 }
-type Entry = { row: Session; owner: Scope; state: OfficeState; desk: OfficeDesk }
+type Entry = { row: Session; owner: Scope; state: OfficeState; desk: string | null }
 type Props = {
   client?: OpencodeClient
   eventSource?: WorkspaceEventSource
@@ -50,16 +51,20 @@ function empty(): Slice {
 export default function OfficePreview(props: Props) {
   let dialog!: HTMLDialogElement
   const [camera, setCamera] = createSignal<"room" | "fridge">("room")
-  const [selected, select] = createSignal<OfficeDesk>()
+  const [selected, select] = createSignal<string | null>()
+  const [refresh, setRefresh] = createSignal<() => void>()
+  const [loading, setLoading] = createSignal(true)
   const [data, setData] = createSignal<{
     scopes: Scope[]
     slices: Map<string, Slice>
-    souls: Map<string, string>
+    desks: OfficeDesk[]
+    rosterOK: boolean
     companionsOK: boolean
   }>({
     scopes: [],
     slices: new Map(),
-    souls: new Map(),
+    desks: [],
+    rosterOK: false,
     companionsOK: false,
   })
 
@@ -76,8 +81,11 @@ export default function OfficePreview(props: Props) {
     let run: AbortController | undefined
     const fetching = new Map<string, AbortSignal>()
     let queued: { event: Event; directory: string }[] | undefined
-    setData({ scopes: [], slices: new Map(), souls: new Map(), companionsOK: false })
-    if (!sdk || !source) return
+    setData({ scopes: [], slices: new Map(), desks: [], rosterOK: false, companionsOK: false })
+    if (!sdk || !source) {
+      setLoading(false)
+      return
+    }
     async function resolveRoot(owner: Scope, id: string, signal: AbortSignal) {
       if (!sdk) return
       const seen = new Set<string>()
@@ -105,6 +113,7 @@ export default function OfficePreview(props: Props) {
     function load() {
       if (!sdk || lifetime.signal.aborted) return
       run?.abort()
+      setLoading(true)
       const controller = new AbortController()
       run = controller
       const events: typeof queued = []
@@ -120,12 +129,13 @@ export default function OfficePreview(props: Props) {
           ].map((directory) => ({ id: project.id, directory, chat: false }))
         : []
       void (async () => {
-        const profiles = await sdk.companion
-          .list({ signal: controller.signal, throwOnError: true })
-          .then((r) => r.data ?? [])
-          .catch(() => undefined)
+        const options = { signal: controller.signal, throwOnError: true } as const
+        const [profiles, souls] = await Promise.all([
+          sdk.companion.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
+          sdk.soul.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
+        ])
         if (!owns()) return
-        const souls = new Map((profiles ?? []).map((p) => [p.id, p.soulID]))
+        const roster = profiles && souls ? officeDesks(codeSoulRoster(souls, new Set(profiles.map((p) => p.soulID)))) : undefined
         const scopes = [
           ...code,
           ...(profiles ?? [])
@@ -172,7 +182,14 @@ export default function OfficePreview(props: Props) {
           }),
         )
         if (!owns()) return
-        setData({ scopes, slices: new Map(items), souls, companionsOK: !!profiles })
+        setData((old) => ({
+          scopes,
+          slices: new Map(items),
+          desks: roster ?? old.desks,
+          rosterOK: roster !== undefined,
+          companionsOK: profiles !== undefined,
+        }))
+        setLoading(false)
         queued = undefined
         for (const { event, directory } of events) apply(event, directory)
       })()
@@ -293,23 +310,35 @@ export default function OfficePreview(props: Props) {
     }
     const stop = source.listenGlobal(apply, load, () => {
       run?.abort()
+      setLoading(false)
       queued = undefined
       setData((old) => ({
         ...old,
         companionsOK: false,
+        rosterOK: false,
         slices: new Map([...old.slices].map(([key, slice]) => [key, { ...slice, ready: false }])),
       }))
     })
+    setRefresh(() => load)
     load()
     onCleanup(() => {
+      setRefresh(undefined)
       lifetime.abort()
       run?.abort()
       stop()
     })
   })
 
+  const desks = () => data().desks
+  const codeIDs = createMemo(() => new Set(desks().map((desk) => desk.id)))
+  const selectedDesk = () => desks().find((desk) => desk.id === selected())
+  createEffect(() => {
+    const id = selected()
+    if (typeof id === "string" && data().rosterOK && !codeIDs().has(id)) select(null)
+  })
   const entries = createMemo(() => {
-    const { scopes, slices, souls } = data()
+    const { scopes, slices } = data()
+    const ids = codeIDs()
     return scopes
       .flatMap((owner): Entry[] => {
         const slice = slices.get(scopeKey(owner))
@@ -328,19 +357,34 @@ export default function OfficePreview(props: Props) {
         return slice.rows.map((row) => ({
           row,
           owner,
-          desk: deskFor(row, souls),
+          desk: deskFor(row, ids),
           state: officeState(row.id, statuses, attention, slice.ready),
         }))
       })
       .sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || compareSessions(a.row, b.row))
   })
+  const codeReady = () => {
+    const { rosterOK, scopes, slices } = data()
+    const code = scopes.filter((scope) => !scope.chat)
+    return rosterOK && code.length > 0 && code.every((scope) => slices.get(scopeKey(scope))?.ready)
+  }
   const ready = () =>
-    data().companionsOK && data().scopes.length > 0 && [...data().slices.values()].every((slice) => slice.ready)
-  const forDesk = (id: OfficeDesk) => entries().filter((entry) => entry.desk === id)
-  const deskState = (id: OfficeDesk): OfficeState => {
+    codeReady() && data().companionsOK && [...data().slices.values()].every((slice) => slice.ready)
+  const entriesByDesk = createMemo(() => {
+    const groups = new Map<string | null, Entry[]>()
+    for (const entry of entries()) {
+      const group = groups.get(entry.desk)
+      if (group) group.push(entry)
+      else groups.set(entry.desk, [entry])
+    }
+    return groups
+  })
+  const forDesk = (id: string | null) => entriesByDesk().get(id) ?? []
+  const deskState = (id: string | null): OfficeState => {
+    if (id !== null && !data().rosterOK) return "unknown"
     const active = forDesk(id).find((entry) => stateOrder[entry.state] < stateOrder.idle)
     if (active) return active.state
-    return ready() && (forDesk(id).length || [...data().souls.values()].includes(id)) ? "idle" : "unknown"
+    return (id === null ? ready() : codeReady()) ? "idle" : "unknown"
   }
 
   return (
@@ -355,7 +399,7 @@ export default function OfficePreview(props: Props) {
     >
       <div class="office-header">
         <div>
-          <small>REDSPACE / 01</small>
+          <small>REDSPACE / 02</small>
           <h2 id="office-title">办公室</h2>
         </div>
         <button type="button" class="office-control" aria-label="关闭办公室" autofocus onClick={props.onClose}>
@@ -379,17 +423,29 @@ export default function OfficePreview(props: Props) {
         >
           冰箱机位
         </button>
-        <span role="status">{ready() ? "● 已同步" : "○ 同步中／部分不可用"}</span>
+        <Show when={refresh()}>
+          {(reload) => (
+            <button type="button" class="office-control" data-action="office-refresh" onClick={() => reload()()} disabled={loading()}>
+              刷新
+            </button>
+          )}
+        </Show>
+        <span role="status">{loading() ? "○ 同步中" : ready() ? "● 已同步" : "○ 部分数据未同步"}</span>
       </div>
       <div class="office-scene" data-camera={camera()}>
         <Show when={camera() === "room"}>
           <div class="office-desks">
-            <For each={desks}>
+            <For each={desks()} fallback={
+              <p class="office-roster-empty">
+                {loading() ? "正在同步 Code 工位" : data().rosterOK ? "没有可用于 Code 的 Soul" : "未能同步 Code 工位"}
+              </p>
+            }>
               {(desk) => (
                 <button
                   type="button"
                   aria-pressed={selected() === desk.id}
                   class="office-desk"
+                  data-soul-id={desk.id}
                   data-state={deskState(desk.id)}
                   style={{ "--desk-color": desk.color }}
                   onClick={() => select(desk.id)}
@@ -397,10 +453,7 @@ export default function OfficePreview(props: Props) {
                   <span class="office-pixel" aria-hidden="true">
                     <i>{desk.icon}</i>
                   </span>
-                  <span class="office-desk-name">
-                    {desk.name}
-                    <small>{desk.duty}</small>
-                  </span>
+                  <span class="office-desk-name">{desk.name}</span>
                   <span class="office-state">{labels[deskState(desk.id)]}</span>
                 </button>
               )}
@@ -429,37 +482,35 @@ export default function OfficePreview(props: Props) {
         <button
           type="button"
           class="office-control"
-          aria-pressed={selected() === "other"}
-          onClick={() => select("other")}
+          aria-pressed={selected() === null}
+          onClick={() => select(null)}
         >
-          其他会话 · {forDesk("other").length}
+          其他会话 · {forDesk(null).length}
         </button>
-        <Show when={selected()} keyed>
-          {(id) => (
-            <div
-              class="office-list"
-              aria-label={id === "other" ? "其他会话" : `${desks.find((desk) => desk.id === id)?.name}的会话`}
+        <Show when={selected() !== undefined}>
+          <div
+            class="office-list"
+            aria-label={selectedDesk() ? `${selectedDesk()!.name}的会话` : "其他会话"}
+          >
+            <For
+              each={forDesk(selected() ?? null)}
+              fallback={<span>{deskState(selected() ?? null) === "unknown" ? "暂无可确认的会话" : "当前范围没有会话"}</span>}
             >
-              <For
-                each={forDesk(id)}
-                fallback={<span>{deskState(id) === "unknown" ? "暂无可确认的会话" : "当前范围没有会话"}</span>}
-              >
-                {(entry) => (
-                  <a
-                    href={workspaceHref(entry.owner.chat ? "chat" : "code", entry.owner.id, entry.row.id)}
-                    onClick={(event) => {
-                      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onClose()
-                    }}
-                  >
-                    <b>{labels[entry.state]}</b>
-                    <span>{entry.row.title}</span>
-                  </a>
-                )}
-              </For>
-            </div>
-          )}
+              {(entry) => (
+                <a
+                  href={workspaceHref(entry.owner.chat ? "chat" : "code", entry.owner.id, entry.row.id)}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onClose()
+                  }}
+                >
+                  <b>{labels[entry.state]}</b>
+                  <span>{entry.row.title}</span>
+                </a>
+              )}
+            </For>
+          </div>
         </Show>
-        <small>仅显示当前项目的已知工作树与本连接已配置的伙伴会话。</small>
+        <small>工位来自 Code 可用 Soul。当前项目已知工作树以外的会话不纳入 Code 状态；Chat 伙伴会话在「其他会话」。</small>
       </div>
     </dialog>
   )
