@@ -72,8 +72,8 @@ button.gui-v2-byline-avatar {
 .session-reader-row-head .session-reader-role {
   color: var(--v2-text-text-base);
   font-size: 12px;
-  letter-spacing: normal;
-  text-transform: none;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .session-reader-window-item > .session-reader-row[data-role="user"] {
   align-self: flex-end;

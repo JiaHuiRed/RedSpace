@@ -59,3 +59,31 @@ test("dark theme reaches the island, completion and session actions", async ({ p
   await page.locator('textarea[data-slot="draft"]').fill("/rev")
   await followsSurface(page.locator(".composer-completion"))
 })
+
+test("general and appearance share settings rows while preserving name and appearance controls", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  await page.locator('[data-action="open-settings"]').click()
+  const modal = page.locator(".gui-v2-settings")
+  const general = modal.locator('[data-slot="settings-general"]')
+  const appearance = modal.locator('[data-slot="settings-appearance"]')
+  const rows = '[data-component="settings-row"]'
+  await expect(general.locator(rows)).toHaveCount(2)
+  await general.getByRole("textbox").fill("横竖都清楚")
+  if (process.env.REDCODE_E2E_CAPTURE_SETTINGS === "1") {
+    await modal.screenshot({ path: info.outputPath("RedSpace-settings-dark.png"), animations: "disabled" })
+  }
+  await modal.locator('[data-section="appearance"]').click()
+  await expect(appearance.locator(rows)).toHaveCount(5)
+  await expect(appearance.getByRole("combobox")).toBeVisible()
+  await expect(appearance.getByRole("slider")).toBeVisible()
+  const light = appearance.locator('button[data-value="light"]')
+  await light.click()
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
+  await modal.locator('[data-section="general"]').click()
+  await expect(general.getByRole("textbox")).toHaveValue("横竖都清楚")
+  await page.setViewportSize({ width: 390, height: 740 })
+  expect(await general.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+})

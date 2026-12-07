@@ -25,6 +25,7 @@ import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds } from "./workspace-shortcuts"
+import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
@@ -465,27 +466,32 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
     }
   }
   return (
-    <div class="gui-v2-settings-section" data-slot="desktop-updates">
-      <h3>{t("desktop.update.title")}</h3>
-      <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void check()}>
-        {t("desktop.update.check")}
-      </button>
+    <SettingsPanel title={t("desktop.update.title")} slot="desktop-updates">
+      <SettingsGroup>
+        <SettingsRow label={t("desktop.update.check")}>
+          <SettingsButton action="check-desktop-update" disabled={busy()} onClick={() => void check()}>
+            {t("desktop.update.check")}
+          </SettingsButton>
+          <Show when={result()?.available && props.installDesktopUpdate}>
+            <SettingsButton action="install-desktop-update" disabled={busy()} onClick={() => void install()}>
+              {t("desktop.update.install")}
+            </SettingsButton>
+          </Show>
+        </SettingsRow>
+      </SettingsGroup>
       <Show when={result()}>
         {(checked) => (
-          <p role="status">
+          <p class="gui-v2-settings-note" role="status">
             {t(`desktop.update.${checked().status}`)} {checked().version}
           </p>
         )}
       </Show>
-      <Show when={result()?.available && props.installDesktopUpdate}>
-        <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void install()}>
-          {t("desktop.update.install")}
-        </button>
-      </Show>
       <Show when={installFailed()}>
-        <p role="alert">{t("desktop.update.installFailed")}</p>
+        <p class="gui-v2-settings-note" data-tone="warn" role="alert">
+          {t("desktop.update.installFailed")}
+        </p>
       </Show>
-    </div>
+    </SettingsPanel>
   )
 }
 
@@ -512,77 +518,55 @@ function GeneralSection(props: { desktop: boolean }) {
   }
   const name = () => workspaceProfile.displayName()
   return (
-    <div class="gui-v2-settings-section">
-      <h3>{language.t("settings.tab.general")}</h3>
-      <Show when={props.desktop}>
-        <div class="gui-v2-settings-row">
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.agent()}
-              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.general")}
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.permissions()}
-              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.approval")}
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.errors()}
-              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.error")}
-          </label>
-        </div>
-      </Show>
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.displayName.title")}</span>
-        <input
-          type="text"
-          maxlength="32"
-          value={name()}
-          placeholder={language.t("settings.general.row.displayName.placeholder")}
-          spellcheck={false}
-          onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
-        />
-        <small>{language.t("settings.general.row.displayName.description")}</small>
-      </label>
-      <div class="gui-v2-settings-row">
-        <span>{language.t("settings.general.row.avatar.title")}</span>
-        <div class="gui-v2-settings-avatar-row">
-          <span class="gui-v2-settings-avatar" aria-hidden="true">
-            <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
-              {(src) => <img src={src()} alt="" />}
-            </Show>
-          </span>
-          <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
-            {language.t("settings.general.action.upload")}
-          </button>
-          <Show when={workspaceProfile.avatar()}>
-            <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
-              {language.t("settings.general.action.remove")}
-            </button>
-          </Show>
+    <SettingsPanel title={language.t("settings.tab.general")} slot="settings-general">
+      <SettingsGroup>
+        <SettingsRow
+          label={language.t("settings.general.row.displayName.title")}
+          hint={language.t("settings.general.row.displayName.description")}
+        >
           <input
-            ref={fileInput}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            hidden
-            aria-label={language.t("settings.general.action.upload")}
-            onChange={(event) => {
-              readAvatar(event.currentTarget.files?.[0])
-              event.currentTarget.value = ""
-            }}
+            class="gui-v2-settings-input"
+            type="text"
+            aria-label={language.t("settings.general.row.displayName.title")}
+            maxlength="32"
+            value={name()}
+            placeholder={language.t("settings.general.row.displayName.placeholder")}
+            spellcheck={false}
+            onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
           />
-        </div>
-      </div>
+        </SettingsRow>
+        <SettingsRow
+          label={language.t("settings.general.row.avatar.title")}
+          hint={language.t("settings.general.row.avatar.description")}
+        >
+          <div class="gui-v2-settings-avatar-row">
+            <span class="gui-v2-settings-avatar" aria-hidden="true">
+              <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
+                {(src) => <img src={src()} alt="" />}
+              </Show>
+            </span>
+            <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
+              {language.t("settings.general.action.upload")}
+            </button>
+            <Show when={workspaceProfile.avatar()}>
+              <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
+                {language.t("settings.general.action.remove")}
+              </button>
+            </Show>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              aria-label={language.t("settings.general.action.upload")}
+              onChange={(event) => {
+                readAvatar(event.currentTarget.files?.[0])
+                event.currentTarget.value = ""
+              }}
+            />
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
       <Show when={error()}>
         {(message) => (
           <p class="gui-v2-settings-note" data-tone="warn" role="alert">
@@ -590,8 +574,35 @@ function GeneralSection(props: { desktop: boolean }) {
           </p>
         )}
       </Show>
-      <p class="gui-v2-settings-hint">{language.t("settings.general.row.avatar.description")}</p>
-    </div>
+      <Show when={props.desktop}>
+        <SettingsGroup>
+          <SettingsRow label={t("desktop.notify.general")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.general")}
+              checked={notifications.agent()}
+              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("desktop.notify.approval")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.approval")}
+              checked={notifications.permissions()}
+              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("desktop.notify.error")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.error")}
+              checked={notifications.errors()}
+              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      </Show>
+    </SettingsPanel>
   )
 }
 
@@ -599,50 +610,55 @@ function AppearanceSection() {
   const language = useLanguage()
   onMount(() => workspaceSettingsActions.loadThemes())
   return (
-    <div class="gui-v2-settings-section">
-      <h3>{language.t("settings.general.section.appearance")}</h3>
-      <div class="gui-v2-settings-row">
-        <span>{language.t("settings.general.row.colorScheme.title")}</span>
-        <SchemeStrip />
-      </div>
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.theme.title")}</span>
-        <select
-          value={workspaceTheme().themeId}
-          onChange={(event) => workspaceSettingsActions.setTheme(event.currentTarget.value)}
+    <SettingsPanel title={language.t("settings.general.section.appearance")} slot="settings-appearance">
+      <SettingsGroup>
+        <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
+          <SchemeStrip />
+        </SettingsRow>
+        <SettingsRow
+          label={language.t("settings.general.row.theme.title")}
+          hint={language.t("settings.general.row.theme.description")}
         >
-          <For each={workspaceTheme().themes}>{(theme) => <option value={theme.id}>{theme.name}</option>}</For>
-        </select>
-        <small>{language.t("settings.general.row.theme.description")}</small>
-      </label>
-      <ImageRow
-        label={language.t("settings.general.row.chatBackground.title")}
-        value={workspaceAppearance().chatBackground}
-        onPick={(value) => workspaceSettingsActions.setChatBackground(value)}
-        onRemove={() => workspaceSettingsActions.setChatBackground("")}
-      />
-      <ImageRow
-        label={language.t("settings.general.row.homeBackground.title")}
-        value={workspaceAppearance().homeBackground}
-        onPick={(value) => workspaceSettingsActions.setHomeBackground(value)}
-        onRemove={() => workspaceSettingsActions.setHomeBackground("")}
-      />
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.wallpaperDim.title")}</span>
-        <span class="gui-v2-settings-range">
-          <input
-            type="range"
-            min="0"
-            max="60"
-            step="2"
-            value={workspaceAppearance().wallpaperDim}
-            onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
+          <SettingsSelect
+            label={language.t("settings.general.row.theme.title")}
+            value={workspaceTheme().themeId}
+            options={workspaceTheme().themes.map((theme) => ({ value: theme.id, label: theme.name }))}
+            onChange={workspaceSettingsActions.setTheme}
           />
-          <output>{workspaceAppearance().wallpaperDim}%</output>
-        </span>
-        <small>{language.t("settings.general.row.wallpaperDim.description")}</small>
-      </label>
-    </div>
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup>
+        <ImageRow
+          label={language.t("settings.general.row.chatBackground.title")}
+          value={workspaceAppearance().chatBackground}
+          onPick={(value) => workspaceSettingsActions.setChatBackground(value)}
+          onRemove={() => workspaceSettingsActions.setChatBackground("")}
+        />
+        <ImageRow
+          label={language.t("settings.general.row.homeBackground.title")}
+          value={workspaceAppearance().homeBackground}
+          onPick={(value) => workspaceSettingsActions.setHomeBackground(value)}
+          onRemove={() => workspaceSettingsActions.setHomeBackground("")}
+        />
+        <SettingsRow
+          label={language.t("settings.general.row.wallpaperDim.title")}
+          hint={language.t("settings.general.row.wallpaperDim.description")}
+        >
+          <span class="gui-v2-settings-range">
+            <input
+              type="range"
+              aria-label={language.t("settings.general.row.wallpaperDim.title")}
+              min="0"
+              max="60"
+              step="2"
+              value={workspaceAppearance().wallpaperDim}
+              onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
+            />
+            <output>{workspaceAppearance().wallpaperDim}%</output>
+          </span>
+        </SettingsRow>
+      </SettingsGroup>
+    </SettingsPanel>
   )
 }
 
@@ -667,8 +683,7 @@ function ImageRow(props: { label: string; value: string; onPick: (value: string)
     reader.readAsDataURL(file)
   }
   return (
-    <div class="gui-v2-settings-row">
-      <span>{props.label}</span>
+    <SettingsRow label={props.label}>
       <div class="gui-v2-settings-avatar-row">
         <Show when={props.value}>{(src) => <img class="gui-v2-settings-wall-thumb" src={src()} alt="" />}</Show>
         <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
@@ -698,6 +713,6 @@ function ImageRow(props: { label: string; value: string; onPick: (value: string)
           )}
         </Show>
       </div>
-    </div>
+    </SettingsRow>
   )
 }

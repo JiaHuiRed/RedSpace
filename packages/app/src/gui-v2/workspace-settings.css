@@ -171,36 +171,6 @@
   overflow-y: auto;
   padding: 16px clamp(12px, 2.4vw, 24px) 24px;
 }
-.gui-v2-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.gui-v2-settings-section h3 {
-  margin: 0 0 2px;
-  font-size: 16px;
-  font-weight: 600;
-}
-.gui-v2-settings-section-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.gui-v2-settings-section-head h3 {
-  flex: 1;
-  margin: 0;
-}
-.gui-v2-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 0;
-  border-top: 1px solid var(--v2-border-border-muted);
-  font-size: 13px;
-}
 .gui-v2-settings-field {
   display: grid;
   gap: 5px;
@@ -226,11 +196,11 @@
   font-size: 13px;
 }
 .gui-v2-settings-field input[aria-invalid="true"] {
-  border-color: var(--v2-text-text-critical, #d95a5a);
+  border-color: var(--v2-state-fg-danger);
 }
 .gui-v2-settings-field small[role="alert"],
 .gui-v2-settings-pair small[role="alert"] {
-  color: var(--v2-text-text-critical, #d95a5a);
+  color: var(--v2-state-fg-danger);
   font-size: 11px;
 }
 .gui-v2-settings-range {
@@ -248,12 +218,6 @@
   font-size: 11px;
   color: var(--v2-text-text-muted);
 }
-.gui-v2-settings-hint {
-  margin: 0;
-  color: var(--v2-text-text-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
 .gui-v2-settings-note {
   margin: 0;
   color: var(--v2-text-text-muted);
@@ -261,37 +225,10 @@
   line-height: 1.6;
 }
 .gui-v2-settings-note[data-tone="warn"] {
-  color: var(--v2-text-text-critical, #d95a5a);
+  color: var(--v2-state-fg-danger);
 }
 .gui-v2-settings-note[data-tone="ok"] {
   color: var(--v2-state-fg-info, #0a7a32);
-}
-.gui-v2-settings-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 5px 10px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
-  background: var(--v2-background-bg-layer-01);
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.gui-v2-settings-button:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-}
-.gui-v2-settings-button[data-tone="primary"] {
-  border-color: transparent;
-  background: var(--v2-text-text-base);
-  color: var(--v2-background-bg-layer-01);
-  font-weight: 600;
-}
-.gui-v2-settings-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 .gui-v2-settings-link {
   padding: 2px 4px;
@@ -390,11 +327,6 @@
 .gui-v2-settings-pair small {
   grid-column: 1 / -1;
 }
-.gui-v2-settings-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 .gui-v2-settings-avatar-row {
   display: flex;
   align-items: center;
@@ -490,6 +422,23 @@
   max-width: 720px;
 }
 
+.gui-v2-settings-panel + .gui-v2-settings-panel {
+  margin-block-start: 24px;
+}
+
+.gui-v2-settings-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.gui-v2-settings-panel-body {
+  display: grid;
+  gap: 12px;
+}
+
 .gui-v2-settings-panel-head h2 {
   margin: 0;
   font-size: 16px;
@@ -573,8 +522,25 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: none;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
   max-width: 55%;
+}
+
+.gui-v2-settings-row-control > :is(input[type="text"], select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-settings-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .gui-v2-settings-row-control {
+    max-width: 100%;
+  }
 }
 
 .gui-v2-settings-row-value {
@@ -586,6 +552,11 @@
 }
 
 .gui-v2-settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: 7px;
@@ -599,6 +570,17 @@
 
 .gui-v2-settings-button:hover:not(:disabled) {
   background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-button[data-tone="primary"] {
+  border-color: transparent;
+  background: var(--v2-text-text-base);
+  color: var(--v2-background-bg-layer-01);
+  font-weight: 600;
+}
+
+.gui-v2-settings-button[data-tone="primary"]:hover:not(:disabled) {
+  background: var(--v2-text-text-muted);
 }
 
 .gui-v2-settings-button[data-tone="quiet"] {
@@ -633,7 +615,7 @@
   border-bottom-width: 2px;
   border-radius: 5px;
   background: var(--v2-background-bg-layer-01);
-  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 11px;
 }
 
@@ -751,12 +733,12 @@
 
 .gui-v2-companion-card:hover {
   transform: translateY(-2px);
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.18));
+  border-color: var(--v2-border-border-strong);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
 }
 
 .gui-v2-companion-card:focus-within {
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.2));
+  border-color: var(--v2-border-border-strong);
 }
 
 .gui-v2-companion-card-avatar {
@@ -783,7 +765,7 @@
 }
 
 .gui-v2-companion-card-avatar:hover:not(:disabled) {
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.24));
+  border-color: var(--v2-border-border-strong);
 }
 
 .gui-v2-companion-card-avatar:disabled {
@@ -810,7 +792,7 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
-  color: var(--text-strong-base, rgba(0, 0, 0, 0.86));
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-companion-card-intro {
@@ -845,7 +827,7 @@
 
 .gui-v2-companion-card-chat:hover {
   border-color: var(--v2-border-border-base);
-  color: var(--text-strong-base, rgba(0, 0, 0, 0.8));
+  color: var(--v2-text-text-base);
 }
 
 @media (hover: none) {

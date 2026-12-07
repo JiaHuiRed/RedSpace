@@ -53,7 +53,7 @@
 .session-search-toggle-mark {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .session-search-body {

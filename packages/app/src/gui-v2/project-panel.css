@@ -166,7 +166,7 @@
   flex: none;
   width: 12px;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   text-align: center;
 }
 
@@ -181,7 +181,7 @@
   flex: none;
   margin-left: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -209,7 +209,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
   cursor: pointer;
 }
@@ -429,7 +429,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 999px;
   color: var(--v2-text-text-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.6;
 }
 

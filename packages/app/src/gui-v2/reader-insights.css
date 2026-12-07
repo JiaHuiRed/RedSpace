@@ -91,7 +91,7 @@
 
 .reader-context-vitals b {
   color: var(--v2-text-text-muted);
-  font-weight: 550;
+  font-weight: 600;
 }
 
 @media (max-width: 720px) {
@@ -530,7 +530,7 @@
 
 .reader-quota-head small {
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   overflow-wrap: anywhere;
 }
 
@@ -659,7 +659,7 @@
 .reader-outline-index {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -726,7 +726,7 @@
 .reader-plan-capsule-chevron {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   transition: transform 120ms ease;
 }
 
@@ -786,7 +786,7 @@
 
 .reader-plan-goal small {
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -851,7 +851,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -977,7 +977,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
