@@ -62,6 +62,9 @@ export { createSdkForServer } from "@/utils/server"
 
 const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
+const GuiV2DebugBar = lazy(() =>
+  import("./gui-v2-debug-bar").then(({ GuiV2DebugBar: view }) => ({ default: view })),
+)
 
 export type GuiV2ShellProps = DesktopLifecycle & {
   connect: () => Promise<OpencodeClient>
@@ -1010,6 +1013,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           }
           scope={inspectorScope()}
           networkGeneration={props.networkGeneration}
+          onOpenSession={(directory, sessionID) => {
+            // 记录里的目录可能属于某个工作树：先按项目根精确匹配，再按前缀落回所属项目。
+            const target =
+              items().find((item) => item.directory === directory) ??
+              items().find((item) =>
+                item.sandboxes?.some(
+                  (sandbox) =>
+                    directory === sandbox ||
+                    directory.startsWith(`${sandbox}\\`) ||
+                    directory.startsWith(`${sandbox}/`),
+                ),
+              )
+            if (!target) return
+            location.hash = workspaceHref("code", target.id, sessionID)
+          }}
           preserve={(change) => (holdReader ? holdReader(change) : change())}
         >
           <main
@@ -1209,6 +1227,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               />
             </Suspense>
           )}
+        </Show>
+        {/* 开发构建的性能 HUD；与 V1 一样没有用户开关。 */}
+        <Show when={import.meta.env.DEV}>
+          <Suspense fallback={null}>
+            <GuiV2DebugBar />
+          </Suspense>
         </Show>
       </div>
     </ReaderReflow.Provider>

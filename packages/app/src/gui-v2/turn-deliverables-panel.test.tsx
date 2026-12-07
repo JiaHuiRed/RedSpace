@@ -160,7 +160,7 @@ test("the reader routes HTML deliverables to the inspector and highlights the so
   cleanups.push(
     render(
       () => (
-        <WorkspaceInspector.Provider value={{ html, child }}>
+        <WorkspaceInspector.Provider value={{ html, child, flight: () => {} }}>
           <SessionReader
             client={readerClient()}
             directory={readerDirectory}

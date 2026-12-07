@@ -1,0 +1,45 @@
+import { expect, test } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+test("the flight recorder opens in the side pane from the rail and closes again", async ({ page }, info) => {
+  const queries: string[] = []
+  await mockRedCodeServer(page, {
+    ...fixture,
+    pageMessages,
+    flightRecorderSummary: (query) => {
+      queries.push(`summary:${query.toString()}`)
+      return {
+        from: 0,
+        to: 1,
+        totals: { requests: 0, sessions: 0, input: 0, output: 0, cacheRead: 0, cacheMiss: 0, cost: 0 },
+        models: [],
+        sources: [],
+        workspaces: [],
+        outcomes: { booked: 0, estimated: 0 },
+      }
+    },
+    flightRecorderRows: (query) => {
+      queries.push(`rows:${query.toString()}`)
+      return { items: [], next: undefined }
+    },
+  })
+  await page.goto("/v2.html")
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(String(error)))
+  // 等首页目标加载完再点，与真实使用一致；此刻 scope 已经稳定。
+  await expect(page.locator("[data-home-project]")).toBeVisible()
+  await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
+  await page.locator('[data-action="rail-flight"]').click()
+  const pane = page.locator('[data-slot="flight-recorder-scroll"]')
+  await expect(pane).toBeVisible()
+  // 面板按当前目录取数，不是服务端默认实例。
+  await expect.poll(() => queries.length).toBeGreaterThan(0)
+  await expect
+    .poll(() => queries.every((query) => query.includes(encodeURIComponent(fixture.directory).slice(0, 8)) || query.includes("directory=")))
+    .toBe(true)
+  await page.screenshot({ path: info.outputPath("flight-pane.png") })
+
+  await page.locator('[data-action="close-flight-recorder"]').click()
+  await expect(page.locator('[data-slot="flight-recorder-scroll"]')).toHaveCount(0)
+})

@@ -344,6 +344,20 @@ function RailBody(props: RailProps) {
             <Icon name="layout-right" />
             <span class="gui-v2-rail-label">{language.t("file.view.browser")}</span>
           </button>
+          <button
+            type="button"
+            class="gui-v2-rail-control"
+            data-action="rail-flight"
+            aria-label={language.t("flightRecorder.global.title")}
+            title={language.t("flightRecorder.global.title")}
+            onClick={() => {
+              if (narrow() && props.expanded) close()
+              window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
+            }}
+          >
+            <Icon name="dot-grid" />
+            <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
+          </button>
         </nav>
         <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
           <Show when={props.expanded}>
