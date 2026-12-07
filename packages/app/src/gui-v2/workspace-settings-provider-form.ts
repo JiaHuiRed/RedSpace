@@ -12,13 +12,16 @@ export type RawConfig = {
 }
 
 export type ProviderCatalog = {
-  providers: Array<{ id: string; name: string; models: Record<string, unknown> }>
+  providers: Array<{ id: string; name: string; models: Record<string, unknown>; source?: string }>
 }
 
 export type ProviderRow = {
   id: string
   name: string
   models: string[]
+  // Runtime origin reported by /config/providers. "env" cannot be disconnected;
+  // "config"/"custom"/"api" decide which write the V2 disconnect button performs.
+  source?: string
   editable: boolean
 }
 
@@ -40,13 +43,15 @@ export function initProviderForm(providerID: string | undefined, config: Provide
   }
   if (!providerID || !config) return blank
   const options = config.options as Record<string, unknown> | undefined
-  const models = Object.entries((config.models as Record<string, Record<string, unknown>>) ?? {}).map(([id, model]) => ({
-    ...modelRow(),
-    id,
-    // A model without a saved name still needs a valid form row; the id is the
-    // honest stand-in and buildProviderSave keeps the original "no name".
-    name: (model.name as string) || id,
-  }))
+  const models = Object.entries((config.models as Record<string, Record<string, unknown>>) ?? {}).map(
+    ([id, model]) => ({
+      ...modelRow(),
+      id,
+      // A model without a saved name still needs a valid form row; the id is the
+      // honest stand-in and buildProviderSave keeps the original "no name".
+      name: (model.name as string) || id,
+    }),
+  )
   const headers = Object.entries((options?.headers as Record<string, string>) ?? {}).map(([key, value]) => ({
     ...headerRow(),
     key,
@@ -77,22 +82,25 @@ export function providerRows(catalog: ProviderCatalog | undefined, config: RawCo
   if (!catalog) return []
   const declared = config?.provider ?? {}
   const disabled = new Set(config?.disabled_providers ?? [])
-  return catalog.providers
-    .filter((provider) => provider?.id && !disabled.has(provider.id))
-    // Mirror the V1 connected list: the built-in "redcode" provider only shows
-    // up when its catalog carries priced models.
-    .filter(
-      (provider) =>
-        provider.id !== "redcode" ||
-        Object.values(provider.models ?? {}).some((model) => !!(model as { cost?: { input?: number } })?.cost?.input),
-    )
-    .map((provider) => ({
-      id: provider.id,
-      name: provider.name || provider.id,
-      models: Object.keys(provider.models ?? {}),
-      editable: Object.hasOwn(declared, provider.id),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+  return (
+    catalog.providers
+      .filter((provider) => provider?.id && !disabled.has(provider.id))
+      // Mirror the V1 connected list: the built-in "redcode" provider only shows
+      // up when its catalog carries priced models.
+      .filter(
+        (provider) =>
+          provider.id !== "redcode" ||
+          Object.values(provider.models ?? {}).some((model) => !!(model as { cost?: { input?: number } })?.cost?.input),
+      )
+      .map((provider) => ({
+        id: provider.id,
+        name: provider.name || provider.id,
+        models: Object.keys(provider.models ?? {}),
+        source: typeof provider.source === "string" ? provider.source : undefined,
+        editable: Object.hasOwn(declared, provider.id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  )
 }
 
 // Mirrors DialogCustomProvider.saveMutation: spread the existing provider
@@ -154,4 +162,24 @@ export function savedKeyShadowedByConfig(existing: ProviderConfig | undefined, k
   const options = existing?.options as Record<string, unknown> | undefined
   const configKey = options?.apiKey
   return !!key && typeof configKey === "string" && configKey !== ""
+}
+
+// Port of the V1 disconnect rule (components/settings-provider-actions.ts and
+// settings-providers.tsx): environment credentials have no user-facing removal;
+// a provider declared in the global config disappears by writing
+// disabled_providers; everything else is pure stored credentials and needs
+// auth.remove + a global dispose so the instance rebuilds.
+export type ProviderDisconnectMode = "environment" | "config" | "credentials"
+
+export function providerDisconnectMode(input: { source?: string; declared: boolean }): ProviderDisconnectMode {
+  if (input.source === "env") return "environment"
+  return input.declared ? "config" : "credentials"
+}
+
+// disabled_providers is replaced as a whole by the server, so merge into the
+// freshly read list instead of whatever snapshot the pane loaded earlier.
+export function withDisabledProvider(current: readonly string[] | undefined, providerID: string): string[] {
+  const list = current ?? []
+  if (list.includes(providerID)) return [...list]
+  return [...list, providerID]
 }

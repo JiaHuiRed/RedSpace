@@ -107,6 +107,8 @@ export function WorkspaceSessions(props: {
   sessionID?: string
   // index 归一后的精确草稿目录（folder token 不解码）；缺省用 owner.directory。
   draftDirectory?: string
+  // 首页选了「新建工作树」：首发时先建目录，草稿桶仍按 draftDirectory 分桶。
+  createWorktree?: boolean
   homeContext?: () => JSX.Element
   onDirectory?: (directory: string | undefined) => void
   writeAttachment?: AttachmentWriter
@@ -531,6 +533,7 @@ export function WorkspaceSessions(props: {
                     mode: props.mode,
                     ownerID: props.owner.id,
                     directory,
+                    createWorktree: props.createWorktree,
                     onCreated: created,
                     isCurrent: () => stillOnDraft(directory),
                   }}

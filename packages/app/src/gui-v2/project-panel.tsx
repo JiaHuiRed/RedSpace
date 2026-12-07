@@ -1,4 +1,4 @@
-import type { FileContent, FileNode, OpencodeClient, VcsFileDiff } from "@redcode-ai/sdk/v2/client"
+import type { FileContent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { ReviewCode, type ReadingPosition } from "./review-code"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import {
@@ -28,7 +28,7 @@ export type ProjectPanelProps = {
 }
 
 type Tab = "files" | "changes"
-type ChangeScope = "worktree" | "session"
+type ChangeScope = "worktree" | "session" | "branch"
 type FolderState = { status: "loading" | "ready" | "error"; entries: FileNode[] }
 type FileState = { status: "idle" | "loading" | "ready" | "error"; path?: string; content?: FileContent }
 type ChangesState = { status: "idle" | "loading" | "ready" | "error"; items: VcsFileDiff[]; selected?: string }
@@ -40,6 +40,7 @@ type PanelState = {
   tree: Partial<Record<string, FolderState>>
   file: FileState
   changes: ChangesState
+  vcs: VcsInfo | undefined
 }
 
 const TABS: Tab[] = ["files", "changes"]
@@ -341,6 +342,7 @@ function ChangesView(
     changes: ChangesState
     position: ReadingPosition
     scope: ChangeScope
+    hasBranch: boolean
     onScope: (scope: ChangeScope) => void
     onRefresh: () => void
     onSelect: (path: string) => void
@@ -356,10 +358,16 @@ function ChangesView(
         <select
           aria-label={projectT("changes.source")}
           data-slot="change-scope"
-          value={props.scope}
-          onChange={(event) => props.onScope(event.currentTarget.value === "session" ? "session" : "worktree")}
+          value={props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope}
+          onChange={(event) => {
+            const value = event.currentTarget.value
+            props.onScope(value === "session" ? "session" : value === "branch" ? "branch" : "worktree")
+          }}
         >
           <option value="worktree">{projectT("changes.label")}</option>
+          <Show when={props.hasBranch}>
+            <option value="branch">{projectT("changes.branch")}</option>
+          </Show>
           <option value="session">{projectT("changes.session")}</option>
         </select>
         <button
@@ -372,7 +380,15 @@ function ChangesView(
           {projectT("changes.refresh")}
         </button>
       </div>
-      <p class="gui-v2-project-hint">{projectT(props.scope === "session" ? "changes.sessionHint" : "changes.hint")}</p>
+      <p class="gui-v2-project-hint">
+        {projectT(
+          props.scope === "session"
+            ? "changes.sessionHint"
+            : props.scope === "branch"
+              ? "changes.branchHint"
+              : "changes.hint",
+        )}
+      </p>
       <Switch>
         <Match when={initialLoad()}>
           <p class="gui-v2-project-state" role="status">
@@ -399,7 +415,9 @@ function ChangesView(
                 ? "review.missing"
                 : props.scope === "session"
                   ? "changes.sessionEmpty"
-                  : "changes.empty",
+                  : props.scope === "branch"
+                    ? "changes.branchEmpty"
+                    : "changes.empty",
             )}
           </p>
         </Match>
@@ -456,7 +474,7 @@ function ChangesView(
                     </span>
                   </div>
                   <Show
-                    when={props.scope === "worktree"}
+                    when={props.scope !== "session"}
                     fallback={
                       <SessionPatch
                         client={props.client}
@@ -471,7 +489,7 @@ function ChangesView(
                   >
                     <ReviewCode
                       content={item.patch ?? ""}
-                      source="worktree"
+                      source={props.scope === "branch" ? "branch" : "worktree"}
                       path={item.file}
                       position={props.position}
                       review={props.review}
@@ -498,6 +516,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     tree: {},
     file: { status: "idle" },
     changes: { status: "idle", items: [] },
+    vcs: undefined,
   })
 
   let toggleRef: HTMLButtonElement | undefined
@@ -508,6 +527,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   const dirSeq = new Map<string, number>()
   let fileSeq = 0
   let changesSeq = 0
+  let vcsSeq = 0
   const [focus, setFocus] = createSignal<ReviewComment>()
   const filePosition = { top: 0, page: 0 }
   const diffPosition: ReadingPosition = { top: 0, page: 0 }
@@ -552,8 +572,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
     )
   }
 
-  // 工作区变更只认 git 工作树（vcs.diff mode git，含暂存与未跟踪文件）；
-  // session.diff 的会话快照属于另一层语义，不能拿来冒充这里的结果。
+  // 工作区变更只认 git 工作树（vcs.diff mode git，含暂存与未跟踪文件）；branch 是同一接口
+  // 对默认分支的比较。session.diff 的会话快照属于另一层语义，不能拿来冒充这里的结果。
   function loadChanges() {
     const signal = controller.signal
     const seq = ++changesSeq
@@ -561,11 +581,13 @@ export function ProjectPanel(props: ProjectPanelProps) {
     const options = { signal, throwOnError: true } as const
     // Fetch counts for the list; SessionPatch requests only the selected snapshot file.
     const result =
-      state.scope === "worktree"
-        ? props.client.vcs.diff({ directory: props.directory, mode: "git" }, options).then((r) => r.data)
-        : props.client.session
+      state.scope === "session"
+        ? props.client.session
             .diff({ directory: props.directory, sessionID: props.sessionID, patch: false }, options)
             .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
+        : props.client.vcs
+            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git" }, options)
+            .then((r) => r.data)
     void result.then(
       (items) => {
         if (!owns(signal) || seq !== changesSeq) return
@@ -596,6 +618,40 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("changes", { status: "idle", items: [] })
   }
 
+  const branchAvailable = () => {
+    const info = state.vcs
+    return !!info?.branch && !!info?.default_branch && info.branch !== info.default_branch
+  }
+
+  // 默认分支只在 git 项目里可用；取不到信息（非 git、失败）就当没有这个来源。
+  function applyVcs(info: VcsInfo | undefined) {
+    setState("vcs", info)
+    if (branchAvailable() || state.scope !== "branch") return
+    // 分支来源失效（切回默认分支或换了项目）：退回工作树并按当前视图重取，不留在空列表上。
+    setFocus(undefined)
+    setState("scope", "worktree")
+    setState("changes", { status: "idle", items: [], selected: undefined })
+    diffPosition.top = diffPosition.page = 0
+    if (state.open && state.tab === "changes") loadChanges()
+  }
+
+  // 面板打开时按当前目录取一次 branch/default_branch，决定是否提供分支来源。
+  function loadVcs() {
+    const signal = controller.signal
+    const seq = ++vcsSeq
+    void props.client.vcs.get({ directory: props.directory }, { signal }).then(
+      (result) => {
+        if (!owns(signal) || seq !== vcsSeq) return
+        // SDK 失败以 { error } 返回：按没有 Git 信息处理，面板其余请求不受影响。
+        applyVcs(result.error ? undefined : result.data)
+      },
+      () => {
+        if (!owns(signal) || seq !== vcsSeq) return
+        applyVcs(undefined)
+      },
+    )
+  }
+
   function loadTab() {
     if (state.tab === "changes") {
       if (state.changes.status === "idle") loadChanges()
@@ -609,6 +665,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (state.open) return
     setState("open", true)
     loadTab()
+    loadVcs()
   }
 
   function closePanel(refocus = false) {
@@ -726,7 +783,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
         setFocus(undefined)
         filePosition.top = filePosition.page = diffPosition.top = 0
         diffPosition.page = 0
-        if (state.open) loadTab()
+        if (state.open) {
+          loadTab()
+          loadVcs()
+        }
       },
       { defer: true },
     ),
@@ -836,6 +896,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
               changes={state.changes}
               position={diffPosition}
               scope={state.scope}
+              hasBranch={branchAvailable()}
               onScope={(scope) => {
                 setFocus(undefined)
                 setState("scope", scope)

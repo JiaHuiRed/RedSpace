@@ -1,0 +1,46 @@
+/*
+ * CompanionMenu 追加的分区：备注与引导状态和改名表单共用面板，纵向排列。
+ * 面板本身的定位与按钮样式在 gui-v2.css，这里只补新增控件的尺寸。
+ */
+.gui-v2-companion-user {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-companion-user-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: calc(var(--v2-type-meta) * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-companion-user-notes {
+  width: 100%;
+  min-height: 56px;
+  padding: 5px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  resize: vertical;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: calc(var(--v2-type-secondary) * var(--gui-v2-font-scale, 1));
+}
+
+.gui-v2-companion-user > button {
+  align-self: flex-start;
+}
+
+.gui-v2-companion-introduction {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 4px;
+  border-top: 1px solid var(--v2-border-border-muted);
+}

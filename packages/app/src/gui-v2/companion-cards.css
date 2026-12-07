@@ -1,0 +1,22 @@
+/* 伙伴卡片上的移除头像：只在本地存有图片时出现，尺寸压在头像与名字之间。 */
+.gui-v2-companion-card-remove {
+  margin-top: -4px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--v2-radius-pill);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: calc(var(--v2-type-meta) * var(--gui-v2-font-scale, 1));
+  cursor: pointer;
+}
+
+.gui-v2-companion-card-remove:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-companion-card-remove:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

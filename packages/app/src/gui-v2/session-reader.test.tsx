@@ -22,6 +22,8 @@ import {
   newDraftKey,
   newDraftSessionKey,
   newDraftTextKey,
+  newDraftWorktreeKey,
+  readDraftWorktree,
   readStoredSend,
   writeDraftFiles,
   writeDraftIdentity,
@@ -1646,6 +1648,7 @@ function resetDraftBucket(owner = draftOwner, mode: "code" | "chat" = "code") {
     newDraftAttemptKey(bucket),
     newDraftSessionKey(bucket),
     newDraftIdentityKey(bucket),
+    newDraftWorktreeKey(bucket),
     `${bucket}:soul`,
   ])
     localStorage.removeItem(key)
@@ -1703,10 +1706,12 @@ function makeDraftClient(handlers: {
   companions?: () => { data: unknown[] }
   defaultSoul?: () => { data?: { id: string } }
   agents?: () => { data: unknown[] }
+  worktree?: (directory: string | undefined) => { data: { directory: string } }
 }) {
   const creates: DraftCreatePayload[] = []
   const gets: string[] = []
   const prompts: PromptPayload[] = []
+  const worktrees: Array<string | undefined> = []
   const sessions = new Map<string, Session>()
   let sequence = 0
   const client = {
@@ -1746,8 +1751,14 @@ function makeDraftClient(handlers: {
       default: async () => handlers.defaultSoul?.() ?? { data: undefined },
     },
     companion: { list: async () => handlers.companions?.() ?? { data: [] } },
+    worktree: {
+      create: async (params: { directory?: string }) => {
+        worktrees.push(params.directory)
+        return handlers.worktree?.(params.directory) ?? { data: { directory: draftDirectory } }
+      },
+    },
   }
-  return { client: client as unknown as OpencodeClient, creates, gets, prompts, sessions }
+  return { client: client as unknown as OpencodeClient, creates, gets, prompts, sessions, worktrees }
 }
 
 async function mountDraft(
@@ -1757,6 +1768,7 @@ async function mountDraft(
     ownerID?: string
     onCreated?: (session: DraftSession) => void
     isCurrent?: () => boolean
+    createWorktree?: boolean
     writeAttachment?: (directory: string, filename: string, data: Uint8Array) => Promise<string>
   } = {},
 ) {
@@ -1786,6 +1798,7 @@ async function mountDraft(
           mode,
           ownerID,
           directory: draftDirectory,
+          createWorktree: options.createWorktree,
           onCreated: options.onCreated ?? ((session) => created.push(session)),
           isCurrent: options.isCurrent ?? (() => true),
         }}
@@ -1874,6 +1887,115 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
     expect(localStorage.getItem(newDraftIdentityKey(draftBucket()))).toBeNull()
   } finally {
     second.dispose()
+  }
+})
+
+test("a first send that asks for a new worktree creates it once and starts the session inside it", async () => {
+  resetDraftBucket()
+  const worktreeDirectory = `${draftDirectory}-wt`
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    worktree: () => ({ data: { directory: worktreeDirectory } }),
+    // 服务端把会话建在请求的目录里；夹具默认钉死草稿目录，这里按请求回。
+    create: (payload) => ({ ...makeDraftSession("ses_in_worktree", payload), directory: payload.directory! }),
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(view.root, "start in a new worktree")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "worktree first send created")
+    expect(draft.worktrees).toEqual([draftDirectory])
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.creates[0]?.directory).toBe(worktreeDirectory)
+    expect(draft.prompts[0]).toMatchObject({ directory: worktreeDirectory, sessionID: "ses_in_worktree" })
+    expect(view.created[0]?.directory).toBe(worktreeDirectory)
+    // 确认后整桶清空，下次新建不会复用这个工作树。
+    expect(localStorage.getItem(newDraftWorktreeKey(draftBucket()))).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a draft that already created its worktree reuses it and never creates a second one", async () => {
+  resetDraftBucket()
+  const worktreeDirectory = `${draftDirectory}-wt`
+  const bucket = draftBucket()
+  // 上一次首发已经建好工作树和会话，只是消息没确认：重试只对账，不建目录也不建会话。
+  const prepared: DraftSession = { id: "ses_in_worktree", directory: worktreeDirectory, projectID: draftOwner, mode: "code" }
+  writeDraftSession(bucket, prepared)
+  localStorage.setItem(newDraftWorktreeKey(bucket), worktreeDirectory)
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  draft.sessions.set(prepared.id, { ...makeDraftSession(prepared.id), directory: worktreeDirectory })
+  const view = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(view.root, "retry inside the same worktree")
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "retry reused the prepared session")
+    expect(draft.worktrees).toHaveLength(0)
+    expect(draft.creates).toHaveLength(0)
+    expect(draft.gets).toContain("ses_in_worktree")
+    expect(draft.prompts[0]).toMatchObject({ directory: worktreeDirectory, sessionID: "ses_in_worktree" })
+    expect(view.created[0]?.directory).toBe(worktreeDirectory)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a failed session create keeps the new worktree for the retry instead of creating another", async () => {
+  resetDraftBucket()
+  const worktreeDirectory = `${draftDirectory}-wt`
+  const bucket = draftBucket()
+  let available = false
+  const stored = new Map<string, PromptPayload>()
+  const draft = makeDraftClient({
+    worktree: () => ({ data: { directory: worktreeDirectory } }),
+    create: async (payload) => {
+      if (!available) throw Object.assign(new Error("create unavailable"), { response: { status: 503 } })
+      return { ...makeDraftSession("ses_in_worktree", payload), directory: payload.directory! }
+    },
+    prompt: (payload) => {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup: (id) => {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  })
+  const view = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(view.root, "first try")
+    sendButton(view.root).click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "first try unconfirmed")
+    // 目录已经建好并记进草稿桶；会话没建成不能算成功，也不能把目录丢了。
+    expect(draft.worktrees).toEqual([draftDirectory])
+    expect(readDraftWorktree(bucket)).toBe(worktreeDirectory)
+
+    // 取回原文后重发：复用同一个工作树，不再调 worktree.create。
+    available = true
+    ;(view.root.querySelector('[data-action="recover-send"]') as HTMLButtonElement).click()
+    sendButton(view.root).click()
+    await waitFor(() => view.created.length === 1, "retry created")
+    expect(draft.worktrees).toEqual([draftDirectory])
+    expect(draft.creates.map((payload) => payload.directory)).toEqual([worktreeDirectory, worktreeDirectory])
+    expect(draft.prompts[0]).toMatchObject({ directory: worktreeDirectory, sessionID: "ses_in_worktree" })
+  } finally {
+    view.dispose()
   }
 })
 

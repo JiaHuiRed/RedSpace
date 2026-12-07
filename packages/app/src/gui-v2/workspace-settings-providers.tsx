@@ -11,11 +11,16 @@ import {
   buildProviderSave,
   initProviderForm,
   prepareProviderForm,
+  providerDisconnectMode,
   providerRows,
   savedKeyShadowedByConfig,
+  withDisabledProvider,
   type ProviderCatalog,
   type RawConfig,
 } from "./workspace-settings-provider-form"
+import { formatAuthError } from "./workspace-settings-oauth"
+import { oauthT } from "./workspace-settings-oauth.strings"
+import { ProviderConnectOverlay } from "./workspace-settings-oauth-panel"
 
 type LoadState = "idle" | "loading" | "ready" | "error"
 
@@ -102,12 +107,14 @@ export function ProvidersSection(props: {
   const language = useLanguage()
   const data = useProviderData(props)
   const [editing, setEditing] = createSignal<string | "new">()
+  const [connecting, setConnecting] = createSignal<string | "select">()
   const [notice, setNotice] = createSignal<{ tone: "ok" | "warn"; text: string }>()
+  const [disconnectState, setDisconnectState] = createStore<{ busy?: string; error?: string }>({})
   const rows = createMemo(() => providerRows(data.catalog(), data.config()))
 
   createEffect(() => {
-    if (!props.connectIntent || data.state() !== "ready" || editing()) return
-    setEditing("new")
+    if (!props.connectIntent || data.state() !== "ready" || editing() || connecting()) return
+    setConnecting("select")
     props.onConnectHandled()
   })
 
@@ -121,24 +128,87 @@ export function ProvidersSection(props: {
     void data.load()
   }
 
+  const refreshCatalog = () => {
+    window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+    void data.load()
+  }
+
+  const connected = (name: string) => {
+    setConnecting(undefined)
+    setNotice({ tone: "ok", text: oauthT("connected", { provider: name }) })
+    refreshCatalog()
+  }
+
+  const disconnect = async (row: { id: string; name: string; source?: string; editable: boolean }) => {
+    const client = props.client
+    if (!client || disconnectState.busy) return
+    setDisconnectState({ busy: row.id, error: undefined })
+    try {
+      const mode = providerDisconnectMode({ source: row.source, declared: row.editable })
+      if (mode === "config") {
+        // disabled_providers is replaced as a whole by the server; merge into
+        // the freshly read list instead of the snapshot this pane loaded.
+        const current = await client.global.config.get({ throwOnError: true })
+        const latest = (current.data ?? undefined) as RawConfig | undefined
+        const next = withDisabledProvider(latest?.disabled_providers, row.id)
+        await client.global.config.update({ config: { disabled_providers: next } as Config }, { throwOnError: true })
+      }
+      if (mode === "credentials") {
+        // auth.remove is idempotent for providers without credentials; the
+        // dispose is what makes the running instance rebuild without them.
+        const removed = await client.auth.remove({ providerID: row.id })
+        if (removed.error) throw removed.error
+        const disposed = await client.global.dispose()
+        if (disposed.error) throw disposed.error
+      }
+      if (mode !== "environment") {
+        setNotice({ tone: "ok", text: oauthT("disconnect.done", { provider: row.name }) })
+        refreshCatalog()
+      }
+    } catch (cause) {
+      setDisconnectState({
+        error: oauthT("disconnect.failed", {
+          provider: row.name,
+          error: formatAuthError(cause, oauthT("request.failed")),
+        }),
+      })
+    } finally {
+      setDisconnectState("busy", undefined)
+    }
+  }
+
   return (
     <SettingsPanel
       title={language.t("settings.providers.section.connected")}
       slot="settings-providers"
       actions={
-        <Show when={props.client && !editing()}>
-          <button
-            type="button"
-            class="gui-v2-settings-button"
-            data-action="add-provider"
-            onClick={() => {
-              setNotice(undefined)
-              setEditing("new")
-            }}
-          >
-            <Icon name="plus-small" />
-            {language.t("provider.custom.title")}
-          </button>
+        <Show when={props.client && !editing() && !connecting()}>
+          <div class="gui-v2-settings-provider-actions">
+            <button
+              type="button"
+              class="gui-v2-settings-button"
+              data-action="connect-provider"
+              onClick={() => {
+                setNotice(undefined)
+                setConnecting("select")
+              }}
+            >
+              <Icon name="plus-small" />
+              {oauthT("connect.action")}
+            </button>
+            <button
+              type="button"
+              class="gui-v2-settings-button"
+              data-action="add-provider"
+              onClick={() => {
+                setNotice(undefined)
+                setEditing("new")
+              }}
+            >
+              <Icon name="plus-small" />
+              {language.t("provider.custom.title")}
+            </button>
+          </div>
         </Show>
       }
     >
@@ -149,78 +219,121 @@ export function ProvidersSection(props: {
           </p>
         )}
       </Show>
+      <Show when={disconnectState.error}>
+        {(message) => (
+          <p class="gui-v2-settings-note" data-tone="warn" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
       <Show when={props.client} fallback={<NoClient />}>
         <Show
-          when={editing()}
+          when={connecting()}
           fallback={
             <Show
-              when={data.state() === "ready"}
+              when={editing()}
               fallback={
                 <Show
-                  when={data.state() === "error"}
+                  when={data.state() === "ready"}
                   fallback={
-                    <p class="gui-v2-settings-note" role="status">
-                      {language.t("common.loading")}
-                      {language.t("common.loading.ellipsis")}
-                    </p>
+                    <Show
+                      when={data.state() === "error"}
+                      fallback={
+                        <p class="gui-v2-settings-note" role="status">
+                          {language.t("common.loading")}
+                          {language.t("common.loading.ellipsis")}
+                        </p>
+                      }
+                    >
+                      <LoadFailure onRetry={() => void data.load()} />
+                    </Show>
                   }
                 >
-                  <LoadFailure onRetry={() => void data.load()} />
+                  <Show
+                    when={rows().length}
+                    fallback={
+                      <p class="gui-v2-settings-note" role="status">
+                        {language.t("settings.providers.connected.empty")}
+                      </p>
+                    }
+                  >
+                    <ul class="gui-v2-settings-provider-list">
+                      <For each={rows()}>
+                        {(row) => (
+                          <li data-provider-id={row.id}>
+                            <ProviderIcon id={row.id} class="gui-v2-settings-provider-icon" />
+                            <span class="gui-v2-settings-provider-name">{row.name}</span>
+                            <small title={language.t("dialog.model.section.models")}>{row.models.length}</small>
+                            <Show when={row.editable}>
+                              <button
+                                type="button"
+                                class="gui-v2-settings-link"
+                                data-action="edit-provider"
+                                onClick={() => {
+                                  setNotice(undefined)
+                                  setEditing(row.id)
+                                }}
+                              >
+                                {language.t("common.edit")}
+                              </button>
+                            </Show>
+                            <Show
+                              when={
+                                providerDisconnectMode({ source: row.source, declared: row.editable }) !== "environment"
+                              }
+                              fallback={
+                                <small class="gui-v2-settings-oauth-environment">
+                                  {oauthT("disconnect.environment")}
+                                </small>
+                              }
+                            >
+                              <button
+                                type="button"
+                                class="gui-v2-settings-link"
+                                data-action="disconnect-provider"
+                                disabled={disconnectState.busy === row.id}
+                                onClick={() => void disconnect(row)}
+                              >
+                                {disconnectState.busy === row.id
+                                  ? oauthT("disconnect.busy")
+                                  : oauthT("disconnect.action")}
+                              </button>
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
                 </Show>
               }
             >
-              <Show
-                when={rows().length}
-                fallback={
-                  <p class="gui-v2-settings-note" role="status">
-                    {language.t("settings.providers.connected.empty")}
-                  </p>
-                }
-              >
-                <ul class="gui-v2-settings-provider-list">
-                  <For each={rows()}>
-                    {(row) => (
-                      <li data-provider-id={row.id}>
-                        <ProviderIcon id={row.id} class="gui-v2-settings-provider-icon" />
-                        <span class="gui-v2-settings-provider-name">{row.name}</span>
-                        <small title={language.t("dialog.model.section.models")}>{row.models.length}</small>
-                        <Show when={row.editable}>
-                          <button
-                            type="button"
-                            class="gui-v2-settings-link"
-                            data-action="edit-provider"
-                            onClick={() => {
-                              setNotice(undefined)
-                              setEditing(row.id)
-                            }}
-                          >
-                            {language.t("common.edit")}
-                          </button>
-                        </Show>
-                      </li>
-                    )}
-                  </For>
-                </ul>
-              </Show>
+              {(target) => (
+                <ProviderEditor
+                  client={props.client!}
+                  providerID={target() === "new" ? undefined : target()}
+                  rawConfig={data.config() ?? {}}
+                  catalog={data.catalog()}
+                  onCancel={reset}
+                  onSaved={(name, shadowed) => {
+                    setNotice({
+                      tone: shadowed ? "warn" : "ok",
+                      text: shadowed
+                        ? `${language.t("provider.custom.save.saved", { provider: name })} ${language.t("provider.custom.save.shadowed.title")}. ${language.t("provider.custom.save.shadowed.description", { provider: name })}`
+                        : language.t("provider.custom.save.saved", { provider: name }),
+                    })
+                    closeEditor()
+                  }}
+                />
+              )}
             </Show>
           }
         >
           {(target) => (
-            <ProviderEditor
+            <ProviderConnectOverlay
               client={props.client!}
-              providerID={target() === "new" ? undefined : target()}
-              rawConfig={data.config() ?? {}}
-              catalog={data.catalog()}
-              onCancel={reset}
-              onSaved={(name, shadowed) => {
-                setNotice({
-                  tone: shadowed ? "warn" : "ok",
-                  text: shadowed
-                    ? `${language.t("provider.custom.save.saved", { provider: name })} ${language.t("provider.custom.save.shadowed.title")}. ${language.t("provider.custom.save.shadowed.description", { provider: name })}`
-                    : language.t("provider.custom.save.saved", { provider: name }),
-                })
-                closeEditor()
-              }}
+              providerID={target() === "select" ? undefined : target()}
+              onClose={() => setConnecting(undefined)}
+              onConnected={connected}
             />
           )}
         </Show>

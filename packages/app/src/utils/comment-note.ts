@@ -1,7 +1,7 @@
 import type { Part } from "@redcode-ai/sdk/v2/client"
 import type { FileSelection } from "@/context/file"
 
-export type ReviewRevision = { source: "worktree" | "session"; side: "additions" | "deletions" }
+export type ReviewRevision = { source: "worktree" | "session" | "branch"; side: "additions" | "deletions" }
 
 export type PromptComment = {
   revision?: ReviewRevision
@@ -52,7 +52,7 @@ export function readCommentMetadata(value: unknown) {
   const revision = (meta as { revision?: Partial<ReviewRevision> }).revision
   return {
     ...(revision &&
-      (revision.source === "worktree" || revision.source === "session") &&
+      (revision.source === "worktree" || revision.source === "session" || revision.source === "branch") &&
       (revision.side === "additions" || revision.side === "deletions") && {
         revision: { source: revision.source, side: revision.side },
       }),
@@ -75,7 +75,12 @@ export function formatCommentNote(input: PromptComment) {
         : `lines ${start} through ${end}`
   const note = `The user made the following comment regarding ${range} of ${input.path}: ${input.comment}`
   if (!input.revision) return note
-  const source = input.revision.source === "session" ? "Session snapshot" : "Working tree diff"
+  const source =
+    input.revision.source === "session"
+      ? "Session snapshot"
+      : input.revision.source === "branch"
+        ? "Diff against the default branch"
+        : "Working tree diff"
   const side = input.revision.side === "deletions" ? "before" : "after"
   return `${note}\n[${source}, ${side} the change]\n${input.preview ?? ""}`
 }

@@ -63,10 +63,16 @@ export function WorkbenchHome(props: {
         return { ownerID: owner.id, directory: granted, sessionID: saved.sessionID }
     }
     if (owner.id !== "global" && usableDirectory(owner.directory))
-      return { ownerID: owner.id, directory: owner.directory, sessionID: "new" }
+      return {
+        ownerID: owner.id,
+        directory: owner.directory,
+        sessionID: "new",
+        // 「新建工作树」只对当时选中的项目有效；回落到别的项目时不带过去。
+        ...(saved?.projectID === owner.id && saved.createWorktree ? { createWorktree: true } : {}),
+      }
   })
   const projectLabel = () => project()?.title ?? copy.projects
-  const treeLabel = () => branch() || directoryName(target()?.directory ?? "")
+  const treeLabel = () => target()?.createWorktree ? copy.createWorktree : branch() || directoryName(target()?.directory ?? "")
   const draftKey = createMemo(() => {
     const value = target()
     return value && JSON.stringify([value.ownerID, pathKey(value.directory)])
@@ -127,11 +133,18 @@ export function WorkbenchHome(props: {
       document.removeEventListener("keydown", escape)
     })
   })
-  async function choose(owner: WorkspaceEntry, directory = owner.directory) {
+  async function choose(owner: WorkspaceEntry, directory = owner.directory, createWorktree = false) {
     const id = ++choiceGeneration
     setFolderError(false)
     close()
     let sessionID = "new"
+    if (createWorktree) {
+      // 工作树到首发时才创建；这里只记意图，草稿仍按项目目录分桶。
+      const next = { projectID: owner.id, directory: owner.directory, sessionID, createWorktree: true }
+      writeHomePlace(props.serverKey, next)
+      setChoice(next)
+      return
+    }
     if (directory !== owner.directory) {
       try {
         sessionID = await props.rememberFolder(owner.id, directory)
@@ -141,7 +154,7 @@ export function WorkbenchHome(props: {
       }
     }
     if (id !== choiceGeneration) return
-    const next = { projectID: owner.id, directory, sessionID }
+    const next = { projectID: owner.id, directory, sessionID, createWorktree: false }
     writeHomePlace(props.serverKey, next)
     setChoice(next)
   }
@@ -232,18 +245,30 @@ export function WorkbenchHome(props: {
             {(directory) => (
               <button
                 type="button"
-                aria-pressed={target()?.directory === directory}
+                aria-pressed={target()?.directory === directory && !target()?.createWorktree}
                 data-home-worktree={directory}
                 onClick={() => void choose(project()!, directory)}
               >
                 <strong>
                   {directory === project()!.directory ? copy.mainWorktree : directoryName(directory)}
-                  {target()?.directory === directory && branch() ? ` · ${branch()}` : ""}
+                  {target()?.directory === directory && !target()?.createWorktree && branch() ? ` · ${branch()}` : ""}
                 </strong>
                 <small>{directory}</small>
               </button>
             )}
           </For>
+          {/* branch() 非空说明 vcs.get 返回了分支，即这是个 Git 项目；非 Git 目录建不了工作树。 */}
+          <Show when={branch() && project()!.id !== "global"}>
+            <button
+              type="button"
+              aria-pressed={!!target()?.createWorktree}
+              data-home-worktree="create"
+              onClick={() => void choose(project()!, project()!.directory, true)}
+            >
+              <strong>{copy.createWorktree}</strong>
+              <small>{copy.createWorktreeHint}</small>
+            </button>
+          </Show>
         </section>
       </Show>
     </div>
@@ -275,6 +300,7 @@ export function WorkbenchHome(props: {
               owner={project()!}
               sessionID="new"
               draftDirectory={target()!.directory}
+              createWorktree={target()!.createWorktree}
               homeContext={projectControls}
               writeAttachment={props.writeAttachment}
               registerHandoff={props.registerHandoff}
