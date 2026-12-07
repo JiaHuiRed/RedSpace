@@ -59,6 +59,7 @@ import {
   type WorkspaceEntry,
 } from "./workspace-sessions"
 import "./gui-v2.css"
+import "./wallpaper-glass.css"
 
 export { createSdkForServer } from "@/utils/server"
 // 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。

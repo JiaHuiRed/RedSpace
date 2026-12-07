@@ -130,10 +130,20 @@
 /* The same blue, lilac and rose as the workbench rail, over the settings
    surface. Static color only: the dialog already blurs its backdrop. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-  .gui-v2-settings-nav {
+  .gui-v2-settings {
     --settings-rail-blue: light-dark(#a8c4ff70, #a8c4ff2c);
     --settings-rail-lilac: light-dark(#d6b0ff60, #d6b0ff26);
     --settings-rail-rose: light-dark(#ffc4d668, #ffc4d62a);
+  }
+
+  .gui-v2-settings-head {
+    background-image:
+      radial-gradient(45% 200% at 6% 15%, var(--settings-rail-blue), transparent),
+      radial-gradient(53% 200% at 50% 86%, var(--settings-rail-lilac), transparent),
+      radial-gradient(52% 200% at 96% 40%, var(--settings-rail-rose), transparent);
+  }
+
+  .gui-v2-settings-nav {
     background-image:
       radial-gradient(120% 43% at 9% 0%, var(--settings-rail-blue), transparent),
       radial-gradient(120% 46% at 94% 48%, var(--settings-rail-lilac), transparent),

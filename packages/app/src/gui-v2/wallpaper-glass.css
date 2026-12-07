@@ -1,0 +1,142 @@
+/* The wallpaper is one canvas behind the title bar and content. Keep the island
+   palette independent, and keep opaque originals without a wallpaper or when
+   the OS requests less transparency. */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-component="gui-v2"][data-wallpaper] {
+      --v2-glass-neutral: light-dark(#f6f3f5, #232127);
+      --v2-glass-pigment: color-mix(in srgb, var(--v2-glass-neutral) 83%, var(--v2-background-bg-layer-02));
+      --v2-glass-panel: color-mix(in srgb, var(--v2-glass-pigment) 78%, transparent);
+      --v2-glass-card: color-mix(in srgb, var(--v2-glass-pigment) 72%, transparent);
+      --v2-glass-highlight: color-mix(in srgb, var(--v2-glass-pigment) 83%, transparent);
+      --v2-glass-overlay: color-mix(in srgb, var(--v2-glass-pigment) 91%, transparent);
+      background-image:
+        linear-gradient(color-mix(in srgb, var(--v2-background-bg-base) var(--workbench-veil), transparent) 0 0),
+        var(--workbench-wallpaper);
+      background-position: center;
+      background-size: cover;
+    }
+
+    .gui-v2-main[data-wallpaper],
+    .gui-v2-main[data-workspace="chat"][data-reader][data-wallpaper] {
+      background: transparent;
+    }
+
+    .gui-v2-main[data-workspace="chat"][data-reader][data-wallpaper]::before {
+      background: none;
+      filter: none;
+      backdrop-filter: blur(4px);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] > .gui-v2-header {
+      position: relative;
+      isolation: isolate;
+      background: transparent;
+    }
+
+    /* Blur only the underlay, not the header itself: its popovers keep their existing positioning. */
+    [data-component="gui-v2"][data-wallpaper] > .gui-v2-header::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      pointer-events: none;
+      background: color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
+      backdrop-filter: blur(18px);
+    }
+
+    .gui-v2-main[data-wallpaper] :is(
+      .workbench-home-compose .session-reader-composer,
+      .workbench-home-usage-panel,
+      .workbench-home-image-tile,
+      .gui-v2-resume,
+      .reader-capsules-panel,
+      .gui-v2-turn-deliverables,
+      .gui-v2-recent-panel:not(.gui-v2-companion-recents)
+    ) {
+      background: var(--v2-glass-panel);
+      backdrop-filter: blur(18px);
+    }
+
+    .gui-v2-main[data-wallpaper] .workbench-home-hero {
+      /* The hero keeps its red wash and artwork, but it no longer paints an opaque rectangle. */
+      background:
+        radial-gradient(ellipse at 85% 65%, #92344b77, transparent 56%),
+        linear-gradient(115deg, #281c28bb, #43252b94);
+      backdrop-filter: blur(18px);
+    }
+
+    .gui-v2-main[data-wallpaper] .gui-v2-companion-home {
+      background:
+        radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--house-cool) 14%, transparent), transparent 56%),
+        radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--house-warm) 17%, transparent), transparent 61%),
+        var(--v2-glass-panel);
+      backdrop-filter: blur(18px);
+    }
+
+    .gui-v2-main[data-wallpaper] .gui-v2-companion-room .gui-v2-catalog-entry {
+      background:
+        radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--room-accent) 23%, transparent), transparent 62%),
+        color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
+    }
+
+    .gui-v2-main[data-wallpaper] .gui-v2-companion-recents-cards .gui-v2-item[data-session-id] .gui-v2-row-link {
+      background: var(--v2-glass-card);
+      backdrop-filter: blur(12px);
+    }
+
+    .gui-v2-main[data-wallpaper] .gui-v2-companion-recents-cards .gui-v2-item[data-session-id] .gui-v2-row-link:is(:hover, :focus-visible) {
+      background: var(--v2-glass-highlight);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] :is(.gui-v2-side, [data-component="project-panel-shell"][data-open] [data-component="project-panel"]) {
+      background: var(--v2-glass-overlay);
+      backdrop-filter: blur(18px);
+    }
+
+    .gui-v2-main[data-wallpaper] :is(
+      .workbench-home-menu,
+      .gui-v2-session-menu-panel,
+      .reader-context-popover,
+      .gui-v2-model-popover,
+      .gui-v2-soul-popover
+    ) {
+      background: var(--v2-glass-overlay);
+      backdrop-filter: blur(16px);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-settings {
+      background: var(--v2-glass-overlay);
+      backdrop-filter: blur(20px);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-settings-head {
+      background-color: transparent;
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-settings-content {
+      background: transparent;
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-settings :is(
+      .gui-v2-settings-row,
+      .gui-v2-settings-search,
+      .gui-v2-theme-card:not([aria-pressed="true"])
+    ) {
+      background-color: var(--v2-glass-panel);
+    }
+
+    /* Small controls already sit over a main surface; a tint is enough here. */
+    .gui-v2-main[data-wallpaper] :is(
+      .workbench-home-trigger:not([aria-expanded="true"]),
+      .workbench-home-context .gui-v2-soul-trigger:not([aria-expanded="true"]),
+      .reader-capsules-bar,
+      .session-reader-accessories .reader-context-trigger,
+      .reader-accessory-button,
+      .gui-v2-recent-tools .gui-v2-filter input,
+      .gui-v2-companion-recents-more > button
+    ) {
+      background: var(--v2-glass-panel);
+    }
+  }
+}
