@@ -3,6 +3,7 @@
  * 不定义全局元素样式，避免和 V1/gui-v2.css 互相覆盖。
  */
 [data-component="session-reader"] {
+  --session-reader-inline-padding: 2px;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -30,7 +31,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 4px 2px 12px;
+  padding: 4px var(--session-reader-inline-padding) 12px;
   overflow-y: auto;
   /* 前插补偿由组件写入；关掉浏览器 overflow-anchor，避免两套位置写入互相打架。 */
   overflow-anchor: none;
@@ -471,37 +472,31 @@
 }
 
 .session-reader-compose-shell {
+  position: relative;
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "tools accessories" "composer composer";
+  column-gap: 8px;
   min-width: 0;
-}
-
-.session-reader-compose-shell:has(> .session-reader-accessories) {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 8px;
+  padding-inline: var(--session-reader-inline-padding);
 }
 
 .session-reader-accessories {
+  grid-area: accessories;
   display: flex;
-  align-self: end;
-  flex-direction: column;
-  gap: 6px;
-  padding-block-end: 2px;
-}
-
-.session-reader-delivery {
-  display: flex;
-  flex: none;
-  position: relative;
-  justify-content: flex-end;
   align-items: center;
   gap: 6px;
   margin-block-end: 4px;
 }
 
-.session-reader-delivery .gui-v2-model-picker .gui-v2-model-popover {
-  inset-inline: auto 0;
+.session-reader-compose-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-end: 4px;
 }
 
 /* Let labels truncate before the controls move to a second line in a live session. */
@@ -513,17 +508,8 @@
   min-width: 0;
 }
 
-@media (max-width: 560px) {
-  .session-reader-compose-shell:has(> .session-reader-accessories) {
-    gap: 5px;
-  }
-
-  .session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-kind {
-    display: none;
-  }
-}
-
 .session-reader-composer {
+  grid-area: composer;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -623,10 +609,6 @@
 .gui-v2-effort-reset:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;
-}
-.gui-v2-model-kind {
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-secondary);
 }
 .gui-v2-model-name {
   overflow: hidden;

@@ -147,13 +147,41 @@
   display: none;
 }
 
-.session-reader-accessories .reader-context-popover {
-  inset-inline: 0 auto;
-  width: min(304px, calc(100vw - 76px));
-}
-
 .session-reader-background {
   position: relative;
+}
+
+.session-reader-background > .reader-accessory-button {
+  position: relative;
+}
+
+.session-reader-accessories > :is([data-component="reader-context"], .session-reader-background) {
+  position: static;
+}
+
+.session-reader-accessories .reader-context-popover {
+  inset-inline: auto var(--session-reader-inline-padding);
+  width: min(304px, 100%);
+}
+
+/* Wide readers can use the outer left gutter without shifting the composer. */
+@container gui-v2-split (min-width: 1560px) {
+  .gui-v2-split:not([data-pane]) .session-reader-accessories {
+    position: absolute;
+    grid-area: auto;
+    inset-inline-end: calc(100% + clamp(24px, 4cqi, 80px));
+    inset-block-end: 0;
+    flex-direction: column;
+  }
+
+  .gui-v2-split:not([data-pane]) .session-reader-accessories > :is([data-component="reader-context"], .session-reader-background) {
+    position: relative;
+  }
+
+  .gui-v2-split:not([data-pane]) .session-reader-accessories .reader-context-popover {
+    inset-inline: 0 auto;
+    width: 304px;
+  }
 }
 
 .session-reader-accessories .reader-context-trigger:hover,

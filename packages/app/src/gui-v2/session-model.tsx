@@ -304,7 +304,6 @@ export function SessionModelPicker(props: {
         onBlur={() => setQuotaHint(false)}
       >
         <Icon name="providers" />
-        <span class="gui-v2-model-kind">{t("reader.model")}</span>
         <span class="gui-v2-model-name">{state.model?.modelID ?? t("reader.modelDefault")}</span>
         <Show when={state.variant && state.variant !== "default"}>
           <span class="gui-v2-model-variant" data-effort-tone={tone()}>
@@ -413,7 +412,6 @@ export function SessionAgentPicker(props: {
     >
       <summary data-action="choose-agent" aria-label={`${t("reader.agent")}: ${name()}`}>
         <Icon name="sliders" />
-        <span class="gui-v2-model-kind">{t("reader.agent")}</span>
         <span class="gui-v2-model-name">{name()}</span>
       </summary>
       <Show when={picker.open()}>

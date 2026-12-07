@@ -2390,22 +2390,22 @@ export function SessionReader(props: SessionReaderProps) {
           />
         }
       >
-        <Show when={(liveSessionID && running()) || (props.mode === "code" && !props.homeContext && !archived())}>
-          <div class="session-reader-delivery" data-slot="session-delivery">
-            <Show when={props.mode === "code" && !props.homeContext}>
-              <SkillDeck
-                commands={skillCommands()}
-                loaded={loadedSkills()}
-                canInsert={canInsertSkill()}
-                onInsert={insertSkill}
-              />
-            </Show>
-            <Show when={liveSessionID && running()}>
-              <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
-            </Show>
-          </div>
-        </Show>
         <div class="session-reader-compose-shell">
+          <Show when={(liveSessionID && running()) || (props.mode === "code" && !props.homeContext && !archived())}>
+            <div class="session-reader-compose-tools" data-slot="session-delivery">
+              <Show when={props.mode === "code" && !props.homeContext}>
+                <SkillDeck
+                  commands={skillCommands()}
+                  loaded={loadedSkills()}
+                  canInsert={canInsertSkill()}
+                  onInsert={insertSkill}
+                />
+              </Show>
+              <Show when={liveSessionID && running()}>
+                <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+              </Show>
+            </div>
+          </Show>
           <Show when={props.session && liveSessionID}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
               <ReaderContextUsage
