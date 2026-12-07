@@ -4,6 +4,7 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { ProjectPanel } from "./project-panel"
+import { createReviewDraft } from "./review-comments"
 
 const directory = "D:\\example\\工程"
 const cleanups: Array<() => void> = []
@@ -812,7 +813,9 @@ test("registers a review entry that opens the changes tab and clears itself when
   expect(open).toBeDefined()
   open!()
   await waitFor(() => !!document.querySelector('[data-component="project-panel"]'))
-  expect(document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected")).toBe("true")
+  expect(document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected")).toBe(
+    "true",
+  )
   await waitFor(() => requests.some((url) => url.pathname === "/vcs/diff"))
 
   // 已开时复用 selectTab('changes')：不再重复拉一份 diff。
@@ -836,4 +839,233 @@ test("registers a review entry that opens the changes tab and clears itself when
   cleanups.pop()!()
   expect(open).not.toBe(stale)
   expect(() => open!()).not.toThrow()
+})
+
+test("offers the default-branch comparison only for git on another branch and diffs with that mode", async () => {
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "feature/x", default_branch: "main" })
+    if (url.pathname === "/vcs/diff") {
+      const mode = url.searchParams.get("mode")
+      const file = mode === "branch" ? "branch.ts" : "worktree.ts"
+      return Response.json([
+        {
+          file,
+          patch: `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n-old\n+${mode} line\n`,
+          additions: 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ])
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "worktree.ts"))
+  const info = requests.find((url) => url.pathname === "/vcs")!
+  expect(info.searchParams.get("directory")).toBe(directory)
+
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
+  scope.value = "branch"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => !!row("project-panel-change", "branch.ts"))
+
+  const branchDiff = requests.find((url) => url.pathname === "/vcs/diff" && url.searchParams.get("mode") === "branch")!
+  expect(branchDiff.searchParams.get("directory")).toBe(directory)
+  expect(
+    requests
+      .filter((url) => url.pathname === "/vcs/diff")
+      .every((url) => url.searchParams.get("mode") === "git" || url.searchParams.get("mode") === "branch"),
+  ).toBe(true)
+  expect(requests.some((url) => url.pathname.startsWith("/session/"))).toBe(false)
+
+  row("project-panel-change", "branch.ts")!.click()
+  await waitFor(() => document.querySelector('[data-slot="diff"]')?.textContent?.includes("branch line") === true)
+})
+
+test("hides the default-branch comparison on the default branch, outside git or when git info fails", async () => {
+  const requests: URL[] = []
+  function mount(info: () => Response) {
+    const client = clientFor((r) => {
+      const url = new URL(r.url)
+      requests.push(url)
+      if (url.pathname === "/vcs") return info()
+      return Response.json([])
+    })
+    cleanups.push(
+      render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body),
+    )
+  }
+  async function openChanges() {
+    toggle().click()
+    document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+    await waitFor(() => requests.some((url) => url.pathname === "/vcs"))
+    await Bun.sleep(10)
+    return document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  }
+
+  for (const info of [
+    () => Response.json({ branch: "main", default_branch: "main" }),
+    () => Response.json({}),
+    () => new Response(null, { status: 500 }),
+  ]) {
+    mount(info)
+    const scope = await openChanges()
+    expect(scope.querySelector('option[value="branch"]')).toBeNull()
+    // 取不到 Git 信息不影响面板其余部分，来源仍停在工作树。
+    expect(scope.value).toBe("worktree")
+    expect(document.querySelector('[data-component="project-panel"]')).not.toBeNull()
+    cleanups.pop()!()
+    document.body.replaceChildren()
+    requests.length = 0
+  }
+  expect(
+    requests.filter((url) => url.pathname === "/vcs/diff").every((url) => url.searchParams.get("mode") === "git"),
+  ).toBe(true)
+})
+
+test("a failed default-branch diff leaves the panel usable and retryable", async () => {
+  let fail = true
+  const requests: URL[] = []
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    requests.push(url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "feature/x", default_branch: "main" })
+    if (url.pathname === "/vcs/diff") {
+      if (url.searchParams.get("mode") === "branch" && fail) return new Response(null, { status: 500 })
+      return Response.json([{ file: "branch.ts", additions: 1, deletions: 0, status: "added" }])
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
+  scope.value = "branch"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => !!document.querySelector('[data-action="project-panel-retry-changes"]'))
+  expect(document.querySelector('[data-component="project-panel"]')).not.toBeNull()
+  expect(scope.value).toBe("branch")
+
+  fail = false
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-retry-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "branch.ts"))
+  const attempts = requests.filter((url) => url.pathname === "/vcs/diff" && url.searchParams.get("mode") === "branch")
+  expect(attempts).toHaveLength(2)
+})
+
+test("reports an honest empty state when the branch matches the default branch", async () => {
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "feature/x", default_branch: "main" })
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
+  scope.value = "branch"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(
+    () =>
+      document.querySelector('[data-slot="changes-empty"]')?.textContent === "No changes against the default branch.",
+  )
+})
+
+test("keeps default-branch review comments separate from working tree comments", async () => {
+  const client = clientFor((r) => {
+    const url = new URL(r.url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "feature/x", default_branch: "main" })
+    if (url.pathname === "/vcs/diff") {
+      const branch = url.searchParams.get("mode") === "branch"
+      return Response.json([
+        {
+          file: "shared.ts",
+          patch: branch
+            ? "diff --git a/shared.ts b/shared.ts\n@@ -1 +1,3 @@\n-old\n+branch line\n+branch line 2\n"
+            : "diff --git a/shared.ts b/shared.ts\n@@ -1 +1,2 @@\n-old\n+worktree line\n",
+          additions: branch ? 2 : 1,
+          deletions: 1,
+          status: "modified",
+        },
+      ])
+    }
+    return Response.json([])
+  })
+  const draft = createReviewDraft("project-panel-source-review", async () => [])
+  draft.replace([
+    {
+      id: "note_worktree",
+      path: "shared.ts",
+      source: "worktree",
+      side: "additions",
+      start: 1,
+      end: 1,
+      preview: "worktree line",
+      comment: "worktree note",
+    },
+    {
+      id: "note_branch",
+      path: "shared.ts",
+      source: "branch",
+      side: "additions",
+      start: 1,
+      end: 1,
+      preview: "branch line",
+      comment: "branch note",
+    },
+  ])
+  cleanups.push(
+    render(
+      () => <ProjectPanel client={client} directory={directory} sessionID="ses_one" review={draft} />,
+      document.body,
+    ),
+  )
+  const gutter = (line: number) =>
+    document.querySelector<HTMLButtonElement>(
+      `[data-slot="diff"] .gui-v2-review-gutter[data-side="additions"][data-line="${line}"]`,
+    )!
+  const notes = () => document.querySelector('[data-slot="review-comments"]')!.textContent ?? ""
+
+  toggle().click()
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!row("project-panel-change", "shared.ts"))
+  row("project-panel-change", "shared.ts")!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="review-comments"]'))
+  expect(notes()).toContain("worktree note")
+  expect(notes()).not.toContain("branch note")
+
+  // 工作树来源下点行号照常打开编辑器。
+  gutter(1).click()
+  await waitFor(() => !!document.querySelector(".gui-v2-review-editor"))
+  expect(document.querySelector(".gui-v2-review-editor")!.getAttribute("aria-label")).toContain("shared.ts:1")
+
+  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
+  scope.value = "branch"
+  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+2") === true)
+  row("project-panel-change", "shared.ts")!.click()
+  await waitFor(() => document.querySelector('[data-slot="diff"]')?.textContent?.includes("branch line 2") === true)
+  expect(notes()).toContain("branch note")
+  expect(notes()).not.toContain("worktree note")
+
+  // 分支来源下同样能点行号、Shift 选范围。
+  gutter(1).click()
+  await waitFor(() => !!document.querySelector(".gui-v2-review-editor"))
+  gutter(2).dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
+  await waitFor(
+    () => document.querySelector(".gui-v2-review-editor")!.getAttribute("aria-label")?.includes("1–2") === true,
+  )
+  expect(document.querySelectorAll('[data-slot="diff"] .gui-v2-project-diff-line[data-selected]').length).toBe(2)
 })

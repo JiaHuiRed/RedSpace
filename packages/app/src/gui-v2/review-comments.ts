@@ -33,7 +33,7 @@ export function readReviewComments(value: unknown): ReviewComment[] {
       c.id.length > 0 &&
       typeof c.path === "string" &&
       c.path.length > 0 &&
-      (c.source === "file" || c.source === "worktree" || c.source === "session") &&
+      (c.source === "file" || c.source === "worktree" || c.source === "session" || c.source === "branch") &&
       (c.side === "deletions" || c.side === "additions") &&
       Number.isSafeInteger(c.start) &&
       c.start > 0 &&
