@@ -9,7 +9,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -49,7 +49,7 @@
   gap: 4px;
   padding: 1px 3px 1px 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-01);
 }
 
@@ -92,7 +92,7 @@
   flex-basis: 100%;
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

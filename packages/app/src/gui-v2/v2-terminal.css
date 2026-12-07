@@ -19,17 +19,17 @@
   justify-content: space-between;
   padding: 6px 12px;
   border-bottom: 1px solid var(--v2-border-border-base);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-terminal-head button {
   padding: 3px 10px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 
@@ -44,7 +44,7 @@
   margin: 0;
   padding: 6px 12px;
   color: var(--v2-state-fg-danger);
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-terminal-error[hidden] {

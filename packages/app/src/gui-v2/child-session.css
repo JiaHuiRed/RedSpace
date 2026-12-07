@@ -20,7 +20,7 @@
   padding: 7px 12px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
 }
 
 .child-session-status [role="status"] {
@@ -52,7 +52,7 @@
 
 .child-session-status > .gui-v2-button {
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
 }
 
 .child-session-log {
@@ -92,11 +92,11 @@
   align-self: center;
   padding: 4px 12px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 
@@ -109,7 +109,7 @@
 .child-session-state {
   margin: 8px 0;
   color: var(--v2-text-text-muted);
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
   line-height: 1.55;
 }
 
@@ -148,11 +148,11 @@
   resize: vertical;
   padding: 8px 9px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
   line-height: 1.5;
 }
 
@@ -174,7 +174,7 @@
 .child-session-count {
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -186,9 +186,9 @@
   margin: 0;
   padding: 8px 10px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
 
@@ -210,7 +210,7 @@
 
 .child-session-feedback .gui-v2-button {
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
 }
 
 .child-session-receipt {
@@ -219,9 +219,9 @@
   gap: 4px;
   padding: 8px 10px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
 
@@ -243,7 +243,7 @@
   max-height: 96px;
   overflow: auto;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-base);
   font: inherit;
   white-space: pre-wrap;
@@ -253,7 +253,7 @@
 .child-session-receipt .gui-v2-button {
   align-self: flex-start;
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
 }
 
 .child-session-log .session-reader-row {

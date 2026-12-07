@@ -25,6 +25,7 @@ function silentWav(seconds: number) {
 test("a local song keeps playing through session and Chat views while the island follows its timed lyrics", async ({
   page,
 }, info) => {
+  await page.emulateMedia({ colorScheme: "light" })
   const folder = info.outputPath("Local music")
   await mkdir(join(folder, "Disc 1"), { recursive: true })
   const wav = silentWav(24)
@@ -47,6 +48,11 @@ test("a local song keeps playing through session and Chat views while the island
   await page.locator("[data-action=rail-music]").click()
   await (await choose).setFiles(folder)
   await expect(action("track")).toHaveCount(2)
+  const player = island.locator(".music-panel")
+  await expect(player).toBeVisible()
+  expect(await player.evaluate((el) => getComputedStyle(el).color)).toBe(
+    await island.evaluate((el) => getComputedStyle(el).color),
+  )
   await action("play").click()
   const audio = page.locator("audio[data-slot=music-audio]")
   // 取 currentSrc 必须等真正开始播放：点击后立即读会是空串，后面就验不到「切视图不换源」。

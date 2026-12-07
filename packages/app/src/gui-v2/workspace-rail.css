@@ -91,11 +91,11 @@
   height: 38px;
   padding: 0 11px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
   font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
@@ -120,8 +120,8 @@
   top: 11px;
   bottom: 11px;
   width: 3px;
-  border-radius: 3px;
-  background: var(--workbench-accent);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-workbench-brand);
   content: "";
 }
 .gui-v2-rail :is(a, button):focus-visible {
@@ -166,7 +166,7 @@
 .gui-v2-rail-section h2 {
   margin: 0 0 4px;
   padding: 0 7px;
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   color: var(--v2-text-text-muted);
   overflow-wrap: anywhere;
@@ -178,7 +178,7 @@
   background: transparent;
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
   text-decoration: none;
   cursor: pointer;
 }
@@ -195,10 +195,10 @@
   min-width: 0;
   min-height: 32px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-base);
   text-decoration: none;
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-rail-recents > a {
   display: grid;
@@ -239,7 +239,7 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   cursor: pointer;
@@ -255,13 +255,13 @@
 }
 .gui-v2-rail small {
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
 }
 .gui-v2-rail-note,
 .gui-v2-rail-recents > [role="status"] {
   margin: 1px 8px 4px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-rail-scrim {
   display: none;

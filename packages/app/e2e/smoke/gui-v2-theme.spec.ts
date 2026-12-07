@@ -121,3 +121,48 @@ test("the island shares the sidebar palette without tinting the title bar", asyn
   await toggle.click()
   await expect(island).toHaveCSS("background-image", "none")
 })
+
+test("home follows its palette in warm RedCode, cream, green and deep blue", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    localStorage.setItem("redcode-theme-id", "redcode")
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  const main = page.locator('main[data-home][data-workspace="code"]')
+  const home = main.locator(".workbench-home")
+  const usage = home.locator(".workbench-home-usage-panel")
+  const colors = new Set<string>()
+  for (const scheme of ["light", "cream", "green", "deepblue"]) {
+    await page.evaluate((value) => localStorage.setItem("redcode-color-scheme", value), scheme)
+    await page.reload()
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "redcode")
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
+    await expect(home.locator('textarea[data-slot="draft"]')).toBeVisible()
+    await expect(usage).not.toHaveAttribute("aria-busy", "true")
+    const [actualBase, expectedBase, actualCard, expectedCard] = await main.evaluate((node, warm) => {
+      const swatch = document.createElement("span")
+      node.append(swatch)
+      const color = (token: string) => {
+        swatch.style.backgroundColor = `var(${token})`
+        return getComputedStyle(swatch).backgroundColor
+      }
+      const base = getComputedStyle(node).backgroundColor
+      const card = getComputedStyle(node.querySelector(".workbench-home-usage-panel")!).backgroundColor
+      const result = warm
+        ? [base, "rgb(245, 243, 239)", card, "rgb(255, 254, 253)"]
+        : [base, color("--v2-background-bg-base"), card, color("--v2-background-bg-layer-01")]
+      swatch.remove()
+      return result
+    }, scheme === "light")
+    expect(actualBase).toBe(expectedBase)
+    expect(actualCard).toBe(expectedCard)
+    colors.add(actualBase!)
+    if (process.env.REDCODE_E2E_CAPTURE_PALETTES === "1") {
+      await home.screenshot({ path: info.outputPath(`RedSpace-palette-${scheme}.png`), animations: "disabled" })
+    }
+  }
+  expect(colors.size).toBe(4)
+})

@@ -2,32 +2,16 @@
   max-width: 1440px;
 }
 .gui-v2-main[data-home][data-workspace="code"]:not([data-wallpaper]) {
-  background: light-dark(#f5f3ef, #171619);
-}
-:root[data-theme]:not([data-theme="redcode"]) .gui-v2-main[data-home][data-workspace="code"]:not([data-wallpaper]) {
-  background: var(--v2-background-bg-base);
-}
-:root[data-theme]:not([data-theme="redcode"]) .workbench-home {
-  --wb-surface: var(--v2-background-bg-layer-01);
-  --wb-soft: var(--v2-background-bg-layer-02);
-  --wb-line: var(--v2-border-border-base);
-  --wb-ink: var(--v2-text-text-base);
-  --wb-muted: var(--v2-text-text-muted);
+  background: var(--v2-home-base);
 }
 .workbench-home {
-  --wb-surface: light-dark(#fffefd, #242226);
-  --wb-soft: light-dark(#f4f2ef, #302d32);
-  --wb-line: light-dark(#dedbd7, #423e44);
-  --wb-ink: light-dark(#282528, #f3edf1);
-  --wb-muted: light-dark(#6b6467, #bbb2b8);
-  --wb-red: light-dark(#a83249, #ff91a1);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(350px, 32%);
   grid-template-areas: "compose usage";
   gap: clamp(28px, 3.7vh, 44px) clamp(18px, 1.6vw, 30px);
   align-items: start;
   padding-block: 0 20px;
-  color: var(--wb-ink);
+  color: var(--v2-home-ink);
 }
 .workbench-home-compose {
   grid-area: compose;
@@ -44,7 +28,7 @@
   min-height: clamp(196px, 21vh, 240px);
   padding: clamp(24px, 3vw, 52px);
   border: 1px solid #47313b;
-  border-radius: 22px;
+  border-radius: var(--v2-radius-panel);
   background:
     radial-gradient(ellipse at 85% 65%, #702a3a 0%, transparent 49%),
     linear-gradient(115deg, #241f28 5%, #33222e 57%, #492331);
@@ -92,24 +76,24 @@
 }
 .workbench-home-compose .session-reader-composer {
   padding: 17px 19px 13px;
-  background: var(--wb-surface);
-  border: 1px solid var(--wb-line);
-  border-radius: 18px;
-  box-shadow: 0 3px 9px #21152108;
+  background: var(--v2-home-card);
+  border: 1px solid var(--v2-home-line);
+  border-radius: var(--v2-radius-panel);
+  box-shadow: var(--v2-elevation-raised);
 }
 .workbench-home-compose .session-reader-composer:has(> textarea:focus-visible) {
-  border-color: var(--wb-red);
-  outline: 2px solid color-mix(in srgb, var(--wb-red) 22%, transparent);
+  border-color: var(--v2-border-border-focus);
+  outline: 2px solid color-mix(in srgb, var(--v2-border-border-focus) 22%, transparent);
   outline-offset: 1px;
 }
 .workbench-home-compose .session-reader-draft {
   min-height: 65px;
-  font-size: 16px;
+  font-size: var(--v2-type-reading);
 }
 .workbench-home-compose .session-reader-send:not(:disabled) {
   border-color: transparent;
-  background: var(--wb-red);
-  color: light-dark(white, #2c1620);
+  background: var(--v2-workbench-action);
+  color: var(--v2-text-text-inverse);
 }
 .workbench-home-compose .session-reader-send:not(:disabled):hover {
   filter: brightness(1.1);
@@ -135,11 +119,11 @@
   padding: 4px 8px;
   min-height: 32px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
   cursor: pointer;
 }
 .workbench-home-trigger span,
@@ -168,7 +152,7 @@
   width: min(350px, 100%);
   padding: 7px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
   text-align: start;
@@ -177,11 +161,11 @@
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
 }
 .workbench-home-options {
   max-height: min(38vh, 330px);
@@ -200,26 +184,26 @@
   gap: 2px;
   padding: 6px 9px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   text-align: start;
   cursor: pointer;
 }
 .workbench-home-options button[aria-pressed="true"] {
-  background: var(--workbench-tint);
+  background: var(--v2-workbench-brand-wash);
 }
 .workbench-home-options strong {
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
   font-weight: 600;
 }
 .workbench-home-options small {
-  font-size: 11px;
+  font-size: var(--v2-type-meta);
   color: var(--v2-text-text-muted);
 }
 .workbench-home-options a {
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-muted);
 }
 .workbench-home-empty {
@@ -255,7 +239,7 @@
   .workbench-home-hero {
     min-height: 155px;
     padding: 19px;
-    border-radius: 16px;
+    border-radius: var(--v2-radius-panel);
   }
   .workbench-home-hero .workbench-wordmark {
     font-size: clamp(24px, 6cqi, 34px);

@@ -32,7 +32,7 @@
   min-height: 42px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--v2-border-border-muted);
-  font-size: 13px;
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-side-title b {
   flex: none;

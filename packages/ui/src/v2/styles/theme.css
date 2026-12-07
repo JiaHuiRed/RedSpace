@@ -2,6 +2,18 @@
   :root {
     color-scheme: light;
 
+    /* Workbench scales: badge / control / card / panel / pill. */
+    --v2-radius-badge: 4px;
+    --v2-radius-control: 8px;
+    --v2-radius-card: 12px;
+    --v2-radius-panel: 18px;
+    --v2-radius-pill: 999px;
+    --v2-type-meta: 11px;
+    --v2-type-secondary: 12px;
+    --v2-type-ui: 13px;
+    --v2-type-reading: 15px;
+    --v2-type-title: 20px;
+
     /* ── Background ── */
     --v2-background-bg-base: var(--v2-grey-100);
     --v2-background-bg-deep: var(--v2-grey-200);
@@ -465,5 +477,38 @@
     --v2-illustration-illustration-layer-01: #1a2030;
     --v2-illustration-illustration-layer-02: #232b3e;
     --v2-illustration-illustration-layer-03: #2e3850;
+  }
+
+  /* Home surfaces follow the active neutral palette. RedCode retains a
+     dedicated warm variant; the illustrated hero is independent artwork. */
+  :root {
+    --v2-home-base: var(--v2-background-bg-base);
+    --v2-home-card: var(--v2-background-bg-layer-01);
+    --v2-home-soft: var(--v2-background-bg-layer-02);
+    --v2-home-line: var(--v2-border-border-base);
+    --v2-home-ink: var(--v2-text-text-base);
+    --v2-home-muted: var(--v2-text-text-muted);
+
+    --v2-workbench-brand: light-dark(var(--v2-red-800), var(--v2-red-400));
+    --v2-workbench-brand-wash: color-mix(in srgb, var(--v2-workbench-brand) 9%, var(--v2-background-bg-base));
+    --v2-workbench-action: var(--v2-state-fg-info);
+    --v2-workbench-action-wash: color-mix(
+      in srgb,
+      var(--v2-workbench-action) 9%,
+      var(--v2-background-bg-layer-01)
+    );
+  }
+
+  :root:is(:not([data-theme]), [data-theme="redcode"]):not(
+    [data-color-scheme="cream"],
+    [data-color-scheme="green"],
+    [data-color-scheme="deepblue"]
+  ) {
+    --v2-home-base: light-dark(#f5f3ef, #171619);
+    --v2-home-card: light-dark(#fffefd, #242226);
+    --v2-home-soft: light-dark(#f4f2ef, #302d32);
+    --v2-home-line: light-dark(#dedbd7, #423e44);
+    --v2-home-ink: light-dark(#282528, #f3edf1);
+    --v2-home-muted: light-dark(#6b6467, #bbb2b8);
   }
 }
