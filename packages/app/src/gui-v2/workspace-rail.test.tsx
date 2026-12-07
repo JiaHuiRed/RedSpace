@@ -65,7 +65,7 @@ test("both rail layouts offer one set of tools, with shortcuts above settings wh
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
     .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight"])
   expect(rail.querySelector(".gui-v2-rail-quick-tools")).toBeNull()
-  expect(rail.querySelector('nav [data-action="rail-recent"]')).not.toBeNull()
+  expect(rail.querySelector('nav [data-action="rail-recent"]')).toBeNull()
   expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
 })
 
