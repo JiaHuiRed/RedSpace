@@ -21,7 +21,7 @@ import "./gui-v2-workspace-settings-servers.css"
 export type SettingsServersProps = {
   connections: ServerConnectionEntry[]
   activeKey: string
-  onChange: (next: ServerConnectionEntry[]) => void
+  onChange: (next: ServerConnectionEntry[]) => Promise<void>
   onActivate: (connection: ServerConnectionEntry) => Promise<void>
   checkHealth: (connection: ServerConnection.Any, signal?: AbortSignal) => Promise<boolean>
 }
@@ -181,11 +181,22 @@ export function SettingsServers(props: SettingsServersProps) {
     await runActivate(entry)
   }
 
-  function toggleDefault(entry: ServerConnectionEntry) {
+  async function saveList(next: ServerConnectionEntry[]) {
     if (busy()) return
     setPageError(undefined)
+    setSubmitting(true)
+    try {
+      await props.onChange(next)
+    } catch {
+      setPageError(t("error.save"))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function toggleDefault(entry: ServerConnectionEntry) {
     const key = connectionKey(entry)
-    props.onChange(setDefaultServerConnection(props.connections, entry.default ? null : key))
+    void saveList(setDefaultServerConnection(props.connections, entry.default ? null : key))
   }
 
   function remove(entry: ServerConnectionEntry) {
@@ -196,9 +207,7 @@ export function SettingsServers(props: SettingsServersProps) {
       return
     }
     setPendingRemove(undefined)
-    setPageError(undefined)
-    // 删掉当前连接时由宿主根据新列表决定切到哪一条；本页只提交结果。
-    props.onChange(removeServerConnection(props.connections, key))
+    void saveList(removeServerConnection(props.connections, key))
   }
 
   async function submit(event?: Event) {
@@ -237,22 +246,24 @@ export function SettingsServers(props: SettingsServersProps) {
 
       const key = connectionKey(next)
       setHealth(key, true)
-      if (editingKey) {
-        const original = props.connections.find((entry) => connectionKey(entry) === editingKey)
-        if (!original) {
-          setForm("error", t("form.checkFailed"))
-          return
-        }
-        props.onChange(updateServerConnection(props.connections, editingKey, next))
-        finishForm()
-        if (editingKey === props.activeKey) await runActivate(next, true)
+      if (editingKey && !props.connections.some((entry) => connectionKey(entry) === editingKey)) {
+        setForm("error", t("error.save"))
         return
       }
-
-      props.onChange(addServerConnection(props.connections, next))
+      const list = editingKey
+        ? updateServerConnection(props.connections, editingKey, next)
+        : addServerConnection(props.connections, next)
+      try {
+        await props.onChange(list)
+      } catch {
+        if (!disposed) setForm("error", t("error.save"))
+        return
+      }
+      if (disposed) return
       finishForm()
-      // 与 V1 一致：新增成功后直接切到新服务器；失败时保留已保存的条目并展示错误。
-      await runActivate(next, true)
+      // A reload only follows an acknowledged save. If activation itself
+      // fails, the already-saved entry stays available for an explicit retry.
+      if (!editingKey || editingKey === props.activeKey) await runActivate(next, true)
     } finally {
       setSubmitting(false)
     }

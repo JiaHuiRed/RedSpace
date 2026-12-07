@@ -22,6 +22,7 @@ import type {
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { isTrustedRendererUrl } from "./renderer-url"
 import { getStore } from "./store"
+import { replaceServerConnectionList, SERVER_STORE, SERVER_STORE_KEY } from "./server-connection-store"
 import { closeBrowserPreview, openHtmlPreview } from "./browser-preview"
 import type { UpdateCheckResult, UpdateInstallResult } from "./updater"
 import type { SidecarState } from "./sidecar-supervisor"
@@ -204,6 +205,11 @@ export function registerIpcHandlers(deps: Deps) {
   })
   ipcMain.handle("store-set", (_event: IpcMainInvokeEvent, name: string, key: string, value: string) => {
     getStore(name).set(key, value)
+  })
+  ipcMain.handle("store-set-server-connections", (_event, encodedList: string) => {
+    const store = getStore(SERVER_STORE)
+    const next = replaceServerConnectionList(store.get(SERVER_STORE_KEY), encodedList)
+    store.set(SERVER_STORE_KEY, next)
   })
   ipcMain.handle("store-delete", (_event: IpcMainInvokeEvent, name: string, key: string) => {
     getStore(name).delete(key)

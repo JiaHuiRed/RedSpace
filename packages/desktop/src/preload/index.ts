@@ -33,6 +33,7 @@ const api: ElectronAPI = {
   resolveAppPath: (appName) => ipcRenderer.invoke("resolve-app-path", appName),
   storeGet: (name, key) => ipcRenderer.invoke("store-get", name, key),
   storeSet: (name, key, value) => ipcRenderer.invoke("store-set", name, key, value),
+  storeSetServerConnections: (list) => ipcRenderer.invoke("store-set-server-connections", list),
   storeDelete: (name, key) => ipcRenderer.invoke("store-delete", name, key),
   storeClear: (name) => ipcRenderer.invoke("store-clear", name),
   storeKeys: (name) => ipcRenderer.invoke("store-keys", name),

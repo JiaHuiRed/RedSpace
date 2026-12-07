@@ -63,7 +63,7 @@ test("the list shows name, address, current and default markers, and no plaintex
   mount({
     connections: [connection("https://a.example.test", { default: true }), active],
     activeKey: "https://b.example.test",
-    onChange: () => {},
+    onChange: async () => {},
     onActivate: async () => {},
     checkHealth: async () => true,
   })
@@ -94,7 +94,7 @@ test("switching calls onActivate once with the selected connection", async () =>
   mount({
     connections: [connection("https://a.example.test"), target],
     activeKey: "https://a.example.test",
-    onChange: () => {},
+    onChange: async () => {},
     onActivate: async (conn) => {
       activated.push(conn)
     },
@@ -112,7 +112,7 @@ test("a failed health check keeps the add form open and never calls onChange", a
   mount({
     connections: [],
     activeKey: "",
-    onChange: (next) => changes.push(next),
+    onChange: async (next) => { changes.push(next) },
     onActivate: async () => {},
     checkHealth: async () => false,
   })
@@ -135,7 +135,7 @@ test("all buttons are disabled while a switch is in flight and re-enable after i
   mount({
     connections: [connection("https://a.example.test"), connection("https://b.example.test")],
     activeKey: "https://a.example.test",
-    onChange: () => {},
+    onChange: async () => {},
     onActivate: () =>
       new Promise<void>((resolve) => {
         release = resolve
@@ -160,7 +160,7 @@ test("a failed switch shows the error, keeps the current server and re-enables t
   mount({
     connections: [connection("https://a.example.test"), connection("https://b.example.test")],
     activeKey: "https://a.example.test",
-    onChange: () => {},
+    onChange: async () => {},
     onActivate: async () => {
       throw new Error("offline")
     },
@@ -190,7 +190,7 @@ test("setting a default emits a new list and leaves the previous one untouched",
   mount({
     connections: list,
     activeKey: "https://a.example.test",
-    onChange: (next) => changes.push(next),
+    onChange: async (next) => { changes.push(next) },
     onActivate: async () => {},
     checkHealth: async () => true,
   })
@@ -214,7 +214,7 @@ test("health polling runs every ten seconds and stops when the page unmounts", a
       <SettingsServers
         connections={[connection("https://a.example.test")]}
         activeKey="https://a.example.test"
-        onChange={() => {}}
+        onChange={async () => {}}
         onActivate={async () => {}}
         checkHealth={async () => {
           checks++
@@ -239,4 +239,60 @@ test("health polling runs every ten seconds and stops when the page unmounts", a
   jest.advanceTimersByTime(20_000)
   await flush()
   expect(checks).toBe(2)
+})
+
+for (const editing of [false, true]) {
+  test(`${editing ? "editing the current server" : "adding a server"} saves before activating`, async () => {
+    const current = connection("https://old.example.test")
+    const activated: ServerConnectionEntry[] = []
+    const writes: ServerConnectionEntry[][] = []
+    let finishSave!: () => void
+    mount({
+      connections: [current],
+      activeKey: connectionKey(current),
+      onChange: (next) => {
+        writes.push(next)
+        return new Promise<void>((resolve) => { finishSave = resolve })
+      },
+      onActivate: async (conn) => { activated.push(conn) },
+      checkHealth: async () => true,
+    })
+    document.querySelector<HTMLButtonElement>(`[data-action="${editing ? "edit-server" : "add-server"}"]`)!.click()
+    typeInto("server-url", "https://new.example.test")
+    submitForm()
+
+    await waitFor(() => writes.length > 0)
+    expect(writes).toEqual([editing ? [connection("https://new.example.test")] : [current, connection("https://new.example.test")]])
+    expect(activated).toEqual([])
+    expect(document.querySelector<HTMLButtonElement>('[data-action="submit-server"]')?.disabled).toBe(true)
+    submitForm()
+    expect(writes).toHaveLength(1)
+
+    finishSave()
+    await waitFor(() => activated.length > 0)
+    expect(activated).toEqual([connection("https://new.example.test")])
+    expect(document.querySelector('[data-slot="server-form"]')).toBeNull()
+  })
+}
+
+test("a failed save keeps the form and connection and never activates", async () => {
+  const current = connection("https://old.example.test")
+  const activated: ServerConnectionEntry[] = []
+  mount({
+    connections: [current],
+    activeKey: connectionKey(current),
+    onChange: async () => { throw new Error("cannot write") },
+    onActivate: async (conn) => { activated.push(conn) },
+    checkHealth: async () => true,
+  })
+  document.querySelector<HTMLButtonElement>('[data-action="add-server"]')!.click()
+  typeInto("server-url", "https://new.example.test")
+  submitForm()
+
+  await waitFor(() => !!document.querySelector('[data-slot="server-form-error"]'))
+  expect(document.querySelector('[data-slot="server-form-error"]')?.textContent).toBe(settingsServersT("error.save"))
+  expect(document.querySelector<HTMLInputElement>('[data-action="server-url"]')?.value).toBe("https://new.example.test")
+  expect(row(connectionKey(current))?.getAttribute("data-current")).toBe("true")
+  expect(document.querySelector<HTMLButtonElement>('[data-action="submit-server"]')?.disabled).toBe(false)
+  expect(activated).toEqual([])
 })
