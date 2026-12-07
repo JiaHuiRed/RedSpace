@@ -1,0 +1,8 @@
+// 桌面桥由宿主注入：V2 不直接读 window.api，Web 端没有 Provider 时依赖它的入口自然消失。
+// Electron 侧的 preload 契约仍留在 desktop 包，这里只带共享类型。
+import { createContext } from "solid-js"
+import type { WeixinChatBridge } from "@/weixin-chat"
+
+export type { WeixinChatBridge } from "@/weixin-chat"
+
+export const WeixinChatContext = createContext<WeixinChatBridge>()
