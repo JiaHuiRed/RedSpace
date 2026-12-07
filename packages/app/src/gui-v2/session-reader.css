@@ -19,7 +19,9 @@
 }
 
 [data-component="session-reader"] > [data-component="session-controls"] {
-  flex: 0 1 auto;
+  /* The transcript gives up space first; pending decisions must keep their
+     height up to this region's own scroll limit. */
+  flex: 0 0 auto;
   min-height: 0;
   max-height: min(38vh, 360px);
   overflow-y: auto;
