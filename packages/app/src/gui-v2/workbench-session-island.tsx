@@ -12,11 +12,11 @@ import { pathKey } from "@/utils/path-key"
 import type { MusicPlayer } from "./music-player"
 import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
 import {
-  HOME_SESSION_LIMIT,
+  ISLAND_PAGE_SIZE,
   compareSessions,
   laneBuckets,
   loadHomeAttention,
-  loadHomeSessions,
+  loadIslandPage,
   loadHomeStatuses,
   pendingReason,
   removeHomeSession,
@@ -79,6 +79,9 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     watching: false,
     rows: [] as Session[],
     archivedRows: [] as Session[],
+    activeRoots: {} as Record<string, Session>,
+    limit: ISLAND_PAGE_SIZE,
+    archiveLimit: ISLAND_PAGE_SIZE,
     archivePhase: "unloaded" as CollectionPhase,
     statuses: {} as Record<string, SessionStatus>,
     parents: {} as Record<string, string>,
@@ -94,6 +97,24 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
   let active: { controller: AbortController; events: Buffered[]; done: boolean } | undefined
   let scope: AbortController
   let archiveChanges: Map<string, Session | undefined> | undefined
+
+  type PagedGroup = "idle" | "archived"
+  type PageState = { next?: string; loading: boolean; error: boolean }
+  const emptyPage = (): PageState => ({ next: undefined, loading: false, error: false })
+  const [pages, setPages] = createStore({ idle: emptyPage(), archived: emptyPage() })
+  const pageRuns = new Map<PagedGroup, { controller: AbortController; changes: Map<string, Session | undefined> }>()
+  function cancelPage(group: PagedGroup) {
+    pageRuns.get(group)?.controller.abort()
+    pageRuns.delete(group)
+    setPages(group, { loading: false, error: false })
+  }
+  const queryFor = (archived: boolean, cursor?: string) => ({
+    directory: props.directory,
+    projectID: props.projectID,
+    chat: props.mode === "chat",
+    archived,
+    cursor,
+  })
 
   const directories = createMemo(
     () => {
@@ -142,7 +163,11 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
         seen.add(current)
         if (store.rows.some((row) => row.id === current)) break
         const { data } = await client.session.get({ directory, sessionID: current }, { signal, throwOnError: true })
-        if (signal.aborted || !data?.parentID || !sessionOwnerMatches(data, projectID, chatDirectory())) break
+        if (signal.aborted || !data || data.id !== current || !sessionOwnerMatches(data, projectID, chatDirectory())) break
+        if (!data.parentID) {
+          if (sessionBelongs(data, projectID, false, chatDirectory())) setStore("activeRoots", data.id, data)
+          break
+        }
         setStore("parents", current, data.parentID)
         current = data.parentID
       }
@@ -157,8 +182,17 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     permissions: new Set(Object.values(store.permissionRequests).map(rootOf)),
     questions: new Set(Object.values(store.questionRequests).map(rootOf)),
   }))
-  const live = createMemo(() => laneBuckets(store.rows, rootStatuses(), attention()))
-  const rowsFor = (key: Collection) => (key === "archived" ? store.archivedRows : live()[key])
+  const live = createMemo(() => {
+    const active = rootStatuses()
+    const pending = attention()
+    const combined = new Map(store.rows.map((row) => [row.id, row]))
+    for (const row of Object.values(store.activeRoots)) {
+      if ((active[row.id] || pendingReason(row.id, pending)) && !combined.has(row.id)) combined.set(row.id, row)
+    }
+    return laneBuckets([...combined.values()].sort(compareSessions), active, pending)
+  })
+  const rowsFor = (key: Collection) =>
+    key === "archived" ? store.archivedRows.slice(0, store.archiveLimit) : key === "idle" ? live().idle.slice(0, store.limit) : live().working
   const phaseFor = (key: Collection) => (key === "archived" ? store.archivePhase : store.phase)
   // 只按当前 props 取一次快照；在途请求被新作用域 abort，迟到结果由 run 身份丢弃。
   // 快照在途时收到的事件先入队，快照落地后按序重放——旧响应不能盖掉更新的会话/状态。
@@ -175,17 +209,14 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       return
     }
     active?.controller.abort()
+    cancelPage("idle")
     const controller = new AbortController()
     const run = { controller, events: [] as Buffered[], done: false }
     active = run
     const owns = () => active === run && !controller.signal.aborted
     if (!options.preserve) setStore("phase", "loading")
 
-    const sessions = loadHomeSessions(
-      client,
-      { directory, projectID, archived: false, chat: props.mode === "chat" },
-      controller.signal,
-    )
+    const sessions = loadIslandPage(client, queryFor(false), controller.signal)
     const auxiliary = Promise.all(
       directories().map(async (scope) => {
         try {
@@ -203,7 +234,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     )
 
     void Promise.all([sessions, auxiliary]).then(
-      ([rows, extra]) => {
+      ([page, extra]) => {
         if (!owns()) return
         run.done = true
         const statuses: Record<string, SessionStatus> = {}
@@ -224,7 +255,9 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           ])
             actors.set(id, result.scope)
         }
-        setStore({ rows, phase: "ready" })
+        setStore({ rows: page.rows, limit: ISLAND_PAGE_SIZE, phase: "ready" })
+        setStore("activeRoots", reconcile({}))
+        setPages("idle", { ...emptyPage(), next: page.next })
         setStore("statuses", reconcile(statuses))
         setStore("permissionRequests", reconcile(attention.permissions))
         setStore("questionRequests", reconcile(attention.questions))
@@ -252,43 +285,65 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     )
   }
 
+  function mergePage(rows: readonly Session[], incoming: readonly Session[], changes: Map<string, Session | undefined>) {
+    const byID = new Map([...rows, ...incoming].map((row) => [row.id, row]))
+    for (const [id, row] of changes) {
+      if (row) byID.set(id, row)
+      else byID.delete(id)
+    }
+    return [...byID.values()].sort(compareSessions)
+  }
+
   function loadArchives(refresh = false) {
     if (archiveChanges || (store.archivePhase !== "unloaded" && !refresh)) return
-    const { client, directory, projectID } = props
-    if (!directory || !projectID) return
+    if (!props.directory || !props.projectID) return
+    cancelPage("archived")
     const { signal } = scope
     const changes = new Map<string, Session | undefined>()
     archiveChanges = changes
     if (store.archivePhase !== "ready") setStore("archivePhase", "loading")
-    const snapshots = directories().map(async (worktree) => {
-      try {
-        return await loadHomeSessions(
-          client,
-          { directory: worktree, projectID, archived: true, chat: props.mode === "chat" },
-          signal,
-        )
-      } catch (error) {
-        if (pathKey(worktree) !== pathKey(directory) && responseStatus(error) === 404) return []
-        throw error
-      }
-    })
-    void Promise.all(snapshots).then(
-      (groups) => {
-        if (signal.aborted) return
-        const byID = new Map(groups.flat().map((row) => [row.id, row]))
-        for (const [id, row] of changes) {
-          if (row) byID.set(id, row)
-          else byID.delete(id)
-        }
-        const rows = [...byID.values()].sort(compareSessions).slice(0, HOME_SESSION_LIMIT)
+    void loadIslandPage(props.client, queryFor(true), signal).then(
+      (page) => {
+        if (signal.aborted || archiveChanges !== changes) return
+        const rows = mergePage([], page.rows, changes).slice(0, ISLAND_PAGE_SIZE)
         archiveChanges = undefined
-        setStore({ archivedRows: rows, archivePhase: "ready" })
+        setStore({ archivedRows: rows, archiveLimit: ISLAND_PAGE_SIZE, archivePhase: "ready" })
+        setPages("archived", { ...emptyPage(), next: page.next })
       },
       (error: unknown) => {
-        if (signal.aborted) return
+        if (signal.aborted || archiveChanges !== changes) return
         archiveChanges = undefined
         if (responseStatus(error) === 401) return props.onUnauthorized?.()
         if (store.archivePhase !== "ready") setStore("archivePhase", "error")
+      },
+    )
+  }
+
+  function loadMore(group: Collection) {
+    if (group === "working" || phaseFor(group) !== "ready" || pageRuns.has(group)) return
+    if ((group === "idle" && active && !active.done) || (group === "archived" && archiveChanges)) return
+    const cursor = pages[group].next
+    if (!cursor) return
+    const archived = group === "archived"
+    const run = { controller: new AbortController(), changes: new Map<string, Session | undefined>() }
+    pageRuns.set(group, run)
+    setPages(group, { loading: true, error: false })
+    const owns = () => pageRuns.get(group) === run && !run.controller.signal.aborted
+    void loadIslandPage(props.client, queryFor(archived, cursor), run.controller.signal).then(
+      (page) => {
+        if (!owns()) return
+        pageRuns.delete(group)
+        const limit = (archived ? store.archiveLimit : store.limit) + ISLAND_PAGE_SIZE
+        const rows = mergePage(archived ? store.archivedRows : store.rows, page.rows, run.changes)
+        if (archived) setStore({ archivedRows: rows, archiveLimit: limit })
+        else setStore({ rows, limit })
+        setPages(group, { ...emptyPage(), next: page.next === cursor ? undefined : page.next })
+      },
+      (error: unknown) => {
+        if (!owns()) return
+        pageRuns.delete(group)
+        setPages(group, { loading: false, error: true })
+        if (responseStatus(error) === 401) props.onUnauthorized?.()
       },
     )
   }
@@ -297,7 +352,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     if (store.archivePhase === "unloaded") return
     const row = info && sessionBelongs(info, props.projectID, true, chatDirectory()) ? info : undefined
     archiveChanges?.set(id, row)
-    if (row) setStore("archivedRows", (rows) => upsertHomeSession(rows, row))
+    if (row) setStore("archivedRows", (rows) => upsertHomeSession(rows, row, store.archiveLimit + ISLAND_PAGE_SIZE))
     else if (store.archivedRows.some((item) => item.id === id)) {
       setStore("archivedRows", (rows) => removeHomeSession(rows, id))
     }
@@ -313,10 +368,14 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
         onCleanup(() => {
           scope.abort()
           active?.controller.abort()
+          cancelPage("idle")
+          cancelPage("archived")
         })
         setStore({
           rows: [],
           archivedRows: [],
+          limit: ISLAND_PAGE_SIZE,
+          archiveLimit: ISLAND_PAGE_SIZE,
           archivePhase: "unloaded",
           watching: false,
           statuses: {},
@@ -325,6 +384,9 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           phase: "loading",
           actionError: false,
         })
+        setPages("idle", emptyPage())
+        setPages("archived", emptyPage())
+        setStore("activeRoots", reconcile({}))
         setStore("statuses", reconcile({}))
         setStore("parents", reconcile({}))
         setStore("permissionRequests", reconcile({}))
@@ -415,9 +477,14 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     )
       return
     if (event.type === "session.created" || event.type === "session.updated") {
-      syncArchive(event.properties.info.id, event.properties.info)
+      const row = event.properties.info
+      syncArchive(row.id, row)
+      for (const [group, run] of pageRuns) {
+        run.changes.set(row.id, sessionBelongs(row, props.projectID, group === "archived", chatDirectory()) ? row : undefined)
+      }
     } else if (event.type === "session.deleted") {
       syncArchive(event.properties.sessionID)
+      for (const run of pageRuns.values()) run.changes.set(event.properties.sessionID, undefined)
     }
     // 快照在途：事件先排队，等快照落地后重放，保证旧响应不覆盖更新的会话/状态。
     if (active && !active.done && !active.controller.signal.aborted) {
@@ -437,14 +504,19 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           setStore("parents", info.id, info.parentID)
         const present = store.rows.some((row) => row.id === info.id)
         if (sessionBelongs(info, props.projectID, false, chatDirectory())) {
-          setStore("rows", (rows) => upsertHomeSession(rows, info))
-        } else if (present) {
-          setStore("rows", (rows) => removeHomeSession(rows, info.id))
+          setStore("rows", (rows) => upsertHomeSession(rows, info, store.limit + ISLAND_PAGE_SIZE))
+          if (store.activeRoots[info.id]) setStore("activeRoots", info.id, info)
+        } else {
+          if (present) setStore("rows", (rows) => removeHomeSession(rows, info.id))
+          if (store.activeRoots[info.id]) setStore("activeRoots", produce((roots) => { delete roots[info.id] }))
         }
         return
       }
       case "session.deleted": {
         setStore("rows", (rows) => removeHomeSession(rows, event.properties.sessionID))
+        if (store.activeRoots[event.properties.sessionID]) {
+          setStore("activeRoots", produce((roots) => { delete roots[event.properties.sessionID] }))
+        }
         removeStatus(event.properties.sessionID)
         forgetSessionAttention(event.properties.sessionID)
         return
@@ -528,6 +600,10 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     phaseFor,
     waitingLabel,
     loadArchives,
+    hasMore: (key) => key !== "working" && Boolean(pages[key].next),
+    loadingMore: (key) => key !== "working" && pages[key].loading,
+    moreError: (key) => key !== "working" && pages[key].error,
+    loadMore,
     runningLabel: (id) => (rootStatuses()[id]?.type === "retry" ? labels().retrying : labels().running),
     onBrowse: watchProject,
     retryLive: startLoad,

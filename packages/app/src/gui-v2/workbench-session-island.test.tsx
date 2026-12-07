@@ -87,6 +87,7 @@ function createIslandClient(
   const calls = {
     list: [] as unknown[],
     experimentalList: [] as unknown[],
+    archivedList: [] as unknown[],
     status: [] as unknown[],
     permission: [] as unknown[],
     question: [] as unknown[],
@@ -96,7 +97,11 @@ function createIslandClient(
   const stream = createStream()
   const client = {
     session: {
-      list: async (params: unknown) => {
+      list: async (params: { archivedOnly?: boolean }) => {
+        if (params.archivedOnly) {
+          calls.archivedList.push(params)
+          return { data: input.archived ?? [] }
+        }
         calls.list.push(params)
         return { data: input.sessions ?? [] }
       },
@@ -250,7 +255,7 @@ test("a title search spans all three collections, preserves counts and uses one 
   mount(client)
   hoverTab("working")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_busy"]'))
-  expect(calls.experimentalList).toHaveLength(0)
+  expect(calls.archivedList).toHaveLength(0)
   setSearch("  REview  ")
   await waitFor(() => !!document.querySelector("[data-collection=archived] [data-session-id=ses_old]"))
   expect(
@@ -261,7 +266,7 @@ test("a title search spans all three collections, preserves counts and uses one 
   expect(document.querySelector(".workbench-island-message")?.textContent).toBe(labels.noMatches)
   setSearch("")
   expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(1)
-  expect(calls.experimentalList).toHaveLength(1)
+  expect(calls.archivedList).toHaveLength(1)
   expect(calls.list).toHaveLength(1)
 })
 
@@ -346,7 +351,7 @@ test("hover browses all loaded history and reuses the archive for inline actions
   expect(document.querySelector(".workbench-island-list")).toBeNull()
   hoverTab("idle")
   expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(12)
-  expect(calls.experimentalList).toHaveLength(0)
+  expect(calls.archivedList).toHaveLength(0)
   hoverTab("archived")
   await waitFor(() => !!document.querySelector(".workbench-island-row[data-session-id=ses_old]"))
   hoverTab("idle")
@@ -363,7 +368,7 @@ test("hover browses all loaded history and reuses the archive for inline actions
   expect(islandTab("archived").getAttribute("aria-expanded")).toBe("true")
   expect(calls.update[1]).toMatchObject({ sessionID: "ses_0", directory, unarchive: true })
   expect(document.querySelectorAll(".workbench-island-row")).toHaveLength(1)
-  expect(calls.experimentalList).toHaveLength(1)
+  expect(calls.archivedList).toHaveLength(1)
   expect(calls.list).toHaveLength(1)
 })
 
@@ -374,8 +379,12 @@ test("an open archive picks up a newly resolved worktree and restores in the ori
     time: { created: 1, updated: 2, archived: 3 },
   })
   const { client, calls } = createIslandClient()
-  Object.assign(client.experimental.session, {
-    list: async (params: { directory: string }) => ({ data: params.directory === sibling ? [old] : [] }),
+  const original = client.session.list
+  let archiveReads = 0
+  Object.assign(client.session, {
+    list: (params: { archivedOnly?: boolean }, options: unknown) =>
+      params.archivedOnly ? Promise.resolve({ data: ++archiveReads > 1 ? [old] : [] })
+        : original(params, options as never),
   })
   const [trees, setTrees] = createSignal<string[]>([])
   cleanups.push(
@@ -430,7 +439,11 @@ test("archive snapshots preserve newer events and never leak rows after a projec
   const second = Promise.withResolvers<{ data: Session[] }>()
   const { client, stream } = createIslandClient()
   let reads = 0
-  Object.assign(client.experimental.session, { list: () => (++reads === 1 ? first.promise : second.promise) })
+  const original = client.session.list
+  Object.assign(client.session, {
+    list: (params: { archivedOnly?: boolean }, options: unknown) =>
+      params.archivedOnly ? (++reads === 1 ? first.promise : second.promise) : original(params, options as never),
+  })
   const [project, setProject] = createSignal(projectID)
   cleanups.push(
     render(
@@ -479,7 +492,7 @@ test("archived view loads archivedOnly and unarchives through session.update", a
 
   hoverTab("archived")
   await waitFor(() => !!document.querySelector('[data-session-id="ses_old"]'))
-  expect(calls.experimentalList[0]).toMatchObject({ archivedOnly: true, mode: "code", directory })
+  expect(calls.archivedList[0]).toMatchObject({ archivedOnly: true, mode: "code", directory })
   expect(document.querySelector(".workbench-island-list [data-collection]")?.getAttribute("data-collection")).toBe(
     "archived",
   )
@@ -744,4 +757,24 @@ test("a failed action keeps the session and surfaces the action error", async ()
   document.querySelector<HTMLButtonElement>('[data-session-id="ses_live"] [data-action="island-archive"]')!.click()
   await waitFor(() => !!document.querySelector('.workbench-island-popover [role="alert"]'))
   expect(document.querySelector('[data-session-id="ses_live"]')).not.toBeNull()
+})
+
+test("a running root outside the 20-row recent page still appears without reading older pages", async () => {
+  const recent = Array.from({ length: 20 }, (_, index) => session(`ses_recent_${index}`, `Recent ${index}`))
+  const old = session("ses_running_old", "Older running task")
+  const { client, calls } = createIslandClient({ sessions: recent, statuses: { [old.id]: { type: "busy" } } })
+  const reads: string[] = []
+  Object.assign(client.session, {
+    get: async (query: { sessionID: string }) => {
+      reads.push(query.sessionID)
+      return { data: old }
+    },
+  })
+  mount(client)
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-session-id="ses_running_old"]'))
+  expect(reads).toEqual([old.id])
+  expect(calls.list).toHaveLength(1)
+  expect(calls.list[0]).toMatchObject({ limit: 20, scope: "project", archivedOnly: false })
+  expect(islandTab("idle").querySelector("b")?.textContent).toBe("20")
 })

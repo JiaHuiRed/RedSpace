@@ -43,6 +43,9 @@ export const ListQuery = Schema.Struct({
   path: Schema.optional(Schema.String),
   roots: Schema.optional(QueryBoolean),
   start: Schema.optional(Schema.NumberFromString),
+  cursor: Schema.optional(Schema.String),
+  archivedOnly: Schema.optional(QueryBoolean),
+  mode: Schema.optional(Schema.Literals(["code", "chat"])),
   search: Schema.optional(Schema.String),
   limit: Schema.optional(Schema.NumberFromString),
   // 261205 Red 最近列表按持久化 user message 过滤；false 是 true 的补集（空草稿）。

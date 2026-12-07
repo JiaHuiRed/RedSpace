@@ -665,6 +665,46 @@ describe("session HttpApi", () => {
   )
 
   it.instance(
+    "paginates project roots without skipping equal timestamps and filters before limiting",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-redcode-directory": test.directory }
+        const a = yield* createSession({ title: "A" })
+        const b = yield* createSession({ title: "B" })
+        const c = yield* createSession({ title: "C" })
+        const archive = yield* createSession({ title: "Archive" })
+        const child = yield* createSession({ title: "Child", parentID: a.id })
+        yield* Effect.sync(() => Database.use((db) => {
+          for (const row of [a, b, c, archive, child]) {
+            db.update(SessionTable)
+              .set({ time_updated: 1700000000000, time_archived: row === archive ? 1700000000000 : null })
+              .where(eq(SessionTable.id, row.id)).run()
+          }
+        }))
+        const query = new URLSearchParams({ scope: "project", roots: "true", mode: "code", archivedOnly: "false", limit: "2" })
+        const first = yield* request(`${SessionPaths.list}?${query}`, { headers })
+        expect(first.status).toBe(200)
+        const leading = yield* json<Session.Info[]>(first)
+        expect(leading).toHaveLength(2)
+        const cursor = first.headers.get("x-next-cursor")
+        expect(cursor).toBeTruthy()
+        expect(first.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("x-next-cursor")
+        query.set("cursor", cursor!)
+        const second = yield* request(`${SessionPaths.list}?${query}`, { headers })
+        const trailing = yield* json<Session.Info[]>(second)
+        expect(trailing).toHaveLength(1)
+        expect(second.headers.get("x-next-cursor")).toBeNull()
+        expect([...leading, ...trailing].map((row) => row.id)).toEqual([a.id, b.id, c.id].sort().reverse())
+        query.delete("cursor")
+        query.set("archivedOnly", "true")
+        const archived = yield* request(`${SessionPaths.list}?${query}`, { headers })
+        expect((yield* json<Session.Info[]>(archived)).map((row) => row.id)).toEqual([archive.id])
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
     "validates archived timestamp values",
     () =>
       Effect.gen(function* () {

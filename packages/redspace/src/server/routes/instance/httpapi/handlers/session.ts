@@ -96,15 +96,28 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const authSvc = yield* Auth.Service
 
     const list = Effect.fn("SessionHttpApi.list")(function* (ctx: { query: typeof ListQuery.Type }) {
-      return yield* session.list({
+      const limit = ctx.query.limit
+      const paged = limit !== undefined && Number.isSafeInteger(limit) && limit > 0 && limit < Number.MAX_SAFE_INTEGER
+      const rows = yield* session.list({
         directory: ctx.query.scope === "project" || ctx.query.scope === "global" ? undefined : ctx.query.directory,
         scope: ctx.query.scope,
         path: ctx.query.path,
         roots: ctx.query.roots,
         start: ctx.query.start,
+        cursor: ctx.query.cursor,
+        archivedOnly: ctx.query.archivedOnly,
+        mode: ctx.query.mode,
         search: ctx.query.search,
-        limit: ctx.query.limit,
+        limit: paged ? limit + 1 : limit,
         withUserMessages: ctx.query.withUserMessages,
+      })
+      if (!paged || rows.length <= limit) return rows
+      const page = rows.slice(0, limit)
+      return HttpServerResponse.jsonUnsafe(page, {
+        headers: {
+          "Access-Control-Expose-Headers": "X-Next-Cursor",
+          "X-Next-Cursor": Session.listCursor(page[page.length - 1]!),
+        },
       })
     })
 
