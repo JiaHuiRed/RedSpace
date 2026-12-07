@@ -1,6 +1,8 @@
 // GUI V2 右栏 HTML 预览：本地单文件与项目相对路径共用同一套读取与沙盒边界。
 // 正文只留在内存；关闭、切换目标或卸载都会撤销在途读取，迟到结果按序号丢弃。
+import { isWindowsRoot } from "../context/file/path"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import {
   HTML_PREVIEW_LOCAL_LIMIT,
@@ -29,6 +31,7 @@ export type HtmlPreviewPaneProps = {
   client: OpencodeClient
   directory: string
   target?: HtmlPreviewTarget
+  pathForSelectedFile?: (file: File) => string
   onTargetChange?: (target: HtmlPreviewTarget | undefined) => void
   onClose?: () => void
 }
@@ -266,20 +269,51 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
     return
   }
 
-  const emptyHint = () =>
-    props.directory.trim() ? htmlPreviewT("pane.empty.project") : htmlPreviewT("pane.empty.localOnly")
+  const address = createMemo(() => {
+    const target = activeTarget()
+    if (!target) return ""
+    if (target.source === "local")
+      return props.pathForSelectedFile?.(target.file) || target.file.webkitRelativePath || target.file.name
+    const relative = normalizeHtmlPreviewPath(props.directory, target.path)
+    if (!relative) return target.path
+    if (isWindowsRoot(props.directory) && props.directory.includes("\\")) {
+      return props.directory.replace(/[\\/]+$/, "") + "\\" + relative.replaceAll("/", "\\")
+    }
+    return props.directory.replace(/\/+$/, "") + "/" + relative
+  })
+  const tabTitle = () => {
+    const target = activeTarget()
+    return target ? htmlPreviewTargetName(target) : htmlPreviewT("pane.newTab")
+  }
 
   return (
     <section data-component="html-preview-pane" aria-label={htmlPreviewT("pane.title")}>
       <header class="gui-v2-htmlpreview-head">
-        <h2 class="gui-v2-htmlpreview-title">{htmlPreviewT("pane.title")}</h2>
-        <button type="button" class="gui-v2-htmlpreview-close" data-action="html-preview-close" onClick={close}>
-          {htmlPreviewT("pane.close")}
-        </button>
+        <div class="gui-v2-htmlpreview-tab">
+          <Icon name="window-cursor" size="small" />
+          <h2 title={tabTitle()}>{tabTitle()}</h2>
+          <button type="button" class="gui-v2-htmlpreview-close" data-action="html-preview-close" onClick={close}
+            aria-label={htmlPreviewT("pane.close")} title={htmlPreviewT("pane.close")}>
+            <Icon name="close-small" size="small" />
+          </button>
+        </div>
       </header>
       <div class="gui-v2-htmlpreview-bar">
+        <button type="button" class="gui-v2-htmlpreview-reload" data-action="html-preview-reload"
+          aria-label={htmlPreviewT("pane.reload")} title={htmlPreviewT("pane.reload")}
+          disabled={state().status !== "ready"} onClick={reload}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M20 5v5h-5M20 10a8 8 0 1 0-.7 6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <label class="gui-v2-htmlpreview-address">
+          <Icon name="link" size="small" />
+          <input type="text" readOnly aria-label={htmlPreviewT("pane.address")}
+            placeholder={htmlPreviewT("pane.address")} value={address()} title={address()} />
+        </label>
         <button type="button" class="gui-v2-htmlpreview-open" data-action="html-preview-open-local" onClick={chooseLocal}>
-          {htmlPreviewT("pane.openLocal")}
+          <Icon name="folder" size="small" />
+          <span>{htmlPreviewT("pane.openLocal")}</span>
         </button>
         <input
           ref={fileInput}
@@ -290,18 +324,6 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
           aria-label={htmlPreviewT("pane.openLocal")}
           onChange={onLocalChange}
         />
-        <Show when={activeTarget()} keyed>
-          {(target) => (
-            <span class="gui-v2-htmlpreview-name" title={htmlPreviewTargetName(target)}>
-              {htmlPreviewTargetName(target)}
-            </span>
-          )}
-        </Show>
-        <Show when={state().status === "ready"}>
-          <button type="button" class="gui-v2-htmlpreview-reload" data-action="html-preview-reload" onClick={reload}>
-            {htmlPreviewT("pane.reload")}
-          </button>
-        </Show>
       </div>
       <Show when={recent().length > 0}>
         <nav class="gui-v2-htmlpreview-recent" data-slot="html-preview-recent" aria-label={htmlPreviewT("pane.recent")}>
@@ -332,11 +354,8 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       <div class="gui-v2-htmlpreview-body">
         <Show when={state().status === "idle"}>
           <div class="gui-v2-htmlpreview-empty" data-slot="html-preview-empty">
-            <p class="gui-v2-htmlpreview-empty-title">{htmlPreviewT("pane.empty.title")}</p>
-            <p class="gui-v2-htmlpreview-empty-hint">{emptyHint()}</p>
-            <button type="button" class="gui-v2-button" data-action="html-preview-empty-open" onClick={chooseLocal}>
-              {htmlPreviewT("pane.openLocal")}
-            </button>
+            <Icon name="window-cursor" />
+            <p>{htmlPreviewT(props.directory.trim() ? "pane.empty.project" : "pane.empty.localOnly")}</p>
           </div>
         </Show>
         <Show when={state().status === "loading"}>
@@ -360,9 +379,6 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
                     {htmlPreviewT("pane.retry")}
                   </button>
                 </Show>
-                <button type="button" class="gui-v2-htmlpreview-open" data-action="html-preview-error-open" onClick={chooseLocal}>
-                  {htmlPreviewT("pane.openLocal")}
-                </button>
               </div>
             </div>
           )}

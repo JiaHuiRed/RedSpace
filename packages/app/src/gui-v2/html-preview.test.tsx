@@ -56,9 +56,11 @@ test("stays in a local-only empty state until a file is chosen and never asks th
   cleanups.push(render(() => <HtmlPreviewPane client={client} directory="" />, document.body))
 
   const empty = document.querySelector('[data-slot="html-preview-empty"]')!
-  expect(empty.textContent).toContain("No project is selected")
+  expect(empty.textContent).toContain(".htm")
   expect(document.querySelector('[data-action="html-preview-open-local"]')).not.toBeNull()
-  expect(document.querySelector('[data-action="html-preview-empty-open"]')).not.toBeNull()
+  expect([...document.querySelectorAll("button")].filter((button) => button.textContent?.includes("Open local file"))).toHaveLength(1)
+  expect(document.querySelector<HTMLInputElement>(".gui-v2-htmlpreview-address input")?.value).toBe("")
+  expect(document.querySelector(".gui-v2-htmlpreview-tab h2")?.textContent).toBe("New tab")
   expect(document.querySelector('[data-slot="html-preview-recent"]')).toBeNull()
   await Bun.sleep(10)
   expect(requests).toHaveLength(0)
@@ -83,6 +85,7 @@ test("picks a local HTML file, renders it in a locked-down sandbox, and keeps re
   await waitFor(() => !!frame())
 
   const view = frame()!
+  expect(document.querySelector<HTMLInputElement>(".gui-v2-htmlpreview-address input")?.value).toBe("demo.html")
   expect(view.getAttribute("sandbox")).toBe("allow-scripts")
   expect(view.getAttribute("referrerpolicy")).toBe("no-referrer")
   expect(view.getAttribute("title")).toBe("demo.html")
@@ -149,6 +152,7 @@ test("reads a trusted project-relative path with the existing file API and norma
   const read = requests.find((url) => url.pathname === "/file/content")!
   expect(read.searchParams.get("directory")).toBe(directory)
   expect(read.searchParams.get("path")).toBe("site/index.html")
+  expect(document.querySelector<HTMLInputElement>(".gui-v2-htmlpreview-address input")?.value).toBe(directory + "\\site\\index.html")
   expect(frame()!.getAttribute("srcdoc")).toContain("<p>from-project</p>")
   expect(
     document.querySelector('[data-action="html-preview-recent"]')!.getAttribute("data-path"),

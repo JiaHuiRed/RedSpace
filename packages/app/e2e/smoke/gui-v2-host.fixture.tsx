@@ -10,6 +10,7 @@ render(
       serverKey="desktop:test"
       serverUrl={target.url}
       connect={async () => createSdkForServer({ server: target })}
+      writeAttachment={async (directory, filename) => `${directory}/.attachments/${filename}`}
       chooseDirectory={async () => undefined}
       onReturn={() => undefined}
       subscribeDeepLinks={(receive) => {

@@ -1,0 +1,257 @@
+.gui-v2-settings-model-groups {
+  display: grid;
+  gap: 14px;
+}
+.gui-v2-settings-model-group,
+.gui-v2-settings :is(.reminder-form, .reminder-list) {
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+}
+.gui-v2-settings-model-group {
+  overflow: hidden;
+}
+.gui-v2-settings-model-group > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-02);
+}
+.gui-v2-settings-model-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.gui-v2-model-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+}
+.gui-v2-model-mark .gui-v2-settings-provider-icon {
+  color: var(--v2-text-text-base);
+}
+.gui-v2-model-count,
+.gui-v2-settings .reminder-count {
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-variant-numeric: tabular-nums;
+}
+.gui-v2-model-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 1px;
+  background: var(--v2-border-border-muted);
+}
+.gui-v2-settings-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 9px 16px;
+  background: var(--v2-background-bg-layer-01);
+  font-size: var(--v2-type-secondary);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.gui-v2-settings-check:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.gui-v2-settings-check:hover {
+  background: var(--v2-background-bg-layer-02);
+}
+.gui-v2-settings .gui-v2-settings-check input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  align-items: center;
+  width: 32px;
+  height: 18px;
+  padding: 2px;
+  background: var(--v2-background-bg-base);
+  border: 1px solid var(--v2-border-border-strong);
+  border-radius: 12px;
+}
+.gui-v2-settings-check input::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--v2-text-text-muted);
+}
+.gui-v2-settings .gui-v2-settings-check input:checked {
+  background: var(--v2-workbench-brand);
+  border-color: var(--v2-workbench-brand);
+}
+.gui-v2-settings-check input:checked::after {
+  justify-self: end;
+  background: var(--v2-background-bg-base);
+}
+@media (forced-colors: active) {
+  .gui-v2-settings .gui-v2-settings-check input[type="checkbox"] {
+    appearance: auto;
+    width: 18px;
+  }
+  .gui-v2-settings-check input::after {
+    content: none;
+  }
+}
+
+.gui-v2-settings [data-component="settings-reminders"] {
+  display: grid;
+  min-width: 0;
+  gap: 24px;
+}
+.gui-v2-settings .reminder-form {
+  display: grid;
+  gap: 16px;
+  padding: clamp(14px, 2vw, 20px);
+}
+.gui-v2-settings .reminder-form label {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 6px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+.gui-v2-settings .reminder-form :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding-inline-start: 10px;
+  background-color: var(--v2-background-bg-base);
+}
+.gui-v2-settings .reminder-schedule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: 12px;
+}
+.gui-v2-settings .reminder-submit {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+.gui-v2-settings .reminder-submit button,
+.gui-v2-settings .reminder-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+.gui-v2-settings .reminder-submit button {
+  min-height: 34px;
+  padding-inline: 14px;
+  border-color: transparent;
+  background: var(--v2-workbench-brand);
+  color: var(--v2-background-bg-base);
+  font-weight: 600;
+}
+.gui-v2-settings .reminder-submit button:hover:enabled {
+  filter: brightness(1.08);
+}
+.gui-v2-settings .reminder-actions button:hover:enabled {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.gui-v2-settings .reminder-form button:disabled,
+.gui-v2-settings .reminder-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.gui-v2-settings :is(.reminder-planned, .reminder-history) h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 9px;
+  font-size: var(--v2-type-ui);
+}
+.gui-v2-settings .reminder-count {
+  font-weight: 400;
+}
+.gui-v2-settings .reminder-list article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+.gui-v2-settings .reminder-list article + article {
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+.gui-v2-settings .reminder-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--v2-type-ui);
+}
+.gui-v2-settings .reminder-list small,
+.gui-v2-settings .reminder-history time {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-variant-numeric: tabular-nums;
+}
+.gui-v2-settings .reminder-list small::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--v2-border-border-strong);
+}
+.gui-v2-settings .reminder-list [data-status="scheduled"] small::before {
+  background: var(--v2-state-fg-success);
+}
+.gui-v2-settings .reminder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gui-v2-settings .reminder-actions button {
+  min-height: 26px;
+  padding: 3px 7px;
+  font-size: var(--v2-type-meta);
+}
+.gui-v2-settings .reminder-empty {
+  padding: 24px 16px;
+  color: var(--v2-text-text-muted);
+  text-align: center;
+}
+.gui-v2-settings .reminder-history ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gui-v2-settings .reminder-history li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+  overflow-wrap: anywhere;
+  font-size: var(--v2-type-secondary);
+}

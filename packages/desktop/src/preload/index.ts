@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
 
 const api: ElectronAPI = {
@@ -81,6 +81,7 @@ const api: ElectronAPI = {
   openPath: (path, app) => ipcRenderer.invoke("open-path", path, app),
   revealPath: (path) => ipcRenderer.invoke("reveal-path", path),
   openHtmlPreview: (document) => ipcRenderer.invoke("open-html-preview", document),
+  pathForSelectedFile: (file) => webUtils.getPathForFile(file),
   writeAttachment: (sessionDir, filename, data) => ipcRenderer.invoke("write-attachment", sessionDir, filename, data),
   showNotification: (title, body) => ipcRenderer.send("show-notification", title, body),
   flashFrame: (flash) => ipcRenderer.send("flash-frame", flash),

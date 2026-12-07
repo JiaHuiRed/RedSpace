@@ -276,6 +276,7 @@ function App() {
           onReturn={returnToV1}
           chooseDirectory={chooseDirectory}
           musicLibrary={window.api.musicLibrary}
+          pathForSelectedFile={window.api.pathForSelectedFile}
           writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
           windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
           networkGeneration={networkGeneration()}

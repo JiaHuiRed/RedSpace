@@ -679,29 +679,38 @@ export function ModelsSection(props: { client?: OpencodeClient }) {
               <For each={groups()}>
                 {(group) => (
                   <section class="gui-v2-settings-model-group" data-provider-id={group.id}>
-                    <h4>
-                      <ProviderIcon id={group.id} class="gui-v2-settings-provider-icon" />
-                      {group.name}
-                    </h4>
-                    <For each={group.models}>
-                      {(model) => (
-                        <label class="gui-v2-settings-check">
-                          <input
-                            type="checkbox"
-                            checked={preferences.visibility(group.id, model.id) !== "hide"}
-                            disabled={!preferences.ready()}
-                            onChange={(event) => {
-                              preferences.setVisibility(group.id, model.id, event.currentTarget.checked)
-                              // The persistent write is debounced by the shared
-                              // store; the in-memory preference is already the
-                              // new value, which is what the picker reads.
-                              window.dispatchEvent(new Event("gui-v2:catalog-changed"))
-                            }}
-                          />
-                          <span>{model.name || model.id}</span>
-                        </label>
-                      )}
-                    </For>
+                    <header>
+                      <h3>
+                        <span class="gui-v2-model-mark">
+                          <ProviderIcon id={group.id} class="gui-v2-settings-provider-icon" />
+                        </span>
+                        {group.name}
+                      </h3>
+                      <span class="gui-v2-model-count">
+                        {language.t("settings.modern.models.visibleCount", {
+                          visible: group.models.filter((model) => preferences.visibility(group.id, model.id) !== "hide").length,
+                          total: group.models.length,
+                        })}
+                      </span>
+                    </header>
+                    <div class="gui-v2-model-options">
+                      <For each={group.models}>
+                        {(model) => (
+                          <label class="gui-v2-settings-check">
+                            <span>{model.name || model.id}</span>
+                            <input
+                              type="checkbox"
+                              checked={preferences.visibility(group.id, model.id) !== "hide"}
+                              disabled={!preferences.ready()}
+                              onChange={(event) => {
+                                preferences.setVisibility(group.id, model.id, event.currentTarget.checked)
+                                window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+                              }}
+                            />
+                          </label>
+                        )}
+                      </For>
+                    </div>
                   </section>
                 )}
               </For>

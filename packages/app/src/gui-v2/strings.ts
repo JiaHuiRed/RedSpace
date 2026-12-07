@@ -11,6 +11,8 @@ const en = {
   "rail.expand": "Expand sidebar",
   "rail.collapse": "Collapse sidebar",
   "rail.all": "View all",
+  "rail.moreProjects": "Show more",
+  "rail.fewerProjects": "Show less",
   "rail.choose": "Where would you like to start?",
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "Home",
@@ -354,6 +356,8 @@ const zh: Record<GuiV2Key, string> = {
   "rail.expand": "展开侧栏",
   "rail.collapse": "收起侧栏",
   "rail.all": "查看全部",
+  "rail.moreProjects": "查看更多",
+  "rail.fewerProjects": "收起",
   "rail.choose": "选择新会话的位置",
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "首页",
@@ -689,6 +693,8 @@ const ja: Record<GuiV2Key, string> = {
   "rail.expand": "サイドバーを開く",
   "rail.collapse": "サイドバーを閉じる",
   "rail.all": "すべて表示",
+  "rail.moreProjects": "もっと見る",
+  "rail.fewerProjects": "折りたたむ",
   "rail.choose": "新しいセッションの場所を選択",
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "ホーム",

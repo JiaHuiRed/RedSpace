@@ -86,6 +86,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
+  pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
   onReturn: () => void
   windowControls?: JSX.Element
@@ -1085,6 +1086,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           onToggleProject={() => setProjectOpen((open) => !open)}
         />
         <WorkspaceSplit
+          pathForSelectedFile={props.pathForSelectedFile}
           client={client()}
           serverKey={props.serverKey}
           directory={

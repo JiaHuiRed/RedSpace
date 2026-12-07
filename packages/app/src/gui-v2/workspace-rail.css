@@ -230,6 +230,28 @@
   text-decoration: none;
   cursor: pointer;
 }
+.gui-v2-rail-projects-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+.gui-v2-rail-projects-more[aria-expanded="true"] [data-slot="icon-svg"] {
+  transform: rotate(180deg);
+}
+.gui-v2-rail-projects-more:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
 .gui-v2-rail-recents {
   display: grid;
   gap: 2px;

@@ -511,11 +511,28 @@ body {
   gap: clamp(18px, 3vh, 30px);
 }
 .gui-v2-main[data-wallpaper] {
-  background-image:
+  --pane-wallpaper:
     linear-gradient(color-mix(in srgb, var(--v2-background-bg-base) var(--workbench-veil), transparent) 0 0),
     var(--workbench-wallpaper);
+  background-image: var(--pane-wallpaper);
   background-size: cover;
   background-position: center;
+}
+.gui-v2-main[data-workspace="chat"][data-reader][data-wallpaper] {
+  position: relative;
+  isolation: isolate;
+  background-image: none;
+}
+.gui-v2-main[data-workspace="chat"][data-reader][data-wallpaper]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--pane-wallpaper);
+  background-position: center;
+  background-size: cover;
+  filter: blur(4px);
 }
 .gui-v2-home-head {
   display: flex;

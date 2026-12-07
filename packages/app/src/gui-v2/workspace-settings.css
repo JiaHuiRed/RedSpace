@@ -437,34 +437,6 @@
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-badge);
 }
-.gui-v2-settings-model-groups {
-  display: grid;
-  gap: 14px;
-}
-.gui-v2-settings-model-group h4 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 4px;
-  font-size: var(--v2-type-ui);
-  font-weight: 600;
-}
-.gui-v2-settings-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  border-radius: var(--v2-radius-control);
-  font-size: var(--v2-type-ui);
-  overflow-wrap: anywhere;
-}
-.gui-v2-settings-check:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-}
-.gui-v2-settings-check input {
-  accent-color: var(--v2-background-bg-accent);
-  flex: none;
-}
 @media (max-width: 560px) {
   .gui-v2-settings-layout {
     grid-template-columns: 1fr;

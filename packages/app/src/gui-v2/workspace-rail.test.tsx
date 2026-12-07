@@ -32,7 +32,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function mountRail(initial = false) {
+function mountRail(initial = false, titles: string[] = []) {
   const [expanded, setExpanded] = createSignal(initial)
   const states: boolean[] = []
   cleanups.push(
@@ -46,7 +46,7 @@ function mountRail(initial = false) {
           }}
           mode="code"
           places={{ code: "#code", chat: "#chat" }}
-          items={[]}
+          items={titles.map((title) => ({ id: title, title, directory: "/" + title, detail: title }))}
         />
       ),
       document.body,
@@ -97,4 +97,16 @@ test("the settings entry stays in the rail foot when collapsed", () => {
   mountRail(false)
   expect(document.querySelector('[data-action="open-settings"]')).not.toBeNull()
   expect(document.querySelector(".gui-v2-scheme-strip")).toBeNull()
+})
+
+test("the project directory shows five recent entries until expanded", () => {
+  const titles = ["redspace", "redmon", "redclaw", "redball", "typered", "studio", "older"]
+  mountRail(true, titles)
+  const visible = () => [...document.querySelectorAll<HTMLElement>("[data-rail-owner]")].map((el) => el.dataset.railOwner)
+  const more = document.querySelector<HTMLButtonElement>(".gui-v2-rail-projects-more")!
+  expect(visible()).toEqual(titles.slice(0, 5))
+  more.click()
+  expect(visible()).toEqual(titles)
+  more.click()
+  expect(visible()).toEqual(titles.slice(0, 5))
 })

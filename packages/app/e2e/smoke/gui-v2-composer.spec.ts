@@ -208,3 +208,43 @@ test("a failed fork reports it and keeps the current session", async ({ page }) 
   await expect(page.locator('[data-slot="rewind-error"]')).toBeVisible()
   expect(page.url()).toBe(before)
 })
+
+test("a tall composer image can be closed over the desktop title bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  await page.route("**/verify-v2-host.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  await page.goto("/verify-v2-host.html")
+  const editor = page.locator('textarea[data-slot="draft"]')
+  await editor.fill("keep this draft")
+  await editor.evaluate(async (field) => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 400
+    canvas.height = 1600
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File([blob!], "portrait.png", { type: "image/png" }))
+    field.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }))
+  })
+  const thumbnail = page.locator('[data-action="preview-attachment"]')
+  await thumbnail.click()
+  const dialog = page.getByRole("dialog", { name: "portrait.png" })
+  const close = dialog.getByRole("button")
+  const header = page.locator(".gui-v2-header")
+  await expect(dialog.locator("img")).toHaveJSProperty("naturalHeight", 1600)
+  const buttonBox = (await close.boundingBox())!
+  const headerBox = (await header.boundingBox())!
+  expect(buttonBox.y + buttonBox.height / 2).toBeLessThan(headerBox.y + headerBox.height)
+  // A DOM click alone passes even when Electron consumes native pointer input here.
+  await expect(header).toHaveCSS("-webkit-app-region", "no-drag")
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(header).toHaveCSS("-webkit-app-region", "drag")
+  await thumbnail.click()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(thumbnail).toBeFocused()
+  await expect(editor).toHaveValue("keep this draft")
+})

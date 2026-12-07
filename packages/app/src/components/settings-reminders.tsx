@@ -33,6 +33,7 @@ export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["re
       | "text"
       | "once"
       | "weekly"
+      | "repeat"
       | "date"
       | "weekday"
       | "time"
@@ -97,10 +98,14 @@ export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["re
 
   return (
     <section class="settings-page-body flex flex-col gap-4" data-component="settings-reminders">
-      <h2 class="text-16-medium">{t("title")}</h2>
-      <p>{t("description")}</p>
+      <header class="gui-v2-settings-panel-head">
+        <div>
+          <h2 class="text-16-medium">{t("title")}</h2>
+          <p>{t("description")}</p>
+        </div>
+      </header>
       <form
-        class="flex flex-col gap-2"
+        class="reminder-form flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault()
           void apply(async () => {
@@ -126,9 +131,9 @@ export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["re
             onInput={(ev) => set("text", ev.currentTarget.value)}
           />
         </label>
-        <div class="flex flex-wrap items-end gap-3">
+        <div class="reminder-schedule flex flex-wrap items-end gap-3">
           <label class="flex flex-col gap-1">
-            {t("time")}
+            {t("repeat")}
             <select value={state.kind} onChange={(ev) => set("kind", ev.currentTarget.value)}>
               <option value="once">{t("once")}</option>
               <option value="weekly">{t("weekly")}</option>
@@ -171,7 +176,9 @@ export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["re
               onInput={(ev) => set("zone", ev.currentTarget.value)}
             />
           </label>
-          <Button type="submit" disabled={state.busy || !state.text.trim()}>
+        </div>
+        <div class="reminder-submit">
+          <Button type="submit" variant="primary" icon="plus" disabled={state.busy || !state.text.trim()}>
             {t("add")}
           </Button>
         </div>
@@ -182,65 +189,76 @@ export function ReminderSettingsPanel(props: { api: OpencodeClient["global"]["re
       <Show when={state.data}>
         {(data) => (
           <>
-            <h3 class="text-14-medium">{t("planned")}</h3>
-            <For each={data().reminders} fallback={<p>{t("empty")}</p>}>
-              {(row) => (
-                <article class="flex flex-wrap items-center justify-between border-b border-border-base pb-2 gap-2">
-                  <div class="min-w-0 break-words">
-                    <p>{row.text}</p>
-                    <small>
-                      {row.paused
-                        ? t("paused")
-                        : row.next_at == null
-                          ? t("complete")
-                          : format(row.next_at, row.schedule.kind === "weekly" ? row.schedule.zone : undefined)}
-                    </small>
-                  </div>
-                  <div class="flex gap-2">
-                    <Show when={row.next_at != null}>
-                      <Button
-                        variant="ghost"
-                        disabled={state.busy}
-                        onClick={() =>
-                          void apply(() => api.action({ id: row.id, action: row.paused ? "resume" : "pause" }))
-                        }
-                      >
-                        {t(row.paused ? "resume" : "pause")}
-                      </Button>
-                    </Show>
-                    <Button
-                      variant="ghost"
-                      disabled={state.busy}
-                      onClick={() => void apply(() => api.action({ id: row.id, action: "run" }))}
-                    >
-                      {t("run")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      disabled={state.busy}
-                      onClick={() => {
-                        if (window.confirm(t("confirmDelete")))
-                          void apply(() => api.action({ id: row.id, action: "delete" }))
-                      }}
-                    >
-                      {t("delete")}
-                    </Button>
-                  </div>
-                </article>
-              )}
-            </For>
-            <Show when={data().history.length}>
-              <h3 class="text-14-medium">{t("history")}</h3>
-              <ol class="flex flex-col gap-2">
-                <For each={data().history}>
+            <section class="reminder-planned">
+              <h3 class="text-14-medium">
+                {t("planned")} <span class="reminder-count">{data().reminders.length}</span>
+              </h3>
+              <div class="reminder-list">
+                <For each={data().reminders} fallback={<p class="reminder-empty">{t("empty")}</p>}>
                   {(row) => (
-                    <li class="break-words">
-                      <time dateTime={new Date(row.delivered_at).toISOString()}>{format(row.delivered_at)}</time> ·{" "}
-                      {row.text}
-                    </li>
+                    <article
+                      class="flex flex-wrap items-center justify-between border-b border-border-base pb-2 gap-2"
+                      data-status={row.paused ? "paused" : row.next_at == null ? "complete" : "scheduled"}
+                    >
+                      <div class="min-w-0 break-words">
+                        <p>{row.text}</p>
+                        <small>
+                          {row.paused
+                            ? t("paused")
+                            : row.next_at == null
+                              ? t("complete")
+                              : format(row.next_at, row.schedule.kind === "weekly" ? row.schedule.zone : undefined)}
+                        </small>
+                      </div>
+                      <div class="reminder-actions flex gap-2">
+                        <Show when={row.next_at != null}>
+                          <Button
+                            variant="ghost"
+                            disabled={state.busy}
+                            onClick={() =>
+                              void apply(() => api.action({ id: row.id, action: row.paused ? "resume" : "pause" }))
+                            }
+                          >
+                            {t(row.paused ? "resume" : "pause")}
+                          </Button>
+                        </Show>
+                        <Button
+                          variant="ghost"
+                          disabled={state.busy}
+                          onClick={() => void apply(() => api.action({ id: row.id, action: "run" }))}
+                        >
+                          {t("run")}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          disabled={state.busy}
+                          onClick={() => {
+                            if (window.confirm(t("confirmDelete")))
+                              void apply(() => api.action({ id: row.id, action: "delete" }))
+                          }}
+                        >
+                          {t("delete")}
+                        </Button>
+                      </div>
+                    </article>
                   )}
                 </For>
-              </ol>
+              </div>
+            </section>
+            <Show when={data().history.length}>
+              <section class="reminder-history">
+                <h3 class="text-14-medium">{t("history")}</h3>
+                <ol class="flex flex-col gap-2">
+                  <For each={data().history}>
+                    {(row) => (
+                      <li class="break-words">
+                        <time dateTime={new Date(row.delivered_at).toISOString()}>{format(row.delivered_at)}</time>{" "}
+                        <span>{row.text}</span>
+                      </li>
+                    )}
+                  </For>
+                </ol>
+              </section>
             </Show>
           </>
         )}

@@ -48,6 +48,7 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
 
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
 const RECENT_SCOPES = 16
+const RECENT_PROJECTS = 5
 
 type Recents = {
   remembered(scope: string): Session[] | undefined
@@ -198,6 +199,15 @@ function RailBody(props: RailProps) {
   const language = useLanguage()
   const [choosing, setChoosing] = createSignal(false)
   const [browseID, setBrowseID] = createSignal<string>()
+  const [allProjects, setAllProjects] = createSignal(false)
+  const owners = createMemo(() =>
+    choosing() && props.mode === "code" ? props.items.filter((item) => item.id !== "global") : props.items,
+  )
+  const hasMoreProjects = () => props.mode === "code" && owners().length > RECENT_PROJECTS
+  const visibleOwners = createMemo(() =>
+    hasMoreProjects() && !allProjects() ? owners().slice(0, RECENT_PROJECTS) : owners(),
+  )
+  createEffect(on([() => props.mode, () => props.expanded, choosing], () => setAllProjects(false)))
   // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
   const recents = createRecents()
   let aside!: HTMLElement
@@ -470,7 +480,7 @@ function RailBody(props: RailProps) {
                 </h2>
                 <a href={workspaceHref(props.mode)}>{t("rail.all")}</a>
               </div>
-              <For each={props.items.filter((item) => !choosing() || props.mode === "chat" || item.id !== "global")}>
+              <For each={visibleOwners()}>
                 {(item) => {
                   // 目录整条路径在行内是截断的，只有气泡能看全；用 V2 气泡替掉原生 title。
                   const ownerTip = createV2Tooltip({ label: () => item.directory, placement: "right" })
@@ -519,6 +529,17 @@ function RailBody(props: RailProps) {
                   )
                 }}
               </For>
+              <Show when={hasMoreProjects()}>
+                <button
+                  type="button"
+                  class="gui-v2-rail-projects-more"
+                  aria-expanded={allProjects()}
+                  onClick={() => setAllProjects((value) => !value)}
+                >
+                  <Icon name="chevron-down" size="small" />
+                  {t(allProjects() ? "rail.fewerProjects" : "rail.moreProjects")}
+                </button>
+              </Show>
             </div>
           </Show>
         </div>

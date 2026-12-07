@@ -66,6 +66,7 @@ export function WorkspaceSplit(props: {
   serverKey: string
   directory?: string
   scope: string
+  pathForSelectedFile?: (file: File) => string
   networkGeneration?: number
   // 飞行记录仪点记录后跳到真实目录里的会话；由外壳决定怎么导航。
   onOpenSession?: (directory: string, sessionID: string) => void
@@ -218,6 +219,7 @@ export function WorkspaceSplit(props: {
               <Show when={activePage()}>
                 {(target) => (
                   <HtmlPreview
+                    pathForSelectedFile={props.pathForSelectedFile}
                     client={props.client!}
                     directory={target().directory}
                     target={target().target}

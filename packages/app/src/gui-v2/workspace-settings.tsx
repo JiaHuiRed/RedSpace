@@ -29,6 +29,7 @@ import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./wor
 import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
 import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import "./workspace-settings.css"
+import "./workspace-settings-catalog.css"
 
 export type WorkspaceSettingsSection =
   "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "partners" | "files" | "reminders" | "advanced" | "servers"

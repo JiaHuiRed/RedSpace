@@ -116,6 +116,7 @@ export type ElectronAPI = {
   revealPath: (path: string) => Promise<void>
   // 261116 Red A05 桌面浏览器预览：文档经主进程回环 HTTP（随机 token）在默认浏览器打开
   openHtmlPreview: (document: string) => Promise<void>
+  pathForSelectedFile: (file: File) => string
   writeAttachment: (sessionDir: string, filename: string, data: Uint8Array) => Promise<string>
   showNotification: (title: string, body?: string) => void
   // 260801 Red 任务栏闪烁：失焦时收到通知/权限请求闪任务栏（仿 TUI attention.bell）

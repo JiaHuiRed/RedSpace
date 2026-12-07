@@ -95,6 +95,12 @@
   box-shadow: var(--v2-elevation-overlay);
 }
 
+/* Electron hit-tests the native title bar before the modal receives a mouse event. */
+[data-component="gui-v2"]:has(.composer-files-preview:modal) .gui-v2-header,
+[data-component="gui-v2"]:has(.composer-files-preview:modal) .gui-v2-header * {
+  -webkit-app-region: no-drag;
+}
+
 .composer-files-preview::backdrop {
   background: rgb(0 0 0 / 55%);
 }
