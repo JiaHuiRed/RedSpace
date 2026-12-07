@@ -451,6 +451,15 @@ function ToolFold(props: {
     return ""
   }
 
+  const isMarkdownOutput = () => {
+    const current = state()
+    return (
+      props.part.tool === "webfetch" &&
+      current.status === "completed" &&
+      (current.input.format === undefined || current.input.format === "markdown")
+    )
+  }
+
   return (
     <div class="session-reader-fold" data-slot="tool" data-part-id={props.part.id} data-status={status()}>
       <div class="gui-v2-tool-head">
@@ -524,9 +533,18 @@ function ToolFold(props: {
             {(value) => (
               <>
                 <h4 class="session-reader-fold-title">{t("reader.tool.output")}</h4>
-                <pre class="session-reader-pre" data-slot="tool-output">
-                  {value()}
-                </pre>
+                <Show
+                  when={isMarkdownOutput()}
+                  fallback={
+                    <pre class="session-reader-pre" data-slot="tool-output">
+                      {value()}
+                    </pre>
+                  }
+                >
+                  <div data-slot="tool-output">
+                    <MarkdownText text={value()} cacheKey={`tool-output:${props.part.id}`} streaming={false} />
+                  </div>
+                </Show>
               </>
             )}
           </Show>

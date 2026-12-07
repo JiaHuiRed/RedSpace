@@ -10,9 +10,19 @@ const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 const companion = { id: "companion_v2", name: "Maple", soulID: "maple", directory: fixture.directory }
 
-async function openProjectList(page: Page, id: string = fixture.project.id) {
+async function openProjectHome(page: Page, id: string = fixture.project.id) {
   await page.locator("[data-home-project]").click()
   await page.locator(`[data-entry-id="${id}"] a`).click()
+  await expect(page).toHaveURL(new RegExp(`#code/${id}$`))
+  await expect(page.locator("[data-home-project]")).toHaveAttribute("aria-expanded", "false")
+}
+
+async function openHistory(page: Page) {
+  await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
+  const tab = page.locator('[data-island-tab="idle"]')
+  await expect(tab.locator("b")).toHaveText(/\d/)
+  await tab.click()
+  await expect(page.locator('[data-slot="island-search"]')).toBeVisible()
 }
 
 test("workspace links only mount a reader for their recorded owner", async ({ page }) => {
@@ -30,7 +40,8 @@ test("workspace links only mount a reader for their recorded owner", async ({ pa
   })
 
   await page.goto("/v2.html")
-  await openProjectList(page)
+  await openProjectHome(page)
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${code!.id}"] a`)).toBeVisible()
   await expect(page.locator(`[data-session-id="${chat.id}"]`)).toHaveCount(0)
   await page.locator('[data-mode="chat"]').click()
@@ -47,9 +58,10 @@ test("switching workspaces and refreshing reopen only the matching session draft
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
   await page.goto("/v2.html")
-  await openProjectList(page)
+  await openProjectHome(page)
+  await openHistory(page)
   await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
-  const draft = page.locator("main textarea")
+  const draft = page.locator('main [data-component="session-reader"]:not([data-draft]) textarea')
   const original = "先留一份草稿\nnext line"
   await draft.fill(original)
   await page.locator('nav [data-mode="chat"]').click()
@@ -60,6 +72,7 @@ test("switching workspaces and refreshing reopen only the matching session draft
   await page.reload()
   await expect(draft).toHaveValue(original)
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   await page.locator(`[data-session-id="${fixture.targetID}"] a`).click()
   await expect(draft).toHaveValue("")
 })
@@ -261,8 +274,8 @@ test("a project draft creates only on its first send and then joins the recent l
   )
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  const button = page.locator('[data-action="new-session"]')
+  await openProjectHome(page)
+  const button = page.locator('[data-action="rail-new"]')
   await expect(button).toBeVisible()
   // 两次快速点击只进入一份草稿；首条 user part 发送前不创建会话。
   await button.evaluate((element) => {
@@ -297,9 +310,10 @@ test("a project draft creates only on its first send and then joins the recent l
   await expect(draft).toHaveValue("kXp typing")
 
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   const row = page.locator(`[data-session-id="${created.id}"] a`)
   await expect(row).toBeVisible()
-  expect(listReads.some((url) => url.searchParams.get("withUserMessages") === "true")).toBe(true)
+  expect(listReads.some((url) => url.searchParams.get("scope") === "project")).toBe(true)
   await row.click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${created.id}$`))
 })
@@ -432,8 +446,8 @@ test("a late create after its draft was left cannot steal the route or fabricate
   )
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  await page.locator('[data-action="new-session"]').click()
+  await openProjectHome(page)
+  await page.locator('[data-action="rail-new"]').click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
   await page.locator('textarea[data-slot="draft"]').fill("first")
   const posted = page.waitForRequest(
@@ -443,10 +457,12 @@ test("a late create after its draft was left cannot steal the route or fabricate
   await posted
   // 创建在途时先回列表看旧会话，再回到同一个列表：迟到的成功不能把导航抢回新会话。
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   const answered = page.waitForResponse(
     (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/session",
@@ -455,10 +471,11 @@ test("a late create after its draft was left cannot steal the route or fabricate
   await answered
   // 迟到的成功不导航、不挂回草稿，也不在本页伪造一行；下一次真实读取列表才按服务端结果收编。
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
-  await expect(page.locator('textarea[data-slot="draft"]')).toHaveCount(0)
+  await expect(page.locator('main [data-component="workbench-home"]')).toBeVisible()
   await expect(page.locator(`[data-session-id="${created.id}"]`)).toHaveCount(0)
-  await expect(page.locator('[data-action="new-session"]')).toBeEnabled()
+  await expect(page.locator('[data-action="rail-new"]')).toBeEnabled()
   await page.reload()
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${created.id}"] a`)).toBeVisible()
 })
 
@@ -473,8 +490,8 @@ test("a revoked first send that fails with 401 cannot flip the list to sign-in",
   })
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  await page.locator('[data-action="new-session"]').click()
+  await openProjectHome(page)
+  await page.locator('[data-action="rail-new"]').click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
   await page.locator('textarea[data-slot="draft"]').fill("first")
   const posted = page.waitForRequest(
@@ -483,10 +500,12 @@ test("a revoked first send that fails with 401 cannot flip the list to sign-in",
   await page.locator('[data-action="send-message"]').click()
   await posted
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   const answered = page.waitForResponse(
     (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/session",
@@ -516,8 +535,8 @@ test("a rejected create keeps the draft on /new and never prompts a session", as
   )
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  await page.locator('[data-action="new-session"]').click()
+  await openProjectHome(page)
+  await page.locator('[data-action="rail-new"]').click()
   const draft = page.locator('textarea[data-slot="draft"]')
   const text = "keep this draft"
   await draft.fill(text)
@@ -531,9 +550,10 @@ test("a rejected create keeps the draft on /new and never prompts a session", as
   // 回列表不伪造会话；再进草稿，原稿仍在。
   await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
-  await expect(page.locator("[data-session-id]")).toHaveCount(fixture.sessions.length)
-  await expect(page.locator('[data-action="new-session"]')).toBeEnabled()
-  await page.locator('[data-action="new-session"]').click()
+  await openHistory(page)
+  await expect(page.locator(".workbench-island [data-session-id]")).toHaveCount(fixture.sessions.length)
+  await page.keyboard.press("Escape")
+  await page.locator('[data-action="rail-new"]').click()
   await expect(draft).toHaveValue(text)
 })
 
@@ -548,8 +568,8 @@ test("a new-session draft survives workspace switches and a reload without creat
   })
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  await page.locator('[data-action="new-session"]').click()
+  await openProjectHome(page)
+  await page.locator('[data-action="rail-new"]').click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
   const draft = page.locator('textarea[data-slot="draft"]')
   const text = "owner-scoped draft\nnext line"
@@ -599,8 +619,8 @@ test("a rejected prompt after create reports the send error and keeps the draft"
   })
 
   await page.goto("/v2.html")
-  await openProjectList(page)
-  await page.locator('[data-action="new-session"]').click()
+  await openProjectHome(page)
+  await page.locator('[data-action="rail-new"]').click()
   const text = "send me"
   await page.locator('textarea[data-slot="draft"]').fill(text)
   await page.locator('[data-action="send-message"]').click()
@@ -626,7 +646,8 @@ test("a non-Git global project lists old sessions but offers no broken new-sessi
   await mockRedCodeServer(page, { ...fixture, project: globalProject, sessions: [loose], pageMessages })
 
   await page.goto("/v2.html")
-  await openProjectList(page, "global")
+  await openProjectHome(page, "global")
+  await openHistory(page)
   await expect(page.locator(`[data-session-id="${loose.id}"] a`)).toBeVisible()
   await expect(page.locator('[data-action="new-session"]')).toHaveCount(0)
   await page.locator(`[data-session-id="${loose.id}"] a`).click()
@@ -668,7 +689,8 @@ test("re-entering an existing session uses the server row identity, not the stal
   })
 
   await page.goto("/v2.html")
-  await openProjectList(page)
+  await openProjectHome(page)
+  await openHistory(page)
   await page.locator(`[data-session-id="${identity.id}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(identity.title)
   await page.locator("main textarea").fill("keep the plan identity")

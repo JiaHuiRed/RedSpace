@@ -1,6 +1,7 @@
 // Chat 侧的伙伴动作：新建伙伴、改名字、备注与引导状态。人设正文仍由伙伴工作区里的文件承载。
-import { createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createResource, createSignal, createUniqueId, onCleanup, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { workspaceAssistant } from "./workspace-settings-profile"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
 import { composeCompanionUser, splitCompanionUser } from "@/utils/companion-profile"
 import { introductionState, type IntroductionState } from "@/utils/companion-workspace"
@@ -57,6 +58,30 @@ export function CompanionCreate(props: {
   )
 }
 
+export function CompanionAvatar(props: {
+  client?: OpencodeClient
+  companionID: string
+  soulID?: string
+  name: string
+}) {
+  const local = () => workspaceAssistant(props.soulID).src
+  const [imported] = createResource(
+    () => !local() && props.client && { client: props.client, id: props.companionID },
+    async ({ client, id }) => {
+      const result = await client.companion.get({ id }, { throwOnError: true }).catch(() => undefined)
+      return result?.data?.avatar
+    },
+  )
+  const source = () => local() || imported()
+  return (
+    <span class="gui-v2-companion-avatar" aria-hidden="true">
+      <Show when={source()} fallback={Array.from(props.name.trim())[0]}>
+        {(src) => <img src={src()} alt="" decoding="async" />}
+      </Show>
+    </span>
+  )
+}
+
 type MenuProfile = {
   soulID: string
   introduction: IntroductionState
@@ -70,9 +95,16 @@ export function CompanionMenu(props: {
   client: OpencodeClient
   companionID: string
   name: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onRenamed: (name: string) => void
 }) {
-  const [open, setOpen] = createSignal(false)
+  const open = () => props.open
+  const setOpen = (next: boolean) => props.onOpenChange(next)
+  const panelID = createUniqueId()
+  let root!: HTMLDivElement
+  let trigger!: HTMLButtonElement
+  let generation = 0
   const [draft, setDraft] = createSignal("")
   const [userDraft, setUserDraft] = createSignal("")
   const [notes, setNotes] = createSignal("")
@@ -86,10 +118,10 @@ export function CompanionMenu(props: {
   let mounted = true
   onCleanup(() => (mounted = false))
 
-  async function load() {
+  async function load(version: number) {
     try {
       const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
-      if (!mounted || !data) return
+      if (!mounted || version !== generation || !open() || !data) return
       const user = splitCompanionUser(data.user)
       setProfile({
         soulID: data.profile.soulID,
@@ -100,21 +132,37 @@ export function CompanionMenu(props: {
       })
       setNotes(user.notes)
     } catch {
-      if (mounted) setError(companionActionsT("load.failed"))
+      if (mounted && version === generation && open()) setError(companionActionsT("load.failed"))
     }
   }
 
-  function toggle() {
-    const next = !open()
-    setOpen(next)
+  createEffect(() => {
+    if (!open()) return
+    const version = ++generation
     setError(undefined)
-    // 每次打开都重新读，冲突检查与备注草稿都以这一次读取为基线；读失败时不沿用上次的旧内容。
-    if (next) {
-      setProfile(undefined)
-      setNotes("")
-      void load()
+    setProfile(undefined)
+    setDraft("")
+    setUserDraft("")
+    setNotes("")
+    void load(version)
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !root.contains(event.target)) setOpen(false)
     }
-  }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return
+      event.preventDefault()
+      setOpen(false)
+      trigger.focus({ preventScroll: true })
+    }
+    document.addEventListener("pointerdown", outside, true)
+    document.addEventListener("focusin", outside)
+    document.addEventListener("keydown", escape)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside, true)
+      document.removeEventListener("focusin", outside)
+      document.removeEventListener("keydown", escape)
+    })
+  })
 
   async function pickAvatar(event: Event) {
     const input = event.currentTarget as HTMLInputElement
@@ -241,62 +289,71 @@ export function CompanionMenu(props: {
   }
 
   return (
-    <div class="gui-v2-session-menu" data-slot="companion-menu">
+    <div ref={root} class="gui-v2-session-menu" data-slot="companion-menu">
       <button
         type="button"
         class="gui-v2-session-menu-trigger"
         data-action="companion-menu"
         aria-label={t("companion.menu")}
-        title={t("companion.menu")}
+        ref={trigger}
+        aria-controls={open() ? panelID : undefined}
         aria-expanded={open()}
-        onClick={toggle}
+        onClick={() => setOpen(!open())}
       >
-        ⋯
+        <span aria-hidden="true">⋯</span>
       </button>
       <Show when={open()}>
-        <form class="gui-v2-session-menu-panel" onSubmit={(event) => void rename(event)}>
-          <input
-            type="text"
-            data-slot="companion-rename-input"
-            aria-label={t("companion.rename")}
-            placeholder={props.name}
-            value={draft()}
-            onInput={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault()
-                setOpen(false)
-              }
-            }}
-          />
-          <input
-            type="text"
-            data-slot="companion-user-input"
-            aria-label={t("companion.userName")}
-            placeholder={t("companion.userName.placeholder")}
-            value={userDraft()}
-            onInput={(event) => setUserDraft(event.currentTarget.value)}
-          />
-          <button
-            type="submit"
-            data-action="companion-rename-save"
-            disabled={busy() || (!draft().trim() && !userDraft().trim())}
-          >
-            {busy() ? t("companion.rename.busy") : t("companion.rename.save")}
-          </button>
-          <button type="button" data-action="companion-avatar" disabled={busy()} onClick={() => avatarInput?.click()}>
-            {t("companion.avatar")}
-          </button>
-          <Show when={hasAvatar()}>
+        <form
+          id={panelID}
+          aria-label={props.name}
+          class="gui-v2-session-menu-panel gui-v2-companion-edit"
+          onSubmit={(event) => void rename(event)}
+        >
+          <strong class="gui-v2-companion-edit-title">{props.name}</strong>
+          <label>
+            {t("companion.rename")}
+            <input
+              type="text"
+              data-slot="companion-rename-input"
+              aria-label={t("companion.rename")}
+              placeholder={props.name}
+              value={draft()}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+            />
+          </label>
+          <label>
+            {t("companion.userName")}
+            <input
+              type="text"
+              data-slot="companion-user-input"
+              aria-label={t("companion.userName")}
+              placeholder={t("companion.userName.placeholder")}
+              value={userDraft()}
+              onInput={(event) => setUserDraft(event.currentTarget.value)}
+            />
+          </label>
+          <div class="gui-v2-companion-edit-actions">
             <button
-              type="button"
-              data-action="companion-avatar-remove"
-              disabled={busy()}
-              onClick={() => void removeAvatar()}
+              type="submit"
+              data-action="companion-rename-save"
+              disabled={busy() || (!draft().trim() && !userDraft().trim())}
             >
-              {companionActionsT("avatar.remove")}
+              {busy() ? t("companion.rename.busy") : t("companion.rename.save")}
             </button>
-          </Show>
+            <button type="button" data-action="companion-avatar" disabled={busy()} onClick={() => avatarInput?.click()}>
+              {t("companion.avatar")}
+            </button>
+            <Show when={hasAvatar()}>
+              <button
+                type="button"
+                data-action="companion-avatar-remove"
+                disabled={busy()}
+                onClick={() => void removeAvatar()}
+              >
+                {companionActionsT("avatar.remove")}
+              </button>
+            </Show>
+          </div>
           <input
             ref={avatarInput}
             type="file"

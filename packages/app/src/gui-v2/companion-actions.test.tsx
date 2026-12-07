@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { CompanionDetails, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { CompanionMenu } from "./companion-actions"
 import type { IntroductionState } from "@/utils/companion-workspace"
@@ -71,9 +72,10 @@ function menuClient(options: {
 function mount(client: OpencodeClient) {
   const root = document.createElement("div")
   document.body.append(root)
+  const [open, setOpen] = createSignal(false)
   cleanups.push(
     render(
-      () => <CompanionMenu client={client} companionID={companionID} name="Chat" onRenamed={() => {}} />,
+      () => <CompanionMenu client={client} open={open()} onOpenChange={setOpen} companionID={companionID} name="Chat" onRenamed={() => {}} />,
       root,
     ),
   )

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
+import { createV2Tooltip } from "./v2-tooltip"
 import { skillDeckT } from "./skill-deck.strings"
 import "./skill-deck.css"
 
@@ -112,6 +113,7 @@ export function SkillDeck(props: {
   const [panel, setPanel] = createStore({ open: false, query: "", filter: "all" as SkillFilter })
   const [saved, setSaved] = createStore<SkillDeckSaved>({ recent: [], favorites: [] })
   const [search, setSearch] = createSignal<HTMLInputElement>()
+  const triggerTip = createV2Tooltip({ label: () => skillDeckT(panel.open ? "close" : "hint") })
   let root: HTMLDivElement | undefined
   let disposed = false
   let touched = false
@@ -193,11 +195,12 @@ export function SkillDeck(props: {
         data-action="prompt-skills"
         aria-expanded={panel.open}
         aria-haspopup="dialog"
-        title={skillDeckT("title")}
+        {...triggerTip.trigger}
         onClick={toggle}
       >
         {skillDeckT("title")}
       </button>
+      {triggerTip.tooltip()}
       <Show when={panel.open}>
         <div class="gui-v2-skill-deck-panel" role="dialog" aria-label={skillDeckT("title")}>
           <input
@@ -233,38 +236,46 @@ export function SkillDeck(props: {
           </Show>
           <div class="gui-v2-skill-deck-list">
             <For each={visible()} fallback={<p class="gui-v2-skill-deck-empty">{skillDeckT("empty")}</p>}>
-              {(command) => (
-                <div class="gui-v2-skill-deck-item" data-skill={command.id}>
-                  <div class="gui-v2-skill-deck-copy">
-                    <strong>{command.title}</strong>
-                    <Show when={command.description}>
-                      {(description) => <p title={description()}>{description()}</p>}
-                    </Show>
+              {(command) => {
+                const descriptionTip = createV2Tooltip({ label: () => command.description })
+                const favoriteTip = createV2Tooltip({
+                  label: () => skillDeckT(saved.favorites.includes(command.id) ? "favorited" : "favorite"),
+                })
+                return (
+                  <div class="gui-v2-skill-deck-item" data-skill={command.id}>
+                    <div class="gui-v2-skill-deck-copy">
+                      <strong>{command.title}</strong>
+                      <Show when={command.description}>
+                        {(description) => <p {...descriptionTip.trigger}>{description()}</p>}
+                      </Show>
+                      {descriptionTip.tooltip()}
+                    </div>
+                    <div class="gui-v2-skill-deck-actions">
+                      <button
+                        type="button"
+                        class="gui-v2-skill-deck-star"
+                        data-action="prompt-skills-favorite"
+                        aria-pressed={saved.favorites.includes(command.id)}
+                        aria-label={`${skillDeckT("favorite")}: ${command.title}`}
+                        {...favoriteTip.trigger}
+                        onClick={() => toggleFavorite(command)}
+                      >
+                        {saved.favorites.includes(command.id) ? "★" : "☆"}
+                      </button>
+                      {favoriteTip.tooltip()}
+                      <button
+                        type="button"
+                        class="gui-v2-skill-deck-insert"
+                        data-action="prompt-skills-insert"
+                        disabled={!props.canInsert}
+                        onClick={() => insert(command)}
+                      >
+                        {skillDeckT("insert")}
+                      </button>
+                    </div>
                   </div>
-                  <div class="gui-v2-skill-deck-actions">
-                    <button
-                      type="button"
-                      class="gui-v2-skill-deck-star"
-                      data-action="prompt-skills-favorite"
-                      aria-pressed={saved.favorites.includes(command.id)}
-                      aria-label={`${skillDeckT("favorite")}: ${command.title}`}
-                      title={skillDeckT(saved.favorites.includes(command.id) ? "favorited" : "favorite")}
-                      onClick={() => toggleFavorite(command)}
-                    >
-                      {saved.favorites.includes(command.id) ? "★" : "☆"}
-                    </button>
-                    <button
-                      type="button"
-                      class="gui-v2-skill-deck-insert"
-                      data-action="prompt-skills-insert"
-                      disabled={!props.canInsert}
-                      onClick={() => insert(command)}
-                    >
-                      {skillDeckT("insert")}
-                    </button>
-                  </div>
-                </div>
-              )}
+                )
+              }}
             </For>
           </div>
           <p class="gui-v2-skill-deck-hint" data-slot="skill-deck-hint">

@@ -2116,10 +2116,19 @@ export function SessionReader(props: SessionReaderProps) {
     }
     const element = viewport
     if (!element) return
+    const reader = element.closest<HTMLElement>('[data-component="session-reader"]')
+    const main = liveSessionID ? reader?.closest("main") : undefined
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
-        : new ResizeObserver(() => {
+        : new ResizeObserver((entries) => {
+            // Use the transcript's usable width even when the inspector or a native scrollbar takes space.
+            if (reader && main && entries.some((entry) => entry.target === element || entry.target === main)) {
+              reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
+              const margin = element.getBoundingClientRect().left - main.getBoundingClientRect().left
+              // 36px accessory button, 6px gap and room for the focus ring.
+              reader.toggleAttribute("data-outer-dock", margin >= 44)
+            }
             const width = rowList?.clientWidth ?? 0
             if (width > 0 && width !== rowListWidth) {
               if (rowListWidth) rowWindow.invalidateWidth()
@@ -2145,6 +2154,7 @@ export function SessionReader(props: SessionReaderProps) {
             lastTop = element.scrollTop
           })
     observer?.observe(element)
+    if (main) observer?.observe(main)
     if (content) observer?.observe(content)
     const onPageHide = () => {
       rememberAnchor()
@@ -2387,11 +2397,6 @@ export function SessionReader(props: SessionReaderProps) {
             </button>
           </div>
         </Show>
-        <Show when={!stuck() && hasRows() && !latestFailed()}>
-          <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
-            {t("reader.latest")}
-          </button>
-        </Show>
         <Show when={props.mode === "code" && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
             client={props.client}
@@ -2429,37 +2434,9 @@ export function SessionReader(props: SessionReaderProps) {
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />
       </Show>
-      <Show
-        when={!archived()}
-        fallback={
-          <ArchivedSessionBar
-            client={props.client}
-            session={latestSession()!}
-            onUnauthorized={props.onUnauthorized}
-            onRestore={(session) => {
-              setLatestSession(session)
-              draftElement?.focus({ preventScroll: true })
-            }}
-          />
-        }
-      >
-        <div class="session-reader-compose-shell">
-          <Show when={(liveSessionID && running()) || (props.mode === "code" && !props.homeContext && !archived())}>
-            <div class="session-reader-compose-tools" data-slot="session-delivery">
-              <Show when={props.mode === "code" && !props.homeContext}>
-                <SkillDeck
-                  commands={skillCommands()}
-                  loaded={loadedSkills()}
-                  canInsert={canInsertSkill()}
-                  onInsert={insertSkill}
-                />
-              </Show>
-              <Show when={liveSessionID && running()}>
-                <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
-              </Show>
-            </div>
-          </Show>
-          <Show when={props.session && liveSessionID}>
+      <div class="session-reader-compose-shell">
+        <div class="session-reader-compose-tools" data-slot="session-delivery">
+          <Show when={!archived() && props.session && liveSessionID}>
             <aside class="session-reader-accessories" data-slot="composer-accessories">
               <ReaderContextUsage
                 client={props.client}
@@ -2480,6 +2457,37 @@ export function SessionReader(props: SessionReaderProps) {
               </Show>
             </aside>
           </Show>
+          <Show when={!archived() && props.mode === "code" && !props.homeContext}>
+            <SkillDeck
+              commands={skillCommands()}
+              loaded={loadedSkills()}
+              canInsert={canInsertSkill()}
+              onInsert={insertSkill}
+            />
+          </Show>
+          <Show when={!archived() && liveSessionID && running()}>
+            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+          </Show>
+          <Show when={!stuck() && hasRows() && !latestFailed()}>
+            <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
+              {t("reader.latest")}
+            </button>
+          </Show>
+        </div>
+        <Show
+          when={!archived()}
+          fallback={
+            <ArchivedSessionBar
+              client={props.client}
+              session={latestSession()!}
+              onUnauthorized={props.onUnauthorized}
+              onRestore={(session) => {
+                setLatestSession(session)
+                draftElement?.focus({ preventScroll: true })
+              }}
+            />
+          }
+        >
         <div
           class="session-reader-composer"
           onDragOver={(e) => {
@@ -2707,8 +2715,8 @@ export function SessionReader(props: SessionReaderProps) {
             )}
           </Show>
         </div>
-        </div>
-      </Show>
+        </Show>
+      </div>
       <Show when={props.homeContext}>
         {(context) => (
           <div class="workbench-home-context">

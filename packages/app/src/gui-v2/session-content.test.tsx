@@ -220,6 +220,43 @@ test("reasoning and tool bodies stay collapsed until expanded", async () => {
   }
 })
 
+test("Markdown tool results distinguish paths, commands and statuses while raw tool output stays literal", async () => {
+  const source = "## Result\n\n`src/main.ts` · `bun run dev` · `通过`"
+  const tool: ToolPart = {
+    id: "prt_fetch",
+    sessionID,
+    messageID: "msg_fetch",
+    type: "tool",
+    callID: "fetch",
+    tool: "webfetch",
+    state: {
+      status: "completed",
+      input: { format: "markdown" },
+      output: source,
+      title: "",
+      metadata: {},
+      time: { start: 1, end: 2 },
+    },
+  }
+  const info = base("msg_fetch", "assistant")
+  const view = mount(row(info, [tool]))
+  try {
+    view.root.querySelector<HTMLButtonElement>('[data-slot="tool"] .session-reader-toggle')!.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="tool-output"] code[data-inline-kind]'), "formatted tool output")
+    expect(Array.from(view.root.querySelectorAll("code"), (code) => code.dataset.inlineKind)).toEqual([
+      "file",
+      "command",
+      "success",
+    ])
+    view.setRow(row(info, [{ ...tool, tool: "bash" }]))
+    view.root.querySelector<HTMLButtonElement>('[data-slot="tool"] .session-reader-toggle[aria-expanded="false"]')?.click()
+    await waitFor(() => !!view.root.querySelector('pre[data-slot="tool-output"]'), "raw shell output")
+    expect(view.root.querySelector('pre[data-slot="tool-output"]')?.textContent).toBe(source)
+  } finally {
+    view.dispose()
+  }
+})
+
 test("collapsed reasoning follows the newest line until that reasoning part finishes", async () => {
   const info = base("msg_thinking", "assistant", { time: { created: 1 } })
   const part = {

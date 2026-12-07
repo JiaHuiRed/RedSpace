@@ -397,7 +397,7 @@ function RailBody(props: RailProps) {
               )
             }}
           </For>
-          <Show when={props.expanded && !choosing()}>
+          <Show when={props.mode === "chat" && props.expanded && !choosing()}>
             <button
               type="button"
               class="gui-v2-rail-control"
@@ -464,6 +464,7 @@ function RailBody(props: RailProps) {
                 <h2 id="gui-v2-rail-tools-title">{t("rail.tools")}</h2>
                 <ToolControls />
               </section>
+              <Show when={props.mode === "chat"}>
               <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
                   {props.owner?.title || t("sessions.recent")}
@@ -472,6 +473,7 @@ function RailBody(props: RailProps) {
                   <RecentLinks {...props} recents={recents} />
                 </Show>
               </div>
+              </Show>
             </Show>
             <div class="gui-v2-rail-section">
               <div class="gui-v2-rail-section-head">
@@ -494,7 +496,7 @@ function RailBody(props: RailProps) {
                         <a
                           class="gui-v2-rail-owner"
                           data-rail-owner={item.id}
-                          href={workspaceHref(props.mode, item.id, ...(choosing() ? ["new"] : []))}
+                          href={workspaceHref(props.mode, item.id, ...(choosing() && props.mode === "chat" ? ["new"] : []))}
                           {...ownerTip.trigger}
                           aria-current={props.owner?.id === item.id ? "location" : undefined}
                         >
@@ -504,7 +506,7 @@ function RailBody(props: RailProps) {
                             <small>{item.detail}</small>
                           </span>
                         </a>
-                        <Show when={!choosing() && props.client && item.id !== props.owner?.id}>
+                        <Show when={props.mode === "chat" && !choosing() && props.client && item.id !== props.owner?.id}>
                           <button
                             type="button"
                             class="gui-v2-rail-disclose"
@@ -518,7 +520,7 @@ function RailBody(props: RailProps) {
                           </button>
                         </Show>
                       </div>
-                      <Show when={!choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
+                      <Show when={props.mode === "chat" && !choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
                         <div class="gui-v2-rail-branch" data-rail-branch={item.id}>
                           <RecentLinks {...props} owner={item} recents={recents} />
                         </div>

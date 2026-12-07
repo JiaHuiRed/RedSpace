@@ -47,7 +47,7 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
-import { CompanionCreate, CompanionMenu } from "./companion-actions"
+import { CompanionAvatar, CompanionCreate, CompanionMenu } from "./companion-actions"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
   WorkspaceSessions,
@@ -180,6 +180,7 @@ function WorkspaceDirectory(props: {
   const [query, setQuery] = createSignal("")
   // 伙伴改名后先认本地结果，等服务端下次列目录再以服务端为准。
   const [renamed, setRenamed] = createSignal<Record<string, string>>({})
+  const [menuID, setMenuID] = createSignal<string>()
   let search!: HTMLInputElement
   const matches = createMemo(() => filterWorkspaceCatalog(props.items, query()))
   const open = (entry: WorkspaceEntry) => workspaceHref(props.mode, entry.id)
@@ -246,25 +247,25 @@ function WorkspaceDirectory(props: {
             {(item) => (
               <li data-entry-id={item.id}>
                 <a class="gui-v2-catalog-entry" href={open(item)} title={item.directory}>
-                  <span
-                    class="gui-v2-folder-mark"
-                    aria-hidden="true"
-                    data-kind={props.mode === "chat" ? "chat" : item.id === "global" ? "global" : "code"}
-                  >
-                    <Icon
-                      name={props.mode === "chat" ? "speech-bubble" : item.id === "global" ? "folder" : "file-tree"}
-                    />
-                  </span>
+                  <Show when={props.mode === "chat"} fallback={
+                    <span class="gui-v2-folder-mark" aria-hidden="true">
+                      <Icon name={item.id === "global" ? "folder" : "file-tree"} />
+                    </span>
+                  }>
+                    <CompanionAvatar client={props.client} companionID={item.id} soulID={item.detail} name={renamed()[item.id] ?? item.title} />
+                  </Show>
                   <span class="gui-v2-entry-copy">
                     <span class="gui-v2-item-title">{renamed()[item.id] ?? item.title}</span>
                     <span class="gui-v2-item-detail">{item.detail}</span>
                   </span>
-                  <Icon name="chevron-right" class="gui-v2-entry-chevron" />
+                  <Show when={props.mode !== "chat"}><Icon name="chevron-right" class="gui-v2-entry-chevron" /></Show>
                 </a>
                 <Show when={props.mode === "chat" && props.client}>
                   <CompanionMenu
                     client={props.client!}
                     companionID={item.id}
+                    open={menuID() === item.id}
+                    onOpenChange={(open) => setMenuID((current) => open ? item.id : current === item.id ? undefined : current)}
                     name={renamed()[item.id] ?? item.title}
                     onRenamed={(name) => setRenamed((current) => ({ ...current, [item.id]: name }))}
                   />
@@ -484,7 +485,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 列表里有可显示的内容（可能是正在刷新或刷新失败的旧快照）。
   const loaded = () => "items" in list()
   const status = createMemo(() => list().status)
-  const codeHome = () => mode() === "code" && !route().ownerID
+  const codeHome = () => mode() === "code" && !route().sessionID && (!route().ownerID || !!owner())
   const wallpaper = createMemo(() =>
     mode() === "chat" || (route().sessionID && !isNewSessionRoute(route().sessionID))
       ? workspaceAppearance().chatBackground
@@ -697,14 +698,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const islandScope = createMemo(() => {
     const source = client()
     const project = codeHome()
-      ? homeSelection()?.project
+      ? owner() ?? homeSelection()?.project
       : (owner() ?? (mode() === "chat" && !route().ownerID ? items()[0] : undefined))
     if (!source || !project) return
     const selected =
       mode() === "chat"
         ? project.directory
         : codeHome()
-          ? homeTarget()?.directory
+          ? (homeTarget()?.ownerID === project.id ? homeTarget()?.directory : project.directory)
           : route().sessionID && (draftDirectory() ?? readerDirectory())
     const directories = project.sandboxes ?? []
     return {
@@ -1132,7 +1133,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </Show>
           <main
             data-workspace={mode()}
-            data-home={!route().ownerID || undefined}
+            data-home={codeHome() || !route().ownerID || undefined}
             data-reader={(!!route().sessionID && !!owner()) || undefined}
             data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
@@ -1142,7 +1143,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 {(failure) => <SidecarNotice failure={failure} />}
               </Show>
               <Show
-                when={ownerKey()}
+                when={!codeHome() && ownerKey()}
                 keyed
                 fallback={
                   <>
@@ -1197,10 +1198,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                             <ListFailure onRetry={retry} />
                           </Match>
                           {/* 路由指向的工作区还不在快照里：刷新确认完仍没有才是已删除；快照过期时先报失败。 */}
-                          <Match when={route().ownerID && status() === "stale"}>
+                          <Match when={route().ownerID && !owner() && status() === "stale"}>
                             <ListFailure onRetry={retry} />
                           </Match>
-                          <Match when={route().ownerID}>
+                          <Match when={route().ownerID && !owner()}>
                             <Show when={status() === "ready"} fallback={<Loading />}>
                               <div class="gui-v2-state" role="alert">
                                 {t("sessions.ownerMissing")}
@@ -1238,6 +1239,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   client={client()!}
                                   serverKey={props.serverKey}
                                   eventSource={eventSource()}
+                                  projectID={route().ownerID}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={props.chooseDirectory ? folderButton : undefined}
@@ -1258,28 +1260,34 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                   </>
                 }
               >
-                {(_key) => (
-                  <Show when={client()} keyed>
-                    {(sdk) => (
-                      <WorkspaceSessions
-                        desktop={props}
-                        client={sdk}
-                        serverKey={props.serverKey}
-                        eventSource={eventSource()}
-                        mode={mode()}
-                        owner={owner()!}
-                        sessionID={folderHandle() ? "new" : route().sessionID}
-                        draftDirectory={draftDirectory()}
-                        writeAttachment={props.writeAttachment}
-                        onUnauthorized={() => setList({ status: "unauthorized" })}
-                        onSessionMissing={forgetSession}
-                        onSessionTitle={(id, title) => setRetitled({ id, title })}
-                        registerHandoff={registerHandoff}
-                        onDirectory={setReaderDirectory}
-                      />
-                    )}
-                  </Show>
-                )}
+                {(key) => {
+                  const initialOwner = owner()!
+                  const readerMode = mode()
+                  // Keep the old reader bound to its project until the keyed subtree has disposed.
+                  const readerOwner = () => (ownerKey() === key && owner()) || initialOwner
+                  return (
+                    <Show when={client()} keyed>
+                      {(sdk) => (
+                        <WorkspaceSessions
+                          desktop={props}
+                          client={sdk}
+                          serverKey={props.serverKey}
+                          eventSource={eventSource()}
+                          mode={readerMode}
+                          owner={readerOwner()}
+                          sessionID={folderHandle() ? "new" : route().sessionID}
+                          draftDirectory={draftDirectory()}
+                          writeAttachment={props.writeAttachment}
+                          onUnauthorized={() => setList({ status: "unauthorized" })}
+                          onSessionMissing={forgetSession}
+                          onSessionTitle={(id, title) => setRetitled({ id, title })}
+                          registerHandoff={registerHandoff}
+                          onDirectory={setReaderDirectory}
+                        />
+                      )}
+                    </Show>
+                  )
+                }}
               </Show>
             </div>
           </main>

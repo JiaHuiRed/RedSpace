@@ -56,10 +56,17 @@ test("the live composer has independent accessories and opens tasks in place", a
   for (const width of [1280, 390, 340]) {
     await page.setViewportSize({ width, height: 820 })
     const position = (await composer.boundingBox())!
+    const transcript = (await main.locator(".session-reader-stream").boundingBox())!
+    expect(Math.abs(position.x - transcript.x)).toBeLessThan(1)
+    expect(Math.abs(position.x + position.width - transcript.x - transcript.width)).toBeLessThan(1)
     for (const button of [contextRing, background]) {
       await expect(button).toBeInViewport()
       const box = (await button.boundingBox())!
-      expect(box.x + box.width).toBeLessThanOrEqual(position.x)
+      if (width >= 1280) {
+        expect(box.x + box.width).toBeLessThanOrEqual(position.x)
+      } else {
+        expect(box.y + box.height).toBeLessThanOrEqual(position.y)
+      }
     }
     const positions = await Promise.all((await controls.all()).map((item) => item.boundingBox()))
     expect(Math.max(...positions.map((p) => p!.y)) - Math.min(...positions.map((p) => p!.y))).toBeLessThan(5)

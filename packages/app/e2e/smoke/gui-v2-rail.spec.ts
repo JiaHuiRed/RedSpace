@@ -6,7 +6,7 @@ const api = (path: string) => (url: URL) => url.pathname === path
 const toggle = (page: Page) => page.locator('[data-action="toggle-sidebar"]')
 const shell = (page: Page) => page.locator('[data-component="gui-v2"]')
 
-test("the icon rail opens real scoped history on demand without moving its icons", async ({ page }, info) => {
+test("project links open the scoped workbench and its island without moving rail icons", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 760 })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   const reqs: URL[] = []
@@ -32,21 +32,18 @@ test("the icon rail opens real scoped history on demand without moving its icons
   const x = (await code.locator("svg").boundingBox())!.x
   const closed = (await rail.boundingBox())!.width
   await toggle(page).press("Enter")
-  await expect(rail.locator(`[data-rail-session="${fixture.sourceID}"]`)).toBeVisible()
-  await expect(rail.locator("[data-rail-session=ses_unknown], [data-rail-session=ses_other_mode]")).toHaveCount(0)
-  expect(reqs).toHaveLength(1)
-  expect(reqs[0]!.searchParams.get("withUserMessages")).toBe("true")
-  expect(reqs[0]!.searchParams.get("mode")).toBe("code")
+  await expect(rail.locator("[data-rail-session], [data-browse-owner]")).toHaveCount(0)
+  expect(reqs).toHaveLength(0)
   expect((await rail.boundingBox())!.width).toBeGreaterThan(closed + 100)
   expect((await code.locator("svg").boundingBox())!.x).toBeCloseTo(x)
   await expect(code.locator(".gui-v2-rail-label")).toBeVisible()
-  const beforeBrowse = page.url()
-  await rail.locator(`[data-browse-owner="${fixture.project.id}"]`).click()
-  const branch = rail.locator(`[data-rail-branch="${fixture.project.id}"]`)
-  await expect(branch.locator(`[data-rail-session="${fixture.sourceID}"]`)).toBeVisible()
-  expect(page.url()).toBe(beforeBrowse)
+  await rail.locator(`[data-rail-owner="${fixture.project.id}"]`).click()
+  await expect(home).toContainText("smoke-project")
+  await expect(page.locator('main textarea[data-slot="draft"]')).toBeVisible()
+  await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
   await page.screenshot({ path: info.outputPath("rail-expanded.png") })
-  await branch.locator(`[data-rail-session="${fixture.sourceID}"]`).click()
+  await page.locator('[data-island-tab="idle"]').click()
+  await page.locator(`.workbench-island [data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${fixture.sourceID}$`))
   await expect(page.locator("main [data-component=session-reader]")).toHaveAttribute("data-state", "ready")
   await page.keyboard.press("Escape")
@@ -81,6 +78,10 @@ test("opening and closing the rail holds the editor selection, current reader an
     el.scrollTop = Math.max(1, Math.floor((el.scrollHeight - el.clientHeight) * 0.45))
   })
   await expect(page.locator('[data-slot="latest"]')).toBeVisible()
+  const skillBox = (await page.locator('[data-action="prompt-skills"]').boundingBox())!
+  const latestBox = (await page.locator('[data-slot="latest"]').boundingBox())!
+  expect(Math.abs(skillBox.y + skillBox.height / 2 - latestBox.y - latestBox.height / 2)).toBeLessThan(1)
+  expect(latestBox.y).toBeGreaterThanOrEqual((await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height)
   const anchor = await viewport.evaluate((el) => {
     const base = el.getBoundingClientRect().top
     const row = [...el.querySelectorAll<HTMLElement>("article[data-row-id]")].find(
@@ -140,7 +141,7 @@ test("narrow rail overlays the canvas, dismisses on Escape, and New opens a loca
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
   await page.locator('[data-action="rail-new"]').click()
   await page.locator(`[data-rail-owner="${fixture.project.id}"]`).click()
-  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
   await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
   expect(creates).toBe(0)
@@ -294,15 +295,16 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   await expect(tools.locator('[data-action="rail-flight"]')).toBeVisible()
   await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()
   await expect(tools.getByRole("button", { name: "网页预览" })).toBeVisible()
-  await expect(rail.locator('nav [data-action="rail-recent"]')).toBeVisible()
+  await expect(rail.locator('nav [data-action="rail-recent"]')).toHaveCount(0)
   await expect(rail.locator('[data-action="rail-providers"], [data-action="rail-scheme"]')).toHaveCount(0)
   if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-rail-E-expanded.png"), animations: "disabled" })
   }
 
   const before = page.url()
-  await rail.locator('nav [data-action="rail-recent"]').click()
-  await expect(rail.locator("#gui-v2-rail-history h2")).toBeFocused()
+  await page.locator('[data-island-tab="idle"]').click()
+  await expect(page.locator('[data-slot="island-search"]')).toBeVisible()
+  await page.keyboard.press("Escape")
   expect(page.url()).toBe(before)
   await settings.click()
   const modal = page.locator("dialog.gui-v2-settings")

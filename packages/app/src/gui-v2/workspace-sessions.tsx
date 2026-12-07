@@ -408,7 +408,7 @@ export function WorkspaceSessions(props: {
                 data-action="back-to-session-list"
                 href={workspaceHref(props.mode, props.owner.id)}
               >
-                {t("sessions.backToList")}
+                {t(props.mode === "code" ? "catalog.workbench" : "sessions.backToList")}
               </a>
             </Show>
             <Show when={view().kind === "error"}>

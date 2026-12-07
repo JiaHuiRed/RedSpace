@@ -1,7 +1,3 @@
-/*
- * CompanionMenu 追加的分区：备注与引导状态和改名表单共用面板，纵向排列。
- * 面板本身的定位与按钮样式在 gui-v2.css，这里只补新增控件的尺寸。
- */
 .gui-v2-companion-user {
   display: flex;
   flex-direction: column;
@@ -43,4 +39,94 @@
   margin-top: 4px;
   padding: 4px;
   border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-companion-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--v2-workbench-brand-wash);
+  color: var(--v2-workbench-brand);
+  box-shadow: inset 0 0 0 1px var(--v2-border-border-base);
+  font-size: 1.3em;
+  font-weight: 600;
+}
+
+.gui-v2-companion-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gui-v2-catalog-entry:has(.gui-v2-companion-avatar) {
+  padding-inline-end: 48px;
+}
+.gui-v2-catalog-grid li:has([data-action="companion-menu"][aria-expanded="true"]) {
+  z-index: 2;
+}
+
+.gui-v2-session-menu-panel.gui-v2-companion-edit {
+  inset-inline: auto 0;
+  box-sizing: border-box;
+  width: min(274px, calc(100vw - 64px));
+  min-width: 0;
+  max-height: min(460px, 56dvh);
+  overflow: auto;
+  padding: 14px;
+  gap: 10px;
+  color: var(--v2-text-text-base);
+  background: var(--v2-background-bg-layer-01);
+  overscroll-behavior: contain;
+}
+
+.gui-v2-companion-edit-title {
+  font-size: var(--v2-type-ui);
+}
+.gui-v2-companion-edit label {
+  display: grid;
+  gap: 5px;
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-companion-edit :is(input[type="text"], textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-companion-edit :is(input, textarea, button):focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+.gui-v2-companion-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gui-v2-companion-edit button {
+  background: var(--v2-background-bg-layer-02);
+  border: 1px solid var(--v2-border-border-muted);
+}
+.gui-v2-companion-edit button[type="submit"]:enabled {
+  color: var(--v2-workbench-brand);
+  background: var(--v2-workbench-brand-wash);
+}
+.gui-v2-companion-edit button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.gui-v2-companion-edit :is(.gui-v2-companion-user, .gui-v2-companion-introduction) {
+  margin: 0;
+  padding: 10px 0 0;
 }

@@ -155,9 +155,18 @@
   position: relative;
 }
 
+.session-reader-accessories :is([data-component="reader-context"], .session-reader-background) {
+  position: static;
+}
 .session-reader-accessories .reader-context-popover {
   inset-inline: 0 auto;
-  width: min(304px, calc(100vw - 76px));
+  width: min(304px, 100%);
+}
+[data-outer-dock] .session-reader-accessories :is([data-component="reader-context"], .session-reader-background) {
+  position: relative;
+}
+[data-outer-dock] .session-reader-accessories .reader-context-popover {
+  width: 304px;
 }
 
 .session-reader-accessories .reader-context-trigger:hover,

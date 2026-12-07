@@ -106,6 +106,27 @@ button.gui-v2-byline-avatar {
 }
 .session-reader-text[data-markdown] {
   white-space: normal;
+  --syntax-keyword: light-dark(#8043a0, #d7adeb);
+  --syntax-string: var(--v2-state-fg-success);
+  --syntax-comment: var(--v2-text-text-muted);
+  --syntax-constant: var(--v2-state-fg-warning);
+  --syntax-type: var(--v2-state-fg-info);
+  --syntax-operator: var(--syntax-keyword);
+  --syntax-property: var(--syntax-type);
+  --syntax-variable: var(--v2-text-text-base);
+  --syntax-object: var(--syntax-type);
+  --syntax-primitive: var(--syntax-constant);
+  --syntax-regexp: var(--syntax-string);
+  --syntax-punctuation: var(--v2-text-text-muted);
+  --syntax-info: var(--syntax-type);
+  --syntax-warning: var(--v2-state-fg-warning);
+  --syntax-critical: var(--v2-state-fg-danger);
+  --syntax-diff-add: var(--syntax-string);
+  --syntax-diff-delete: var(--syntax-critical);
+  --syntax-unknown: var(--v2-text-text-base);
+  --text-base: var(--v2-text-text-base);
+  --text-strong: var(--v2-text-text-base);
+  --color-background-stronger: var(--v2-background-bg-layer-01);
 }
 
 .session-reader-text[data-markdown] [data-component="markdown"] {
@@ -133,6 +154,10 @@ button.gui-v2-byline-avatar {
   font-weight: 600;
   line-height: 1.4;
 }
+
+.session-reader-text[data-markdown] [data-component="markdown"] h1 { font-size: 1.42em; }
+.session-reader-text[data-markdown] [data-component="markdown"] h2 { font-size: 1.24em; }
+.session-reader-text[data-markdown] [data-component="markdown"] h3 { font-size: 1.1em; }
 
 .session-reader-text[data-markdown]
   [data-component="markdown"]
@@ -184,7 +209,7 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] blockquote {
   margin: 8px 0;
   padding-left: 10px;
-  border-left: 2px solid var(--v2-border-border-muted);
+  border-left: 3px solid var(--v2-workbench-brand);
   color: var(--v2-text-text-muted);
 }
 
@@ -221,10 +246,18 @@ button.gui-v2-byline-avatar {
   padding: 1px 4px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-badge);
-  color: var(--v2-text-text-base);
+  color: var(--inline-fg, var(--syntax-keyword));
+  background: color-mix(in srgb, currentColor 7%, transparent);
   font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-secondary);
 }
+
+.session-reader-text [data-inline-kind="command"] { --inline-fg: var(--syntax-keyword); }
+.session-reader-text [data-inline-kind="file"] { --inline-fg: var(--v2-state-fg-info); }
+.session-reader-text [data-inline-kind="success"] { --inline-fg: var(--v2-state-fg-success); }
+.session-reader-text [data-inline-kind="error"] { --inline-fg: var(--v2-state-fg-danger); }
+.session-reader-text [data-inline-kind="warning"] { --inline-fg: var(--v2-state-fg-warning); }
+
 
 /* 围栏代码：shiki 自带内联配色，这里只补容器与滚动。 */
 .session-reader-text[data-markdown] [data-component="markdown"] pre {

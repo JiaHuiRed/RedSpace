@@ -456,10 +456,9 @@
 }
 
 .session-reader-jump {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  padding: 6px 12px;
+  margin-inline-start: auto;
+  min-height: 30px;
+  padding: 3px 10px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-02);
@@ -479,51 +478,51 @@
   position: relative;
   display: grid;
   flex: none;
+  box-sizing: border-box;
+  width: min(100%, var(--session-reader-compose-width, 100%));
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "tools" "composer";
-  column-gap: 8px;
   min-width: 0;
   padding-inline: var(--session-reader-inline-padding);
 }
 
-.session-reader-compose-shell:has(> .session-reader-accessories) {
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: ". tools" "accessories composer";
+.session-reader-archive {
+  grid-area: composer;
 }
 
+.session-reader-compose-tools,
 .session-reader-accessories {
-  grid-area: accessories;
-  display: flex;
-  align-self: end;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.session-reader-compose-tools {
-  grid-area: tools;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+}
+.session-reader-compose-tools {
+  grid-area: tools;
+  flex-wrap: wrap;
   margin-block-end: 4px;
 }
+.session-reader-compose-tools:empty {
+  display: none;
+}
 
+[data-outer-dock] .session-reader-accessories {
+  position: absolute;
+  inset-inline-end: calc(100% + 6px);
+  inset-block-end: 0;
+  flex-direction: column;
+}
 @media (max-width: 560px) {
-  .session-reader-compose-shell:has(> .session-reader-accessories) {
-    column-gap: 5px;
-  }
-
-  .session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-kind {
+  .session-reader-compose-shell:has(.session-reader-accessories) .gui-v2-model-kind {
     display: none;
   }
 }
 
 /* Let labels truncate before the controls move to a second line in a live session. */
-.session-reader-compose-shell:has(> .session-reader-accessories) .session-reader-compose-actions {
+.session-reader-compose-shell:has(.session-reader-accessories) .session-reader-compose-actions {
   flex-wrap: nowrap;
 }
 
-.session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-picker {
+.session-reader-compose-shell:has(.session-reader-accessories) .gui-v2-model-picker {
   min-width: 0;
 }
 

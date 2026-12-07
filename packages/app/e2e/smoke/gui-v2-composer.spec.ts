@@ -186,7 +186,7 @@ test("a late fork does not navigate away from the project the user opened", asyn
   expect(commands).toHaveLength(1)
   const projectHash = `#code/${fixture.project.id}`
   await page.evaluate((hash) => (location.hash = hash), projectHash)
-  await expect(page.locator('main [data-component="session-reader"]')).toHaveCount(0)
+  await expect(page.locator('main [data-component="session-reader"]:not([data-draft])')).toHaveCount(0)
   const response = page.waitForResponse((item) => item.url().includes("/fork") && item.status() === 200)
   gate.resolve()
   await response

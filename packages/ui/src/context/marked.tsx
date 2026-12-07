@@ -182,6 +182,20 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
     })
     md.use(taskLists, { enabled: false, label: false })
     if (deferMedia) {
+      const renderInlineCode = md.renderer.rules.code_inline!
+      md.renderer.rules.code_inline = (tokens, index, options, env, self) => {
+        const token = tokens[index]
+        const value = token.content.trim()
+        let kind: string | undefined
+        if (/^(?:git|bun|npm|npx|pnpm|yarn|node|cargo|python3?|docker|go|cd|ls|rg)(?:\s|$)/.test(value)) kind = "command"
+        else if (/^(?:ok|pass(?:ed)?|success|ready|通过|成功|完成)$/i.test(value)) kind = "success"
+        else if (/^(?:fail(?:ed)?|error|failure|失败|错误)$/i.test(value)) kind = "error"
+        else if (/^(?:warn(?:ing)?|pending|警告|等待中)$/i.test(value)) kind = "warning"
+        else if (/^(?:\.{0,2}\/|~\/|[A-Za-z]:[\\/])|^[\w@.-]+[\\/][^\s]+$|\.(?:[cm]?[jt]sx?|css|html?|md|json|yaml|yml|toml|py|rs|go|sh|tsx?|vue|png|webp)(?::\d+)?$/i.test(value)) kind = "file"
+        if (kind) token.attrSet("data-inline-kind", kind)
+        return renderInlineCode(tokens, index, options, env, self)
+      }
+
       // A transcript is not consent to fetch an author's URLs. Let MarkdownIt resolve
       // actual image tokens (including references), without rewriting code or literal text.
       md.renderer.rules.image = (tokens, index, options, env, self) => {

@@ -29,6 +29,7 @@ export function WorkbenchHome(props: {
   client: OpencodeClient
   serverKey: string
   eventSource?: WorkspaceEventSource
+  projectID?: string
   projects: WorkspaceEntry[]
   folderButton?: (label?: string) => JSX.Element
   resumeAction?: () => JSX.Element
@@ -53,10 +54,20 @@ export function WorkbenchHome(props: {
   let choiceGeneration = 0
   const project = createMemo(
     () =>
-      props.projects.find((item) => item.id === choice()?.projectID) ??
+      props.projects.find((item) => item.id === (props.projectID ?? choice()?.projectID)) ??
       props.projects.find((item) => item.id !== "global" && usableDirectory(item.directory)) ??
       props.projects[0],
   )
+  createEffect(on(() => props.projectID, (id) => {
+    // A routed project is also the target when the user returns to the unscoped home.
+    choiceGeneration++
+    close()
+    const owner = project()
+    if (!id || owner?.id !== id || choice()?.projectID === id) return
+    const next = { projectID: id, directory: owner.directory, sessionID: "new", createWorktree: false }
+    writeHomePlace(props.serverKey, next)
+    setChoice(next)
+  }))
   const target = createMemo<HomeDraftTarget | undefined>(() => {
     const owner = project()
     if (!owner) return
@@ -162,6 +173,7 @@ export function WorkbenchHome(props: {
     const next = { projectID: owner.id, directory, sessionID, createWorktree: false }
     writeHomePlace(props.serverKey, next)
     setChoice(next)
+    if (props.projectID && owner.id !== props.projectID) location.hash = workspaceHref("code", owner.id)
   }
   const projectControls = (starter = false) => (
     <div class="workbench-home-location" ref={region}>
@@ -302,22 +314,27 @@ export function WorkbenchHome(props: {
             </div>
           }
         >
-          {(_scope) => (
-            <WorkspaceSessions
-              client={props.client}
-              serverKey={props.serverKey}
-              eventSource={props.eventSource}
-              mode="code"
-              owner={project()!}
-              sessionID="new"
-              draftDirectory={target()!.directory}
-              createWorktree={target()!.createWorktree}
-              homeContext={projectControls}
-              writeAttachment={props.writeAttachment}
-              registerHandoff={props.registerHandoff}
-              onUnauthorized={props.onUnauthorized}
-            />
-          )}
+          {(scope) => {
+            const draftOwner = project()!
+            const initialTarget = target()!
+            const activeTarget = () => (draftKey() === scope && target()) || initialTarget
+            return (
+              <WorkspaceSessions
+                client={props.client}
+                serverKey={props.serverKey}
+                eventSource={props.eventSource}
+                mode="code"
+                owner={draftOwner}
+                sessionID="new"
+                draftDirectory={initialTarget.directory}
+                createWorktree={activeTarget().createWorktree}
+                homeContext={projectControls}
+                writeAttachment={props.writeAttachment}
+                registerHandoff={props.registerHandoff}
+                onUnauthorized={props.onUnauthorized}
+              />
+            )
+          }}
         </Show>
         <Show when={draftKey()}>{props.resumeAction?.()}</Show>
         <Show when={folderError()}>
