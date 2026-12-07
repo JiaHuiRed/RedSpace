@@ -8,7 +8,7 @@ import type {
   ToolPart,
 } from "@redcode-ai/sdk/v2/client"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js"
 import {
   createReaderTurns,
   contextUsageTier,
@@ -23,6 +23,7 @@ import {
   readerQuotaTone,
   readerQuotaWindows,
   readerRows,
+  readerTurnCost,
   type ReaderContextView,
   type ReaderCost,
   type ReaderTurn,
@@ -32,6 +33,7 @@ import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { SessionSearch, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale } from "./strings"
+import { WorkspaceInspector } from "./workspace-split"
 import "./reader-insights.css"
 
 /**
@@ -558,10 +560,15 @@ function PlanBody(props: { goal?: Goal; todos: readonly Todo[] }) {
 type McpStatusLike = { status: string }
 type LspStatusLike = { id: string; name: string; status: string }
 
-/** 常驻右侧的会话/计划胶囊。桌面并排、窄窗按钮唤出；外层辅助栏打开时由 CSS 收回折叠态。 */
+/** 会话和计划共用一个面板。桌面并排；窄窗和辅助栏打开时从入口唤出。 */
 export function ReaderCapsules(props: ReaderCapsulesProps) {
+  const inspector = useContext(WorkspaceInspector)
+  const wide = () => wideViewport() && !inspector?.isOpen?.()
   const [tab, setTab] = createSignal<CapsuleTab>("context")
-  const [open, setOpen] = createSignal(wideViewport())
+  const [open, setOpen] = createSignal(wide())
+  createEffect(on(() => inspector?.isOpen?.(), (active) => {
+    if (active) setOpen(false)
+  }, { defer: true }))
   const [providers, setProviders] = createSignal<Provider[]>()
   const [sessionInfo, setSessionInfo] = createSignal<Session | undefined>(props.session)
   const [children, setChildren] = createSignal<readonly Session[] | undefined>(undefined)
@@ -589,7 +596,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const context = createMemo(() => readerContextView(rows(), providers()))
   const cumulative = createMemo(() => readerCumulativeUsage(sessionInfo(), children(), context().costCurrency))
   const turns = createReaderTurns(rows)
-  const planProgress = createMemo(() => readerPlanProgress(todos()))
   const planVisible = () => readerGoalVisible(goal()) || todos().length > 0
   const quotaPeak = createMemo(() => readerQuotaPeak(quotas()))
   createEffect(() => setSessionInfo(props.session))
@@ -775,7 +781,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       )
       target?.scrollIntoView({ block: "start" })
     }
-    if (!wideViewport()) setOpen(false)
+    if (!wide()) setOpen(false)
   }
 
   const reviewSummary = () => sessionInfo()?.summary
@@ -982,7 +988,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
             onLocate={async (hit, query, signal) => {
               const located = await onSearchHit()(hit, query, signal)
               // 窄窗里定位成功后收回胶囊入口，让正文可见；桌面并排保持面板。
-              if (located && !wideViewport()) setOpen(false)
+              if (located && !wide()) setOpen(false)
               return located
             }}
             onClear={props.onClearSearch}
@@ -1145,7 +1151,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     <aside
       data-component="reader-capsules"
       data-open={open() ? "true" : "false"}
-      data-has-plan={planVisible() ? "true" : "false"}
       aria-label={readerText("capsules.label")}
       ref={root}
     >
@@ -1178,6 +1183,9 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
                     onClick={() => selectTab(entry)}
                   >
                     {readerText(`tab.${entry}` as ReaderInsightsKey)}
+                    <Show when={entry === "plan" && planVisible()}>
+                      <span class="reader-plan-tab-dot" data-slot="plan-tab-indicator" aria-hidden="true" />
+                    </Show>
                   </button>
                 )}
               </For>
@@ -1201,25 +1209,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
             <Show when={tab() === "status"}>{statusTab()}</Show>
           </div>
         </section>
-        <Show when={planVisible()}>
-          <details class="reader-plan-capsule" data-slot="plan-capsule">
-            <summary>
-              <span class="reader-plan-capsule-title">
-                {readerText("plan.title")}
-                <span class="reader-plan-capsule-text">{readerGoalVisible(goal()) ? goal()!.text : todos()[0]?.content}</span>
-              </span>
-              <Show when={planProgress().total > 0}>
-                <span class="reader-plan-capsule-progress">
-                  {readerText("plan.progress", { done: planProgress().done, total: planProgress().total })}
-                </span>
-              </Show>
-              <span class="reader-plan-capsule-chevron" aria-hidden="true">
-                ▸
-              </span>
-            </summary>
-            <PlanBody goal={goal()} todos={todos()} />
-          </details>
-        </Show>
       </Show>
     </aside>
   )
@@ -1228,6 +1217,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 /** 轮末统计：跨该轮全部 assistant step 的耗时与工具次数。 */
 export function ReaderTurnStats(props: {
   turn: ReaderTurn
+  providers?: readonly Provider[]
   view?: SessionViewState
   /** 点工具行跳到该工具的原消息/part；父级接 reader 的定位回调。 */
   onTool?: (messageID: string, partID: string) => void
@@ -1235,9 +1225,10 @@ export function ReaderTurnStats(props: {
   const key = () => `turn-stats:${props.turn.user.id}`
   const [open, setOpen] = createSignal(props.view?.expanded.get(key()) ?? false)
   const duration = () => props.turn.durationMs
+  const cost = createMemo(() => readerTurnCost(props.turn, props.providers))
   const summary = () => (
     <>
-      <Show when={props.turn.model?.modelID}>{(model) => <span class="reader-turn-stats-model">{model()}</span>}</Show>
+      <Show when={props.turn.model?.modelID}>{(model) => <strong class="reader-turn-stats-model">{model()}</strong>}</Show>
       {duration() === undefined ? (
         <span data-slot="turn-state">
           {props.turn.finish === "tool-calls" ? readerText("turn.pending") : readerText("turn.running")}
@@ -1245,6 +1236,9 @@ export function ReaderTurnStats(props: {
       ) : (
         <span data-slot="turn-duration">{formatDuration(duration()!)}</span>
       )}
+      <Show when={cost()}>
+        {(buckets) => <span data-slot="turn-cost" title={readerText("turn.cost")}>{formatter.costBuckets(buckets())}</span>}
+      </Show>
       <span data-slot="turn-tools" data-count={props.turn.tools.length}>
         {props.turn.tools.length
           ? readerText("turn.tools", { count: props.turn.tools.length })

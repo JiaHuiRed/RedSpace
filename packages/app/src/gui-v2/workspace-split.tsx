@@ -26,6 +26,7 @@ type Pane = ({ kind: "child" } & ChildTarget) | { kind: "html"; directory: strin
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
   child(target: ChildTarget): void
+  isOpen?: () => boolean
 }>()
 
 const labels = {
@@ -113,6 +114,7 @@ export function WorkspaceSplit(props: {
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
         child: (target) => show({ kind: "child", ...target }),
+        isOpen: () => !!pane(),
       }}
     >
       <div

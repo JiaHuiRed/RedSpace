@@ -357,6 +357,16 @@
   font-weight: 600;
 }
 
+.reader-plan-tab-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-start: 3px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-state-fg-info);
+  vertical-align: middle;
+}
+
 .reader-capsules-collapse {
   flex: none;
   width: 26px;
@@ -416,8 +426,7 @@
 }
 
 .reader-insight > summary::-webkit-details-marker,
-.reader-raw > summary::-webkit-details-marker,
-.reader-plan-capsule > summary::-webkit-details-marker {
+.reader-raw > summary::-webkit-details-marker {
   display: none;
 }
 
@@ -670,70 +679,6 @@
   white-space: nowrap;
 }
 
-.reader-plan-capsule {
-  width: 100%;
-  max-height: min(26vh, 240px);
-  overflow: auto;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-base);
-  box-shadow: var(--v2-elevation-floating);
-}
-
-.reader-plan-capsule > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-secondary);
-  line-height: 1.5;
-  cursor: pointer;
-  list-style: none;
-}
-
-.reader-plan-capsule > summary:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-}
-
-.reader-plan-capsule-title {
-  display: inline-flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--v2-text-text-base);
-}
-
-.reader-plan-capsule-text {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--v2-text-text-muted);
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reader-plan-capsule-progress {
-  flex: none;
-  margin-inline-start: auto;
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-meta);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.reader-plan-capsule-chevron {
-  flex: none;
-  color: var(--v2-text-text-faint);
-  font-size: var(--v2-type-meta);
-  transition: transform 120ms ease;
-}
-
-.reader-plan-capsule[open] > summary .reader-plan-capsule-chevron {
-  transform: rotate(90deg);
-}
-
 .reader-plan-body {
   display: flex;
   flex-direction: column;
@@ -861,7 +806,7 @@
   display: block;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-meta);
+  font-size: var(--v2-type-secondary);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
@@ -872,7 +817,9 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 3px 8px;
-  padding: 2px 0;
+  padding: 6px 9px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
   list-style: none;
   cursor: pointer;
 }
@@ -891,10 +838,10 @@
 
 .reader-turn-stats-model {
   color: var(--v2-text-text-base);
-  font-weight: 600;
+  font-weight: 700;
 }
 
-[data-slot="turn-tools"] {
+details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
   color: var(--v2-state-fg-info);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -1000,42 +947,17 @@
   .reader-capsules-panel {
     height: min(375px, 56dvh);
   }
-
-  .reader-plan-capsule {
-    display: none;
-  }
 }
 
-@media (min-width: 1280px) {
-  [data-component="reader-capsules"][data-has-plan="true"] .reader-capsules-tabs [data-tab="plan"] {
-    display: none;
-  }
-
-  [data-component="reader-capsules"][data-open="false"] .reader-capsules-entry {
-    display: inline-flex;
-  }
-}
-
-/* 外层右侧辅助栏打开时回到折叠入口，不再占用正文宽度。 */
+/* 辅助栏打开时胶囊浮在正文内，不占第三列；仍可打开同一个面板。 */
 .gui-v2-split[data-pane] [data-component="reader-capsules"] {
   position: absolute;
   top: 8px;
   right: 8px;
-  width: auto;
+  width: min(var(--reader-capsules-width), calc(100% - 16px));
   padding: 0;
 }
 
-.gui-v2-split[data-pane] [data-component="reader-capsules"] .reader-capsules-panel,
-.gui-v2-split[data-pane] [data-component="reader-capsules"] .reader-plan-capsule {
-  display: none;
-}
-
-.gui-v2-split[data-pane] [data-component="reader-capsules"] .reader-capsules-entry {
-  display: inline-flex;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .reader-plan-capsule-chevron {
-    transition: none;
-  }
+.gui-v2-split[data-pane] [data-component="reader-capsules"][data-open="false"] {
+  width: auto;
 }

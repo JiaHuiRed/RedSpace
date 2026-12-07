@@ -406,7 +406,10 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
     expect(view.root.querySelector('[data-slot="status-lsp"]')?.textContent).toContain("1")
     expect(view.root.querySelector('[data-slot="status-plugins"]')?.textContent).toContain("1")
 
-    await waitFor(() => view.root.querySelector('[data-slot="plan-capsule"]') !== null, "plan capsule")
+    await waitFor(() => view.root.querySelector('[data-tab="plan"] [data-slot="plan-tab-indicator"]') !== null, "plan tab")
+    expect(view.root.querySelector('[data-slot="plan-capsule"]')).toBeNull()
+    ;(view.root.querySelector('[data-tab="plan"]') as HTMLButtonElement).click()
+    expect(view.root.querySelector('[data-slot="plan-panel"]')).not.toBeNull()
   } finally {
     view.dispose()
     view.root.remove()

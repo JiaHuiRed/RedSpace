@@ -3102,6 +3102,7 @@ test("rewinding a turn returns its text to the editor and lists every rolled use
       revertButtons(view.root).map((button) => button.closest("[data-row-id]")?.getAttribute("data-row-id")),
     ).toEqual(["msg_one", "msg_two"])
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => calls.length === 1, "revert request")
     expect(calls[0]).toEqual({
       kind: "revert",
@@ -3133,6 +3134,7 @@ test("restoring moves the boundary to the next user turn and the last restore un
   const view = await mount(feed, client)
   try {
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => !!revertDock(view.root), "dock after rewind")
     await openDock(view.root)
 
@@ -3171,6 +3173,7 @@ test("a conflicted rewind reports it and leaves the transcript and draft untouch
   try {
     typeDraft(view.root, "next draft")
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="rewind-error"]'), "conflict notice")
     expect(view.root.querySelector('[data-slot="rewind-error"]')?.textContent).toBe(
       "Stop the current reply before rewinding.",

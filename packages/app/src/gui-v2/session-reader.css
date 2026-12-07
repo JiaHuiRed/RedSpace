@@ -211,6 +211,40 @@
   cursor: pointer;
 }
 
+.session-reader-tool-group[data-grouped] {
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.session-reader-tool-summary {
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 2px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-reader-tool-summary strong {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.session-reader-tool-failures {
+  margin-inline-start: auto;
+  color: var(--v2-state-fg-danger);
+  font-weight: 600;
+}
+
+.session-reader-tool-group[data-grouped] .session-reader-fold {
+  border: 0;
+  border-block-start: 1px solid var(--v2-border-border-muted);
+  border-radius: unset;
+  background: none;
+}
+
 .session-reader-toggle:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
@@ -259,16 +293,6 @@
   color: var(--v2-text-text-muted);
   font-size: var(--v2-type-meta);
   line-height: 1.5;
-}
-
-.session-reader-status[data-status="completed"] {
-  border-color: var(--v2-state-border-success);
-  color: var(--v2-state-fg-success);
-}
-
-.session-reader-status[data-status="running"] {
-  border-color: var(--v2-state-border-warning);
-  color: var(--v2-state-fg-warning);
 }
 
 .session-reader-status[data-status="error"] {
@@ -1132,4 +1156,42 @@
   padding: 6px 8px;
   color: var(--v2-text-text-muted);
   font-size: var(--v2-type-secondary);
+}
+
+.session-reader-rewind-confirm {
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+}
+
+.session-reader-rewind-confirm::backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+
+.session-reader-rewind-confirm h2 {
+  margin: 0;
+  font-size: var(--v2-type-reading);
+  font-weight: 700;
+}
+
+.session-reader-rewind-confirm p {
+  margin: 8px 0 16px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-ui);
+  line-height: 1.6;
+}
+
+.session-reader-rewind-confirm footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.session-reader-rewind-confirm [data-action="confirm-rewind"] {
+  border-color: var(--v2-state-border-danger);
+  color: var(--v2-state-fg-danger);
 }

@@ -1,4 +1,4 @@
-import type { Command, MessageVersionGroup, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -29,6 +29,7 @@ import type { RegisterHandoff } from "./handoff"
 import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { rewindSuccessor } from "./rewind-window"
+import { RewindConfirm } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
@@ -41,7 +42,7 @@ import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
 import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
-import { createReaderTurns } from "./reader-insights"
+import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
@@ -360,6 +361,13 @@ export function SessionReader(props: SessionReaderProps) {
         networkGeneration: () => props.desktop?.networkGeneration,
       })
     : EMPTY_FEED
+  const [turnProviders, setTurnProviders] = createSignal<Provider[]>()
+  onMount(() => {
+    if (!liveSessionID) return
+    void loadReaderProviders(props.client, props.directory).then((value) => {
+      if (!disposed) setTurnProviders(value)
+    })
+  })
   const turns = createReaderTurns(() => feed.rows)
   const endings = createMemo(
     () =>
@@ -616,11 +624,15 @@ export function SessionReader(props: SessionReaderProps) {
 
   function openPart(row: HTMLElement, id: string) {
     // Search only the reader's own parts and disclosures, never similarly named markup inside Markdown.
-    const part = [...row.querySelectorAll<HTMLElement>(":scope > .session-reader-row-body > [data-part-id]")].find(
-      (el) => el.dataset.partId === id,
-    )
-    if (part?.dataset.slot === "tool")
+    const part = [...row.querySelectorAll<HTMLElement>(
+      ":scope > .session-reader-row-body > [data-part-id], " +
+      ":scope > .session-reader-row-body > .session-reader-tool-group > .session-reader-tool-items > [data-part-id]",
+    )].find((el) => el.dataset.partId === id)
+    if (part?.dataset.slot === "tool") {
+      const group = part.parentElement?.parentElement
+      group?.querySelector<HTMLButtonElement>(':scope > [data-action="toggle-tool-group"][aria-expanded="false"]')?.click()
       part.querySelector<HTMLButtonElement>(':scope > .gui-v2-tool-head > button[aria-expanded="false"]')?.click()
+    }
     return part
   }
 
@@ -905,6 +917,7 @@ export function SessionReader(props: SessionReaderProps) {
     forking?: boolean
     error?: string
   }>({})
+  const [rewindTarget, setRewindTarget] = createSignal<string>()
   const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
   let versionGeneration = 0
 
@@ -1164,7 +1177,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   const messageActions: SessionMessageActions = {
-    revert: (id) => void revertTo(id),
+    revert: (id) => { if (!locked() && !archived()) setRewindTarget(id) },
     reverting: () => rewind.reverting,
     rewindable,
     versions: versionsFor,
@@ -2149,7 +2162,7 @@ export function SessionReader(props: SessionReaderProps) {
                               actions={messageActions}
                             />
                             <Show when={ending()}>
-                              {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
+                              {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} view={view} onTool={jumpToRow} />}
                             </Show>
                           </div>
                         )
@@ -2213,6 +2226,17 @@ export function SessionReader(props: SessionReaderProps) {
           />
         </Show>
       </div>
+      <Show when={rewindTarget()} keyed>
+        {(id) => (
+          <RewindConfirm
+            onCancel={() => setRewindTarget(undefined)}
+            onConfirm={() => {
+              setRewindTarget(undefined)
+              if (!archived() && feed.rows.some((row) => row.info.id === id && rewindable(row))) void revertTo(id)
+            }}
+          />
+        )}
+      </Show>
       <Show when={liveSessionID && !archived()}>
         <SessionControls
           client={props.client}
