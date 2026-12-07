@@ -45,6 +45,14 @@
   height: 11px;
 }
 
+.gui-v2-soul-avatar-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
 .gui-v2-soul-kind {
   flex: none;
   color: var(--v2-text-text-muted);

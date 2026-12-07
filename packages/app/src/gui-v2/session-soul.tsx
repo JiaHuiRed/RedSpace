@@ -3,6 +3,7 @@ import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "sol
 import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
 import { codeSoulRoster } from "./code-soul-roster"
+import { workspaceSettingsActions } from "./workspace-settings-state"
 import "./session-soul.css"
 
 /**
@@ -506,10 +507,24 @@ export function SessionSoul(props: SessionSoulProps) {
 function SoulMark(props: { soul?: SessionSoulSummary; fallback?: boolean }) {
   const name = () => props.soul?.displayName || props.soul?.name || "?"
   const initial = () => Array.from(name().trim())[0]?.toUpperCase() ?? "?"
+  // V1 的头像是本机保存的资源（settings.personalization.soulAvatar）；V2 之前只画首字，
+  // 同一个 Soul 在两个入口长得不一样。这里复用同一条读取路径，Soul 自带 avatar 只作兜底，
+  // 且仍然只接受内联图片，不把注册表里的任意字符串交给 img。
+  const image = () => {
+    const soul = props.soul
+    if (!soul) return
+    const saved = workspaceSettingsActions.soulAvatar(soul.id)
+    if (saved.startsWith("data:image/")) return saved
+    const builtin = soul.avatar
+    if (builtin && builtin.startsWith("data:image/")) return builtin
+    return
+  }
   return (
     <span class="gui-v2-soul-avatar" aria-hidden="true" data-soul-avatar={props.soul?.id}>
       <Show when={!props.fallback && props.soul} fallback={<DefaultIcon />}>
-        <span class="gui-v2-soul-initial">{initial()}</span>
+        <Show when={image()} fallback={<span class="gui-v2-soul-initial">{initial()}</span>}>
+          {(src) => <img class="gui-v2-soul-avatar-image" src={src()} alt="" />}
+        </Show>
       </Show>
     </span>
   )
