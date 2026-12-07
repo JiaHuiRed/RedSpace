@@ -108,6 +108,25 @@
   background: var(--v2-overlay-simple-overlay-hover);
   overflow-y: auto;
 }
+/* The same blue, lilac and rose as the workbench rail, over the settings
+   surface. Static color only: the dialog already blurs its backdrop. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  .gui-v2-settings-nav {
+    --settings-rail-blue: light-dark(#a8c4ff70, #a8c4ff2c);
+    --settings-rail-lilac: light-dark(#d6b0ff60, #d6b0ff26);
+    --settings-rail-rose: light-dark(#ffc4d668, #ffc4d62a);
+    background-image:
+      radial-gradient(120% 43% at 9% 0%, var(--settings-rail-blue), transparent),
+      radial-gradient(120% 46% at 94% 48%, var(--settings-rail-lilac), transparent),
+      radial-gradient(130% 45% at 24% 100%, var(--settings-rail-rose), transparent);
+  }
+
+  @media (max-width: 560px) {
+    .gui-v2-settings-nav {
+      background-image: linear-gradient(100deg, var(--settings-rail-blue), var(--settings-rail-lilac), var(--settings-rail-rose));
+    }
+  }
+}
 .gui-v2-settings-nav button {
   display: flex;
   align-items: center;

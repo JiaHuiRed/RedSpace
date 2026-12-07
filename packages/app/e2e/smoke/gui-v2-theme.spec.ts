@@ -247,3 +247,38 @@ test("search opens an exact settings row and themes can be picked from palette p
   await expect(modal.locator('[data-section="appearance"]')).toHaveAttribute("aria-current", "page")
   expect(await modal.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
 })
+
+test("settings tint stays on the navigation and respects system contrast preferences", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  await page.locator('[data-action="open-settings"]').click()
+  const modal = page.locator(".gui-v2-settings")
+  const nav = modal.locator(".gui-v2-settings-nav")
+  const content = modal.locator(".gui-v2-settings-content")
+  await modal.locator('[data-section="appearance"]').click()
+  await expect(modal.locator('[data-theme-choice="oc-2"]')).toBeVisible()
+  const cdp = await page.context().newCDPSession(page)
+  const capture = process.env.REDCODE_E2E_CAPTURE_SETTINGS_RAIL === "1"
+  for (const scheme of ["light", "dark"]) {
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-transparency", value: "no-preference" }],
+    })
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
+    await expect(nav).toHaveCSS("background-image", /radial-gradient/)
+    await expect(content).toHaveCSS("background-image", "none")
+    if (capture) await modal.screenshot({ path: info.outputPath(`RedSpace-settings-彩色侧栏-${scheme}.png`), animations: "disabled" })
+  }
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(nav).toHaveCSS("background-image", /^linear-gradient/)
+  await modal.locator('[data-section="keys"]').click()
+  await expect(nav.locator('[data-section="keys"]')).toHaveAttribute("aria-current", "page")
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] })
+  await expect(nav).toHaveCSS("background-image", "none")
+  await cdp.send("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-reduced-transparency", value: "no-preference" },
+    { name: "forced-colors", value: "active" },
+  ] })
+  await expect(nav).toHaveCSS("background-image", "none")
+})
