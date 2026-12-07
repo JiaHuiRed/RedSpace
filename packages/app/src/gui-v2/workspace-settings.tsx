@@ -71,7 +71,13 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
 type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate">
 
 export function WorkspaceSettings(
-  props: DesktopUpdates & { client?: OpencodeClient; expanded: boolean; closeRail: () => void },
+  props: DesktopUpdates & {
+    client?: OpencodeClient
+    // MCP 的即时连接作用于某个目录的运行实例；不传时走服务端默认实例。
+    directory?: string
+    expanded: boolean
+    closeRail: () => void
+  },
 ) {
   setWorkspaceKeybinds("loading")
   onCleanup(() => setWorkspaceKeybinds(undefined))
@@ -117,6 +123,7 @@ export function WorkspaceSettings(
                 checkDesktopUpdate={props.checkDesktopUpdate}
                 installDesktopUpdate={props.installDesktopUpdate}
                 client={props.client}
+                directory={props.directory}
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
@@ -207,6 +214,7 @@ function SettingsBridge() {
       settings.personalization.setSoulAvatar(id, value)
       return true
     }
+    workspaceSettingsActions.soulAvatar = (id) => settings.personalization.soulAvatar(id)
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
@@ -232,6 +240,7 @@ function SettingsBridge() {
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
+    workspaceSettingsActions.soulAvatar = () => ""
     workspaceSettingsActions.setChatBackground = () => {}
     workspaceSettingsActions.setHomeBackground = () => {}
     workspaceSettingsActions.setWallpaperDim = () => {}
@@ -358,6 +367,7 @@ function SettingsDialog(
   props: DesktopUpdates & {
     section: WorkspaceSettingsSection
     client?: OpencodeClient
+    directory?: string
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
@@ -451,7 +461,7 @@ function SettingsDialog(
             </Match>
             <Match when={props.section === "code"}>
               <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) => <SettingsCode client={client} />}
+                {(client) => <SettingsCode client={client} directory={props.directory} />}
               </Show>
             </Match>
             <Match when={props.section === "models"}>

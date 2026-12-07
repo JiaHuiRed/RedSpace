@@ -27,6 +27,8 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   owner?: WorkspaceEntry
   sessionID?: string
   client?: OpencodeClient
+  // The directory the shell is currently working in; settings act on its instance.
+  directory?: string
   retitled?: { id: string; title: string }
   // 近期列表的版本：草稿首发转入真实会话后由外壳递增；普通会话间切换不变，不重取列表。
   version?: number
@@ -408,6 +410,7 @@ function RailBody(props: RailProps) {
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
+          directory={props.directory}
           expanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()

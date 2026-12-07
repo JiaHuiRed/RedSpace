@@ -12,12 +12,14 @@ type UpdateCall = { id: string; input: Record<string, unknown> }
 type SoulAvatarCall = { id: string; value: string }
 
 const originalSetSoulAvatar = workspaceSettingsActions.setSoulAvatar
+const originalSoulAvatar = workspaceSettingsActions.soulAvatar
 const cleanups: Array<() => void> = []
 
 afterEach(() => {
   for (const dispose of cleanups.splice(0)) dispose()
   document.body.replaceChildren()
   workspaceSettingsActions.setSoulAvatar = originalSetSoulAvatar
+  workspaceSettingsActions.soulAvatar = originalSoulAvatar
 })
 
 function details(input: { user?: string; introduction?: IntroductionState; soulID?: string }): CompanionDetails {
@@ -93,17 +95,29 @@ async function waitFor(assertion: () => boolean, label: string, timeout = 2000) 
 
 test("removing the avatar writes an explicit empty soul avatar", async () => {
   const calls: SoulAvatarCall[] = []
+  let local = "data:image/png;base64,AA"
+  workspaceSettingsActions.soulAvatar = () => local
   workspaceSettingsActions.setSoulAvatar = (id, value) => {
     calls.push({ id, value })
+    local = value
     return true
   }
   const root = mount(menuClient({ calls: [], state: { user: "", introduction: "complete" } }))
   openMenu(root)
-  const remove = root.querySelector<HTMLButtonElement>('[data-action="companion-avatar-remove"]')
-  expect(remove).not.toBeNull()
-  remove!.click()
+  await waitFor(() => !!root.querySelector('[data-action="companion-avatar-remove"]'), "avatar entry shown")
+  root.querySelector<HTMLButtonElement>('[data-action="companion-avatar-remove"]')!.click()
   await waitFor(() => calls.length === 1, "avatar removal")
   expect(calls[0]).toEqual({ id: soulID, value: "" })
+  // 本机不再有这张图，入口跟着消失。
+  await waitFor(() => !root.querySelector('[data-action="companion-avatar-remove"]'), "avatar entry hidden")
+})
+
+test("the remove action stays out of the menu when this machine has no avatar", async () => {
+  const root = mount(menuClient({ calls: [], state: { user: "", introduction: "complete" } }))
+  openMenu(root)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(root.querySelector('[data-action="companion-avatar"]')).not.toBeNull()
+  expect(root.querySelector('[data-action="companion-avatar-remove"]')).toBeNull()
 })
 
 test("an active introduction offers pausing and sends paused", async () => {

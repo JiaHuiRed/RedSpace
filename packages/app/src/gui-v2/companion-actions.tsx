@@ -79,6 +79,8 @@ export function CompanionMenu(props: {
   const [profile, setProfile] = createSignal<MenuProfile>()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  // 只有本机设过头像才给移除；设置桥没挂上时读不到，按钮不出现。
+  const hasAvatar = () => !!workspaceSettingsActions.soulAvatar(profile()?.soulID)
 
   let avatarInput: HTMLInputElement | undefined
   let mounted = true
@@ -285,9 +287,16 @@ export function CompanionMenu(props: {
           <button type="button" data-action="companion-avatar" disabled={busy()} onClick={() => avatarInput?.click()}>
             {t("companion.avatar")}
           </button>
-          <button type="button" data-action="companion-avatar-remove" disabled={busy()} onClick={() => void removeAvatar()}>
-            {companionActionsT("avatar.remove")}
-          </button>
+          <Show when={hasAvatar()}>
+            <button
+              type="button"
+              data-action="companion-avatar-remove"
+              disabled={busy()}
+              onClick={() => void removeAvatar()}
+            >
+              {companionActionsT("avatar.remove")}
+            </button>
+          </Show>
           <input
             ref={avatarInput}
             type="file"

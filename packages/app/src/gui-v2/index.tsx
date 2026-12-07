@@ -997,6 +997,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           sessionID={route().sessionID}
           version={recentsVersion()}
           client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
+          directory={
+            codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
+          }
           retitled={retitled()}
         />
         <WorkspaceSplit

@@ -59,6 +59,8 @@ type WorkspaceSettingsActions = {
   setDisplayName: (value: string) => void
   setAvatar: (value: string) => void
   setSoulAvatar: (id: string, value: string) => boolean
+  // Local avatar image for a soul, or "" when none is set on this machine.
+  soulAvatar: (id: string | undefined) => string
   setChatBackground: (value: string) => void
   setHomeBackground: (value: string) => void
   setWallpaperDim: (value: number) => void
@@ -77,6 +79,7 @@ export const workspaceSettingsActions: WorkspaceSettingsActions = {
   setDisplayName: () => {},
   setAvatar: () => {},
   setSoulAvatar: () => false,
+  soulAvatar: () => "",
   setChatBackground: () => {},
   setHomeBackground: () => {},
   setWallpaperDim: () => {},
