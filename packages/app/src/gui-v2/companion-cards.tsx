@@ -1,11 +1,13 @@
-// 伙伴卡片：头像区点击换图，主区域点击打开本地目录去改人设，角落保留进入对话。
-// 头像存在本机设置里，所以卡片自己挂 Platform + Settings 两层上下文，不牵动整个 shell。
+// Chat 伙伴和 Code 搭档共用卡片与本机头像设置，数据读取由各自的适配器负责。
 import { createResource, createSignal, Show } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { getDirectory } from "@redcode-ai/core/util/path"
 import { useSettings } from "@/context/settings"
+import { resolveSoulAvatar } from "@/utils/soul-avatar"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
 import { companionActionsT } from "./companion-actions.strings"
 import { t } from "./strings"
+import type { SessionSoulSummary } from "./session-soul"
 import type { WorkspaceEntry } from "./workspace-sessions"
 import "./companion-cards.css"
 
@@ -13,23 +15,18 @@ function initial(title: string) {
   return title.trim().slice(0, 1).toUpperCase() || "?"
 }
 
-function openFolder(directory: string) {
+async function openFolder(directory: string) {
+  if (!directory) throw new Error("Missing Soul directory")
   const api = (window as { api?: { openPath?: (path: string) => Promise<void> } }).api
   if (api?.openPath) {
-    void api.openPath(directory)
+    await api.openPath(directory)
     return
   }
-  // 网页端没有系统文件管理器，退回复制路径，至少能贴到资源管理器里。
-  void navigator.clipboard?.writeText(directory).catch(() => undefined)
+  // 网页没有系统文件管理器，复制路径供用户打开。
+  await navigator.clipboard.writeText(directory)
 }
 
-function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEntry; onOpenChat?: () => void }) {
-  const settings = useSettings()
-  let avatarInput: HTMLInputElement | undefined
-  const [avatar, setAvatar] = createSignal("")
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<string>()
-
+export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceEntry; onOpenChat?: () => void }) {
   const [details] = createResource(() => props.client.companion.get({ id: props.entry.id }, { throwOnError: true }))
   // 介绍取人设文件的第一段正文；读不到就退回目录里的标识，不编造内容。
   const [soulText] = createResource(
@@ -49,14 +46,64 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
     return body.slice(0, 96)
   }
 
-  // 头像优先级：本次写入 > 服务端返回 > 本机按 soulID 存的那张。
-  const resolved = () => {
-    const local = avatar()
-    if (local) return local
-    const remote = details()?.data?.avatar
-    if (remote) return remote
-    const soulID = details()?.data?.profile?.soulID
-    return soulID ? settings.personalization.soulAvatar(soulID) : ""
+  return (
+    <SoulCard
+      id={props.entry.id}
+      title={props.entry.title}
+      intro={intro() || props.entry.detail}
+      soulID={details()?.data?.profile.soulID}
+      importedAvatar={details()?.data?.avatar}
+      onOpen={() => openFolder(props.entry.directory)}
+      onOpenChat={props.onOpenChat}
+    />
+  )
+}
+
+export function CodeSoulCard(props: { client: OpencodeClient; soul: SessionSoulSummary }) {
+  return (
+    <SoulCard
+      id={props.soul.id}
+      title={props.soul.displayName.trim() || props.soul.name.trim() || props.soul.id}
+      intro={props.soul.description?.trim() || props.soul.commitPrefix}
+      soulID={props.soul.id}
+      soul={props.soul}
+      onOpen={async () => {
+        const result = await props.client.soul.get({ id: props.soul.id }, { throwOnError: true })
+        await openFolder(getDirectory(result.data?.path))
+      }}
+    />
+  )
+}
+
+function SoulCard(props: {
+  id: string
+  title: string
+  intro?: string
+  soulID?: string
+  soul?: SessionSoulSummary
+  importedAvatar?: string
+  onOpen: () => Promise<void>
+  onOpenChat?: () => void
+}) {
+  const settings = useSettings()
+  let avatarInput: HTMLInputElement | undefined
+  const [busy, setBusy] = createSignal(false)
+  const [opening, setOpening] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  const resolved = () =>
+    resolveSoulAvatar(props.soulID, props.soul, settings.personalization.soulAvatar).src || props.importedAvatar
+
+  async function open() {
+    if (opening()) return
+    setOpening(true)
+    setError(undefined)
+    try {
+      await props.onOpen()
+    } catch {
+      setError(t("settings.soulCard.folderFailed"))
+    } finally {
+      setOpening(false)
+    }
   }
 
   async function pickAvatar(event: Event) {
@@ -68,10 +115,9 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
     setError(undefined)
     try {
       const image = await prepareSoulAvatar(file)
-      const soulID = details()?.data?.profile?.soulID
+      const soulID = props.soulID
       if (!soulID) throw new Error("missing soul")
       settings.personalization.setSoulAvatar(soulID, image)
-      setAvatar(image)
     } catch {
       setError(t("companion.avatar.failed"))
     } finally {
@@ -79,23 +125,17 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
     }
   }
 
-  // 只清本机设置里按 soulID 存的那张图；服务端从工作区导入的 avatar 客户端没有删除入口，
-  // 它仍在时不显示移除按钮，避免清掉本机图片后假装头像已经空了。
-  const removable = () => {
-    if (avatar()) return true
-    const soulID = details()?.data?.profile?.soulID
-    return !!soulID && !!settings.personalization.soulAvatar(soulID)
-  }
+  // Remove only this Soul's override; an imported image or shared key remains a fallback.
+  const removable = () => !!settings.personalization.soulAvatar(props.soulID)
 
   async function removeAvatar() {
     if (busy()) return
-    const soulID = details()?.data?.profile?.soulID
+    const soulID = props.soulID
     if (!soulID) return
     setBusy(true)
     setError(undefined)
     try {
       settings.personalization.setSoulAvatar(soulID, "")
-      setAvatar("")
     } catch {
       setError(companionActionsT("avatar.remove.failed"))
     } finally {
@@ -104,7 +144,11 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
   }
 
   return (
-    <article class="gui-v2-companion-card" data-companion={props.entry.id}>
+    <article
+      class="gui-v2-companion-card"
+      data-companion={props.soul ? undefined : props.id}
+      data-code-soul={props.soul?.id}
+    >
       <button
         type="button"
         class="gui-v2-companion-card-avatar"
@@ -112,10 +156,10 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
         data-empty={resolved() ? undefined : ""}
         aria-label={t("companion.avatar")}
         title={t("companion.avatar")}
-        disabled={busy()}
+        disabled={busy() || !props.soulID}
         onClick={() => avatarInput?.click()}
       >
-        <Show when={resolved()} fallback={<span aria-hidden="true">{initial(props.entry.title)}</span>}>
+        <Show when={resolved()} fallback={<span aria-hidden="true">{initial(props.title)}</span>}>
           {(src) => <img src={src()} alt="" />}
         </Show>
         <input
@@ -147,10 +191,11 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
         class="gui-v2-companion-card-main"
         data-action="open-companion-folder"
         title={t("companion.openFolder")}
-        onClick={() => openFolder(props.entry.directory)}
+        disabled={opening()}
+        onClick={() => void open()}
       >
-        <span class="gui-v2-companion-card-name">{props.entry.title}</span>
-        <span class="gui-v2-companion-card-intro">{intro() || props.entry.detail}</span>
+        <span class="gui-v2-companion-card-name">{props.title}</span>
+        <span class="gui-v2-companion-card-intro">{props.intro}</span>
       </button>
 
       <Show when={props.onOpenChat}>
@@ -177,11 +222,6 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
       </Show>
     </article>
   )
-}
-
-// 设置页已经挂好 Platform 与 Settings，这里不再重复提供上下文。
-export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceEntry; onOpenChat?: () => void }) {
-  return <CompanionCardInner client={props.client} entry={props.entry} onOpenChat={props.onOpenChat} />
 }
 
 export function CompanionGrid(props: {

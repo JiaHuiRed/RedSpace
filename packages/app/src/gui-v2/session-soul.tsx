@@ -2,6 +2,7 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
+import { workspaceAssistant } from "./workspace-settings-profile"
 import { codeSoulRoster } from "./code-soul-roster"
 import "./session-soul.css"
 
@@ -506,10 +507,13 @@ export function SessionSoul(props: SessionSoulProps) {
 function SoulMark(props: { soul?: SessionSoulSummary; fallback?: boolean }) {
   const name = () => props.soul?.displayName || props.soul?.name || "?"
   const initial = () => Array.from(name().trim())[0]?.toUpperCase() ?? "?"
+  const image = () => props.soul && workspaceAssistant(props.soul.id, props.soul).src
   return (
     <span class="gui-v2-soul-avatar" aria-hidden="true" data-soul-avatar={props.soul?.id}>
       <Show when={!props.fallback && props.soul} fallback={<DefaultIcon />}>
-        <span class="gui-v2-soul-initial">{initial()}</span>
+        <Show when={image()} fallback={<span class="gui-v2-soul-initial">{initial()}</span>}>
+          {(src) => <img src={src()} alt="" />}
+        </Show>
       </Show>
     </span>
   )

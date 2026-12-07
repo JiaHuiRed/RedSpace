@@ -72,6 +72,12 @@
   line-height: 1;
 }
 
+.gui-v2-soul-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 .gui-v2-soul-initial {
   transform: translateY(-0.05em);
 }
