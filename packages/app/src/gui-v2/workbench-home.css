@@ -104,7 +104,7 @@
 }
 .workbench-home-compose .session-reader-draft {
   min-height: 65px;
-  font-size: 16px;
+  font-size: calc(16px * var(--gui-v2-font-scale, 1));
 }
 .workbench-home-compose .session-reader-send:not(:disabled) {
   border-color: transparent;
@@ -139,7 +139,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 .workbench-home-trigger span,
@@ -181,7 +181,7 @@
   background: var(--v2-background-bg-layer-01);
   color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 .workbench-home-options {
   max-height: min(38vh, 330px);
@@ -210,11 +210,11 @@
   background: var(--workbench-tint);
 }
 .workbench-home-options strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   font-weight: 550;
 }
 .workbench-home-options small {
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   color: var(--v2-text-text-muted);
 }
 .workbench-home-options a {

@@ -9,7 +9,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -23,7 +23,7 @@
   height: 32px;
   padding: 0;
   border-radius: 50%;
-  font-size: 21px;
+  font-size: calc(21px * var(--gui-v2-font-scale, 1));
   line-height: 1;
 }
 
@@ -92,7 +92,7 @@
   flex-basis: 100%;
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   overflow-wrap: anywhere;
 }

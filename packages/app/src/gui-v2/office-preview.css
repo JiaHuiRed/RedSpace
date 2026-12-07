@@ -38,7 +38,7 @@
   letter-spacing: 0.16em;
 }
 .office-header h2 {
-  font-size: 26px;
+  font-size: calc(26px * var(--gui-v2-font-scale, 1));
   margin: 2px 0 12px;
 }
 .office-control {
@@ -55,7 +55,7 @@
 .office-toolbar span {
   margin-inline-start: auto;
   color: #cbbfe1;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .office-scene {
   display: grid;
@@ -133,15 +133,15 @@
   }
 }
 .office-desk-name {
-  font-size: 16px;
+  font-size: calc(16px * var(--gui-v2-font-scale, 1));
   font-weight: 700;
 }
 .office-desk-name small {
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   margin-inline-start: 6px;
 }
 .office-state {
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   color: #ddd1ed;
 }
 .office-kitchen {
@@ -195,7 +195,7 @@
 .office-scene[data-camera="fridge"] .office-fridge {
   width: 85px;
   height: 124px;
-  font-size: 24px;
+  font-size: calc(24px * var(--gui-v2-font-scale, 1));
 }
 .office-sessions {
   display: grid;

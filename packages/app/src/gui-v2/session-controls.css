@@ -8,7 +8,7 @@
   gap: 8px;
   min-width: 0;
   color: var(--v2-text-text-base);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 .session-controls-stop {
@@ -24,7 +24,7 @@
   align-items: center;
   gap: 6px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -61,7 +61,7 @@
 
 .session-controls-title {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   line-height: 1.4;
 }
@@ -69,8 +69,8 @@
 .session-controls-name {
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   overflow-wrap: anywhere;
 }
 
@@ -79,7 +79,7 @@
   border: 1px solid var(--v2-border-border-base);
   border-radius: 999px;
   color: var(--v2-text-text-muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   font-weight: 500;
   line-height: 1.5;
 }
@@ -87,7 +87,7 @@
 .session-controls-progress {
   margin-left: auto;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -101,7 +101,7 @@
 
 .session-controls-patterns-label {
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -110,8 +110,8 @@
   border-radius: 6px;
   background: var(--v2-background-bg-layer-02);
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   overflow-wrap: anywhere;
 }
 
@@ -135,7 +135,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -157,8 +157,8 @@
   border-radius: 8px;
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   tab-size: 2;
   white-space: pre;
@@ -166,7 +166,7 @@
 
 .session-controls-question {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.6;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -175,7 +175,7 @@
 .session-controls-hint {
   margin: 0;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -193,7 +193,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
   overflow: hidden;
@@ -244,7 +244,7 @@
 }
 
 .session-controls-option-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 500;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -252,7 +252,7 @@
 
 .session-controls-option-detail {
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -265,7 +265,7 @@
 
 .session-controls-custom-label {
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -278,7 +278,7 @@
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   resize: vertical;
 }
@@ -303,7 +303,7 @@
   background: var(--v2-background-bg-button-neutral);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 500;
   line-height: 1.5;
   cursor: pointer;
@@ -338,6 +338,6 @@
   border-radius: 8px;
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }

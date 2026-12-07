@@ -11,7 +11,7 @@
   border-radius: 22px;
   background: var(--wb-surface);
   color: var(--wb-ink);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 /* 收起态只是一条指标带，浮起面交给按钮本身，避免双层面框。 */
@@ -34,7 +34,7 @@
 }
 .workbench-home-usage-head h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: calc(18px * var(--gui-v2-font-scale, 1));
   font-weight: 650;
   letter-spacing: -0.025em;
 }
@@ -63,7 +63,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
   white-space: nowrap;
@@ -99,7 +99,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   line-height: 1;
   cursor: pointer;
 }
@@ -173,7 +173,7 @@
   display: block;
   margin-bottom: 3px;
   color: var(--wb-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .workbench-home-usage-metric strong {
   display: block;
@@ -239,36 +239,36 @@
 
 .workbench-home-usage-tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 列宽下限跟着字号走：放大后自动减列，而不是把标签挤成省略号或硬断单词。 */
+  grid-template-columns: repeat(auto-fit, minmax(5.2em, 1fr));
   gap: 12px 8px;
   min-width: 0;
   padding-top: 15px;
   border-top: 1px solid var(--wb-line);
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .workbench-home-tile {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: 2px;
   min-width: 0;
 }
 
+/* 四列统计随字号放大后放不下：标签和数值允许折行，不截成省略号。 */
 .workbench-home-tile span {
-  overflow: hidden;
   color: var(--wb-muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  overflow-wrap: anywhere;
 }
 
 .workbench-home-tile b {
-  overflow: hidden;
   color: var(--wb-ink);
-  font-size: 17px;
+  font-size: calc(17px * var(--gui-v2-font-scale, 1));
   font-weight: 570;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .workbench-home-bars {
@@ -314,7 +314,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .workbench-home-model-row i {
@@ -336,7 +336,7 @@
   margin-left: auto;
   flex: none;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -344,7 +344,7 @@
   width: 48px;
   flex: none;
   color: var(--v2-text-text-base);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-weight: 530;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -367,7 +367,7 @@
     var(--v2-elevation-floating);
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 

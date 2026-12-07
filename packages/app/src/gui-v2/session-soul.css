@@ -24,7 +24,7 @@
   background: color-mix(in srgb, var(--soul-ink) 8%, var(--v2-background-bg-base));
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 
@@ -49,7 +49,7 @@
 .gui-v2-soul-kind {
   flex: none;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-soul-name {
@@ -68,7 +68,7 @@
   border-radius: 50%;
   background: color-mix(in srgb, var(--soul-ink) 14%, var(--v2-background-bg-base));
   color: var(--soul-ink);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   line-height: 1;
 }
@@ -106,7 +106,7 @@
 
 .gui-v2-soul-popover-title {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
 }
 
@@ -153,13 +153,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-soul-option-description {
   overflow: hidden;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -182,7 +182,7 @@
 .gui-v2-soul-check {
   flex: none;
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-soul-locked {
@@ -195,14 +195,14 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-soul-note,
 .gui-v2-soul-hint {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -217,12 +217,12 @@
   align-items: center;
   gap: 8px;
   color: var(--v2-state-fg-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-soul-error {
   color: var(--v2-state-fg-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
 }
 

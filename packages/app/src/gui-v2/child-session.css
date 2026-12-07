@@ -20,7 +20,7 @@
   padding: 7px 12px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .child-session-status [role="status"] {
@@ -52,7 +52,7 @@
 
 .child-session-status > .gui-v2-button {
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .child-session-log {
@@ -96,7 +96,7 @@
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 
@@ -109,7 +109,7 @@
 .child-session-state {
   margin: 8px 0;
   color: var(--v2-text-text-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
 }
 
@@ -152,7 +152,7 @@
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -174,7 +174,7 @@
 .child-session-count {
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -188,7 +188,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 8px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -210,7 +210,7 @@
 
 .child-session-feedback .gui-v2-button {
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .child-session-receipt {
@@ -221,7 +221,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 8px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -253,7 +253,7 @@
 .child-session-receipt .gui-v2-button {
   align-self: flex-start;
   padding: 1px 7px;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .child-session-log .session-reader-row {

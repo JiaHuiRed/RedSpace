@@ -91,7 +91,7 @@
   margin: 0;
   padding: 20px 12px;
   color: var(--v2-text-text-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -108,7 +108,7 @@
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -150,7 +150,7 @@
 
 .session-reader-role {
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.06em;
   line-height: 1.4;
@@ -161,7 +161,7 @@
   min-width: 0;
   margin-inline-start: auto;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -193,7 +193,7 @@
 
 .session-reader-text {
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   line-height: 1.65;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -232,20 +232,20 @@
 .session-reader-fold-label,
 .session-reader-tool-name {
   flex: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   line-height: 1.4;
 }
 
 .session-reader-tool-name {
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
 }
 
 .session-reader-tool-title {
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -255,7 +255,7 @@
 .session-reader-tool-count {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -266,7 +266,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 999px;
   color: var(--v2-text-text-muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -288,7 +288,7 @@
 .session-reader-chevron {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   transition: transform 120ms ease;
 }
 
@@ -306,7 +306,7 @@
 .session-reader-fold-title {
   margin: 4px 0 0;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.05em;
   line-height: 1.4;
@@ -316,8 +316,8 @@
 .session-reader-pre {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -338,7 +338,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 999px;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -367,7 +367,7 @@
   align-items: center;
   gap: 10px;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -397,7 +397,7 @@
   background: var(--v2-state-bg-info);
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
   cursor: pointer;
 }
@@ -423,7 +423,7 @@
   box-shadow: var(--v2-elevation-floating);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
   cursor: pointer;
 }
@@ -458,7 +458,7 @@
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 15px;
+  font-size: calc(15px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
   resize: none;
 }
@@ -471,7 +471,7 @@
   flex: 1 1 100px;
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -535,7 +535,7 @@
 }
 .gui-v2-model-kind {
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-model-name {
   overflow: hidden;
@@ -543,7 +543,7 @@
   white-space: nowrap;
 }
 .gui-v2-model-variant {
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-model-picker .gui-v2-model-popover {
@@ -618,7 +618,7 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-effort-reset {
   justify-self: end;
@@ -627,7 +627,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 
@@ -672,7 +672,7 @@
 .session-reader-welcome p {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   line-height: 1.6;
 }
 @media (max-width: 780px) {
@@ -717,7 +717,7 @@
   border-radius: 8px;
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -732,7 +732,7 @@
   border-radius: 8px;
   background: var(--v2-state-bg-warning);
   color: var(--v2-state-fg-warning);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -871,7 +871,7 @@
 .session-reader-action-error {
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 /* 行上的回滚与版本切换：只在用户消息头出现，与轮末统计同一行。 */
@@ -884,7 +884,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
   opacity: 0;
   transition: opacity 120ms;
@@ -929,7 +929,7 @@
   align-items: center;
   gap: 2px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .session-reader-version-step {
@@ -1061,7 +1061,7 @@
 .session-reader-queue-notice {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1079,7 +1079,7 @@
   padding: 12px;
   border-top: 1px solid var(--v2-border-border-base);
   color: var(--v2-text-text-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 /* / 命令与 @ 文件候选：贴在输入框上沿，不挤压正文，也不改变 composer 高度。 */
@@ -1122,7 +1122,7 @@
 }
 
 .composer-completion-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1131,7 +1131,7 @@
 .composer-completion-detail {
   min-width: 0;
   color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1140,7 +1140,7 @@
 .composer-completion-empty {
   padding: 6px 8px;
   color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 /* 会话级动作：标题旁的菜单，面板贴按钮右侧，删除需二次确认。 */
@@ -1167,7 +1167,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--text-weak-base, rgba(0, 0, 0, 0.55));
-  font-size: 15px;
+  font-size: calc(15px * var(--gui-v2-font-scale, 1));
   line-height: 1;
   cursor: pointer;
 }
@@ -1200,7 +1200,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   text-align: left;
   cursor: pointer;
 }
@@ -1228,13 +1228,13 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-session-menu-note,
 .gui-v2-session-menu-error {
   margin: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
   word-break: break-all;
 }
@@ -1268,7 +1268,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 

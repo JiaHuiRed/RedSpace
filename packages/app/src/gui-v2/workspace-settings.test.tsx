@@ -4,6 +4,7 @@ import type { JSX } from "solid-js"
 import { render } from "solid-js/web"
 import { LanguageProvider } from "@/context/language"
 import { PlatformProvider } from "@/context/platform"
+import { workspaceSettingsActions } from "./workspace-settings-state"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { WorkspaceSettings } from "./workspace-settings"
@@ -20,6 +21,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of cleanups.splice(0)) dispose()
   document.body.replaceChildren()
+  document.documentElement.style.removeProperty("--gui-v2-font-scale")
+  workspaceSettingsActions.playSound = () => {}
   localStorage.clear()
 })
 
@@ -171,4 +174,103 @@ test("desktop update checks are explicit and a disabled build cannot install", a
   expect(panel.querySelector('[role="status"]')?.textContent).toContain("disabled")
   expect(checked).toBe(1)
   expect(installed).toBe(0)
+})
+
+function storedSettings() {
+  return JSON.parse(localStorage.getItem("settings.v3") ?? "{}")
+}
+
+async function openSection(section: string) {
+  window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section } }))
+  await Promise.resolve()
+}
+
+test("appearance font controls read the store and write the font settings", async () => {
+  mountIsland(false)
+  // The theme loader enumerates Vite glob results, which do not exist under the
+  // bun test loader; the font rows do not depend on the theme list. Wait one
+  // tick so the bridge's own mount assignment lands before we replace it.
+  await Promise.resolve()
+  workspaceSettingsActions.loadThemes = () => {}
+  await openSection("appearance")
+
+  const size = document.querySelector<HTMLSelectElement>('[data-action="settings-font-size"]')!
+  expect(size.value).toBe("14")
+  const ui = document.querySelector<HTMLInputElement>('[data-action="settings-ui-font"]')!
+  expect(ui.value).toBe("")
+
+  size.value = "18"
+  size.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(size.value).toBe("18")
+  expect(storedSettings().appearance.fontSize).toBe(18)
+
+  ui.value = "Inter"
+  ui.dispatchEvent(new Event("input", { bubbles: true }))
+  await Promise.resolve()
+  expect(storedSettings().appearance.sans).toBe("Inter")
+
+  document.querySelector<HTMLButtonElement>('[data-action="settings-ui-font-default"]')!.click()
+  await Promise.resolve()
+  expect(ui.value).toBe("")
+  expect(storedSettings().appearance.sans).toBe("")
+
+  const mono = document.querySelector<HTMLInputElement>('[data-action="settings-code-font"]')!
+  mono.value = "Fira Code"
+  mono.dispatchEvent(new Event("input", { bubbles: true }))
+  const terminal = document.querySelector<HTMLInputElement>('[data-action="settings-terminal-font"]')!
+  terminal.value = "MesloLGS NF"
+  terminal.dispatchEvent(new Event("input", { bubbles: true }))
+  await Promise.resolve()
+  expect(storedSettings().appearance.mono).toBe("Fira Code")
+  expect(storedSettings().appearance.terminal).toBe("MesloLGS NF")
+})
+
+test("the gui-v2 font scale follows the stored font size", async () => {
+  mountIsland(false)
+  await Promise.resolve()
+  workspaceSettingsActions.loadThemes = () => {}
+  await openSection("appearance")
+  const size = document.querySelector<HTMLSelectElement>('[data-action="settings-font-size"]')!
+  const current = Number(size.value)
+  const scale = () => Number(document.documentElement.style.getPropertyValue("--gui-v2-font-scale"))
+  expect(scale()).toBeCloseTo(current / 14)
+
+  const target = current === 20 ? 12 : 20
+  size.value = String(target)
+  size.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(scale()).toBeCloseTo(target / 14)
+})
+
+test("sound selectors preview once, persist the channel and honor the enabled switch", async () => {
+  mountIsland(false)
+  await openSection("general")
+  const played: string[] = []
+  workspaceSettingsActions.playSound = (id) => played.push(id)
+
+  const agent = document.querySelector<HTMLSelectElement>('[data-action="settings-sounds-agent"]')!
+  expect(agent.value).toBe("staplebops-01")
+  agent.value = "alert-01"
+  agent.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(played).toEqual(["alert-01"])
+  expect(storedSettings().sounds.agent).toBe("alert-01")
+  expect(storedSettings().sounds.agentEnabled).toBe(true)
+  expect(workspaceSettingsActions.soundFor("agent")).toBe("alert-01")
+
+  const permissions = document.querySelector<HTMLSelectElement>('[data-action="settings-sounds-permissions"]')!
+  permissions.value = "none"
+  permissions.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(played).toEqual(["alert-01"])
+  expect(storedSettings().sounds.permissionsEnabled).toBe(false)
+  expect(workspaceSettingsActions.soundFor("permissions")).toBeUndefined()
+
+  const errors = document.querySelector<HTMLSelectElement>('[data-action="settings-sounds-errors"]')!
+  errors.value = "nope-01"
+  errors.dispatchEvent(new Event("change", { bubbles: true }))
+  await Promise.resolve()
+  expect(played).toEqual(["alert-01", "nope-01"])
+  expect(storedSettings().sounds.errors).toBe("nope-01")
 })

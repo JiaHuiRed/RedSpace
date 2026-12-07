@@ -65,7 +65,7 @@
   background: transparent;
   color: #e5dce3;
   font-family: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -81,7 +81,7 @@
 .workbench-island-bar button b {
   min-width: 1ch;
   color: #c3b7c1;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -143,7 +143,7 @@
   border-radius: 8px;
   color: inherit;
   text-decoration: none;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 .workbench-island-row a > i {
   width: 6px;
@@ -168,7 +168,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   font-weight: 520;
 }
@@ -177,7 +177,7 @@
   align-items: baseline;
   gap: 9px;
   color: #c9bec9;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.45;
 }
 .workbench-island-diff {
@@ -212,7 +212,7 @@
   color: #fff8f5;
   color-scheme: dark;
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 .workbench-island-search input::placeholder {
   color: #c1b6c0;
@@ -221,13 +221,13 @@
   border: 1px solid #ffffff29;
   border-radius: 4px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
 }
 .workbench-island-group {
   margin: 6px 9px 1px;
   color: #c9bec9;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 .workbench-island-row a[data-waiting] [data-slot="island-row-status"] {
   color: #efcb91;
@@ -242,7 +242,7 @@
   background: transparent;
   color: #ccbfca;
   font-family: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 .workbench-island-action:is(:hover, :focus-visible),
@@ -262,7 +262,7 @@
   margin: 0;
   padding: 10px;
   color: #d4cbd2;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 @media (prefers-reduced-motion: no-preference) {
   .workbench-island-popover {

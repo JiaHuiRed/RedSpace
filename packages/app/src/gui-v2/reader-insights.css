@@ -22,7 +22,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -67,13 +67,13 @@
 .reader-context-value {
   min-width: 0;
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
 }
 
 .reader-context-limit {
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
 }
 
@@ -84,7 +84,7 @@
   gap: 8px;
   margin-inline-start: 4px;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -117,7 +117,7 @@
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 .reader-context-head {
@@ -181,7 +181,7 @@
 .reader-context-hint {
   margin: 0;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -200,7 +200,7 @@
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   cursor: pointer;
 }
@@ -224,7 +224,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 
@@ -247,7 +247,8 @@
 /* ---------- 右侧会话/计划胶囊 ---------- */
 
 [data-component="reader-capsules"] {
-  --reader-capsules-width: 320px;
+  /* 面板里的文字随字号缩放，框子跟着长；宽度写死时五个页签会被压到互相重叠。 */
+  --reader-capsules-width: calc(320px * var(--gui-v2-font-scale, 1));
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
@@ -285,7 +286,7 @@
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 
@@ -299,7 +300,7 @@
 }
 
 .reader-capsules-entry-icon {
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1;
 }
 
@@ -342,7 +343,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
   cursor: pointer;
 }
@@ -428,14 +429,14 @@
 .reader-insight-label {
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
 .reader-insight-value {
   min-width: 0;
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   text-align: end;
@@ -444,7 +445,7 @@
 
 .reader-insight-value--primary {
   color: var(--v2-text-text-base);
-  font-size: 20px;
+  font-size: calc(20px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.25;
@@ -480,7 +481,7 @@
   gap: 10px;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
@@ -494,7 +495,7 @@
 .reader-insight-note {
   margin: 4px 0 0;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -502,7 +503,7 @@
   margin: 0;
   padding: 8px 6px;
   color: var(--v2-text-text-faint);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -524,13 +525,13 @@
   justify-content: space-between;
   gap: 10px;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
 .reader-quota-head small {
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   overflow-wrap: anywhere;
 }
 
@@ -553,13 +554,13 @@
   gap: 5px;
   padding: 8px 6px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
 .reader-review-summary strong {
   color: var(--v2-text-text-base);
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
 }
 
@@ -573,7 +574,7 @@
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   cursor: pointer;
 }
@@ -597,8 +598,8 @@
   padding: 4px 6px;
   border-radius: 5px;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
   list-style: none;
@@ -617,8 +618,8 @@
   border-radius: 7px;
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -646,7 +647,7 @@
   background: none;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-align: start;
   cursor: pointer;
@@ -659,7 +660,7 @@
 .reader-outline-index {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -686,7 +687,7 @@
   gap: 8px;
   padding: 9px 11px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
   list-style: none;
@@ -718,7 +719,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -726,7 +727,7 @@
 .reader-plan-capsule-chevron {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   transition: transform 120ms ease;
 }
 
@@ -757,7 +758,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .reader-plan-goal-head > span:first-child {
@@ -779,14 +780,14 @@
 .reader-plan-goal p {
   margin: 0;
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .reader-plan-goal small {
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -796,7 +797,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 
@@ -815,7 +816,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -824,7 +825,7 @@
   width: 14px;
   color: var(--v2-state-fg-success);
   text-align: center;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .reader-plan-list li[data-status="in_progress"] .reader-plan-mark {
@@ -851,7 +852,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
 }
 
@@ -861,7 +862,7 @@
   display: block;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
@@ -962,8 +963,8 @@
 .reader-turn-tool-name {
   flex: none;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .reader-turn-tool-title {
@@ -977,7 +978,7 @@
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
 }
 

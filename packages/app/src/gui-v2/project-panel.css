@@ -37,7 +37,7 @@
 .gui-v2-project-title {
   flex: none;
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   line-height: 1.4;
 }
@@ -47,7 +47,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -68,7 +68,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.4;
   cursor: pointer;
 }
@@ -142,7 +142,7 @@
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -166,7 +166,7 @@
   flex: none;
   width: 12px;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   text-align: center;
 }
 
@@ -181,7 +181,7 @@
   flex: none;
   margin-left: auto;
   color: var(--v2-text-text-faint);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -209,7 +209,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   line-height: 1.6;
   cursor: pointer;
 }
@@ -233,7 +233,7 @@
   padding: 6px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -242,8 +242,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -256,7 +256,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
 }
@@ -284,7 +284,7 @@
   margin: 0;
   padding: 14px 12px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -299,13 +299,13 @@
   border-bottom: 1px solid var(--v2-border-border-muted);
   background: var(--v2-state-bg-warning);
   color: var(--v2-state-fg-warning);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
 .gui-v2-project-mime {
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-project-pre {
@@ -315,8 +315,8 @@
   padding: 10px 12px;
   overflow: auto;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   tab-size: 2;
   white-space: pre;
@@ -327,7 +327,7 @@
   margin: 0;
   padding: 4px 10px 6px;
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -359,7 +359,7 @@
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -389,8 +389,8 @@
 
 .gui-v2-project-counts {
   flex: none;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   white-space: nowrap;
 }
 
@@ -419,7 +419,7 @@
   padding: 6px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -429,7 +429,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 999px;
   color: var(--v2-text-text-muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--gui-v2-font-scale, 1));
   line-height: 1.6;
 }
 
@@ -487,7 +487,7 @@
   padding: 4px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-faint);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -512,7 +512,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
 }
@@ -660,7 +660,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   margin-inline-start: 6px;
 }
 .gui-v2-review-sent strong {
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   color: var(--v2-text-text-muted);
   overflow-wrap: anywhere;
 }

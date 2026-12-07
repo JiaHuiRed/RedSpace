@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
+import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import {
   SIDEBAR_SCHEMES,
@@ -159,7 +160,18 @@ function SettingsBridge() {
       chatBackground: settings.appearance.chatBackground(),
       homeBackground: settings.appearance.homeBackground(),
       wallpaperDim: settings.appearance.wallpaperDim(),
+      fontSize: settings.appearance.fontSize(),
+      terminalFont: settings.appearance.terminalFont(),
     })
+  })
+
+  // The V1 settings store already publishes --font-family-sans/mono on the root,
+  // but its --font-size-* variables are not the px sizes used by the V2 sheets.
+  // Expose the scale once here so the gui-v2 CSS can size text relative to the
+  // same 14px baseline without duplicating the per-step table.
+  createEffect(() => {
+    if (typeof document === "undefined") return
+    document.documentElement.style.setProperty("--gui-v2-font-scale", String(settings.appearance.fontSize() / 14))
   })
 
   // The resolver reads the real store inside the caller's reactive scope, so
@@ -167,6 +179,19 @@ function SettingsBridge() {
   // saved image keeps its id and never borrows the global assistant avatar.
   onMount(() => {
     workspaceSettingsActions.notificationEnabled = (kind) => settings.notifications[kind]()
+    workspaceSettingsActions.soundFor = (kind) => {
+      switch (kind) {
+        case "agent":
+          return settings.sounds.agentEnabled() ? settings.sounds.agent() : undefined
+        case "permissions":
+          return settings.sounds.permissionsEnabled() ? settings.sounds.permissions() : undefined
+        case "errors":
+          return settings.sounds.errorsEnabled() ? settings.sounds.errors() : undefined
+      }
+    }
+    workspaceSettingsActions.playSound = (id) => {
+      void playSoundById(id)
+    }
     workspaceSettingsActions.setScheme = (next) => theme.setColorScheme(next)
     workspaceSettingsActions.setTheme = (id) => theme.setTheme(id)
     workspaceSettingsActions.loadThemes = () => {
@@ -198,6 +223,8 @@ function SettingsBridge() {
 
   onCleanup(() => {
     workspaceSettingsActions.notificationEnabled = () => false
+    workspaceSettingsActions.soundFor = () => undefined
+    workspaceSettingsActions.playSound = () => {}
     setWorkspaceAssistantResolver(undefined)
     workspaceSettingsActions.setScheme = () => {}
     workspaceSettingsActions.setTheme = () => {}
@@ -591,12 +618,16 @@ function GeneralSection(props: { desktop: boolean }) {
         )}
       </Show>
       <p class="gui-v2-settings-hint">{language.t("settings.general.row.avatar.description")}</p>
+      <SoundsSection />
     </div>
   )
 }
 
+const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 20] as const
+
 function AppearanceSection() {
   const language = useLanguage()
+  const { appearance } = useSettings()
   onMount(() => workspaceSettingsActions.loadThemes())
   return (
     <div class="gui-v2-settings-section">
@@ -614,6 +645,42 @@ function AppearanceSection() {
           <For each={workspaceTheme().themes}>{(theme) => <option value={theme.id}>{theme.name}</option>}</For>
         </select>
         <small>{language.t("settings.general.row.theme.description")}</small>
+      </label>
+      {/* The V2 platform bridge exposes no font enumeration, so these rows take a
+          manual family name and treat an empty value as "system default" — the
+          same "" sentinel V1's setters persist. */}
+      <FontField
+        action="settings-ui-font"
+        title={language.t("settings.general.row.uiFont.title")}
+        description={language.t("settings.general.row.uiFont.description")}
+        value={appearance.uiFont()}
+        onInput={(value) => appearance.setUIFont(value)}
+      />
+      <FontField
+        action="settings-code-font"
+        title={language.t("settings.general.row.font.title")}
+        description={language.t("settings.general.row.font.description")}
+        value={appearance.font()}
+        onInput={(value) => appearance.setFont(value)}
+      />
+      <FontField
+        action="settings-terminal-font"
+        title={language.t("settings.general.row.terminalFont.title")}
+        description={language.t("settings.general.row.terminalFont.description")}
+        value={appearance.terminalFont()}
+        onInput={(value) => appearance.setTerminalFont(value)}
+      />
+      <label class="gui-v2-settings-field">
+        <span>{language.t("settings.general.row.fontSize.title")}</span>
+        <select
+          class="gui-v2-settings-select"
+          data-action="settings-font-size"
+          value={String(appearance.fontSize())}
+          onChange={(event) => appearance.setFontSize(Number(event.currentTarget.value))}
+        >
+          <For each={FONT_SIZES}>{(size) => <option value={String(size)}>{`${size}px`}</option>}</For>
+        </select>
+        <small>{language.t("settings.general.row.fontSize.description")}</small>
       </label>
       <ImageRow
         label={language.t("settings.general.row.chatBackground.title")}
@@ -643,6 +710,128 @@ function AppearanceSection() {
         <small>{language.t("settings.general.row.wallpaperDim.description")}</small>
       </label>
     </div>
+  )
+}
+
+function FontField(props: {
+  action: string
+  title: string
+  description: string
+  value: string
+  onInput: (value: string) => void
+}) {
+  const language = useLanguage()
+  const fallback = () => language.t("settings.general.row.font.undefined")
+  return (
+    <div class="gui-v2-settings-field">
+      <span>{props.title}</span>
+      <div class="gui-v2-settings-font">
+        <input
+          type="text"
+          spellcheck={false}
+          autocomplete="off"
+          data-action={props.action}
+          aria-label={props.title}
+          placeholder={fallback()}
+          value={props.value}
+          onInput={(event) => props.onInput(event.currentTarget.value)}
+        />
+        <button
+          type="button"
+          class="gui-v2-settings-button"
+          data-action={`${props.action}-default`}
+          aria-label={`${language.t("common.default")}: ${props.title}`}
+          onClick={() => props.onInput("")}
+        >
+          {language.t("common.default")}
+        </button>
+      </div>
+      <small>{props.description}</small>
+    </div>
+  )
+}
+
+function SoundsSection() {
+  const language = useLanguage()
+  const { sounds } = useSettings()
+  const preview = (id: string) => workspaceSettingsActions.playSound(id)
+  return (
+    <div class="gui-v2-settings-sounds">
+      <h3>{language.t("settings.general.section.sounds")}</h3>
+      <SoundField
+        action="settings-sounds-agent"
+        title={language.t("settings.general.sounds.agent.title")}
+        description={language.t("settings.general.sounds.agent.description")}
+        enabled={sounds.agentEnabled()}
+        id={sounds.agent()}
+        onPick={(id) => {
+          sounds.setAgentEnabled(true)
+          sounds.setAgent(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setAgentEnabled(false)}
+      />
+      <SoundField
+        action="settings-sounds-permissions"
+        title={language.t("settings.general.sounds.permissions.title")}
+        description={language.t("settings.general.sounds.permissions.description")}
+        enabled={sounds.permissionsEnabled()}
+        id={sounds.permissions()}
+        onPick={(id) => {
+          sounds.setPermissionsEnabled(true)
+          sounds.setPermissions(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setPermissionsEnabled(false)}
+      />
+      <SoundField
+        action="settings-sounds-errors"
+        title={language.t("settings.general.sounds.errors.title")}
+        description={language.t("settings.general.sounds.errors.description")}
+        enabled={sounds.errorsEnabled()}
+        id={sounds.errors()}
+        onPick={(id) => {
+          sounds.setErrorsEnabled(true)
+          sounds.setErrors(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setErrorsEnabled(false)}
+      />
+    </div>
+  )
+}
+
+function SoundField(props: {
+  action: string
+  title: string
+  description: string
+  enabled: boolean
+  id: string
+  onPick: (id: string) => void
+  onNone: () => void
+}) {
+  const language = useLanguage()
+  // A stored id from an older build may no longer exist; show "none" instead of
+  // a blank select so the row still reflects a valid state.
+  const current = () => (props.enabled && SOUND_OPTIONS.some((option) => option.id === props.id) ? props.id : "none")
+  return (
+    <label class="gui-v2-settings-field">
+      <span>{props.title}</span>
+      <select
+        class="gui-v2-settings-select"
+        data-action={props.action}
+        value={current()}
+        onChange={(event) => {
+          const id = event.currentTarget.value
+          if (id === "none") return props.onNone()
+          props.onPick(id)
+        }}
+      >
+        <option value="none">{language.t("sound.option.none")}</option>
+        <For each={SOUND_OPTIONS}>{(option) => <option value={option.id}>{language.t(option.label)}</option>}</For>
+      </select>
+      <small>{props.description}</small>
+    </label>
   )
 }
 

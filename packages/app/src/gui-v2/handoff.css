@@ -28,14 +28,14 @@
 
 .gui-v2-handoff-card h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: calc(16px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
 }
 
 .gui-v2-handoff-body {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.6;
 }
 
@@ -43,14 +43,14 @@
   margin: 0;
   padding-inline-start: 18px;
   color: var(--v2-text-text-base);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   line-height: 1.7;
 }
 
 .gui-v2-handoff-error {
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 .gui-v2-handoff-actions {

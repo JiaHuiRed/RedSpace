@@ -95,7 +95,7 @@
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
   font-weight: 530;
   white-space: nowrap;
   text-decoration: none;
@@ -166,7 +166,7 @@
 .gui-v2-rail-section h2 {
   margin: 0 0 4px;
   padding: 0 7px;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   color: var(--v2-text-text-muted);
   overflow-wrap: anywhere;
@@ -178,7 +178,7 @@
   background: transparent;
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   text-decoration: none;
   cursor: pointer;
 }
@@ -198,7 +198,7 @@
   border-radius: 8px;
   color: var(--v2-text-text-base);
   text-decoration: none;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-rail-recents > a {
   display: grid;
@@ -255,13 +255,13 @@
 }
 .gui-v2-rail small {
   color: var(--v2-text-text-muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-rail-note,
 .gui-v2-rail-recents > [role="status"] {
   margin: 1px 8px 4px;
   color: var(--v2-text-text-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-rail-scrim {
   display: none;

@@ -45,7 +45,7 @@ button.gui-v2-byline-avatar {
   color: var(--v2-state-fg-info);
   background: var(--v2-background-bg-base);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   cursor: pointer;
 }
 .gui-v2-tool-open:hover {
@@ -71,7 +71,7 @@ button.gui-v2-byline-avatar {
 }
 .session-reader-row-head .session-reader-role {
   color: var(--v2-text-text-base);
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   letter-spacing: normal;
   text-transform: none;
 }
@@ -93,7 +93,7 @@ button.gui-v2-byline-avatar {
   border: 1px solid var(--workbench-accent);
   border-radius: 999px;
   color: var(--workbench-accent);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 16px;
 }
 /* 标签已经占走头部左侧的弹性空隙；用量的 auto margin 再分一次会把头像推到中间。 */
@@ -108,7 +108,7 @@ button.gui-v2-byline-avatar {
   min-width: 0;
   max-width: 100%;
   color: var(--v2-text-text-base);
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -125,7 +125,7 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] h6 {
   margin: 16px 0 8px;
   color: var(--v2-text-text-base);
-  font-size: 14px;
+  font-size: calc(14px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   line-height: 1.4;
 }
@@ -196,7 +196,7 @@ button.gui-v2-byline-avatar {
   margin: 10px 0;
   border-collapse: collapse;
   overflow-x: auto;
-  font-size: 13px;
+  font-size: calc(13px * var(--gui-v2-font-scale, 1));
 }
 
 .session-reader-text[data-markdown] [data-component="markdown"] th,
@@ -218,8 +218,8 @@ button.gui-v2-byline-avatar {
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 4px;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 
 /* 围栏代码：shiki 自带内联配色，这里只补容器与滚动。 */
@@ -235,8 +235,8 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] pre code {
   display: block;
   padding: 10px 12px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
   line-height: 1.55;
 }
 
@@ -321,7 +321,7 @@ button.gui-v2-byline-avatar {
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   cursor: pointer;
 }
@@ -353,7 +353,7 @@ button.gui-v2-byline-avatar {
   background: none;
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -367,7 +367,7 @@ button.gui-v2-byline-avatar {
 
 .session-content-attachment-error {
   color: var(--v2-state-fg-danger);
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
   line-height: 1.5;
 }
 

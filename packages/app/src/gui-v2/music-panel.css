@@ -3,7 +3,7 @@
   color: #f6eff4;
   border-top: 1px solid #ffffff22;
   padding: 14px 8px 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--gui-v2-font-scale, 1));
 }
 .music-panel button {
   display: inline-flex;
@@ -50,7 +50,7 @@
   text-overflow: ellipsis;
 }
 .music-now strong {
-  font-size: 18px;
+  font-size: calc(18px * var(--gui-v2-font-scale, 1));
   letter-spacing: -0.025em;
   line-height: 1.45;
 }
@@ -141,7 +141,7 @@
   justify-self: start;
   padding: 6px 2px;
   color: #e8c5cf;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 .music-mode svg,
 .music-volume svg {
@@ -215,7 +215,7 @@
 .music-folders summary {
   padding: 8px 3px 2px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
 }
 .music-folders div {
   min-height: 29px;
@@ -236,7 +236,7 @@
   padding: 9px 0 12px;
 }
 .music-empty strong {
-  font-size: 15px;
+  font-size: calc(15px * var(--gui-v2-font-scale, 1));
 }
 .music-empty .music-add {
   background: #ffffff12;
