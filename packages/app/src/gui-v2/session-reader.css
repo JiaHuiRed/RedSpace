@@ -41,7 +41,7 @@
 .session-reader-viewport:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: -2px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
 }
 
 ::highlight(gui-v2-search) {
@@ -91,7 +91,7 @@
   margin: 0;
   padding: 20px 12px;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.5;
 }
 
@@ -104,11 +104,11 @@
   margin: 0;
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -126,7 +126,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
 }
@@ -148,20 +148,11 @@
   gap: 8px;
 }
 
-.session-reader-role {
-  color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  line-height: 1.4;
-  text-transform: uppercase;
-}
-
 .session-reader-usage {
   min-width: 0;
   margin-inline-start: auto;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -186,14 +177,14 @@
 
 .session-reader-row[data-role="user"] .session-reader-row-body {
   padding: 10px 12px;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: 14px 14px 5px 14px;
-  background: var(--v2-background-bg-layer-01);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge) var(--v2-radius-card);
+  background: var(--v2-background-bg-base);
 }
 
 .session-reader-text {
   margin: 0;
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   line-height: 1.65;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -202,7 +193,7 @@
 .session-reader-fold {
   overflow: hidden;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
 }
 
@@ -220,6 +211,40 @@
   cursor: pointer;
 }
 
+.session-reader-tool-group[data-grouped] {
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.session-reader-tool-summary {
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 2px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-reader-tool-summary strong {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.session-reader-tool-failures {
+  margin-inline-start: auto;
+  color: var(--v2-state-fg-danger);
+  font-weight: 600;
+}
+
+.session-reader-tool-group[data-grouped] .session-reader-fold {
+  border: 0;
+  border-block-start: 1px solid var(--v2-border-border-muted);
+  border-radius: unset;
+  background: none;
+}
+
 .session-reader-toggle:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
@@ -232,20 +257,24 @@
 .session-reader-fold-label,
 .session-reader-tool-name {
   flex: none;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   line-height: 1.4;
 }
 
+.gui-v2-tool-head .session-reader-toggle > [data-component="icon"] {
+  color: var(--v2-icon-icon-muted);
+}
+
 .session-reader-tool-name {
   color: var(--v2-text-text-muted);
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
 }
 
 .session-reader-tool-title {
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -255,7 +284,7 @@
 .session-reader-tool-count {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -264,20 +293,10 @@
   margin-left: auto;
   padding: 1px 7px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   color: var(--v2-text-text-muted);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
-}
-
-.session-reader-status[data-status="completed"] {
-  border-color: var(--v2-state-border-success);
-  color: var(--v2-state-fg-success);
-}
-
-.session-reader-status[data-status="running"] {
-  border-color: var(--v2-state-border-warning);
-  color: var(--v2-state-fg-warning);
 }
 
 .session-reader-status[data-status="error"] {
@@ -288,7 +307,7 @@
 .session-reader-chevron {
   flex: none;
   color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   transition: transform 120ms ease;
 }
 
@@ -306,7 +325,7 @@
 .session-reader-fold-title {
   margin: 4px 0 0;
   color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   font-weight: 600;
   letter-spacing: 0.05em;
   line-height: 1.4;
@@ -316,8 +335,8 @@
 .session-reader-pre {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -336,9 +355,9 @@
   gap: 6px;
   padding: 3px 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -367,7 +386,7 @@
   align-items: center;
   gap: 10px;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -393,11 +412,11 @@
   margin: 6px auto 2px;
   padding: 6px 12px;
   border: 1px solid var(--v2-state-border-info);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-state-bg-info);
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.4;
   cursor: pointer;
 }
@@ -418,18 +437,71 @@
   bottom: 12px;
   padding: 6px 12px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-floating);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.4;
   cursor: pointer;
 }
 
 .session-reader-jump:hover {
   background: var(--v2-background-bg-layer-03);
+}
+
+.session-reader-compose-shell {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.session-reader-compose-shell:has(> .session-reader-accessories) {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+}
+
+.session-reader-accessories {
+  display: flex;
+  align-self: end;
+  flex-direction: column;
+  gap: 6px;
+  padding-block-end: 2px;
+}
+
+.session-reader-delivery {
+  display: flex;
+  flex: none;
+  position: relative;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: 4px;
+}
+
+.session-reader-delivery .gui-v2-model-picker .gui-v2-model-popover {
+  inset-inline: auto 0;
+}
+
+/* Let labels truncate before the controls move to a second line in a live session. */
+.session-reader-compose-shell:has(> .session-reader-accessories) .session-reader-compose-actions {
+  flex-wrap: nowrap;
+}
+
+.session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-picker {
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  .session-reader-compose-shell:has(> .session-reader-accessories) {
+    gap: 5px;
+  }
+
+  .session-reader-compose-shell:has(> .session-reader-accessories) .gui-v2-model-kind {
+    display: none;
+  }
 }
 
 .session-reader-composer {
@@ -439,7 +511,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 19px;
+  border-radius: var(--v2-radius-panel);
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-raised);
 }
@@ -458,7 +530,7 @@
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(15px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   line-height: 1.55;
   resize: none;
 }
@@ -471,7 +543,7 @@
   flex: 1 1 100px;
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -499,7 +571,7 @@
   gap: 5px;
   min-height: 32px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   border: 1px solid var(--v2-border-border-muted);
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-base);
@@ -535,7 +607,7 @@
 }
 .gui-v2-model-kind {
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-model-name {
   overflow: hidden;
@@ -543,7 +615,7 @@
   white-space: nowrap;
 }
 .gui-v2-model-variant {
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-model-picker .gui-v2-model-popover {
@@ -559,7 +631,7 @@
   overscroll-behavior: contain;
   padding: 12px 16px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 14px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
@@ -572,7 +644,7 @@
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
 }
 .gui-v2-model-picker .gui-v2-choice-popover {
@@ -591,7 +663,7 @@
   min-height: 34px;
   padding: 4px 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-base);
   font: inherit;
@@ -618,7 +690,7 @@
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-effort-reset {
   justify-self: end;
@@ -627,7 +699,7 @@
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 
@@ -637,7 +709,7 @@
   min-height: 33px;
   padding-inline: 17px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
   font-weight: 600;
@@ -664,17 +736,38 @@
 }
 .session-reader-welcome h2 {
   margin: 0;
-  font-size: clamp(23px, 3.4vw, 34px);
-  font-weight: 610;
+  font-size: calc(clamp(23px, 3.4vw, 34px) * var(--gui-v2-font-scale, 1));
+  font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1.2;
 }
 .session-reader-welcome p {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   line-height: 1.6;
 }
+.session-reader-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-reader-starters button {
+  padding: 6px 9px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+
+.session-reader-starters button:is(:hover, :focus-visible) {
+  border-color: var(--v2-border-border-focus);
+}
+
 @media (max-width: 780px) {
   .gui-v2-model-picker {
     position: static;
@@ -714,10 +807,10 @@
   margin: 0;
   padding: 8px 10px;
   border: 1px solid var(--v2-state-border-danger);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -729,10 +822,10 @@
   gap: 6px;
   padding: 8px 10px;
   border: 1px solid var(--v2-state-border-warning);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-state-bg-warning);
   color: var(--v2-state-fg-warning);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
 
@@ -778,10 +871,10 @@
   padding: 4px 8px;
   border: 0;
   border-inline-start: 2px solid var(--v2-state-fg-warning);
-  background: var(--workbench-tint);
+  background: var(--v2-workbench-brand-wash);
   color: var(--v2-text-text-base);
   font:
-    12px/1.5 system-ui,
+    var(--v2-type-secondary)/1.5 system-ui,
     sans-serif;
   text-align: start;
   cursor: pointer;
@@ -821,9 +914,9 @@
   gap: 6px;
   padding: 6px 8px 8px;
   border-inline-start: 2px solid var(--v2-state-fg-warning);
-  background: var(--workbench-tint);
+  background: var(--v2-workbench-brand-wash);
   font:
-    12px/1.5 system-ui,
+    var(--v2-type-secondary)/1.5 system-ui,
     sans-serif;
 }
 
@@ -871,7 +964,7 @@
 .session-reader-action-error {
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 /* 行上的回滚与版本切换：只在用户消息头出现，与轮末统计同一行。 */
@@ -880,11 +973,11 @@
   flex: none;
   padding: 1px 6px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
   opacity: 0;
   transition: opacity 120ms;
@@ -929,13 +1022,13 @@
   align-items: center;
   gap: 2px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .session-reader-version-step {
   padding: 0 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--v2-radius-badge);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
@@ -979,16 +1072,16 @@
   align-items: center;
   gap: 4px 8px;
   padding: 4px 8px;
-  border-inline-start: 2px solid var(--workbench-accent);
-  background: var(--workbench-tint);
+  border-inline-start: 2px solid var(--v2-state-border-warning);
+  background: var(--v2-state-bg-warning);
   font:
-    12px/1.5 system-ui,
+    var(--v2-type-secondary)/1.5 system-ui,
     sans-serif;
 }
 
 .session-reader-queue-state {
   flex: none;
-  color: var(--workbench-accent);
+  color: var(--v2-state-fg-warning);
   font-weight: 600;
 }
 
@@ -1022,8 +1115,8 @@
 }
 
 .session-reader-queue-actions .gui-v2-button[data-tone="primary"]:not(:disabled) {
-  border-color: var(--workbench-accent);
-  color: var(--workbench-accent);
+  border-color: var(--v2-workbench-action);
+  color: var(--v2-workbench-action);
 }
 
 .session-reader-queue-editor {
@@ -1033,7 +1126,7 @@
   max-height: 160px;
   padding: 5px 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   font: inherit;
@@ -1061,7 +1154,7 @@
 .session-reader-queue-notice {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1079,7 +1172,7 @@
   padding: 12px;
   border-top: 1px solid var(--v2-border-border-base);
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 /* / 命令与 @ 文件候选：贴在输入框上沿，不挤压正文，也不改变 composer 高度。 */
@@ -1096,10 +1189,10 @@
   max-height: 260px;
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  border-radius: 10px;
-  background: var(--surface-raised-base, #fff);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: var(--v2-elevation-floating);
 }
 
 .composer-completion-item {
@@ -1109,7 +1202,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1118,11 +1211,11 @@
 }
 
 .composer-completion-item[data-active] {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+  background: var(--v2-overlay-simple-overlay-hover);
 }
 
 .composer-completion-label {
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1130,8 +1223,8 @@
 
 .composer-completion-detail {
   min-width: 0;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1139,139 +1232,44 @@
 
 .composer-completion-empty {
   padding: 6px 8px;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
 }
 
-/* 会话级动作：标题旁的菜单，面板贴按钮右侧，删除需二次确认。 */
-.gui-v2-title-row {
+.session-reader-rewind-confirm {
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+}
+
+.session-reader-rewind-confirm::backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+
+.session-reader-rewind-confirm h2 {
+  margin: 0;
+  font-size: var(--v2-type-reading);
+  font-weight: 700;
+}
+
+.session-reader-rewind-confirm p {
+  margin: 8px 0 16px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-ui);
+  line-height: 1.6;
+}
+
+.session-reader-rewind-confirm footer {
   display: flex;
-  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
-  min-width: 0;
 }
 
-.gui-v2-title-row .gui-v2-title {
-  min-width: 0;
-}
-
-.gui-v2-session-menu {
-  position: relative;
-  flex: none;
-}
-
-.gui-v2-session-menu-trigger {
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.55));
-  font-size: calc(15px * var(--gui-v2-font-scale, 1));
-  line-height: 1;
-  cursor: pointer;
-}
-
-.gui-v2-session-menu-trigger:hover,
-.gui-v2-session-menu-trigger[aria-expanded="true"] {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
-  color: inherit;
-}
-
-.gui-v2-session-menu-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-width: 190px;
-  padding: 4px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  border-radius: 10px;
-  background: var(--surface-raised-base, #fff);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
-}
-
-.gui-v2-session-menu-panel button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  text-align: left;
-  cursor: pointer;
-}
-
-.gui-v2-session-menu-panel button:hover {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
-}
-
-.gui-v2-session-menu-panel button[data-confirm] {
-  color: var(--text-critical-base, #b42318);
-}
-
-.gui-v2-session-menu-form {
-  display: flex;
-  gap: 6px;
-  padding: 4px;
-}
-
-.gui-v2-session-menu-form input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.16));
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-}
-
-.gui-v2-session-menu-note,
-.gui-v2-session-menu-error {
-  margin: 4px;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
-  line-height: 1.4;
-  word-break: break-all;
-}
-
-.gui-v2-session-menu-note a {
-  display: block;
-  color: var(--text-interactive-base, #2563eb);
-}
-
-.gui-v2-session-menu-error {
-  color: var(--text-critical-base, #b42318);
-}
-
-/* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
-.gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  transform: translateY(-50%);
-}
-
-.gui-v2-catalog li {
-  position: relative;
-}
-
-.gui-v2-companion-create {
-  flex: none;
-  padding: 5px 12px;
-  border: 1px solid var(--border-strong-base, rgba(0, 0, 0, 0.2));
-  border-radius: 14px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  cursor: pointer;
-}
-
-.gui-v2-companion-create:hover {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+.session-reader-rewind-confirm [data-action="confirm-rewind"] {
+  border-color: var(--v2-state-border-danger);
+  color: var(--v2-state-fg-danger);
 }

@@ -55,13 +55,16 @@ function mountRail(initial = false) {
   return states
 }
 
-test("the browser entry is available in both rail states", () => {
+test("a collapsed rail keeps just navigation, new and settings; tools mount when it opens", () => {
   mountRail(false)
-  expect(document.querySelector('[data-action="rail-browser"]')).not.toBeNull()
-  cleanups.pop()?.()
-  document.body.replaceChildren()
-  mountRail(true)
-  expect(document.querySelector('[data-action="rail-browser"]')).not.toBeNull()
+  const rail = document.querySelector("#gui-v2-rail")!
+  expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
+    .toEqual(["toggle-sidebar", "code", "chat", "rail-new", "open-settings"])
+  rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!.click()
+  expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
+    .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight"])
+  expect(rail.querySelector('nav [data-action="rail-recent"]')).not.toBeNull()
+  expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
 })
 
 test("a narrow expanded rail closes before opening the browser pane", async () => {
@@ -73,16 +76,6 @@ test("a narrow expanded rail closes before opening the browser pane", async () =
   document.querySelector<HTMLButtonElement>('[data-action="rail-browser"]')!.click()
   await opened
   expect(states).toEqual([false])
-})
-
-test("a collapsed rail opens the browser without touching the sidebar state", async () => {
-  const states = mountRail(false)
-  const opened = new Promise<void>((resolve) =>
-    window.addEventListener("gui-v2:open-browser", () => resolve(), { once: true }),
-  )
-  document.querySelector<HTMLButtonElement>('[data-action="rail-browser"]')!.click()
-  await opened
-  expect(states).toEqual([])
 })
 
 test("the settings entry stays in the rail foot when collapsed", () => {

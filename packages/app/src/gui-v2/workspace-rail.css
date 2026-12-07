@@ -91,12 +91,12 @@
   height: 38px;
   padding: 0 11px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
-  font-weight: 530;
+  font-size: var(--v2-type-ui);
+  font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
@@ -120,8 +120,8 @@
   top: 11px;
   bottom: 11px;
   width: 3px;
-  border-radius: 3px;
-  background: var(--workbench-accent);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-workbench-brand);
   content: "";
 }
 .gui-v2-rail :is(a, button):focus-visible {
@@ -132,13 +132,13 @@
   margin-bottom: 8px;
 }
 .gui-v2-rail-toggle .gui-v2-rail-label {
-  font-weight: 650;
+  font-weight: 700;
   color: var(--v2-text-text-base);
 }
-.gui-v2-rail-divider {
-  height: 1px;
-  margin: 6px 6px;
-  background: var(--v2-border-border-muted);
+.gui-v2-rail-new-group {
+  margin-block-start: 6px;
+  padding-block-start: 6px;
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 [data-sidebar="closed"] .gui-v2-rail-label {
   display: none;
@@ -158,6 +158,12 @@
   gap: 2px;
   margin-top: 16px;
 }
+.gui-v2-rail-tools {
+  margin-top: 10px;
+}
+.gui-v2-rail-tools .gui-v2-rail-control {
+  height: 34px;
+}
 .gui-v2-rail-section-head {
   display: flex;
   align-items: baseline;
@@ -166,7 +172,7 @@
 .gui-v2-rail-section h2 {
   margin: 0 0 4px;
   padding: 0 7px;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   color: var(--v2-text-text-muted);
   overflow-wrap: anywhere;
@@ -178,7 +184,7 @@
   background: transparent;
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   text-decoration: none;
   cursor: pointer;
 }
@@ -195,10 +201,10 @@
   min-width: 0;
   min-height: 32px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-base);
   text-decoration: none;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-rail-recents > a {
   display: grid;
@@ -221,7 +227,7 @@
   white-space: nowrap;
 }
 .gui-v2-rail-owner b {
-  font-weight: 550;
+  font-weight: 600;
 }
 .gui-v2-rail-owner-line {
   display: flex;
@@ -239,7 +245,7 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   cursor: pointer;
@@ -255,13 +261,13 @@
 }
 .gui-v2-rail small {
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 .gui-v2-rail-note,
 .gui-v2-rail-recents > [role="status"] {
   margin: 1px 8px 4px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-rail-scrim {
   display: none;

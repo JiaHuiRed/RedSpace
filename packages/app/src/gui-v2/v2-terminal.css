@@ -8,9 +8,9 @@
   display: flex;
   flex-direction: column;
   height: 300px;
-  border-top: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  background: var(--surface-base, #111);
-  color: var(--text-base, #eee);
+  border-top: 1px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-terminal-head {
@@ -18,18 +18,18 @@
   align-items: center;
   justify-content: space-between;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--border-weak-base, rgba(255, 255, 255, 0.08));
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  border-bottom: 1px solid var(--v2-border-border-base);
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-terminal-head button {
   padding: 3px 10px;
-  border: 1px solid var(--border-weak-base, rgba(255, 255, 255, 0.16));
-  border-radius: 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 
@@ -43,8 +43,8 @@
 .gui-v2-terminal-error {
   margin: 0;
   padding: 6px 12px;
-  color: var(--text-critical-base, #f97066);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-state-fg-danger);
+  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-terminal-error[hidden] {

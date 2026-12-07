@@ -7,6 +7,7 @@ import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
+import { MusicIcon, musicLabels } from "./music-panel"
 import { WorkspaceSettings } from "./workspace-settings"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
@@ -21,6 +22,7 @@ export const ReaderReflow = createContext<(hold: (change: () => void) => void) =
 
 type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate"> & {
   onToggleTerminal?: () => void
+  onReturnToLegacy?: () => void
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
@@ -268,7 +270,7 @@ function RailBody(props: RailProps) {
           <Icon name="menu" />
           <span class="gui-v2-rail-label">{t("rail.label")}</span>
         </button>
-        <nav class="gui-v2-rail-actions" aria-label={t("nav.label")}>
+        <nav class="gui-v2-rail-actions" aria-label={t("rail.label")}>
           <For each={["code", "chat"] as const}>
             {(mode) => (
               <a
@@ -284,7 +286,25 @@ function RailBody(props: RailProps) {
               </a>
             )}
           </For>
-          <div class="gui-v2-rail-divider" />
+          <Show when={props.expanded && !choosing()}>
+            <button
+              type="button"
+              class="gui-v2-rail-control"
+              data-action="rail-recent"
+              aria-label={t("sessions.recent")}
+              title={t("sessions.recent")}
+              aria-controls="gui-v2-rail-history"
+              onClick={() => {
+                historyHeading?.focus({ preventScroll: true })
+                historyHeading?.scrollIntoView({ block: "nearest" })
+              }}
+            >
+              <Icon name="bullet-list" />
+              <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
+            </button>
+          </Show>
+        </nav>
+        <div class="gui-v2-rail-actions gui-v2-rail-new-group" role="group" aria-label={t("rail.actions")}>
           <button
             type="button"
             class="gui-v2-rail-control"
@@ -324,69 +344,71 @@ function RailBody(props: RailProps) {
             <Icon name="new-session" />
             <span class="gui-v2-rail-label">{t("sessions.new")}</span>
           </button>
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-recent"
-            aria-label={t("sessions.recent")}
-            title={t("sessions.recent")}
-            onClick={() => {
-              expand()
-              historyHeading?.focus({ preventScroll: true })
-              historyHeading?.scrollIntoView({ block: "nearest" })
-            }}
-          >
-            <Icon name="bullet-list" />
-            <span class="gui-v2-rail-label">{t("sessions.recent")}</span>
-          </button>
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-terminal"
-            aria-label={language.t("terminal.open")}
-            aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
-            title={language.t("terminal.open")}
-            onClick={() => {
-              if (narrow() && props.expanded) close()
-              props.onToggleTerminal?.()
-            }}
-          >
-            <Icon name="terminal" />
-            <span class="gui-v2-rail-label">{language.t("terminal.open")}</span>
-          </button>
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-browser"
-            aria-label={language.t("file.view.browser")}
-            title={language.t("file.view.browser")}
-            onClick={() => {
-              if (narrow() && props.expanded) close()
-              window.dispatchEvent(new Event("gui-v2:open-browser"))
-            }}
-          >
-            <Icon name="layout-right" />
-            <span class="gui-v2-rail-label">{language.t("file.view.browser")}</span>
-          </button>
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-flight"
-            aria-label={language.t("flightRecorder.global.title")}
-            title={language.t("flightRecorder.global.title")}
-            onClick={() => {
-              if (narrow() && props.expanded) close()
-              window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
-            }}
-          >
-            <Icon name="dot-grid" />
-            <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
-          </button>
-        </nav>
+        </div>
         <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
           <Show when={props.expanded}>
             <Show when={!choosing()}>
-              <div class="gui-v2-rail-section">
+              <section class="gui-v2-rail-tools gui-v2-rail-section" aria-labelledby="gui-v2-rail-tools-title">
+                <h2 id="gui-v2-rail-tools-title">{t("rail.tools")}</h2>
+                <button
+                  type="button"
+                  class="gui-v2-rail-control"
+                  data-action="rail-terminal"
+                  aria-label={t("rail.terminal")}
+                  aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
+                  title={t("rail.terminal")}
+                  onClick={() => {
+                    if (narrow() && props.expanded) close()
+                    props.onToggleTerminal?.()
+                  }}
+                >
+                  <Icon name="terminal" />
+                  <span class="gui-v2-rail-label">{t("rail.terminal")}</span>
+                </button>
+                <button
+                  type="button"
+                  class="gui-v2-rail-control"
+                  data-action="rail-browser"
+                  aria-label={t("rail.preview")}
+                  title={t("rail.preview")}
+                  onClick={() => {
+                    if (narrow() && props.expanded) close()
+                    window.dispatchEvent(new Event("gui-v2:open-browser"))
+                  }}
+                >
+                  <Icon name="layout-right" />
+                  <span class="gui-v2-rail-label">{t("rail.preview")}</span>
+                </button>
+                <button
+                  type="button"
+                  class="gui-v2-rail-control"
+                  data-action="rail-music"
+                  title={musicLabels.music}
+                  aria-label={musicLabels.music}
+                  onClick={() => {
+                    if (narrow()) close()
+                    window.dispatchEvent(new Event("gui-v2:toggle-music"))
+                  }}
+                >
+                  <MusicIcon name="music" />
+                  <span class="gui-v2-rail-label">{musicLabels.music}</span>
+                </button>
+                <button
+                  type="button"
+                  class="gui-v2-rail-control"
+                  data-action="rail-flight"
+                  aria-label={language.t("flightRecorder.global.title")}
+                  title={language.t("flightRecorder.global.title")}
+                  onClick={() => {
+                    if (narrow() && props.expanded) close()
+                    window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
+                  }}
+                >
+                  <Icon name="dot-grid" />
+                  <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
+                </button>
+              </section>
+              <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
                   {props.owner?.title || t("sessions.recent")}
                 </h2>
@@ -445,13 +467,13 @@ function RailBody(props: RailProps) {
           </Show>
         </div>
         <WorkspaceSettings
+          onReturnToLegacy={props.onReturnToLegacy}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
-          expanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()
           }}

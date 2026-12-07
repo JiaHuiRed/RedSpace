@@ -1,12 +1,21 @@
 // 设置页共用的排版原语：分组、行、控件。只负责视觉与最小无障碍，不懂业务。
 import { For, Show, type JSX } from "solid-js"
 
-export function SettingsPanel(props: { title: string; description?: string; slot?: string; children: JSX.Element }) {
+export function SettingsPanel(props: {
+  title: string
+  description?: string
+  slot?: string
+  actions?: JSX.Element
+  children: JSX.Element
+}) {
   return (
     <div class="gui-v2-settings-panel" data-component="settings-panel" data-slot={props.slot}>
       <header class="gui-v2-settings-panel-head">
-        <h2>{props.title}</h2>
-        <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
+        <div>
+          <h2>{props.title}</h2>
+          <Show when={props.description}>{(text) => <p>{text()}</p>}</Show>
+        </div>
+        {props.actions}
       </header>
       <div class="gui-v2-settings-panel-body">{props.children}</div>
     </div>

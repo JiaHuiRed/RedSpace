@@ -62,7 +62,7 @@ const GREETINGS = {
   ],
 } as const
 
-function greetingBucket(hour: number): keyof typeof GREETINGS {
+export function greetingBucket(hour: number): keyof typeof GREETINGS {
   if (hour >= 5 && hour < 11) return "morning"
   if (hour >= 11 && hour < 13) return "noon"
   if (hour >= 13 && hour < 18) return "afternoon"
@@ -70,8 +70,14 @@ function greetingBucket(hour: number): keyof typeof GREETINGS {
   return "night"
 }
 
-export function pickGreetingKey(hour: number, roll = Math.random()): string {
-  const options = GREETINGS[greetingBucket(hour)]
+export type CodeGreetingKey = (typeof GREETINGS)[keyof typeof GREETINGS][number]
+
+export function codeGreetingKeys(hour: number): readonly CodeGreetingKey[] {
+  return GREETINGS[greetingBucket(hour)]
+}
+
+export function pickGreetingKey(hour: number, roll = Math.random()): CodeGreetingKey {
+  const options = codeGreetingKeys(hour)
   return options[Math.floor(roll * options.length)] ?? options[0]
 }
 

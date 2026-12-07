@@ -6260,6 +6260,9 @@
                     "peakHour": {
                       "type": "number"
                     },
+                    "today": {
+                      "type": "string"
+                    },
                     "daily": {
                       "type": "array",
                       "items": {
@@ -6325,6 +6328,9 @@
                             "type": "string"
                           },
                           "output": {
+                            "type": "number"
+                          },
+                          "cost": {
                             "type": "number"
                           }
                         },

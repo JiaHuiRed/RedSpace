@@ -231,7 +231,7 @@ async function mount(
   props: Partial<
     Pick<
       SessionReaderProps,
-      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession"
+      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session"
     >
   > = {},
 ) {
@@ -272,6 +272,28 @@ async function waitFor(assertion: () => boolean, label: string) {
   }
   throw new Error(`timed out waiting for ${label}`)
 }
+
+test("the bound desktop Code composer keeps attachment, model, agent and send in that order", async () => {
+  resetReaderStorage()
+  const view = await mount(
+    fakeFeed({ rows: rows.filter((row) => row.info.role === "user") }),
+    {} as OpencodeClient,
+    {
+      mode: "code",
+      session: { id: sessionID, directory, time: { created: 1, updated: 1 }, soul: "pinned" } as Session,
+      writeAttachment: async (folder, file) => `${folder}/attachments/${file}`,
+    },
+  )
+  try {
+    const actions = view.root.querySelector(".session-reader-compose-actions")!
+    expect([...actions.querySelectorAll<HTMLElement>("[data-action]")].map((node) => node.dataset.action))
+      .toEqual(["attach-files", "choose-model", "choose-agent", "send-message"])
+    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-context-usage"]')).not.toBeNull()
+    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-session-background"]')).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
 
 function draftField(root: HTMLElement) {
   return root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement
@@ -3102,6 +3124,7 @@ test("rewinding a turn returns its text to the editor and lists every rolled use
       revertButtons(view.root).map((button) => button.closest("[data-row-id]")?.getAttribute("data-row-id")),
     ).toEqual(["msg_one", "msg_two"])
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => calls.length === 1, "revert request")
     expect(calls[0]).toEqual({
       kind: "revert",
@@ -3133,6 +3156,7 @@ test("restoring moves the boundary to the next user turn and the last restore un
   const view = await mount(feed, client)
   try {
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => !!revertDock(view.root), "dock after rewind")
     await openDock(view.root)
 
@@ -3171,6 +3195,7 @@ test("a conflicted rewind reports it and leaves the transcript and draft untouch
   try {
     typeDraft(view.root, "next draft")
     revertButtons(view.root)[0]!.click()
+    view.root.querySelector<HTMLButtonElement>('[data-action="confirm-rewind"]')!.click()
     await waitFor(() => !!view.root.querySelector('[data-slot="rewind-error"]'), "conflict notice")
     expect(view.root.querySelector('[data-slot="rewind-error"]')?.textContent).toBe(
       "Stop the current reply before rewinding.",

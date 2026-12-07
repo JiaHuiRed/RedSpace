@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient, SessionUsageResponse } from "@redcode-ai/sdk/v2/client"
 import { render } from "solid-js/web"
+import { USD_TO_CNY } from "@redcode-ai/core/currency"
+import { todayCostCNY, type CurrencyDirectory } from "./workbench-home-data"
 import { WorkbenchUsage } from "./workbench-home-usage"
 
 const directory = "D:/workbench-usage"
@@ -143,4 +145,24 @@ test("range buttons request the same all / 30d / 7d buckets as V1", async () => 
 
   document.querySelector<HTMLButtonElement>('[data-usage-range="7d"]')!.click()
   await waitFor(() => calls.usage.some((call) => call.range === "7d"), "7d request")
+})
+
+test("today uses server dates and model currency, including billed zero-output requests", () => {
+  const currencies: CurrencyDirectory = new Map([["prov", {
+    yuan: { cost: { currency: "CNY" } },
+    dollar: { cost: { currency: "USD" } },
+  }]])
+  const usage = usageData({
+    today: "2026-12-06",
+    daily: [{ day: "2026-12-06", messages: 2, output: 30, cost: 4 }],
+    dailyByModel: [
+      { day: "2026-12-06", providerID: "prov", modelID: "yuan", output: 30, cost: 3 },
+      { day: "2026-12-06", providerID: "prov", modelID: "dollar", output: 0, cost: 1 },
+      { day: "2026-12-05", providerID: "prov", modelID: "dollar", output: 10, cost: 9 },
+    ],
+  })
+  expect(todayCostCNY(usage, currencies)).toBe(3 + USD_TO_CNY)
+  expect(todayCostCNY(usage, new Map())).toBeUndefined()
+  expect(todayCostCNY({ ...usage, today: undefined }, currencies)).toBeUndefined()
+  expect(todayCostCNY({ ...usage, dailyByModel: usage.dailyByModel.slice(0, 1) }, currencies)).toBeUndefined()
 })

@@ -27,7 +27,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--v2-text-text-base);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -43,7 +43,7 @@
   height: 22px;
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   cursor: pointer;

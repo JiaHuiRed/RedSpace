@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
+import { returnToV1FromSettings } from "./gui-v2-settings.fixture"
 
 // This suite exercises both URL and form credentials; don't retain their request headers in traces.
 test.use({ trace: "off" })
@@ -105,7 +106,7 @@ test("V2 keeps its shell during navigation and ignores a late first visit to Cod
   await page.reload()
   await expect(main).toHaveAttribute("data-workspace", "chat")
   await expect(main).toContainText(companion.name)
-  await shell.locator('[data-action="return-v1"]').click()
+  await returnToV1FromSettings(page)
   // Vite 首次编译 V1 入口可能超过默认的 10s；这里只等同一断言，不改变语义。
   await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible({ timeout: 30_000 })
   await expect(shell).toHaveCount(0)
@@ -148,7 +149,7 @@ test("the one-time web credential is consumed without including it in the return
   page.on("request", (request) => {
     if (request.isNavigationRequest() && new URL(request.url()).searchParams.has("auth_token")) replayed = true
   })
-  await page.locator('[data-action="return-v1"]').click()
+  await returnToV1FromSettings(page)
   await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible()
   expect(replayed).toBe(false)
 })

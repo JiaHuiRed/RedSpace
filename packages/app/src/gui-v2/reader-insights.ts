@@ -146,8 +146,8 @@ export function loadReaderProviders(
     return existing.promise
   }
   const entry: CatalogEntry = { promise: Promise.resolve(undefined), at: Date.now(), settled: false }
-  entry.promise = client.config
-    .providers({ directory }, { throwOnError: true })
+  entry.promise = Promise.resolve()
+    .then(() => client.config.providers({ directory }, { throwOnError: true }))
     .then((result) => {
       entry.settled = true
       entry.at = Date.now()
@@ -463,6 +463,24 @@ export function readerTurnStats(turn: ReaderTurn): ReaderTurnStats {
     tools: turn.tools.length,
     model: turn.model?.modelID,
   }
+}
+
+/** Only show a turn subtotal when every nonzero recorded step has a known currency.
+ * Do not add child-session charges or convert/mix currencies. */
+export function readerTurnCost(turn: ReaderTurn, providers: readonly Provider[] | undefined) {
+  if (!turn.complete || !providers || !turn.assistants.length) return
+  const buckets = { cny: 0, usd: 0 }
+  for (const step of turn.assistants) {
+    if (!Number.isFinite(step.cost) || step.cost < 0) return
+    if (step.cost === 0) continue
+    const model = providers.find((provider) => provider.id === step.providerID)?.models[step.modelID]
+    if (!model) return
+    const currency = model.cost?.currency ?? "USD"
+    if (currency === "CNY") buckets.cny += step.cost
+    else if (currency === "USD") buckets.usd += step.cost
+    else return
+  }
+  return buckets.cny || buckets.usd ? buckets : undefined
 }
 
 export function readerPlanProgress(todos: readonly Todo[]) {

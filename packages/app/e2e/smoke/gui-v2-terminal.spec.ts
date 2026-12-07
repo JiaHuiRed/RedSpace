@@ -1,5 +1,6 @@
 // 工程终端：左栏入口、pty 创建与关闭、面板出现与收起。
 import { expect, test, type Route } from "@playwright/test"
+import { openV2RailTool } from "../utils/v2-rail"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
@@ -85,7 +86,7 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
   await page.goto(`/v2.html#code/${fixture.project.id}/${id}`)
   await expect(page.locator('main [data-component="session-reader"] [data-slot="row"]').first()).toBeVisible()
 
-  await page.locator('[data-action="rail-terminal"]').click()
+  await openV2RailTool(page, "terminal")
   const panel = page.locator('[data-slot="terminal"]')
   await expect(panel).toBeVisible()
   await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
@@ -118,7 +119,7 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
       ),
     )
     .toBe(true)
-  await page.locator('[data-action="rail-terminal"]').click()
+  await openV2RailTool(page, "terminal")
   await expect.poll(() => requests).toBe(2)
   await panel.locator('[data-action="close-terminal"]').click()
   await expect(panel).toHaveCount(0)

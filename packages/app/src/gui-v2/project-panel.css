@@ -56,7 +56,7 @@
   max-height: min(50vh, 460px);
   overflow: hidden;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
 }
 
@@ -71,7 +71,7 @@
 .gui-v2-project-title {
   flex: none;
   margin: 0;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -81,7 +81,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -98,11 +98,11 @@
 .gui-v2-project-tab {
   padding: 4px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.4;
   cursor: pointer;
 }
@@ -115,7 +115,7 @@
 .gui-v2-project-tab[aria-selected="true"] {
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  box-shadow: var(--v2-elevation-elements);
+  box-shadow: var(--v2-elevation-raised);
 }
 
 .gui-v2-project-tab:focus-visible {
@@ -172,11 +172,11 @@
   width: 100%;
   padding: 3px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -188,7 +188,7 @@
 
 .gui-v2-project-row[aria-current="true"] {
   background: var(--v2-background-bg-base);
-  box-shadow: var(--v2-elevation-elements);
+  box-shadow: var(--v2-elevation-raised);
 }
 
 .gui-v2-project-row:focus-visible {
@@ -200,7 +200,7 @@
   flex: none;
   width: 12px;
   color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   text-align: center;
 }
 
@@ -215,7 +215,7 @@
   flex: none;
   margin-left: auto;
   color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -239,11 +239,11 @@
   flex: none;
   padding: 1px 6px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.6;
   cursor: pointer;
 }
@@ -267,7 +267,7 @@
   padding: 6px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -276,8 +276,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-base);
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -286,11 +286,11 @@
   margin-left: auto;
   padding: 1px 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   cursor: pointer;
 }
@@ -318,7 +318,7 @@
   margin: 0;
   padding: 14px 12px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
 
@@ -333,13 +333,13 @@
   border-bottom: 1px solid var(--v2-border-border-muted);
   background: var(--v2-state-bg-warning);
   color: var(--v2-state-fg-warning);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
 .gui-v2-project-mime {
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-project-pre {
@@ -349,8 +349,8 @@
   padding: 10px 12px;
   overflow: auto;
   color: var(--v2-text-text-base);
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
   tab-size: 2;
   white-space: pre;
@@ -361,7 +361,7 @@
   margin: 0;
   padding: 4px 10px 6px;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -389,11 +389,11 @@
   width: 100%;
   padding: 4px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -405,7 +405,7 @@
 
 .gui-v2-project-change[aria-current="true"] {
   background: var(--v2-background-bg-base);
-  box-shadow: var(--v2-elevation-elements);
+  box-shadow: var(--v2-elevation-raised);
 }
 
 .gui-v2-project-change:focus-visible {
@@ -423,8 +423,8 @@
 
 .gui-v2-project-counts {
   flex: none;
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
 }
 
@@ -453,7 +453,7 @@
   padding: 6px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -461,9 +461,9 @@
   flex: none;
   padding: 0 6px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   color: var(--v2-text-text-muted);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.6;
 }
 
@@ -521,7 +521,7 @@
   padding: 4px 10px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -542,11 +542,11 @@
 .gui-v2-project-diffnav button {
   padding: 1px 6px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   cursor: pointer;
 }
@@ -618,8 +618,8 @@ button.gui-v2-review-gutter {
 }
 button.gui-v2-review-gutter:is(:hover, :focus-visible),
 .gui-v2-project-diff-line[data-selected] {
-  background: var(--workbench-tint);
-  color: var(--workbench-accent);
+  background: var(--v2-workbench-action-wash);
+  color: var(--v2-workbench-action);
 }
 .gui-v2-project-diff-line code {
   font: inherit;
@@ -636,8 +636,8 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
 .gui-v2-review-list li,
 .gui-v2-review-editor,
 .gui-v2-review-sent {
-  border-inline-start: 2px solid var(--workbench-accent);
-  background: var(--workbench-tint);
+  border-inline-start: 2px solid var(--v2-workbench-action);
+  background: var(--v2-workbench-action-wash);
   padding: 4px 8px;
   white-space: normal;
 }
@@ -647,7 +647,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   gap: 8px;
   flex-wrap: wrap;
   font:
-    12px/1.5 system-ui,
+    var(--v2-type-secondary)/1.5 system-ui,
     sans-serif;
 }
 .gui-v2-review-body {
@@ -661,7 +661,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--workbench-accent);
+  color: var(--v2-workbench-action);
   text-align: start;
   overflow-wrap: anywhere;
 }
@@ -670,7 +670,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   display: grid;
   gap: 5px;
   font:
-    12px/1.5 system-ui,
+    var(--v2-type-secondary)/1.5 system-ui,
     sans-serif;
   --text-strong: var(--v2-text-text-base);
   --text-weak: var(--v2-text-text-muted);
@@ -685,7 +685,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   min-width: 0;
   resize: vertical;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 5px;
+  border-radius: var(--v2-radius-badge);
   color: var(--v2-text-text-base);
   background: var(--v2-background-bg-base);
   font: inherit;
@@ -694,7 +694,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   margin-inline-start: 6px;
 }
 .gui-v2-review-sent strong {
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   color: var(--v2-text-text-muted);
   overflow-wrap: anywhere;
 }

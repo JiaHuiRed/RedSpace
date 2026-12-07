@@ -325,6 +325,7 @@ function OpenFolder(props: {
   client: OpencodeClient
   serverKey: string
   choose: () => Promise<string | undefined>
+  label?: string
   opened: (projectID: string, draft: string) => void
   unauthorized: () => void
 }) {
@@ -365,7 +366,7 @@ function OpenFolder(props: {
         onClick={() => void open()}
       >
         <Icon name="folder-add-left" />
-        {state() === "busy" ? t("catalog.opening") : t("sessions.inFolder")}
+        {state() === "busy" ? t("catalog.opening") : props.label ?? t("sessions.inFolder")}
       </button>
       <Show when={state() === "error"}>
         <span role="alert">{t("catalog.openError")}</span>
@@ -539,6 +540,32 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     setResume(undefined)
     location.hash = workspaceHref(place.mode, ...[place.ownerID, place.sessionID].filter((id): id is string => !!id))
   }
+
+  const resumeControl = () => (
+    <Show when={resumeTarget()}>
+      {(target) => (
+        <section class="gui-v2-resume" data-slot="resume">
+          <button
+            type="button"
+            class="gui-v2-button"
+            data-action="continue-last"
+            onClick={() => continueLast(target().place)}
+          >
+            <Icon name="arrow-right" />
+            {t("nav.resume")} <strong>{target().title}</strong>
+          </button>
+          <button
+            type="button"
+            class="gui-v2-dismiss"
+            data-action="dismiss-resume"
+            onClick={() => setResume(undefined)}
+          >
+            {t("nav.dismiss")}
+          </button>
+        </section>
+      )}
+    </Show>
+  )
 
   // 站内失效会话（404 或不属于当前 owner）只把记忆降级到项目/伙伴列表，
   // 不替用户跳到别处；路由已经变了就丢弃这个迟到回调。
@@ -821,13 +848,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     props.onReturn()
   }
 
-  function folderButton() {
+  function folderButton(label?: string) {
     const choose = props.chooseDirectory
     const sdk = client()
     if (!choose || !sdk) return
     return (
       <OpenFolder
         choose={choose}
+        label={label}
         client={sdk}
         serverKey={props.serverKey}
         unauthorized={() => setList({ status: "unauthorized" })}
@@ -896,7 +924,19 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         }
       }}
     >
-      <div data-component="gui-v2" data-sidebar={railOpen() ? "open" : "closed"}>
+      <div
+        data-component="gui-v2"
+        data-sidebar={railOpen() ? "open" : "closed"}
+        data-wallpaper={wallpaper() ? "" : undefined}
+        style={
+          wallpaper()
+            ? {
+                "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
+                "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
+              }
+            : undefined
+        }
+      >
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a
@@ -908,7 +948,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             >
               <img width="25" height="25" alt="" src="./favicon-96x96-redspace.png" />
               <span>RedSpace</span>
-              <span class="gui-v2-brand-badge">V2</span>
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
@@ -933,9 +972,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             >
               办公室
             </button>
-            <button class="gui-v2-button" data-action="return-v1" type="button" onClick={() => returnToV1()}>
-              {t("return")}
-            </button>
             {props.windowControls}
           </div>
         </header>
@@ -944,15 +980,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <OfficePreview
               client={client()}
               eventSource={eventSource()}
-              project={
-                mode() === "code" && islandScope()
-                  ? {
-                      id: islandScope()!.projectID,
-                      directory: islandScope()!.directory,
-                      directories: islandScope()!.directories,
-                    }
-                  : undefined
-              }
+              currentProject={mode() === "code" && islandScope()
+                ? {
+                    id: islandScope()!.projectID,
+                    title: (codeHome() ? homeSelection()?.project.title : owner()?.title) ?? t("mode.code"),
+                    directory: islandScope()!.directory,
+                    sandboxes: islandScope()!.directories,
+                  }
+                : undefined}
               onClose={closeOffice}
             />
           </Suspense>
@@ -1006,6 +1041,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
+          onReturnToLegacy={() => returnToV1()}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           expanded={railOpen()}
@@ -1075,14 +1111,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             data-home={!route().ownerID || undefined}
             data-reader={(!!route().sessionID && !!owner()) || undefined}
             data-wallpaper={wallpaper() ? "" : undefined}
-            style={
-              wallpaper()
-                ? {
-                    "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
-                    "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
-                  }
-                : undefined
-            }
             class="gui-v2-main"
           >
             <div class="gui-v2-content">
@@ -1104,29 +1132,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                         </div>
                       </div>
                     </Show>
-                    <Show when={resumeTarget()}>
-                      {(target) => (
-                        <section class="gui-v2-resume" data-slot="resume">
-                          <button
-                            type="button"
-                            class="gui-v2-button"
-                            data-action="continue-last"
-                            onClick={() => continueLast(target().place)}
-                          >
-                            <Icon name="arrow-right" />
-                            {t("nav.resume")} <strong>{target().title}</strong>
-                          </button>
-                          <button
-                            type="button"
-                            class="gui-v2-dismiss"
-                            data-action="dismiss-resume"
-                            onClick={() => setResume(undefined)}
-                          >
-                            {t("nav.dismiss")}
-                          </button>
-                        </section>
-                      )}
-                    </Show>
+                    <Show when={!codeHome() || !loaded()}>{resumeControl()}</Show>
                     <Show
                       when={connection().status !== "error"}
                       fallback={
@@ -1211,6 +1217,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={props.chooseDirectory ? folderButton : undefined}
+                                  resumeAction={resumeControl}
+                                  onRefresh={() => startLoad(client()!)}
                                   readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}
                                   rememberFolder={(id, directory) => rememberFolder(props.serverKey, id, directory)}
                                   registerHandoff={registerHandoff}

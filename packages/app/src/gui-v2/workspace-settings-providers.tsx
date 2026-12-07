@@ -5,6 +5,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show
 import { createStore, produce } from "solid-js/store"
 import { headerRow, modelRow, validateCustomProvider, type FormState } from "@/components/dialog-custom-provider-form"
 import { useLanguage } from "@/context/language"
+import { SettingsPanel } from "./workspace-settings-ui"
 import { createModelPreferences } from "./workspace-settings-models"
 import {
   buildProviderSave,
@@ -177,36 +178,40 @@ export function ProvidersSection(props: {
   }
 
   return (
-    <div class="gui-v2-settings-section" data-slot="settings-providers">
-      <div class="gui-v2-settings-section-head">
-        <h3>{language.t("settings.providers.section.connected")}</h3>
+    <SettingsPanel
+      title={language.t("settings.providers.section.connected")}
+      slot="settings-providers"
+      actions={
         <Show when={props.client && !editing() && !connecting()}>
-          <button
-            type="button"
-            class="gui-v2-settings-button"
-            data-action="connect-provider"
-            onClick={() => {
-              setNotice(undefined)
-              setConnecting("select")
-            }}
-          >
-            <Icon name="plus-small" />
-            {oauthT("connect.action")}
-          </button>
-          <button
-            type="button"
-            class="gui-v2-settings-button"
-            data-action="add-provider"
-            onClick={() => {
-              setNotice(undefined)
-              setEditing("new")
-            }}
-          >
-            <Icon name="plus-small" />
-            {language.t("provider.custom.title")}
-          </button>
+          <div class="gui-v2-settings-provider-actions">
+            <button
+              type="button"
+              class="gui-v2-settings-button"
+              data-action="connect-provider"
+              onClick={() => {
+                setNotice(undefined)
+                setConnecting("select")
+              }}
+            >
+              <Icon name="plus-small" />
+              {oauthT("connect.action")}
+            </button>
+            <button
+              type="button"
+              class="gui-v2-settings-button"
+              data-action="add-provider"
+              onClick={() => {
+                setNotice(undefined)
+                setEditing("new")
+              }}
+            >
+              <Icon name="plus-small" />
+              {language.t("provider.custom.title")}
+            </button>
+          </div>
         </Show>
-      </div>
+      }
+    >
       <Show when={notice()}>
         {(value) => (
           <p class="gui-v2-settings-note" data-tone={value().tone} role={value().tone === "warn" ? "alert" : "status"}>
@@ -333,7 +338,7 @@ export function ProvidersSection(props: {
           )}
         </Show>
       </Show>
-    </div>
+    </SettingsPanel>
   )
 }
 
@@ -640,11 +645,11 @@ export function ModelsSection(props: { client?: OpencodeClient }) {
   })
 
   return (
-    <div class="gui-v2-settings-section" data-slot="settings-models">
-      <div class="gui-v2-settings-section-head">
-        <h3>{language.t("settings.models.title")}</h3>
-      </div>
-      <p class="gui-v2-settings-note">{language.t("settings.modern.models.visibility.description")}</p>
+    <SettingsPanel
+      title={language.t("settings.models.title")}
+      description={language.t("settings.modern.models.visibility.description")}
+      slot="settings-models"
+    >
       <Show when={props.client} fallback={<NoClient />}>
         <Show
           when={data.state() === "ready"}
@@ -704,6 +709,6 @@ export function ModelsSection(props: { client?: OpencodeClient }) {
           </Show>
         </Show>
       </Show>
-    </div>
+    </SettingsPanel>
   )
 }

@@ -7,11 +7,11 @@
   height: 100%;
   min-width: 0;
   padding: clamp(17px, 5cqi, 25px);
-  border: 1px solid var(--wb-line);
-  border-radius: 22px;
-  background: var(--wb-surface);
-  color: var(--wb-ink);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  border: 1px solid var(--v2-home-line);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-home-card);
+  color: var(--v2-home-ink);
+  font-size: var(--v2-type-ui);
 }
 
 /* 收起态只是一条指标带，浮起面交给按钮本身，避免双层面框。 */
@@ -34,8 +34,8 @@
 }
 .workbench-home-usage-head h2 {
   margin: 0;
-  font-size: calc(18px * var(--gui-v2-font-scale, 1));
-  font-weight: 650;
+  font-size: var(--v2-type-title);
+  font-weight: 700;
   letter-spacing: -0.025em;
 }
 
@@ -52,18 +52,18 @@
   flex: none;
   gap: 2px;
   padding: 2px;
-  border-radius: 6px;
-  background: var(--wb-soft);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-home-soft);
 }
 
 .workbench-home-segments button {
   padding: 2px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--v2-radius-badge);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   cursor: pointer;
   white-space: nowrap;
@@ -77,7 +77,7 @@
 .workbench-home-segments button[aria-pressed="true"] {
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  font-weight: 530;
+  font-weight: 500;
 }
 
 .workbench-home-segments button:focus-visible,
@@ -95,11 +95,11 @@
   height: 24px;
   flex: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1;
   cursor: pointer;
 }
@@ -131,7 +131,7 @@
 
 .workbench-home-usage-skeleton span {
   height: 16px;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-02);
   animation: workbench-home-pulse 1.6s ease-in-out infinite;
 }
@@ -172,19 +172,31 @@
 .workbench-home-usage-metric > span {
   display: block;
   margin-bottom: 3px;
-  color: var(--wb-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-home-muted);
+  font-size: var(--v2-type-secondary);
 }
 .workbench-home-usage-metric strong {
   display: block;
-  color: var(--wb-ink);
-  font-size: clamp(23px, 7.2cqi, 36px);
-  font-weight: 550;
+  color: var(--v2-home-muted);
+  font-size: var(--v2-type-secondary);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  letter-spacing: -0.055em;
   overflow-wrap: anywhere;
 }
+
+.workbench-home-today-cost strong {
+  color: var(--v2-home-ink);
+  font-size: var(--v2-type-title);
+  line-height: 1.15;
+}
+
+.workbench-home-usage-secondary {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
 .workbench-home-usage-rate {
   display: flex;
   align-items: center;
@@ -218,8 +230,8 @@
   display: block;
   width: 100%;
   height: clamp(6px, 2.1cqi, 10px);
-  border-radius: 2px;
-  background: var(--wb-soft);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-home-soft);
 }
 .workbench-home-heat-week i[data-level="0"] {
   background: light-dark(#f4dce0, #532e3b);
@@ -244,8 +256,7 @@
   gap: 12px 8px;
   min-width: 0;
   padding-top: 15px;
-  border-top: 1px solid var(--wb-line);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  border-top: 1px solid var(--v2-home-line);
 }
 
 .workbench-home-tile {
@@ -258,15 +269,18 @@
 
 /* 四列统计随字号放大后放不下：标签和数值允许折行，不截成省略号。 */
 .workbench-home-tile span {
-  color: var(--wb-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  color: var(--v2-home-muted);
+  font-size: var(--v2-type-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .workbench-home-tile b {
-  color: var(--wb-ink);
-  font-size: calc(17px * var(--gui-v2-font-scale, 1));
-  font-weight: 570;
+  overflow: hidden;
+  color: var(--v2-home-ink);
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -314,7 +328,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 
 .workbench-home-model-row i {
@@ -322,7 +336,7 @@
   width: 8px;
   height: 8px;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
 }
 
 .workbench-home-model-row span {
@@ -336,7 +350,7 @@
   margin-left: auto;
   flex: none;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -344,8 +358,8 @@
   width: 48px;
   flex: none;
   color: var(--v2-text-text-base);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
-  font-weight: 530;
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -360,14 +374,12 @@
   gap: 4px 12px;
   padding: 6px 12px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
-  box-shadow:
-    inset 0 1px 0 var(--v2-alpha-light-10),
-    var(--v2-elevation-floating);
+  box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 
@@ -377,7 +389,7 @@
 
 .workbench-home-usage-compact b {
   color: var(--v2-text-text-base);
-  font-weight: 530;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 

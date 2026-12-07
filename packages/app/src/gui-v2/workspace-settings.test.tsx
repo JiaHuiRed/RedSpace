@@ -81,36 +81,27 @@ function shell(children: () => JSX.Element) {
   )
 }
 
-function mountIsland(expanded: boolean, client?: OpencodeClient) {
-  shell(() => <WorkspaceSettings client={client} expanded={expanded} closeRail={() => {}} />)
+function mountIsland(client?: OpencodeClient) {
+  shell(() => <WorkspaceSettings client={client} closeRail={() => {}} />)
 }
 
-test("the rail foot keeps a settings entry and opens the real V1 sections", async () => {
-  mountIsland(true)
+test("appearance and providers are available from Settings, not separate rail controls", async () => {
+  mountIsland()
   const settings = document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')
   expect(settings).not.toBeNull()
-  expect(document.querySelector(".gui-v2-scheme-strip")).not.toBeNull()
-  expect(document.querySelector('[data-action="rail-providers"]')).not.toBeNull()
+  expect(document.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
 
   settings!.click()
   await Promise.resolve()
   const dialog = document.querySelector<HTMLDialogElement>("dialog.gui-v2-settings")
-  expect(dialog).not.toBeNull()
-  expect(dialog!.open).toBe(true)
-  expect(document.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
-})
-
-test("the collapsed foot exposes settings, providers and the scheme popover", async () => {
-  mountIsland(false)
-  expect(document.querySelector('[data-action="open-settings"]')).not.toBeNull()
-  expect(document.querySelector('[data-action="rail-providers"]')).not.toBeNull()
-  document.querySelector<HTMLButtonElement>('[data-action="rail-scheme"]')!.click()
-  await Promise.resolve()
-  expect(document.querySelector(".gui-v2-rail-scheme-popover")).not.toBeNull()
+  expect(dialog?.open).toBe(true)
+  expect(dialog?.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
+  expect(dialog?.querySelector('[data-section="appearance"]')).not.toBeNull()
+  expect(dialog?.querySelector('[data-section="providers"]')).not.toBeNull()
 })
 
 test("the gui-v2:settings event opens providers with the connect intent", async () => {
-  mountIsland(false)
+  mountIsland()
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "providers", action: "connect" } }))
   await Promise.resolve()
   expect(document.querySelector('[data-section="providers"]')?.getAttribute("aria-current")).toBe("page")
@@ -118,7 +109,7 @@ test("the gui-v2:settings event opens providers with the connect intent", async 
 })
 
 test("the gui-v2:settings event opens the general page that hosts the user avatar", async () => {
-  mountIsland(false)
+  mountIsland()
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
   await Promise.resolve()
   expect(document.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
@@ -154,7 +145,6 @@ test("desktop update checks are explicit and a disabled build cannot install", a
   let installed = 0
   shell(() => (
     <WorkspaceSettings
-      expanded
       closeRail={() => {}}
       checkDesktopUpdate={async () => {
         checked++
@@ -167,7 +157,6 @@ test("desktop update checks are explicit and a disabled build cannot install", a
     />
   ))
   document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
-  console.log("DIALOG HTML:", (document.querySelector("dialog.gui-v2-settings") as HTMLElement)?.innerHTML.slice(0, 700))
   const panel = document.querySelector('[data-slot="desktop-updates"]')!
   expect(checked).toBe(0)
   panel.querySelector("button")!.click()
@@ -187,12 +176,7 @@ async function openSection(section: string) {
 }
 
 test("appearance font controls read the store and write the font settings", async () => {
-  mountIsland(false)
-  // The theme loader enumerates Vite glob results, which do not exist under the
-  // bun test loader; the font rows do not depend on the theme list. Wait one
-  // tick so the bridge's own mount assignment lands before we replace it.
-  await Promise.resolve()
-  workspaceSettingsActions.loadThemes = () => {}
+  mountIsland()
   await openSection("appearance")
 
   const size = document.querySelector<HTMLSelectElement>('[data-action="settings-font-size"]')!
@@ -228,9 +212,7 @@ test("appearance font controls read the store and write the font settings", asyn
 })
 
 test("the gui-v2 font scale follows the stored font size", async () => {
-  mountIsland(false)
-  await Promise.resolve()
-  workspaceSettingsActions.loadThemes = () => {}
+  mountIsland()
   await openSection("appearance")
   const size = document.querySelector<HTMLSelectElement>('[data-action="settings-font-size"]')!
   const current = Number(size.value)
@@ -245,7 +227,7 @@ test("the gui-v2 font scale follows the stored font size", async () => {
 })
 
 test("sound selectors preview once, persist the channel and honor the enabled switch", async () => {
-  mountIsland(false)
+  mountIsland()
   await openSection("general")
   const played: string[] = []
   workspaceSettingsActions.playSound = (id) => played.push(id)
@@ -277,7 +259,7 @@ test("sound selectors preview once, persist the channel and honor the enabled sw
 })
 
 test("release notes can be switched off from the general page", async () => {
-  mountIsland(true)
+  mountIsland()
   document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
   await waitFor(() => !!document.querySelector('[data-action="settings-release-notes"]'))
   const toggle = () => document.querySelector<HTMLInputElement>('[data-action="settings-release-notes"]')!

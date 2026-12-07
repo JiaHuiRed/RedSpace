@@ -45,7 +45,7 @@
   bottom: calc(100% + 6px);
   width: min(280px, calc(100vw - 48px));
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
   pointer-events: none;
@@ -64,7 +64,7 @@
 
 .gui-v2-model-quota-title {
   margin: 0;
-  font-size: calc(11.5px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   color: var(--v2-text-text-muted);
 }
 
@@ -74,7 +74,7 @@
   justify-content: space-between;
   gap: 10px;
   margin: 0;
-  font-size: calc(12.5px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   color: var(--v2-text-text-muted);
 }
 
@@ -85,6 +85,6 @@
 
 .gui-v2-model-quota-note {
   margin: 0;
-  font-size: calc(11.5px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   color: var(--v2-text-text-faint);
 }

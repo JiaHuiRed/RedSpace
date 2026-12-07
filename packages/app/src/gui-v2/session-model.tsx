@@ -290,6 +290,7 @@ export function SessionModelPicker(props: {
     >
       <summary
         data-action="choose-model"
+        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? t("reader.modelDefault")}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
         title={state.model ? `${state.model.providerID} / ${state.model.modelID}` : undefined}
         onMouseEnter={() => {
           setQuotaHint(true)
@@ -410,7 +411,7 @@ export function SessionAgentPicker(props: {
       onToggle={picker.onToggle}
       onKeyDown={picker.onKeyDown}
     >
-      <summary data-action="choose-agent">
+      <summary data-action="choose-agent" aria-label={`${t("reader.agent")}: ${name()}`}>
         <Icon name="sliders" />
         <span class="gui-v2-model-kind">{t("reader.agent")}</span>
         <span class="gui-v2-model-name">{name()}</span>

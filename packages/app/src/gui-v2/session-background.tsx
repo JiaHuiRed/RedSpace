@@ -1,0 +1,137 @@
+import type { BackgroundListResponse, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
+import type { SessionEventSource } from "./session-feed"
+import { guiV2Locale } from "./strings"
+import { WorkspaceInspector } from "./workspace-split"
+
+const copy = {
+  en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent" },
+  zh: { title: "会话后台", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理" },
+  ja: { title: "バックグラウンドタスク", empty: "このセッションにバックグラウンドタスクはありません。", loading: "読み込み中…", error: "タスクを読み込めませんでした。", running: "実行中", completed: "完了", errorStatus: "失敗", cancelled: "キャンセル済み", open: "サブエージェントを表示" },
+}[guiV2Locale]
+
+export function SessionBackground(props: {
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+  busy: boolean
+  source?: SessionEventSource
+}) {
+  const inspector = useContext(WorkspaceInspector)
+  const [open, setOpen] = createSignal(false)
+  const [jobs, setJobs] = createSignal<BackgroundListResponse>()
+  const [failed, setFailed] = createSignal(false)
+  const running = () => jobs()?.filter((job) => job.status === "running").length ?? 0
+  const live = createMemo(() => open() || props.busy || running() > 0)
+  let firstRead = true
+  let root!: HTMLDivElement
+  let trigger!: HTMLButtonElement
+
+  createEffect(() => {
+    // Seed the badge on entry (children can outlive a quiet parent). Keep
+    // polling only while the panel or one of this session's tasks is active.
+    const active = live()
+    if (!firstRead && !active) return
+    firstRead = false
+    const controller = new AbortController()
+    let pending = false
+    async function refresh() {
+      if (pending || controller.signal.aborted) return
+      pending = true
+      try {
+        const result = await props.client.background.list({ directory: props.directory }, {
+          throwOnError: true,
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted) {
+          if (!Array.isArray(result.data)) throw new Error("Invalid background task list")
+          setJobs(result.data.filter((job) =>
+            job.parentSessionID === props.sessionID || (!job.parentSessionID && job.sessionID === props.sessionID),
+          ))
+          setFailed(false)
+        }
+      } catch {
+        if (!controller.signal.aborted) setFailed(true)
+      } finally {
+        pending = false
+      }
+    }
+    void refresh()
+    const timer = active ? setInterval(() => void refresh(), 2000) : undefined
+    onCleanup(() => {
+      if (timer !== undefined) clearInterval(timer)
+      controller.abort()
+    })
+  })
+
+  createEffect(() => {
+    if (!open()) return
+    const pointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root?.contains(event.target)) setOpen(false)
+    }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      setOpen(false)
+      if (root?.contains(document.activeElement)) trigger?.focus()
+    }
+    document.addEventListener("pointerdown", pointer)
+    document.addEventListener("keydown", key)
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", pointer)
+      document.removeEventListener("keydown", key)
+    })
+  })
+
+  return (
+    <div ref={root} class="session-reader-background">
+      <button
+        ref={trigger}
+        type="button"
+        class="reader-accessory-button"
+        data-action="open-session-background"
+        title={copy.title}
+        aria-label={running() ? `${copy.title} · ${copy.running}: ${running()}` : copy.title}
+        aria-expanded={open()}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(!open())}
+      >
+        <Icon name="brain" size="small" />
+        <Show when={running() > 0}><span class="reader-background-count" aria-hidden="true">{running()}</span></Show>
+      </button>
+      <Show when={open()}>
+        <section class="reader-context-popover reader-background-panel" role="dialog" aria-label={copy.title}>
+          <strong>{copy.title}</strong>
+          <Show when={failed()}><p role="status">{copy.error}</p></Show>
+          <Show when={jobs()?.length} fallback={<Show when={!failed()}><p role="status">{jobs() ? copy.empty : copy.loading}</p></Show>}>
+            <ul>
+              <For each={jobs()}>
+                {(job) => (
+                  <li>
+                    <span class="reader-background-job-title">{job.title || job.type}</span>
+                    <span class="reader-background-job-state" data-state={job.status}>
+                      {job.status === "error" ? copy.errorStatus : copy[job.status]}
+                    </span>
+                    <Show when={inspector && props.source && job.parentSessionID === props.sessionID && job.sessionID && job.sessionID !== props.sessionID}>
+                      <button type="button" class="gui-v2-button" onClick={() => {
+                        setOpen(false)
+                        trigger?.focus({ preventScroll: true })
+                        inspector!.child({
+                          directory: props.directory,
+                          parentID: props.sessionID,
+                          childID: job.sessionID!,
+                          source: props.source!,
+                          title: job.title,
+                        })
+                      }}>{copy.open}</button>
+                    </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </section>
+      </Show>
+    </div>
+  )
+}

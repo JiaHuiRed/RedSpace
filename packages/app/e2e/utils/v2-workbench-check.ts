@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test"
+import { openV2RailTool } from "./v2-rail"
 
 // Called only after the desktop driver verifies its isolated sidecar, project and first read receipt.
 export async function checkSessionWorkbench(page: Page) {
@@ -44,7 +45,7 @@ export async function checkSessionWorkbench(page: Page) {
   await settings.locator(".gui-v2-settings-head button").click()
   await expect(reader.locator('article[data-role="user"] .session-reader-role').first()).toHaveText("Workbench fixture")
 
-  await page.locator('[data-action="rail-browser"]').click()
+  await openV2RailTool(page, "browser")
   const pane = page.locator('[data-component="html-preview-pane"]')
   await pane.locator('input[type="file"]').setInputFiles({
     name: "workbench.html",

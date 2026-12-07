@@ -4,7 +4,7 @@
   margin: auto;
   padding: 0;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
 }
 
 .gui-v2-handoff::backdrop {
@@ -20,22 +20,22 @@
   gap: 12px;
   padding: 20px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 30%);
+  box-shadow: var(--v2-elevation-overlay);
 }
 
 .gui-v2-handoff-card h2 {
   margin: 0;
-  font-size: calc(16px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-title);
   font-weight: 600;
 }
 
 .gui-v2-handoff-body {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.6;
 }
 
@@ -43,14 +43,14 @@
   margin: 0;
   padding-inline-start: 18px;
   color: var(--v2-text-text-base);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.7;
 }
 
 .gui-v2-handoff-error {
   margin: 0;
   color: var(--v2-state-fg-danger);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 .gui-v2-handoff-actions {

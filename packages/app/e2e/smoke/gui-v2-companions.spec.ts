@@ -62,6 +62,8 @@ test("creating a companion posts once and opens it", async ({ page }) => {
 
 test("renaming a companion patches once and updates the row", async ({ page }) => {
   const calls: Call[] = []
+  let profileReads = 0
+  const profile = companions[0]!
   await mockRedCodeServer(page, {
     provider: fixture.provider,
     directory: fixture.directory,
@@ -76,8 +78,13 @@ test("renaming a companion patches once and updates the row", async ({ page }) =
   await page.route(
     (url) => url.port === PORT && url.pathname === "/companion/comp_a",
     async (route) => {
-      calls.push({ method: route.request().method(), path: "/companion/comp_a", body: route.request().postDataJSON() })
-      return json(route, { profile: { id: "comp_a", name: "Aster Prime" } })
+      const method = route.request().method()
+      if (method === "GET") {
+        profileReads++
+        return json(route, { profile, user: { name: "You", notes: "" } })
+      }
+      calls.push({ method, path: "/companion/comp_a", body: route.request().postDataJSON() })
+      return json(route, { profile: { ...profile, name: "Aster Prime" } })
     },
   )
 
@@ -85,6 +92,7 @@ test("renaming a companion patches once and updates the row", async ({ page }) =
   const row = page.locator('li[data-entry-id="comp_a"]')
   await expect(row).toContainText("Aster")
   await row.locator('[data-action="companion-menu"]').click()
+  await expect.poll(() => profileReads).toBeGreaterThan(0)
   const input = row.locator('[data-slot="companion-rename-input"]')
   await input.fill("Aster Prime")
   await row.locator('[data-action="companion-rename-save"]').click()

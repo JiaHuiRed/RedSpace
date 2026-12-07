@@ -176,8 +176,24 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         expect(result.models).toEqual([
           { providerID: "test-provider", modelID: "test-model", messages: 1, input: 10, output: 100, cost: 1 },
         ])
-        expect(result.dailyByModel).toEqual([{ day, providerID: "test-provider", modelID: "test-model", output: 100 }])
+        expect(result.dailyByModel).toEqual([{ day, providerID: "test-provider", modelID: "test-model", output: 100, cost: 1 }])
+        expect(result.today).toBe(day)
         expect(result.peakHour).toBe(date.getHours())
+      }),
+    ),
+  )
+
+  it.instance("charges for requests with zero output still appear in the daily model ledger", () =>
+    withSession((sessionID) =>
+      Effect.gen(function* () {
+        const project = yield* projectID
+        SessionUsage.invalidate()
+        const now = Date.now()
+        yield* assistant(sessionID, now, 0, 0.5)
+        const result = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        expect(result.dailyByModel).toEqual([
+          { day: result.today, providerID: "test-provider", modelID: "test-model", output: 0, cost: 0.5 },
+        ])
       }),
     ),
   )

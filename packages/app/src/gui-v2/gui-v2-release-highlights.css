@@ -18,7 +18,7 @@
   max-height: min(430px, calc(100dvh - 40px));
   overflow: hidden;
   border: 1px solid var(--v2-border-border-base, rgba(127, 127, 127, 0.3));
-  border-radius: 14px;
+  border-radius: var(--v2-radius-panel);
   background: var(--v2-background-bg-layer-01, var(--v2-background-bg-base, #fff));
   box-shadow: var(--v2-elevation-floating, 0 18px 48px rgba(0, 0, 0, 0.28));
   outline: none;
@@ -42,15 +42,15 @@
 .gui-v2-release-title {
   margin: 0;
   color: var(--v2-text-text-base);
-  font-size: calc(18px * var(--gui-v2-font-scale, 1));
-  font-weight: 650;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
   line-height: 1.3;
 }
 
 .gui-v2-release-description {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.6;
 }
 
@@ -78,11 +78,11 @@
 .gui-v2-release-hide {
   padding: 3px 2px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-faint, rgba(0, 0, 0, 0.45));
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.4;
   cursor: pointer;
 }
@@ -116,7 +116,7 @@
   display: block;
   width: 12px;
   height: 2px;
-  border-radius: 1px;
+  border-radius: var(--v2-radius-badge);
   background: var(--v2-text-text-faint, rgba(0, 0, 0, 0.28));
   transition:
     width 0.18s ease,

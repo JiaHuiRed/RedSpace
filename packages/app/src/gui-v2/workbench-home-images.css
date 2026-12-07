@@ -13,11 +13,11 @@
   min-height: 28px;
   padding: 3px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 .workbench-home-images-toggle:hover,
@@ -50,9 +50,9 @@
   gap: 5px;
   min-width: 0;
   padding: 6px;
-  border: 1px solid var(--wb-line, var(--v2-border-border-base));
-  border-radius: 12px;
-  background: var(--wb-surface, var(--v2-background-bg-layer-01));
+  border: 1px solid var(--v2-home-line, var(--v2-border-border-base));
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-home-card, var(--v2-background-bg-layer-01));
   color: inherit;
   font: inherit;
   text-align: start;
@@ -68,8 +68,8 @@
   overflow: hidden;
   min-width: 0;
   aspect-ratio: 4 / 3;
-  border-radius: 8px;
-  background: var(--wb-soft, var(--v2-background-bg-layer-02));
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-home-soft, var(--v2-background-bg-layer-02));
   color: var(--v2-text-text-faint);
 }
 .workbench-home-image-frame img {
@@ -81,14 +81,14 @@
 .workbench-home-image-name {
   overflow: hidden;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .workbench-home-image-error {
   padding: 0 6px;
   color: var(--v2-text-text-faint);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   text-align: center;
 }
 .workbench-home-image-spinner {
@@ -116,15 +116,15 @@
   margin: 0;
   padding: 4px 8px;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 .workbench-home-images-message button {
   padding: 2px 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }

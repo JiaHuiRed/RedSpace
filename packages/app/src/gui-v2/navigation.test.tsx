@@ -827,6 +827,11 @@ test("returning to V1 from an immediate home draft records only its locator and 
   await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
   const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
   await waitFor(() => !!editor())
+  const openFallback = () => {
+    document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-section="advanced"]')!.click()
+  }
+  openFallback()
   const draft = "immediate home draft"
   editor()!.value = draft
   editor()!.dispatchEvent(new Event("input", { bubbles: true }))
@@ -843,6 +848,7 @@ test("returning to V1 from an immediate home draft records only its locator and 
   expect(editor()!.value).toBe(draft)
   expect(returns).toBe(0)
 
+  openFallback()
   document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
   await waitFor(() => !!document.querySelector('[data-action="handoff-return"]'))
   document.querySelector<HTMLButtonElement>('[data-action="handoff-return"]')!.click()

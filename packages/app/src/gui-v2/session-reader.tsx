@@ -1,4 +1,4 @@
-import type { Command, MessageVersionGroup, OpencodeClient, Part, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -29,6 +29,7 @@ import type { RegisterHandoff } from "./handoff"
 import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { rewindSuccessor } from "./rewind-window"
+import { RewindConfirm } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
@@ -41,11 +42,12 @@ import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
 import { collectTurnDeliverables, type TurnDeliverable } from "./turn-deliverables"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { SessionQueue } from "./session-queue"
+import { SessionBackground } from "./session-background"
 import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
 import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
-import { createReaderTurns } from "./reader-insights"
+import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
@@ -84,7 +86,8 @@ import {
   shortcutLabel,
   workspaceSendBinding,
 } from "./workspace-shortcuts"
-import { t } from "./strings"
+import { guiV2Locale, t } from "./strings"
+import { sessionStarters } from "./session-starters"
 import "./session-reader.css"
 
 export type SessionReaderProps = {
@@ -364,6 +367,13 @@ export function SessionReader(props: SessionReaderProps) {
         networkGeneration: () => props.desktop?.networkGeneration,
       })
     : EMPTY_FEED
+  const [turnProviders, setTurnProviders] = createSignal<Provider[]>()
+  onMount(() => {
+    if (!liveSessionID) return
+    void loadReaderProviders(props.client, props.directory).then((value) => {
+      if (!disposed) setTurnProviders(value)
+    })
+  })
   const turns = createReaderTurns(() => feed.rows)
   const endings = createMemo(
     () =>
@@ -374,6 +384,7 @@ export function SessionReader(props: SessionReaderProps) {
         }),
       ),
   )
+  const latestEnding = createMemo(() => feed.newer ? undefined : [...endings().keys()].at(-1))
   // 轮次工件与技能面板都只看已加载窗口：不另拉历史，也不依赖 V1 的全局 store。
   const feedParts = createMemo(() => new Map(feed.rows.map((row) => [row.info.id, row.parts] as const)))
   const loadedSkills = createMemo(() => {
@@ -634,11 +645,15 @@ export function SessionReader(props: SessionReaderProps) {
 
   function openPart(row: HTMLElement, id: string) {
     // Search only the reader's own parts and disclosures, never similarly named markup inside Markdown.
-    const part = [...row.querySelectorAll<HTMLElement>(":scope > .session-reader-row-body > [data-part-id]")].find(
-      (el) => el.dataset.partId === id,
-    )
-    if (part?.dataset.slot === "tool")
+    const part = [...row.querySelectorAll<HTMLElement>(
+      ":scope > .session-reader-row-body > [data-part-id], " +
+      ":scope > .session-reader-row-body > .session-reader-tool-group > .session-reader-tool-items > [data-part-id]",
+    )].find((el) => el.dataset.partId === id)
+    if (part?.dataset.slot === "tool") {
+      const group = part.parentElement?.parentElement
+      group?.querySelector<HTMLButtonElement>(':scope > [data-action="toggle-tool-group"][aria-expanded="false"]')?.click()
       part.querySelector<HTMLButtonElement>(':scope > .gui-v2-tool-head > button[aria-expanded="false"]')?.click()
+    }
     return part
   }
 
@@ -937,6 +952,7 @@ export function SessionReader(props: SessionReaderProps) {
     forking?: boolean
     error?: string
   }>({})
+  const [rewindTarget, setRewindTarget] = createSignal<string>()
   const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
   let versionGeneration = 0
 
@@ -1196,7 +1212,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   const messageActions: SessionMessageActions = {
-    revert: (id) => void revertTo(id),
+    revert: (id) => { if (!locked() && !archived()) setRewindTarget(id) },
     reverting: () => rewind.reverting,
     rewindable,
     versions: versionsFor,
@@ -2110,6 +2126,19 @@ export function SessionReader(props: SessionReaderProps) {
     />
   )
 
+  const starterReady = () =>
+    !props.homeContext && !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
+  function pickStarter(text: string) {
+    if (!draftElement || !starterReady() || draftElement.value.trim() || composing) return
+    draftElement.value = text
+    draftVersion++
+    setHasText(true)
+    scheduleDraft(text)
+    flushDraft()
+    draftElement.focus({ preventScroll: true })
+    draftElement.setSelectionRange(text.length, text.length)
+  }
+
   return (
     <section
       data-component="session-reader"
@@ -2172,6 +2201,17 @@ export function SessionReader(props: SessionReaderProps) {
               <div class="session-reader-welcome" data-state="empty">
                 <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                 <p>{t("reader.draftHint")}</p>
+                <Show when={starterReady()}>
+                  <div class="session-reader-starters">
+                    <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
+                      {(starter) => (
+                        <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
+                          {starter.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
             </Show>
             <Show when={hasRows()}>
@@ -2226,7 +2266,7 @@ export function SessionReader(props: SessionReaderProps) {
                               actions={messageActions}
                             />
                             <Show when={ending()}>
-                              {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
+                              {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />}
                             </Show>
                             <Show when={ending()}>
                               <TurnDeliverablesPanel
@@ -2298,6 +2338,17 @@ export function SessionReader(props: SessionReaderProps) {
           />
         </Show>
       </div>
+      <Show when={rewindTarget()} keyed>
+        {(id) => (
+          <RewindConfirm
+            onCancel={() => setRewindTarget(undefined)}
+            onConfirm={() => {
+              setRewindTarget(undefined)
+              if (!archived() && feed.rows.some((row) => row.info.id === id && rewindable(row))) void revertTo(id)
+            }}
+          />
+        )}
+      </Show>
       <Show when={liveSessionID && !archived()}>
         <SessionControls
           client={props.client}
@@ -2322,6 +2373,43 @@ export function SessionReader(props: SessionReaderProps) {
           />
         }
       >
+        <Show when={(liveSessionID && running()) || (props.mode === "code" && !props.homeContext && !archived())}>
+          <div class="session-reader-delivery" data-slot="session-delivery">
+            <Show when={props.mode === "code" && !props.homeContext}>
+              <SkillDeck
+                commands={skillCommands()}
+                loaded={loadedSkills()}
+                canInsert={canInsertSkill()}
+                onInsert={insertSkill}
+              />
+            </Show>
+            <Show when={liveSessionID && running()}>
+              <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+            </Show>
+          </div>
+        </Show>
+        <div class="session-reader-compose-shell">
+          <Show when={props.session && liveSessionID}>
+            <aside class="session-reader-accessories" data-slot="composer-accessories">
+              <ReaderContextUsage
+                client={props.client}
+                directory={props.directory}
+                sessionID={liveSessionID!}
+                session={latestSession()}
+                feed={feed}
+                busy={running()}
+              />
+              <Show when={props.mode === "code"}>
+                <SessionBackground
+                  client={props.client}
+                  directory={props.directory}
+                  sessionID={liveSessionID!}
+                  busy={running()}
+                  source={feed.source}
+                />
+              </Show>
+            </aside>
+          </Show>
         <div
           class="session-reader-composer"
           onDragOver={(e) => {
@@ -2432,15 +2520,7 @@ export function SessionReader(props: SessionReaderProps) {
             <Show when={props.writeAttachment || attachments.files().length || attachments.error()}>
               <ComposerFilesButton files={attachments} canPick={!!props.writeAttachment} />
             </Show>
-            <Show when={props.mode === "code" && !props.homeContext}>
-              <SkillDeck
-                commands={skillCommands()}
-                loaded={loadedSkills()}
-                canInsert={canInsertSkill()}
-                onInsert={insertSkill}
-              />
-            </Show>
-            <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
+            <Show when={props.mode === "code" && !props.homeContext && !liveSessionID && !prepared()}>{soulPicker()}</Show>
             <SessionModelPicker
               client={props.client}
               feed={feed}
@@ -2458,27 +2538,12 @@ export function SessionReader(props: SessionReaderProps) {
                 onSelect={chooseAgent}
               />
             </Show>
-            <Show when={running()}>
-              <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
-            </Show>
-            <Show
-              when={props.session && liveSessionID}
-              fallback={
-                <p class="session-reader-hint">
-                  {workspaceSendBinding() === "enter"
-                    ? t("reader.draft.hint")
-                    : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
-                </p>
-              }
-            >
-              <ReaderContextUsage
-                client={props.client}
-                directory={props.directory}
-                sessionID={liveSessionID!}
-                session={latestSession()}
-                feed={feed}
-                busy={running()}
-              />
+            <Show when={!liveSessionID}>
+              <p class="session-reader-hint">
+                {workspaceSendBinding() === "enter"
+                  ? t("reader.draft.hint")
+                  : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
+              </p>
             </Show>
             <button
               type="button"
@@ -2563,6 +2628,7 @@ export function SessionReader(props: SessionReaderProps) {
               </p>
             )}
           </Show>
+        </div>
         </div>
       </Show>
       <Show when={props.homeContext}>

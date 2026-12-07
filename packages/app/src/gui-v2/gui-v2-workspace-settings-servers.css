@@ -36,7 +36,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--v2-text-text-base);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.4;
 }
 
@@ -50,9 +50,9 @@
   flex: none;
   padding: 1px 6px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   color: var(--v2-text-text-muted);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -65,8 +65,8 @@
 .gui-v2-servers-url {
   overflow: hidden;
   color: var(--v2-text-text-muted);
-  font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, monospace);
+  font-size: var(--v2-type-meta);
   line-height: 1.45;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -88,7 +88,7 @@
   gap: 5px;
   margin-inline-end: 2px;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
 }
 
@@ -123,14 +123,14 @@
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-02);
 }
 
 .gui-v2-servers-form h3 {
   margin: 0;
   color: var(--v2-text-text-base);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 600;
 }
 
@@ -157,7 +157,7 @@
 }
 
 .gui-v2-servers-form [data-action="server-url"] {
-  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, monospace);
 }
 
 @media (max-width: 560px) {

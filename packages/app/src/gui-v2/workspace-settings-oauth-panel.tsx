@@ -616,7 +616,7 @@ export function ProviderConnectOverlay(props: {
 
   return (
     <div class="gui-v2-settings-oauth" data-slot="settings-provider-connect">
-      <header class="gui-v2-settings-section-head">
+      <header class="gui-v2-settings-oauth-head">
         <button
           type="button"
           class="gui-v2-settings-icon-button"

@@ -1,19 +1,26 @@
 import type { Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
 import type { AttentionRequests } from "./workbench-home-data"
 
-export const desks = [
-  { id: "zhiwei", name: "知微", color: "#ded3fc", icon: "✦", duty: "研发" },
-  { id: "karina", name: "敏敏", color: "#80d8c0", icon: "✿", duty: "后勤" },
-  { id: "yuqi", name: "雨琦", color: "#f2b878", icon: "◆", duty: "训练" },
-  { id: "wonyoung", name: "元英", color: "#f1a7c2", icon: "♥", duty: "财务" },
-] as const
-
-export type OfficeDesk = (typeof desks)[number]["id"] | "other"
+type SoulSummary = { id: string; name: string; displayName: string }
+export type OfficeDesk = { id: string; name: string; color: string; icon: string }
 export type OfficeState = "pending" | "busy" | "retry" | "idle" | "unknown"
 
-export function deskFor(session: Session, companionSouls: ReadonlyMap<string, string>): OfficeDesk {
-  const soul = session.mode === "chat" && session.companionID ? companionSouls.get(session.companionID) : session.soul
-  return desks.find((desk) => desk.id === soul)?.id ?? "other"
+const colors = ["#ded3fc", "#80d8c0", "#f2b878", "#f1a7c2", "#a6c6fa", "#d2de8d"]
+const segmenter = new Intl.Segmenter()
+
+export function officeDesks(souls: readonly SoulSummary[]): OfficeDesk[] {
+  return souls.map((soul) => {
+    let hash = 0
+    for (const character of soul.id) hash = (Math.imul(hash, 31) + character.codePointAt(0)!) >>> 0
+    const name = soul.displayName.trim() || soul.name.trim() || soul.id
+    return { id: soul.id, name, color: colors[hash % colors.length]!, icon: [...segmenter.segment(name)][0]!.segment }
+  })
+}
+
+export function deskFor(session: Session, codeIDs: ReadonlySet<string>): string | null {
+  // Chat and deleted/unbound Souls keep their verified links in Other. Don't
+  // infer a current employee from an old session or from a companion's name.
+  return session.mode !== "chat" && session.soul && codeIDs.has(session.soul) ? session.soul : null
 }
 
 export const stateOrder: Record<OfficeState, number> = { pending: 0, busy: 1, retry: 2, idle: 3, unknown: 4 }

@@ -10,25 +10,6 @@
   padding-top: 7px;
   border-top: 1px solid var(--v2-border-border-muted);
 }
-.gui-v2-rail-foot-quick {
-  display: grid;
-  gap: 3px;
-}
-.gui-v2-rail-scheme-anchor {
-  position: relative;
-}
-.gui-v2-rail-scheme-popover {
-  position: absolute;
-  z-index: 12;
-  inset-block-end: 0;
-  inset-inline-start: calc(100% + 6px);
-  width: 176px;
-  padding: 7px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 10px;
-  background: var(--v2-background-bg-layer-02, var(--v2-background-bg-layer-01));
-  box-shadow: var(--v2-elevation-floating, 0 8px 24px #0003);
-}
 .gui-v2-rail-settings {
   margin-top: 2px;
 }
@@ -36,13 +17,8 @@
   display: flex;
   gap: 3px;
   padding: 3px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-overlay-simple-overlay-hover);
-}
-.gui-v2-scheme-strip[data-orientation="vertical"] {
-  flex-direction: column;
-  background: none;
-  padding: 0;
 }
 .gui-v2-scheme-strip button {
   display: inline-flex;
@@ -53,17 +29,13 @@
   min-height: 27px;
   padding: 2px 4px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   white-space: nowrap;
   cursor: pointer;
-}
-.gui-v2-scheme-strip[data-orientation="vertical"] button {
-  justify-content: flex-start;
-  padding-inline: 8px;
 }
 .gui-v2-scheme-strip button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
@@ -94,23 +66,14 @@
 }
 
 .gui-v2-settings {
-  width: min(720px, calc(100vw - 24px));
-  max-height: min(600px, calc(100dvh - 32px));
+  width: min(920px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 16px;
-  /* 浮层透出背后的界面，磨砂才有内容可糊；再压一层环境光防止纯色背景下糊成一块。 */
-  background:
-    radial-gradient(120% 40% at 12% 0%, rgba(168, 196, 255, 0.12), transparent 68%),
-    radial-gradient(110% 36% at 92% 100%, rgba(214, 176, 255, 0.1), transparent 70%),
-    color-mix(in srgb, var(--v2-background-bg-layer-01) 90%, transparent);
-  backdrop-filter: blur(22px) saturate(165%);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-base);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 0 0 1px rgba(255, 255, 255, 0.04),
-    0 24px 80px #0006,
-    0 0 64px rgba(176, 196, 255, 0.12);
+  box-shadow: var(--v2-elevation-overlay);
 }
 .gui-v2-settings::backdrop {
   background: color-mix(in srgb, #14121d 62%, transparent);
@@ -126,13 +89,13 @@
 .gui-v2-settings-head h2 {
   flex: 1;
   margin: 0;
-  font-size: calc(15px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   font-weight: 600;
 }
 .gui-v2-settings-layout {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr);
-  height: min(470px, 62dvh);
+  height: min(680px, 80dvh);
   min-height: 0;
 }
 .gui-v2-settings-nav {
@@ -145,6 +108,25 @@
   background: var(--v2-overlay-simple-overlay-hover);
   overflow-y: auto;
 }
+/* The same blue, lilac and rose as the workbench rail, over the settings
+   surface. Static color only: the dialog already blurs its backdrop. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  .gui-v2-settings-nav {
+    --settings-rail-blue: light-dark(#a8c4ff70, #a8c4ff2c);
+    --settings-rail-lilac: light-dark(#d6b0ff60, #d6b0ff26);
+    --settings-rail-rose: light-dark(#ffc4d668, #ffc4d62a);
+    background-image:
+      radial-gradient(120% 43% at 9% 0%, var(--settings-rail-blue), transparent),
+      radial-gradient(120% 46% at 94% 48%, var(--settings-rail-lilac), transparent),
+      radial-gradient(130% 45% at 24% 100%, var(--settings-rail-rose), transparent);
+  }
+
+  @media (max-width: 560px) {
+    .gui-v2-settings-nav {
+      background-image: linear-gradient(100deg, var(--settings-rail-blue), var(--settings-rail-lilac), var(--settings-rail-rose));
+    }
+  }
+}
 .gui-v2-settings-nav button {
   display: flex;
   align-items: center;
@@ -153,11 +135,11 @@
   min-height: 32px;
   padding: 5px 8px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   text-align: start;
   cursor: pointer;
 }
@@ -180,41 +162,11 @@
   overflow-y: auto;
   padding: 16px clamp(12px, 2.4vw, 24px) 24px;
 }
-.gui-v2-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.gui-v2-settings-section h3 {
-  margin: 0 0 2px;
-  font-size: calc(16px * var(--gui-v2-font-scale, 1));
-  font-weight: 620;
-}
-.gui-v2-settings-section-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.gui-v2-settings-section-head h3 {
-  flex: 1;
-  margin: 0;
-}
-.gui-v2-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 0;
-  border-top: 1px solid var(--v2-border-border-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
-}
 .gui-v2-settings-field {
   display: grid;
   gap: 5px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-settings-field > span:first-child {
   color: var(--v2-text-text-muted);
@@ -228,19 +180,19 @@
   min-width: 0;
   padding: 6px 9px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-settings-field input[aria-invalid="true"] {
-  border-color: var(--v2-text-text-critical, #d95a5a);
+  border-color: var(--v2-state-fg-danger);
 }
 .gui-v2-settings-field small[role="alert"],
 .gui-v2-settings-pair small[role="alert"] {
-  color: var(--v2-text-text-critical, #d95a5a);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-state-fg-danger);
+  font-size: var(--v2-type-meta);
 }
 .gui-v2-settings-range {
   display: flex;
@@ -249,12 +201,12 @@
 }
 .gui-v2-settings-range input {
   flex: 1;
-  accent-color: var(--v2-blue-500, #0445e6);
+  accent-color: var(--v2-background-bg-accent);
 }
 .gui-v2-settings-range output {
   min-width: 34px;
   text-align: end;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   color: var(--v2-text-text-muted);
 }
 /* Manual font entry: the family name input takes the row, the "default" button
@@ -277,56 +229,29 @@
 .gui-v2-settings-hint {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.6;
 }
 .gui-v2-settings-note {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.6;
 }
 .gui-v2-settings-note[data-tone="warn"] {
-  color: var(--v2-text-text-critical, #d95a5a);
+  color: var(--v2-state-fg-danger);
 }
 .gui-v2-settings-note[data-tone="ok"] {
-  color: var(--v2-state-fg-info, #0a7a32);
-}
-.gui-v2-settings-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 5px 10px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
-  background: var(--v2-background-bg-layer-01);
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  cursor: pointer;
-}
-.gui-v2-settings-button:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-}
-.gui-v2-settings-button[data-tone="primary"] {
-  border-color: transparent;
-  background: var(--v2-text-text-base);
-  color: var(--v2-background-bg-layer-01);
-  font-weight: 600;
-}
-.gui-v2-settings-button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  color: var(--v2-state-fg-success);
 }
 .gui-v2-settings-link {
   padding: 2px 4px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--v2-radius-badge);
   background: none;
-  color: var(--v2-state-fg-info, #0445e6);
+  color: var(--v2-workbench-action);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 .gui-v2-settings-link:hover {
@@ -340,7 +265,7 @@
   flex: none;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   cursor: pointer;
@@ -366,8 +291,8 @@
   gap: 8px;
   min-width: 0;
   padding: 6px 8px;
-  border-radius: 7px;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  border-radius: var(--v2-radius-control);
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-settings-provider-list li:hover {
   background: var(--v2-overlay-simple-overlay-hover);
@@ -381,7 +306,7 @@
 }
 .gui-v2-settings-provider-list small {
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
 }
 .gui-v2-settings-provider-icon {
@@ -400,12 +325,12 @@
   margin: 0;
   padding: 10px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 9px;
+  border-radius: var(--v2-radius-control);
 }
 .gui-v2-settings-models legend {
   padding: 0 4px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-settings-pair {
   display: grid;
@@ -415,11 +340,6 @@
 }
 .gui-v2-settings-pair small {
   grid-column: 1 / -1;
-}
-.gui-v2-settings-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 .gui-v2-settings-avatar-row {
   display: flex;
@@ -451,7 +371,7 @@
   width: 34px;
   height: 27px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 5px;
+  border-radius: var(--v2-radius-badge);
 }
 .gui-v2-settings-model-groups {
   display: grid;
@@ -462,7 +382,7 @@
   align-items: center;
   gap: 7px;
   margin: 0 0 4px;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 600;
 }
 .gui-v2-settings-check {
@@ -470,15 +390,15 @@
   align-items: center;
   gap: 8px;
   padding: 4px 6px;
-  border-radius: 6px;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  border-radius: var(--v2-radius-control);
+  font-size: var(--v2-type-ui);
   overflow-wrap: anywhere;
 }
 .gui-v2-settings-check:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
 .gui-v2-settings-check input {
-  accent-color: var(--v2-blue-500, #0445e6);
+  accent-color: var(--v2-background-bg-accent);
   flex: none;
 }
 @media (max-width: 560px) {
@@ -502,11 +422,6 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
   }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .gui-v2-rail-scheme-popover {
-    background: var(--v2-background-bg-layer-01);
-  }
-}
 
 /* 设置面板：V2 自己的排版，左标题、右控件，行间细线分隔，不用卡片堆叠。 */
 .gui-v2-settings-panel {
@@ -516,9 +431,26 @@
   max-width: 720px;
 }
 
+.gui-v2-settings-panel + .gui-v2-settings-panel {
+  margin-block-start: 24px;
+}
+
+.gui-v2-settings-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.gui-v2-settings-panel-body {
+  display: grid;
+  gap: 12px;
+}
+
 .gui-v2-settings-panel-head h2 {
   margin: 0;
-  font-size: calc(16px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-title);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -528,7 +460,7 @@
   margin: 6px 0 0;
   max-width: 62ch;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.55;
 }
 
@@ -540,7 +472,7 @@
 
 .gui-v2-settings-group-head h3 {
   margin: 0;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: none;
@@ -550,7 +482,7 @@
 .gui-v2-settings-group-head p {
   margin: 4px 0 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -558,7 +490,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   overflow: hidden;
 }
 
@@ -584,13 +516,13 @@
 }
 
 .gui-v2-settings-row-label {
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.4;
   color: var(--v2-text-text-base);
 }
 
 .gui-v2-settings-row-hint {
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.45;
   color: var(--v2-text-text-muted);
 }
@@ -599,32 +531,65 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: none;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
   max-width: 55%;
+}
+
+.gui-v2-settings-row-control > :is(input[type="text"], select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-settings-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .gui-v2-settings-row-control {
+    max-width: 100%;
+  }
 }
 
 .gui-v2-settings-row-value {
   overflow: hidden;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .gui-v2-settings-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .gui-v2-settings-button:hover:not(:disabled) {
   background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-button[data-tone="primary"] {
+  border-color: transparent;
+  background: var(--v2-text-text-base);
+  color: var(--v2-background-bg-layer-01);
+  font-weight: 600;
+}
+
+.gui-v2-settings-button[data-tone="primary"]:hover:not(:disabled) {
+  background: var(--v2-text-text-muted);
 }
 
 .gui-v2-settings-button[data-tone="quiet"] {
@@ -642,11 +607,11 @@
   min-width: 110px;
   padding: 4px 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   color: inherit;
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-settings-input {
@@ -657,10 +622,10 @@
   padding: 2px 7px;
   border: 1px solid var(--v2-border-border-base);
   border-bottom-width: 2px;
-  border-radius: 5px;
+  border-radius: var(--v2-radius-badge);
   background: var(--v2-background-bg-layer-01);
-  font-family: var(--font-family-mono, ui-monospace, monospace);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-family: ui-monospace, monospace;
+  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-settings-panel[data-slot="settings-keys"] > .gui-v2-settings-panel-body {
@@ -675,11 +640,11 @@
   min-height: 30px;
   padding: 2px 5px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 
@@ -707,17 +672,17 @@
 .gui-v2-settings-error {
   margin: 0;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-settings-empty {
   margin: 0;
   padding: 12px 14px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-settings-empty-row {
@@ -733,7 +698,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
 }
 
 .gui-v2-settings-actions {
@@ -741,7 +706,7 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 14px;
-  border-top: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.08));
+  border-top: 1px solid var(--v2-border-border-base);
 }
 
 /* 伙伴卡片：头像区换图、主区域开目录、角落进对话。悬停轻微抬起，不做位移动画。 */
@@ -766,9 +731,9 @@
   gap: 10px;
   height: 100%;
   padding: 26px 18px 18px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.1));
-  border-radius: 16px;
-  background: var(--surface-raised-base, rgba(255, 255, 255, 0.72));
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
   transition:
     transform 180ms ease,
     box-shadow 180ms ease,
@@ -777,12 +742,12 @@
 
 .gui-v2-companion-card:hover {
   transform: translateY(-2px);
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.18));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
+  border-color: var(--v2-border-border-strong);
+  box-shadow: var(--v2-elevation-raised);
 }
 
 .gui-v2-companion-card:focus-within {
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.2));
+  border-color: var(--v2-border-border-strong);
 }
 
 .gui-v2-companion-card-avatar {
@@ -791,11 +756,11 @@
   width: 72px;
   height: 72px;
   padding: 0;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.08));
+  border: 1px solid var(--v2-border-border-base);
   border-radius: 50%;
   overflow: hidden;
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.04));
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.45));
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-muted);
   font-size: calc(22px * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   cursor: pointer;
@@ -809,7 +774,7 @@
 }
 
 .gui-v2-companion-card-avatar:hover:not(:disabled) {
-  border-color: var(--border-strong-base, rgba(0, 0, 0, 0.24));
+  border-color: var(--v2-border-border-strong);
 }
 
 .gui-v2-companion-card-avatar:disabled {
@@ -833,10 +798,10 @@
 }
 
 .gui-v2-companion-card-name {
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 600;
   line-height: 1.35;
-  color: var(--text-strong-base, rgba(0, 0, 0, 0.86));
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-companion-card-intro {
@@ -844,9 +809,9 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.52));
+  color: var(--v2-text-text-muted);
   word-break: break-all;
 }
 
@@ -854,11 +819,11 @@
   margin-top: auto;
   padding: 3px 10px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: transparent;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
   opacity: 0;
   transition: opacity 180ms ease;
@@ -870,8 +835,8 @@
 }
 
 .gui-v2-companion-card-chat:hover {
-  border-color: var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  color: var(--text-strong-base, rgba(0, 0, 0, 0.8));
+  border-color: var(--v2-border-border-base);
+  color: var(--v2-text-text-base);
 }
 
 @media (hover: none) {
@@ -882,8 +847,8 @@
 
 .gui-v2-companion-card-error {
   margin: 0;
-  color: var(--text-critical-base, #b42318);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-state-fg-danger);
+  font-size: var(--v2-type-meta);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -894,5 +859,199 @@
 
   .gui-v2-companion-card:hover {
     transform: none;
+  }
+}
+
+/* Grouped Settings navigation and its local search. */
+.gui-v2-settings-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(44%, 260px);
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-settings-search:focus-within {
+  border-color: var(--v2-border-border-focus);
+  outline: 1px solid var(--v2-border-border-focus);
+}
+
+.gui-v2-settings-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-ui);
+}
+
+.gui-v2-settings-search [data-component="icon"],
+.gui-v2-settings-nav button > svg {
+  flex: none;
+}
+
+.gui-v2-settings-nav-group:not(:first-child) {
+  margin-block-start: 8px;
+}
+
+.gui-v2-settings-nav-group h3 {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+}
+
+.gui-v2-settings-search-results h3 {
+  margin: 0 0 10px;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+}
+
+.gui-v2-settings-search-results ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gui-v2-settings-search-results button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-ui);
+  text-align: start;
+  cursor: pointer;
+}
+
+.gui-v2-settings-search-results button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-search-results small {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}
+
+/* The chips show a miniature of the current light/dark variant. */
+.gui-v2-theme-gallery {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.gui-v2-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gui-v2-theme-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.gui-v2-theme-card:hover {
+  border-color: var(--v2-border-border-focus);
+}
+
+.gui-v2-theme-card[aria-pressed="true"] {
+  border-color: var(--v2-workbench-brand);
+  background: var(--v2-workbench-brand-wash);
+  font-weight: 600;
+}
+
+.gui-v2-theme-name {
+  padding-inline: 2px;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-theme-sample {
+  position: relative;
+  display: block;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-background-bg-base);
+}
+
+.gui-v2-theme-sample i,
+.gui-v2-theme-sample b,
+.gui-v2-theme-sample em {
+  position: absolute;
+  display: block;
+  border-radius: var(--v2-radius-badge);
+}
+
+.gui-v2-theme-sample i {
+  inset: 4px 72% 4px 4px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-theme-sample b {
+  inset: 10px 8% 20px 34%;
+  background: var(--v2-text-text-muted);
+  opacity: 0.26;
+}
+
+.gui-v2-theme-sample em {
+  inset: 28px auto 8px 34%;
+  inline-size: 22%;
+  background: var(--settings-sample-accent, var(--v2-background-bg-accent));
+}
+
+.gui-v2-theme-gallery > button {
+  justify-self: start;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gui-v2-settings-search {
+    width: min(58%, 240px);
+  }
+
+  .gui-v2-settings-nav-group {
+    display: flex;
+    flex: none;
+  }
+
+  .gui-v2-settings-nav-group:not(:first-child) {
+    margin-block-start: 0;
+    padding-inline-start: 3px;
+    border-inline-start: 1px solid var(--v2-border-border-muted);
+  }
+
+  .gui-v2-settings-nav-group h3 {
+    display: none;
   }
 }

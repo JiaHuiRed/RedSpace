@@ -12,6 +12,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
+import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
@@ -36,6 +37,10 @@ const local = {
     profile: "Edit your profile",
     openChild: "Open subagent",
     openHtml: "Preview HTML",
+    tools: (n: number) => n === 1 ? "1 tool" : `${n} tools`,
+    reads: (n: number) => `Reads: ${n}`,
+    edits: (n: number) => `Edits: ${n}`,
+    failures: (n: number) => `Failed: ${n}`,
   },
   zh: {
     image: "图片",
@@ -48,6 +53,10 @@ const local = {
     profile: "编辑我的头像和显示名",
     openChild: "查看子代理",
     openHtml: "预览网页",
+    tools: (n: number) => `${n} 个工具`,
+    reads: (n: number) => `读取 ${n} 次`,
+    edits: (n: number) => `改动 ${n} 次`,
+    failures: (n: number) => `${n} 个失败`,
   },
   ja: {
     image: "画像",
@@ -60,10 +69,17 @@ const local = {
     profile: "プロフィールを編集",
     openChild: "サブエージェントを表示",
     openHtml: "HTML をプレビュー",
+    tools: (n: number) => `ツール ${n} 件`,
+    reads: (n: number) => `読み取り ${n} 回`,
+    edits: (n: number) => `変更 ${n} 回`,
+    failures: (n: number) => `失敗 ${n} 件`,
   },
-} satisfies Record<GuiV2Locale, Record<string, string>>
+} satisfies Record<GuiV2Locale, Record<string, string | ((count: number) => string)>>
 
-function text(key: keyof (typeof local)["en"]) {
+type LocalStrings = (typeof local)["en"]
+type LocalTextKey = { [K in keyof LocalStrings]: LocalStrings[K] extends string ? K : never }[keyof LocalStrings]
+
+function text(key: LocalTextKey) {
   return local[guiV2Locale][key]
 }
 
@@ -425,6 +441,7 @@ function ToolFold(props: {
     <div class="session-reader-fold" data-slot="tool" data-part-id={props.part.id} data-status={status()}>
       <div class="gui-v2-tool-head">
         <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
+          <ToolGlyph tool={props.part.tool} />
           <span class="session-reader-tool-name">{props.part.tool}</span>
           <Show when={title()}>
             <span class="session-reader-tool-title">{title()}</span>
@@ -434,9 +451,9 @@ function ToolFold(props: {
               {t("reader.tool.attachments")}: {attachments().length}
             </span>
           </Show>
-          <span class="session-reader-status" data-status={status()}>
-            {statusLabel(status())}
-          </span>
+          <Show when={status() !== "completed"}>
+            <span class="session-reader-status" data-status={status()}>{statusLabel(status())}</span>
+          </Show>
           <span class="session-reader-chevron" aria-hidden="true">
             ▸
           </span>
@@ -612,6 +629,73 @@ function PartBlock(props: {
   }
 }
 
+// Group consecutive visible tools within a message; keep message/part IDs intact
+// for paging, virtual scroll height, attachment references and search targets.
+function groupMessageParts(parts: readonly Part[]) {
+  const order: string[] = []
+  const blocks = new Map<string, Part[]>()
+  let run: ToolPart[] | undefined
+  for (const part of parts) {
+    if (part.type === "tool" && run) {
+      run.push(part)
+      continue
+    }
+    order.push(part.id)
+    if (part.type === "tool") {
+      run = [part]
+      blocks.set(part.id, run)
+    } else {
+      run = undefined
+      blocks.set(part.id, [part])
+    }
+  }
+  return { order, blocks }
+}
+
+const FILE_EDIT_TOOLS = new Set(["apply_patch", "edit", "write", "multiedit"])
+
+function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (part: ToolPart) => ReturnType<typeof PartBlock>; view?: SessionViewState }) {
+  const group = foldState(props.view, `tool-group:${props.id}`, false)
+  const bundled = () => props.parts.length > 1
+  const labels = () => local[guiV2Locale]
+  const counts = createMemo(() => {
+    let reads = 0
+    let edits = 0
+    let failures = 0
+    for (const part of props.parts) {
+      if (part.state.status === "error") failures++
+      if (part.state.status !== "completed") continue
+      if (part.tool === "read") reads++
+      if (FILE_EDIT_TOOLS.has(part.tool)) edits++
+    }
+    return { reads, edits, failures }
+  })
+  return (
+    <div class="session-reader-tool-group" data-slot="tool-group" data-grouped={bundled() ? "" : undefined}>
+      <Show when={bundled()}>
+        <button
+          type="button"
+          class="session-reader-toggle session-reader-tool-summary"
+          data-action="toggle-tool-group"
+          aria-expanded={group.open()}
+          onClick={group.toggle}
+        >
+          <span class="session-reader-chevron" aria-hidden="true">▸</span>
+          <strong>{labels().tools(props.parts.length)}</strong>
+          <Show when={counts().reads}><span>· {labels().reads(counts().reads)}</span></Show>
+          <Show when={counts().edits}><span>· {labels().edits(counts().edits)}</span></Show>
+          <Show when={counts().failures}>
+            <span class="session-reader-tool-failures" data-slot="tool-group-failures">{labels().failures(counts().failures)}</span>
+          </Show>
+        </button>
+      </Show>
+      <div class="session-reader-tool-items" hidden={bundled() && !group.open()}>
+        <For each={props.parts}>{props.render}</For>
+      </div>
+    </div>
+  )
+}
+
 export type SessionVersionNav = { index: number; count: number; prev: () => void; next: () => void }
 
 // 行级会话动作由阅读器提供：回滚会改工作树，切版本会换分支，组件只发意图。
@@ -649,6 +733,18 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
     </Show>
   )
   const parts = createMemo(() => props.row.parts.filter((part) => visible(part, user())))
+  const blocks = createMemo(() => groupMessageParts(parts()))
+  const renderPart = (part: Part) => (
+    <PartBlock
+      part={part}
+      info={props.row.info}
+      client={props.client}
+      directory={props.directory}
+      sessionID={props.sessionID}
+      view={props.view}
+      source={props.source}
+    />
+  )
   // 未送达的用户消息：queued 等本轮结束，steer 等下一步；pending_steer 是忙碌引导的
   // 待领取形态，对读者与 steer 同义。送达后不再标记，与普通消息一致。
   const undelivered = createMemo(() => {
@@ -763,18 +859,16 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
           </Show>
         </header>
         <div class="session-reader-row-body">
-          <For each={parts()}>
-            {(part) => (
-              <PartBlock
-                part={part}
-                info={props.row.info}
-                client={props.client}
-                directory={props.directory}
-                sessionID={props.sessionID}
-                view={props.view}
-                source={props.source}
-              />
-            )}
+          <For each={blocks().order}>
+            {(id) => {
+              const items = () => blocks().blocks.get(id) ?? []
+              const tool = () => items()[0]?.type === "tool"
+              return (
+                <Show when={tool()} fallback={<Show when={items()[0]} keyed>{renderPart}</Show>}>
+                  <ToolGroup parts={items() as ToolPart[]} id={id} render={renderPart} view={props.view} />
+                </Show>
+              )
+            }}
           </For>
           <Show when={error()}>
             {(message) => (

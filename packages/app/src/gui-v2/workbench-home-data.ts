@@ -1,3 +1,5 @@
+import { codeGreetings } from "@/i18n/code-greetings"
+import { codeGreetingKeys, greetingBucket } from "@/utils/greeting"
 import type {
   Event,
   OpencodeClient,
@@ -231,6 +233,30 @@ export function sumCostCNY(usage: Usage, currencies: CurrencyDirectory) {
   }, 0)
 }
 
+/** Use the server's calendar date and its per-model records. Older services
+ * omit these fields; in that case the overview keeps its labelled range total. */
+export function todayCostCNY(usage: Usage, currencies: CurrencyDirectory) {
+  if (!usage.today || !Array.isArray(usage.dailyByModel) || !Array.isArray(usage.daily)) return
+  const day = usage.daily.find((item) => item.day === usage.today)
+  if (!day || day.cost === 0) return 0
+  if (!Number.isFinite(day.cost)) return
+  let raw = 0
+  let total = 0
+  for (const item of usage.dailyByModel) {
+    if (item.day !== usage.today) continue
+    if (item.cost === undefined || !Number.isFinite(item.cost)) return
+    if (!item.cost) continue
+    const model = currencies.get(item.providerID)?.[item.modelID]
+    if (!model) return
+    const currency = model.cost?.currency ?? "USD"
+    if (currency !== "USD" && currency !== "CNY") return
+    raw += item.cost
+    total += currency === "CNY" ? item.cost : item.cost * USD_TO_CNY
+  }
+  if (Math.abs(day.cost - raw) > Math.max(1, day.cost) * 1e-9) return
+  return total
+}
+
 export function readHomePlace(serverKey: string) {
   try {
     if (typeof localStorage === "undefined") return
@@ -321,8 +347,15 @@ const LABELS = {
     openFolder: "打开文件夹…",
     folderError: "无法在这个目录建立工作区。",
     noProject: "还没有可用项目",
+    openFolderAction: "打开文件夹",
     noProjectHint: "打开一个 Git 项目或文件夹，第一句话会创建在它下面。",
-    greetings: ["早，今天先动哪一块？", "中午好，先吃饭。", "下午好，接着来。", "晚上好，收个尾？", "夜深了，慢慢来。"],
+    greetings: {
+      morning: "早，今天先动哪一块？",
+      noon: "中午好，先吃饭。",
+      afternoon: "下午好，接着来。",
+      evening: "晚上好，收个尾？",
+      night: "夜深了，慢慢来。",
+    },
     archiveTab: "已归档",
     archiveAction: "归档",
     restoreAction: "恢复",
@@ -338,6 +371,7 @@ const LABELS = {
     idle: "空闲",
     emptyList: "暂无会话",
     today: "今天",
+    todayCost: "今日花费",
     yesterday: "昨天",
     listError: "会话列表读取失败。",
     noMatches: "没有匹配的会话。",
@@ -383,14 +417,15 @@ const LABELS = {
     openFolder: "Open folder…",
     folderError: "Could not create a workspace in that folder.",
     noProject: "No project yet",
+    openFolderAction: "Open folder",
     noProjectHint: "Open a Git project or folder; your first message will be created there.",
-    greetings: [
-      "Morning. What should we pick up first?",
-      "Noon. Eat something first.",
-      "Afternoon. Let's keep going.",
-      "Evening. Shall we wrap this up?",
-      "Late night. Take it slow.",
-    ],
+    greetings: {
+      morning: "Morning. What should we pick up first?",
+      noon: "Noon. Eat something first.",
+      afternoon: "Afternoon. Let's keep going.",
+      evening: "Evening. Shall we wrap this up?",
+      night: "Late night. Take it slow.",
+    },
     archiveTab: "Archived",
     archiveAction: "Archive",
     restoreAction: "Restore",
@@ -406,6 +441,7 @@ const LABELS = {
     idle: "Idle",
     emptyList: "Nothing here",
     today: "Today",
+    todayCost: "Spent today",
     yesterday: "Yesterday",
     listError: "Could not read the session list.",
     noMatches: "No matching sessions.",
@@ -451,14 +487,15 @@ const LABELS = {
     openFolder: "フォルダーを開く…",
     folderError: "このフォルダーではワークスペースを作れません。",
     noProject: "利用できるプロジェクトがありません",
+    openFolderAction: "フォルダーを開く",
     noProjectHint: "Git プロジェクトかフォルダーを開くと、最初のメッセージがその下に作成されます。",
-    greetings: [
-      "おはよう。今日はどれから始めますか？",
-      "お昼です。先にご飯を。",
-      "こんにちは。続きを進めましょう。",
-      "こんばんは。そろそろ締めますか？",
-      "夜も更けました。ゆっくりいきましょう。",
-    ],
+    greetings: {
+      morning: "おはよう。今日はどれから始めますか？",
+      noon: "お昼です。先にご飯を。",
+      afternoon: "こんにちは。続きを進めましょう。",
+      evening: "こんばんは。そろそろ締めますか？",
+      night: "夜も更けました。ゆっくりいきましょう。",
+    },
     archiveTab: "アーカイブ",
     archiveAction: "保管",
     restoreAction: "戻す",
@@ -474,6 +511,7 @@ const LABELS = {
     idle: "待機中",
     emptyList: "ここにはありません",
     today: "今日",
+    todayCost: "今日の費用",
     yesterday: "昨日",
     listError: "セッション一覧を読み込めませんでした。",
     noMatches: "一致するセッションがありません。",
@@ -515,17 +553,9 @@ export function intlLocale(locale: GuiV2Locale) {
   return locale === "zh" ? "zh-CN" : locale === "ja" ? "ja-JP" : "en-US"
 }
 
-export function greetingFor(locale: GuiV2Locale, hour: number) {
-  const labels = workbenchLabels(locale)
-  const index =
-    hour >= 5 && hour < 11
-      ? 0
-      : hour >= 11 && hour < 13
-        ? 1
-        : hour >= 13 && hour < 18
-          ? 2
-          : hour >= 18 && hour < 23
-            ? 3
-            : 4
-  return labels.greetings[index] ?? labels.greetings[0]
+export function greetingFor(locale: GuiV2Locale, hour: number, roll = Math.random()) {
+  const keys = codeGreetingKeys(hour)
+  const index = Math.floor(roll * (keys.length + 1))
+  if (index === keys.length) return workbenchLabels(locale).greetings[greetingBucket(hour)]
+  return codeGreetings[locale][keys[index] ?? keys[0]!]
 }

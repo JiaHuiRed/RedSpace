@@ -30,7 +30,9 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   // 等首页目标加载完再点，与真实使用一致；此刻 scope 已经稳定。
   await expect(page.locator("[data-home-project]")).toBeVisible()
   await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
-  await page.locator('[data-action="rail-flight"]').click()
+  const flight = page.locator('[data-action="rail-flight"]')
+  if (!(await flight.isVisible())) await page.locator('[aria-controls="gui-v2-rail-details"]').click()
+  await flight.click()
   const pane = page.locator('[data-slot="flight-recorder-scroll"]')
   await expect(pane).toBeVisible()
   // 面板按当前目录取数，不是服务端默认实例。

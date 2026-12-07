@@ -11,6 +11,7 @@ import {
   readerLastCache,
   readerQuotaPeak,
   readerQuotaWindows,
+  readerTurnCost,
   readerTurnEndingAt,
   readerTurnStats,
 } from "./reader-insights"
@@ -347,4 +348,20 @@ test("provider catalog is reused inside its TTL and failures are retried", async
   expect(await loadReaderProviders(failingClient, directory)).toBeUndefined()
   expect(await loadReaderProviders(failingClient, directory)).toBeUndefined()
   expect(failing).toBe(2)
+})
+
+test("turn cost keeps the recorded currencies separate and never guesses a missing model", () => {
+  const [turn] = buildReaderTurns([
+    user("request", 1, "run"),
+    assistant({ id: "a", parentID: "request", created: 2, completed: 3, modelID: "cny" }),
+    assistant({ id: "b", parentID: "request", created: 4, completed: 5, modelID: "usd", finish: "stop" }),
+  ])
+  const paid = {
+    ...turn!,
+    assistants: turn!.assistants.map((step, i) => ({ ...step, cost: i + 1 })),
+  }
+  const catalog = [{ id: "provider-x", models: { usd: { cost: {} }, cny: { cost: { currency: "CNY" } } } }] as unknown as Provider[]
+  expect(readerTurnCost(paid, catalog)).toEqual({ cny: 1, usd: 2 })
+  expect(readerTurnCost({ ...paid, complete: false }, catalog)).toBeUndefined()
+  expect(readerTurnCost(paid, [])).toBeUndefined()
 })

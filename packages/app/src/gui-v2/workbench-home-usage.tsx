@@ -24,6 +24,7 @@ import {
   loadHomeUsage,
   readHomeUsageCollapsed,
   sumCostCNY,
+  todayCostCNY,
   workbenchLabels,
   writeHomeUsageCollapsed,
   type HomeUsageRange,
@@ -178,6 +179,10 @@ export function WorkbenchUsage(props: {
     if (!data || currencyState() !== "ready") return undefined
     return sumCostCNY(data, currencies())
   })
+  const todayCost = createMemo(() => {
+    const data = usage()
+    return data && currencyState() === "ready" ? todayCostCNY(data, currencies()) : undefined
+  })
   const costText = () => {
     const value = cost()
     return value === undefined ? "—" : formatter().cost(value, "CNY")
@@ -329,18 +334,24 @@ export function WorkbenchUsage(props: {
                   <>
                     <Show when={tab() === "overview"}>
                       <div class="workbench-home-usage-ring-line">
-                        <div class="workbench-home-usage-metric">
-                          <span>{labels().cacheHit}</span>
-                          <div class="workbench-home-usage-rate">
-                            <strong>{ring().cacheHitPct !== null ? `${ring().cacheHitPct!.toFixed(1)}%` : "—"}</strong>
-                            <span class="workbench-home-usage-ring" aria-hidden="true">
-                              <StatsRing stats={ring()} />
-                            </span>
-                          </div>
+                        <div class="workbench-home-usage-metric workbench-home-today-cost">
+                          <span>{todayCost() === undefined ? labels().cost : labels().todayCost}</span>
+                          <strong data-slot="home-primary-cost">
+                            {todayCost() === undefined ? costText() : formatter().cost(todayCost()!, "CNY")}
+                          </strong>
                         </div>
-                        <div class="workbench-home-usage-cost workbench-home-usage-metric">
-                          <span>{labels().cost}</span>
-                          <strong>{costText()}</strong>
+                        <div class="workbench-home-usage-secondary">
+                          <div class="workbench-home-usage-metric">
+                            <span>{labels().cacheHit}</span>
+                            <div class="workbench-home-usage-rate">
+                              <strong>{ring().cacheHitPct !== null ? `${ring().cacheHitPct!.toFixed(1)}%` : "—"}</strong>
+                              <span class="workbench-home-usage-ring" aria-hidden="true"><StatsRing stats={ring()} /></span>
+                            </div>
+                          </div>
+                          <div class="workbench-home-usage-cost workbench-home-usage-metric" hidden={todayCost() === undefined}>
+                            <span>{labels().cost}</span>
+                            <strong>{costText()}</strong>
+                          </div>
                         </div>
                       </div>
                       <div class="workbench-home-heat" aria-label={labels().usage}>

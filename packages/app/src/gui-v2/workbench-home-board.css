@@ -16,8 +16,8 @@
   margin: 0;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
-  font-weight: 550;
+  font-size: var(--v2-type-ui);
+  font-weight: 500;
 }
 .workbench-home-board-toggle {
   display: inline-flex;
@@ -27,11 +27,11 @@
   margin-left: auto;
   padding: 3px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 .workbench-home-board-toggle:hover,
@@ -40,7 +40,7 @@
   color: var(--v2-text-text-base);
 }
 .workbench-home-board-toggle b {
-  font-weight: 550;
+  font-weight: 500;
 }
 .workbench-home-board-lanes {
   display: grid;
@@ -55,9 +55,9 @@
   gap: 4px;
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--wb-line, var(--v2-border-border-base));
-  border-radius: 14px;
-  background: var(--wb-surface, var(--v2-background-bg-layer-01));
+  border: 1px solid var(--v2-home-line, var(--v2-border-border-base));
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-home-card, var(--v2-background-bg-layer-01));
 }
 .workbench-home-board-lane-head {
   display: flex;
@@ -66,14 +66,14 @@
   min-width: 0;
   padding: 0 2px 4px;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  font-weight: 530;
+  font-size: var(--v2-type-secondary);
+  font-weight: 500;
 }
 .workbench-home-board-lane-head b {
   margin-left: auto;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
-  font-weight: 440;
+  font-size: var(--v2-type-meta);
+  font-weight: 400;
 }
 .workbench-home-board-dot {
   flex: none;
@@ -94,7 +94,7 @@
   align-items: start;
   gap: 2px;
   min-width: 0;
-  border-radius: 9px;
+  border-radius: var(--v2-radius-card);
 }
 .workbench-home-board-card:hover,
 .workbench-home-board-card:focus-within {
@@ -105,7 +105,7 @@
   gap: 2px;
   min-width: 0;
   padding: 6px 8px;
-  border-radius: 9px;
+  border-radius: var(--v2-radius-card);
   color: inherit;
   text-decoration: none;
 }
@@ -122,8 +122,8 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
-  font-weight: 530;
+  font-size: var(--v2-type-ui);
+  font-weight: 500;
 }
 .workbench-home-board-meta {
   display: flex;
@@ -131,8 +131,8 @@
   gap: 8px;
   min-width: 0;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
-  font-weight: 440;
+  font-size: var(--v2-type-meta);
+  font-weight: 400;
 }
 .workbench-home-board-meta > span {
   overflow: hidden;
@@ -149,7 +149,7 @@
   gap: 6px;
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 .workbench-home-board-status > span:first-child {
   overflow: hidden;
@@ -166,19 +166,19 @@
   flex: none;
   padding: 0 4px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 4px;
+  border-radius: var(--v2-radius-badge);
   color: var(--v2-text-text-muted);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 .workbench-home-board-action {
   margin: 3px 2px 0 0;
   padding: 3px 7px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-faint);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
   opacity: 0;
 }
@@ -201,7 +201,7 @@
   margin: 0;
   padding: 4px 8px;
   color: var(--v2-text-text-faint);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
 }
 .workbench-home-board-message {
   display: flex;
@@ -214,11 +214,11 @@
 .workbench-home-board-more-button {
   padding: 2px 8px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 .workbench-home-board-more {

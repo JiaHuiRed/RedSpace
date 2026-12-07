@@ -4,7 +4,7 @@
   padding: 9px 14px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   color: var(--v2-state-fg-danger);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 

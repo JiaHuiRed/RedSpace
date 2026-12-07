@@ -14,9 +14,11 @@
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 50%;
-  background: var(--workbench-tint, var(--v2-background-bg-layer-02));
-  color: var(--workbench-accent, var(--v2-text-text-base));
-  font: 600 13px/1 inherit;
+  background: var(--v2-workbench-brand-wash, var(--v2-background-bg-layer-02));
+  color: var(--v2-workbench-brand, var(--v2-text-text-base));
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  line-height: 1;
 }
 button.gui-v2-byline-avatar {
   cursor: pointer;
@@ -41,11 +43,11 @@ button.gui-v2-byline-avatar {
   padding: 5px 9px;
   margin-inline-end: 5px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   color: var(--v2-state-fg-info);
   background: var(--v2-background-bg-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 .gui-v2-tool-open:hover {
@@ -71,9 +73,9 @@ button.gui-v2-byline-avatar {
 }
 .session-reader-row-head .session-reader-role {
   color: var(--v2-text-text-base);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
-  letter-spacing: normal;
-  text-transform: none;
+  font-size: var(--v2-type-secondary);
+  font-weight: 600;
+  line-height: 1.4;
 }
 .session-reader-window-item > .session-reader-row[data-role="user"] {
   align-self: flex-end;
@@ -90,10 +92,10 @@ button.gui-v2-byline-avatar {
   flex: none;
   margin-inline-end: auto;
   padding: 0 7px;
-  border: 1px solid var(--workbench-accent);
-  border-radius: 999px;
-  color: var(--workbench-accent);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  border: 1px solid var(--v2-state-border-warning);
+  border-radius: var(--v2-radius-pill);
+  color: var(--v2-state-fg-warning);
+  font-size: var(--v2-type-meta);
   line-height: 16px;
 }
 /* 标签已经占走头部左侧的弹性空隙；用量的 auto margin 再分一次会把头像推到中间。 */
@@ -108,7 +110,7 @@ button.gui-v2-byline-avatar {
   min-width: 0;
   max-width: 100%;
   color: var(--v2-text-text-base);
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
@@ -125,7 +127,7 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] h6 {
   margin: 16px 0 8px;
   color: var(--v2-text-text-base);
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -196,7 +198,7 @@ button.gui-v2-byline-avatar {
   margin: 10px 0;
   border-collapse: collapse;
   overflow-x: auto;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 .session-reader-text[data-markdown] [data-component="markdown"] th,
@@ -216,10 +218,10 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] :not(pre) > code {
   padding: 1px 4px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 4px;
+  border-radius: var(--v2-radius-badge);
   color: var(--v2-text-text-base);
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
 }
 
 /* 围栏代码：shiki 自带内联配色，这里只补容器与滚动。 */
@@ -227,7 +229,7 @@ button.gui-v2-byline-avatar {
   max-width: 100%;
   margin: 10px 0;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   overflow-x: auto;
 }
@@ -235,8 +237,8 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] pre code {
   display: block;
   padding: 10px 12px;
-  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
   line-height: 1.55;
 }
 
@@ -253,7 +255,7 @@ button.gui-v2-byline-avatar {
   justify-content: center;
   padding: 3px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-02);
   color: var(--v2-text-text-muted);
   cursor: pointer;
@@ -311,17 +313,17 @@ button.gui-v2-byline-avatar {
   max-width: 100%;
   max-height: 420px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
 }
 
 .session-content-preview-close {
   padding: 2px 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   cursor: pointer;
 }
@@ -353,7 +355,7 @@ button.gui-v2-byline-avatar {
   background: none;
   color: var(--v2-state-fg-info);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -367,7 +369,7 @@ button.gui-v2-byline-avatar {
 
 .session-content-attachment-error {
   color: var(--v2-state-fg-danger);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
 }
 
@@ -376,7 +378,7 @@ button.gui-v2-byline-avatar {
   max-width: 100%;
   max-height: 320px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,21 +1,26 @@
 import type { Event, OpencodeClient, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { deskFor, desks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { deskFor, officeDesks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
 import {
   compareSessions,
+  directoryName,
   loadHomeAttention,
   loadHomeSessions,
   loadHomeStatuses,
   sessionBelongs,
   sessionOwnerMatches,
+  usableDirectory,
   type AttentionRequests,
 } from "./workbench-home-data"
-import { workspaceHref } from "./workspace-sessions"
+import { workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
+import { buildWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import "./office-preview.css"
 
-type Scope = { id: string; directory: string; chat: boolean }
+type ProjectScope = Pick<WorkspaceEntry, "id" | "title" | "directory" | "sandboxes">
+type Scope = { id: string; title: string; directory: string; chat: boolean }
 type Slice = {
   rows: Session[]
   roots: Record<string, string>
@@ -23,11 +28,11 @@ type Slice = {
   attention: AttentionRequests
   ready: boolean
 }
-type Entry = { row: Session; owner: Scope; state: OfficeState; desk: OfficeDesk }
+type Entry = { row: Session; owner: Scope; state: OfficeState; desk: string | null; active: boolean; running: boolean }
 type Props = {
   client?: OpencodeClient
   eventSource?: WorkspaceEventSource
-  project?: { id: string; directory: string; directories: readonly string[] }
+  currentProject?: ProjectScope
   onClose: () => void
 }
 
@@ -43,6 +48,23 @@ function scopeKey(owner: Scope) {
   return JSON.stringify([owner.chat, owner.id, pathKey(owner.directory)])
 }
 
+function codeScopes(catalog: readonly ProjectScope[], current?: ProjectScope): Scope[] {
+  const scopes = new Map<string, Scope>()
+  for (const item of current ? [...catalog, current] : catalog) {
+    for (const directory of [item.directory, ...(item.sandboxes ?? [])].filter(usableDirectory)) {
+      const scope = { id: item.id, directory, title: item.title, chat: false }
+      if (!scopes.has(scopeKey(scope))) scopes.set(scopeKey(scope), scope)
+    }
+  }
+  return [...scopes.values()]
+}
+
+const taskLabel = (owner: Scope) => {
+  if (owner.chat) return owner.title
+  const folder = directoryName(owner.directory)
+  return folder === owner.title ? folder : `${owner.title} · ${folder}`
+}
+
 function empty(): Slice {
   return { rows: [], roots: {}, statuses: {}, attention: { permissions: {}, questions: {} }, ready: false }
 }
@@ -50,16 +72,23 @@ function empty(): Slice {
 export default function OfficePreview(props: Props) {
   let dialog!: HTMLDialogElement
   const [camera, setCamera] = createSignal<"room" | "fridge">("room")
-  const [selected, select] = createSignal<OfficeDesk>()
+  const [selected, select] = createSignal<string | null>()
+  const [refresh, setRefresh] = createSignal<() => void>()
+  const [loading, setLoading] = createSignal(true)
+  const [includeIdle, setIncludeIdle] = createSignal(false)
   const [data, setData] = createSignal<{
     scopes: Scope[]
     slices: Map<string, Slice>
-    souls: Map<string, string>
+    desks: OfficeDesk[]
+    rosterOK: boolean
+    catalogOK: boolean
     companionsOK: boolean
   }>({
     scopes: [],
     slices: new Map(),
-    souls: new Map(),
+    desks: [],
+    rosterOK: false,
+    catalogOK: false,
     companionsOK: false,
   })
 
@@ -70,14 +99,17 @@ export default function OfficePreview(props: Props) {
 
   createEffect(() => {
     const sdk = props.client
-    const project = props.project
+    const current = props.currentProject
     const source = props.eventSource
     const lifetime = new AbortController()
     let run: AbortController | undefined
     const fetching = new Map<string, AbortSignal>()
-    let queued: { event: Event; directory: string }[] | undefined
-    setData({ scopes: [], slices: new Map(), souls: new Map(), companionsOK: false })
-    if (!sdk || !source) return
+    let queued: { event: Event; directory?: string }[] | undefined
+    setData({ scopes: [], slices: new Map(), desks: [], rosterOK: false, catalogOK: false, companionsOK: false })
+    if (!sdk || !source) {
+      setLoading(false)
+      return
+    }
     async function resolveRoot(owner: Scope, id: string, signal: AbortSignal) {
       if (!sdk) return
       const seen = new Set<string>()
@@ -105,79 +137,116 @@ export default function OfficePreview(props: Props) {
     function load() {
       if (!sdk || lifetime.signal.aborted) return
       run?.abort()
+      setLoading(true)
       const controller = new AbortController()
       run = controller
       const events: typeof queued = []
       queued = events
       const owns = () => !controller.signal.aborted && !lifetime.signal.aborted
-      const code = project
-        ? [
-            ...new Map(
-              [project.directory, ...project.directories]
-                .filter(Boolean)
-                .map((directory) => [pathKey(directory), directory]),
-            ).values(),
-          ].map((directory) => ({ id: project.id, directory, chat: false }))
-        : []
+      const showIdle = untrack(includeIdle)
+      const activeClient = sdk
       void (async () => {
-        const profiles = await sdk.companion
-          .list({ signal: controller.signal, throwOnError: true })
-          .then((r) => r.data ?? [])
-          .catch(() => undefined)
+        const options = { signal: controller.signal, throwOnError: true } as const
+        const [profiles, souls, catalog] = await Promise.all([
+          sdk.companion.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
+          sdk.soul.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
+          loadWorkspaceCatalog(sdk, controller.signal).catch(() => undefined),
+        ])
         if (!owns()) return
-        const souls = new Map((profiles ?? []).map((p) => [p.id, p.soulID]))
+        const roster = profiles && souls ? officeDesks(codeSoulRoster(souls, new Set(profiles.map((p) => p.soulID)))) : undefined
+        const code = catalog
+          ? codeScopes(catalog, catalog.some((entry) => entry.id === current?.id) ? current : undefined)
+          : [...new Map([...data().scopes.filter((scope) => !scope.chat), ...codeScopes([], current)]
+              .map((scope) => [scopeKey(scope), scope])).values()]
         const scopes = [
           ...code,
           ...(profiles ?? [])
             .filter((p) => p.id && p.directory)
-            .map((p) => ({ id: p.id, directory: p.directory, chat: true })),
+            .map((p) => ({ id: p.id, title: p.name, directory: p.directory, chat: true })),
         ]
-        const items = await Promise.all(
-          scopes.map(async (owner): Promise<[string, Slice]> => {
-            const signal = controller.signal
-            const key = scopeKey(owner)
-            try {
-              const [all, statuses, attention] = await Promise.all([
-                loadHomeSessions(
-                  sdk,
-                  { directory: owner.directory, projectID: owner.id, chat: owner.chat, archived: false },
-                  signal,
-                ),
-                loadHomeStatuses(sdk, owner.directory, signal),
-                loadHomeAttention(sdk, owner.directory, signal),
-              ])
-              const rows = all.filter((row) => pathKey(row.directory) === pathKey(owner.directory))
-              // Include older active roots outside the recent-session limit when the scoped endpoint returns them.
-              const ids = [
-                ...new Set([
-                  ...Object.keys(statuses).filter((id) => statuses[id]?.type !== "idle"),
-                  ...Object.values(attention.permissions),
-                  ...Object.values(attention.questions),
-                ]),
-              ].filter((id) => !rows.some((row) => row.id === id))
-              const roots: Record<string, string> = {}
-              const found = new Map(rows.map((row) => [row.id, row]))
-              await Promise.all(
-                ids.map(async (id) => {
-                  const row = await resolveRoot(owner, id, signal).catch(() => undefined)
-                  if (!row) return
-                  roots[id] = row.id
-                  if (!found.has(row.id)) found.set(row.id, row)
-                }),
-              )
-              return [key, { rows: [...found.values()], roots, statuses, attention, ready: true }]
-            } catch {
-              return [key, { ...(data().slices.get(key) ?? empty()), ready: false }]
-            }
-          }),
-        )
+        // Only hydrate verified live rows by default. Scope snapshots run in
+        // small batches; one directory's status is shared if it has multiple owners.
+        const signal = controller.signal
+        const snapshots = new Map<string, Promise<[Record<string, SessionStatus>, AttentionRequests]>>()
+        function snapshot(directory: string) {
+          const key = pathKey(directory)
+          const existing = snapshots.get(key)
+          if (existing) return existing
+          const promise = Promise.all([loadHomeStatuses(activeClient, directory, signal), loadHomeAttention(activeClient, directory, signal)])
+          snapshots.set(key, promise)
+          return promise
+        }
+        async function loadScope(owner: Scope): Promise<[string, Slice]> {
+          const key = scopeKey(owner)
+          try {
+            const [all, [statuses, attention]] = await Promise.all([
+              showIdle ? loadHomeSessions(
+                activeClient,
+                { directory: owner.directory, projectID: owner.id, chat: owner.chat, archived: false },
+                signal,
+              ) : Promise.resolve([]),
+              snapshot(owner.directory),
+            ])
+            const rows = all.filter((row) => pathKey(row.directory) === pathKey(owner.directory))
+            // Include older active roots outside the recent-session limit when the scoped endpoint returns them.
+            const ids = [
+              ...new Set([
+                ...Object.keys(statuses).filter((id) => statuses[id]?.type !== "idle"),
+                ...Object.values(attention.permissions),
+                ...Object.values(attention.questions),
+              ]),
+            ].filter((id) => !rows.some((row) => row.id === id))
+            const roots: Record<string, string> = {}
+            const found = new Map(rows.map((row) => [row.id, row]))
+            await Promise.all(
+              ids.map(async (id) => {
+                const row = await resolveRoot(owner, id, signal).catch(() => undefined)
+                if (!row) return
+                roots[id] = row.id
+                if (!found.has(row.id)) found.set(row.id, row)
+              }),
+            )
+            return [key, { rows: [...found.values()], roots, statuses, attention, ready: true }]
+          } catch {
+            return [key, { ...(data().slices.get(key) ?? empty()), ready: false }]
+          }
+        }
+        const items: [string, Slice][] = []
+        for (let index = 0; index < scopes.length && owns(); index += 4) {
+          items.push(...await Promise.all(scopes.slice(index, index + 4).map(loadScope)))
+        }
         if (!owns()) return
-        setData({ scopes, slices: new Map(items), souls, companionsOK: !!profiles })
+        setData((old) => ({
+          scopes,
+          slices: new Map(items),
+          desks: roster ?? old.desks,
+          rosterOK: roster !== undefined,
+          catalogOK: catalog !== undefined,
+          companionsOK: profiles !== undefined,
+        }))
+        setLoading(false)
         queued = undefined
         for (const { event, directory } of events) apply(event, directory)
       })()
     }
     function apply(event: Event, directory?: string) {
+      // File-system/worktree catalog changes can arrive on the global stream;
+      // don't react to mere last-open bumps or duplicate the connection.
+      if (event.type === "project.updated" || event.type === "project.removed") {
+        if (queued) {
+          queued.push({ event, directory })
+          return
+        }
+        const id = event.type === "project.updated" ? event.properties.id : event.properties
+        const old = data().scopes.filter((scope) => !scope.chat && scope.id === id)
+        const next = event.type === "project.updated"
+          ? codeScopes(buildWorkspaceCatalog([event.properties]), current?.id === id ? current : undefined)
+          : []
+        const known = new Map(old.map((scope) => [scopeKey(scope), scope.title]))
+        if (old.length !== next.length || next.some((scope) => known.get(scopeKey(scope)) !== scope.title)) load()
+        return
+      }
+
       if (
         !directory ||
         !/^(session\.(created|updated|deleted|status|idle)|permission\.(asked|replied)|question\.(asked|replied|rejected))$/.test(
@@ -293,23 +362,36 @@ export default function OfficePreview(props: Props) {
     }
     const stop = source.listenGlobal(apply, load, () => {
       run?.abort()
+      setLoading(false)
       queued = undefined
       setData((old) => ({
         ...old,
         companionsOK: false,
+        rosterOK: false,
+        catalogOK: false,
         slices: new Map([...old.slices].map(([key, slice]) => [key, { ...slice, ready: false }])),
       }))
     })
+    setRefresh(() => load)
     load()
     onCleanup(() => {
+      setRefresh(undefined)
       lifetime.abort()
       run?.abort()
       stop()
     })
   })
 
+  const desks = () => data().desks
+  const codeIDs = createMemo(() => new Set(desks().map((desk) => desk.id)))
+  const selectedDesk = () => desks().find((desk) => desk.id === selected())
+  createEffect(() => {
+    const id = selected()
+    if (typeof id === "string" && data().rosterOK && !codeIDs().has(id)) select(null)
+  })
   const entries = createMemo(() => {
-    const { scopes, slices, souls } = data()
+    const { scopes, slices } = data()
+    const ids = codeIDs()
     return scopes
       .flatMap((owner): Entry[] => {
         const slice = slices.get(scopeKey(owner))
@@ -325,22 +407,64 @@ export default function OfficePreview(props: Props) {
           permissions: remap(slice.attention.permissions),
           questions: remap(slice.attention.questions),
         }
-        return slice.rows.map((row) => ({
-          row,
-          owner,
-          desk: deskFor(row, souls),
-          state: officeState(row.id, statuses, attention, slice.ready),
-        }))
+        const pending = new Set([...Object.values(attention.permissions), ...Object.values(attention.questions)])
+        return slice.rows.map((row) => {
+          const running = statuses[row.id]?.type === "busy" || statuses[row.id]?.type === "retry"
+          return {
+            row, owner, running,
+            active: running || pending.has(row.id),
+            desk: deskFor(row, ids),
+            state: officeState(row.id, statuses, attention, slice.ready),
+          }
+        })
       })
       .sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || compareSessions(a.row, b.row))
   })
+  const codeReady = () => {
+    const { rosterOK, catalogOK, scopes, slices } = data()
+    const code = scopes.filter((scope) => !scope.chat)
+    return rosterOK && catalogOK && code.every((scope) => slices.get(scopeKey(scope))?.ready)
+  }
   const ready = () =>
-    data().companionsOK && data().scopes.length > 0 && [...data().slices.values()].every((slice) => slice.ready)
-  const forDesk = (id: OfficeDesk) => entries().filter((entry) => entry.desk === id)
-  const deskState = (id: OfficeDesk): OfficeState => {
+    codeReady() && data().companionsOK && [...data().slices.values()].every((slice) => slice.ready)
+  const entriesByDesk = createMemo(() => {
+    const groups = new Map<string | null, Entry[]>()
+    for (const entry of entries()) {
+      if (!includeIdle() && !entry.active) continue
+      const group = groups.get(entry.desk)
+      if (group) group.push(entry)
+      else groups.set(entry.desk, [entry])
+    }
+    return groups
+  })
+  const forDesk = (id: string | null) => entriesByDesk().get(id) ?? []
+  const simultaneous = createMemo(() => {
+    const byDirectory = new Map<string, number>()
+    for (const entry of entries()) {
+      if (entry.owner.chat || !entry.running || entry.state === "unknown") continue
+      const directory = pathKey(entry.row.directory)
+      byDirectory.set(directory, (byDirectory.get(directory) ?? 0) + 1)
+    }
+    return byDirectory
+  })
+  const sharesDirectory = (entry: Entry) =>
+    !entry.owner.chat && entry.running && entry.state !== "unknown" && (simultaneous().get(pathKey(entry.row.directory)) ?? 0) > 1
+  function deskSummary(id: string) {
+    const group = forDesk(id)
+    const pending = group.filter((entry) => entry.state === "pending").length
+    const running = group.filter((entry) => entry.state === "busy" || entry.state === "retry").length
+    if (pending + running < 2) return labels[deskState(id)]
+    return [pending && `${pending} 条待确认`, running && `${running} 条工作中`].filter(Boolean).join(" · ")
+  }
+  function toggleIdle() {
+    setIncludeIdle((shown) => !shown)
+    refresh()?.()
+  }
+  const deskState = (id: string | null): OfficeState => {
+    if (id !== null && !data().rosterOK) return "unknown"
     const active = forDesk(id).find((entry) => stateOrder[entry.state] < stateOrder.idle)
     if (active) return active.state
-    return ready() && (forDesk(id).length || [...data().souls.values()].includes(id)) ? "idle" : "unknown"
+    return (id === null ? ready() : codeReady()) ? "idle" : "unknown"
   }
 
   return (
@@ -355,7 +479,7 @@ export default function OfficePreview(props: Props) {
     >
       <div class="office-header">
         <div>
-          <small>REDSPACE / 01</small>
+          <small>REDSPACE / 02</small>
           <h2 id="office-title">办公室</h2>
         </div>
         <button type="button" class="office-control" aria-label="关闭办公室" autofocus onClick={props.onClose}>
@@ -379,17 +503,29 @@ export default function OfficePreview(props: Props) {
         >
           冰箱机位
         </button>
-        <span role="status">{ready() ? "● 已同步" : "○ 同步中／部分不可用"}</span>
+        <Show when={refresh()}>
+          {(reload) => (
+            <button type="button" class="office-control" data-action="office-refresh" onClick={() => reload()()} disabled={loading()}>
+              刷新
+            </button>
+          )}
+        </Show>
+        <span role="status">{loading() ? "○ 同步中" : ready() ? "● 已同步" : "○ 部分数据未同步"}</span>
       </div>
       <div class="office-scene" data-camera={camera()}>
         <Show when={camera() === "room"}>
           <div class="office-desks">
-            <For each={desks}>
+            <For each={desks()} fallback={
+              <p class="office-roster-empty">
+                {loading() ? "正在同步 Code 工位" : data().rosterOK ? "没有可用于 Code 的 Soul" : "未能同步 Code 工位"}
+              </p>
+            }>
               {(desk) => (
                 <button
                   type="button"
                   aria-pressed={selected() === desk.id}
                   class="office-desk"
+                  data-soul-id={desk.id}
                   data-state={deskState(desk.id)}
                   style={{ "--desk-color": desk.color }}
                   onClick={() => select(desk.id)}
@@ -397,11 +533,8 @@ export default function OfficePreview(props: Props) {
                   <span class="office-pixel" aria-hidden="true">
                     <i>{desk.icon}</i>
                   </span>
-                  <span class="office-desk-name">
-                    {desk.name}
-                    <small>{desk.duty}</small>
-                  </span>
-                  <span class="office-state">{labels[deskState(desk.id)]}</span>
+                  <span class="office-desk-name">{desk.name}</span>
+                  <span class="office-state">{deskSummary(desk.id)}</span>
                 </button>
               )}
             </For>
@@ -426,40 +559,47 @@ export default function OfficePreview(props: Props) {
         </div>
       </div>
       <div class="office-sessions">
-        <button
-          type="button"
-          class="office-control"
-          aria-pressed={selected() === "other"}
-          onClick={() => select("other")}
-        >
-          其他会话 · {forDesk("other").length}
-        </button>
-        <Show when={selected()} keyed>
-          {(id) => (
-            <div
-              class="office-list"
-              aria-label={id === "other" ? "其他会话" : `${desks.find((desk) => desk.id === id)?.name}的会话`}
+        <div class="office-session-controls">
+          <button
+            type="button"
+            class="office-control"
+            aria-pressed={selected() === null}
+            onClick={() => select(null)}
+          >
+            其他会话 · {forDesk(null).length}
+          </button>
+          <button type="button" class="office-control" aria-pressed={includeIdle()} onClick={toggleIdle}>
+            {includeIdle() ? "隐藏近期空闲" : "显示近期空闲"}
+          </button>
+        </div>
+        <Show when={selected() !== undefined}>
+          <div
+            class="office-list"
+            aria-label={selectedDesk() ? `${selectedDesk()!.name}的会话` : "其他会话"}
+          >
+            <For
+              each={forDesk(selected() ?? null)}
+              fallback={<span>{deskState(selected() ?? null) === "unknown" ? "暂无可确认的会话" : "当前没有可显示的会话"}</span>}
             >
-              <For
-                each={forDesk(id)}
-                fallback={<span>{deskState(id) === "unknown" ? "暂无可确认的会话" : "当前范围没有会话"}</span>}
-              >
-                {(entry) => (
-                  <a
-                    href={workspaceHref(entry.owner.chat ? "chat" : "code", entry.owner.id, entry.row.id)}
-                    onClick={(event) => {
-                      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onClose()
-                    }}
-                  >
-                    <b>{labels[entry.state]}</b>
-                    <span>{entry.row.title}</span>
-                  </a>
-                )}
-              </For>
-            </div>
-          )}
+              {(entry) => (
+                <a
+                  href={workspaceHref(entry.owner.chat ? "chat" : "code", entry.owner.id, entry.row.id)}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) props.onClose()
+                  }}
+                >
+                  <b>{labels[entry.state]}</b>
+                  <span class="office-session-label">
+                    <span data-slot="office-session-title">{entry.row.title}</span>
+                    <small title={entry.row.directory}>{taskLabel(entry.owner)}</small>
+                  </span>
+                  <Show when={sharesDirectory(entry)}><span class="office-directory-warning">同目录并行</span></Show>
+                </a>
+              )}
+            </For>
+          </div>
         </Show>
-        <small>仅显示当前项目的已知工作树与本连接已配置的伙伴会话。</small>
+        <small>覆盖当前连接的已知 Code 项目和工作树，默认只看活跃会话。Chat 伙伴在「其他会话」。</small>
       </div>
     </dialog>
   )

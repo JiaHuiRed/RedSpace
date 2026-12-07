@@ -10,7 +10,7 @@
 .gui-v2-skill-deck-trigger {
   min-height: 30px;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
 }
 
 .gui-v2-skill-deck-panel {
@@ -25,7 +25,7 @@
   max-height: min(55vh, 420px);
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 14px;
+  border-radius: var(--v2-radius-panel);
   background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-floating);
   overflow-y: auto;
@@ -36,11 +36,11 @@
   min-height: 30px;
   padding: 4px 9px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 
 .gui-v2-skill-deck-search:focus-visible {
@@ -57,11 +57,11 @@
 .gui-v2-skill-deck-filter {
   padding: 3px 9px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: transparent;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 
@@ -75,7 +75,7 @@
 .gui-v2-skill-deck-hint,
 .gui-v2-skill-deck-empty {
   margin: 0;
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   color: var(--v2-text-text-muted);
 }
@@ -92,7 +92,7 @@
   gap: 8px;
   padding: 7px 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 9px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
 }
 
@@ -106,7 +106,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   color: var(--v2-text-text-strong);
 }
@@ -117,7 +117,7 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.45;
   color: var(--v2-text-text-muted);
 }
@@ -133,11 +133,11 @@
   min-height: 26px;
   padding: 2px 8px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-02);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   cursor: pointer;
 }
 

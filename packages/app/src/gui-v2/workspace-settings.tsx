@@ -7,52 +7,60 @@ import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
-import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import {
-  SIDEBAR_SCHEMES,
   setWorkspaceAppearanceState,
-  setWorkspaceThemeState,
   workspaceAppearance,
   workspaceSettingsActions,
-  workspaceTheme,
-  type SidebarScheme,
 } from "./workspace-settings-state"
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
-import { MusicIcon, musicLabels } from "./music-panel"
 import { t } from "./strings"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
-import { setWorkspaceKeybinds } from "./workspace-shortcuts"
+import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
+import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
+import { WorkspaceThemeGallery } from "./workspace-theme-gallery"
+import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
 import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
 import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  | "general"
-  | "appearance"
-  | "providers"
-  | "models"
-  | "code"
-  | "keys"
-  | "souls"
-  | "files"
-  | "reminders"
-  | "servers"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced" | "servers"
 
-const SETTINGS_SECTIONS = [
-  { value: "general", label: "settings.tab.general", icon: "settings-gear" },
-  { value: "appearance", label: "settings.appearance.title", icon: "photo" },
-  { value: "providers", label: "settings.providers.title", icon: "providers" },
-  { value: "models", label: "settings.models.title", icon: "models" },
-  { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
-  { value: "files", label: "settings.files.tab", icon: "file-tree" },
-  { value: "code", label: "settings.code.title", icon: "terminal" },
-  { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
-  { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
-  { value: "reminders", label: "settings.reminders", icon: "bullet-list" },
+const SETTINGS_GROUPS = [
+  {
+    title: "settings.group.account",
+    items: [
+      { value: "general", label: "settings.tab.general", icon: "settings-gear" },
+      { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
+      { value: "files", label: "settings.files.tab", icon: "file-tree" },
+    ],
+  },
+  {
+    title: "settings.appearance.title",
+    items: [{ value: "appearance", label: "settings.appearance.title", icon: "photo" }],
+  },
+  {
+    title: "settings.group.models",
+    items: [
+      { value: "providers", label: "settings.providers.title", icon: "providers" },
+      { value: "models", label: "settings.models.title", icon: "models" },
+    ],
+  },
+  {
+    title: "settings.advanced.title",
+    items: [
+      { value: "code", label: "settings.code.title", icon: "terminal" },
+      { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
+      { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
+      { value: "reminders", label: "settings.reminders", icon: "bell" },
+      { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
+    ],
+  },
 ] as const
 
 const SCHEME_LABELS = {
@@ -71,7 +79,8 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "appearance" ||
     value === "general" ||
     value === "servers" ||
-    value === "reminders"
+    value === "reminders" ||
+    value === "advanced"
   )
     return value
   return "general"
@@ -92,8 +101,8 @@ export function WorkspaceSettings(
     appVersion?: string
     // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
     servers?: SettingsServersProps
-    expanded: boolean
     closeRail: () => void
+    onReturnToLegacy?: () => void
   },
 ) {
   setWorkspaceKeybinds("loading")
@@ -104,7 +113,7 @@ export function WorkspaceSettings(
   const open = (target: WorkspaceSettingsSection, connect = false) => {
     props.closeRail()
     setConnectIntent(connect)
-    setSection(target)
+    setSection(target === "advanced" && !props.onReturnToLegacy ? "general" : target)
   }
 
   onMount(() => {
@@ -122,14 +131,7 @@ export function WorkspaceSettings(
   // theme providers stay local to the island.
   return (
     <>
-      <RailSettingsFoot
-        onMusic={() => {
-          props.closeRail()
-          window.dispatchEvent(new Event("gui-v2:toggle-music"))
-        }}
-        expanded={props.expanded}
-        onOpen={open}
-      />
+      <RailSettingsFoot onOpen={() => open("general")} />
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
@@ -146,6 +148,7 @@ export function WorkspaceSettings(
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
+                onReturnToLegacy={props.onReturnToLegacy}
                 onClose={() => setSection(undefined)}
               />
             )}
@@ -196,7 +199,6 @@ function ReleaseHighlights(props: { version?: string }) {
 
 function SettingsBridge() {
   const settings = useSettings()
-  const theme = useTheme()
   setWorkspaceKeybinds(settings.keybinds)
 
   createEffect(() => {
@@ -204,16 +206,6 @@ function SettingsBridge() {
       displayName: settings.userProfile.displayName(),
       avatar: settings.userProfile.avatar(),
     })
-  })
-
-  createEffect(() => {
-    // Functional update: reading the same signal inside this effect would make
-    // it depend on its own write and re-run forever.
-    setWorkspaceThemeState((current) => ({
-      ...current,
-      scheme: theme.colorScheme(),
-      themeId: theme.themeId(),
-    }))
   })
 
   createEffect(() => {
@@ -253,15 +245,6 @@ function SettingsBridge() {
     workspaceSettingsActions.playSound = (id) => {
       void playSoundById(id)
     }
-    workspaceSettingsActions.setScheme = (next) => theme.setColorScheme(next)
-    workspaceSettingsActions.setTheme = (id) => theme.setTheme(id)
-    workspaceSettingsActions.loadThemes = () => {
-      if (workspaceTheme().themes.length) return
-      setWorkspaceThemeState({
-        ...workspaceTheme(),
-        themes: theme.ids().map((id) => ({ id, name: theme.name(id) })),
-      })
-    }
     workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
     workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
     workspaceSettingsActions.setSoulAvatar = (id, value) => {
@@ -288,9 +271,6 @@ function SettingsBridge() {
     workspaceSettingsActions.soundFor = () => undefined
     workspaceSettingsActions.playSound = () => {}
     setWorkspaceAssistantResolver(undefined)
-    workspaceSettingsActions.setScheme = () => {}
-    workspaceSettingsActions.setTheme = () => {}
-    workspaceSettingsActions.loadThemes = () => {}
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
@@ -303,82 +283,17 @@ function SettingsBridge() {
   return null
 }
 
-function RailSettingsFoot(props: {
-  onMusic: () => void
-  expanded: boolean
-  onOpen: (section: WorkspaceSettingsSection, connect?: boolean) => void
-}) {
+function RailSettingsFoot(props: { onOpen: () => void }) {
   const language = useLanguage()
-  const [schemeOpen, setSchemeOpen] = createSignal(false)
-  const schemeTitle = () => language.t("settings.general.row.colorScheme.title")
   return (
     <div class="gui-v2-rail-foot">
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-music"
-        title={musicLabels.music}
-        aria-label={musicLabels.music}
-        onClick={props.onMusic}
-      >
-        <MusicIcon name="music" />
-        <span class="gui-v2-rail-label">{musicLabels.music}</span>
-      </button>
-      <Show
-        when={props.expanded}
-        fallback={
-          <div class="gui-v2-rail-foot-quick">
-            <button
-              type="button"
-              class="gui-v2-rail-control"
-              data-action="rail-providers"
-              aria-label={language.t("settings.providers.title")}
-              title={language.t("settings.providers.title")}
-              onClick={() => props.onOpen("providers")}
-            >
-              <Icon name="providers" />
-            </button>
-            <div class="gui-v2-rail-scheme-anchor">
-              <button
-                type="button"
-                class="gui-v2-rail-control"
-                data-action="rail-scheme"
-                aria-label={schemeTitle()}
-                title={schemeTitle()}
-                aria-expanded={schemeOpen()}
-                onClick={() => setSchemeOpen((open) => !open)}
-              >
-                <Icon name="photo" />
-              </button>
-              <Show when={schemeOpen()}>
-                <div class="gui-v2-rail-scheme-popover" role="dialog" aria-label={schemeTitle()}>
-                  <SchemeStrip vertical onPick={() => setSchemeOpen(false)} />
-                </div>
-              </Show>
-            </div>
-          </div>
-        }
-      >
-        <button
-          type="button"
-          class="gui-v2-rail-control"
-          data-action="rail-providers"
-          aria-label={language.t("settings.providers.title")}
-          title={language.t("settings.providers.title")}
-          onClick={() => props.onOpen("providers")}
-        >
-          <Icon name="providers" />
-          <span class="gui-v2-rail-label">{language.t("settings.providers.title")}</span>
-        </button>
-        <SchemeStrip />
-      </Show>
       <button
         type="button"
         class="gui-v2-rail-control gui-v2-rail-settings"
         data-action="open-settings"
         aria-label={language.t("settings.title")}
         title={language.t("settings.title")}
-        onClick={() => props.onOpen("general")}
+        onClick={props.onOpen}
       >
         <Icon name="settings-gear" />
         <span class="gui-v2-rail-label">{language.t("settings.title")}</span>
@@ -387,26 +302,23 @@ function RailSettingsFoot(props: {
   )
 }
 
-function SchemeStrip(props: { vertical?: boolean; onPick?: () => void }) {
+function SchemeStrip() {
   const language = useLanguage()
+  const theme = useTheme()
   return (
     <div
       class="gui-v2-scheme-strip"
-      data-orientation={props.vertical ? "vertical" : "horizontal"}
       role="group"
       aria-label={language.t("settings.general.row.colorScheme.title")}
     >
-      <For each={SIDEBAR_SCHEMES}>
+      <For each={["system", "light", "dark"] as const}>
         {(item) => (
           <button
             type="button"
             data-value={item}
-            aria-pressed={workspaceTheme().scheme === item}
+            aria-pressed={theme.colorScheme() === item}
             title={language.t(SCHEME_LABELS[item])}
-            onClick={() => {
-              workspaceSettingsActions.setScheme(item)
-              props.onPick?.()
-            }}
+            onClick={() => theme.setColorScheme(item)}
           >
             <i class="gui-v2-scheme-swatch" data-value={item} aria-hidden="true" />
             <span>{language.t(SCHEME_LABELS[item])}</span>
@@ -426,11 +338,84 @@ function SettingsDialog(
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
+    onReturnToLegacy?: () => void
     onClose: () => void
   },
 ) {
   const language = useLanguage()
+  const [query, setQuery] = createSignal("")
+  let content!: HTMLElement
   let dialog!: HTMLDialogElement
+  let focusFrame: number | undefined
+  onCleanup(() => {
+    if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
+  })
+  const groups = () => SETTINGS_GROUPS.map((group) => ({
+    title: group.title,
+    items: group.items.filter((item) => (item.value !== "advanced" || props.onReturnToLegacy) && (item.value !== "servers" || !!props.servers)),
+  }))
+  const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
+    const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
+      group.items.map((item) => ({ section: item.value, title: t(item.label), pane: t(item.label), aliases: t(group.title) })),
+    )
+    const row = (section: WorkspaceSettingsSection, title: string, aliases?: string) => {
+      const pane = panes.find((entry) => entry.section === section)
+      if (pane) panes.push({ section, title, pane: pane.title, aliases, row: true })
+    }
+    row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
+    row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
+    row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
+    if (props.checkDesktopUpdate) {
+      row("general", t("desktop.update.check"), "更新 update")
+      for (const key of ["desktop.notify.general", "desktop.notify.approval", "desktop.notify.error"] as const) row("general", t(key))
+    }
+    row("appearance", language.t("settings.general.row.colorScheme.title"), "深色 浅色 dark light")
+    row("appearance", language.t("settings.general.row.theme.title"), "配色 theme")
+    for (const key of ["uiFont", "font", "terminalFont", "fontSize"] as const) {
+      row("appearance", language.t(`settings.general.row.${key}.title`), "字体 font")
+    }
+    row("appearance", language.t("settings.general.row.chatBackground.title"), "聊天 壁纸 wallpaper")
+    row("appearance", language.t("settings.general.row.homeBackground.title"), "首页壁纸 首页 壁纸 wallpaper")
+    row("appearance", language.t("settings.general.row.wallpaperDim.title"), "壁纸 wallpaper")
+    row("providers", language.t("provider.custom.title"), "OAuth API Key 模型")
+    row("models", language.t("settings.models.title"), "可见性 隐藏 visibility")
+    for (const key of ["soul", "identity", "user", "memory"] as const) row("files", t(`settings.files.${key}`))
+    row("code", t("settings.code.agents"), "agent 智能体")
+    row("code", t("settings.code.permissions"))
+    for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
+    row("code", t("settings.code.mcp"), "MCP")
+    row("keys", t("settings.keys.send"), "发送键 回车 enter send keyboard")
+    for (const shortcut of workspaceShortcuts) row("keys", t(shortcut.label))
+    row("keys", t("settings.keys.commands"), "斜杠 slash")
+    row("advanced", t("settings.advanced.interface"), "V1 返回 回退 legacy")
+    return panes
+  }
+  const searching = () => query().trim().length > 0
+  const results = createMemo(() => findSettings(query(), entries()))
+  const visibleGroups = () => groups().map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !searching() || results().some((result) => result.section === item.value)),
+  })).filter((group) => group.items.length > 0)
+
+  function navigate(section: WorkspaceSettingsSection, title?: string) {
+    const focusResult = searching()
+    setQuery("")
+    props.onNavigate(section)
+    if (!focusResult) return
+    if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = undefined
+      const wanted = title && [...content.querySelectorAll<HTMLElement>(
+        ".gui-v2-settings-row-label, .gui-v2-settings-group-head h3, [data-settings-search-title]",
+      )].find((el) => (el.dataset.settingsSearchTitle ?? el.textContent?.trim()) === title)
+      const row = wanted && (wanted.closest<HTMLElement>('[data-component="settings-row"], [data-settings-search-title]') ?? wanted)
+      const focus = row && row.querySelector<HTMLElement>('input:not([hidden]):not(:disabled), select:not(:disabled), button:not(:disabled)')
+      const target = focus || row || content
+      if (target === row) target.tabIndex = -1
+      target.scrollIntoView({ block: "nearest" })
+      target.focus({ preventScroll: true })
+    })
+  }
   let pressedBackdrop = false
   onMount(() => {
     if (!dialog.open) dialog.showModal()
@@ -451,6 +436,31 @@ function SettingsDialog(
     >
       <header class="gui-v2-settings-head">
         <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        <label class="gui-v2-settings-search">
+          <Icon name="magnifying-glass" />
+          <input
+            type="search"
+            data-slot="settings-search"
+            aria-label={t("settings.search.label")}
+            placeholder={t("settings.search.label")}
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.isComposing || !searching()) return
+              if (event.key === "Escape") {
+                event.preventDefault()
+                setQuery("")
+              }
+              if (event.key === "Enter") {
+                const first = results()[0]
+                if (first) {
+                  event.preventDefault()
+                  navigate(first.section, first.row ? first.title : undefined)
+                }
+              }
+            }}
+          />
+        </label>
         <button
           type="button"
           class="gui-v2-settings-icon-button"
@@ -463,71 +473,119 @@ function SettingsDialog(
       </header>
       <div class="gui-v2-settings-layout">
         <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>
-          <For each={SETTINGS_SECTIONS.filter((item) => item.value !== "servers" || !!props.servers)}>
-            {(item) => (
-              <button
-                type="button"
-                data-section={item.value}
-                aria-current={props.section === item.value ? "page" : undefined}
-                onClick={() => props.onNavigate(item.value)}
-              >
-                <Icon name={item.icon} />
-                <span>{t(item.label)}</span>
-              </button>
+          <For each={visibleGroups()}>
+            {(group) => (
+              <section class="gui-v2-settings-nav-group" aria-label={t(group.title)}>
+                <h3>{t(group.title)}</h3>
+                <For each={group.items}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      data-section={item.value}
+                      aria-current={!searching() && props.section === item.value ? "page" : undefined}
+                      onClick={() => navigate(item.value)}
+                    >
+                      <Show when={item.icon === "bell"} fallback={<Icon name={item.icon === "bell" ? "bullet-list" : item.icon} />}>
+                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                          <path d="M4 14h12l-1.5-2V8.5a4.5 4.5 0 0 0-9 0V12L4 14Zm4 2a2 2 0 0 0 4 0M10 4V2.5" />
+                        </svg>
+                      </Show>
+                      <span>{t(item.label)}</span>
+                    </button>
+                  )}
+                </For>
+              </section>
             )}
           </For>
         </nav>
-        <section class="gui-v2-settings-content">
-          <Switch>
-            <Match when={props.section === "reminders"}>
-              <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(api) => <ReminderSettingsPanel api={api} />}
+        <section class="gui-v2-settings-content" ref={content} tabIndex={-1}>
+          <Show when={!searching()} fallback={
+            <div class="gui-v2-settings-search-results" data-slot="settings-search-results">
+              <h3>{t("settings.search.results")}</h3>
+              <Show when={results().length} fallback={<p class="gui-v2-settings-note" role="status">{t("settings.search.empty")}</p>}>
+                <ul aria-label={t("settings.search.results")}>
+                  <For each={results()}>
+                    {(result) => (
+                      <li>
+                        <button type="button" onClick={() => navigate(result.section, result.row ? result.title : undefined)}>
+                          <span>{result.title}</span>
+                          <Show when={result.row}><small>{result.pane}</small></Show>
+                        </button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
               </Show>
-            </Match>
-            <Match when={props.section === "servers"}>
-              <Show when={props.servers} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(servers) => <SettingsServers {...servers} />}
-              </Show>
-            </Match>
-            <Match when={props.section === "general"}>
-              <GeneralSection desktop={!!props.checkDesktopUpdate} />
-              <Show when={props.checkDesktopUpdate}>
-                <DesktopUpdateSettings
-                  checkDesktopUpdate={props.checkDesktopUpdate}
-                  installDesktopUpdate={props.installDesktopUpdate}
+            </div>
+          }>
+            <Switch>
+              <Match when={props.section === "reminders"}>
+                <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(api) => <ReminderSettingsPanel api={api} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "servers"}>
+                <Show when={props.servers} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(servers) => <SettingsServers {...servers} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "general"}>
+                <GeneralSection desktop={!!props.checkDesktopUpdate} />
+                <Show when={props.checkDesktopUpdate}>
+                  <DesktopUpdateSettings
+                    checkDesktopUpdate={props.checkDesktopUpdate}
+                    installDesktopUpdate={props.installDesktopUpdate}
+                  />
+                </Show>
+              </Match>
+              <Match when={props.section === "appearance"}>
+                <AppearanceSection />
+              </Match>
+              <Match when={props.section === "providers"}>
+                <ProvidersSection
+                  client={props.client}
+                  connectIntent={props.connectIntent}
+                  onConnectHandled={props.onConnectHandled}
                 />
-              </Show>
-            </Match>
-            <Match when={props.section === "appearance"}>
-              <AppearanceSection />
-            </Match>
-            <Match when={props.section === "providers"}>
-              <ProvidersSection
-                client={props.client}
-                connectIntent={props.connectIntent}
-                onConnectHandled={props.onConnectHandled}
-              />
-            </Match>
-            <Match when={props.section === "souls"}>
-              <SettingsSouls client={props.client!} />
-            </Match>
-            <Match when={props.section === "files"}>
-              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) => <SettingsFiles client={client} />}
-              </Show>
-            </Match>
-            <Match when={props.section === "keys"}>
-              <SettingsKeys client={props.client} />
-            </Match>
-            <Match when={props.section === "code"}>
-              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) => <SettingsCode client={client} directory={props.directory} />}
-              </Show>
-            </Match>
-            <Match when={props.section === "models"}>
-              <ModelsSection client={props.client} />
-            </Match>
-          </Switch>
+              </Match>
+              <Match when={props.section === "souls"}>
+                <SettingsSouls client={props.client!} />
+              </Match>
+              <Match when={props.section === "files"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsFiles client={client} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "keys"}>
+                <SettingsKeys client={props.client} />
+              </Match>
+              <Match when={props.section === "code"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsCode client={client} directory={props.directory} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "models"}>
+                <ModelsSection client={props.client} />
+              </Match>
+              <Match when={props.section === "advanced" && props.onReturnToLegacy}>
+                <SettingsPanel title={t("settings.advanced.title")} slot="settings-advanced">
+                  <SettingsGroup>
+                    <SettingsRow label={t("settings.advanced.interface")} hint={t("settings.advanced.interfaceDescription")}>
+                      <SettingsButton
+                        action="return-v1"
+                        onClick={() => {
+                          dialog.close()
+                          props.onReturnToLegacy?.()
+                        }}
+                      >
+                        {t("return")}
+                      </SettingsButton>
+                    </SettingsRow>
+                  </SettingsGroup>
+                </SettingsPanel>
+              </Match>
+            </Switch>
+          </Show>
         </section>
       </div>
     </dialog>
@@ -562,27 +620,32 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
     }
   }
   return (
-    <div class="gui-v2-settings-section" data-slot="desktop-updates">
-      <h3>{t("desktop.update.title")}</h3>
-      <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void check()}>
-        {t("desktop.update.check")}
-      </button>
+    <SettingsPanel title={t("desktop.update.title")} slot="desktop-updates">
+      <SettingsGroup>
+        <SettingsRow label={t("desktop.update.check")}>
+          <SettingsButton action="check-desktop-update" disabled={busy()} onClick={() => void check()}>
+            {t("desktop.update.check")}
+          </SettingsButton>
+          <Show when={result()?.available && props.installDesktopUpdate}>
+            <SettingsButton action="install-desktop-update" disabled={busy()} onClick={() => void install()}>
+              {t("desktop.update.install")}
+            </SettingsButton>
+          </Show>
+        </SettingsRow>
+      </SettingsGroup>
       <Show when={result()}>
         {(checked) => (
-          <p role="status">
+          <p class="gui-v2-settings-note" role="status">
             {t(`desktop.update.${checked().status}`)} {checked().version}
           </p>
         )}
       </Show>
-      <Show when={result()?.available && props.installDesktopUpdate}>
-        <button class="gui-v2-settings-button" type="button" disabled={busy()} onClick={() => void install()}>
-          {t("desktop.update.install")}
-        </button>
-      </Show>
       <Show when={installFailed()}>
-        <p role="alert">{t("desktop.update.installFailed")}</p>
+        <p class="gui-v2-settings-note" data-tone="warn" role="alert">
+          {t("desktop.update.installFailed")}
+        </p>
       </Show>
-    </div>
+    </SettingsPanel>
   )
 }
 
@@ -610,77 +673,55 @@ function GeneralSection(props: { desktop: boolean }) {
   }
   const name = () => workspaceProfile.displayName()
   return (
-    <div class="gui-v2-settings-section">
-      <h3>{language.t("settings.tab.general")}</h3>
-      <Show when={props.desktop}>
-        <div class="gui-v2-settings-row">
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.agent()}
-              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.general")}
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.permissions()}
-              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.approval")}
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={notifications.errors()}
-              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
-            />{" "}
-            {t("desktop.notify.error")}
-          </label>
-        </div>
-      </Show>
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.displayName.title")}</span>
-        <input
-          type="text"
-          maxlength="32"
-          value={name()}
-          placeholder={language.t("settings.general.row.displayName.placeholder")}
-          spellcheck={false}
-          onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
-        />
-        <small>{language.t("settings.general.row.displayName.description")}</small>
-      </label>
-      <div class="gui-v2-settings-row">
-        <span>{language.t("settings.general.row.avatar.title")}</span>
-        <div class="gui-v2-settings-avatar-row">
-          <span class="gui-v2-settings-avatar" aria-hidden="true">
-            <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
-              {(src) => <img src={src()} alt="" />}
-            </Show>
-          </span>
-          <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
-            {language.t("settings.general.action.upload")}
-          </button>
-          <Show when={workspaceProfile.avatar()}>
-            <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
-              {language.t("settings.general.action.remove")}
-            </button>
-          </Show>
+    <SettingsPanel title={language.t("settings.tab.general")} slot="settings-general">
+      <SettingsGroup>
+        <SettingsRow
+          label={language.t("settings.general.row.displayName.title")}
+          hint={language.t("settings.general.row.displayName.description")}
+        >
           <input
-            ref={fileInput}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            hidden
-            aria-label={language.t("settings.general.action.upload")}
-            onChange={(event) => {
-              readAvatar(event.currentTarget.files?.[0])
-              event.currentTarget.value = ""
-            }}
+            class="gui-v2-settings-input"
+            type="text"
+            aria-label={language.t("settings.general.row.displayName.title")}
+            maxlength="32"
+            value={name()}
+            placeholder={language.t("settings.general.row.displayName.placeholder")}
+            spellcheck={false}
+            onInput={(event) => workspaceSettingsActions.setDisplayName(event.currentTarget.value)}
           />
-        </div>
-      </div>
+        </SettingsRow>
+        <SettingsRow
+          label={language.t("settings.general.row.avatar.title")}
+          hint={language.t("settings.general.row.avatar.description")}
+        >
+          <div class="gui-v2-settings-avatar-row">
+            <span class="gui-v2-settings-avatar" aria-hidden="true">
+              <Show when={workspaceProfile.avatar()} fallback={name().slice(0, 1) || "U"}>
+                {(src) => <img src={src()} alt="" />}
+              </Show>
+            </span>
+            <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
+              {language.t("settings.general.action.upload")}
+            </button>
+            <Show when={workspaceProfile.avatar()}>
+              <button type="button" class="gui-v2-settings-link" onClick={() => workspaceSettingsActions.setAvatar("")}>
+                {language.t("settings.general.action.remove")}
+              </button>
+            </Show>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              aria-label={language.t("settings.general.action.upload")}
+              onChange={(event) => {
+                readAvatar(event.currentTarget.files?.[0])
+                event.currentTarget.value = ""
+              }}
+            />
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
       <Show when={error()}>
         {(message) => (
           <p class="gui-v2-settings-note" data-tone="warn" role="alert">
@@ -688,19 +729,47 @@ function GeneralSection(props: { desktop: boolean }) {
           </p>
         )}
       </Show>
-      <p class="gui-v2-settings-hint">{language.t("settings.general.row.avatar.description")}</p>
-      <label class="gui-v2-settings-row">
-        <span>{language.t("settings.general.row.releaseNotes.title")}</span>
-        <input
-          type="checkbox"
-          data-action="settings-release-notes"
-          checked={settings.general.releaseNotes()}
-          onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
-        />
-        <small>{language.t("settings.general.row.releaseNotes.description")}</small>
-      </label>
+      <Show when={props.desktop}>
+        <SettingsGroup>
+          <SettingsRow label={t("desktop.notify.general")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.general")}
+              checked={notifications.agent()}
+              onChange={(e) => notifications.setAgent(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("desktop.notify.approval")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.approval")}
+              checked={notifications.permissions()}
+              onChange={(e) => notifications.setPermissions(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+          <SettingsRow label={t("desktop.notify.error")}>
+            <input
+              type="checkbox"
+              aria-label={t("desktop.notify.error")}
+              checked={notifications.errors()}
+              onChange={(e) => notifications.setErrors(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      </Show>
+      <SettingsGroup>
+        <SettingsRow label={language.t("settings.general.row.releaseNotes.title")} hint={language.t("settings.general.row.releaseNotes.description")}>
+          <input
+            type="checkbox"
+            data-action="settings-release-notes"
+            aria-label={language.t("settings.general.row.releaseNotes.title")}
+            checked={settings.general.releaseNotes()}
+            onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
+          />
+        </SettingsRow>
+      </SettingsGroup>
       <SoundsSection />
-    </div>
+    </SettingsPanel>
   )
 }
 
@@ -709,88 +778,88 @@ const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 20] as const
 function AppearanceSection() {
   const language = useLanguage()
   const { appearance } = useSettings()
-  onMount(() => workspaceSettingsActions.loadThemes())
   return (
-    <div class="gui-v2-settings-section">
-      <h3>{language.t("settings.general.section.appearance")}</h3>
-      <div class="gui-v2-settings-row">
-        <span>{language.t("settings.general.row.colorScheme.title")}</span>
-        <SchemeStrip />
-      </div>
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.theme.title")}</span>
-        <select
-          value={workspaceTheme().themeId}
-          onChange={(event) => workspaceSettingsActions.setTheme(event.currentTarget.value)}
+    <SettingsPanel title={language.t("settings.general.section.appearance")} slot="settings-appearance">
+      <SettingsGroup title={language.t("settings.general.row.theme.title")}>
+        <WorkspaceThemeGallery
+          label={language.t("settings.general.row.theme.title")}
+          hint={language.t("settings.general.row.theme.description")}
+        />
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.wallpaper")}>
+        <ImageRow
+          label={language.t("settings.general.row.chatBackground.title")}
+          value={workspaceAppearance().chatBackground}
+          onPick={(value) => workspaceSettingsActions.setChatBackground(value)}
+          onRemove={() => workspaceSettingsActions.setChatBackground("")}
+        />
+        <ImageRow
+          label={language.t("settings.general.row.homeBackground.title")}
+          value={workspaceAppearance().homeBackground}
+          onPick={(value) => workspaceSettingsActions.setHomeBackground(value)}
+          onRemove={() => workspaceSettingsActions.setHomeBackground("")}
+        />
+        <SettingsRow
+          label={language.t("settings.general.row.wallpaperDim.title")}
+          hint={language.t("settings.general.row.wallpaperDim.description")}
         >
-          <For each={workspaceTheme().themes}>{(theme) => <option value={theme.id}>{theme.name}</option>}</For>
-        </select>
-        <small>{language.t("settings.general.row.theme.description")}</small>
-      </label>
-      {/* The V2 platform bridge exposes no font enumeration, so these rows take a
-          manual family name and treat an empty value as "system default" — the
-          same "" sentinel V1's setters persist. */}
-      <FontField
-        action="settings-ui-font"
-        title={language.t("settings.general.row.uiFont.title")}
-        description={language.t("settings.general.row.uiFont.description")}
-        value={appearance.uiFont()}
-        onInput={(value) => appearance.setUIFont(value)}
-      />
-      <FontField
-        action="settings-code-font"
-        title={language.t("settings.general.row.font.title")}
-        description={language.t("settings.general.row.font.description")}
-        value={appearance.font()}
-        onInput={(value) => appearance.setFont(value)}
-      />
-      <FontField
-        action="settings-terminal-font"
-        title={language.t("settings.general.row.terminalFont.title")}
-        description={language.t("settings.general.row.terminalFont.description")}
-        value={appearance.terminalFont()}
-        onInput={(value) => appearance.setTerminalFont(value)}
-      />
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.fontSize.title")}</span>
-        <select
-          class="gui-v2-settings-select"
-          data-action="settings-font-size"
-          value={String(appearance.fontSize())}
-          onChange={(event) => appearance.setFontSize(Number(event.currentTarget.value))}
-        >
-          <For each={FONT_SIZES}>{(size) => <option value={String(size)}>{`${size}px`}</option>}</For>
-        </select>
-        <small>{language.t("settings.general.row.fontSize.description")}</small>
-      </label>
-      <ImageRow
-        label={language.t("settings.general.row.chatBackground.title")}
-        value={workspaceAppearance().chatBackground}
-        onPick={(value) => workspaceSettingsActions.setChatBackground(value)}
-        onRemove={() => workspaceSettingsActions.setChatBackground("")}
-      />
-      <ImageRow
-        label={language.t("settings.general.row.homeBackground.title")}
-        value={workspaceAppearance().homeBackground}
-        onPick={(value) => workspaceSettingsActions.setHomeBackground(value)}
-        onRemove={() => workspaceSettingsActions.setHomeBackground("")}
-      />
-      <label class="gui-v2-settings-field">
-        <span>{language.t("settings.general.row.wallpaperDim.title")}</span>
-        <span class="gui-v2-settings-range">
-          <input
-            type="range"
-            min="0"
-            max="60"
-            step="2"
-            value={workspaceAppearance().wallpaperDim}
-            onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
-          />
-          <output>{workspaceAppearance().wallpaperDim}%</output>
-        </span>
-        <small>{language.t("settings.general.row.wallpaperDim.description")}</small>
-      </label>
-    </div>
+          <span class="gui-v2-settings-range">
+            <input
+              type="range"
+              aria-label={language.t("settings.general.row.wallpaperDim.title")}
+              min="0"
+              max="60"
+              step="2"
+              value={workspaceAppearance().wallpaperDim}
+              onInput={(event) => workspaceSettingsActions.setWallpaperDim(Number(event.currentTarget.value))}
+            />
+            <output>{workspaceAppearance().wallpaperDim}%</output>
+          </span>
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup>
+        {/* The V2 platform bridge exposes no font enumeration, so these rows take a
+            manual family name and treat an empty value as "system default" — the
+            same "" sentinel V1's setters persist. */}
+        <FontField
+          action="settings-ui-font"
+          title={language.t("settings.general.row.uiFont.title")}
+          description={language.t("settings.general.row.uiFont.description")}
+          value={appearance.uiFont()}
+          onInput={(value) => appearance.setUIFont(value)}
+        />
+        <FontField
+          action="settings-code-font"
+          title={language.t("settings.general.row.font.title")}
+          description={language.t("settings.general.row.font.description")}
+          value={appearance.font()}
+          onInput={(value) => appearance.setFont(value)}
+        />
+        <FontField
+          action="settings-terminal-font"
+          title={language.t("settings.general.row.terminalFont.title")}
+          description={language.t("settings.general.row.terminalFont.description")}
+          value={appearance.terminalFont()}
+          onInput={(value) => appearance.setTerminalFont(value)}
+        />
+        <SettingsRow label={language.t("settings.general.row.fontSize.title")} hint={language.t("settings.general.row.fontSize.description")}>
+          <select
+            class="gui-v2-settings-select"
+            data-action="settings-font-size"
+            aria-label={language.t("settings.general.row.fontSize.title")}
+            value={String(appearance.fontSize())}
+            onChange={(event) => appearance.setFontSize(Number(event.currentTarget.value))}
+          >
+            <For each={FONT_SIZES}>{(size) => <option value={String(size)}>{`${size}px`}</option>}</For>
+          </select>
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.other")}>
+        <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
+          <SchemeStrip />
+        </SettingsRow>
+      </SettingsGroup>
+    </SettingsPanel>
   )
 }
 
@@ -937,8 +1006,7 @@ function ImageRow(props: { label: string; value: string; onPick: (value: string)
     reader.readAsDataURL(file)
   }
   return (
-    <div class="gui-v2-settings-row">
-      <span>{props.label}</span>
+    <SettingsRow label={props.label}>
       <div class="gui-v2-settings-avatar-row">
         <Show when={props.value}>{(src) => <img class="gui-v2-settings-wall-thumb" src={src()} alt="" />}</Show>
         <button type="button" class="gui-v2-settings-button" onClick={() => fileInput?.click()}>
@@ -968,6 +1036,6 @@ function ImageRow(props: { label: string; value: string; onPick: (value: string)
           )}
         </Show>
       </div>
-    </div>
+    </SettingsRow>
   )
 }

@@ -22,7 +22,7 @@ body {
   /* The V1 settings store rewrites --font-family-sans on the root; the literal
      stack stays as the pre-settings fallback. */
   font-family: var(
-    --font-family-sans,
+    --v2-workbench-font-sans,
     ui-sans-serif,
     system-ui,
     -apple-system,
@@ -38,8 +38,6 @@ body {
 }
 
 [data-component="gui-v2"] {
-  --workbench-accent: light-dark(var(--v2-red-800), var(--v2-red-400));
-  --workbench-tint: color-mix(in srgb, var(--workbench-accent) 9%, var(--v2-background-bg-base));
   height: 100dvh;
   min-height: 0;
   background: var(--v2-background-bg-base);
@@ -76,34 +74,23 @@ body {
   align-items: center;
   gap: 8px;
   flex: none;
-  font-size: calc(16px * var(--gui-v2-font-scale, 1));
-  font-weight: 680;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
   letter-spacing: -0.025em;
-}
-
-.gui-v2-brand-badge {
-  align-self: center;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: var(--workbench-tint);
-  color: var(--workbench-accent);
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
-  font-weight: 650;
-  line-height: 1.4;
 }
 
 .gui-v2-header-context {
   border-inline-start: 1px solid var(--v2-border-border-base);
   padding-inline-start: 12px;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 500;
 }
 
 .gui-v2-home {
   flex: none;
   padding: 3px 5px 3px 0;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-base);
   line-height: 1.4;
   text-decoration: none;
@@ -126,11 +113,11 @@ body {
   gap: 6px;
   padding: 5px 12px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-button-neutral);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 500;
   line-height: 1.4;
   text-decoration: none;
@@ -152,14 +139,14 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 .gui-v2-model {
   min-width: 0;
   max-width: 100%;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 .gui-v2-model summary {
@@ -203,8 +190,8 @@ body {
 
 .gui-v2-title {
   margin: 0;
-  font-size: clamp(26px, 3.5vw, 38px);
-  font-weight: 650;
+  font-size: calc(clamp(26px, 3.5vw, 38px) * var(--gui-v2-font-scale, 1));
+  font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.15;
 }
@@ -212,14 +199,14 @@ body {
 .gui-v2-subtitle {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.5;
 }
 
 .gui-v2-panel {
   flex: 0 0 auto;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
 }
 
@@ -229,7 +216,7 @@ body {
 .gui-v2-local-drafts-title {
   margin: 0;
   padding: 12px 16px 4px;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   color: var(--v2-text-text-muted);
 }
@@ -241,7 +228,7 @@ body {
   gap: 8px;
   padding: 8px 12px;
   border: 1px solid var(--v2-border-border-muted);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: color-mix(in srgb, var(--v2-purple-500) 5%, var(--v2-background-bg-base));
 }
 
@@ -257,11 +244,11 @@ body {
 .gui-v2-dismiss {
   padding: 4px 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: var(--v2-text-text-muted);
   font: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 
@@ -288,11 +275,11 @@ body {
   min-width: 0;
   padding: 7px 10px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 
 .gui-v2-filter input:focus-visible {
@@ -305,7 +292,7 @@ body {
   margin: 0;
   padding: 8px 16px 0;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
 
@@ -323,12 +310,12 @@ body {
   margin: 0;
   padding: 24px;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.5;
 }
 
 .gui-v2-state[data-state="error"] {
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-state-bg-danger);
   color: var(--v2-state-fg-danger);
 }
@@ -352,7 +339,7 @@ body {
   min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: var(--v2-text-text-base);
   background: var(--v2-background-bg-base);
   font: inherit;
@@ -431,7 +418,7 @@ body {
   flex: none;
   margin-inline-start: auto;
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-variant-numeric: tabular-nums;
 }
 .gui-v2-list [data-component="icon"] {
@@ -443,7 +430,7 @@ body {
   align-items: baseline;
   gap: 8px;
   color: var(--v2-text-text-muted);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   overflow-wrap: anywhere;
 }
 
@@ -471,7 +458,7 @@ body {
 
 .gui-v2-main[data-reader] .gui-v2-title {
   flex: none;
-  font-size: calc(18px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-title);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -482,14 +469,14 @@ body {
 }
 
 .gui-v2-item-title {
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 500;
   line-height: 1.4;
 }
 
 .gui-v2-item-detail {
   color: var(--v2-text-text-muted);
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -523,17 +510,17 @@ body {
   gap: 9px;
 }
 .gui-v2-home-head .gui-v2-title {
-  font-size: clamp(32px, 4vw, 44px);
+  font-size: calc(clamp(32px, 4vw, 44px) * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-folder .gui-v2-button,
 [data-action="new-session"].gui-v2-button {
   min-height: 35px;
   padding: 7px 14px;
   border-color: transparent;
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 600;
 }
 .gui-v2-folder .gui-v2-button:hover,
@@ -566,15 +553,15 @@ body {
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: calc(15px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
   font-weight: 600;
 }
 .gui-v2-catalog-bar [data-slot="workspace-count"] {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: var(--v2-background-bg-layer-02);
   color: var(--v2-text-text-muted);
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   font-variant-numeric: tabular-nums;
 }
 .gui-v2-catalog-search {
@@ -584,7 +571,7 @@ body {
   width: min(100%, 300px);
   padding-inline: 11px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-muted);
 }
@@ -602,7 +589,7 @@ body {
   background: none;
   color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 .gui-v2-catalog-grid {
   display: grid;
@@ -623,7 +610,7 @@ body {
   min-height: 74px;
   padding: 12px 14px;
   border: 1px solid var(--v2-border-border-base);
-  border-radius: 14px;
+  border-radius: var(--v2-radius-card);
   color: var(--v2-text-text-base);
   background: color-mix(in srgb, var(--v2-background-bg-layer-01) 68%, var(--v2-background-bg-base));
   text-decoration: none;
@@ -631,28 +618,21 @@ body {
 .gui-v2-catalog-entry:hover,
 .gui-v2-catalog-entry:focus-visible {
   border-color: color-mix(in srgb, var(--v2-border-border-focus) 65%, var(--v2-border-border-base));
-  background: color-mix(in srgb, var(--v2-blue-500) 7%, var(--v2-background-bg-layer-01));
+  background: var(--v2-workbench-action-wash);
 }
 .gui-v2-catalog-entry:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;
 }
 .gui-v2-folder-mark {
-  --mark-color: light-dark(var(--v2-blue-800), var(--v2-blue-400));
   display: grid;
   place-items: center;
   flex: none;
   width: 38px;
   height: 38px;
-  border-radius: 11px;
-  color: var(--mark-color);
+  border-radius: var(--v2-radius-card);
+  color: var(--v2-text-text-muted);
   background: color-mix(in srgb, currentColor 10%, var(--v2-background-bg-base));
-}
-.gui-v2-folder-mark[data-kind="chat"] {
-  --mark-color: light-dark(var(--v2-purple-800), var(--v2-purple-400));
-}
-.gui-v2-folder-mark[data-kind="global"] {
-  --mark-color: var(--v2-text-text-muted);
 }
 .gui-v2-folder-mark [data-slot="icon-svg"] {
   width: 21px;
@@ -672,10 +652,10 @@ body {
 }
 .gui-v2-catalog-entry .gui-v2-item-title {
   font-weight: 600;
-  font-size: calc(15px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-reading);
 }
 .gui-v2-catalog-entry .gui-v2-item-detail {
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
 }
 .gui-v2-entry-chevron {
   color: var(--v2-text-text-muted);
@@ -684,7 +664,7 @@ body {
 .gui-v2-no-matches {
   padding-block: 24px;
   color: var(--v2-text-text-muted);
-  font-size: calc(14px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 @media (max-width: 600px) {
   .gui-v2-main {
@@ -711,26 +691,149 @@ body {
     gap: 6px;
   }
 }
-@media (max-width: 440px) {
-  .gui-v2-brand-badge {
-    display: none;
-  }
-  .gui-v2-header-end [data-action="return-v1"] {
-    padding-inline: 7px;
-  }
-}
-
-
 .gui-v2-reminder {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border-weak-base);
-  background: var(--surface-raised-base, var(--surface-base));
+  border-bottom: 1px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-layer-01);
 }
 
 .gui-v2-reminder > span {
   flex: 1;
   overflow-wrap: anywhere;
+}
+
+/* 会话级动作：标题旁的菜单，面板贴按钮右侧，删除需二次确认。 */
+.gui-v2-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gui-v2-title-row .gui-v2-title {
+  min-width: 0;
+}
+
+.gui-v2-session-menu {
+  position: relative;
+  flex: none;
+}
+
+.gui-v2-session-menu-trigger {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-reading);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gui-v2-session-menu-trigger:hover,
+.gui-v2-session-menu-trigger[aria-expanded="true"] {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: inherit;
+}
+
+.gui-v2-session-menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+.gui-v2-session-menu-panel button {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gui-v2-session-menu-panel button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-session-menu-panel button[data-confirm] {
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-session-menu-form {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+}
+
+.gui-v2-session-menu-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-session-menu-note,
+.gui-v2-session-menu-error {
+  margin: 4px;
+  font-size: var(--v2-type-meta);
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.gui-v2-session-menu-note a {
+  display: block;
+  color: var(--v2-state-fg-info);
+}
+
+.gui-v2-session-menu-error {
+  color: var(--v2-state-fg-danger);
+}
+
+/* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
+.gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.gui-v2-catalog li {
+  position: relative;
+}
+
+.gui-v2-companion-create {
+  flex: none;
+  padding: 5px 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+
+.gui-v2-companion-create:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
 }

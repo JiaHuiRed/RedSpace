@@ -38,6 +38,7 @@ import { useFileComponent, useFileOpen } from "../context/file"
 import { useDialog } from "../context/dialog"
 import { type UiI18n, useI18n } from "../context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
+import { toolIconName } from "./tool-glyph"
 import {
   groupParts,
   isGroupedTool,
@@ -330,40 +331,41 @@ export function getToolInfo(
   metadata: Record<string, unknown> | undefined = {},
 ): ToolInfo {
   const i18n = useI18n()
+  const icon = toolIconName(tool)
   switch (tool) {
     case "read":
       return {
-        icon: "glasses",
+        icon,
         title: i18n.t("ui.tool.read"),
         subtitle: input.filePath ? getFilename(input.filePath) : undefined,
       }
     case "list":
       return {
-        icon: "bullet-list",
+        icon,
         title: i18n.t("ui.tool.list"),
         subtitle: input.path ? getFilename(input.path) : undefined,
       }
     case "glob":
       return {
-        icon: "magnifying-glass-menu",
+        icon,
         title: i18n.t("ui.tool.glob"),
         subtitle: input.pattern,
       }
     case "grep":
       return {
-        icon: "magnifying-glass-menu",
+        icon,
         title: i18n.t("ui.tool.grep"),
         subtitle: input.pattern,
       }
     case "webfetch":
       return {
-        icon: "window-cursor",
+        icon,
         title: i18n.t("ui.tool.webfetch"),
         subtitle: input.url,
       }
     case "websearch":
       return {
-        icon: "window-cursor",
+        icon,
         title: webSearchProviderLabel(metadata?.provider),
         subtitle: input.query,
       }
@@ -373,32 +375,32 @@ export function getToolInfo(
           ? input.subagent_type[0]!.toUpperCase() + input.subagent_type.slice(1)
           : undefined
       return {
-        icon: "task",
+        icon,
         title: agentTitle(i18n, type),
         subtitle: input.description,
       }
     }
     case "bash":
       return {
-        icon: "console",
+        icon,
         title: i18n.t("ui.tool.shell"),
         subtitle: input.description,
       }
     case "edit":
       return {
-        icon: "code-lines",
+        icon,
         title: i18n.t("ui.messagePart.title.edit"),
         subtitle: input.filePath ? getFilename(input.filePath) : undefined,
       }
     case "write":
       return {
-        icon: "code-lines",
+        icon,
         title: i18n.t("ui.messagePart.title.write"),
         subtitle: input.filePath ? getFilename(input.filePath) : undefined,
       }
     case "apply_patch":
       return {
-        icon: "code-lines",
+        icon,
         title: i18n.t("ui.tool.patch"),
         subtitle: input.files?.length
           ? `${input.files.length} ${i18n.t(input.files.length > 1 ? "ui.common.file.other" : "ui.common.file.one")}`
@@ -406,22 +408,22 @@ export function getToolInfo(
       }
     case "todowrite":
       return {
-        icon: "checklist",
+        icon,
         title: i18n.t("ui.tool.todos"),
       }
     case "question":
       return {
-        icon: "bubble-5",
+        icon,
         title: i18n.t("ui.tool.questions"),
       }
     case "skill":
       return {
-        icon: "brain",
+        icon,
         title: input.name || i18n.t("ui.tool.skill"),
       }
     default:
       return {
-        icon: "mcp",
+        icon,
         title: tool,
       }
   }

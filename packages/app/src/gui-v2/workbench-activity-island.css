@@ -4,7 +4,7 @@
   isolation: isolate;
   z-index: 3;
   max-width: 100%;
-  color: #fff8f5;
+  color: var(--v2-text-text-base);
 }
 .workbench-island-bar {
   position: relative;
@@ -14,36 +14,21 @@
   gap: 2px;
   padding: 4px 6px;
   max-width: 100%;
-  border: 1px solid #ffffff25;
-  border-radius: 999px;
-  background: linear-gradient(155deg, #343039, #211e25);
-  /* 朱红浮光贴着胶囊往外散：近处一圈收在 20px，远处 52px 只留一层雾，
-     浅色背景上像印章压过纸面，深色背景上也不会糊成一团。 */
-  box-shadow:
-    inset 0 1px 0 #ffffff2e,
-    inset 0 -1px 0 #00000040,
-    0 3px 8px #1e152321,
-    0 0 0 1px #ffffff12,
-    0 0 18px rgba(226, 88, 62, 0.36),
-    0 0 52px rgba(226, 88, 62, 0.16);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: var(--v2-elevation-raised);
 }
 
-/* 岛下方再垫一层极淡的暖光，模拟浮起后落在背景上的反射；
-   只在内层画笔，不拦截点击。 */
-.workbench-island::before {
-  content: "";
-  position: absolute;
-  inset: -10px -18px;
-  z-index: -1;
-  border-radius: 999px;
-  background: radial-gradient(60% 70% at 50% 45%, rgba(226, 88, 62, 0.22), transparent 72%);
-  filter: blur(14px);
-  pointer-events: none;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .workbench-island::before {
-    display: none;
+/* Match the sidebar's blue/lilac/rose palette without tinting the whole title bar.
+   Keep the themed surface underneath and avoid blur or animated paint. */
+@media (prefers-reduced-transparency: no-preference) {
+  .workbench-island:not([data-open]) .workbench-island-bar,
+  .workbench-island .workbench-island-popover {
+    background-image:
+      radial-gradient(48% 140% at 0% 0%, light-dark(#a8c4ff65, #a8c4ff24), transparent 95%),
+      radial-gradient(47% 145% at 48% 110%, light-dark(#d6b0ff52, #d6b0ff21), transparent 95%),
+      radial-gradient(48% 145% at 100% 100%, light-dark(#ffc4d660, #ffc4d625), transparent 95%);
   }
 }
 .workbench-island-bar [data-component="seal-icon"] {
@@ -61,11 +46,11 @@
   min-height: 29px;
   padding: 3px 9px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--v2-radius-pill);
   background: transparent;
-  color: #e5dce3;
+  color: var(--v2-text-text-muted);
   font-family: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   font-weight: 500;
   line-height: 1.4;
   white-space: nowrap;
@@ -80,20 +65,20 @@
 }
 .workbench-island-bar button b {
   min-width: 1ch;
-  color: #c3b7c1;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .workbench-island-bar button[data-pending] b {
-  color: #f2cb93;
+  color: var(--v2-state-fg-warning);
 }
 .workbench-island-bar button[aria-expanded="true"] {
-  background: #ffffff1b;
-  color: #fff8f5;
+  background: var(--v2-overlay-simple-overlay-pressed);
+  color: var(--v2-text-text-base);
 }
 .workbench-island :is(button, a):focus-visible {
-  outline: 2px solid #f2cb93;
+  outline: 2px solid var(--v2-border-border-focus);
   outline-offset: -2px;
 }
 .workbench-island[data-open] .workbench-island-bar {
@@ -107,11 +92,11 @@
   width: max(100%, min(400px, calc(100vw - 20px)));
   box-sizing: border-box;
   padding: 42px 8px 8px;
-  border: 1px solid #ffffff2b;
-  border-radius: 20px;
-  background: linear-gradient(155deg, #343039, #211e25);
-  color: #fff8f5;
-  box-shadow: 0 12px 30px #16101940;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-floating);
   transform-origin: 20px 16px;
 }
 .workbench-island-list {
@@ -120,17 +105,17 @@
   overscroll-behavior: contain;
   padding-top: 3px;
   scrollbar-width: thin;
-  scrollbar-color: #6d6370 transparent;
+  scrollbar-color: var(--v2-border-border-base) transparent;
 }
 .workbench-island-row {
   display: flex;
   align-items: center;
   gap: 5px;
-  border-radius: 10px;
+  border-radius: var(--v2-radius-card);
   padding-inline-end: 5px;
 }
 .workbench-island-row:is(:hover, :focus-within) {
-  background: #ffffff10;
+  background: var(--v2-overlay-simple-overlay-hover);
 }
 .workbench-island-row a {
   display: flex;
@@ -140,23 +125,23 @@
   gap: 8px;
   min-height: 39px;
   padding: 5px 6px 5px 9px;
-  border-radius: 8px;
+  border-radius: var(--v2-radius-control);
   color: inherit;
   text-decoration: none;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 .workbench-island-row a > i {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   flex: none;
-  background: #9a949f;
+  background: var(--v2-text-text-muted);
 }
 [data-collection="working"] .workbench-island-row a > i {
-  background: #88d6ba;
+  background: var(--v2-state-fg-success);
 }
 .workbench-island-list a[data-waiting] > i {
-  background: #efbb76;
+  background: var(--v2-state-fg-warning);
 }
 .workbench-island-entry {
   display: grid;
@@ -168,26 +153,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
   line-height: 1.5;
-  font-weight: 520;
+  font-weight: 500;
 }
 .workbench-island-entry small {
   display: flex;
   align-items: baseline;
   gap: 9px;
-  color: #c9bec9;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
   line-height: 1.45;
 }
 .workbench-island-diff {
   display: inline-flex;
   gap: 4px;
   font-variant-numeric: tabular-nums;
-  color: #96d2bc;
+  color: var(--v2-state-fg-success);
 }
 .workbench-island-diff > :last-child {
-  color: #eea9ae;
+  color: var(--v2-state-fg-danger);
 }
 .workbench-island-search {
   display: flex;
@@ -196,11 +181,11 @@
   margin: 0 3px;
   padding: 5px 7px;
   min-height: 34px;
-  color: #c9bec9;
-  border-block: 1px solid #ffffff24;
+  color: var(--v2-text-text-muted);
+  border-block: 1px solid var(--v2-border-border-muted);
 }
 .workbench-island-search:focus-within {
-  border-bottom-color: #edbd91;
+  border-bottom-color: var(--v2-border-border-focus);
 }
 .workbench-island-search input {
   flex: 1;
@@ -209,28 +194,27 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #fff8f5;
-  color-scheme: dark;
+  color: var(--v2-text-text-base);
   font: inherit;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-ui);
 }
 .workbench-island-search input::placeholder {
-  color: #c1b6c0;
+  color: var(--v2-text-text-muted);
 }
 .workbench-island-search kbd {
-  border: 1px solid #ffffff29;
-  border-radius: 4px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-badge);
   padding: 0 4px;
-  font-size: calc(10px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-meta);
   white-space: nowrap;
 }
 .workbench-island-group {
   margin: 6px 9px 1px;
-  color: #c9bec9;
-  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
 }
 .workbench-island-row a[data-waiting] [data-slot="island-row-status"] {
-  color: #efcb91;
+  color: var(--v2-state-fg-warning);
 }
 .workbench-island-action,
 .workbench-island-message button {
@@ -238,17 +222,17 @@
   min-height: 28px;
   padding: 2px 7px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--v2-radius-control);
   background: transparent;
-  color: #ccbfca;
+  color: var(--v2-text-text-muted);
   font-family: inherit;
-  font-size: calc(12px * var(--gui-v2-font-scale, 1));
+  font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
 .workbench-island-action:is(:hover, :focus-visible),
 .workbench-island-message button {
-  background: #ffffff19;
-  color: #fff8f5;
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
 }
 .workbench-island-action:disabled {
   opacity: 0.5;
@@ -261,8 +245,8 @@
   gap: 8px;
   margin: 0;
   padding: 10px;
-  color: #d4cbd2;
-  font-size: calc(13px * var(--gui-v2-font-scale, 1));
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-ui);
 }
 @media (prefers-reduced-motion: no-preference) {
   .workbench-island-popover {
