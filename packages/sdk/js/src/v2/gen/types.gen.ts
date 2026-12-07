@@ -8210,6 +8210,7 @@ export type SessionUsageResponses = {
     currentStreak: number
     longestStreak: number
     peakHour?: number
+    today?: string
     daily: Array<{
       day: string
       messages: number
@@ -8229,6 +8230,7 @@ export type SessionUsageResponses = {
       providerID: string
       modelID: string
       output: number
+      cost?: number
     }>
   }
 }

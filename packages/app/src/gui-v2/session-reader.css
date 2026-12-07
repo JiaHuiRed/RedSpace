@@ -745,6 +745,27 @@
   font-size: var(--v2-type-reading);
   line-height: 1.6;
 }
+.session-reader-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-reader-starters button {
+  padding: 6px 9px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+
+.session-reader-starters button:is(:hover, :focus-visible) {
+  border-color: var(--v2-border-border-focus);
+}
+
 @media (max-width: 780px) {
   .gui-v2-model-picker {
     position: static;

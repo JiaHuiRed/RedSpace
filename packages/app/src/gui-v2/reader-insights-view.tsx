@@ -937,7 +937,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       <InsightRow
         label={readerText("usage.cumulative")}
         value={formatTokens(cumulative().tokens.total, true)}
-        primary
         empty={cumulative().tokens.total === undefined}
         slot="cumulative-total"
         details={contextDetails()}
@@ -1219,6 +1218,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 export function ReaderTurnStats(props: {
   turn: ReaderTurn
   providers?: readonly Provider[]
+  primary?: boolean
   view?: SessionViewState
   /** 点工具行跳到该工具的原消息/part；父级接 reader 的定位回调。 */
   onTool?: (messageID: string, partID: string) => void
@@ -1238,7 +1238,12 @@ export function ReaderTurnStats(props: {
         <span data-slot="turn-duration">{formatDuration(duration()!)}</span>
       )}
       <Show when={cost()}>
-        {(buckets) => <span data-slot="turn-cost" title={readerText("turn.cost")}>{formatter.costBuckets(buckets())}</span>}
+        {(buckets) => (
+          <span data-slot="turn-cost" classList={{ "reader-turn-cost--primary": !!props.primary }} title={readerText("turn.cost")}>
+            <Show when={props.primary}><span>{readerText("turn.costHeadline")}</span></Show>
+            <strong>{formatter.costBuckets(buckets())}</strong>
+          </span>
+        )}
       </Show>
       <span data-slot="turn-tools" data-count={props.turn.tools.length}>
         {props.turn.tools.length

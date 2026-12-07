@@ -177,14 +177,26 @@
 }
 .workbench-home-usage-metric strong {
   display: block;
-  color: var(--v2-home-ink);
-  font-size: clamp(23px, 7.2cqi, 36px);
+  color: var(--v2-home-muted);
+  font-size: var(--v2-type-secondary);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  letter-spacing: -0.055em;
   overflow-wrap: anywhere;
 }
+
+.workbench-home-today-cost strong {
+  color: var(--v2-home-ink);
+  font-size: var(--v2-type-title);
+  line-height: 1.15;
+}
+
+.workbench-home-usage-secondary {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
 .workbench-home-usage-rate {
   display: flex;
   align-items: center;

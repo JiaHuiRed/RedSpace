@@ -28,7 +28,9 @@ export function WorkbenchHome(props: {
   serverKey: string
   eventSource?: import("./session-event-source").SessionEventSource
   projects: WorkspaceEntry[]
-  folderButton?: () => JSX.Element
+  folderButton?: (label?: string) => JSX.Element
+  resumeAction?: () => JSX.Element
+  onRefresh: () => void
   readFolder: (ownerID: string, handle: string) => string | undefined
   rememberFolder: (ownerID: string, directory: string) => Promise<string>
   writeAttachment?: AttachmentWriter
@@ -78,6 +80,7 @@ export function WorkbenchHome(props: {
     return value && JSON.stringify([value.ownerID, pathKey(value.directory)])
   })
   const matches = createMemo(() => filterWorkspaceCatalog(props.projects, query()))
+  const canDraft = () => props.projects.some((item) => item.id !== "global" && usableDirectory(item.directory))
   const trees = createMemo(() => {
     const owner = project()
     return owner
@@ -158,7 +161,7 @@ export function WorkbenchHome(props: {
     writeHomePlace(props.serverKey, next)
     setChoice(next)
   }
-  const projectControls = () => (
+  const projectControls = (starter = false) => (
     <div class="workbench-home-location" ref={region}>
       <button
         type="button"
@@ -166,12 +169,12 @@ export function WorkbenchHome(props: {
         data-home-project=""
         aria-expanded={menu() === "projects"}
         aria-controls={menu() === "projects" ? projectMenuID : undefined}
-        aria-label={`${copy.project}: ${projectLabel()}`}
+        aria-label={starter ? t("sessions.new") : `${copy.project}: ${projectLabel()}`}
         title={project()?.directory || copy.project}
         onClick={(e) => toggle("projects", e.currentTarget)}
       >
         <Icon name="folder" />
-        <span>{projectLabel()}</span>
+        <span>{starter ? t("sessions.new") : projectLabel()}</span>
         <Icon name="chevron-down" />
       </button>
       <Show when={target()}>
@@ -286,8 +289,14 @@ export function WorkbenchHome(props: {
           fallback={
             <div class="workbench-home-empty" data-state="empty">
               <p>{copy.noProjectHint}</p>
-              {props.projects.length ? projectControls() : null}
-              {props.folderButton?.()}
+              <div class="workbench-home-empty-actions">
+                {props.folderButton?.(copy.openFolderAction)}
+                <Show when={props.projects.length > 0}>{projectControls(canDraft())}</Show>
+                <Show when={!props.folderButton && !canDraft()}>
+                  <button type="button" class="gui-v2-button" data-action="refresh-workbench-projects" onClick={props.onRefresh}>{t("retry")}</button>
+                </Show>
+                {props.resumeAction?.()}
+              </div>
             </div>
           }
         >
@@ -308,6 +317,7 @@ export function WorkbenchHome(props: {
             />
           )}
         </Show>
+        <Show when={draftKey()}>{props.resumeAction?.()}</Show>
         <Show when={folderError()}>
           <p role="alert">{copy.folderError}</p>
         </Show>

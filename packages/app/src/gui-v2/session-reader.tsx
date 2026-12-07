@@ -82,7 +82,8 @@ import {
   shortcutLabel,
   workspaceSendBinding,
 } from "./workspace-shortcuts"
-import { t } from "./strings"
+import { guiV2Locale, t } from "./strings"
+import { sessionStarters } from "./session-starters"
 import "./session-reader.css"
 
 export type SessionReaderProps = {
@@ -379,6 +380,7 @@ export function SessionReader(props: SessionReaderProps) {
         }),
       ),
   )
+  const latestEnding = createMemo(() => feed.newer ? undefined : [...endings().keys()].at(-1))
   const [latestSession, setLatestSession] = createSignal(props.session)
   const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)
@@ -2058,6 +2060,19 @@ export function SessionReader(props: SessionReaderProps) {
     />
   )
 
+  const starterReady = () =>
+    !props.homeContext && !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
+  function pickStarter(text: string) {
+    if (!draftElement || !starterReady() || draftElement.value.trim() || composing) return
+    draftElement.value = text
+    draftVersion++
+    setHasText(true)
+    scheduleDraft(text)
+    flushDraft()
+    draftElement.focus({ preventScroll: true })
+    draftElement.setSelectionRange(text.length, text.length)
+  }
+
   return (
     <section
       data-component="session-reader"
@@ -2120,6 +2135,17 @@ export function SessionReader(props: SessionReaderProps) {
               <div class="session-reader-welcome" data-state="empty">
                 <h2>{t(props.mode === "chat" ? "reader.startChat" : "reader.startCode")}</h2>
                 <p>{t("reader.draftHint")}</p>
+                <Show when={starterReady()}>
+                  <div class="session-reader-starters">
+                    <For each={sessionStarters[guiV2Locale][props.mode ?? "code"]}>
+                      {(starter) => (
+                        <button type="button" data-action="seed-session-starter" onClick={() => pickStarter(starter.prompt)}>
+                          {starter.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
             </Show>
             <Show when={hasRows()}>
@@ -2163,7 +2189,7 @@ export function SessionReader(props: SessionReaderProps) {
                               actions={messageActions}
                             />
                             <Show when={ending()}>
-                              {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} view={view} onTool={jumpToRow} />}
+                              {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />}
                             </Show>
                           </div>
                         )

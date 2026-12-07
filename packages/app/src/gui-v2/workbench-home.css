@@ -225,6 +225,17 @@
 .workbench-home-empty p {
   color: var(--v2-text-text-muted);
 }
+.workbench-home-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+}
+
+.workbench-home-empty-actions .gui-v2-resume {
+  margin: 0;
+}
+
 .workbench-home-usage {
   grid-area: usage;
   min-width: 0;

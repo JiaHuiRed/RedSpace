@@ -74,7 +74,7 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   const stats = main.locator('[data-slot="turn-stats"]')
   await expect(stats).toHaveCSS("font-size", "12px")
   await expect(stats).toHaveCSS("font-variant-numeric", "tabular-nums")
-  await expect(stats.locator("strong")).toHaveText("claude-opus-4-6")
+  await expect(stats.locator(".reader-turn-stats-model")).toHaveText("claude-opus-4-6")
   await expect(stats.locator('[data-slot="turn-cost"]')).toContainText("0.01")
   await expect(stats.locator('[data-slot="turn-tools"]')).toHaveAttribute("data-count", "6")
 

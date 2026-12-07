@@ -943,6 +943,22 @@
   color: var(--v2-text-text-base);
 }
 
+[data-slot="turn-cost"] strong {
+  font-weight: 600;
+}
+
+.reader-turn-cost--primary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.reader-turn-cost--primary strong {
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-title);
+}
+
 .reader-turn-stats-model {
   color: var(--v2-text-text-base);
   font-weight: 700;

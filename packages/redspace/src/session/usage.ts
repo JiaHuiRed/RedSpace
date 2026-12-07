@@ -47,6 +47,7 @@ export const Info = Schema.Struct({
   longestStreak: Schema.Finite,
   /** 本地时区 0-23；没有任何消息时缺省。 */
   peakHour: Schema.optional(Schema.Finite),
+  today: Schema.optional(Schema.String),
   daily: Schema.Array(
     Schema.Struct({
       day: Schema.String,
@@ -71,6 +72,7 @@ export const Info = Schema.Struct({
       providerID: Schema.String,
       modelID: Schema.String,
       output: Schema.Finite,
+      cost: Schema.optional(Schema.Finite),
     }),
   ),
 })
@@ -257,7 +259,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     string,
     { providerID: string; modelID: string; messages: number; input: number; output: number; cost: number }
   >()
-  const dailyByModel = new Map<string, { day: string; providerID: string; modelID: string; output: number }>()
+  const dailyByModel = new Map<string, { day: string; providerID: string; modelID: string; output: number; cost: number }>()
   const hours = new Map<number, number>()
 
   for (const row of rows) {
@@ -303,8 +305,10 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
       providerID: message.providerID,
       modelID: message.modelID,
       output: 0,
+      cost: 0,
     }
     dailyModelValue.output += output
+    dailyModelValue.cost += message.cost
     dailyByModel.set(dailyModelKey, dailyModelValue)
 
     const hour = new Date(row.timeCreated).getHours()
@@ -337,8 +341,9 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     currentStreak: streak.current,
     longestStreak: streak.longest,
     peakHour,
+    today,
     daily: days,
     models: [...models.values()].sort((a, b) => b.output - a.output),
-    dailyByModel: [...dailyByModel.values()].filter((day) => day.output > 0),
+    dailyByModel: [...dailyByModel.values()].filter((day) => day.output > 0 || day.cost > 0),
   }
 }
