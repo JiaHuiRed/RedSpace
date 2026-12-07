@@ -4,7 +4,9 @@ import {
   buildProviderSave,
   initProviderForm,
   prepareProviderForm,
+  providerDisconnectMode,
   providerRows,
+  withDisabledProvider,
 } from "./workspace-settings-provider-form"
 
 // Pure payload/validation tests for the V2 providers pane. They pin the
@@ -16,8 +18,8 @@ const t = (key: string) => key
 
 const catalog = {
   providers: [
-    { id: "custom-a", name: "Custom A", models: { "model-a": { name: "A" } } },
-    { id: "openai", name: "OpenAI", models: { gpt: { name: "GPT" } } },
+    { id: "custom-a", name: "Custom A", models: { "model-a": { name: "A" } }, source: "config" },
+    { id: "openai", name: "OpenAI", models: { gpt: { name: "GPT" } }, source: "env" },
   ],
 }
 
@@ -126,7 +128,10 @@ test("a new provider does not reuse another provider's id and keeps env keys out
     config: output.result!.config,
     disabledProviders: [],
   })
-  expect(payload.provider["custom-b"]).toMatchObject({ env: ["MY_KEY"], options: { baseURL: "https://new.example/v1" } })
+  expect(payload.provider["custom-b"]).toMatchObject({
+    env: ["MY_KEY"],
+    options: { baseURL: "https://new.example/v1" },
+  })
   expect(output.result!.key).toBeUndefined()
 
   const duplicate = validateCustomProvider({
@@ -141,11 +146,29 @@ test("a new provider does not reuse another provider's id and keeps env keys out
 
 test("provider rows mark only config-declared providers editable", () => {
   expect(providerRows(catalog, { provider: { "custom-a": existing }, disabled_providers: [] })).toEqual([
-    { id: "custom-a", name: "Custom A", models: ["model-a"], editable: true },
-    { id: "openai", name: "OpenAI", models: ["gpt"], editable: false },
+    { id: "custom-a", name: "Custom A", models: ["model-a"], source: "config", editable: true },
+    { id: "openai", name: "OpenAI", models: ["gpt"], source: "env", editable: false },
   ])
   // Disabled providers stay hidden without touching other rows.
   expect(providerRows(catalog, { disabled_providers: ["openai"] }).map((row) => row.id)).toEqual(["custom-a"])
+})
+
+test("disconnect mode never touches environment credentials and prefers config disable", () => {
+  expect(providerDisconnectMode({ source: "env", declared: true })).toBe("environment")
+  expect(providerDisconnectMode({ source: "env", declared: false })).toBe("environment")
+  expect(providerDisconnectMode({ source: "config", declared: true })).toBe("config")
+  expect(providerDisconnectMode({ source: "custom", declared: true })).toBe("config")
+  expect(providerDisconnectMode({ source: "api", declared: true })).toBe("config")
+  expect(providerDisconnectMode({ source: "api", declared: false })).toBe("credentials")
+  expect(providerDisconnectMode({ source: "custom", declared: false })).toBe("credentials")
+  expect(providerDisconnectMode({ source: undefined, declared: false })).toBe("credentials")
+})
+
+test("disabled_providers is appended without dropping existing entries or duplicating", () => {
+  expect(withDisabledProvider(undefined, "anthropic")).toEqual(["anthropic"])
+  expect(withDisabledProvider([], "openai")).toEqual(["openai"])
+  expect(withDisabledProvider(["anthropic"], "openai")).toEqual(["anthropic", "openai"])
+  expect(withDisabledProvider(["anthropic", "openai"], "openai")).toEqual(["anthropic", "openai"])
 })
 
 test("the form initializes from the stored config without exposing the saved key", () => {

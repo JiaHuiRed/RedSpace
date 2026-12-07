@@ -1,0 +1,47 @@
+/* Provider connect overlay inside the V2 settings dialog. It reuses the shared
+   settings primitives; only the flow-specific spacing and option buttons live
+   here so the rest of the pane keeps its layout. */
+.gui-v2-settings-oauth {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gui-v2-settings-oauth-picker,
+.gui-v2-settings-oauth-form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gui-v2-settings-oauth-list {
+  margin-top: 2px;
+}
+
+.gui-v2-settings-oauth-options {
+  display: grid;
+  gap: 6px;
+}
+
+.gui-v2-settings-oauth-options .gui-v2-settings-button {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  text-align: start;
+  white-space: normal;
+}
+
+.gui-v2-settings-oauth-options .gui-v2-settings-note {
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+}
+
+.gui-v2-settings-oauth-environment {
+  max-width: 44ch;
+  color: var(--v2-text-text-muted);
+  font-size: calc(11px * var(--gui-v2-font-scale, 1));
+  text-align: end;
+}
