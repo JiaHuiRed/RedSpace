@@ -1,11 +1,11 @@
 /*
- * V2 开发构建的性能 HUD：固定右上角，层级高于固定终端（60）与设置浮层（12），
+ * V2 开发构建的性能 HUD：固定右下角，层级高于固定终端（60）与设置浮层（12），
  * 只在 import.meta.env.DEV 下由外壳挂载。样式只取 v2 主题 token。
  */
 .gui-v2-debug-bar {
   position: fixed;
   right: 12px;
-  top: 56px;
+  bottom: 12px;
   z-index: 70;
   width: 324px;
   max-width: calc(100vw - 24px);

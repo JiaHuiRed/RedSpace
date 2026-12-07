@@ -211,6 +211,25 @@
   cursor: pointer;
 }
 
+.session-reader-fold[data-slot="reasoning"] {
+  overflow: clip;
+}
+
+.session-reader-fold[data-slot="reasoning"] > button[aria-expanded="true"] {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  background: var(--v2-background-bg-layer-01);
+}
+
+.session-reader-reasoning-preview {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-reader-tool-group[data-grouped] {
   overflow: hidden;
   border: 1px solid var(--v2-border-border-muted);
@@ -512,7 +531,7 @@
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-base);
+  background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
 }
 .session-reader-composer:has(> textarea:focus-visible) {

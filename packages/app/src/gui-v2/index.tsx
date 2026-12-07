@@ -489,6 +489,23 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       ? workspaceAppearance().chatBackground
       : workspaceAppearance().homeBackground,
   )
+  const wallpaperURL = createMemo(() => {
+    const source = wallpaper()
+    const data = /^data:([^;,]+);base64,(.+)$/s.exec(source)
+    if (!data) return source
+    // Chromium caps custom-property values; a valid uploaded wallpaper can exceed that limit.
+    let decoded: string
+    try {
+      decoded = atob(data[2])
+    } catch {
+      return ""
+    }
+    const bytes = new Uint8Array(decoded.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i)
+    const url = URL.createObjectURL(new Blob([bytes], { type: data[1] }))
+    onCleanup(() => URL.revokeObjectURL(url))
+    return url
+  })
   const folderHandle = () =>
     route().mode === "code" && route().sessionID?.startsWith("new:") ? route().sessionID : undefined
   const draftDirectory = createMemo(() => {
@@ -927,11 +944,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       <div
         data-component="gui-v2"
         data-sidebar={railOpen() ? "open" : "closed"}
-        data-wallpaper={wallpaper() ? "" : undefined}
+        data-wallpaper={wallpaperURL() ? "" : undefined}
         style={
-          wallpaper()
+          wallpaperURL()
             ? {
-                "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
+                "--workbench-wallpaper": `url(${JSON.stringify(wallpaperURL())})`,
                 "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
               }
             : undefined
@@ -1110,7 +1127,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             data-workspace={mode()}
             data-home={!route().ownerID || undefined}
             data-reader={(!!route().sessionID && !!owner()) || undefined}
-            data-wallpaper={wallpaper() ? "" : undefined}
+            data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
           >
             <div class="gui-v2-content">

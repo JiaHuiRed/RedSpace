@@ -220,6 +220,35 @@ test("reasoning and tool bodies stay collapsed until expanded", async () => {
   }
 })
 
+test("collapsed reasoning follows the newest line until that reasoning part finishes", async () => {
+  const info = base("msg_thinking", "assistant", { time: { created: 1 } })
+  const part = {
+    id: "prt_thinking", sessionID, messageID: info.id, type: "reasoning" as const,
+    text: "**Reviewing**\nFirst line", time: { start: 1 },
+  }
+  const view = mount(row(info, [part]))
+  const preview = () => view.root.querySelector('[data-slot="reasoning-preview"]')?.textContent
+  const toggle = () => view.root.querySelector<HTMLButtonElement>('[data-slot="reasoning"] button')!
+  try {
+    expect(toggle().getAttribute("aria-expanded")).toBe("false")
+    expect(preview()).toBe("Reviewing — First line")
+    const updated = { ...part, text: `${part.text}\n## Second line\n\n` }
+    view.setRow(row(info, [updated]))
+    expect(preview()).toBe("Reviewing — Second line")
+    expect(view.root.querySelector(".session-reader-fold-body")).toBeNull()
+
+    view.setRow(row(info, [{ ...updated, time: { start: 1, end: 2 } }]))
+    expect(preview()).toBe("Reviewing")
+    toggle().click()
+    expect(preview()).toBeUndefined()
+    await waitFor(() => !!view.root.querySelector(".session-reader-fold-body")?.textContent?.includes("Second line"), "reasoning body")
+    toggle().click()
+    expect(preview()).toBe("Reviewing")
+  } finally {
+    view.dispose()
+  }
+})
+
 function imageTool(messageID: string, partID: string, url = "redcode-attachment:0"): ToolPart {
   return {
     id: partID,

@@ -451,7 +451,7 @@ body {
 }
 
 .gui-v2-main[data-reader] .gui-v2-content {
-  max-width: 1000px;
+  max-width: 1320px;
   min-height: 0;
   gap: 8px;
 }

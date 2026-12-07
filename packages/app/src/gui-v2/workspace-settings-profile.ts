@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js"
-import type { AvatarSoul } from "@/utils/soul-avatar"
+import { resolveSoulAvatar, type AvatarSoul } from "@/utils/soul-avatar"
 
 // Reader-side profile projection. The settings island (workspace-settings.tsx)
 // is the only writer: it mirrors the real V1 `settings.v3` store and its media
@@ -31,10 +31,8 @@ export type WorkspaceAssistant = { name: string; src?: string }
 
 type AssistantResolver = (id: string | undefined, soul: AvatarSoul | undefined) => WorkspaceAssistant
 
-// Before the island mounts there is no settings context to read. Keep the
-// fallback honest: an unbound turn is "AI", a bound-but-unknown soul is its id,
-// and no invented avatar is returned.
-const fallbackAssistant: AssistantResolver = (id) => ({ name: id || "AI" })
+// Before the island mounts the Soul summary can supply a name, but there is no local avatar store.
+const fallbackAssistant: AssistantResolver = (id, soul) => resolveSoulAvatar(id, soul, () => "")
 
 // Held in a signal, not a plain module variable: the reader may render before
 // SettingsBridge mounts. When the bridge arrives and installs the real

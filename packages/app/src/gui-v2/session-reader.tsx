@@ -1,4 +1,4 @@
-import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
+import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, SoulListResponse, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -354,8 +354,25 @@ export function SessionReader(props: SessionReaderProps) {
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
   let review: ((note?: ReviewComment) => void) | undefined
+  const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
+  createEffect(() => {
+    const id = props.soul
+    const client = props.client
+    setBoundSoul(undefined)
+    if (!id || props.mode !== "code" || props.draft) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    void (async () => {
+      try {
+        const { data } = await client.soul.list({ signal: request.signal, throwOnError: true })
+        if (!request.signal.aborted) setBoundSoul(data.find((soul) => soul.id === id))
+      } catch {
+        // An unavailable roster must not prevent reading the session.
+      }
+    })()
+  })
   const assistant = createMemo(() => {
-    const identity = workspaceAssistant(props.soul)
+    const identity = workspaceAssistant(props.soul, boundSoul())
     return props.companionName ? { ...identity, name: props.companionName } : identity
   })
   // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。

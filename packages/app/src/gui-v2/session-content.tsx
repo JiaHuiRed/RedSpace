@@ -202,6 +202,15 @@ function PlainText(props: { text: string; partID?: string }) {
 
 function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: SessionViewState }) {
   const { open, toggle } = foldState(props.view, props.part.id, false)
+  const streaming = () => props.streaming && props.part.time.end === undefined
+  const preview = createMemo(() => {
+    if (open()) return
+    const text = props.part.text.trim()
+    const title = /^\*\*([^*\n]+)\*\*/.exec(text)?.[1]?.trim()
+    if (!streaming()) return title
+    const line = text.slice(text.lastIndexOf("\n") + 1).replace(/\*\*/g, "").replace(/^#+\s*/, "").trim()
+    return title && line && line !== title ? `${title} — ${line}` : title || line
+  })
   return (
     <div class="session-reader-fold" data-slot="reasoning">
       <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
@@ -209,10 +218,15 @@ function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: 
         <span class="session-reader-chevron" aria-hidden="true">
           ▸
         </span>
+        <Show when={preview()}>
+          <span class="session-reader-reasoning-preview" data-slot="reasoning-preview">
+            {preview()}
+          </span>
+        </Show>
       </button>
       <Show when={open()}>
         <div class="session-reader-fold-body">
-          <MarkdownText text={props.part.text} cacheKey={`reasoning:${props.part.id}`} streaming={props.streaming} />
+          <MarkdownText text={props.part.text} cacheKey={`reasoning:${props.part.id}`} streaming={streaming()} />
         </div>
       </Show>
     </div>

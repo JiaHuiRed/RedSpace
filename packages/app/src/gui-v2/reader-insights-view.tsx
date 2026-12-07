@@ -42,7 +42,7 @@ import "./reader-insights.css"
  *
  * - ReaderContextUsage：挂在输入框外左侧的用量环。
  * - ReaderCapsules：会话胶囊。挂在 [data-component="session-reader"] 的
- *   `.session-reader-stage` 内、与 viewport 并列（桌面并排；窄窗 CSS 变浮层）。
+ *   `.session-reader-stage` 内；宽窗贴窗角，空间不足时收进阅读区。
  *   feed 可选，仅用于复用现有事件流更新计划/额度；rows 缺省时直接读 feed.rows。
  */
 

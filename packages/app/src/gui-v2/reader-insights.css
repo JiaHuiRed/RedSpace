@@ -354,20 +354,17 @@
 /* ---------- 右侧会话/计划胶囊 ---------- */
 
 [data-component="reader-capsules"] {
-  /* 面板里的文字随字号缩放，框子跟着长；宽度写死时五个页签会被压到互相重叠。 */
-  --reader-capsules-width: 320px;
+  --reader-capsules-width: 324px;
   display: flex;
-  flex: 0 0 auto;
+  flex: none;
   flex-direction: column;
   align-items: flex-end;
   align-self: flex-start;
-  gap: 10px;
-  width: var(--reader-capsules-width);
-  max-width: 100%;
-  max-height: 100%;
+  width: min(var(--reader-capsules-width), calc(100% - 16px));
+  max-height: calc(100% - 16px);
   min-width: 0;
   min-height: 0;
-  padding: 8px 8px 8px 0;
+  margin: 8px 8px 0;
   z-index: 3;
   pointer-events: none;
 }
@@ -378,7 +375,6 @@
 
 [data-component="reader-capsules"][data-open="false"] {
   width: auto;
-  padding-inline-end: 0;
 }
 
 .reader-capsules-entry {
@@ -389,7 +385,7 @@
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-base);
+  background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
   font: inherit;
@@ -403,7 +399,7 @@
 
 .reader-capsules-entry:hover {
   color: var(--v2-text-text-base);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-layer-03);
 }
 
 .reader-capsules-entry-icon {
@@ -420,7 +416,7 @@
   overflow: hidden;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-base);
+  background: var(--v2-background-bg-layer-02);
   box-shadow: var(--v2-elevation-floating);
 }
 
@@ -460,7 +456,7 @@
 }
 
 .reader-capsules-tabs button[aria-selected="true"] {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-layer-03);
   color: var(--v2-text-text-base);
   font-weight: 600;
 }
@@ -1057,36 +1053,31 @@ details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
   white-space: nowrap;
 }
 
-/* ---------- 窄窗与辅助栏 ---------- */
+/* 1320px 居中正文，两侧各留 324px 胶囊及 12px 窗边。 */
+@container gui-v2-split (min-width: 1992px) {
+  .gui-v2-split:not([data-pane]) [data-component="reader-capsules"] {
+    position: fixed;
+    inset-block-start: 56px;
+    inset-inline-end: 12px;
+    margin: 0;
+  }
+}
 
-@media (max-width: 1279px) {
+/* 空间不足时仍贴阅读区右上，不让胶囊把正文挤成一条窄缝。 */
+.gui-v2-split[data-pane] [data-component="reader-capsules"] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+@container gui-v2-split (width < 1200px) {
   [data-component="reader-capsules"] {
     position: absolute;
-    top: 8px;
-    right: 8px;
-    width: min(380px, calc(100% - 16px));
-    max-height: calc(100% - 16px);
-    padding: 0;
-  }
-
-  [data-component="reader-capsules"][data-open="false"] {
-    width: auto;
+    inset-block-start: 0;
+    inset-inline-end: 0;
   }
 
   .reader-capsules-panel {
     height: min(375px, 56dvh);
   }
-}
-
-/* 辅助栏打开时胶囊浮在正文内，不占第三列；仍可打开同一个面板。 */
-.gui-v2-split[data-pane] [data-component="reader-capsules"] {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: min(var(--reader-capsules-width), calc(100% - 16px));
-  padding: 0;
-}
-
-.gui-v2-split[data-pane] [data-component="reader-capsules"][data-open="false"] {
-  width: auto;
 }

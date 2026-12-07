@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { GuiV2Shell } from "./index"
 import { newDraftKey, newDraftTextKey } from "./session-draft"
+import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 
 // 导航定向测试；标题回归从本例的 SDK 流送入事件，不替换其他测试共用的 feed 模块。
 
@@ -136,6 +137,40 @@ afterEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   resetHash("#code")
+})
+
+test("the initial session and home resolve their own wallpapers, including large uploads", async () => {
+  using createURL = spyOn(URL, "createObjectURL")
+  using revokeURL = spyOn(URL, "revokeObjectURL")
+  resetHash("#code/proj_nav/ses_alpha")
+  renderShell(clientFor(emptyFallback))
+  const previous = workspaceAppearance()
+  workspaceSettingsActions.setChatBackground(`data:image/png;base64,${"AQID".repeat(750_000)}`)
+  workspaceSettingsActions.setHomeBackground("data:image/webp;base64,ZGV2")
+  const shownURL = () => {
+    const root = document.querySelector<HTMLElement>('[data-component="gui-v2"]')!
+    return root.style.getPropertyValue("--workbench-wallpaper").match(/^url\("(blob:[^"]+)"\)$/)?.[1]
+  }
+  try {
+    await waitFor(() => !!shownURL(), () => "Initial session wallpaper was not applied")
+    const chat = shownURL()!
+    expect(chat).toStartWith("blob:")
+    const image = createURL.mock.calls.at(-1)![0] as Blob
+    expect(image.type).toBe("image/png")
+    expect(image.size).toBe(2_250_000)
+
+    go("#code")
+    await waitFor(() => !!shownURL() && shownURL() !== chat, () => "Code home wallpaper was not applied")
+    expect(await (createURL.mock.calls.at(-1)![0] as Blob).text()).toBe("dev")
+    expect(revokeURL).toHaveBeenCalledWith(chat)
+
+    go("#chat")
+    await waitFor(() => !!shownURL() && mainMode() === "chat", () => "Chat wallpaper was not applied")
+    expect((createURL.mock.calls.at(-1)![0] as Blob).size).toBe(image.size)
+  } finally {
+    workspaceSettingsActions.setChatBackground(previous.chatBackground)
+    workspaceSettingsActions.setHomeBackground(previous.homeBackground)
+  }
 })
 
 test("opening an archived Code conversation reads its history and restores it only on request", async () => {

@@ -68,7 +68,7 @@ const rows: Row[] = [
         messageID: "msg_assistant",
         type: "reasoning",
         text: "REASONING_BODY",
-        time: { start: 1 },
+        time: { start: 1, end: 2 },
       },
       {
         id: "part_tool",
@@ -231,7 +231,7 @@ async function mount(
   props: Partial<
     Pick<
       SessionReaderProps,
-      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session"
+      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
     >
   > = {},
 ) {
@@ -290,6 +290,24 @@ test("the bound desktop Code composer keeps attachment, model, agent and send in
       .toEqual(["attach-files", "choose-model", "choose-agent", "send-message"])
     expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-context-usage"]')).not.toBeNull()
     expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-session-background"]')).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("Code assistant bylines use the bound Soul's display name when its summary arrives", async () => {
+  const client = {
+    soul: { list: async () => ({ data: [
+      { id: "another", displayName: "另一个伙伴" },
+      { id: "deepseek_fatfish", name: "Fatfish", displayName: "大肥鱼" },
+    ] }) },
+  } as unknown as OpencodeClient
+  const view = await mount(fakeFeed({ rows: [row("msg_fatfish", "assistant", "reply")] }), client, {
+    mode: "code", soul: "deepseek_fatfish",
+  })
+  try {
+    const byline = () => view.root.querySelector('[data-role="assistant"] .session-reader-role')?.textContent
+    await waitFor(() => byline() === "大肥鱼", "bound Soul display name")
   } finally {
     view.dispose()
   }
