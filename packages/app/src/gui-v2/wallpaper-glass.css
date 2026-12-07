@@ -58,6 +58,12 @@
       backdrop-filter: blur(18px);
     }
 
+    /* Keep the permission text and action buttons opaque over the frosted card. */
+    [data-component="gui-v2"][data-wallpaper] .session-controls-card[data-slot="permission"] {
+      background: var(--v2-glass-panel);
+      backdrop-filter: blur(18px);
+    }
+
     .gui-v2-main[data-wallpaper] .workbench-home-hero {
       /* The hero keeps its red wash and artwork, but it no longer paints an opaque rectangle. */
       background:
