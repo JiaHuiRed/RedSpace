@@ -876,7 +876,19 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         }
       }}
     >
-      <div data-component="gui-v2" data-sidebar={railOpen() ? "open" : "closed"}>
+      <div
+        data-component="gui-v2"
+        data-sidebar={railOpen() ? "open" : "closed"}
+        data-wallpaper={wallpaper() ? "" : undefined}
+        style={
+          wallpaper()
+            ? {
+                "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
+                "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
+              }
+            : undefined
+        }
+      >
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a
@@ -888,7 +900,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             >
               <img width="25" height="25" alt="" src="./favicon-96x96-redspace.png" />
               <span>RedSpace</span>
-              <span class="gui-v2-brand-badge">V2</span>
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
@@ -1014,14 +1025,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             data-home={!route().ownerID || undefined}
             data-reader={(!!route().sessionID && !!owner()) || undefined}
             data-wallpaper={wallpaper() ? "" : undefined}
-            style={
-              wallpaper()
-                ? {
-                    "--workbench-wallpaper": `url(${JSON.stringify(wallpaper())})`,
-                    "--workbench-veil": `${workspaceAppearance().wallpaperDim}%`,
-                  }
-                : undefined
-            }
             class="gui-v2-main"
           >
             <div class="gui-v2-content">

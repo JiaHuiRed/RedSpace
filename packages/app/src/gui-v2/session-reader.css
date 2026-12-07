@@ -186,9 +186,9 @@
 
 .session-reader-row[data-role="user"] .session-reader-row-body {
   padding: 10px 12px;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: 14px 14px 5px 14px;
-  background: var(--v2-background-bg-layer-01);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 12px 12px 4px 12px;
+  background: var(--v2-background-bg-base);
 }
 
 .session-reader-text {
@@ -665,7 +665,7 @@
 .session-reader-welcome h2 {
   margin: 0;
   font-size: clamp(23px, 3.4vw, 34px);
-  font-weight: 610;
+  font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1.2;
 }
@@ -1096,10 +1096,10 @@
   max-height: 260px;
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
+  border: 1px solid var(--v2-border-border-base);
   border-radius: 10px;
-  background: var(--surface-raised-base, #fff);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  background: var(--v2-background-bg-layer-01);
+  box-shadow: var(--v2-elevation-floating);
 }
 
 .composer-completion-item {
@@ -1118,7 +1118,7 @@
 }
 
 .composer-completion-item[data-active] {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
+  background: var(--v2-overlay-simple-overlay-hover);
 }
 
 .composer-completion-label {
@@ -1130,7 +1130,7 @@
 
 .composer-completion-detail {
   min-width: 0;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
   font-size: 11px;
   white-space: nowrap;
   overflow: hidden;
@@ -1139,139 +1139,6 @@
 
 .composer-completion-empty {
   padding: 6px 8px;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.5));
+  color: var(--v2-text-text-muted);
   font-size: 12px;
-}
-
-/* 会话级动作：标题旁的菜单，面板贴按钮右侧，删除需二次确认。 */
-.gui-v2-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.gui-v2-title-row .gui-v2-title {
-  min-width: 0;
-}
-
-.gui-v2-session-menu {
-  position: relative;
-  flex: none;
-}
-
-.gui-v2-session-menu-trigger {
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-weak-base, rgba(0, 0, 0, 0.55));
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.gui-v2-session-menu-trigger:hover,
-.gui-v2-session-menu-trigger[aria-expanded="true"] {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
-  color: inherit;
-}
-
-.gui-v2-session-menu-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-width: 190px;
-  padding: 4px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.12));
-  border-radius: 10px;
-  background: var(--surface-raised-base, #fff);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
-}
-
-.gui-v2-session-menu-panel button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.gui-v2-session-menu-panel button:hover {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
-}
-
-.gui-v2-session-menu-panel button[data-confirm] {
-  color: var(--text-critical-base, #b42318);
-}
-
-.gui-v2-session-menu-form {
-  display: flex;
-  gap: 6px;
-  padding: 4px;
-}
-
-.gui-v2-session-menu-form input {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--border-weak-base, rgba(0, 0, 0, 0.16));
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-}
-
-.gui-v2-session-menu-note,
-.gui-v2-session-menu-error {
-  margin: 4px;
-  font-size: 11px;
-  line-height: 1.4;
-  word-break: break-all;
-}
-
-.gui-v2-session-menu-note a {
-  display: block;
-  color: var(--text-interactive-base, #2563eb);
-}
-
-.gui-v2-session-menu-error {
-  color: var(--text-critical-base, #b42318);
-}
-
-/* 伙伴条目右侧的改名菜单，和标题菜单共用面板样式。 */
-.gui-v2-catalog .gui-v2-catalog-entry + .gui-v2-session-menu {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  transform: translateY(-50%);
-}
-
-.gui-v2-catalog li {
-  position: relative;
-}
-
-.gui-v2-companion-create {
-  flex: none;
-  padding: 5px 12px;
-  border: 1px solid var(--border-strong-base, rgba(0, 0, 0, 0.2));
-  border-radius: 14px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.gui-v2-companion-create:hover {
-  background: var(--surface-hover-base, rgba(0, 0, 0, 0.06));
 }

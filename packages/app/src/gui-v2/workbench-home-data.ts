@@ -282,12 +282,10 @@ export const HOME_USAGE_COLLAPSED_KEY = "RedCode.gui-v2.home-usage-collapsed"
 
 export function readHomeUsageCollapsed() {
   try {
-    if (typeof localStorage === "undefined") return false
-    const value = localStorage.getItem(HOME_USAGE_COLLAPSED_KEY)
-    if (value === null) return false
-    return value !== "0"
+    if (typeof localStorage === "undefined") return true
+    return localStorage.getItem(HOME_USAGE_COLLAPSED_KEY) !== "0"
   } catch {
-    return false
+    return true
   }
 }
 
