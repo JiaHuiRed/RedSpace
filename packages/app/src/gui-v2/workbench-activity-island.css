@@ -112,8 +112,6 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding-top: 3px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--v2-border-border-base) transparent;
 }
 .workbench-island-pages {
   display: flex;

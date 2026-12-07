@@ -135,6 +135,27 @@
   font-weight: 700;
   color: var(--v2-text-text-base);
 }
+/* 设置入口用本人头像，与侧栏收起态的气泡标签一致地替代齿轮图标。 */
+.gui-v2-rail-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--v2-overlay-simple-overlay-pressed);
+  color: var(--v2-text-text-base);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.gui-v2-rail-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .gui-v2-rail-new-group {
   margin-block-start: 6px;
   padding-block-start: 6px;

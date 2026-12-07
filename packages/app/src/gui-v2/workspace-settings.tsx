@@ -38,7 +38,7 @@ const SETTINGS_GROUPS = [
   {
     title: "settings.group.account",
     items: [
-      { value: "general", label: "settings.tab.general", icon: "settings-gear" },
+      { value: "general", label: "settings.tab.general", icon: "sliders" },
       { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
       { value: "partners", label: "settings.partners.tab", icon: "code-lines" },
       { value: "files", label: "settings.files.tab", icon: "file-tree" },
@@ -62,7 +62,7 @@ const SETTINGS_GROUPS = [
       { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
       { value: "reminders", label: "settings.reminders", icon: "bell" },
-      { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
+      { value: "advanced", label: "settings.advanced.title", icon: "selector" },
     ],
   },
 ] as const
@@ -295,11 +295,12 @@ function SettingsBridge() {
 
 function RailSettingsFoot(props: { onOpen: () => void; railExpanded?: boolean }) {
   const language = useLanguage()
-  // 侧栏展开时按钮自带标题文字；收起后只剩齿轮，用 V2 气泡补回名称。
+  // 侧栏展开时按钮自带标题文字；收起后只剩头像，用 V2 气泡补回名称。
   const tip = createV2Tooltip({
     label: () => (props.railExpanded ? undefined : language.t("settings.title")),
     placement: "top",
   })
+  const initial = () => workspaceProfile.displayName().trim().slice(0, 1) || "U"
   return (
     <div class="gui-v2-rail-foot">
       <button
@@ -310,7 +311,11 @@ function RailSettingsFoot(props: { onOpen: () => void; railExpanded?: boolean })
         {...tip.trigger}
         onClick={props.onOpen}
       >
-        <Icon name="settings-gear" />
+        <span class="gui-v2-rail-avatar" aria-hidden="true">
+          <Show when={workspaceProfile.avatar()} fallback={initial()}>
+            {(src) => <img src={src()} alt="" />}
+          </Show>
+        </span>
         <span class="gui-v2-rail-label">{language.t("settings.title")}</span>
       </button>
       {tip.tooltip()}

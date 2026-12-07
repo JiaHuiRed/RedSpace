@@ -1,6 +1,7 @@
 import type { OpencodeClient, ProviderQuota } from "@redcode-ai/sdk/v2/client"
 import { Capsule } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
+import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
 import {
   availableEffortSteps,
   effortStepTone,
@@ -316,7 +317,9 @@ export function SessionModelPicker(props: {
         }}
         onBlur={() => setQuotaHint(false)}
       >
-        <Icon name="providers" />
+        <Show when={state.model} fallback={<Icon name="providers" />}>
+          {(model) => <ProviderIcon id={model().providerID} role="img" aria-hidden />}
+        </Show>
         <span class="gui-v2-model-name">{state.model?.modelID ?? (props.restoreRecent ? labels().selectTitle : t("reader.modelDefault"))}</span>
         <Show when={state.variant && state.variant !== "default"}>
           <span class="gui-v2-model-variant" data-effort-tone={tone()}>

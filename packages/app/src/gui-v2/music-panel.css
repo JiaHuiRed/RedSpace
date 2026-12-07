@@ -180,7 +180,6 @@
   max-height: min(23vh, 188px);
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .music-panel .music-row {
   width: 100%;

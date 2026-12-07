@@ -35,6 +35,13 @@
   block-size: 18px;
 }
 
+/* chip 随当前模型显示所属供应商图标，与 16px 的常规图标同尺寸。 */
+.gui-v2-model-picker > summary [data-component="provider-icon"] {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+
 /* 悬停/聚焦直读额度：只在弹层收起时出现，触屏点击走弹层底部同一份额度面板。 */
 .gui-v2-model-anchor {
   position: relative;
