@@ -153,18 +153,25 @@ function RecentLinks(props: RailProps & { recents: Recents }) {
         <For each={[...byID().keys()]} fallback={<p class="gui-v2-rail-note">{t("sessions.empty")}</p>}>
           {(id) => {
             const item = () => byID().get(id)!
+            const tip = createV2Tooltip({
+              label: () => `${item().owner.title} / ${title(item().row)}`,
+              placement: "right",
+            })
             return (
-              <a
-                href={workspaceHref(mode(), item().owner.id, id)}
-                data-rail-session={id}
-                aria-current={id === props.sessionID ? "page" : undefined}
-                title={`${item().owner.title} / ${title(item().row)}`}
-              >
-                <span class="gui-v2-rail-row-title">{title(item().row)}</span>
-                <Show when={!props.owner}>
-                  <small>{item().owner.title}</small>
-                </Show>
-              </a>
+              <>
+                <a
+                  href={workspaceHref(mode(), item().owner.id, id)}
+                  {...tip.trigger}
+                  data-rail-session={id}
+                  aria-current={id === props.sessionID ? "page" : undefined}
+                >
+                  <span class="gui-v2-rail-row-title">{title(item().row)}</span>
+                  <Show when={!props.owner}>
+                    <small>{item().owner.title}</small>
+                  </Show>
+                </a>
+                {tip.tooltip()}
+              </>
             )
           }}
         </For>
@@ -464,43 +471,53 @@ function RailBody(props: RailProps) {
                 <a href={workspaceHref(props.mode)}>{t("rail.all")}</a>
               </div>
               <For each={props.items.filter((item) => !choosing() || props.mode === "chat" || item.id !== "global")}>
-                {(item) => (
-                  <div class="gui-v2-rail-project">
-                    <div class="gui-v2-rail-owner-line">
-                      <a
-                        class="gui-v2-rail-owner"
-                        data-rail-owner={item.id}
-                        href={workspaceHref(props.mode, item.id, ...(choosing() ? ["new"] : []))}
-                        aria-current={props.owner?.id === item.id ? "location" : undefined}
-                        title={item.directory}
-                      >
-                        <Icon name={props.mode === "code" ? "folder" : "speech-bubble"} />
-                        <span>
-                          <b>{item.title}</b>
-                          <small>{item.detail}</small>
-                        </span>
-                      </a>
-                      <Show when={!choosing() && props.client && item.id !== props.owner?.id}>
-                        <button
-                          type="button"
-                          class="gui-v2-rail-disclose"
-                          data-browse-owner={item.id}
-                          aria-label={`${t("sessions.recent")}: ${item.title}`}
-                          title={`${t("sessions.recent")}: ${item.title}`}
-                          aria-expanded={browseID() === item.id}
-                          onClick={() => setBrowseID(browseID() === item.id ? undefined : item.id)}
+                {(item) => {
+                  // 目录整条路径在行内是截断的，只有气泡能看全；用 V2 气泡替掉原生 title。
+                  const ownerTip = createV2Tooltip({ label: () => item.directory, placement: "right" })
+                  const browseTip = createV2Tooltip({
+                    label: () => `${t("sessions.recent")}: ${item.title}`,
+                    placement: "right",
+                  })
+                  return (
+                    <div class="gui-v2-rail-project">
+                      <div class="gui-v2-rail-owner-line">
+                        <a
+                          class="gui-v2-rail-owner"
+                          data-rail-owner={item.id}
+                          href={workspaceHref(props.mode, item.id, ...(choosing() ? ["new"] : []))}
+                          {...ownerTip.trigger}
+                          aria-current={props.owner?.id === item.id ? "location" : undefined}
                         >
-                          <Icon name={browseID() === item.id ? "chevron-down" : "chevron-right"} />
-                        </button>
-                      </Show>
-                    </div>
-                    <Show when={!choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
-                      <div class="gui-v2-rail-branch" data-rail-branch={item.id}>
-                        <RecentLinks {...props} owner={item} recents={recents} />
+                          <Icon name={props.mode === "code" ? "folder" : "speech-bubble"} />
+                          <span>
+                            <b>{item.title}</b>
+                            <small>{item.detail}</small>
+                          </span>
+                        </a>
+                        <Show when={!choosing() && props.client && item.id !== props.owner?.id}>
+                          <button
+                            type="button"
+                            class="gui-v2-rail-disclose"
+                            data-browse-owner={item.id}
+                            {...browseTip.trigger}
+                            aria-label={`${t("sessions.recent")}: ${item.title}`}
+                            aria-expanded={browseID() === item.id}
+                            onClick={() => setBrowseID(browseID() === item.id ? undefined : item.id)}
+                          >
+                            <Icon name={browseID() === item.id ? "chevron-down" : "chevron-right"} />
+                          </button>
+                        </Show>
                       </div>
-                    </Show>
-                  </div>
-                )}
+                      <Show when={!choosing() && props.client && item.id !== props.owner?.id && browseID() === item.id}>
+                        <div class="gui-v2-rail-branch" data-rail-branch={item.id}>
+                          <RecentLinks {...props} owner={item} recents={recents} />
+                        </div>
+                      </Show>
+                      {ownerTip.tooltip()}
+                      {browseTip.tooltip()}
+                    </div>
+                  )
+                }}
               </For>
             </div>
           </Show>

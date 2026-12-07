@@ -11,7 +11,7 @@ import "./v2-tooltip.css"
  * - aria-describedby 只在显示时挂到 trigger；隐藏时不指向不存在的节点。
  */
 
-export type V2TooltipPlacement = "top" | "bottom"
+export type V2TooltipPlacement = "top" | "bottom" | "right"
 
 export type V2TooltipTrigger = {
   readonly "aria-describedby": string | undefined
@@ -145,6 +145,13 @@ function V2TooltipBubble(props: {
     if (!bubble || !props.anchor.isConnected) return
     const rect = props.anchor.getBoundingClientRect()
     const width = bubble.getBoundingClientRect().width
+    // 左栏这类贴边触发器只能往右弹，否则气泡会盖住下面一整列。
+    if (props.placement === "right") {
+      bubble.style.left = `${rect.right + 8}px`
+      bubble.style.top = `${rect.top + rect.height / 2}px`
+      bubble.style.visibility = "visible"
+      return
+    }
     const half = width / 2
     const center = rect.left + rect.width / 2
     // 先按视口夹住横向位置；测试环境拿不到布局宽度时保持原始中心点。

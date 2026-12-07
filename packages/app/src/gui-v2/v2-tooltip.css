@@ -29,6 +29,10 @@
   transform: translate(-50%, 0);
 }
 
+[data-component="v2-tooltip"][data-placement="right"] {
+  transform: translate(0, -50%);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-component="v2-tooltip"] {
     animation: v2-tooltip-in 90ms ease-out;
