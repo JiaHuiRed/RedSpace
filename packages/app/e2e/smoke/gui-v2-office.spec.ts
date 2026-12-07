@@ -96,6 +96,8 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     { ...first!, id: "ses_workspace", projectID: otherProject.id, directory: otherWorktree, soul: "forge", title: "测帧率" },
     { ...first!, id: "ses_foreign", projectID: "other-project", soul: "zhiwei", title: "不属于工作区" },
     { ...first!, id: "ses_unknown", soul: "retired", title: "旧身份会话" },
+    { ...first!, id: "ses_archived", soul: "studio", title: "已归档任务", time: { ...first!.time, archived: 123 } },
+    { ...first!, id: "ses_new_busy", soul: "studio", title: "刚进入的任务" },
   ]
   await mockRedCodeServer(page, {
     ...fixture,
@@ -125,8 +127,23 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
         ],
       }),
   )
+  let detailsUnavailable = true
+  let eventDetailsUnavailable = true
+  let eventDetailsReads = 0
+  await page.route((url) => url.pathname === "/session/ses_foreign", (route) =>
+    detailsUnavailable ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  )
+  await page.route((url) => url.pathname === "/session/ses_new_busy", (route) => {
+    eventDetailsReads++
+    return eventDetailsUnavailable ? route.fulfill({ status: 503, json: {} }) : route.fallback()
+  })
   const statuses: Record<string, Record<string, { type: "busy" }>> = {
-    [fixture.directory]: { [first!.id]: { type: "busy" }, ses_collision: { type: "busy" } },
+    [fixture.directory]: {
+      [first!.id]: { type: "busy" },
+      ses_collision: { type: "busy" },
+      ses_foreign: { type: "busy" },
+      ses_archived: { type: "busy" },
+    },
     [chatDirectory]: { ses_chat: { type: "busy" } },
     [projectDirectory]: { ses_cross: { type: "busy" } },
     [otherWorktree]: { ses_workspace: { type: "busy" } },
@@ -165,7 +182,43 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office.locator(".office-desk")).toHaveCount(5)
   const zhiwei = office.getByRole("button", { name: /知微/ })
   await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
-  await expect(office.getByRole("button", { name: /美术工坊/ })).toContainText("空闲")
+  const studio = office.getByRole("button", { name: /美术工坊/ })
+  const synced = office.locator(".office-toolbar [role=status]")
+  const emitStatus = (sessionID: string, type: "busy" | "idle") => page.evaluate(({ directory, sessionID, type }) => {
+    const emit = (window as Window & { officeEmit?: (value: unknown) => void }).officeEmit
+    emit?.({ directory, payload: { type: "session.status", properties: { sessionID, status: { type } } } })
+  }, { directory: fixture.directory, sessionID, type })
+
+  await expect(studio).toHaveAttribute("data-state", "unknown")
+  await expect(synced).toContainText("部分数据未同步")
+  await studio.click()
+  await office.getByRole("button", { name: "请空闲员工吃鸡腿" }).click()
+  await expect(office.locator(".office-break-guest")).toHaveCount(0)
+  await expect(office.getByText("员工状态未同步，暂不能休息。")).toBeVisible()
+
+  // Once the detail is verifiably for another project, neither it nor the
+  // archived row should count against known idle workers.
+  detailsUnavailable = false
+  await office.locator('[data-action="office-refresh"]').click()
+  await expect(studio).toHaveAttribute("data-state", "idle")
+  await expect(synced).toHaveText("● 已同步")
+
+  const failedDetail = page.waitForResponse((response) => new URL(response.url()).pathname === "/session/ses_new_busy")
+  await emitStatus("ses_new_busy", "busy")
+  const errorResponse = await failedDetail
+  expect(errorResponse.status()).toBe(503)
+  await errorResponse.finished()
+  await expect.poll(() => eventDetailsReads).toBe(1)
+  await expect(studio).toHaveAttribute("data-state", "unknown")
+  await expect(synced).toContainText("部分数据未同步")
+  await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
+  eventDetailsUnavailable = false
+  await emitStatus("ses_new_busy", "busy")
+  await expect(studio).toHaveAttribute("data-state", "busy")
+  await expect(synced).toHaveText("● 已同步")
+  await emitStatus("ses_new_busy", "idle")
+  await expect(studio).toHaveAttribute("data-state", "idle")
+
   await expect(office.getByRole("button", { name: /敏敏/ })).toHaveCount(0)
   await expect(office.locator('.office-desk[data-soul-id="other"]')).toContainText("空闲")
   await expect(zhiwei.locator('svg[data-office-worker="dragon"]')).toBeVisible()
@@ -254,7 +307,6 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(zhiwei).toContainText("未同步", { timeout: 2_000 })
   await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
   // Code roster changes are reflected without changing the set of office cameras.
-  const studio = office.getByRole("button", { name: /美术工坊/ })
   await studio.click()
   await expect(studio).toHaveAttribute("aria-pressed", "true")
   roster = roster.filter((item) => item.id !== "studio").concat(soul("new-tester", "新来的测试员"))
