@@ -59,6 +59,63 @@
   white-space: nowrap;
 }
 
+.composer-files-thumbnail {
+  display: block;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  cursor: zoom-in;
+}
+
+.composer-files-thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.composer-files-item:has(.composer-files-thumbnail) {
+  padding: 3px 6px 3px 3px;
+  border-radius: var(--v2-radius-card);
+}
+
+.composer-files-preview {
+  max-width: min(840px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+}
+
+.composer-files-preview::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.composer-files-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+.composer-files-preview > img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 100px);
+  margin-inline: auto;
+  object-fit: contain;
+}
+
 .composer-files-remove {
   display: inline-flex;
   flex: none;
@@ -82,6 +139,7 @@
 }
 
 .composer-files-remove:focus-visible,
+.composer-files-thumbnail:focus-visible,
 .composer-files-attach:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: 2px;

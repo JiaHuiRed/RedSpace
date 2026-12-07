@@ -444,6 +444,7 @@ body {
 }
 
 .gui-v2-main[data-reader] {
+  --session-reader-content-max: 1320px;
   display: flex;
   padding: 18px clamp(12px, 4vw, 48px) clamp(10px, 2.2vh, 22px);
   overflow: hidden;
@@ -451,7 +452,7 @@ body {
 }
 
 .gui-v2-main[data-reader] .gui-v2-content {
-  max-width: 1320px;
+  max-width: var(--session-reader-content-max);
   min-height: 0;
   gap: 8px;
 }
@@ -836,4 +837,53 @@ body {
 
 .gui-v2-companion-create:hover {
   background: var(--v2-overlay-simple-overlay-hover);
+}
+
+/* 261207 V2 滚动条：Windows 原生滚动条自带上下箭头，在深色工作区里很扎眼。
+   这里沿用 V1 index.css 的口径：8px 槽、2px 透明内缩、4px 视觉宽、圆角 thumb、
+   透明 track；Chromium 一旦自定义 webkit 伪元素就不再画箭头，额外显式隐藏
+   scrollbar-button。作用域限定在 V2 shell，并通过 :has() 覆盖 body 级 portal
+   （Capsule/Kobalte 浮层）；局部 scrollbar-width: none/thin 仍然优先。 */
+:root:has([data-component="gui-v2"])::-webkit-scrollbar,
+:root:has([data-component="gui-v2"]) *::-webkit-scrollbar,
+[data-component="gui-v2"] *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:root:has([data-component="gui-v2"])::-webkit-scrollbar-thumb,
+:root:has([data-component="gui-v2"]) *::-webkit-scrollbar-thumb,
+[data-component="gui-v2"] *::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-border-border-base);
+  background-clip: padding-box;
+  corner-shape: round;
+}
+:root:has([data-component="gui-v2"]) *:hover::-webkit-scrollbar-thumb,
+[data-component="gui-v2"] *:hover::-webkit-scrollbar-thumb {
+  background: var(--v2-border-border-strong);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+:root:has([data-component="gui-v2"])::-webkit-scrollbar-track,
+:root:has([data-component="gui-v2"]) *::-webkit-scrollbar-track,
+[data-component="gui-v2"] *::-webkit-scrollbar-track,
+:root:has([data-component="gui-v2"])::-webkit-scrollbar-corner,
+:root:has([data-component="gui-v2"]) *::-webkit-scrollbar-corner,
+[data-component="gui-v2"] *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:root:has([data-component="gui-v2"])::-webkit-scrollbar-button,
+:root:has([data-component="gui-v2"]) *::-webkit-scrollbar-button,
+[data-component="gui-v2"] *::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* Firefox 没有 webkit 伪元素，用标准属性给出同色系细滚动条。 */
+@supports not selector(::-webkit-scrollbar) {
+  :root:has([data-component="gui-v2"]) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--v2-border-border-base) transparent;
+  }
 }

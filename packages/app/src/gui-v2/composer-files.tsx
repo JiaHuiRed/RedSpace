@@ -9,8 +9,10 @@ import {
 import { ACCEPTED_FILE_TYPES, attachmentMime, extName, isArchiveFile } from "@/components/prompt-input/files"
 import { Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { For, Show, createSignal, getOwner, onCleanup, onMount } from "solid-js"
 import { guiV2Locale } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import { attachShortcut, matchesWorkspaceShortcut, shortcutAria, workspaceBinding } from "./workspace-shortcuts"
 import "./composer-files.css"
 
@@ -29,6 +31,7 @@ export type ComposerFilesOptions = {
   directory: string
   storageKey: string
   writeAttachment?: WriteAttachment
+  client?: OpencodeClient
 }
 
 type FailureReason = "size" | "inline" | "unsupported" | "desktop" | "read"
@@ -64,6 +67,8 @@ const text = {
     attach: "Attach files",
     picker: "Images, text, and PDF",
     remove: "Remove",
+    preview: "Preview",
+    close: "Close preview",
     list: "Attachments",
     busy: "Adding attachments…",
     tooLarge: `Each attachment must be ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB or smaller.`,
@@ -77,6 +82,8 @@ const text = {
     attach: "添加附件",
     picker: "图片、文本或 PDF",
     remove: "移除",
+    preview: "预览",
+    close: "关闭预览",
     list: "附件",
     busy: "正在添加附件…",
     tooLarge: `单个附件不能超过 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB。`,
@@ -90,6 +97,8 @@ const text = {
     attach: "ファイルを添付",
     picker: "画像・テキスト・PDF",
     remove: "削除",
+    preview: "プレビュー",
+    close: "プレビューを閉じる",
     list: "添付ファイル",
     busy: "添付を追加中…",
     tooLarge: `添付は 1 件 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB までです。`,
@@ -214,6 +223,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   const [files, setFiles] = createSignal<readonly ComposerFile[]>(restore(options))
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const localImages = new Map<string, Blob>()
   // replace/remove 是显式的新稿边界；旧 add 的迟到结果不得混进新稿。
   let generation = 0
   let active = 0
@@ -267,6 +277,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
       // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
       if (!attachmentPathInside(path, options.directory)) return "read"
 
+      if (mime.startsWith("image/")) localImages.set(id, file.slice(0, file.size, mime))
       const next = [...files(), { id, filename, mime, path, size: file.size }]
       setFiles(next)
       persist(options.storageKey, next)
@@ -315,10 +326,28 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     }
   }
 
+  async function readImage(file: ComposerFile, signal: AbortSignal) {
+    const local = localImages.get(file.id)
+    if (local) return local
+    if (!options.client || !attachmentPathInside(file.path, options.directory)) return
+    const path = `.attachments/${file.path.split(/[\\/]/).at(-1)}`
+    const { data } = await options.client.file.read(
+      { directory: options.directory, path },
+      { signal, throwOnError: true },
+    )
+    if (data.encoding !== "base64" || data.mimeType !== file.mime || !data.content) return
+    if (data.content.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) return
+    const decoded = atob(data.content)
+    const bytes = new Uint8Array(decoded.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i)
+    return new Blob([bytes], { type: file.mime })
+  }
+
   function remove(id: string) {
     const current = files()
     const next = current.filter((file) => file.id !== id)
     if (next.length === current.length) return
+    localImages.delete(id)
     setFiles(next)
     persist(options.storageKey, next)
   }
@@ -326,6 +355,9 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   function replace(next: readonly ComposerFile[]) {
     generation += 1
     pending = { inlineBytes: 0, archiveBytes: 0, count: 0 }
+    for (const id of localImages.keys()) {
+      if (!next.some((file) => file.id === id)) localImages.delete(id)
+    }
     setFiles([...next])
     persist(options.storageKey, next)
     setError(undefined)
@@ -335,6 +367,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   function dispose() {
     if (disposed) return
     disposed = true
+    localImages.clear()
     generation += 1
     pending = { inlineBytes: 0, archiveBytes: 0, count: 0 }
   }
@@ -342,7 +375,64 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // 组件卸载即失效旧 generation；无 owner 的场景（测试/缓存实例）由调用方显式 dispose()。
   if (getOwner()) onCleanup(dispose)
 
-  return { files, busy, error, add, attachPath, remove, replace, dispose }
+  return { files, busy, error, add, attachPath, remove, replace, readImage, dispose }
+}
+
+function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof createComposerFiles>["readImage"] }) {
+  const [url, setURL] = createSignal<string>()
+  const [open, setOpen] = createSignal(false)
+  const request = new AbortController()
+  let created: string | undefined
+  onMount(() => {
+    void props
+      .read(props.file, request.signal)
+      .then((blob) => {
+        if (!blob || request.signal.aborted) return
+        created = URL.createObjectURL(blob)
+        setURL(created)
+      })
+      .catch(() => {})
+  })
+  onCleanup(() => {
+    request.abort()
+    if (created) URL.revokeObjectURL(created)
+  })
+  return (
+    <Show when={url()} keyed>
+      {(src) => (
+        <>
+          <button
+            type="button"
+            class="composer-files-thumbnail"
+            data-action="preview-attachment"
+            aria-label={`${text.preview} ${props.file.filename}`}
+            onClick={() => setOpen(true)}
+          >
+            <img src={src} alt="" />
+          </button>
+          <Show when={open()}>
+            <ComposerImageDialog src={src} filename={props.file.filename} onClose={() => setOpen(false)} />
+          </Show>
+        </>
+      )}
+    </Show>
+  )
+}
+
+function ComposerImageDialog(props: { src: string; filename: string; onClose: () => void }) {
+  let dialog!: HTMLDialogElement
+  onMount(() => dialog.showModal())
+  return (
+    <dialog class="composer-files-preview" ref={dialog} aria-label={props.filename} onClose={props.onClose}>
+      <div class="composer-files-preview-header">
+        <span>{props.filename}</span>
+        <button type="button" class="gui-v2-button" autofocus onClick={() => dialog.close()}>
+          {text.close}
+        </button>
+      </div>
+      <img alt={props.filename} src={props.src} />
+    </dialog>
+  )
 }
 
 /**
@@ -351,6 +441,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
  */
 export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
   let picker: HTMLInputElement | undefined
+  const pickerTip = createV2Tooltip({ label: () => text.picker })
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!picker?.isConnected || props.canPick === false || props.files.busy() || !(event.target instanceof Node)) return
@@ -373,12 +464,13 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           data-action="attach-files"
           aria-label={text.attach}
           aria-keyshortcuts={shortcutAria(workspaceBinding(attachShortcut))}
-          title={text.picker}
+          {...pickerTip.trigger}
           disabled={props.files.busy()}
           onClick={() => picker?.click()}
         >
           <span aria-hidden="true">+</span>
         </button>
+        {pickerTip.tooltip()}
         <input
           ref={picker}
           class="composer-files-picker"
@@ -405,12 +497,10 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
         <ul class="composer-files-list" aria-label={text.list}>
           <For each={props.files.files()}>
             {(file) => (
-              <li
-                class="composer-files-item"
-                data-slot="attachment"
-                data-id={file.id}
-                title={`${file.filename} · ${file.mime}`}
-              >
+              <li class="composer-files-item" data-slot="attachment" data-id={file.id}>
+                <Show when={file.mime.startsWith("image/")}>
+                  <ComposerImage file={file} read={props.files.readImage} />
+                </Show>
                 <span class="composer-files-name">{file.filename}</span>
                 <button
                   type="button"
@@ -418,7 +508,6 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
                   data-action="remove-attachment"
                   data-id={file.id}
                   aria-label={`${text.remove} ${file.filename}`}
-                  title={`${text.remove} ${file.filename}`}
                   onClick={() => props.files.remove(file.id)}
                 >
                   ×

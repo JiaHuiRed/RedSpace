@@ -776,6 +776,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
     user() && props.actions?.versions ? props.actions.versions(props.row.info.id) : undefined,
   )
   const reverting = () => props.actions?.reverting?.() === props.row.info.id
+  const canRewind = () => user() && props.actions?.rewindable?.(props.row)
   return (
     <Show when={parts().length > 0 || !!error()}>
       <article
@@ -805,7 +806,6 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
               class="gui-v2-byline-avatar"
               data-action="edit-user-profile"
               aria-label={text("profile")}
-              title={text("profile")}
               onClick={() =>
                 window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
               }
@@ -814,63 +814,6 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             </button>
           </Show>
           <TurnUsage message={props.row.info} />
-          <Show when={version()}>
-            {(nav) => (
-              <span class="session-reader-versions" data-slot="versions">
-                <button
-                  type="button"
-                  class="session-reader-version-step"
-                  data-action="version-prev"
-                  aria-label={t("reader.version.prev")}
-                  title={t("reader.version.prev")}
-                  disabled={!!props.actions?.switching?.() || nav().index <= 1}
-                  onClick={() => nav().prev()}
-                >
-                  ‹
-                </button>
-                <span class="session-reader-version-count" aria-live="polite">
-                  {nav().index}/{nav().count}
-                </span>
-                <button
-                  type="button"
-                  class="session-reader-version-step"
-                  data-action="version-next"
-                  aria-label={t("reader.version.next")}
-                  title={t("reader.version.next")}
-                  disabled={!!props.actions?.switching?.() || nav().index >= nav().count}
-                  onClick={() => nav().next()}
-                >
-                  ›
-                </button>
-              </span>
-            )}
-          </Show>
-          <Show when={user() && props.actions?.revert && props.actions.rewindable?.(props.row)}>
-            <button
-              type="button"
-              class="session-reader-row-action"
-              data-action="revert-message"
-              aria-label={t("reader.revert.label")}
-              title={t("reader.revert.label")}
-              disabled={!!props.actions?.reverting?.()}
-              onClick={() => props.actions?.revert?.(props.row.info.id)}
-            >
-              {reverting() ? t("reader.revert.busy") : t("reader.revert")}
-            </button>
-          </Show>
-          <Show when={user() && props.actions?.fork && props.actions.rewindable?.(props.row)}>
-            <button
-              type="button"
-              class="session-reader-row-action"
-              data-action="fork-message"
-              aria-label={t("reader.fork")}
-              title={t("reader.fork.hint")}
-              disabled={!!props.actions?.forking?.()}
-              onClick={() => props.actions?.fork?.(props.row.info.id)}
-            >
-              {t("reader.fork")}
-            </button>
-          </Show>
         </header>
         <div class="session-reader-row-body">
           <For each={blocks().order}>
@@ -892,6 +835,63 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             )}
           </Show>
         </div>
+        <Show when={version() || (canRewind() && (props.actions?.revert || props.actions?.fork))}>
+          <footer class="session-reader-row-actions">
+            <Show when={version()}>
+              {(nav) => (
+                <span class="session-reader-versions" data-slot="versions">
+                  <button
+                    type="button"
+                    class="session-reader-version-step"
+                    data-action="version-prev"
+                    aria-label={t("reader.version.prev")}
+                    disabled={!!props.actions?.switching?.() || nav().index <= 1}
+                    onClick={() => nav().prev()}
+                  >
+                    ‹
+                  </button>
+                  <span class="session-reader-version-count" aria-live="polite">
+                    {nav().index}/{nav().count}
+                  </span>
+                  <button
+                    type="button"
+                    class="session-reader-version-step"
+                    data-action="version-next"
+                    aria-label={t("reader.version.next")}
+                    disabled={!!props.actions?.switching?.() || nav().index >= nav().count}
+                    onClick={() => nav().next()}
+                  >
+                    ›
+                  </button>
+                </span>
+              )}
+            </Show>
+            <Show when={props.actions?.revert && canRewind()}>
+              <button
+                type="button"
+                class="session-reader-row-action"
+                data-action="revert-message"
+                aria-label={t("reader.revert.label")}
+                disabled={!!props.actions?.reverting?.()}
+                onClick={() => props.actions?.revert?.(props.row.info.id)}
+              >
+                {reverting() ? t("reader.revert.busy") : t("reader.revert")}
+              </button>
+            </Show>
+            <Show when={props.actions?.fork && canRewind()}>
+              <button
+                type="button"
+                class="session-reader-row-action"
+                data-action="fork-message"
+                aria-label={t("reader.fork")}
+                disabled={!!props.actions?.forking?.()}
+                onClick={() => props.actions?.fork?.(props.row.info.id)}
+              >
+                {t("reader.fork")}
+              </button>
+            </Show>
+          </footer>
+        </Show>
       </article>
     </Show>
   )

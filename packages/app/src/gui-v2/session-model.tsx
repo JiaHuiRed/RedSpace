@@ -20,6 +20,7 @@ import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import "./session-model.css"
 
 export type ModelSelection = { providerID: string; modelID: string }
@@ -291,7 +292,6 @@ export function SessionModelPicker(props: {
       <summary
         data-action="choose-model"
         aria-label={`${t("reader.model")}: ${state.model?.modelID ?? t("reader.modelDefault")}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
-        title={state.model ? `${state.model.providerID} / ${state.model.modelID}` : undefined}
         onMouseEnter={() => {
           setQuotaHint(true)
           void loadQuota()
@@ -463,6 +463,7 @@ export function SessionDeliveryPicker(props: {
   const picker = pickerLayer()
   const title = t("reader.followup")
   const choices = ["steer", "queue"] as const
+  const deliveryTip = createV2Tooltip({ label: () => title, placement: "top" })
 
   return (
     <details
@@ -485,7 +486,7 @@ export function SessionDeliveryPicker(props: {
         buttons[document.activeElement === buttons[0] ? 1 : 0]?.focus()
       }}
     >
-      <summary data-slot="busy-delivery" title={title} aria-label={`${title}: ${t(`reader.${props.value}`)}`}>
+      <summary data-slot="busy-delivery" {...deliveryTip.trigger} aria-label={`${title}: ${t(`reader.${props.value}`)}`}>
         <Icon name={props.value === "steer" ? "arrow-undo-down" : "chevron-double-right"} />
         <span class="gui-v2-model-name">{t(`reader.${props.value}`)}</span>
       </summary>
@@ -513,6 +514,7 @@ export function SessionDeliveryPicker(props: {
           </div>
         </Capsule>
       </Show>
+      {deliveryTip.tooltip()}
     </details>
   )
 }

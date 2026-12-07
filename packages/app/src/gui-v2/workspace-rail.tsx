@@ -8,6 +8,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { MusicIcon, musicLabels } from "./music-panel"
+import { createV2Tooltip } from "./v2-tooltip"
 import { WorkspaceSettings } from "./workspace-settings"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
@@ -144,7 +145,7 @@ function RecentLinks(props: RailProps & { recents: Recents }) {
         <span role="status">{t("loading")}</span>
       </Show>
       <Show when={state() === "error"}>
-        <button type="button" class="gui-v2-rail-retry" title={t("error.list")} onClick={() => setRetry((n) => n + 1)}>
+        <button type="button" class="gui-v2-rail-retry" onClick={() => setRetry((n) => n + 1)}>
           {t("retry")}
         </button>
       </Show>
@@ -228,67 +229,89 @@ function RailBody(props: RailProps) {
   const preserveEditor = (event: PointerEvent) => {
     if (event.button === 0 && document.activeElement instanceof HTMLTextAreaElement) event.preventDefault()
   }
-  const ToolControls = () => (
-    <>
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-terminal"
-        aria-label={t("rail.terminal")}
-        aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
-        title={t("rail.terminal")}
-        onClick={() => {
-          if (narrow() && props.expanded) close()
-          props.onToggleTerminal?.()
-        }}
-      >
-        <Icon name="terminal" />
-        <span class="gui-v2-rail-label">{t("rail.terminal")}</span>
-      </button>
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-browser"
-        aria-label={t("rail.preview")}
-        title={t("rail.preview")}
-        onClick={() => {
-          if (narrow() && props.expanded) close()
-          window.dispatchEvent(new Event("gui-v2:open-browser"))
-        }}
-      >
-        <Icon name="layout-right" />
-        <span class="gui-v2-rail-label">{t("rail.preview")}</span>
-      </button>
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-music"
-        title={musicLabels.music}
-        aria-label={musicLabels.music}
-        onClick={() => {
-          if (narrow() && props.expanded) close()
-          window.dispatchEvent(new Event("gui-v2:toggle-music"))
-        }}
-      >
-        <MusicIcon name="music" />
-        <span class="gui-v2-rail-label">{musicLabels.music}</span>
-      </button>
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-flight"
-        aria-label={language.t("flightRecorder.global.title")}
-        title={language.t("flightRecorder.global.title")}
-        onClick={() => {
-          if (narrow() && props.expanded) close()
-          window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
-        }}
-      >
-        <Icon name="dot-grid" />
-        <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
-      </button>
-    </>
-  )
+  const ToolControls = () => {
+    // 折叠侧栏只剩图标，用 V2 气泡承接原 title；展开时标签就在按钮里，不再重复。
+    const tip = (label: () => string) =>
+      createV2Tooltip({ label: () => (props.expanded ? undefined : label()), placement: "top" })
+    const terminalTip = tip(() => t("rail.terminal"))
+    const browserTip = tip(() => t("rail.preview"))
+    const musicTip = tip(() => musicLabels.music)
+    const flightTip = tip(() => language.t("flightRecorder.global.title"))
+    return (
+      <>
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-terminal"
+          aria-label={t("rail.terminal")}
+          aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
+          {...terminalTip.trigger}
+          onClick={() => {
+            if (narrow() && props.expanded) close()
+            props.onToggleTerminal?.()
+          }}
+        >
+          <Icon name="terminal" />
+          <span class="gui-v2-rail-label">{t("rail.terminal")}</span>
+        </button>
+        {terminalTip.tooltip()}
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-browser"
+          aria-label={t("rail.preview")}
+          {...browserTip.trigger}
+          onClick={() => {
+            if (narrow() && props.expanded) close()
+            window.dispatchEvent(new Event("gui-v2:open-browser"))
+          }}
+        >
+          <Icon name="layout-right" />
+          <span class="gui-v2-rail-label">{t("rail.preview")}</span>
+        </button>
+        {browserTip.tooltip()}
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-music"
+          aria-label={musicLabels.music}
+          {...musicTip.trigger}
+          onClick={() => {
+            if (narrow() && props.expanded) close()
+            window.dispatchEvent(new Event("gui-v2:toggle-music"))
+          }}
+        >
+          <MusicIcon name="music" />
+          <span class="gui-v2-rail-label">{musicLabels.music}</span>
+        </button>
+        {musicTip.tooltip()}
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-flight"
+          aria-label={language.t("flightRecorder.global.title")}
+          {...flightTip.trigger}
+          onClick={() => {
+            if (narrow() && props.expanded) close()
+            window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
+          }}
+        >
+          <Icon name="dot-grid" />
+          <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
+        </button>
+        {flightTip.tooltip()}
+      </>
+    )
+  }
+  // 展开时按钮自带文字标签；折叠后只剩图标，用 V2 气泡补回名称。
+  const hiddenTip = (label: () => string) =>
+    createV2Tooltip({ label: () => (props.expanded ? undefined : label()), placement: "bottom" })
+  const toggleTip = createV2Tooltip({
+    label: () => t(props.expanded ? "rail.collapse" : "rail.expand"),
+    placement: "bottom",
+  })
+  const projectTip = hiddenTip(() => projectT("panel.title"))
+  const newTip = hiddenTip(() => t("sessions.new"))
   return (
     <>
       <aside
@@ -321,31 +344,41 @@ function RailBody(props: RailProps) {
           type="button"
           class="gui-v2-rail-control gui-v2-rail-toggle"
           data-action="toggle-sidebar"
-          title={t(props.expanded ? "rail.collapse" : "rail.expand")}
+          {...toggleTip.trigger}
           aria-label={t(props.expanded ? "rail.collapse" : "rail.expand")}
           aria-expanded={props.expanded}
           aria-controls="gui-v2-rail-details"
-          onPointerDown={preserveEditor}
+          onPointerDown={(event) => {
+            toggleTip.trigger.onPointerDown()
+            preserveEditor(event)
+          }}
           onClick={() => (props.expanded ? close() : expand())}
         >
           <Icon name="menu" />
           <span class="gui-v2-rail-label">{t("rail.label")}</span>
         </button>
+        {toggleTip.tooltip()}
         <nav class="gui-v2-rail-actions" aria-label={t("rail.label")}>
           <For each={["code", "chat"] as const}>
-            {(mode) => (
-              <a
-                class="gui-v2-rail-control"
-                href={props.mode === mode ? workspaceHref(mode) : props.places[mode]}
-                data-mode={mode}
-                aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
-                title={t(mode === "code" ? "catalog.workbench" : "catalog.people")}
-                aria-current={mode === props.mode ? "page" : undefined}
-              >
-                <Icon name={mode === "code" ? "console" : "speech-bubble"} />
-                <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
-              </a>
-            )}
+            {(mode) => {
+              const modeTip = hiddenTip(() => t(mode === "code" ? "catalog.workbench" : "catalog.people"))
+              return (
+                <>
+                  <a
+                    class="gui-v2-rail-control"
+                    href={props.mode === mode ? workspaceHref(mode) : props.places[mode]}
+                    data-mode={mode}
+                    aria-label={`${t(mode === "code" ? "catalog.workbench" : "catalog.people")} (${t(mode === "code" ? "mode.code" : "mode.chat")})`}
+                    {...modeTip.trigger}
+                    aria-current={mode === props.mode ? "page" : undefined}
+                  >
+                    <Icon name={mode === "code" ? "console" : "speech-bubble"} />
+                    <span class="gui-v2-rail-label">{t(mode === "code" ? "catalog.workbench" : "catalog.people")}</span>
+                  </a>
+                  {modeTip.tooltip()}
+                </>
+              )
+            }}
           </For>
           <Show when={props.expanded && !choosing()}>
             <button
@@ -353,7 +386,6 @@ function RailBody(props: RailProps) {
               class="gui-v2-rail-control"
               data-action="rail-recent"
               aria-label={t("sessions.recent")}
-              title={t("sessions.recent")}
               aria-controls="gui-v2-rail-history"
               onClick={() => {
                 historyHeading?.focus({ preventScroll: true })
@@ -372,7 +404,7 @@ function RailBody(props: RailProps) {
             data-action="rail-project"
             aria-label={projectT("panel.open")}
             aria-pressed={props.projectOpen ? "true" : "false"}
-            title={projectT("panel.title")}
+            {...projectTip.trigger}
             onClick={() => {
               if (narrow() && props.expanded) close()
               props.onToggleProject?.()
@@ -381,12 +413,13 @@ function RailBody(props: RailProps) {
             <Icon name="file-tree" />
             <span class="gui-v2-rail-label">{projectT("panel.title")}</span>
           </button>
+          {projectTip.tooltip()}
           <button
             type="button"
             class="gui-v2-rail-control"
             data-action="rail-new"
             aria-label={t("sessions.new")}
-            title={t("sessions.new")}
+            {...newTip.trigger}
             onClick={() => {
               if (
                 props.owner &&
@@ -405,6 +438,7 @@ function RailBody(props: RailProps) {
             <Icon name="new-session" />
             <span class="gui-v2-rail-label">{t("sessions.new")}</span>
           </button>
+          {newTip.tooltip()}
         </div>
         <div class="gui-v2-rail-details" id="gui-v2-rail-details" hidden={!props.expanded}>
           <Show when={props.expanded}>
@@ -484,6 +518,7 @@ function RailBody(props: RailProps) {
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
+          railExpanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()
           }}

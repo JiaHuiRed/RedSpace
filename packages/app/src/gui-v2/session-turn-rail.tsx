@@ -1,0 +1,81 @@
+import type { OpencodeClient, SessionOutlineResponse } from "@redcode-ai/sdk/v2/client"
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { guiV2Locale } from "./strings"
+import "./session-turn-rail.css"
+
+const copy = {
+  en: { label: "User messages", turn: "Turn", missing: "This message is no longer available." },
+  zh: { label: "用户消息定位", turn: "轮次", missing: "这条消息已无法定位。" },
+  ja: { label: "ユーザーメッセージ", turn: "ターン", missing: "このメッセージは見つかりません。" },
+}[guiV2Locale]
+
+export function SessionTurnRail(props: {
+  client: OpencodeClient
+  sessionID: string
+  revision: string
+  onJump: (messageID: string) => Promise<boolean | undefined>
+}) {
+  const [entries, setEntries] = createSignal<SessionOutlineResponse["entries"]>([])
+  const [active, setActive] = createSignal<string>()
+  const [jumping, setJumping] = createSignal<string>()
+  const [failed, setFailed] = createSignal(false)
+  let navigation = 0
+
+  createEffect(() => {
+    const { client, sessionID } = props
+    void props.revision
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    void (async () => {
+      try {
+        const { data } = await client.session.outline({ sessionID }, { signal: request.signal, throwOnError: true })
+        if (!request.signal.aborted && data.sessionID === sessionID) setEntries(data.entries)
+      } catch {
+        // Keep the current outline on a transient failure; the transcript still works without it.
+      }
+    })()
+  })
+
+  onCleanup(() => navigation++)
+
+  async function jump(messageID: string) {
+    const request = ++navigation
+    setFailed(false)
+    setJumping(messageID)
+    const found = await props.onJump(messageID)
+    if (request !== navigation) return
+    setJumping(undefined)
+    if (found) setActive(messageID)
+    else if (found === false) setFailed(true)
+  }
+
+  return (
+    <Show when={entries().length > 1}>
+      <nav data-component="session-turn-rail" aria-label={copy.label}>
+        <div class="session-turn-rail-list">
+          <For each={entries()}>
+            {(entry) => {
+              const preview = entry.prompt.replace(/\s+/g, " ").trim() || `${copy.turn} ${entry.turn}`
+              return (
+                <button
+                  type="button"
+                  data-message-id={entry.messageID}
+                  aria-label={preview}
+                  aria-current={active() === entry.messageID ? "true" : undefined}
+                  aria-busy={jumping() === entry.messageID}
+                  onClick={() => void jump(entry.messageID)}
+                >
+                  <span class="session-turn-rail-preview" aria-hidden="true">{preview}</span>
+                  <span class="session-turn-rail-tick" aria-hidden="true" />
+                </button>
+              )
+            }}
+          </For>
+        </div>
+        <Show when={failed()}>
+          <p class="session-turn-rail-error" role="status">{copy.missing}</p>
+        </Show>
+      </nav>
+    </Show>
+  )
+}

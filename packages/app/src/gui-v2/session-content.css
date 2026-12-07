@@ -8,8 +8,8 @@
 .gui-v2-byline-avatar {
   display: inline-grid;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 60px;
+  height: 60px;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
@@ -73,7 +73,7 @@ button.gui-v2-byline-avatar {
 }
 .session-reader-row-head .session-reader-role {
   color: var(--v2-text-text-base);
-  font-size: var(--v2-type-secondary);
+  font-size: var(--v2-type-reading);
   font-weight: 600;
   line-height: 1.4;
 }

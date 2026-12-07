@@ -33,6 +33,7 @@ import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { SessionSearch, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
+import { createV2Tooltip } from "./v2-tooltip"
 import { guiV2Locale } from "./strings"
 import { WorkspaceInspector } from "./workspace-split"
 import "./reader-insights.css"
@@ -230,6 +231,10 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
 
   const rows = () => readerRows(props)
   const context = createMemo(() => readerContextView(rows(), providers()))
+  const tip = createV2Tooltip({
+    label: () => contextValue(context(), catalogState() === "error"),
+    placement: "top",
+  })
   const compacting = () => submitting() || !!props.session?.time.compacting
   const canCompact = () => !!context().message && !compacting()
 
@@ -294,7 +299,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
         data-usage={context().usage}
         aria-expanded={open()}
         aria-haspopup="dialog"
-        title={contextValue(context(), catalogState() === "error")}
+        {...tip.trigger}
         aria-label={readerText("context.trigger", {
           window: context().window === undefined ? "" : `: ${contextValue(context())}`,
         })}
@@ -436,6 +441,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
           </Show>
         </div>
       </Show>
+      {tip.tooltip()}
     </div>
   )
 }
@@ -565,6 +571,8 @@ type LspStatusLike = { id: string; name: string; status: string }
 export function ReaderCapsules(props: ReaderCapsulesProps) {
   const inspector = useContext(WorkspaceInspector)
   const wide = () => wideViewport() && !inspector?.isOpen?.()
+  const entryTip = createV2Tooltip({ label: () => readerText("capsules.open") })
+  const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
   const [tab, setTab] = createSignal<CapsuleTab>("context")
   const [open, setOpen] = createSignal(wide())
   createEffect(on(() => inspector?.isOpen?.(), (active) => {
@@ -1001,21 +1009,25 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       >
         <ol class="reader-outline">
           <For each={turns()}>
-            {(turn, index) => (
-              <li>
-                <button
-                  type="button"
-                  class="reader-outline-btn"
-                  data-action="jump-turn"
-                  data-message-id={turn.user.id}
-                  title={readerText("outline.jump")}
-                  onClick={() => jump(turn.user.id)}
-                >
-                  <span class="reader-outline-index">{String(index() + 1).padStart(2, "0")}</span>
-                  <span class="reader-outline-text">{turn.text || turn.user.id}</span>
-                </button>
-              </li>
-            )}
+            {(turn, index) => {
+              const tip = createV2Tooltip({ label: () => readerText("outline.jump") })
+              return (
+                <li>
+                  <button
+                    type="button"
+                    class="reader-outline-btn"
+                    data-action="jump-turn"
+                    data-message-id={turn.user.id}
+                    {...tip.trigger}
+                    onClick={() => jump(turn.user.id)}
+                  >
+                    <span class="reader-outline-index">{String(index() + 1).padStart(2, "0")}</span>
+                    <span class="reader-outline-text">{turn.text || turn.user.id}</span>
+                  </button>
+                  {tip.tooltip()}
+                </li>
+              )
+            }}
           </For>
         </ol>
       </Show>
@@ -1159,7 +1171,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         class="reader-capsules-entry"
         data-action="open-capsules"
         aria-label={readerText("capsules.open")}
-        title={readerText("capsules.open")}
+        {...entryTip.trigger}
         onClick={() => setOpen(true)}
       >
         <span class="reader-capsules-entry-icon" aria-hidden="true">
@@ -1167,6 +1179,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         </span>
         <span>{readerText("capsules.label")}</span>
       </button>
+      {entryTip.tooltip()}
       <Show when={open()}>
         <section class="reader-capsules-panel" data-slot="capsules-panel">
           <header class="reader-capsules-bar">
@@ -1195,11 +1208,12 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
               class="reader-capsules-collapse"
               data-action="collapse-capsules"
               aria-label={readerText("capsules.close")}
-              title={readerText("capsules.close")}
+              {...collapseTip.trigger}
               onClick={() => setOpen(false)}
             >
               ×
             </button>
+            {collapseTip.tooltip()}
           </header>
           <div class="reader-capsules-page" role="tabpanel" tabIndex={0}>
             <Show when={tab() === "review"}>{reviewTab()}</Show>
@@ -1276,28 +1290,32 @@ export function ReaderTurnStats(props: {
         <Show when={open()}>
           <ol class="reader-turn-tools">
             <For each={props.turn.tools}>
-              {(tool) => (
-                <li data-status={tool.status}>
-                  <button
-                    type="button"
-                    class="reader-turn-tool"
-                    data-action="open-turn-tool"
-                    data-message-id={tool.messageID}
-                    data-part-id={tool.id}
-                    disabled={!props.onTool}
-                    title={readerText("turn.toolsTitle")}
-                    onClick={() => props.onTool?.(tool.messageID, tool.id)}
-                  >
-                    <ToolGlyph tool={tool.tool} />
-                    <span class="reader-turn-tool-name">{tool.tool}</span>
-                    <span class="reader-turn-tool-title">{tool.title}</span>
-                    <span class="reader-turn-tool-status">
-                      <span class="reader-turn-tool-mark" aria-hidden="true">{toolMark(tool.status)}</span>
-                      {readerText(toolKey(tool.status))}
-                    </span>
-                  </button>
-                </li>
-              )}
+              {(tool) => {
+                const tip = createV2Tooltip({ label: () => readerText("turn.toolsTitle") })
+                return (
+                  <li data-status={tool.status}>
+                    <button
+                      type="button"
+                      class="reader-turn-tool"
+                      data-action="open-turn-tool"
+                      data-message-id={tool.messageID}
+                      data-part-id={tool.id}
+                      disabled={!props.onTool}
+                      {...tip.trigger}
+                      onClick={() => props.onTool?.(tool.messageID, tool.id)}
+                    >
+                      <ToolGlyph tool={tool.tool} />
+                      <span class="reader-turn-tool-name">{tool.tool}</span>
+                      <span class="reader-turn-tool-title">{tool.title}</span>
+                      <span class="reader-turn-tool-status">
+                        <span class="reader-turn-tool-mark" aria-hidden="true">{toolMark(tool.status)}</span>
+                        {readerText(toolKey(tool.status))}
+                      </span>
+                    </button>
+                    {tip.tooltip()}
+                  </li>
+                )
+              }}
             </For>
           </ol>
         </Show>

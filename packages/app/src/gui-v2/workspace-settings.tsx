@@ -16,6 +16,7 @@ import {
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { t } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
@@ -102,6 +103,8 @@ export function WorkspaceSettings(
     // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
     servers?: SettingsServersProps
     closeRail: () => void
+    // 侧栏当前是否展开；收起时设置入口只剩图标，需要气泡补名称。
+    railExpanded?: boolean
     onReturnToLegacy?: () => void
   },
 ) {
@@ -131,7 +134,7 @@ export function WorkspaceSettings(
   // theme providers stay local to the island.
   return (
     <>
-      <RailSettingsFoot onOpen={() => open("general")} />
+      <RailSettingsFoot onOpen={() => open("general")} railExpanded={props.railExpanded} />
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
@@ -283,8 +286,13 @@ function SettingsBridge() {
   return null
 }
 
-function RailSettingsFoot(props: { onOpen: () => void }) {
+function RailSettingsFoot(props: { onOpen: () => void; railExpanded?: boolean }) {
   const language = useLanguage()
+  // 侧栏展开时按钮自带标题文字；收起后只剩齿轮，用 V2 气泡补回名称。
+  const tip = createV2Tooltip({
+    label: () => (props.railExpanded ? undefined : language.t("settings.title")),
+    placement: "top",
+  })
   return (
     <div class="gui-v2-rail-foot">
       <button
@@ -292,12 +300,13 @@ function RailSettingsFoot(props: { onOpen: () => void }) {
         class="gui-v2-rail-control gui-v2-rail-settings"
         data-action="open-settings"
         aria-label={language.t("settings.title")}
-        title={language.t("settings.title")}
+        {...tip.trigger}
         onClick={props.onOpen}
       >
         <Icon name="settings-gear" />
         <span class="gui-v2-rail-label">{language.t("settings.title")}</span>
       </button>
+      {tip.tooltip()}
     </div>
   )
 }
@@ -317,7 +326,6 @@ function SchemeStrip() {
             type="button"
             data-value={item}
             aria-pressed={theme.colorScheme() === item}
-            title={language.t(SCHEME_LABELS[item])}
             onClick={() => theme.setColorScheme(item)}
           >
             <i class="gui-v2-scheme-swatch" data-value={item} aria-hidden="true" />
@@ -343,6 +351,7 @@ function SettingsDialog(
   },
 ) {
   const language = useLanguage()
+  const closeTip = createV2Tooltip({ label: () => language.t("common.close"), placement: "top" })
   const [query, setQuery] = createSignal("")
   let content!: HTMLElement
   let dialog!: HTMLDialogElement
@@ -465,11 +474,12 @@ function SettingsDialog(
           type="button"
           class="gui-v2-settings-icon-button"
           aria-label={language.t("common.close")}
-          title={language.t("common.close")}
+          {...closeTip.trigger}
           onClick={() => dialog.close()}
         >
           <Icon name="close" />
         </button>
+        {closeTip.tooltip()}
       </header>
       <div class="gui-v2-settings-layout">
         <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>

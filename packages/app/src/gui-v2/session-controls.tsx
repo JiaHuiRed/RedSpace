@@ -8,6 +8,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
+import { Portal } from "solid-js/web"
 import type { SessionFeed } from "./session-feed"
 import type { SessionControlsKey } from "./session-controls.strings"
 import { sessionControlsT } from "./session-controls.strings"
@@ -39,6 +40,7 @@ export type SessionControlsProps = {
   // 跟停止按钮共用同一个 session.status 事实：busy/retry=true，idle=false。
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
+  stopTarget?: HTMLElement
 }
 
 type Identity = { client: OpencodeClient; serverKey: string; directory: string; sessionID: string }
@@ -595,6 +597,19 @@ export function SessionControls(props: SessionControlsProps) {
   const showStop = () => status()?.type === "busy" || status()?.type === "retry" || stopping()
   const visible = () =>
     showStop() || requests.permissions.length > 0 || requests.questions.length > 0 || listError() || !!stopError()
+  const stopButton = () => (
+    <button
+      type="button"
+      class="session-controls-button"
+      data-action="stop-session"
+      data-tone="danger"
+      disabled={stopping()}
+      aria-busy={stopping()}
+      onClick={() => void stop()}
+    >
+      {stopping() ? sessionControlsT("stop.stopping") : sessionControlsT("stop.stop")}
+    </button>
+  )
 
   return (
     <Show when={visible()}>
@@ -604,17 +619,9 @@ export function SessionControls(props: SessionControlsProps) {
             <span class="session-controls-status" data-state={status()?.type}>
               {status()?.type === "retry" ? sessionControlsT("stop.retrying") : sessionControlsT("stop.running")}
             </span>
-            <button
-              type="button"
-              class="session-controls-button"
-              data-action="stop-session"
-              data-tone="danger"
-              disabled={stopping()}
-              aria-busy={stopping()}
-              onClick={() => void stop()}
-            >
-              {stopping() ? sessionControlsT("stop.stopping") : sessionControlsT("stop.stop")}
-            </button>
+            <Show when={props.stopTarget} keyed fallback={stopButton()}>
+              {(target) => <Portal mount={target}>{stopButton()}</Portal>}
+            </Show>
           </div>
         </Show>
         <Show when={listError()}>

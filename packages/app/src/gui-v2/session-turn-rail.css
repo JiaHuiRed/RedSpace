@@ -1,0 +1,99 @@
+[data-component="session-turn-rail"] {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: 8px;
+  inset-inline-end: calc(100% + 20px);
+  width: 30px;
+  color: var(--v2-text-text-base);
+}
+
+.session-turn-rail-list {
+  display: grid;
+  max-height: min(360px, 43dvh);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.session-turn-rail-list button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.session-turn-rail-tick {
+  flex: none;
+  width: 18px;
+  height: 2px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-text-text-muted);
+}
+
+.session-turn-rail-list button[aria-current="true"] .session-turn-rail-tick {
+  background: var(--v2-text-text-base);
+}
+
+.session-turn-rail-preview {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) {
+  width: min(260px, calc((100cqi - var(--session-reader-content-max)) / 2 - 24px));
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) .session-turn-rail-list {
+  scrollbar-width: auto;
+}
+
+[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) .session-turn-rail-preview {
+  display: block;
+}
+
+.session-turn-rail-list button:is(:hover, :focus-visible, [aria-current="true"]) {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.session-turn-rail-list button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.session-turn-rail-error {
+  width: max-content;
+  max-width: 240px;
+  margin: 4px;
+  padding: 5px 8px;
+  border-radius: var(--v2-radius-control);
+  color: var(--v2-state-fg-danger);
+  background: var(--v2-background-bg-layer-02);
+  font-size: var(--v2-type-secondary);
+}
+
+@container gui-v2-split (width < 1560px) {
+  [data-component="session-turn-rail"] {
+    display: none;
+  }
+}
+
+.gui-v2-split[data-pane] [data-component="session-turn-rail"] {
+  display: none;
+}

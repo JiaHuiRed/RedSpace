@@ -3,6 +3,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
 import type { SessionEventSource } from "./session-feed"
 import { guiV2Locale } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import { WorkspaceInspector } from "./workspace-split"
 
 const copy = {
@@ -20,6 +21,7 @@ export function SessionBackground(props: {
 }) {
   const inspector = useContext(WorkspaceInspector)
   const [open, setOpen] = createSignal(false)
+  const tip = createV2Tooltip({ label: () => copy.title })
   const [jobs, setJobs] = createSignal<BackgroundListResponse>()
   const [failed, setFailed] = createSignal(false)
   const running = () => jobs()?.filter((job) => job.status === "running").length ?? 0
@@ -90,7 +92,7 @@ export function SessionBackground(props: {
         type="button"
         class="reader-accessory-button"
         data-action="open-session-background"
-        title={copy.title}
+        {...tip.trigger}
         aria-label={running() ? `${copy.title} · ${copy.running}: ${running()}` : copy.title}
         aria-expanded={open()}
         aria-haspopup="dialog"
@@ -132,6 +134,7 @@ export function SessionBackground(props: {
           </Show>
         </section>
       </Show>
+      {tip.tooltip()}
     </div>
   )
 }

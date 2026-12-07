@@ -29,6 +29,12 @@
   padding: 6px 8px 8px;
 }
 
+.gui-v2-mep-popover [data-component="provider-icon"] {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
 /* 悬停/聚焦直读额度：只在弹层收起时出现，触屏点击走弹层底部同一份额度面板。 */
 .gui-v2-model-anchor {
   position: relative;

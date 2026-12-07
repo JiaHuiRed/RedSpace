@@ -162,6 +162,47 @@
   overflow-y: auto;
   padding: 16px clamp(12px, 2.4vw, 24px) 24px;
 }
+/* 261207 设置内的原生文本/日期/下拉控件统一走 V2 皮肤。Windows 会给这些元素画
+   系统边框、白色底和灰色下拉箭头；这里只换绘制层，元素类型、键盘操作和状态都
+   保留。带 gui-v2-settings-* 类的控件由后面的专属规则覆盖尺寸与排版。
+   search 输入由 .gui-v2-settings-search 外壳负责，checkbox/range 在文件末尾单独画。 */
+.gui-v2-settings
+  :where(
+    input:not([type]),
+    input[type="text"],
+    input[type="url"],
+    input[type="password"],
+    input[type="email"],
+    input[type="number"],
+    input[type="date"],
+    input[type="time"],
+    input[type="datetime-local"],
+    input[type="month"],
+    input[type="week"],
+    textarea,
+    select
+  ) {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background-color: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+.gui-v2-settings :where(input, textarea)::placeholder {
+  color: var(--v2-text-text-faint);
+  opacity: 1;
+}
+/* 原生控件的 focus 环统一成 V2 颜色；search 由外壳的 :focus-within 画一次。 */
+.gui-v2-settings :where(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+.gui-v2-settings :where(.gui-v2-settings-search input):focus-visible {
+  outline: 0;
+}
 .gui-v2-settings-field {
   display: grid;
   gap: 5px;
@@ -1054,4 +1095,221 @@
   .gui-v2-settings-nav-group h3 {
     display: none;
   }
+}
+
+/* 261207 原生 select 的箭头是系统绘制的，关闭 appearance 后换成 V2 灰色 chevron。
+   带类的选择器重复列出，确保不被上面的 background / padding shorthand 覆盖。
+   选项弹层仍由系统渲染，但背景与文字跟随主题。 */
+.gui-v2-settings select,
+.gui-v2-settings .gui-v2-settings-field select,
+.gui-v2-settings .gui-v2-settings-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%235c5c5c' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+  background-size: 10px 6px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+:root[data-color-scheme="dark"] .gui-v2-settings select,
+:root[data-color-scheme="deepblue"] .gui-v2-settings select,
+:root[data-color-scheme="dark"] .gui-v2-settings .gui-v2-settings-field select,
+:root[data-color-scheme="deepblue"] .gui-v2-settings .gui-v2-settings-field select,
+:root[data-color-scheme="dark"] .gui-v2-settings .gui-v2-settings-select,
+:root[data-color-scheme="deepblue"] .gui-v2-settings .gui-v2-settings-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aeaeae' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.gui-v2-settings select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.gui-v2-settings select option {
+  background-color: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+}
+
+/* checkbox：方框 + accent 底色 + 白色对勾，和 V2 按钮共用同一套圆角。 */
+.gui-v2-settings input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  border: 1px solid var(--v2-border-border-strong);
+  border-radius: var(--v2-radius-badge);
+  background-color: var(--v2-background-bg-layer-01);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 12px 12px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.gui-v2-settings input[type="checkbox"]:checked,
+.gui-v2-settings input[type="checkbox"]:indeterminate {
+  border-color: var(--v2-background-bg-accent);
+  background-color: var(--v2-background-bg-accent);
+}
+.gui-v2-settings input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 5.5-6' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.gui-v2-settings input[type="checkbox"]:indeterminate {
+  background-image: linear-gradient(var(--v2-text-text-contrast), var(--v2-text-text-contrast));
+  background-size: 8px 2px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.gui-v2-settings input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* range：细轨 + 圆形 accent thumb；轨道用 20% 边框色，明暗主题都可见。 */
+.gui-v2-settings input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.gui-v2-settings input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-border-border-strong);
+}
+.gui-v2-settings input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid var(--v2-background-bg-layer-01);
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--v2-background-bg-accent);
+  box-shadow: 0 0 0 1px var(--v2-background-bg-accent);
+}
+.gui-v2-settings input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-border-border-strong);
+}
+.gui-v2-settings input[type="range"]::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--v2-background-bg-layer-01);
+  border-radius: 50%;
+  background: var(--v2-background-bg-accent);
+}
+.gui-v2-settings input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* search：去掉 Chromium 的搜索装饰和蓝色系统取消按钮，换成同色小叉。 */
+.gui-v2-settings input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.gui-v2-settings input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-inline-start: 4px;
+  background-color: var(--v2-text-text-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 2l8 8M10 2l-8 8' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  cursor: pointer;
+}
+
+/* 日期/时间控件的系统小图标由 color-scheme 跟随明暗，这里只压一下存在感。 */
+.gui-v2-settings input::-webkit-calendar-picker-indicator {
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+/* 提醒页来自 V1 共享组件，V2 入口不加载它的 button.css；给共享 Button 补一套
+   与 gui-v2-settings-button 相同的外观，避免设置里出现系统按钮。 */
+.gui-v2-settings [data-component="button"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-meta);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gui-v2-settings [data-component="button"]:hover:not(:disabled) {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.gui-v2-settings [data-component="button"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+
+/* 261207 共享设置下拉（SettingsSelect 与设置内的原生 select）：Chromium 支持
+  customizable select 时只换菜单绘制层，select/option 结构与 change 语义不变；
+  ::picker(select) 在顶层弹出，不受设置弹层的 overflow 裁剪。不支持的浏览器
+  继续用上面的原生菜单和 option 配色，功能一致。 */
+@supports (appearance: base-select) {
+ .gui-v2-settings .gui-v2-settings-select,
+ .gui-v2-settings .gui-v2-settings-select::picker(select) {
+   appearance: base-select;
+ }
+ /* 箭头沿用上面的 V2 背景 SVG；隐藏 UA 箭头，避免双图标。 */
+ .gui-v2-settings .gui-v2-settings-select::picker-icon {
+   display: none;
+ }
+ .gui-v2-settings .gui-v2-settings-select::picker(select) {
+   min-inline-size: anchor-size(width);
+   margin-block: 4px;
+   padding: 4px;
+   border: 1px solid var(--v2-border-border-base);
+   border-radius: var(--v2-radius-card);
+   background: var(--v2-background-bg-layer-02);
+   color: var(--v2-text-text-base);
+   box-shadow: var(--v2-elevation-floating);
+   font: inherit;
+   font-size: var(--v2-type-secondary);
+   color-scheme: inherit;
+ }
+ .gui-v2-settings .gui-v2-settings-select option {
+   display: flex;
+   align-items: center;
+   padding: 6px 8px;
+   border-radius: var(--v2-radius-control);
+   background-color: transparent;
+   color: var(--v2-text-text-base);
+   font-size: var(--v2-type-secondary);
+ }
+ .gui-v2-settings .gui-v2-settings-select option:hover,
+ .gui-v2-settings .gui-v2-settings-select option:focus {
+   background-color: var(--v2-overlay-simple-overlay-hover);
+ }
+ .gui-v2-settings .gui-v2-settings-select option:checked {
+   font-weight: 600;
+ }
+ .gui-v2-settings .gui-v2-settings-select option:disabled {
+   opacity: 0.5;
+ }
+ .gui-v2-settings .gui-v2-settings-select option::checkmark {
+   order: 1;
+   margin-inline-start: auto;
+   color: var(--v2-background-bg-accent);
+   content: "✓";
+ }
 }

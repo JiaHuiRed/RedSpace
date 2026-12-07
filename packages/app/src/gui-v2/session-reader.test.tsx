@@ -772,6 +772,46 @@ test("reopening an off-window anchor reads its neighborhood without walking from
   }
 })
 
+test("the left turn rail opens a user message outside the loaded history window", async () => {
+  const geometry = mockGeometry({ msg_rail_old: [0, 160], msg_rail_new: [160, 840] })
+  const feed = fakeFeed({
+    rows: [row("msg_rail_new", "user", "Latest user message", 10)],
+    older: [row("msg_rail_old", "user", "Older user message", 1)],
+    more: true,
+  })
+  using around = spyOn(feed, "loadAround")
+  using older = spyOn(feed, "loadOlder")
+  const client = {
+    session: {
+      outline: async () => ({
+        data: {
+          sessionID,
+          entries: [
+            { messageID: "msg_rail_old", turn: 1, time: 1, prompt: "Older user message", promptClipped: false },
+            { messageID: "msg_rail_new", turn: 2, time: 10, prompt: "Latest user message", promptClipped: false },
+          ],
+        },
+      }),
+    },
+  } as unknown as OpencodeClient
+  const view = await mount(feed, client)
+  try {
+    const oldRow = () => view.root.querySelector('[data-row-id="msg_rail_old"]')
+    const oldTick = () => view.root.querySelector<HTMLButtonElement>(
+      '[data-component="session-turn-rail"] [data-message-id="msg_rail_old"]',
+    )
+    await waitFor(() => !!oldTick(), "the whole-session outline")
+    expect(oldRow()).toBeNull()
+    oldTick()!.click()
+    await waitFor(() => !!oldRow() && lastFeedOptions?.following?.() === false, "the older user message")
+    expect(around.mock.calls.map(([id]) => id)).toEqual(["msg_rail_old"])
+    expect(older).not.toHaveBeenCalled()
+  } finally {
+    view.dispose()
+    geometry()
+  }
+})
+
 test("an anchor for a message that is gone falls back to following the latest", async () => {
   const geometry = mockGeometry({ msg_a: [0, 1000] })
   try {
@@ -952,6 +992,11 @@ test("mixed paste replaces the selection once and persists the text independentl
     await waitFor(() => !!view.root.querySelector('[data-slot="attachment-error"]'), "separate attachment error")
     expect(field.value).toBe("before/图\n注留字/after")
     expect(paste("native")).toBe(false)
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+    expect(paste("", new File([png], "screen.png", { type: "image/png" }))).toBe(true)
+    const thumbnail = () => view.root.querySelector<HTMLImageElement>('[data-action="preview-attachment"] img')
+    await waitFor(() => !!thumbnail()?.getAttribute("src")?.startsWith("blob:"), "pasted image thumbnail")
+    expect(field.value).toBe("before/图\n注留字/after")
     window.dispatchEvent(new Event("pagehide"))
     expect(localStorage.getItem(readerDraftKey(serverKey, directory, sessionID))).toBe(field.value)
   } finally {
@@ -1550,6 +1595,44 @@ test("a file-only draft keeps a separate next draft while waiting for its exact 
     await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "exact attachment persisted")
     expect(draftField(view.root).value).toBe("next note")
     expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("the empty running composer replaces Send with Stop and restores it after idle", async () => {
+  resetReaderStorage()
+  const feed = fakeFeed({ rows })
+  const aborts: Array<{ sessionID: string; directory: string }> = []
+  const client = {
+    session: {
+      status: async () => ({ data: {} }),
+      abort: async (params: { sessionID: string; directory: string }) => {
+        aborts.push(params)
+        feed.pushEvent({ id: "evt_stop_idle", type: "session.status", properties: { sessionID, status: { type: "idle" } } })
+        return { data: true }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = await mount(feed, client)
+  try {
+    const stop = () => view.root.querySelector<HTMLButtonElement>('.session-reader-compose-actions [data-action="stop-session"]')
+    expect(sendButton(view.root).disabled).toBe(true)
+    expect(stop()).toBeNull()
+    feed.pushEvent({ id: "evt_stop_busy", type: "session.status", properties: { sessionID, status: { type: "busy" } } })
+    await waitFor(() => !!stop(), "composer Stop button")
+    expect(sendButton(view.root)).toBeNull()
+    expect(view.root.querySelectorAll('[data-action="stop-session"]').length).toBe(1)
+
+    typeDraft(view.root, "follow-up")
+    expect(sendButton(view.root).disabled).toBe(false)
+    expect(stop()).toBeNull()
+    typeDraft(view.root, "")
+    await waitFor(() => !!stop(), "restored composer Stop button")
+    stop()!.click()
+    await waitFor(() => !!sendButton(view.root) && !stop(), "Send after server idle")
+    expect(aborts).toEqual([{ sessionID, directory }])
+    expect(sendButton(view.root).disabled).toBe(true)
   } finally {
     view.dispose()
   }

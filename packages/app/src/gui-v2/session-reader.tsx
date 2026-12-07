@@ -45,6 +45,7 @@ import { SessionQueue } from "./session-queue"
 import { SessionBackground } from "./session-background"
 import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
+import { SessionTurnRail } from "./session-turn-rail"
 import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns, loadReaderProviders } from "./reader-insights"
@@ -392,6 +393,10 @@ export function SessionReader(props: SessionReaderProps) {
     })
   })
   const turns = createReaderTurns(() => feed.rows)
+  const outlineTail = createMemo<string | undefined>((previous) =>
+    feed.newer ? previous : (turns().at(-1)?.user.id ?? previous),
+  )
+  const [outlineBranch, setOutlineBranch] = createSignal(0)
   const endings = createMemo(
     () =>
       new Map(
@@ -423,6 +428,7 @@ export function SessionReader(props: SessionReaderProps) {
       feed.subscribe((event) => {
         if (event.type === "message.branches.switched") {
           if (event.properties.sessionID !== liveSessionID) return
+          setOutlineBranch((revision) => revision + 1)
           // 另一个窗口换了分支：本窗口的行已经不可信，重读当前分支并没刷新版本组。
           void feed.loadLatest()
           void loadVersions()
@@ -461,6 +467,7 @@ export function SessionReader(props: SessionReaderProps) {
     directory: props.directory,
     storageKey: attachmentsKey,
     writeAttachment: props.writeAttachment,
+    client: props.client,
   })
 
   let viewport: HTMLDivElement | undefined
@@ -552,6 +559,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 首条消息已确认但下一稿还在上传：等上传落盘再搬进目标会话，避免转路由时丢文件。
   const [pendingRoute, setPendingRoute] = createSignal<PendingDraftRoute | undefined>()
   const [running, setRunning] = createSignal(false)
+  const [stopTarget, setStopTarget] = createSignal<HTMLDivElement>()
   const [busyDelivery, setBusyDelivery] = createSignal<"steer" | "queue">("steer")
   // 唯一未确认项；存在时禁止下一次发送直接覆盖，必须先取回或明确放弃。
   const [unconfirmed, setUnconfirmed] = createSignal<UnconfirmedSend | undefined>(
@@ -562,8 +570,10 @@ export function SessionReader(props: SessionReaderProps) {
   let composing = false
   let draftVersion = 0
   // Soul 选择是本地同步写入；发送瞬间仍会冻结当次快照，已有 prepared 会话则只读展示服务端事实。
+  const hasPayload = () => hasText() || attachments.files().length > 0 || hasNotes()
   const sendable = () =>
-    !archived() && !attachments.busy() && !pendingRoute() && (hasText() || attachments.files().length > 0 || hasNotes())
+    !archived() && !attachments.busy() && !pendingRoute() && hasPayload()
+  const primaryStop = () => running() && !sending() && !hasPayload()
 
   function atBottom(element: HTMLDivElement) {
     return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
@@ -720,17 +730,43 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
+  function scrollToRow(row: HTMLElement, partID?: string) {
+    if (!viewport) return
+    const target = (partID && openPart(row, partID)) || row
+    viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    lastTop = viewport.scrollTop
+    refreshWindow()
+  }
+
   function jumpToRow(messageID: string, partID?: string) {
     if (!viewport || rowWindow.top(messageID) === undefined) return
     beginNavigation()
     setFollowing(false)
     const row = mountRow(messageID)
     if (!row) return
-    const target = (partID && openPart(row, partID)) || row
-    viewport.scrollTop += target.getBoundingClientRect().top - viewport.getBoundingClientRect().top
-    lastTop = viewport.scrollTop
-    refreshWindow()
+    scrollToRow(row, partID)
     rememberAnchor()
+  }
+
+  async function jumpToTurn(messageID: string) {
+    if (!viewport) return false
+    beginNavigation()
+    const run = (locating = new AbortController())
+    try {
+      const row = await readRow(messageID, run.signal)
+      if (run.signal.aborted) return
+      if (!row) return false
+      setFollowing(false)
+      scrollToRow(row)
+      return true
+    } catch {
+      return run.signal.aborted ? undefined : false
+    } finally {
+      if (locating === run) {
+        locating = undefined
+        rememberAnchor()
+      }
+    }
   }
 
   // 工件「来源」复用搜索定位的滚动与工具展开，再用同一套高亮标记指出产生它的工具 part。
@@ -2188,6 +2224,16 @@ export function SessionReader(props: SessionReaderProps) {
         )}
       </Show>
       <div class="session-reader-stage">
+        <Show when={liveSessionID}>
+          {(sessionID) => (
+            <SessionTurnRail
+              client={props.client}
+              sessionID={sessionID()}
+              revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
+              onJump={jumpToTurn}
+            />
+          )}
+        </Show>
         <div
           class="session-reader-viewport"
           data-slot="viewport"
@@ -2374,6 +2420,7 @@ export function SessionReader(props: SessionReaderProps) {
           sessionID={liveSessionID!}
           feed={feed}
           onRunningChange={setRunning}
+          stopTarget={primaryStop() ? stopTarget() : undefined}
         />
       </Show>
       <Show
@@ -2562,22 +2609,29 @@ export function SessionReader(props: SessionReaderProps) {
                   : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
               </p>
             </Show>
-            <button
-              type="button"
-              class="gui-v2-button session-reader-send"
-              data-action="send-message"
-              aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
-              data-state={sending() ? "sending" : undefined}
-              aria-busy={sending()}
-              disabled={sending() || !sendable() || !!unconfirmed()}
-              onClick={() => void send()}
+            <Show
+              when={primaryStop()}
+              fallback={
+                <button
+                  type="button"
+                  class="gui-v2-button session-reader-send"
+                  data-action="send-message"
+                  aria-keyshortcuts={shortcutAria(workspaceSendBinding())}
+                  data-state={sending() ? "sending" : undefined}
+                  aria-busy={sending()}
+                  disabled={sending() || !sendable() || !!unconfirmed()}
+                  onClick={() => void send()}
+                >
+                  {sending()
+                    ? t("reader.sending")
+                    : running() && busyDelivery() === "queue"
+                      ? t("reader.enqueue")
+                      : t("reader.send")}
+                </button>
+              }
             >
-              {sending()
-                ? t("reader.sending")
-                : running() && busyDelivery() === "queue"
-                  ? t("reader.enqueue")
-                  : t("reader.send")}
-            </button>
+              <div ref={setStopTarget} class="session-reader-primary-stop" />
+            </Show>
           </div>
           <Show when={props.draft && prepared() && !sending() && !pendingRoute()}>
             <div class="session-reader-draft-actions" data-slot="draft-session">

@@ -1,0 +1,45 @@
+/* V2 悬浮提示：固定定位由 v2-tooltip.tsx 计算，样式只跟 V2 token 走。
+   pointer-events: none 保证气泡不参与命中测试，不挡触发器的点击。 */
+[data-component="v2-tooltip"] {
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-floating);
+  font-family: var(--v2-workbench-font-sans);
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-component="v2-tooltip"][data-placement="top"] {
+  transform: translate(-50%, -100%);
+}
+
+[data-component="v2-tooltip"][data-placement="bottom"] {
+  transform: translate(-50%, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-component="v2-tooltip"] {
+    animation: v2-tooltip-in 90ms ease-out;
+  }
+}
+
+@keyframes v2-tooltip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

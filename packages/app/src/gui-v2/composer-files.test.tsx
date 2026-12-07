@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { render } from "solid-js/web"
 import {
@@ -325,10 +326,34 @@ test("the button opens the picker and chips are removable", async () => {
   await waitFor(() => store.files().length === 1)
   await waitFor(() => !!document.querySelector('[data-action="remove-attachment"]'))
   expect(document.querySelector(".composer-files-item")?.textContent).toContain("picked.png")
+  const thumbnail = () => document.querySelector<HTMLButtonElement>('[data-action="preview-attachment"]')
+  await waitFor(() => !!thumbnail())
+  expect(thumbnail()!.querySelector("img")!.getAttribute("src")).toStartWith("blob:")
+  thumbnail()!.click()
+  await waitFor(() => !!document.querySelector("dialog.composer-files-preview[open]"))
+  document.querySelector<HTMLButtonElement>(".composer-files-preview-header button")!.click()
+  await waitFor(() => !document.querySelector("dialog.composer-files-preview"))
 
   document.querySelector<HTMLButtonElement>('[data-action="remove-attachment"]')!.click()
   await waitFor(() => store.files().length === 0)
   await waitFor(() => !document.querySelector('[data-action="remove-attachment"]'))
+})
+
+test("a restored image draft builds its thumbnail from the stored attachment, not the draft record", async () => {
+  const restored = record("prt_saved1")
+  const seed = createComposerFiles({ directory, storageKey })
+  seed.replace([restored])
+  seed.dispose()
+  const read = spyOn({
+    async read(_input: { path: string; directory: string }) {
+      return { data: { encoding: "base64", mimeType: "image/png", content: "iVBORw0KGgo=" } }
+    },
+  }, "read")
+  const store = createComposerFiles({ directory, storageKey, client: { file: { read } } as unknown as OpencodeClient })
+  cleanups.push(store.dispose, render(() => <ComposerFilesButton files={store} />, document.body))
+  await waitFor(() => !!document.querySelector(".composer-files-thumbnail img"))
+  expect(read.mock.calls.map(([input]) => input)).toEqual([{ directory, path: ".attachments/prt_saved1.png" }])
+  expect(localStorage.getItem(storageKey)).not.toContain("base64")
 })
 
 test("pending work and selection errors are visible in the panel", async () => {

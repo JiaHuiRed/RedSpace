@@ -526,6 +526,23 @@
   outline-offset: 1px;
 }
 
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) {
+    .gui-v2-main[data-reader][data-wallpaper] :is(
+      .session-reader-tool-group[data-grouped],
+      .session-reader-fold:not(.session-reader-tool-group[data-grouped] .session-reader-fold)
+    ) {
+      background: color-mix(in srgb, var(--v2-background-bg-layer-01) 72%, transparent);
+      backdrop-filter: blur(12px) saturate(125%);
+    }
+
+    .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer {
+      background: color-mix(in srgb, var(--v2-background-bg-layer-02) 78%, transparent);
+      backdrop-filter: blur(18px) saturate(120%);
+    }
+  }
+}
+
 .session-reader-draft {
   width: 100%;
   min-height: 60px;
@@ -717,6 +734,18 @@
 }
 .session-reader-send:not(:disabled):hover {
   background: var(--v2-text-text-muted);
+}
+
+.session-reader-primary-stop {
+  margin-inline-start: auto;
+}
+
+.session-reader-primary-stop .session-controls-button {
+  min-height: 33px;
+  padding-inline: 16px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-state-bg-danger);
+  font-weight: 600;
 }
 
 [data-component="session-reader"][data-draft] {
@@ -968,7 +997,15 @@
   font-size: var(--v2-type-secondary);
 }
 
-/* 行上的回滚与版本切换：只在用户消息头出现，与轮末统计同一行。 */
+/* 分叉、回滚和版本切换在用户气泡下方，不占头像行的空间。 */
+.session-reader-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 /* 平时淡出，指针进入这一行或键盘聚焦时才显示，避免每轮都挂着一个按钮。 */
 .session-reader-row-action {
   flex: none;
