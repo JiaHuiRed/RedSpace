@@ -23,6 +23,7 @@ import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
 import { ChatCompanionTools } from "./chat-companion-tools"
+import "./workspace-sessions.css"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
@@ -74,9 +75,11 @@ export function workspaceLink(hash: string): WorkspaceLink {
   return { location, explicit: ids.length > 0 }
 }
 
+const CHAT_RECENT_PAGE_SIZE = 10
+
 type View =
   | { kind: "loading" | "error" | "missing" | "draft" }
-  | { kind: "list"; rows: Session[] }
+  | { kind: "list"; rows: Session[]; next?: string }
   | { kind: "session"; row: Session }
 
 // 标题投影只改命中行的 title 字段，返回是否真的变了。调用方据此保持 row 引用不变，
@@ -120,9 +123,14 @@ export function WorkspaceSessions(props: {
 }) {
   const [view, setView] = createSignal<View>({ kind: "loading" })
   const [attempt, setAttempt] = createSignal(0)
+  const [recentNext, setRecentNext] = createSignal<string>()
+  const [fetchingMore, setFetchingMore] = createSignal(false)
+  const [moreFailed, setMoreFailed] = createSignal(false)
+  let pageRun: AbortController | undefined
+  onCleanup(() => pageRun?.abort())
   // 旧版空会话被 withUserMessages 过滤后，本机仍有草稿的 ID 单独列出来。
   const [localDrafts, setLocalDrafts] = createSignal<Session[]>([])
-  // 只筛选当前已加载的列表（最多 limit 条），不冒充服务端全库搜索。
+  // 只筛选当前已加载的列表，不冒充服务端全库搜索。
   const [query, setQuery] = createSignal("")
   // 后台生成的标题按 id 投影到当前 h1；不写回 session row，避免 keyed 视图重挂。
   const [titles, setTitles] = createSignal<Record<string, string>>({})
@@ -193,8 +201,56 @@ export function WorkspaceSessions(props: {
 
   const isRecent = (session: Session) => session.time?.archived == null && belongsToOwner(session)
 
+  async function loadChatPage(signal: AbortSignal, cursor?: string) {
+    const result = await props.client.experimental.session.list(
+      {
+        directory: props.owner.directory,
+        mode: "chat",
+        companionID: props.owner.id,
+        roots: true,
+        withUserMessages: true,
+        archivedOnly: false,
+        limit: CHAT_RECENT_PAGE_SIZE,
+        cursor,
+      },
+      { signal, throwOnError: true },
+    )
+    return {
+      rows: result.data.filter(isRecent),
+      next: result.response?.headers.get("x-next-cursor") ?? undefined,
+    }
+  }
+
+  async function loadMore() {
+    const cursor = recentNext()
+    if (!cursor || pageRun || view().kind !== "list") return
+    const controller = new AbortController()
+    pageRun = controller
+    setFetchingMore(true)
+    setMoreFailed(false)
+    try {
+      const page = await loadChatPage(controller.signal, cursor)
+      if (controller.signal.aborted || pageRun !== controller || !recent) return
+      const known = new Set(recent.map((row) => row.id))
+      const rows = [...recent, ...page.rows.filter((row) => !known.has(row.id))]
+      const next = page.next === cursor ? undefined : page.next
+      recent = rows
+      setRecentNext(next)
+      setView({ kind: "list", rows, next })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (responseStatus(error) === 401) props.onUnauthorized()
+      else setMoreFailed(true)
+    } finally {
+      if (pageRun === controller) {
+        pageRun = undefined
+        setFetchingMore(false)
+      }
+    }
+  }
+
   // 旧版「点新建就先建会话」留下的草稿仍挂在已有会话 ID 上；只在确有本机草稿时补入口。
-  // 「最近」有 100 行上限；找草稿按本机确有内容的 ID 核对归属，不取一页空会话再猜，也不读消息正文。
+  // 找草稿按本机确有内容的 ID 核对归属，不另取一页空会话，也不读消息正文。
   async function loadLocalDrafts(rows: Session[], signal: AbortSignal) {
     const directory = props.owner.directory
     const known = new Set(rows.map((row) => row.id))
@@ -210,6 +266,10 @@ export function WorkspaceSessions(props: {
 
   createEffect(
     on([() => props.sessionID, attempt], ([id]) => {
+      pageRun?.abort()
+      pageRun = undefined
+      setFetchingMore(false)
+      setMoreFailed(false)
       if (handoff && handoff.id !== id) handoff = undefined
       // `new` 是本地草稿：不读会话、不建 feed，也不把占位 ID 当 sessionID 查服务端。
       if (isNewSessionRoute(id)) {
@@ -240,23 +300,11 @@ export function WorkspaceSessions(props: {
           // pasted link until its recorded project/mode or companion matches the route.
           return data.id === id && belongsToOwner(data) ? { kind: "session", row: data } : { kind: "missing" }
         }
-        const result =
-          props.mode === "code"
-            ? await props.client.session.list(
-                { directory, scope: "project", roots: true, withUserMessages: true, limit: 100 },
-                options,
-              )
-            : await props.client.experimental.session.list(
-                {
-                  directory,
-                  mode: "chat",
-                  companionID: props.owner.id,
-                  roots: true,
-                  withUserMessages: true,
-                  limit: 100,
-                },
-                options,
-              )
+        if (props.mode === "chat") return { kind: "list", ...(await loadChatPage(controller.signal)) }
+        const result = await props.client.session.list(
+          { directory, scope: "project", roots: true, withUserMessages: true, limit: 100 },
+          options,
+        )
         return { kind: "list", rows: result.data.filter(isRecent) }
       }
       void load().then(
@@ -264,6 +312,7 @@ export function WorkspaceSessions(props: {
           if (controller.signal.aborted) return
           if (next.kind === "list") {
             recent = next.rows
+            setRecentNext(next.next)
             setView(next)
             void loadLocalDrafts(next.rows, controller.signal)
           } else setView(next)
@@ -311,6 +360,7 @@ export function WorkspaceSessions(props: {
     if (query()) queueMicrotask(() => element.focus())
   }
   const needle = () => query().trim().toLowerCase()
+  const filterScope = () => t(props.mode === "chat" ? "sessions.chatFilterScope" : "sessions.filterScope")
   const filtered = (rows: Session[]) => {
     const value = needle()
     return value ? rows.filter((row) => (row.title ?? "").toLowerCase().includes(value)) : rows
@@ -327,6 +377,11 @@ export function WorkspaceSessions(props: {
   const list = () => {
     const state = view()
     return state.kind === "list" ? state.rows : undefined
+  }
+  const listRows = () => list() ?? []
+  const extraDrafts = () => {
+    const known = new Set(listRows().map((row) => row.id))
+    return localDrafts().filter((row) => !known.has(row.id))
   }
   const session = () => {
     const state = view()
@@ -418,105 +473,122 @@ export function WorkspaceSessions(props: {
             </Show>
           </div>
         </Match>
-        <Match when={list()} keyed>
-          {(rows) => (
-            <section class="gui-v2-panel gui-v2-recent-panel">
-              <div class="gui-v2-recent-tools">
-                <Show when={rows.length > 0}>
-                  <div class="gui-v2-filter">
-                    <input
-                      ref={attachFilter}
-                      data-slot="session-filter"
-                      type="search"
-                      autocomplete="off"
-                      value={query()}
-                      placeholder={t("sessions.filter")}
-                      aria-label={t("sessions.filterLabel")}
-                      onInput={(event) => setQuery(event.currentTarget.value)}
-                    />
-                    <Show when={query().trim()}>
-                      <button
-                        type="button"
-                        class="gui-v2-button"
-                        data-action="clear-session-filter"
-                        onClick={() => {
-                          setQuery("")
-                          filterInput?.focus()
-                        }}
-                      >
-                        {t("sessions.clearFilter")}
-                      </button>
-                    </Show>
-                  </div>
+        <Match when={list() !== undefined}>
+          <section
+            class="gui-v2-panel gui-v2-recent-panel"
+            classList={{ "gui-v2-companion-recents": props.mode === "chat" }}
+          >
+            <div class="gui-v2-recent-tools">
+              <Show when={listRows().length > 0}>
+                <div class="gui-v2-filter">
+                  <input
+                    ref={attachFilter}
+                    data-slot="session-filter"
+                    type="search"
+                    autocomplete="off"
+                    value={query()}
+                    placeholder={t("sessions.filter")}
+                    aria-label={t("sessions.filterLabel")}
+                    onInput={(event) => setQuery(event.currentTarget.value)}
+                  />
+                  <Show when={query().trim()}>
+                    <button
+                      type="button"
+                      class="gui-v2-button"
+                      data-action="clear-session-filter"
+                      onClick={() => {
+                        setQuery("")
+                        filterInput?.focus()
+                      }}
+                    >
+                      {t("sessions.clearFilter")}
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={creatable() && draftDirectory()}>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="new-session"
+                  onClick={() => {
+                    location.hash = workspaceHref(props.mode, props.owner.id, NEW_SESSION_ID)
+                  }}
+                >
+                  <Icon name="plus-small" />
+                  {t("sessions.new")}
+                </button>
+              </Show>
+            </div>
+            <Show when={listRows().length > 0 && query().trim()}>
+              <p class="gui-v2-filter-scope" data-slot="session-filter-scope">
+                {filterScope()}
+              </p>
+              <p
+                class="gui-v2-filter-count"
+                data-slot="session-filter-count"
+                role="status"
+                aria-live="polite"
+                aria-label={`${filterScope()} ${filtered(listRows()).length} / ${listRows().length}`}
+              >
+                {filtered(listRows()).length} / {listRows().length}
+              </p>
+            </Show>
+            <ul class="gui-v2-list" classList={{ "gui-v2-companion-recents-cards": props.mode === "chat" }}>
+              <For
+                each={filtered(listRows())}
+                fallback={
+                  <li class="gui-v2-state">{query().trim() ? t("sessions.filterEmpty") : t("sessions.empty")}</li>
+                }
+              >
+                {(row) => (
+                  <li class="gui-v2-item" data-session-id={row.id}>
+                    <a class="gui-v2-row-link" href={workspaceHref(props.mode, props.owner.id, row.id)}>
+                      <Icon name="speech-bubble" />
+                      <span class="gui-v2-item-title">{sessionDisplayTitle(row.title)}</span>
+                      <Show when={row.time?.updated ?? row.time?.created}>
+                        {(stamp) => <time dateTime={new Date(stamp()).toISOString()}>{rowDate.format(stamp())}</time>}
+                      </Show>
+                    </a>
+                  </li>
+                )}
+              </For>
+            </ul>
+            <Show when={props.mode === "chat" && recentNext()}>
+              <div class="gui-v2-companion-recents-more">
+                <Show when={moreFailed()}>
+                  <p role="alert">{t("error.list")}</p>
                 </Show>
-                <Show when={creatable() && draftDirectory()}>
-                  <button
-                    type="button"
-                    class="gui-v2-button"
-                    data-action="new-session"
-                    onClick={() => {
-                      location.hash = workspaceHref(props.mode, props.owner.id, NEW_SESSION_ID)
-                    }}
-                  >
-                    <Icon name="plus-small" />
-                    {t("sessions.new")}
-                  </button>
-                </Show>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="more-companion-sessions"
+                  disabled={fetchingMore()}
+                  onClick={() => void loadMore()}
+                >
+                  {fetchingMore() ? t("loading") : moreFailed() ? t("retry") : t("sessions.more")}
+                </button>
               </div>
-              <Show when={rows.length > 0 && query().trim()}>
-                <p class="gui-v2-filter-scope" data-slot="session-filter-scope">
-                  {t("sessions.filterScope")}
-                </p>
-                <p
-                  class="gui-v2-filter-count"
-                  data-slot="session-filter-count"
-                  role="status"
-                  aria-live="polite"
-                  aria-label={`${t("sessions.filterScope")} ${filtered(rows).length} / ${rows.length}`}
-                >
-                  {filtered(rows).length} / {rows.length}
-                </p>
-              </Show>
-              <ul class="gui-v2-list">
-                <For
-                  each={filtered(rows)}
-                  fallback={
-                    <li class="gui-v2-state">{query().trim() ? t("sessions.filterEmpty") : t("sessions.empty")}</li>
-                  }
-                >
-                  {(row) => (
-                    <li class="gui-v2-item" data-session-id={row.id}>
-                      <a class="gui-v2-row-link" href={workspaceHref(props.mode, props.owner.id, row.id)}>
-                        <Icon name="speech-bubble" />
-                        <span class="gui-v2-item-title">{sessionDisplayTitle(row.title)}</span>
-                        <Show when={row.time?.updated ?? row.time?.created}>
-                          {(stamp) => <time dateTime={new Date(stamp()).toISOString()}>{rowDate.format(stamp())}</time>}
-                        </Show>
-                      </a>
-                    </li>
-                  )}
-                </For>
-              </ul>
-              {/* 旧空会话被历史过滤后，本机仍有草稿的 ID 单独列出；不改列表主布局。 */}
-              <Show when={localDrafts().length > 0}>
-                <section class="gui-v2-local-drafts" data-slot="local-drafts">
-                  <h2 class="gui-v2-local-drafts-title">{t("sessions.drafts")}</h2>
-                  <ul class="gui-v2-list">
-                    <For each={localDrafts()}>
-                      {(row) => (
-                        <li class="gui-v2-item" data-draft-session-id={row.id}>
-                          <a class="gui-v2-row-link" href={workspaceHref(props.mode, props.owner.id, row.id)}>
-                            <Icon name="new-session" />
-                            <span class="gui-v2-item-title">{t("sessions.resumeDraft")}</span>
-                          </a>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </section>
-              </Show>
-            </section>
-          )}
+            </Show>
+            {/* 旧空会话被历史过滤后，本机仍有草稿的 ID 单独列出；不改列表主布局。 */}
+            <Show when={extraDrafts().length > 0}>
+              <section class="gui-v2-local-drafts" data-slot="local-drafts">
+                <h2 class="gui-v2-local-drafts-title">{t("sessions.drafts")}</h2>
+                <ul class="gui-v2-list">
+                  <For each={extraDrafts()}>
+                    {(row) => (
+                      <li class="gui-v2-item" data-draft-session-id={row.id}>
+                        <a class="gui-v2-row-link" href={workspaceHref(props.mode, props.owner.id, row.id)}>
+                          <Icon name="new-session" />
+                          <span class="gui-v2-item-title">{t("sessions.resumeDraft")}</span>
+                        </a>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </section>
+            </Show>
+          </section>
         </Match>
         <Match when={view().kind === "draft"}>
           <Show

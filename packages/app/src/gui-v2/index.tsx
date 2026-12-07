@@ -47,7 +47,7 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
-import { CompanionAvatar, CompanionCreate, CompanionMenu } from "./companion-actions"
+import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
   WorkspaceSessions,
@@ -174,13 +174,8 @@ function Loading() {
 function WorkspaceDirectory(props: {
   mode: ProductMode
   items: WorkspaceEntry[]
-  client?: OpencodeClient
-  onCompanionCreated: (profile: CompanionInfo) => void
 }) {
   const [query, setQuery] = createSignal("")
-  // 伙伴改名后先认本地结果，等服务端下次列目录再以服务端为准。
-  const [renamed, setRenamed] = createSignal<Record<string, string>>({})
-  const [menuID, setMenuID] = createSignal<string>()
   let search!: HTMLInputElement
   const matches = createMemo(() => filterWorkspaceCatalog(props.items, query()))
   const open = (entry: WorkspaceEntry) => workspaceHref(props.mode, entry.id)
@@ -216,13 +211,6 @@ function WorkspaceDirectory(props: {
             }}
           />
         </label>
-        <Show when={props.mode === "chat" && props.client}>
-          <CompanionCreate
-            client={props.client!}
-            onCreated={props.onCompanionCreated}
-            onError={(message) => setQuery(message)}
-          />
-        </Show>
       </div>
       <Show
         when={matches().length}
@@ -247,29 +235,15 @@ function WorkspaceDirectory(props: {
             {(item) => (
               <li data-entry-id={item.id}>
                 <a class="gui-v2-catalog-entry" href={open(item)} title={item.directory}>
-                  <Show when={props.mode === "chat"} fallback={
-                    <span class="gui-v2-folder-mark" aria-hidden="true">
-                      <Icon name={item.id === "global" ? "folder" : "file-tree"} />
-                    </span>
-                  }>
-                    <CompanionAvatar client={props.client} companionID={item.id} soulID={item.detail} name={renamed()[item.id] ?? item.title} />
-                  </Show>
+                  <span class="gui-v2-folder-mark" aria-hidden="true">
+                    <Icon name={item.id === "global" ? "folder" : "file-tree"} />
+                  </span>
                   <span class="gui-v2-entry-copy">
-                    <span class="gui-v2-item-title">{renamed()[item.id] ?? item.title}</span>
+                    <span class="gui-v2-item-title">{item.title}</span>
                     <span class="gui-v2-item-detail">{item.detail}</span>
                   </span>
-                  <Show when={props.mode !== "chat"}><Icon name="chevron-right" class="gui-v2-entry-chevron" /></Show>
+                  <Icon name="chevron-right" class="gui-v2-entry-chevron" />
                 </a>
-                <Show when={props.mode === "chat" && props.client}>
-                  <CompanionMenu
-                    client={props.client!}
-                    companionID={item.id}
-                    open={menuID() === item.id}
-                    onOpenChange={(open) => setMenuID((current) => open ? item.id : current === item.id ? undefined : current)}
-                    name={renamed()[item.id] ?? item.title}
-                    onRenamed={(name) => setRenamed((current) => ({ ...current, [item.id]: name }))}
-                  />
-                </Show>
               </li>
             )}
           </For>
@@ -1220,12 +1194,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                 <Show
                                   when={mode() !== "chat" && items().length === 0}
                                   fallback={
-                                    <WorkspaceDirectory
-                                      mode={mode()}
-                                      items={items()}
-                                      client={client()}
-                                      onCompanionCreated={companionCreated}
-                                    />
+                                    <Show
+                                      when={mode() === "chat"}
+                                      fallback={<WorkspaceDirectory mode={mode()} items={items()} />}
+                                    >
+                                      <CompanionHome items={items()} client={client()} onCreated={companionCreated} />
+                                    </Show>
                                   }
                                 >
                                   <p class="gui-v2-state" data-state="empty">

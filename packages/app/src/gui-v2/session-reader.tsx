@@ -577,6 +577,7 @@ export function SessionReader(props: SessionReaderProps) {
   const sendable = () =>
     !archived() && !attachments.busy() && !pendingRoute() && hasPayload()
   const primaryStop = () => running() && !sending() && !hasPayload()
+  const latestVisible = () => !stuck() && hasRows() && !latestFailed()
 
   function atBottom(element: HTMLDivElement) {
     return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
@@ -623,7 +624,11 @@ export function SessionReader(props: SessionReaderProps) {
     if (Math.abs(top - lastTop) > 1) settledAnchor = undefined
     if (!locating) {
       if (top < lastTop - 2) setFollowing(false)
-      else if (!feed.newer && atBottom(element)) setFollowing(true)
+      else if (!stick && !feed.newer && atBottom(element)) {
+        setFollowing(true)
+        // A natural scroll that re-enters the tail tolerance must settle at the actual bottom.
+        scheduleFollow()
+      }
     }
     lastTop = top
     refreshWindow()
@@ -2250,9 +2255,11 @@ export function SessionReader(props: SessionReaderProps) {
             />
           )}
         </Show>
+        {/* Leave enough tail room for a small upward scroll without clipping the final summary. */}
         <div
           class="session-reader-viewport"
           data-slot="viewport"
+          style={{ "padding-block-end": hasRows() ? `${AT_BOTTOM_PX + 8}px` : undefined }}
           ref={viewport}
           tabIndex={0}
           aria-label={t("reader.viewport")}
@@ -2468,8 +2475,16 @@ export function SessionReader(props: SessionReaderProps) {
           <Show when={!archived() && liveSessionID && running()}>
             <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
           </Show>
-          <Show when={!stuck() && hasRows() && !latestFailed()}>
-            <button type="button" class="session-reader-jump" data-slot="latest" onClick={() => void jumpLatest()}>
+          <Show when={hasRows()}>
+            {/* Keep the space occupied while following: adding the button must not resize the viewport. */}
+            <button
+              type="button"
+              class="session-reader-jump"
+              data-slot="latest"
+              aria-hidden={!latestVisible() || undefined}
+              disabled={!latestVisible()}
+              onClick={() => void jumpLatest()}
+            >
               {t("reader.latest")}
             </button>
           </Show>

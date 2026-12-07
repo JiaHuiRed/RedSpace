@@ -286,7 +286,7 @@ test("Code: paged search reaches a folded tool beyond 400 messages and highlight
   const tail = page.locator(`[data-slot="viewport"] [data-row-id="${baseline.sample.expected.lastAssistantID}"]`)
   await expect(tail).toBeVisible()
   await expect(tail).toContainText(baseline.sample.expected.tailText.slice(0, 24))
-  await expect(page.locator('[data-slot="latest"]')).toHaveCount(0)
+  await expect(page.locator('[data-slot="latest"]')).toBeHidden()
 })
 
 test("Chat: folded search opens, locates an old reply, and a late locate never hijacks navigation", async ({

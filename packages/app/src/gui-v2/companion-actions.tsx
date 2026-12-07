@@ -8,6 +8,7 @@ import { introductionState, type IntroductionState } from "@/utils/companion-wor
 import { workspaceSettingsActions } from "./workspace-settings-state"
 import { companionActionsT } from "./companion-actions.strings"
 import { t } from "./strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import "./companion-actions.css"
 
 // 与服务端 Limits.profile 一致：USER.md 超过 16 KiB 会被服务端拒绝，客户端先报同样的错。
@@ -102,6 +103,7 @@ export function CompanionMenu(props: {
   const open = () => props.open
   const setOpen = (next: boolean) => props.onOpenChange(next)
   const panelID = createUniqueId()
+  const menuTip = createV2Tooltip({ label: () => open() ? undefined : t("companion.menu") })
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
   let generation = 0
@@ -298,10 +300,12 @@ export function CompanionMenu(props: {
         ref={trigger}
         aria-controls={open() ? panelID : undefined}
         aria-expanded={open()}
+        {...menuTip.trigger}
         onClick={() => setOpen(!open())}
       >
         <span aria-hidden="true">⋯</span>
       </button>
+      {menuTip.tooltip()}
       <Show when={open()}>
         <form
           id={panelID}
