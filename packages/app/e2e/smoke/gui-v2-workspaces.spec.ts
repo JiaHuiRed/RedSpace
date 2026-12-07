@@ -154,3 +154,55 @@ test("the draft and its controls fit both desktop and narrow windows without scr
     await expect(editor).toHaveValue("梳理这个工程的入口，先给我看思路。")
   }
 })
+
+test("the home fits short windows and shows clear project and worktree controls", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  const home = page.locator(".workbench-home")
+  const main = page.locator('main[data-home][data-workspace="code"]')
+  const editor = home.locator('textarea[data-slot="draft"]')
+  const hero = home.locator(".workbench-home-hero")
+  const usage = home.locator(".workbench-home-usage-panel")
+  const project = home.locator("[data-home-project]")
+  const tree = home.locator("[data-home-tree]")
+  await expect(editor).toBeVisible()
+  await expect(editor).toHaveCSS("font-size", "15px")
+  await expect(project).toHaveCSS("border-top-style", "solid")
+  await expect(tree).toHaveCSS("border-top-style", "solid")
+  await expect(usage).not.toHaveAttribute("aria-busy", "true")
+  await tree.focus()
+  await tree.press("Enter")
+  await expect(tree).toHaveAttribute("aria-expanded", "true")
+  await expect(home.locator("[data-home-worktree][aria-pressed=true]")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(tree).toHaveAttribute("aria-expanded", "false")
+  await expect(tree).toBeFocused()
+
+  if (process.env.REDCODE_E2E_CAPTURE_HOME_C === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-home-C.png"), animations: "disabled" })
+  }
+
+  await editor.fill("这条草稿不因为窗口变矮而丢失。")
+  const tall = await hero.boundingBox()
+  await page.setViewportSize({ width: 1280, height: 480 })
+  await main.evaluate((element) => { element.scrollTop = 0 })
+  const short = await hero.boundingBox()
+  expect(short!.y).toBeLessThan(tall!.y)
+  expect(short!.y).toBeGreaterThanOrEqual((await main.boundingBox())!.y)
+  await expect(hero).toBeInViewport()
+  await tree.scrollIntoViewIfNeeded()
+  await expect(tree).toBeInViewport()
+  await expect(editor).toHaveValue("这条草稿不因为窗口变矮而丢失。")
+
+  await page.setViewportSize({ width: 390, height: 740 })
+  await main.evaluate((element) => { element.scrollTop = 0 })
+  await expect(editor).toBeInViewport({ ratio: 0.95 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  expect((await usage.boundingBox())!.y).toBeGreaterThan((await editor.boundingBox())!.y)
+  if (process.env.REDCODE_E2E_CAPTURE_HOME_C === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-home-C-narrow.png"), animations: "disabled" })
+  }
+})

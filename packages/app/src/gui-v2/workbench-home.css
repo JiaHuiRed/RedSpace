@@ -88,7 +88,6 @@
 }
 .workbench-home-compose .session-reader-draft {
   min-height: 65px;
-  font-size: var(--v2-type-reading);
 }
 .workbench-home-compose .session-reader-send:not(:disabled) {
   border-color: transparent;
@@ -114,14 +113,14 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: 26ch;
-  gap: 5px;
-  padding: 4px 8px;
+  max-width: min(28ch, 100%);
+  gap: 6px;
+  padding: 4px 9px;
   min-height: 32px;
-  border: none;
+  border: 1px solid var(--v2-home-line);
   border-radius: var(--v2-radius-control);
-  background: transparent;
-  color: var(--v2-text-text-muted);
+  background: var(--v2-home-card);
+  color: var(--v2-home-ink);
   font: inherit;
   font-size: var(--v2-type-ui);
   cursor: pointer;
@@ -133,11 +132,22 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.workbench-home-trigger > [data-component="icon"] {
+  flex: none;
+  color: var(--v2-home-muted);
+}
+.workbench-home-trigger > :last-child {
+  flex: none;
+}
 .workbench-home-trigger:hover,
-.workbench-home-trigger[aria-expanded="true"],
 .workbench-home-options :is(a, button):hover {
   background: var(--v2-overlay-simple-overlay-hover);
   color: var(--v2-text-text-base);
+}
+.workbench-home-trigger[aria-expanded="true"] {
+  border-color: var(--v2-border-border-focus);
+  background: var(--v2-workbench-action-wash);
+  color: var(--v2-workbench-action);
 }
 .workbench-home :is(input, button, a):focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
@@ -225,7 +235,12 @@
 }
 @container gui-v2-split (min-width: 901px) {
   .gui-v2-main[data-home][data-workspace="code"]:has(.workbench-home) {
-    padding-block-start: clamp(36px, calc(36dvh - 194px), 300px);
+    /* Center the measured content, not an assumed hero height. On a short
+       window safe alignment falls back to the top of the scroll area. */
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: safe center;
+    padding-block: clamp(24px, 4dvh, 42px) clamp(32px, 11dvh, 100px);
   }
 }
 @container gui-v2-split (max-width: 900px) {

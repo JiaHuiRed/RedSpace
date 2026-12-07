@@ -1,7 +1,7 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { RegisterHandoff } from "./handoff"
 import { guiV2Locale, t } from "./strings"
@@ -41,6 +41,8 @@ export function WorkbenchHome(props: {
   const [query, setQuery] = createSignal("")
   const [branch, setBranch] = createSignal("")
   const [folderError, setFolderError] = createSignal(false)
+  const projectMenuID = createUniqueId()
+  const treeMenuID = createUniqueId()
   const greeting = greetingFor(guiV2Locale, new Date().getHours())
   let region: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
@@ -63,6 +65,8 @@ export function WorkbenchHome(props: {
     if (owner.id !== "global" && usableDirectory(owner.directory))
       return { ownerID: owner.id, directory: owner.directory, sessionID: "new" }
   })
+  const projectLabel = () => project()?.title ?? copy.projects
+  const treeLabel = () => branch() || directoryName(target()?.directory ?? "")
   const draftKey = createMemo(() => {
     const value = target()
     return value && JSON.stringify([value.ownerID, pathKey(value.directory)])
@@ -148,11 +152,13 @@ export function WorkbenchHome(props: {
         class="workbench-home-trigger"
         data-home-project=""
         aria-expanded={menu() === "projects"}
-        title={copy.project}
+        aria-controls={menu() === "projects" ? projectMenuID : undefined}
+        aria-label={`${copy.project}: ${projectLabel()}`}
+        title={project()?.directory || copy.project}
         onClick={(e) => toggle("projects", e.currentTarget)}
       >
         <Icon name="folder" />
-        <span>{project()?.title ?? copy.projects}</span>
+        <span>{projectLabel()}</span>
         <Icon name="chevron-down" />
       </button>
       <Show when={target()}>
@@ -161,16 +167,18 @@ export function WorkbenchHome(props: {
           class="workbench-home-trigger"
           data-home-tree=""
           aria-expanded={menu() === "trees"}
-          title={copy.worktree}
+          aria-controls={menu() === "trees" ? treeMenuID : undefined}
+          aria-label={`${copy.worktree}: ${treeLabel()}`}
+          title={target()?.directory || copy.worktree}
           onClick={(e) => toggle("trees", e.currentTarget)}
         >
           <Icon name="branch" />
-          <span>{branch() || directoryName(target()!.directory)}</span>
+          <span>{treeLabel()}</span>
           <Icon name="chevron-down" />
         </button>
       </Show>
       <Show when={menu() === "projects"}>
-        <section class="workbench-home-menu" aria-label={copy.projects}>
+        <section id={projectMenuID} class="workbench-home-menu" aria-label={copy.projects}>
           <input
             type="search"
             data-slot="workspace-search"
@@ -212,7 +220,14 @@ export function WorkbenchHome(props: {
         </section>
       </Show>
       <Show when={menu() === "trees"}>
-        <section class="workbench-home-menu workbench-home-options" aria-label={copy.worktree}>
+        <section
+          id={treeMenuID}
+          class="workbench-home-menu workbench-home-options"
+          aria-label={copy.worktree}
+          ref={(el) => queueMicrotask(() => {
+            if (el.isConnected) el.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
+          })}
+        >
           <For each={trees()}>
             {(directory) => (
               <button
