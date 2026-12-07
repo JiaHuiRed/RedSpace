@@ -40,7 +40,7 @@ import "./reader-insights.css"
 /**
  * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
  *
- * - ReaderContextUsage：输入区右侧的上下文圈。挂在 composer 的按钮行里。
+ * - ReaderContextUsage：挂在输入框外左侧的用量环。
  * - ReaderCapsules：会话胶囊。挂在 [data-component="session-reader"] 的
  *   `.session-reader-stage` 内、与 viewport 并列（桌面并排；窄窗 CSS 变浮层）。
  *   feed 可选，仅用于复用现有事件流更新计划/额度；rows 缺省时直接读 feed.rows。
@@ -294,7 +294,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
         data-usage={context().usage}
         aria-expanded={open()}
         aria-haspopup="dialog"
-        title={context().limit === undefined && catalogState() === "error" ? readerText("context.limitUnknown") : undefined}
+        title={contextValue(context(), catalogState() === "error")}
         aria-label={readerText("context.trigger", {
           window: context().window === undefined ? "" : `: ${contextValue(context())}`,
         })}

@@ -231,7 +231,7 @@ async function mount(
   props: Partial<
     Pick<
       SessionReaderProps,
-      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession"
+      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session"
     >
   > = {},
 ) {
@@ -272,6 +272,28 @@ async function waitFor(assertion: () => boolean, label: string) {
   }
   throw new Error(`timed out waiting for ${label}`)
 }
+
+test("the bound desktop Code composer keeps attachment, model, agent and send in that order", async () => {
+  resetReaderStorage()
+  const view = await mount(
+    fakeFeed({ rows: rows.filter((row) => row.info.role === "user") }),
+    {} as OpencodeClient,
+    {
+      mode: "code",
+      session: { id: sessionID, directory, time: { created: 1, updated: 1 }, soul: "pinned" } as Session,
+      writeAttachment: async (folder, file) => `${folder}/attachments/${file}`,
+    },
+  )
+  try {
+    const actions = view.root.querySelector(".session-reader-compose-actions")!
+    expect([...actions.querySelectorAll<HTMLElement>("[data-action]")].map((node) => node.dataset.action))
+      .toEqual(["attach-files", "choose-model", "choose-agent", "send-message"])
+    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-context-usage"]')).not.toBeNull()
+    expect(view.root.querySelector('[data-slot="composer-accessories"] [data-action="open-session-background"]')).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
 
 function draftField(root: HTMLElement) {
   return root.querySelector('[data-slot="draft"]') as HTMLTextAreaElement

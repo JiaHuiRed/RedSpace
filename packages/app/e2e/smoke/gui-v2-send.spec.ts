@@ -276,7 +276,9 @@ test("pending decisions and stopping stay with the selected session and never re
   const delivery = page.locator('summary[data-slot="busy-delivery"]')
   const agent = page.locator('[data-action="choose-agent"]')
   await expect(delivery).toBeVisible()
-  // A working native select still sends the right payload; also protect the actual composer surface.
+  // Delivery has its own running-only row. The composer still uses the same draft and send flow.
+  await expect(page.locator('.session-reader-composer [data-slot="busy-delivery"]')).toHaveCount(0)
+  await expect(page.locator('[data-slot="session-delivery"] [data-slot="busy-delivery"]')).toBeVisible()
   await expect(delivery).toHaveCSS("height", await agent.evaluate((el) => getComputedStyle(el).height))
   await expect(delivery).toHaveCSS("border-radius", await agent.evaluate((el) => getComputedStyle(el).borderRadius))
   const steer = page.locator('[data-delivery="steer"]')

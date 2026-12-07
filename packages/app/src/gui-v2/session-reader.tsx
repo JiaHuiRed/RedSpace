@@ -38,6 +38,7 @@ import { SessionMessageContent, type SessionMessageActions } from "./session-con
 import { ComposerCompletion, type CompletionItem } from "./composer-completion"
 import { activeTrigger, replaceTrigger, type Trigger } from "./composer-triggers"
 import { SessionQueue } from "./session-queue"
+import { SessionBackground } from "./session-background"
 import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
 import { markSearchPart } from "./reader-search-mark"
@@ -2261,6 +2262,33 @@ export function SessionReader(props: SessionReaderProps) {
           />
         }
       >
+        <Show when={liveSessionID && running()}>
+          <div class="session-reader-delivery" data-slot="session-delivery">
+            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+          </div>
+        </Show>
+        <div class="session-reader-compose-shell">
+          <Show when={props.session && liveSessionID}>
+            <aside class="session-reader-accessories" data-slot="composer-accessories">
+              <ReaderContextUsage
+                client={props.client}
+                directory={props.directory}
+                sessionID={liveSessionID!}
+                session={latestSession()}
+                feed={feed}
+                busy={running()}
+              />
+              <Show when={props.mode === "code"}>
+                <SessionBackground
+                  client={props.client}
+                  directory={props.directory}
+                  sessionID={liveSessionID!}
+                  busy={running()}
+                  source={feed.source}
+                />
+              </Show>
+            </aside>
+          </Show>
         <div
           class="session-reader-composer"
           onDragOver={(e) => {
@@ -2371,7 +2399,7 @@ export function SessionReader(props: SessionReaderProps) {
             <Show when={props.writeAttachment || attachments.files().length || attachments.error()}>
               <ComposerFilesButton files={attachments} canPick={!!props.writeAttachment} />
             </Show>
-            <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
+            <Show when={props.mode === "code" && !props.homeContext && !liveSessionID && !prepared()}>{soulPicker()}</Show>
             <SessionModelPicker
               client={props.client}
               feed={feed}
@@ -2389,27 +2417,12 @@ export function SessionReader(props: SessionReaderProps) {
                 onSelect={chooseAgent}
               />
             </Show>
-            <Show when={running()}>
-              <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
-            </Show>
-            <Show
-              when={props.session && liveSessionID}
-              fallback={
-                <p class="session-reader-hint">
-                  {workspaceSendBinding() === "enter"
-                    ? t("reader.draft.hint")
-                    : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
-                </p>
-              }
-            >
-              <ReaderContextUsage
-                client={props.client}
-                directory={props.directory}
-                sessionID={liveSessionID!}
-                session={latestSession()}
-                feed={feed}
-                busy={running()}
-              />
+            <Show when={!liveSessionID}>
+              <p class="session-reader-hint">
+                {workspaceSendBinding() === "enter"
+                  ? t("reader.draft.hint")
+                  : t("reader.draft.modifiedHint").replace("{key}", shortcutLabel(workspaceSendBinding()))}
+              </p>
             </Show>
             <button
               type="button"
@@ -2494,6 +2507,7 @@ export function SessionReader(props: SessionReaderProps) {
               </p>
             )}
           </Show>
+        </div>
         </div>
       </Show>
       <Show when={props.homeContext}>

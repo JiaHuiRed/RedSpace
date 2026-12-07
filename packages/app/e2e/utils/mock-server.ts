@@ -9,6 +9,7 @@ const emptyList = new Set([
   "/formatter",
   "/permission",
   "/question",
+  "/background",
   "/provider/quota",
   "/vcs/status",
   "/vcs/diff",
