@@ -20,9 +20,15 @@
   box-shadow: var(--v2-elevation-raised);
 }
 
+/* Match the sidebar's blue/lilac/rose palette without tinting the whole title bar.
+   Keep the themed surface underneath and avoid blur or animated paint. */
 @media (prefers-reduced-transparency: no-preference) {
-  [data-wallpaper] > .gui-v2-header .workbench-island:not([data-open]) .workbench-island-bar {
-    box-shadow: var(--v2-elevation-raised), 0 0 20px color-mix(in srgb, var(--workbench-accent) 20%, transparent);
+  .workbench-island:not([data-open]) .workbench-island-bar,
+  .workbench-island .workbench-island-popover {
+    background-image:
+      radial-gradient(48% 140% at 0% 0%, light-dark(#a8c4ff65, #a8c4ff24), transparent 95%),
+      radial-gradient(47% 145% at 48% 110%, light-dark(#d6b0ff52, #d6b0ff21), transparent 95%),
+      radial-gradient(48% 145% at 100% 100%, light-dark(#ffc4d660, #ffc4d625), transparent 95%);
   }
 }
 .workbench-island-bar [data-component="seal-icon"] {
