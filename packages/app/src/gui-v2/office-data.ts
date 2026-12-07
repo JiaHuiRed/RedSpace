@@ -2,18 +2,17 @@ import type { Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
 import type { AttentionRequests } from "./workbench-home-data"
 
 type SoulSummary = { id: string; name: string; displayName: string }
-export type OfficeDesk = { id: string; name: string; color: string; icon: string }
+export type OfficeDesk = { id: string; name: string; color: string; variant: number }
 export type OfficeState = "pending" | "busy" | "retry" | "idle" | "unknown"
 
 const colors = ["#ded3fc", "#80d8c0", "#f2b878", "#f1a7c2", "#a6c6fa", "#d2de8d"]
-const segmenter = new Intl.Segmenter()
 
 export function officeDesks(souls: readonly SoulSummary[]): OfficeDesk[] {
   return souls.map((soul) => {
     let hash = 0
     for (const character of soul.id) hash = (Math.imul(hash, 31) + character.codePointAt(0)!) >>> 0
     const name = soul.displayName.trim() || soul.name.trim() || soul.id
-    return { id: soul.id, name, color: colors[hash % colors.length]!, icon: [...segmenter.segment(name)][0]!.segment }
+    return { id: soul.id, name, color: colors[hash % colors.length]!, variant: (hash >>> 3) % 4 }
   })
 }
 

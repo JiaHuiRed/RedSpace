@@ -168,7 +168,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office.getByRole("button", { name: /美术工坊/ })).toContainText("空闲")
   await expect(office.getByRole("button", { name: /敏敏/ })).toHaveCount(0)
   await expect(office.locator('.office-desk[data-soul-id="other"]')).toContainText("空闲")
-  expect(await zhiwei.locator("i").evaluate((el) => getComputedStyle(el).animationName)).toBe("none")
+  await expect(zhiwei.locator('svg[data-office-worker="dragon"]')).toBeVisible()
+  await expect(office.locator(".office-desk svg[data-office-worker]")).toHaveCount(5)
+  await expect(office.locator('.office-desk[data-soul-id="studio"] .office-worker-eyes')).toHaveCSS("animation-name", "none")
   await expect(office.getByRole("button", { name: /构建工程师/ })).toContainText("2 条工作中")
   expect(statusReads).toContain(projectDirectory)
   expect(statusReads).toContain(otherWorktree)
@@ -204,6 +206,41 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   )
   await expect(zhiwei).toContainText("2 条工作中")
   await expect(list.getByText("等待授权")).toHaveCount(0)
+  const coffee = office.getByRole("button", { name: "请空闲员工喝咖啡" })
+  const chicken = office.getByRole("button", { name: "请空闲员工吃鸡腿" })
+  const guest = office.locator(".office-break-guest")
+  const zhiweiSprite = zhiwei.locator('[data-office-worker="dragon"]')
+  const setWorking = (working: boolean) => page.evaluate(({ ids, working }) => {
+    const emit = (window as Window & { officeEmit?: (value: unknown) => void }).officeEmit
+    for (const { directory, sessionID } of ids) {
+      emit?.({ directory, payload: working
+        ? { type: "session.status", properties: { sessionID, status: { type: "busy" } } }
+        : { type: "session.idle", properties: { sessionID } } })
+    }
+  }, { working, ids: [{ directory: fixture.directory, sessionID: first!.id }, { directory: projectDirectory, sessionID: "ses_cross" }] })
+
+  await coffee.click()
+  await expect(guest).toHaveAttribute("data-snack", "coffee")
+  await expect(guest.locator('[data-office-worker="dragon"]')).toHaveCount(0)
+  await expect(zhiweiSprite).toBeVisible()
+  await expect(guest).toHaveCount(0, { timeout: 6000 })
+
+  await setWorking(false)
+  await expect(zhiwei).toContainText("空闲")
+  await chicken.click()
+  await expect(zhiweiSprite).toHaveCount(0)
+  await expect(guest.locator('[data-office-worker="dragon"]')).toBeVisible()
+  await expect(guest).toHaveAttribute("data-snack", "chicken")
+  await expect(guest.locator("svg")).toHaveCSS("animation-name", "none")
+  await office.getByRole("button", { name: "冰箱机位", exact: true }).click()
+  await expect(office.getByText("知微来吃只鸡腿。")).toBeVisible()
+  await office.screenshot({ path: info.outputPath("office-chicken.png") })
+  await setWorking(true)
+  await expect(guest).toHaveCount(0)
+  await office.getByRole("button", { name: "俯视总览", exact: true }).click()
+  await expect(zhiweiSprite).toBeVisible()
+  await expect(zhiwei).toContainText("2 条工作中")
+
   await office.getByRole("button", { name: "冰箱机位", exact: true }).click()
   await expect(office.getByText("厨房 · 冰箱机位")).toBeVisible()
   await office.screenshot({ path: info.outputPath("office-fridge.png") })

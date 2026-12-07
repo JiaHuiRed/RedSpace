@@ -2,6 +2,7 @@ import type { Event, OpencodeClient, Session, SessionStatus } from "@redcode-ai/
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import { deskFor, officeDesks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { OfficeWorker } from "./office-worker"
 import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
 import {
@@ -467,6 +468,36 @@ export default function OfficePreview(props: Props) {
     return (id === null ? ready() : codeReady()) ? "idle" : "unknown"
   }
 
+  const [breakTime, setBreakTime] = createSignal<{ desk: OfficeDesk; snack: "coffee" | "chicken" }>()
+  const [breakNotice, setBreakNotice] = createSignal("")
+  let breakTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(breakTimer))
+  function finishBreak() {
+    clearTimeout(breakTimer)
+    setBreakTime(undefined)
+  }
+  function takeBreak(snack: "coffee" | "chicken") {
+    const current = breakTime()
+    if (current) return
+    const desk = [selectedDesk(), ...desks()].find((entry) => entry && deskState(entry.id) === "idle")
+    if (!desk) {
+      setBreakNotice("现在没有空闲员工。")
+      return
+    }
+    setBreakTime({ desk, snack })
+    setBreakNotice(`${desk.name}${snack === "coffee" ? "来喝杯咖啡。" : "来吃只鸡腿。"}`)
+    breakTimer = setTimeout(() => {
+      finishBreak()
+      setBreakNotice(`${desk.name}回工位了。`)
+    }, 3400)
+  }
+  createEffect(() => {
+    const current = breakTime()
+    if (!current || codeIDs().has(current.desk.id) && deskState(current.desk.id) === "idle") return
+    finishBreak()
+    setBreakNotice(`${current.desk.name}回工位了。`)
+  })
+
   return (
     <dialog
       class="office-dialog"
@@ -531,7 +562,12 @@ export default function OfficePreview(props: Props) {
                   onClick={() => select(desk.id)}
                 >
                   <span class="office-pixel" aria-hidden="true">
-                    <i>{desk.icon}</i>
+                    <span class="office-pixel-chair" />
+                    <Show when={breakTime()?.desk.id !== desk.id}>
+                      <OfficeWorker dragon={desk.id === "zhiwei"} variant={desk.variant} />
+                    </Show>
+                    <span class="office-pixel-monitor" />
+                    <span class="office-pixel-keyboard" />
                   </span>
                   <span class="office-desk-name">{desk.name}</span>
                   <span class="office-state">{deskSummary(desk.id)}</span>
@@ -542,19 +578,30 @@ export default function OfficePreview(props: Props) {
         </Show>
         <div class="office-kitchen">
           <strong>{camera() === "fridge" ? "厨房 · 冰箱机位" : "休息区 · 小厨房"}</strong>
-          <div class="office-counter" aria-hidden="true">
-            <span>♨</span>
-            <span>☕</span>
+          <div class="office-counter">
+            <button type="button" aria-label="请空闲员工喝咖啡" disabled={Boolean(breakTime())} onClick={() => takeBreak("coffee")}>☕</button>
+            <button type="button" aria-label="请空闲员工吃鸡腿" disabled={Boolean(breakTime())} onClick={() => takeBreak("chicken")}>🍗</button>
           </div>
-          <button
-            type="button"
-            class="office-fridge"
-            aria-label={camera() === "room" ? "切到冰箱机位" : "返回俯视总览"}
-            onClick={() => setCamera((value) => (value === "room" ? "fridge" : "room"))}
-          >
-            <span aria-hidden="true">▣</span>
-            <span aria-hidden="true">🍗</span>
-          </button>
+          <div class="office-break-stage">
+            <button
+              type="button"
+              class="office-fridge"
+              aria-label={camera() === "room" ? "切到冰箱机位" : "返回俯视总览"}
+              onClick={() => setCamera((value) => (value === "room" ? "fridge" : "room"))}
+            >
+              <span aria-hidden="true">▣</span>
+              <span aria-hidden="true">🍗</span>
+            </button>
+            <Show when={breakTime()}>
+              {(current) => (
+                <span class="office-break-guest" data-snack={current().snack} style={{ "--desk-color": current().desk.color }}>
+                  <OfficeWorker dragon={current().desk.id === "zhiwei"} variant={current().desk.variant} standing walking />
+                  <span class="office-break-snack" aria-hidden="true">{current().snack === "coffee" ? "☕" : "🍗"}</span>
+                </span>
+              )}
+            </Show>
+          </div>
+          <small class="office-break-note" aria-live="polite">{breakNotice()}</small>
           <small>{camera() === "fridge" ? "鸡腿库存：机密 · 游戏视角" : "CAM 01"}</small>
         </div>
       </div>
