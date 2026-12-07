@@ -59,6 +59,9 @@ import {
 import "./gui-v2.css"
 
 export { createSdkForServer } from "@/utils/server"
+// 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。
+export { WeixinChatContext } from "./desktop-bridge"
+export type { WeixinChatBridge } from "./desktop-bridge"
 
 const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))

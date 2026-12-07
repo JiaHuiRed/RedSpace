@@ -9,7 +9,7 @@
 //     the native window display lifecycle are translated into the shell props
 //     `networkGeneration` / `sidecarFailure` / `displayActive`.
 // Credentials are passed to the SDK Authorization header and never logged.
-import { createSdkForServer, GuiV2Shell } from "@redcode-ai/app/gui-v2"
+import { createSdkForServer, GuiV2Shell, WeixinChatContext } from "@redcode-ai/app/gui-v2"
 import { ErrorBoundary, createSignal, onCleanup, onMount } from "solid-js"
 import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
@@ -171,25 +171,28 @@ function App() {
   }
 
   return (
-    <GuiV2Shell
-      serverKey="desktop:local"
-      serverUrl={serverUrl()}
-      connect={() => connect(setServerUrl)}
-      subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
-      notifyReminder={notify}
-      notifyTask={notify}
-      checkDesktopUpdate={checkDesktopUpdate}
-      installDesktopUpdate={installDesktopUpdate}
-      subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
-      onReturn={returnToV1}
-      chooseDirectory={chooseDirectory}
-      musicLibrary={window.api.musicLibrary}
-      writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
-      windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
-      networkGeneration={networkGeneration()}
-      displayActive={currentDisplayActive()}
-      sidecarFailure={failure()}
-    />
+    // 微信接力只在桌面可用；旧 preload 没有这个桥时值为 undefined，Chat 入口自然不出现。
+    <WeixinChatContext.Provider value={window.api.weixinChat}>
+      <GuiV2Shell
+        serverKey="desktop:local"
+        serverUrl={serverUrl()}
+        connect={() => connect(setServerUrl)}
+        subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
+        notifyReminder={notify}
+        notifyTask={notify}
+        checkDesktopUpdate={checkDesktopUpdate}
+        installDesktopUpdate={installDesktopUpdate}
+        subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
+        onReturn={returnToV1}
+        chooseDirectory={chooseDirectory}
+        musicLibrary={window.api.musicLibrary}
+        writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
+        windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
+        networkGeneration={networkGeneration()}
+        displayActive={currentDisplayActive()}
+        sidecarFailure={failure()}
+      />
+    </WeixinChatContext.Provider>
   )
 }
 
