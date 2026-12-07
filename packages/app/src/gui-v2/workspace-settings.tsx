@@ -449,7 +449,10 @@ function SettingsDialog(
       }}
     >
       <header class="gui-v2-settings-head">
-        <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        <div class="gui-v2-settings-brand">
+          <span class="gui-v2-settings-brand-icon" aria-hidden="true"><Icon name="settings-gear" /></span>
+          <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        </div>
         <label class="gui-v2-settings-search">
           <Icon name="magnifying-glass" />
           <input

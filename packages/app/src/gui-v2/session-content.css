@@ -8,8 +8,8 @@
 .gui-v2-byline-avatar {
   display: inline-grid;
   flex: none;
-  width: 60px;
-  height: 60px;
+  width: 42px;
+  height: 42px;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
@@ -73,7 +73,7 @@ button.gui-v2-byline-avatar {
 }
 .session-reader-row-head .session-reader-role {
   color: var(--v2-text-text-base);
-  font-size: var(--v2-type-reading);
+  font-size: var(--v2-type-ui);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -111,7 +111,7 @@ button.gui-v2-byline-avatar {
   max-width: 100%;
   color: var(--v2-text-text-base);
   font-size: var(--v2-type-reading);
-  line-height: 1.65;
+  line-height: 1.75;
   overflow-wrap: anywhere;
 }
 

@@ -42,6 +42,17 @@ test("the live composer has independent accessories and opens tasks in place", a
   await expect(controls).toHaveCount(3)
   await expect(actions.locator('[data-action="choose-soul"], [data-action="open-context-usage"], [data-action="open-session-background"], [data-slot="busy-delivery"]')).toHaveCount(0)
   const composer = main.locator(".session-reader-composer")
+  const diagnostics = page.locator('[data-slot="gui-v2-debug-bar"]')
+  if (await diagnostics.count()) {
+    const trigger = diagnostics.locator("summary")
+    const metrics = diagnostics.locator(".gui-v2-debug-bar-grid")
+    await expect(metrics).toBeHidden()
+    await trigger.click()
+    await expect(metrics).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(metrics).toBeHidden()
+    await expect(trigger).toBeFocused()
+  }
   for (const width of [1280, 390, 340]) {
     await page.setViewportSize({ width, height: 820 })
     const position = (await composer.boundingBox())!

@@ -459,7 +459,21 @@ export function GuiV2DebugBar() {
   })
 
   return (
-    <aside class="gui-v2-debug-bar" data-slot="gui-v2-debug-bar" aria-label={debugBarT("ariaLabel")}>
+    <details
+      class="gui-v2-debug-bar"
+      data-slot="gui-v2-debug-bar"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !event.currentTarget.open) return
+        event.stopPropagation()
+        event.currentTarget.open = false
+        event.currentTarget.querySelector("summary")?.focus()
+      }}
+    >
+      <summary class="gui-v2-debug-bar-toggle" aria-label={debugBarT("ariaLabel")} title={debugBarT("ariaLabel")}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </summary>
       <div class="gui-v2-debug-bar-grid">
         <Cell
           metric="nav"
@@ -539,6 +553,6 @@ export function GuiV2DebugBar() {
           dim={state.heap.used === undefined}
         />
       </div>
-    </aside>
+    </details>
   )
 }
