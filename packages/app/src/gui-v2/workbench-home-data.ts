@@ -20,7 +20,8 @@ export type Collection = "working" | "idle" | "archived"
 export type CollectionPhase = "unloaded" | "loading" | "ready" | "error"
 
 /** 首页草稿目标：owner 是项目，directory 是精确目录，sessionID 是草稿路由占位。 */
-export type HomeDraftTarget = { ownerID: string; directory: string; sessionID: string }
+// createWorktree：首发时先在该项目下新建工作树；directory 仍是草稿分桶用的项目目录。
+export type HomeDraftTarget = { ownerID: string; directory: string; sessionID: string; createWorktree?: boolean }
 /** 返回 V1 凭条只需要可复原的 owner + 路由占位，不写目录正文。 */
 export type HomeDraftRoute = { ownerID: string; sessionID: string }
 
@@ -241,10 +242,12 @@ export function readHomePlace(serverKey: string) {
     if (typeof record.projectID !== "string" || !record.projectID) return
     if (record.directory !== undefined && typeof record.directory !== "string") return
     if (record.sessionID !== undefined && typeof record.sessionID !== "string") return
+    if (record.createWorktree !== undefined && typeof record.createWorktree !== "boolean") return
     return {
       projectID: record.projectID,
       directory: record.directory || undefined,
       sessionID: record.sessionID || undefined,
+      createWorktree: record.createWorktree === true,
     }
   } catch {
     // 损坏的选择只影响「回到上次的项目」，不阻塞首页。
@@ -252,7 +255,10 @@ export function readHomePlace(serverKey: string) {
   }
 }
 
-export function writeHomePlace(serverKey: string, place: { projectID: string; directory: string; sessionID: string }) {
+export function writeHomePlace(
+  serverKey: string,
+  place: { projectID: string; directory: string; sessionID: string; createWorktree?: boolean },
+) {
   try {
     if (typeof localStorage === "undefined") return
     localStorage.setItem(`${HOME_PLACE}${serverKey}`, JSON.stringify(place))
@@ -310,6 +316,8 @@ const LABELS = {
     worktree: "工作树",
     branch: "当前分支",
     mainWorktree: "主工作区",
+    createWorktree: "新建工作树",
+    createWorktreeHint: "第一句话发送时新建工作树，会话在里面开始。",
     openFolder: "打开文件夹…",
     folderError: "无法在这个目录建立工作区。",
     noProject: "还没有可用项目",
@@ -370,6 +378,8 @@ const LABELS = {
     worktree: "Worktree",
     branch: "Current branch",
     mainWorktree: "Main worktree",
+    createWorktree: "New worktree",
+    createWorktreeHint: "A new worktree is created when you send your first message.",
     openFolder: "Open folder…",
     folderError: "Could not create a workspace in that folder.",
     noProject: "No project yet",
@@ -436,6 +446,8 @@ const LABELS = {
     worktree: "ワークツリー",
     branch: "現在のブランチ",
     mainWorktree: "メインワークツリー",
+    createWorktree: "新しいワークツリー",
+    createWorktreeHint: "最初のメッセージを送信するときに新しいワークツリーを作成します。",
     openFolder: "フォルダーを開く…",
     folderError: "このフォルダーではワークスペースを作れません。",
     noProject: "利用できるプロジェクトがありません",

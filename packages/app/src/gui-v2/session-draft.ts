@@ -46,6 +46,7 @@ export const newDraftAttemptKey = (bucket: string) => `${bucket}:attempt`
 export const newDraftSessionKey = (bucket: string) => `${bucket}:session`
 export const newDraftSoulKey = (bucket: string) => `${bucket}:soul`
 export const newDraftIdentityKey = (bucket: string) => `${bucket}:identity`
+export const newDraftWorktreeKey = (bucket: string) => `${bucket}:worktree`
 
 /** 新建草稿的非默认身份选择；只存在本机草稿桶，不写目录或凭据。 */
 export type DraftIdentity = {
@@ -184,6 +185,27 @@ export function writeDraftSoul(bucket: string, soul: string | undefined) {
     else localStorage.removeItem(newDraftSoulKey(bucket))
   } catch {
     // 选择仍是本地行为，写不进去只影响刷新后恢复。
+  }
+}
+
+/** 首发要求新建工作树时已创建的目录；重试复用它，不再建第二个工作树。 */
+export function readDraftWorktree(bucket: string): string | undefined {
+  try {
+    if (typeof localStorage === "undefined") return
+    const value = localStorage.getItem(newDraftWorktreeKey(bucket))
+    return value && value.trim() ? value : undefined
+  } catch {
+    return
+  }
+}
+
+export function writeDraftWorktree(bucket: string, directory: string | undefined) {
+  try {
+    if (typeof localStorage === "undefined") return
+    if (directory) localStorage.setItem(newDraftWorktreeKey(bucket), directory)
+    else localStorage.removeItem(newDraftWorktreeKey(bucket))
+  } catch {
+    // 写不进去只影响重试是否复用同一工作树；发送本身不受影响。
   }
 }
 

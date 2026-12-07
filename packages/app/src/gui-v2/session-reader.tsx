@@ -58,12 +58,14 @@ import {
   readDraftSession,
   readDraftSoul,
   readDraftText,
+  readDraftWorktree,
   readStoredSend,
   writeDraftFiles,
   writeDraftIdentity,
   writeDraftSession,
   writeDraftSoul,
   writeDraftText,
+  writeDraftWorktree,
   writeStoredSend,
   type DraftSession,
   type StoredSend,
@@ -114,6 +116,8 @@ export type SessionDraftContext = {
   mode: "code" | "chat"
   ownerID: string
   directory: string
+  // 首发时先在这个项目下新建工作树，会话建在新目录里；草稿桶仍按原目录分桶。
+  createWorktree?: boolean
   // 首条消息确认后再交给宿主导航；草稿组件不直接改 hash，避免导航竞态。
   onCreated: (session: DraftSession) => void
   // 宿主判断当前路由是否仍是这份草稿；用户已切走时不搬动下一稿、不导航。
@@ -238,21 +242,24 @@ function draftSessionOf(session: Session): DraftSession {
 }
 
 // exact folder 是必要非充分：还要同项目/伙伴、根会话、未归档，避免把别的项目
-// 或子代理会话当成这次首发的结果。
-function draftSessionBelongs(session: Session, draft: SessionDraftContext) {
+// 或子代理会话当成这次首发的结果。directory 是会话应落在的目录：新建工作树时是新目录。
+function draftSessionBelongs(session: Session, draft: SessionDraftContext, directory = draft.directory) {
   if (session.parentID) return false
   if (session.time?.archived != null) return false
-  if (pathKey(session.directory) !== pathKey(draft.directory)) return false
+  if (pathKey(session.directory) !== pathKey(directory)) return false
   if (draft.mode === "chat") return session.mode === "chat" && session.companionID === draft.ownerID
   return session.mode !== "chat" && session.projectID === draft.ownerID
 }
 
 // 桶里的 prepared 必须仍属于本桶的 mode/owner/directory，坏记录不能把发送带到别的工作区。
+// 首发新建了工作树时，prepared 落在桶里记下的新目录，同样算本桶。
 function preparedForBucket(bucket: string | undefined, draft: SessionDraftContext) {
   if (!bucket) return
   const stored = readDraftSession(bucket)
   if (!stored) return
-  if (pathKey(stored.directory) !== pathKey(draft.directory)) return
+  const worktree = readDraftWorktree(bucket)
+  const same = (directory: string) => pathKey(directory) === pathKey(stored.directory)
+  if (!same(draft.directory) && !(worktree && same(worktree))) return
   if (stored.mode !== draft.mode) return
   if (draft.mode === "chat" && stored.companionID !== draft.ownerID) return
   if (draft.mode === "code" && stored.projectID !== draft.ownerID) return
@@ -1262,6 +1269,7 @@ export function SessionReader(props: SessionReaderProps) {
       writeDraftSession(bucket, undefined)
       writeDraftSoul(bucket, undefined)
       writeDraftIdentity(bucket, undefined)
+      writeDraftWorktree(bucket, undefined)
       notifyDraftChange(bucket)
     }
     setPrepared(undefined)
@@ -1322,12 +1330,23 @@ export function SessionReader(props: SessionReaderProps) {
   }) {
     const draft = props.draft!
     let target = prepared()
+    // 会话真正落在的目录：首发要求新建工作树时是新目录，其余情况就是草稿目录。
+    let directory = target?.directory ?? input.directory
     let postAccepted = false
     const owns = () => ownsAttempt(input.attempt, input.persisted)
     // 身份一旦被放弃或接替，迟到的 create/get 结果不得再写桶、交 prompt 或跳转。
     const abandon = () => {
       target = undefined
       throw ATTEMPT_ABANDONED
+    }
+    // 首发要求新建工作树：先建目录并把结果记进草稿桶；重试时复用，不再建第二个。
+    const ensureWorktree = async (signal: AbortSignal) => {
+      const remembered = bucket ? readDraftWorktree(bucket) : undefined
+      if (remembered) return remembered
+      const { data } = await input.client.worktree.create({ directory: input.directory }, { signal, throwOnError: true })
+      if (!data?.directory) throw new Error(t("reader.worktreeCreateError"))
+      if (bucket) writeDraftWorktree(bucket, data.directory)
+      return data.directory
     }
     try {
       await submitAcknowledgedChat({
@@ -1338,7 +1357,7 @@ export function SessionReader(props: SessionReaderProps) {
           // 重试先认上一次已成功创建的会话；只有服务端明确 404 才重建，401/5xx/网络失败都不另建。
           if (target) {
             const existing = await input.client.session.get(
-              { directory: input.directory, sessionID: target.id },
+              { directory, sessionID: target.id },
               { signal, throwOnError: false },
             )
             if (!existing.data) {
@@ -1350,16 +1369,18 @@ export function SessionReader(props: SessionReaderProps) {
                 }
                 setPrepared(undefined)
                 target = undefined
+                directory = input.directory
               } else {
                 throw existing.error ?? new Error(t("reader.sendUnknown"))
               }
-            } else if (!draftSessionBelongs(existing.data, draft)) {
+            } else if (!draftSessionBelongs(existing.data, draft, directory)) {
               // 目录/项目/伙伴对不上不是“会话没了”，不能借此再建一条。保留 prepared 等显式处理。
               throw new Error(t("sessions.createError"))
             } else {
               const next = draftSessionOf(existing.data)
               if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
               target = next
+              directory = next.directory
               setPrepared(next)
               if (bucket) writeDraftSession(bucket, next)
               setSoul(next.soul)
@@ -1368,9 +1389,10 @@ export function SessionReader(props: SessionReaderProps) {
             }
           }
           if (!target) {
+            if (props.draft?.createWorktree) directory = await ensureWorktree(signal)
             const { data } = await input.client.session.create(
               {
-                directory: input.directory,
+                directory,
                 mode: draft.mode,
                 // Chat 的 Soul 由 companionID 服务端绑定，不能通过 create 换绑。
                 ...(draft.mode === "chat" ? { companionID: draft.ownerID } : input.soul ? { soul: input.soul } : {}),
@@ -1387,7 +1409,7 @@ export function SessionReader(props: SessionReaderProps) {
               },
               { signal, throwOnError: true },
             )
-            if (!draftSessionBelongs(data, draft)) throw new Error(t("sessions.createError"))
+            if (!draftSessionBelongs(data, draft, directory)) throw new Error(t("sessions.createError"))
             const next = draftSessionOf(data)
             if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
             target = next
@@ -1400,9 +1422,10 @@ export function SessionReader(props: SessionReaderProps) {
           }
           await input.client.session.promptAsync(
             {
-              directory: input.directory,
+              directory,
               sessionID: target.id,
               messageID: input.attempt.messageID,
+              // 行内评论是按草稿目录写的，文件引用仍按原目录组装。
               parts: sendParts(input.attempt, input.directory),
               ...input.selection,
             },
@@ -1411,7 +1434,7 @@ export function SessionReader(props: SessionReaderProps) {
           postAccepted = true
         },
         lookup: async (signal) =>
-          target && owns() ? messageExists(input.client, input.directory, target.id, input.attempt, signal) : false,
+          target && owns() ? messageExists(input.client, directory, target.id, input.attempt, signal) : false,
         // 草稿没有会话 feed；确认走 1s 一次的稳定 part 查询，HTTP 204 本身不算确认。
         subscribe: () => () => {},
       })
@@ -1420,7 +1443,7 @@ export function SessionReader(props: SessionReaderProps) {
       if (error === ATTEMPT_ABANDONED || !owns()) return
       // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
       const confirmed = target
-        ? await messageExists(input.client, input.directory, target.id, input.attempt).catch(() => false)
+        ? await messageExists(input.client, directory, target.id, input.attempt).catch(() => false)
         : false
       if (confirmed && target) {
         completeDraft(target, input.attempt, input.persisted)
