@@ -337,7 +337,7 @@ test("the filter covers only loaded sessions, survives the round trip, and resto
   await waitFor(() => document.querySelectorAll("[data-session-id]").length === 1)
   expect(document.querySelector('[data-slot="session-filter-count"]')?.textContent).toContain("1 / 3")
   const scope = document.querySelector('[data-slot="session-filter-scope"]')?.textContent ?? ""
-  expect(scope).toContain("not the full server history")
+  expect(scope).toContain("Filters sessions already shown here")
   expect(document.querySelector(`[data-session-id="ses_chat_b"] a`)?.getAttribute("href")).toBe(
     "#chat/comp_nav/ses_chat_b",
   )
