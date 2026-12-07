@@ -183,6 +183,34 @@ export async function loadHomeSessions(
     .sort(compareSessions)
 }
 
+export const ISLAND_PAGE_SIZE = 20
+
+export async function loadIslandPage(
+  client: OpencodeClient,
+  input: { directory: string; projectID: string; archived: boolean; chat: boolean; cursor?: string },
+  signal: AbortSignal,
+) {
+  const options = { signal, throwOnError: true } as const
+  const query = { directory: input.directory, roots: true, limit: ISLAND_PAGE_SIZE, cursor: input.cursor }
+  const result = input.chat
+    ? await client.experimental.session.list({
+        ...query,
+        mode: "chat",
+        companionID: input.projectID,
+        withUserMessages: true,
+        ...(input.archived && { archivedOnly: true }),
+      }, options)
+    : await client.session.list({
+        ...query, scope: "project", mode: "code", archivedOnly: input.archived,
+      }, options)
+  return {
+    rows: (result.data ?? []).filter((row) =>
+      sessionBelongs(row, input.projectID, input.archived, input.chat ? input.directory : undefined),
+    ).sort(compareSessions),
+    next: result.response?.headers.get("x-next-cursor") ?? undefined,
+  }
+}
+
 export async function loadHomeStatuses(client: OpencodeClient, directory: string, signal: AbortSignal) {
   const result = await client.session.status({ directory }, { signal, throwOnError: true })
   return statusMapOf(result.data)

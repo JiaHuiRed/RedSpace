@@ -22,6 +22,7 @@ import {
 import { ErrorBoundary, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
+import { SERVER_STORE, SERVER_STORE_KEY } from "../main/server-connection-store"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
 import { platformFetch } from "./fetch"
 import { subscribeDeepLinks } from "./deep-link-listener"
@@ -34,8 +35,6 @@ const root = document.getElementById("root")
 // 当前连的是哪台服务器：V1 的连接列表存在 global.dat 的 server 键，这里只读同一份
 // 并复用同一套键与归一化；选中的连接只存本机窗口设置，切换时整页重载。
 const ACTIVE_SERVER_KEY = "RedCode.gui-v2.server-key"
-const SERVER_STORE = "RedCode.global.dat"
-const SERVER_STORE_KEY = "server"
 
 async function savedConnections(): Promise<ServerConnectionEntry[]> {
   const raw = await window.api.storeGet(SERVER_STORE, SERVER_STORE_KEY).catch(() => null)
@@ -58,7 +57,7 @@ async function savedConnections(): Promise<ServerConnectionEntry[]> {
 
 async function writeConnections(list: ServerConnectionEntry[]) {
   const payload = list.map(({ default: _default, ...entry }) => entry)
-  await window.api.storeSet(SERVER_STORE, SERVER_STORE_KEY, JSON.stringify({ list: payload }))
+  await window.api.storeSetServerConnections(JSON.stringify(payload))
 }
 
 async function activeConnection(): Promise<ServerConnectionEntry | undefined> {
@@ -186,12 +185,13 @@ function App() {
   const servers = (): SettingsServersProps => ({
     connections: connections(),
     activeKey: activeKey(),
-    onChange: (next) => {
+    onChange: async (next) => {
+      const defaultUrl = (list: ServerConnectionEntry[]) =>
+        list.find((entry) => entry.default && entry.type === "http")?.http.url ?? null
+      await writeConnections(next)
+      const chosen = defaultUrl(next)
+      if (chosen !== defaultUrl(connections())) await window.api.setDefaultServerUrl(chosen)
       setConnections(next)
-      void writeConnections(next).then(() => {
-        const chosen = next.find((entry) => entry.default)
-        return window.api.setDefaultServerUrl(chosen && chosen.type === "http" ? chosen.http.url : null)
-      })
     },
     // 换服务器要换 SDK、事件流与全部缓存：把列表落盘后整页重载，比局部重建稳。
     onActivate: async (connection) => {

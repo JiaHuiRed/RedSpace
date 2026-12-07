@@ -228,6 +228,67 @@ function RailBody(props: RailProps) {
   const preserveEditor = (event: PointerEvent) => {
     if (event.button === 0 && document.activeElement instanceof HTMLTextAreaElement) event.preventDefault()
   }
+  const ToolControls = () => (
+    <>
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-terminal"
+        aria-label={t("rail.terminal")}
+        aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
+        title={t("rail.terminal")}
+        onClick={() => {
+          if (narrow() && props.expanded) close()
+          props.onToggleTerminal?.()
+        }}
+      >
+        <Icon name="terminal" />
+        <span class="gui-v2-rail-label">{t("rail.terminal")}</span>
+      </button>
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-browser"
+        aria-label={t("rail.preview")}
+        title={t("rail.preview")}
+        onClick={() => {
+          if (narrow() && props.expanded) close()
+          window.dispatchEvent(new Event("gui-v2:open-browser"))
+        }}
+      >
+        <Icon name="layout-right" />
+        <span class="gui-v2-rail-label">{t("rail.preview")}</span>
+      </button>
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-music"
+        title={musicLabels.music}
+        aria-label={musicLabels.music}
+        onClick={() => {
+          if (narrow() && props.expanded) close()
+          window.dispatchEvent(new Event("gui-v2:toggle-music"))
+        }}
+      >
+        <MusicIcon name="music" />
+        <span class="gui-v2-rail-label">{musicLabels.music}</span>
+      </button>
+      <button
+        type="button"
+        class="gui-v2-rail-control"
+        data-action="rail-flight"
+        aria-label={language.t("flightRecorder.global.title")}
+        title={language.t("flightRecorder.global.title")}
+        onClick={() => {
+          if (narrow() && props.expanded) close()
+          window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
+        }}
+      >
+        <Icon name="dot-grid" />
+        <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
+      </button>
+    </>
+  )
   return (
     <>
       <aside
@@ -350,63 +411,7 @@ function RailBody(props: RailProps) {
             <Show when={!choosing()}>
               <section class="gui-v2-rail-tools gui-v2-rail-section" aria-labelledby="gui-v2-rail-tools-title">
                 <h2 id="gui-v2-rail-tools-title">{t("rail.tools")}</h2>
-                <button
-                  type="button"
-                  class="gui-v2-rail-control"
-                  data-action="rail-terminal"
-                  aria-label={t("rail.terminal")}
-                  aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
-                  title={t("rail.terminal")}
-                  onClick={() => {
-                    if (narrow() && props.expanded) close()
-                    props.onToggleTerminal?.()
-                  }}
-                >
-                  <Icon name="terminal" />
-                  <span class="gui-v2-rail-label">{t("rail.terminal")}</span>
-                </button>
-                <button
-                  type="button"
-                  class="gui-v2-rail-control"
-                  data-action="rail-browser"
-                  aria-label={t("rail.preview")}
-                  title={t("rail.preview")}
-                  onClick={() => {
-                    if (narrow() && props.expanded) close()
-                    window.dispatchEvent(new Event("gui-v2:open-browser"))
-                  }}
-                >
-                  <Icon name="layout-right" />
-                  <span class="gui-v2-rail-label">{t("rail.preview")}</span>
-                </button>
-                <button
-                  type="button"
-                  class="gui-v2-rail-control"
-                  data-action="rail-music"
-                  title={musicLabels.music}
-                  aria-label={musicLabels.music}
-                  onClick={() => {
-                    if (narrow()) close()
-                    window.dispatchEvent(new Event("gui-v2:toggle-music"))
-                  }}
-                >
-                  <MusicIcon name="music" />
-                  <span class="gui-v2-rail-label">{musicLabels.music}</span>
-                </button>
-                <button
-                  type="button"
-                  class="gui-v2-rail-control"
-                  data-action="rail-flight"
-                  aria-label={language.t("flightRecorder.global.title")}
-                  title={language.t("flightRecorder.global.title")}
-                  onClick={() => {
-                    if (narrow() && props.expanded) close()
-                    window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
-                  }}
-                >
-                  <Icon name="dot-grid" />
-                  <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
-                </button>
+                <ToolControls />
               </section>
               <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
@@ -466,6 +471,11 @@ function RailBody(props: RailProps) {
             </div>
           </Show>
         </div>
+        <Show when={!props.expanded}>
+          <div class="gui-v2-rail-quick-tools" role="group" aria-label={t("rail.tools")}>
+            <ToolControls />
+          </div>
+        </Show>
         <WorkspaceSettings
           onReturnToLegacy={props.onReturnToLegacy}
           checkDesktopUpdate={props.checkDesktopUpdate}

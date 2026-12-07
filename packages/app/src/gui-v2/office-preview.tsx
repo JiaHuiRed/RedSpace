@@ -2,6 +2,7 @@ import type { Event, OpencodeClient, Session, SessionStatus } from "@redcode-ai/
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import { deskFor, officeDesks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import { OfficeWorker } from "./office-worker"
 import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
 import {
@@ -24,6 +25,7 @@ type Scope = { id: string; title: string; directory: string; chat: boolean }
 type Slice = {
   rows: Session[]
   roots: Record<string, string>
+  ignored: ReadonlySet<string>
   statuses: Record<string, SessionStatus>
   attention: AttentionRequests
   ready: boolean
@@ -66,7 +68,27 @@ const taskLabel = (owner: Scope) => {
 }
 
 function empty(): Slice {
-  return { rows: [], roots: {}, statuses: {}, attention: { permissions: {}, questions: {} }, ready: false }
+  return { rows: [], roots: {}, ignored: new Set(), statuses: {}, attention: { permissions: {}, questions: {} }, ready: false }
+}
+
+function activeIDs(slice: Pick<Slice, "statuses" | "attention">) {
+  return new Set([
+    ...Object.keys(slice.statuses).filter((id) => slice.statuses[id]?.type !== "idle"),
+    ...Object.values(slice.attention.permissions),
+    ...Object.values(slice.attention.questions),
+  ])
+}
+
+function needsRoot(slice: Slice, id: string) {
+  return !slice.ignored.has(id) && !slice.rows.some((row) => row.id === (slice.roots[id] ?? id))
+}
+
+function scopeReady(slice?: Slice) {
+  if (!slice?.ready) return false
+  const visible = new Set(slice.rows.map((row) => row.id))
+  for (const id of activeIDs(slice))
+    if (!slice.ignored.has(id) && !visible.has(slice.roots[id] ?? id)) return false
+  return true
 }
 
 export default function OfficePreview(props: Props) {
@@ -110,7 +132,9 @@ export default function OfficePreview(props: Props) {
       setLoading(false)
       return
     }
-    async function resolveRoot(owner: Scope, id: string, signal: AbortSignal) {
+    // null: positively excluded from the scope. undefined (or a failed request):
+    // identity unknown, so the activity must still count against idle certainty.
+    async function resolveRoot(owner: Scope, id: string, signal: AbortSignal): Promise<Session | null | undefined> {
       if (!sdk) return
       const seen = new Set<string>()
       while (id && !seen.has(id) && seen.size < 16 && !signal.aborted) {
@@ -120,15 +144,13 @@ export default function OfficePreview(props: Props) {
           { signal, throwOnError: true },
         )
         const row = response.data
+        if (!row?.id || row.id !== id || !usableDirectory(row.directory)) return
         if (
-          !row?.id ||
-          row.id !== id ||
-          !row.directory ||
           row.time?.archived != null ||
           pathKey(row.directory) !== pathKey(owner.directory) ||
           !sessionOwnerMatches(row, owner.id, owner.chat ? owner.directory : undefined)
         )
-          return
+          return null
         if (!row.parentID) return row
         id = row.parentID
       }
@@ -189,24 +211,20 @@ export default function OfficePreview(props: Props) {
             ])
             const rows = all.filter((row) => pathKey(row.directory) === pathKey(owner.directory))
             // Include older active roots outside the recent-session limit when the scoped endpoint returns them.
-            const ids = [
-              ...new Set([
-                ...Object.keys(statuses).filter((id) => statuses[id]?.type !== "idle"),
-                ...Object.values(attention.permissions),
-                ...Object.values(attention.questions),
-              ]),
-            ].filter((id) => !rows.some((row) => row.id === id))
+            const ids = [...activeIDs({ statuses, attention })].filter((id) => !rows.some((row) => row.id === id))
             const roots: Record<string, string> = {}
+            const ignored = new Set<string>()
             const found = new Map(rows.map((row) => [row.id, row]))
             await Promise.all(
               ids.map(async (id) => {
                 const row = await resolveRoot(owner, id, signal).catch(() => undefined)
+                if (row === null) ignored.add(id)
                 if (!row) return
                 roots[id] = row.id
                 if (!found.has(row.id)) found.set(row.id, row)
               }),
             )
-            return [key, { rows: [...found.values()], roots, statuses, attention, ready: true }]
+            return [key, { rows: [...found.values()], roots, ignored, statuses, attention, ready: true }]
           } catch {
             return [key, { ...(data().slices.get(key) ?? empty()), ready: false }]
           }
@@ -258,48 +276,6 @@ export default function OfficePreview(props: Props) {
         queued.push({ event, directory })
         return
       }
-      const activeID =
-        event.type === "session.status" && event.properties.status.type !== "idle"
-          ? event.properties.sessionID
-          : event.type === "permission.asked" || event.type === "question.asked"
-            ? event.properties.sessionID
-            : undefined
-      const signal = run?.signal
-      if (activeID && signal && !signal.aborted) {
-        for (const owner of data().scopes) {
-          if (pathKey(owner.directory) !== pathKey(directory)) continue
-          const key = scopeKey(owner)
-          const slice = data().slices.get(key)
-          const lookup = JSON.stringify([key, activeID])
-          if (
-            !slice?.ready ||
-            slice.roots[activeID] ||
-            slice.rows.some((row) => row.id === activeID) ||
-            fetching.get(lookup) === signal
-          )
-            continue
-          fetching.set(lookup, signal)
-          void resolveRoot(owner, activeID, signal)
-            .then((row) => {
-              if (!row || signal.aborted) return
-              setData((old) => {
-                const current = old.slices.get(key)
-                if (!current?.ready) return old
-                const slices = new Map(old.slices)
-                slices.set(key, {
-                  ...current,
-                  roots: { ...current.roots, [activeID]: row.id },
-                  rows: current.rows.some((existing) => existing.id === row.id) ? current.rows : [...current.rows, row],
-                })
-                return { ...old, slices }
-              })
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              if (fetching.get(lookup) === signal) fetching.delete(lookup)
-            })
-        }
-      }
       setData((old) => {
         const slices = new Map(old.slices)
         for (const owner of old.scopes) {
@@ -319,6 +295,7 @@ export default function OfficePreview(props: Props) {
             case "session.created":
             case "session.updated": {
               const row = event.properties.info
+              if (next.ignored.has(row.id)) next.ignored = new Set([...next.ignored].filter((id) => id !== row.id))
               next.rows = next.rows.filter((entry) => entry.id !== row.id)
               if (
                 pathKey(row.directory) === pathKey(directory) &&
@@ -355,10 +332,53 @@ export default function OfficePreview(props: Props) {
               delete next.attention.questions[event.properties.requestID]
               break
           }
+          if (next.ignored.size) {
+            const active = activeIDs(next)
+            next.ignored = new Set([...next.ignored].filter((id) => active.has(id)))
+          }
           slices.set(key, next)
         }
         return { ...old, slices }
       })
+      const activeID =
+        event.type === "session.status" || event.type === "permission.asked" || event.type === "question.asked"
+          ? event.properties.sessionID
+          : event.type === "session.created" || event.type === "session.updated"
+            ? event.properties.info.id
+            : undefined
+      const signal = run?.signal
+      if (!activeID || !signal || signal.aborted) return
+      for (const owner of data().scopes) {
+        if (pathKey(owner.directory) !== pathKey(directory)) continue
+        const key = scopeKey(owner)
+        const slice = data().slices.get(key)
+        const lookup = JSON.stringify([key, activeID])
+        if (!slice?.ready || !activeIDs(slice).has(activeID) || !needsRoot(slice, activeID) || fetching.get(lookup) === signal)
+          continue
+        fetching.set(lookup, signal)
+        void resolveRoot(owner, activeID, signal)
+          .then((row) => {
+            if (row === undefined || signal.aborted) return
+            setData((old) => {
+              const current = old.slices.get(key)
+              if (!current?.ready || !activeIDs(current).has(activeID) || !needsRoot(current, activeID)) return old
+              const slices = new Map(old.slices)
+              slices.set(key, row === null ? {
+                ...current,
+                ignored: new Set([...current.ignored, activeID]),
+              } : {
+                ...current,
+                roots: { ...current.roots, [activeID]: row.id },
+                rows: current.rows.some((existing) => existing.id === row.id) ? current.rows : [...current.rows, row],
+              })
+              return { ...old, slices }
+            })
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (fetching.get(lookup) === signal) fetching.delete(lookup)
+          })
+      }
     }
     const stop = source.listenGlobal(apply, load, () => {
       run?.abort()
@@ -420,13 +440,14 @@ export default function OfficePreview(props: Props) {
       })
       .sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || compareSessions(a.row, b.row))
   })
-  const codeReady = () => {
+  const codeReady = createMemo(() => {
     const { rosterOK, catalogOK, scopes, slices } = data()
-    const code = scopes.filter((scope) => !scope.chat)
-    return rosterOK && catalogOK && code.every((scope) => slices.get(scopeKey(scope))?.ready)
-  }
-  const ready = () =>
-    codeReady() && data().companionsOK && [...data().slices.values()].every((slice) => slice.ready)
+    return rosterOK && catalogOK && scopes.every((scope) => scope.chat || scopeReady(slices.get(scopeKey(scope))))
+  })
+  const ready = createMemo(() => {
+    const { companionsOK, scopes, slices } = data()
+    return codeReady() && companionsOK && scopes.every((scope) => !scope.chat || scopeReady(slices.get(scopeKey(scope))))
+  })
   const entriesByDesk = createMemo(() => {
     const groups = new Map<string | null, Entry[]>()
     for (const entry of entries()) {
@@ -466,6 +487,36 @@ export default function OfficePreview(props: Props) {
     if (active) return active.state
     return (id === null ? ready() : codeReady()) ? "idle" : "unknown"
   }
+
+  const [breakTime, setBreakTime] = createSignal<{ desk: OfficeDesk; snack: "coffee" | "chicken" }>()
+  const [breakNotice, setBreakNotice] = createSignal("")
+  let breakTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(breakTimer))
+  function finishBreak() {
+    clearTimeout(breakTimer)
+    setBreakTime(undefined)
+  }
+  function takeBreak(snack: "coffee" | "chicken") {
+    const current = breakTime()
+    if (current) return
+    const desk = [selectedDesk(), ...desks()].find((entry) => entry && deskState(entry.id) === "idle")
+    if (!desk) {
+      setBreakNotice(codeReady() ? "现在没有空闲员工。" : "员工状态未同步，暂不能休息。")
+      return
+    }
+    setBreakTime({ desk, snack })
+    setBreakNotice(`${desk.name}${snack === "coffee" ? "来喝杯咖啡。" : "来吃只鸡腿。"}`)
+    breakTimer = setTimeout(() => {
+      finishBreak()
+      setBreakNotice(`${desk.name}回工位了。`)
+    }, 3400)
+  }
+  createEffect(() => {
+    const current = breakTime()
+    if (!current || codeIDs().has(current.desk.id) && deskState(current.desk.id) === "idle") return
+    finishBreak()
+    setBreakNotice(`${current.desk.name}回工位了。`)
+  })
 
   return (
     <dialog
@@ -531,7 +582,12 @@ export default function OfficePreview(props: Props) {
                   onClick={() => select(desk.id)}
                 >
                   <span class="office-pixel" aria-hidden="true">
-                    <i>{desk.icon}</i>
+                    <span class="office-pixel-chair" />
+                    <Show when={breakTime()?.desk.id !== desk.id}>
+                      <OfficeWorker dragon={desk.id === "zhiwei"} variant={desk.variant} />
+                    </Show>
+                    <span class="office-pixel-monitor" />
+                    <span class="office-pixel-keyboard" />
                   </span>
                   <span class="office-desk-name">{desk.name}</span>
                   <span class="office-state">{deskSummary(desk.id)}</span>
@@ -542,19 +598,30 @@ export default function OfficePreview(props: Props) {
         </Show>
         <div class="office-kitchen">
           <strong>{camera() === "fridge" ? "厨房 · 冰箱机位" : "休息区 · 小厨房"}</strong>
-          <div class="office-counter" aria-hidden="true">
-            <span>♨</span>
-            <span>☕</span>
+          <div class="office-counter">
+            <button type="button" aria-label="请空闲员工喝咖啡" disabled={Boolean(breakTime())} onClick={() => takeBreak("coffee")}>☕</button>
+            <button type="button" aria-label="请空闲员工吃鸡腿" disabled={Boolean(breakTime())} onClick={() => takeBreak("chicken")}>🍗</button>
           </div>
-          <button
-            type="button"
-            class="office-fridge"
-            aria-label={camera() === "room" ? "切到冰箱机位" : "返回俯视总览"}
-            onClick={() => setCamera((value) => (value === "room" ? "fridge" : "room"))}
-          >
-            <span aria-hidden="true">▣</span>
-            <span aria-hidden="true">🍗</span>
-          </button>
+          <div class="office-break-stage">
+            <button
+              type="button"
+              class="office-fridge"
+              aria-label={camera() === "room" ? "切到冰箱机位" : "返回俯视总览"}
+              onClick={() => setCamera((value) => (value === "room" ? "fridge" : "room"))}
+            >
+              <span aria-hidden="true">▣</span>
+              <span aria-hidden="true">🍗</span>
+            </button>
+            <Show when={breakTime()}>
+              {(current) => (
+                <span class="office-break-guest" data-snack={current().snack} style={{ "--desk-color": current().desk.color }}>
+                  <OfficeWorker dragon={current().desk.id === "zhiwei"} variant={current().desk.variant} standing walking />
+                  <span class="office-break-snack" aria-hidden="true">{current().snack === "coffee" ? "☕" : "🍗"}</span>
+                </span>
+              )}
+            </Show>
+          </div>
+          <small class="office-break-note" aria-live="polite">{breakNotice()}</small>
           <small>{camera() === "fridge" ? "鸡腿库存：机密 · 游戏视角" : "CAM 01"}</small>
         </div>
       </div>

@@ -249,7 +249,7 @@ test("opening a background task keeps the parent editor and sends guidance only 
   expect(context.pages()).toHaveLength(1)
 })
 
-test("the rail groups secondary tools while its five everyday controls fit collapsed", async ({ page }, info) => {
+test("the collapsed rail keeps one keyboard-accessible tools group above settings", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await mockRedCodeServer(page, { ...fixture, pageMessages })
@@ -257,14 +257,39 @@ test("the rail groups secondary tools while its five everyday controls fit colla
   const rail = page.locator("#gui-v2-rail")
   const tools = rail.locator(".gui-v2-rail-tools")
   const settings = rail.locator('[data-action="open-settings"]')
-  await expect(rail.locator("a:visible, button:visible")).toHaveCount(5)
+  const shortcuts = rail.getByRole("group", { name: "工具" })
+  await expect(rail.locator("a:visible, button:visible")).toHaveCount(10)
+  await expect(rail.locator('[data-action="rail-project"]')).toBeInViewport()
   await expect(settings).toBeInViewport()
   await expect(tools).toHaveCount(0)
+  await expect(shortcuts.getByRole("button")).toHaveCount(4)
+  for (const action of ["terminal", "browser", "music", "flight"]) {
+    await expect(shortcuts.locator(`[data-action="rail-${action}"]`)).toBeInViewport()
+    await expect(rail.locator(`[data-action="rail-${action}"]`)).toHaveCount(1)
+  }
+  expect((await shortcuts.boundingBox())!.y).toBeLessThan((await settings.boundingBox())!.y)
   if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-rail-E-closed.png"), animations: "disabled" })
   }
 
+  await page.setViewportSize({ width: 390, height: 360 })
+  await expect(settings).toBeInViewport({ ratio: 1 })
+  for (const button of await shortcuts.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 })
+  await rail.locator('[data-action="rail-new"]').focus()
+  await page.keyboard.press("Tab")
+  await expect(shortcuts.getByRole("button", { name: "终端" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  const preview = shortcuts.getByRole("button", { name: "网页预览" })
+  await expect(preview).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-component="html-preview-pane"]')).toBeVisible()
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false")
+  await page.locator('[data-action="html-preview-close"]').click()
+  await expect(preview).toBeFocused()
+  await page.setViewportSize({ width: 1280, height: 800 })
+
   await toggle(page).click()
+  await expect(shortcuts).toHaveCount(0)
   await expect(tools.getByRole("button")).toHaveCount(4)
   await expect(tools.locator('[data-action="rail-flight"]')).toBeVisible()
   await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()

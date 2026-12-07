@@ -338,6 +338,9 @@ export type ListInput = {
   workspaceID?: WorkspaceID
   roots?: boolean
   start?: number
+  cursor?: string
+  archivedOnly?: boolean
+  mode?: "code" | "chat"
   search?: string
   limit?: number
   /** 按持久化 user message 收窄：true 只要有过用户消息的会话，false 只要还没有的（空草稿）。缺省不过滤。 */
@@ -769,6 +772,9 @@ export const layer: Layer.Layer<
             directory: input.directory,
             roots: input.roots,
             start: input.start,
+            cursor: input.cursor,
+            archivedOnly: input.archivedOnly,
+            mode: input.mode,
             search: input.search,
             limit: input.limit,
             withUserMessages: input.withUserMessages,
@@ -781,6 +787,9 @@ export const layer: Layer.Layer<
             directory: input.directory,
             roots: input.roots,
             start: input.start,
+            cursor: input.cursor,
+            archivedOnly: input.archivedOnly,
+            mode: input.mode,
             search: input.search,
             limit: input.limit,
             withUserMessages: input.withUserMessages,
@@ -1677,6 +1686,11 @@ function* listByProject(
   if (input.start) {
     conditions.push(gte(SessionTable.time_updated, input.start))
   }
+  const before = listBeforeCursor(input.cursor)
+  if (before) conditions.push(before)
+  if (input.archivedOnly === true) conditions.push(isNotNull(SessionTable.time_archived))
+  else if (input.archivedOnly === false) conditions.push(isNull(SessionTable.time_archived))
+  if (input.mode) conditions.push(eq(SessionTable.mode, input.mode))
   if (input.search) {
     conditions.push(like(SessionTable.title, `%${input.search}%`))
   }
@@ -1692,7 +1706,7 @@ function* listByProject(
       .select()
       .from(SessionTable)
       .where(and(...filters))
-      .orderBy(desc(SessionTable.time_updated))
+      .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
       .limit(limit)
       .all()
   })
@@ -1718,6 +1732,16 @@ function parseListCursor(cursor: string | number | undefined) {
   return { updated, id }
 }
 
+function listBeforeCursor(input: string | number | undefined) {
+  const cursor = parseListCursor(input)
+  if (!cursor) return
+  if (!cursor.id) return lt(SessionTable.time_updated, cursor.updated)
+  return or(
+    lt(SessionTable.time_updated, cursor.updated),
+    and(eq(SessionTable.time_updated, cursor.updated), sql`${SessionTable.id} < ${cursor.id}`),
+  )
+}
+
 /** 列表下一页游标：与 orderBy(desc(time_updated), desc(id)) 保持同一组键。 */
 export function listCursor(item: { id: string; time: { updated: number } }) {
   return `${item.time.updated}:${item.id}`
@@ -1739,7 +1763,7 @@ export function* listGlobal(input?: {
   withUserMessages?: boolean
 }) {
   const conditions: SQL[] = []
-  const cursor = parseListCursor(input?.cursor)
+  const before = listBeforeCursor(input?.cursor)
 
   if (input?.directory) {
     conditions.push(directoryMatch(input.directory))
@@ -1750,18 +1774,7 @@ export function* listGlobal(input?: {
   if (input?.start) {
     conditions.push(gte(SessionTable.time_updated, input.start))
   }
-  if (cursor) {
-    conditions.push(
-      cursor.id
-        ? or(
-            lt(SessionTable.time_updated, cursor.updated),
-            // id 列是 SessionID 品牌类型，游标解析出的是普通字符串；比较只发生在 SQL 里，
-            // 不把未校验的字符串重新品牌化成 SessionID。
-            and(eq(SessionTable.time_updated, cursor.updated), sql`${SessionTable.id} < ${cursor.id}`),
-          )!
-        : lt(SessionTable.time_updated, cursor.updated),
-    )
-  }
+  if (before) conditions.push(before)
   if (input?.search) {
     conditions.push(like(SessionTable.title, `%${input.search}%`))
   }

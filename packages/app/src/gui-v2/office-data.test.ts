@@ -11,10 +11,13 @@ test("desks use the Code roster, and historical or Chat identities do not create
     { id: "other", name: "duplicate", displayName: "Duplicate" },
   ]
   const roster = officeDesks(codeSoulRoster(souls, new Set(["chat-only"])))
-  expect(roster.map(({ id, name, icon }) => ({ id, name, icon }))).toEqual([
-    { id: "other", name: "空闲工程师", icon: "空" },
-    { id: "new", name: "Editor", icon: "E" },
+  expect(roster.map(({ id, name }) => ({ id, name }))).toEqual([
+    { id: "other", name: "空闲工程师" },
+    { id: "new", name: "Editor" },
   ])
+  const renamed = officeDesks([{ ...souls[0]!, displayName: "换名字" }])[0]!
+  expect(renamed.variant).toBe(roster[0]!.variant)
+  expect(roster.every((desk) => desk.variant >= 0 && desk.variant < 4)).toBe(true)
   const ids = new Set(roster.map((desk) => desk.id))
   expect(deskFor({ soul: "other" } as Session, ids)).toBe("other")
   expect(deskFor({ soul: "removed" } as Session, ids)).toBeNull()

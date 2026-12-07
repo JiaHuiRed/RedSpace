@@ -41,6 +41,7 @@ const en = {
   "form.invalidUrl": "Enter a server address.",
   "form.unreachable": "The server did not answer the health check. Nothing was saved.",
   "form.checkFailed": "Couldn't finish the health check. Nothing was saved.",
+  "error.save": "Couldn't save the server settings. The current connection is unchanged.",
   "error.activate": "Couldn't switch to {server}. The current server is unchanged.",
   "error.unhealthy": "{server} is unreachable and wasn't switched to.",
 } as const
@@ -83,6 +84,7 @@ const zh: Record<SettingsServersKey, string> = {
   "form.invalidUrl": "请输入服务器地址。",
   "form.unreachable": "服务器没有通过健康检查，未保存。",
   "form.checkFailed": "健康检查未能完成，未保存。",
+  "error.save": "服务器设置未能保存，当前连接未变。",
   "error.activate": "没能切换到 {server}，当前连接未变。",
   "error.unhealthy": "{server} 无法连接，已取消切换。",
 }
@@ -123,6 +125,7 @@ const ja: Record<SettingsServersKey, string> = {
   "form.invalidUrl": "サーバーのアドレスを入力してください。",
   "form.unreachable": "サーバーがヘルスチェックに応答しませんでした。保存していません。",
   "form.checkFailed": "ヘルスチェックを完了できませんでした。保存していません。",
+  "error.save": "サーバー設定を保存できませんでした。現在の接続は変わりません。",
   "error.activate": "{server} に切り替えられませんでした。現在の接続は変わりません。",
   "error.unhealthy": "{server} に接続できないため、切り替えを中止しました。",
 }

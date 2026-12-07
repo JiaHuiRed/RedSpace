@@ -143,6 +143,49 @@
 [data-sidebar="closed"] .gui-v2-rail-label {
   display: none;
 }
+/* The closed rail keeps the same tools at the bottom, next to Settings. */
+.gui-v2-rail-quick-tools {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  margin-block-start: auto;
+  padding-block: 4px;
+}
+[data-sidebar="closed"] .gui-v2-rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+[data-sidebar="closed"] .gui-v2-rail-toggle {
+  flex: none;
+}
+[data-sidebar="closed"] .gui-v2-rail-foot {
+  margin-block-start: 0;
+}
+@media (max-height: 460px) {
+  [data-sidebar="closed"] .gui-v2-rail {
+    padding-block: 4px;
+  }
+  [data-sidebar="closed"] .gui-v2-rail-control {
+    min-height: 24px;
+    height: clamp(24px, 6.5dvh, 34px);
+  }
+  [data-sidebar="closed"] .gui-v2-rail-toggle {
+    margin-block-end: 3px;
+  }
+  [data-sidebar="closed"] .gui-v2-rail-actions {
+    gap: 2px;
+  }
+  [data-sidebar="closed"] .gui-v2-rail-quick-tools {
+    padding-block: 1px;
+  }
+  [data-sidebar="closed"] .gui-v2-rail-settings {
+    margin-block-start: 0;
+  }
+  [data-sidebar="closed"] :is(.gui-v2-rail-new-group, .gui-v2-rail-foot) {
+    margin-block-start: 0;
+    padding-block-start: 3px;
+  }
+}
 .gui-v2-rail-details {
   flex: 1 1 auto;
   min-height: 0;

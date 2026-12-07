@@ -55,16 +55,31 @@ function mountRail(initial = false) {
   return states
 }
 
-test("a collapsed rail keeps just navigation, new and settings; tools mount when it opens", () => {
+test("both rail layouts offer one set of tools, with shortcuts above settings when collapsed", () => {
   mountRail(false)
   const rail = document.querySelector("#gui-v2-rail")!
   expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
-    .toEqual(["toggle-sidebar", "code", "chat", "rail-new", "open-settings"])
+    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", "rail-terminal", "rail-browser", "rail-music", "rail-flight", "open-settings"])
+  expect(rail.querySelector(".gui-v2-rail-quick-tools")?.getAttribute("aria-label")).toBeTruthy()
   rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!.click()
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
     .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight"])
+  expect(rail.querySelector(".gui-v2-rail-quick-tools")).toBeNull()
   expect(rail.querySelector('nav [data-action="rail-recent"]')).not.toBeNull()
   expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
+})
+
+test("opening music from the collapsed narrow rail does not trigger close or move focus", () => {
+  narrow = true
+  const states = mountRail()
+  const music = document.querySelector<HTMLButtonElement>('[data-action="rail-music"]')!
+  let calls = 0
+  window.addEventListener("gui-v2:toggle-music", () => calls++, { once: true })
+  music.focus()
+  music.click()
+  expect(calls).toBe(1)
+  expect(states).toEqual([])
+  expect(document.activeElement).toBe(music)
 })
 
 test("a narrow expanded rail closes before opening the browser pane", async () => {

@@ -11,6 +11,11 @@ import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, sh
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
+const pagingCopy = {
+  zh: { more: "查看更多", searching: "当前只搜索已加载的会话。" },
+  en: { more: "Show more", searching: "Searching loaded sessions only." },
+  ja: { more: "さらに表示", searching: "読み込み済みのセッションのみ検索します。" },
+}[guiV2Locale]
 
 export type IslandSessions = {
   projectID: string
@@ -18,6 +23,10 @@ export type IslandSessions = {
   onBrowse: () => void
   rowsFor: (group: Collection) => readonly Session[]
   phaseFor: (group: Collection) => CollectionPhase
+  hasMore?: (group: Collection) => boolean
+  loadingMore?: (group: Collection) => boolean
+  loadMore?: (group: Collection) => void
+  moreError?: (group: Collection) => boolean
   waitingLabel: (sessionID: string) => string | undefined
   runningLabel: (sessionID: string) => string
   loadArchives: (refresh?: boolean) => void
@@ -67,6 +76,10 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     return result
   })
   const visibleGroups = createMemo(() => groups().filter((id) => matches()[id]?.length))
+  const pageGroups = createMemo(() => groups().filter((id) =>
+    sessions().phaseFor(id) === "ready" &&
+    (sessions().hasMore?.(id) || sessions().loadingMore?.(id) || sessions().moreError?.(id)),
+  ))
   const loading = () => groups().some((id) => ["loading", "unloaded"].includes(sessions().phaseFor(id)))
   const failed = () => groups().filter((id) => sessions().phaseFor(id) === "error")
   function retry() {
@@ -107,6 +120,47 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     returningFocus = false
   }
   const firstResult = () => panel?.querySelector<HTMLAnchorElement>(".workbench-island-row a")
+  const firstPageAction = () => panel?.querySelector<HTMLButtonElement>('[data-action="island-load-more"]')
+  function PageAction(props: { group: Collection }) {
+    const working = () => sessions().loadingMore?.(props.group) === true
+    const error = () => sessions().moreError?.(props.group) === true
+    const caption = () => working() ? t("loading") : error() ? labels.retry : pagingCopy.more
+    let focused = false
+    const tab = open()
+    onCleanup(() => {
+      if (!focused) return
+      // Last page removes this control. Restore an in-panel focus target,
+      // but never steal focus on a tab change, navigation or dismissal.
+      queueMicrotask(() => {
+        if (open() === tab && document.activeElement === document.body) search?.focus({ preventScroll: true })
+      })
+    })
+    return (
+      <button
+        type="button"
+        data-action="island-load-more"
+        data-group={props.group}
+        data-page-error={error() ? "" : undefined}
+        aria-disabled={working() || undefined}
+        aria-label={caption() + " · " + label(props.group)}
+        onFocus={() => {
+          focused = true
+          cancelClose()
+          pinned = open()
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget != null) focused = false
+        }}
+        onClick={(event) => {
+          if (working()) return
+          event.currentTarget.focus({ preventScroll: true })
+          sessions().loadMore?.(props.group)
+        }}
+      >
+        {caption()}{needle() ? " · " + label(props.group) : ""}
+      </button>
+    )
+  }
 
   createEffect(() => {
     const group = open()
@@ -295,7 +349,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                 if (event.key === "ArrowDown") {
                   event.preventDefault()
                   show(group)
-                  const first = firstResult() ?? search
+                  const first = firstResult() ?? firstPageAction() ?? search
                   first?.focus()
                   return
                 }
@@ -306,7 +360,11 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
               }}
             >
               <span>{label(group)}</span>
-              <b>{props.sessions?.phaseFor(group) === "ready" ? sessions().rowsFor(group).length : ""}</b>
+              <b>
+                {props.sessions?.phaseFor(group) === "ready"
+                  ? sessions().rowsFor(group).length + (sessions().hasMore?.(group) ? "+" : "")
+                  : ""}
+              </b>
             </button>
           )}
         </For>
@@ -335,6 +393,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             id={panelID}
             ref={panel}
             class="workbench-island-popover"
+            data-pane={selected() === "music" ? "music" : "sessions"}
             aria-label={needle() ? labels.search : label(selected())}
           >
             <Show
@@ -374,118 +433,128 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                       event.preventDefault()
                       const first = firstResult()
                       if (event.key === "Enter") first?.click()
-                      else first?.focus()
+                      else (first ?? firstPageAction())?.focus()
                     }
                   }}
                 />
                 <Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>
               </label>
-              <div class="workbench-island-list">
-                <For each={visibleGroups()}>
-                  {(group) => (
-                    <div data-collection={group}>
-                      <Show when={needle()}>
-                        <p class="workbench-island-group">{label(group)}</p>
-                      </Show>
-                      <For each={matches()[group]}>
-                        {(session) => {
-                          const reason = () => group === "working" && sessions().waitingLabel(session.id)
-                          const archived = group === "archived"
-                          const action = archived ? labels.restoreAction : labels.archiveAction
-                          return (
-                            <div class="workbench-island-row" data-session-id={session.id}>
-                              <a
-                                href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)}
-                                aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
-                                data-waiting={reason() ? "" : undefined}
-                                title={sessionDisplayTitle(session.title)}
-                              >
-                                <i aria-hidden="true" />
-                                <span class="workbench-island-entry">
-                                  <strong>{sessionDisplayTitle(session.title)}</strong>
-                                  <small>
-                                    <span data-slot="island-row-status">
-                                      {reason() ||
-                                        (group === "working"
-                                          ? sessions().runningLabel(session.id)
-                                          : sessionStamp(session))}
-                                    </span>
-                                    <Show when={session.time?.compacting}>
-                                      <span>{labels.compacting}</span>
-                                    </Show>
-                                    <Show
-                                      when={
-                                        session.summary && (session.summary.additions || session.summary.deletions)
-                                          ? session.summary
-                                          : undefined
-                                      }
-                                    >
-                                      {(diff) => (
-                                        <span
-                                          class="workbench-island-diff"
-                                          aria-label={labels.changedLines(diff().additions, diff().deletions)}
-                                        >
-                                          <span>+{diff().additions}</span>
-                                          <span>−{diff().deletions}</span>
-                                        </span>
-                                      )}
-                                    </Show>
-                                  </small>
-                                </span>
-                              </a>
-                              <button
-                                type="button"
-                                class="workbench-island-action"
-                                data-action={archived ? "island-restore" : "island-archive"}
-                                aria-label={action + " · " + sessionDisplayTitle(session.title)}
-                                disabled={sessions().busy(session.id)}
-                                onClick={async (event) => {
-                                  const button = event.currentTarget
-                                  const from = selected()
-                                  await sessions().onToggle(session, archived)
-                                  if (
-                                    !button.isConnected &&
-                                    document.activeElement === document.body &&
-                                    open() === from
-                                  ) {
-                                    const next = firstResult() ?? search
-                                    next?.focus({ preventScroll: true })
-                                  }
-                                }}
-                              >
-                                {action}
-                              </button>
-                            </div>
-                          )
-                        }}
-                      </For>
-                    </div>
-                  )}
-                </For>
-                <Show when={loading()}>
-                  <p class="workbench-island-message" role="status">
-                    {t("loading")}
-                  </p>
-                </Show>
-                <Show when={failed().length}>
-                  <p class="workbench-island-message" role="alert">
-                    {labels.listError}
-                    <button type="button" onClick={retry}>
-                      {labels.retry}
-                    </button>
-                  </p>
-                </Show>
-                <Show when={!loading() && !failed().length && !visibleGroups().length}>
-                  <p class="workbench-island-message" role="status">
-                    {needle() ? labels.noMatches : selected() === "archived" ? labels.archivedEmpty : labels.emptyList}
-                  </p>
+              <div class="workbench-island-results">
+                <div class="workbench-island-list">
+                  <Show when={needle() && pageGroups().length}>
+                    <p class="workbench-island-group">{pagingCopy.searching}</p>
+                  </Show>
+                  <For each={visibleGroups()}>
+                    {(group) => (
+                      <div data-collection={group}>
+                        <Show when={needle()}>
+                          <p class="workbench-island-group">{label(group)}</p>
+                        </Show>
+                        <For each={matches()[group]}>
+                          {(session) => {
+                            const reason = () => group === "working" && sessions().waitingLabel(session.id)
+                            const archived = group === "archived"
+                            const action = archived ? labels.restoreAction : labels.archiveAction
+                            return (
+                              <div class="workbench-island-row" data-session-id={session.id}>
+                                <a
+                                  href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)}
+                                  aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
+                                  data-waiting={reason() ? "" : undefined}
+                                  title={sessionDisplayTitle(session.title)}
+                                >
+                                  <i aria-hidden="true" />
+                                  <span class="workbench-island-entry">
+                                    <strong>{sessionDisplayTitle(session.title)}</strong>
+                                    <small>
+                                      <span data-slot="island-row-status">
+                                        {reason() ||
+                                          (group === "working"
+                                            ? sessions().runningLabel(session.id)
+                                            : sessionStamp(session))}
+                                      </span>
+                                      <Show when={session.time?.compacting}>
+                                        <span>{labels.compacting}</span>
+                                      </Show>
+                                      <Show
+                                        when={
+                                          session.summary && (session.summary.additions || session.summary.deletions)
+                                            ? session.summary
+                                            : undefined
+                                        }
+                                      >
+                                        {(diff) => (
+                                          <span
+                                            class="workbench-island-diff"
+                                            aria-label={labels.changedLines(diff().additions, diff().deletions)}
+                                          >
+                                            <span>+{diff().additions}</span>
+                                            <span>−{diff().deletions}</span>
+                                          </span>
+                                        )}
+                                      </Show>
+                                    </small>
+                                  </span>
+                                </a>
+                                <button
+                                  type="button"
+                                  class="workbench-island-action"
+                                  data-action={archived ? "island-restore" : "island-archive"}
+                                  aria-label={action + " · " + sessionDisplayTitle(session.title)}
+                                  disabled={sessions().busy(session.id)}
+                                  onClick={async (event) => {
+                                    const button = event.currentTarget
+                                    const from = selected()
+                                    await sessions().onToggle(session, archived)
+                                    if (
+                                      !button.isConnected &&
+                                      document.activeElement === document.body &&
+                                      open() === from
+                                    ) {
+                                      const next = firstResult() ?? search
+                                      next?.focus({ preventScroll: true })
+                                    }
+                                  }}
+                                >
+                                  {action}
+                                </button>
+                              </div>
+                            )
+                          }}
+                        </For>
+                      </div>
+                    )}
+                  </For>
+                  <Show when={loading()}>
+                    <p class="workbench-island-message" role="status">
+                      {t("loading")}
+                    </p>
+                  </Show>
+                  <Show when={failed().length}>
+                    <p class="workbench-island-message" role="alert">
+                      {labels.listError}
+                      <button type="button" onClick={retry}>
+                        {labels.retry}
+                      </button>
+                    </p>
+                  </Show>
+                  <Show when={!loading() && !failed().length && !visibleGroups().length}>
+                    <p class="workbench-island-message" role="status">
+                      {needle() ? labels.noMatches : selected() === "archived" ? labels.archivedEmpty : labels.emptyList}
+                    </p>
+                  </Show>
+                  <Show when={sessions().actionError}>
+                    <p class="workbench-island-message" role="alert">
+                      {labels.actionError}
+                    </p>
+                  </Show>
+                </div>
+                <Show when={pageGroups().length}>
+                  <div class="workbench-island-pages">
+                    <For each={pageGroups()}>{(group) => <PageAction group={group} />}</For>
+                  </div>
                 </Show>
               </div>
-              <Show when={sessions().actionError}>
-                <p class="workbench-island-message" role="alert">
-                  {labels.actionError}
-                </p>
-              </Show>
             </Show>
           </section>
         )}

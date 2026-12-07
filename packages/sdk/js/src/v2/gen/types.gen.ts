@@ -8099,6 +8099,9 @@ export type SessionListData = {
     path?: string
     roots?: boolean | "true" | "false"
     start?: number
+    cursor?: string
+    archivedOnly?: boolean | "true" | "false"
+    mode?: "code" | "chat"
     search?: string
     limit?: number
     withUserMessages?: boolean | "true" | "false"

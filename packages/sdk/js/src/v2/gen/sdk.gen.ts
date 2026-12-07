@@ -3448,6 +3448,9 @@ export class Session2 extends HeyApiClient {
       path?: string
       roots?: boolean | "true" | "false"
       start?: number
+      cursor?: string
+      archivedOnly?: boolean | "true" | "false"
+      mode?: "code" | "chat"
       search?: string
       limit?: number
       withUserMessages?: boolean | "true" | "false"
@@ -3465,6 +3468,9 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "path" },
             { in: "query", key: "roots" },
             { in: "query", key: "start" },
+            { in: "query", key: "cursor" },
+            { in: "query", key: "archivedOnly" },
+            { in: "query", key: "mode" },
             { in: "query", key: "search" },
             { in: "query", key: "limit" },
             { in: "query", key: "withUserMessages" },
