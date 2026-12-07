@@ -17,6 +17,8 @@
 
 [GUI V2 第三方复审（2026-12-07）](audits/2026-12-07-gui-v2-third-party-followup.md)：九项问题的修复确认、深链草稿与 token 估算的剩余边界，以及固定提交的 CI 证据和 Windows 原生验收范围。
 
+[master UI 与功能完整审计（2026-12-07）](audits/2026-12-07-master-ui-functionality-audit.md)：基于 `d545708e` 的最新合并复核，关闭上份遗留的深链与估算问题，记录远端文件、伙伴设置错误隔离、恢复入口等七项功能发现，以及九项产品改进、CI 快照和实施顺序。
+
 两个留在根下的配置属于运行时契约，不进分类目录：
 
 - `injection-registry.jsonc` — 注入项登记表，`script/check-injection-registry.ts` 读取
