@@ -10,7 +10,6 @@ import {
   type FlightRecorderGlobalUsage,
 } from "@/components/flight-recorder/flight-recorder-global"
 import { FlightRecorderPane } from "./flight-recorder-pane"
-import { flightRecorderPaneT } from "./flight-recorder-pane.strings"
 
 // 右栏飞行记录仪的接线测试：目录作用域、筛选重取、跳会话先解析目录、关闭回调。
 // 面板本体（摘要/行/详情）已有 V1 单测覆盖，这里只验 V2 外壳传进去的东西。
@@ -161,21 +160,19 @@ function fakeClient(input: { get?: () => Promise<unknown> } = {}) {
 
 function mount(client: OpencodeClient) {
   const opened: Array<[string, string]> = []
-  let closed = 0
   cleanups.push(
     render(
       () => (
         <FlightRecorderPane
           client={client}
           directory={DIRECTORY}
-          onClose={() => closed++}
           onOpenSession={(directory, sessionID) => opened.push([directory, sessionID])}
         />
       ),
       document.body,
     ),
   )
-  return { opened, closed: () => closed }
+  return { opened }
 }
 
 async function mounted(fake: ReturnType<typeof fakeClient>) {
@@ -267,14 +264,4 @@ test("a failed or directory-less session lookup shows the panel error and never 
   click('[data-testid="flight-recorder-global-open-session"]')
   await waitFor(() => document.querySelector('[role="alert"]') !== null)
   expect(second.opened.length).toBe(0)
-})
-
-test("the header close button calls onClose", async () => {
-  const fake = fakeClient()
-  const view = mount(fake.client)
-  const button = document.querySelector<HTMLButtonElement>('[data-action="close-flight-recorder"]')
-  if (!button) throw new Error("missing close button")
-  expect(button.getAttribute("aria-label")).toBe(flightRecorderPaneT("pane.close"))
-  button.click()
-  expect(view.closed()).toBe(1)
 })

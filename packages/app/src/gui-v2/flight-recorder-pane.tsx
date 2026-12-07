@@ -1,6 +1,5 @@
 import { getFilename } from "@redcode-ai/core/util/path"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { Icon } from "@redcode-ai/ui/icon"
 import { LanguageProvider, useLanguage } from "@/context/language"
 import { PlatformProvider } from "@/context/platform"
 import {
@@ -24,7 +23,6 @@ import "./flight-recorder-pane.css"
 export type FlightRecorderPaneProps = {
   client: OpencodeClient
   directory: string
-  onClose: () => void
   onOpenSession: (directory: string, sessionID: string) => void
 }
 
@@ -75,7 +73,6 @@ function FlightRecorderPaneBody(props: FlightRecorderPaneProps) {
   const language = useLanguage()
   const t = (key: string, values?: Record<string, string | number | boolean>) =>
     language.t(key as Parameters<typeof language.t>[0], values)
-  const title = () => language.t("flightRecorder.global.title")
   const scoped = () => directoryClient(props.client, props.directory)
 
   // 全局行只带 sessionID/workspaceID，没有目录；直接按当前项目根跳转会把子工作区里的
@@ -88,32 +85,22 @@ function FlightRecorderPaneBody(props: FlightRecorderPaneProps) {
   }
 
   return (
-    <section data-component="flight-recorder-pane" aria-label={title()}>
-      <header class="gui-v2-flight-recorder-head">
-        <h2 class="gui-v2-flight-recorder-title">{title()}</h2>
-        <button
-          type="button"
-          class="gui-v2-flight-recorder-close"
-          data-action="close-flight-recorder"
-          aria-label={flightRecorderPaneT("pane.close")}
-          title={flightRecorderPaneT("pane.close")}
-          onClick={() => props.onClose()}
-        >
-          <Icon name="close-small" />
-        </button>
-      </header>
-      <div class="gui-v2-flight-recorder-body" data-slot="flight-recorder-scroll">
-        <FlightRecorderGlobalPanel
-          serverName={props.directory}
-          projectName={getFilename(props.directory)}
-          locale={() => language.intl()}
-          t={t}
-          loadSummary={(filters: FlightRecorderGlobalFilters) => loadFlightRecorderGlobalSummary(scoped(), filters)}
-          loadRows={(input: FlightRecorderGlobalRowsInput) => loadFlightRecorderGlobalRows(scoped(), input)}
-          loadWorkspaces={() => loadFlightRecorderGlobalWorkspaces(scoped())}
-          onOpenSession={openSession}
-        />
-      </div>
-    </section>
+    <div class="gui-v2-flight-recorder-body" data-component="flight-recorder-pane" data-slot="flight-recorder-scroll">
+      <FlightRecorderGlobalPanel
+        inspectorLabels={{
+          filters: flightRecorderPaneT("pane.filters"),
+          metrics: flightRecorderPaneT("pane.metrics"),
+          notes: flightRecorderPaneT("pane.notes"),
+        }}
+        serverName={props.directory}
+        projectName={getFilename(props.directory)}
+        locale={() => language.intl()}
+        t={t}
+        loadSummary={(filters: FlightRecorderGlobalFilters) => loadFlightRecorderGlobalSummary(scoped(), filters)}
+        loadRows={(input: FlightRecorderGlobalRowsInput) => loadFlightRecorderGlobalRows(scoped(), input)}
+        loadWorkspaces={() => loadFlightRecorderGlobalWorkspaces(scoped())}
+        onOpenSession={openSession}
+      />
+    </div>
   )
 }

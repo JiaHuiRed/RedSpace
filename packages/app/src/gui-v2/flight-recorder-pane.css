@@ -1,67 +1,254 @@
-/*
- * GUI V2 右栏飞行记录仪：只做外框与滚动，正文沿用 V1 全局面板的既有样式。
- * 只用 v2 主题 token 和 gui-v2 字号缩放；外框背景交给右栏容器也行，这里跟 HTML 预览保持一致。
- */
-[data-component="flight-recorder-pane"] {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  background: var(--v2-background-bg-layer-01);
-}
+/* Compile only the shared recorder's layout utilities, inside this scroll surface.
+   V2 has its own theme and does not load V1's reset or global component styles. */
+@reference "tailwindcss/theme.css";
+@source "../components/flight-recorder/flight-recorder-global.tsx";
+@source "../components/session/session-flight-recorder.tsx";
 
-.gui-v2-flight-recorder-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 12px 4px;
-}
-
-.gui-v2-flight-recorder-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--v2-text-text-base);
-  font-size: var(--v2-type-secondary);
-  font-weight: 600;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gui-v2-flight-recorder-close {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-control);
-  background: transparent;
-  color: var(--v2-text-text-muted);
-  cursor: pointer;
-}
-
-.gui-v2-flight-recorder-close:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-  color: var(--v2-text-text-base);
-}
-
-.gui-v2-flight-recorder-close:focus-visible {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: 1px;
+:where(.gui-v2-flight-recorder-body) {
+  @tailwind utilities source(none);
 }
 
 .gui-v2-flight-recorder-body {
-  flex: 1 1 auto;
+  --rec-card: var(--v2-background-bg-base);
+  --rec-line: var(--v2-border-border-base);
+  --rec-soft: var(--v2-background-bg-layer-01);
+  --rec-muted: var(--v2-text-text-muted);
+  --rec-steps: light-dark(#a64257, #ed97a9);
+  --rec-requests: light-dark(#257369, #78c7b5);
+  --syntax-info: var(--rec-steps);
+  --syntax-success: var(--rec-requests);
+  --syntax-warning: var(--v2-state-fg-warning);
+  --syntax-comment: var(--rec-muted);
+  --syntax-critical: var(--v2-state-fg-danger);
+  --text-weak: var(--rec-muted);
+  --text-weaker: var(--rec-muted);
+  flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
-  padding: 0 12px 14px;
+  min-width: 0;
+  overflow: auto;
+  container: recorder / inline-size;
+  background: var(--rec-soft);
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
+
+.gui-v2-flight-recorder-body {
+  .recorder-panel {
+    max-width: 1000px;
+    margin-inline: auto;
+    padding: clamp(12px, 3cqi, 26px);
+    gap: 14px;
+  }
+
+  :is(.text-text-weak, .text-text-weaker) { color: var(--rec-muted); }
+  :is(.text-text-base, .text-text-strong) { color: var(--v2-text-text-base); }
+  .border-border-base { border-color: var(--rec-line); }
+  .bg-surface-weak { background: var(--v2-background-bg-layer-02); }
+  .bg-surface-base { background: var(--rec-card); }
+
+  button, input, summary { font: inherit; color: inherit; }
+  button, input {
+    min-width: 0;
+    padding: 5px 9px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-control);
+    background: var(--rec-card);
+  }
+  button, summary { cursor: pointer; }
+  button:hover:not(:disabled), summary:hover {
+    background-color: var(--v2-overlay-simple-overlay-hover);
+    color: var(--v2-text-text-base);
+  }
+  :is(button, input, summary):focus-visible {
+    outline: 2px solid var(--v2-border-border-focus);
+    outline-offset: 2px;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+
+  .recorder-panel > .border, .recorder-records, [data-ledger] {
+    padding: 15px 17px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-card);
+    background: var(--rec-card);
+  }
+
+  [data-testid="flight-recorder-global-scope"] {
+    padding: 0 0 3px;
+    border: none;
+    background: transparent;
+  }
+  .recorder-project-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 1px solid color-mix(in srgb, var(--rec-steps) 24%, transparent);
+    border-radius: var(--v2-radius-card);
+    background: color-mix(in srgb, var(--rec-steps) 10%, var(--rec-card));
+    color: var(--rec-steps);
+  }
+  .recorder-project { display: grid; flex: 1 1 110px; min-width: 0; }
+  .recorder-project strong { font-size: var(--v2-type-title); letter-spacing: -.025em; line-height: 1.3; }
+  .recorder-project span { font-size: var(--v2-type-meta); color: var(--rec-muted); }
+  .recorder-workspace {
+    padding: 3px 9px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-pill);
+    color: var(--rec-muted);
+  }
+
+  .recorder-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px;
+  }
+  [role="group"], [role="tablist"] {
+    display: inline-flex;
+    width: fit-content;
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-control);
+    background: var(--rec-card);
+  }
+  :is([role="group"], [role="tablist"]) button {
+    border: none;
+    border-radius: var(--v2-radius-badge);
+    background: transparent;
+    color: var(--rec-muted);
+  }
+  :is([role="group"], [role="tablist"]) button:is([aria-pressed="true"], [aria-selected="true"]) {
+    background: color-mix(in srgb, var(--rec-steps) 14%, var(--rec-card));
+    color: var(--rec-steps);
+    font-weight: 650;
+  }
+
+  .recorder-disclosure > summary {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: fit-content;
+    border-radius: var(--v2-radius-badge);
+    color: var(--rec-muted);
+    list-style: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  .recorder-disclosure[open] > summary [data-component="icon"] { transform: rotate(90deg); }
+  .recorder-disclosure-body { display: grid; gap: 7px; margin-block-start: 10px; }
+  .recorder-filters > summary {
+    margin-left: auto;
+    padding: 7px 10px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-control);
+    background: var(--rec-card);
+  }
+  .recorder-toolbar:has(.recorder-filters[open]) { grid-template-columns: 1fr; }
+  .recorder-filters[open] > summary { margin-left: 0; }
+  .recorder-filters .recorder-disclosure-body {
+    grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+    align-items: center;
+    padding: 12px;
+    border: 1px solid var(--rec-line);
+    border-radius: var(--v2-radius-card);
+    background: var(--rec-card);
+  }
+  .recorder-filters input { width: 0; flex: 1; }
+  .recorder-filters form button { flex: none; }
+  .recorder-filters [data-slot="select-select-trigger"] {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+  }
+  .recorder-filters [data-slot="select-select-trigger"]::before { content: attr(aria-label); color: var(--rec-muted); }
+  [data-slot="select-select-trigger-value"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [data-slot="select-select-trigger-icon"] { margin-left: auto; }
+  .recorder-ledgers { grid-template-columns: repeat(auto-fit, minmax(min(218px, 100%), 1fr)); gap: 12px; align-items: start; }
+  [data-ledger] {
+    --ledger-accent: var(--rec-steps);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--ledger-accent) 8%, var(--rec-card)), var(--rec-card) 70%);
+  }
+  [data-ledger="requests"] { --ledger-accent: var(--rec-requests); }
+  .recorder-ledger-head { flex-direction: column; gap: 4px; }
+  .recorder-ledger-head > :first-child, .recorder-section-title {
+    font-size: var(--v2-type-ui);
+    font-weight: 650;
+    color: var(--v2-text-text-base);
+  }
+  .recorder-ledger-head > :first-child::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-inline-end: 7px;
+    background: var(--ledger-accent);
+  }
+  .recorder-ledger-head > :last-child {
+    font: 600 clamp(24px, 5cqi, 34px)/1.25 var(--v2-workbench-font-sans, system-ui), sans-serif;
+    letter-spacing: -.045em;
+    color: var(--v2-text-text-base);
+  }
+  .recorder-rate-track { height: 4px; overflow: hidden; border-radius: 4px; background: var(--rec-soft); }
+  .recorder-rate-track span { display: block; height: 100%; border-radius: inherit; background: var(--ledger-accent); }
+  .recorder-metrics { margin-top: 6px; border-top: 1px solid var(--rec-line); padding-top: 7px; }
+  .recorder-section-title { margin-bottom: 6px; }
+  .recorder-notes { padding-inline: 4px; }
+  .recorder-notes .recorder-disclosure-body { padding: 12px; background: var(--rec-card); border-radius: var(--v2-radius-card); }
+  [data-testid="flight-recorder-global-trend"] { gap: 8px; }
+  [data-testid="flight-recorder-global-trend"] > .grid { grid-template-columns: 11ch 1fr 1fr; }
+  [data-testid="flight-recorder-global-trend"] .w-12, [data-testid="flight-recorder-global-trend"] .w-16 { width: auto; }
+  .recorder-group-grid {
+    display: grid;
+    grid-template-columns: minmax(70px, 1fr) repeat(2, minmax(5em, .3fr)) minmax(4em, .23fr);
+    align-items: baseline;
+    gap: 6px;
+    text-align: end;
+  }
+  .recorder-group-grid > :first-child { text-align: start; }
+  .recorder-columns {
+    padding: 0 4px 5px;
+    border-bottom: 1px solid var(--rec-line);
+    color: var(--rec-muted);
+    font-size: var(--v2-type-meta);
+  }
+  .recorder-group + .recorder-group { border-top: 1px solid var(--rec-line); }
+  .recorder-group > summary { padding: 8px 4px; border-radius: var(--v2-radius-badge); list-style: none; }
+  .recorder-group-name { display: flex; align-items: baseline; gap: 4px; font-weight: 550; }
+  .recorder-group-name [data-component="icon"] { align-self: center; flex: none; }
+  .recorder-group[open] .recorder-group-name [data-component="icon"] { transform: rotate(90deg); }
+  .recorder-group > div { display: grid; gap: 3px; padding: 3px 8px 10px 22px; }
+  .recorder-window-notice { color: var(--syntax-warning); font-size: var(--v2-type-meta); }
+  [data-row-id] > button { border: none; background: transparent; padding: 10px 12px; }
+  [data-row-id] .shrink-0 { flex-shrink: 1; }
+}
+
+@container recorder (max-width: 380px) {
+  .gui-v2-flight-recorder-body .recorder-group-grid { grid-template-columns: minmax(60px, 1fr) 4.5em 4.5em 3.5em; }
+  .gui-v2-flight-recorder-body .recorder-toolbar { grid-template-columns: 1fr; }
+  .gui-v2-flight-recorder-body .recorder-filters > summary { margin-left: 0; }
+  .gui-v2-flight-recorder-body [data-testid="flight-recorder-global-trend"] > .grid { grid-template-columns: 1fr 1fr; }
+  .gui-v2-flight-recorder-body [data-testid="flight-recorder-global-trend"] > .grid > :first-child { grid-column: 1 / -1; }
+}
+
+/* Kobalte renders its listbox outside the inspector. */
+.recorder-select[data-component="select-content"] {
+  z-index: 60;
+  max-width: min(360px, 90vw);
+  padding: 4px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-floating);
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-secondary);
+}
+.recorder-select [role="listbox"] { max-height: 220px; overflow: auto; padding: 0; margin: 0; list-style: none; }
+.recorder-select [role="option"] { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; overflow-wrap: anywhere; }
+.recorder-select [role="option"][data-highlighted] { background: var(--v2-background-bg-layer-02); border-radius: var(--v2-radius-badge); }

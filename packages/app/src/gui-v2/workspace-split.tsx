@@ -191,7 +191,7 @@ export function WorkspaceSplit(props: {
             </Show>
             <Show when={activeFlight()}>
               <header class="gui-v2-side-title">
-                <b>{labels.flight}</b>
+                <h2>{labels.flight}</h2>
                 <button
                   type="button"
                   class="gui-v2-button"
@@ -229,7 +229,6 @@ export function WorkspaceSplit(props: {
                 <FlightRecorderPane
                   client={props.client!}
                   directory={props.directory ?? ""}
-                  onClose={close}
                   onOpenSession={(directory, sessionID) => {
                     close()
                     props.onOpenSession?.(directory, sessionID)

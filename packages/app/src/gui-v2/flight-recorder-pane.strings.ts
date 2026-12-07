@@ -2,17 +2,23 @@
 import { guiV2Locale, type GuiV2Locale } from "./strings"
 
 const en = {
-  "pane.close": "Close flight recorder",
+  "pane.filters": "Filters",
+  "pane.metrics": "Metric details",
+  "pane.notes": "How to read these metrics",
 } as const
 
 export type FlightRecorderPaneKey = keyof typeof en
 
 const zh: Record<FlightRecorderPaneKey, string> = {
-  "pane.close": "关闭飞行记录仪",
+  "pane.filters": "筛选条件",
+  "pane.metrics": "指标明细",
+  "pane.notes": "统计口径",
 }
 
 const ja: Record<FlightRecorderPaneKey, string> = {
-  "pane.close": "フライトレコーダーを閉じる",
+  "pane.filters": "絞り込み",
+  "pane.metrics": "指標の詳細",
+  "pane.notes": "集計方法",
 }
 
 const dictionaries: Record<GuiV2Locale, Record<FlightRecorderPaneKey, string>> = { en, zh, ja }

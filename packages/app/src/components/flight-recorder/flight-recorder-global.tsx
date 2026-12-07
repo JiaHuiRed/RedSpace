@@ -179,7 +179,7 @@ function Tag(props: { children: JSX.Element; tone?: string }) {
 
 function SectionTitle(props: { children: JSX.Element; testid?: string }) {
   return (
-    <div class="text-11-regular text-text-weak" data-testid={props.testid}>
+    <div class="recorder-section-title text-11-regular text-text-weak" data-testid={props.testid}>
       {props.children}
     </div>
   )
@@ -194,8 +194,21 @@ function StatRow(props: { label: string; value: JSX.Element; testid?: string }) 
   )
 }
 
+// V1 keeps its full dialog layout; the narrower V2 inspector uses native disclosures.
+function InspectorDisclosure(props: { label?: string; kind: string; children: JSX.Element }) {
+  return (
+    <Show when={props.label} fallback={props.children}>
+      <details class={`recorder-disclosure recorder-${props.kind}`}>
+        <summary><Icon name="chevron-right" size="small" />{props.label}</summary>
+        <div class="recorder-disclosure-body">{props.children}</div>
+      </details>
+    </Show>
+  )
+}
+
 function LedgerCard(props: {
   kind: "steps" | "requests"
+  detailsLabel?: string
   title: string
   summary: FlightRecorderGlobalStepSummary | FlightRecorderGlobalRequestSummary
   ownership: { main: FlightRecorderGlobalUsage; sub: FlightRecorderGlobalUsage }
@@ -225,22 +238,16 @@ function LedgerCard(props: {
   }
   return (
     <div
+      data-ledger={props.kind}
       data-testid={`flight-recorder-global-${props.kind}`}
       class="flex min-w-0 flex-col gap-1.5 rounded-md border border-border-base bg-surface-base px-3 py-2"
     >
-      <div class="flex items-baseline justify-between gap-2">
+      <div class="recorder-ledger-head flex items-baseline justify-between gap-2">
         <span class="text-12-regular text-text-strong">{props.title}</span>
         <span class="text-11-regular text-text-weaker">
-          {t("flightRecorder.global.stat.samples", { count: summary.samples.toString() })}
+          {t("flightRecorder.global.stat.samples", { count: props.detailsLabel ? format.number(summary.samples) : summary.samples.toString() })}
         </span>
       </div>
-      <StatRow
-        label={t("flightRecorder.global.stat.sessions")}
-        value={t("flightRecorder.global.stat.sessionsValue", {
-          main: summary.sessions.main.toString(),
-          sub: summary.sessions.sub.toString(),
-        })}
-      />
       <StatRow
         label={t("flightRecorder.global.stat.hitRate")}
         value={
@@ -249,55 +256,70 @@ function LedgerCard(props: {
           </span>
         }
       />
-      <div class="text-11-regular text-text-weaker">
-        {t("flightRecorder.global.stat.hitRateDetail", {
-          read: format.number(summary.usage.cache.read),
-          input: format.number(summary.usage.cache.input),
-        })}
-      </div>
-      <div class="text-11-regular text-text-weaker">
-        {t("flightRecorder.global.stat.hitSamples", {
-          samples: summary.usage.cache.samples.toString(),
-          invalid: summary.usage.cache.excluded.invalid.toString(),
-          incomplete: summary.usage.cache.excluded.incomplete.toString(),
-        })}
-      </div>
-      <StatRow
-        label={t("flightRecorder.global.stat.ownership")}
-        value={t("flightRecorder.global.stat.ownershipValue", {
-          main: props.ownership.main.samples.toString(),
-          sub: props.ownership.sub.samples.toString(),
-          output: format.number(props.ownership.main.output + props.ownership.sub.output),
-        })}
-      />
-      <StatRow label={t("flightRecorder.global.field.outcome")} value={outcomes()} />
-      <Show when={latency()}>
-        {(value) => (
-          <div class="flex flex-col gap-0.5 text-11-regular text-text-weaker">
-            <span>
-              {value().samples === 0
-                ? t("flightRecorder.global.stat.noLatency")
-                : percentileLine(value().durationMs, format, "stat.latency", t)}
-            </span>
-            <Show when={value().samples > 0}>
-              <span>{percentileLine(value().firstEventMs, format, "stat.firstEvent", t)}</span>
-            </Show>
-          </div>
-        )}
-      </Show>
-      <Show when={props.kind === "steps"}>
-        <div class="flex flex-col gap-0.5 text-11-regular text-text-weaker">
-          <span class="text-text-weak">{t("flightRecorder.global.stat.cost")}</span>
-          <For each={costLines((summary as FlightRecorderGlobalStepSummary).cost, format, t)}>
-            {(line) => <span data-testid="flight-recorder-global-steps-cost">{line}</span>}
-          </For>
+      <Show when={props.detailsLabel && rate() != null}>
+        <div class="recorder-rate-track" aria-hidden="true">
+          <span style={{ width: `${Math.min(100, Math.max(0, rate()! * 100))}%` }} />
         </div>
       </Show>
+      <InspectorDisclosure label={props.detailsLabel} kind="metrics">
+        <StatRow
+          label={t("flightRecorder.global.stat.sessions")}
+          value={t("flightRecorder.global.stat.sessionsValue", {
+            main: summary.sessions.main.toString(),
+            sub: summary.sessions.sub.toString(),
+          })}
+        />
+        <div class="text-11-regular text-text-weaker">
+          {t("flightRecorder.global.stat.hitRateDetail", {
+            read: format.number(summary.usage.cache.read),
+            input: format.number(summary.usage.cache.input),
+          })}
+        </div>
+        <div class="text-11-regular text-text-weaker">
+          {t("flightRecorder.global.stat.hitSamples", {
+            samples: summary.usage.cache.samples.toString(),
+            invalid: summary.usage.cache.excluded.invalid.toString(),
+            incomplete: summary.usage.cache.excluded.incomplete.toString(),
+          })}
+        </div>
+        <StatRow
+          label={t("flightRecorder.global.stat.ownership")}
+          value={t("flightRecorder.global.stat.ownershipValue", {
+            main: props.ownership.main.samples.toString(),
+            sub: props.ownership.sub.samples.toString(),
+            output: format.number(props.ownership.main.output + props.ownership.sub.output),
+          })}
+        />
+        <StatRow label={t("flightRecorder.global.field.outcome")} value={outcomes()} />
+        <Show when={latency()}>
+          {(value) => (
+            <div class="flex flex-col gap-0.5 text-11-regular text-text-weaker">
+              <span>
+                {value().samples === 0
+                  ? t("flightRecorder.global.stat.noLatency")
+                  : percentileLine(value().durationMs, format, "stat.latency", t)}
+              </span>
+              <Show when={value().samples > 0}>
+                <span>{percentileLine(value().firstEventMs, format, "stat.firstEvent", t)}</span>
+              </Show>
+            </div>
+          )}
+        </Show>
+        <Show when={props.kind === "steps"}>
+          <div class="flex flex-col gap-0.5 text-11-regular text-text-weaker">
+            <span class="text-text-weak">{t("flightRecorder.global.stat.cost")}</span>
+            <For each={costLines((summary as FlightRecorderGlobalStepSummary).cost, format, t)}>
+              {(line) => <span data-testid="flight-recorder-global-steps-cost">{line}</span>}
+            </For>
+          </div>
+        </Show>
+      </InspectorDisclosure>
     </div>
   )
 }
 
 function GroupLine(props: {
+  inspector?: boolean
   name: string
   group: FlightRecorderGlobalGroup
   type: "model" | "workspace"
@@ -310,31 +332,54 @@ function GroupLine(props: {
   const requestsRate = () => flightRecorderGlobalHitRate(props.group.requests.usage.cache)
   const cost = () => costLines(props.group.steps.cost, format, t).join(" + ")
   const failed = () => props.group.requests.outcomes.failed
+  const details = () => (
+    <div class="flex flex-wrap gap-x-2 text-11-regular text-text-weaker">
+      <span>
+        {t("flightRecorder.global.groups.stepsLine", {
+          count: props.group.steps.samples.toString(),
+          rate: format.percent(stepsRate() === undefined ? undefined : stepsRate()! * 100),
+          valid: props.group.steps.usage.cache.samples.toString(),
+          cost: cost(),
+        })}
+      </span>
+      <span>
+        {t("flightRecorder.global.groups.requestsLine", {
+          count: props.group.requests.samples.toString(),
+          rate: format.percent(requestsRate() === undefined ? undefined : requestsRate()! * 100),
+          valid: props.group.requests.usage.cache.samples.toString(),
+          failed: failed().toString(),
+          p95: format.duration(props.group.requests.latency.durationMs.p95),
+        })}
+      </span>
+    </div>
+  )
   return (
-    <div
-      data-testid={`flight-recorder-global-${props.type}`}
-      class="flex min-w-0 flex-col gap-0.5 border-b border-border-base py-1 last:border-b-0"
-    >
-      <div class="truncate text-11-regular text-text-base select-text">{props.name}</div>
-      <div class="flex flex-wrap gap-x-2 text-11-regular text-text-weaker">
-        <span>
-          {t("flightRecorder.global.groups.stepsLine", {
-            count: props.group.steps.samples.toString(),
-            rate: format.percent(stepsRate() === undefined ? undefined : stepsRate()! * 100),
-            valid: props.group.steps.usage.cache.samples.toString(),
-            cost: cost(),
-          })}
-        </span>
-        <span>
-          {t("flightRecorder.global.groups.requestsLine", {
-            count: props.group.requests.samples.toString(),
-            rate: format.percent(requestsRate() === undefined ? undefined : requestsRate()! * 100),
-            valid: props.group.requests.usage.cache.samples.toString(),
-            failed: failed().toString(),
-            p95: format.duration(props.group.requests.latency.durationMs.p95),
-          })}
-        </span>
+    <Show when={props.inspector} fallback={
+      <div data-testid={`flight-recorder-global-${props.type}`} class="flex min-w-0 flex-col gap-0.5 border-b border-border-base py-1 last:border-b-0">
+        <div class="truncate text-11-regular text-text-base select-text">{props.name}</div>
+        {details()}
       </div>
+    }>
+      <details class="recorder-group" data-testid={`flight-recorder-global-${props.type}`}>
+        <summary class="recorder-group-grid">
+          <span class="recorder-group-name"><Icon name="chevron-right" size="small" />{props.name}</span>
+          <span>{format.number(props.group.steps.samples)}</span>
+          <span>{format.number(props.group.requests.samples)}</span>
+          <span>{format.duration(props.group.requests.latency.durationMs.p95)}</span>
+        </summary>
+        {details()}
+      </details>
+    </Show>
+  )
+}
+
+function GroupColumns(props: { label: string; t: FlightRecorderTranslate }) {
+  return (
+    <div class="recorder-group-grid recorder-columns">
+      <span>{props.label}</span>
+      <span>{props.t("flightRecorder.global.ledger.steps")}</span>
+      <span>{props.t("flightRecorder.global.ledger.requests")}</span>
+      <span>p95</span>
     </div>
   )
 }
@@ -346,10 +391,7 @@ function Trend(props: {
 }) {
   const t = props.t
   const format = props.format
-  const max = createMemo(() => ({
-    steps: Math.max(1, ...props.daily.map((day) => day.steps.samples)),
-    requests: Math.max(1, ...props.daily.map((day) => day.requests.samples)),
-  }))
+  const max = createMemo(() => Math.max(1, ...props.daily.map((day) => Math.max(day.steps.samples, day.requests.samples))))
   return (
     <div data-testid="flight-recorder-global-trend" class="flex flex-col gap-1">
       <div class="flex items-center gap-3 text-11-regular text-text-weaker">
@@ -371,7 +413,7 @@ function Trend(props: {
                   <span
                     class="block h-full"
                     style={{
-                      width: `${(day.steps.samples / max().steps) * 100}%`,
+                      width: `${(day.steps.samples / max()) * 100}%`,
                       "background-color": "var(--syntax-info)",
                     }}
                   />
@@ -385,7 +427,7 @@ function Trend(props: {
                   <span
                     class="block h-full"
                     style={{
-                      width: `${(day.requests.samples / max().requests) * 100}%`,
+                      width: `${(day.requests.samples / max()) * 100}%`,
                       "background-color": "var(--syntax-success)",
                     }}
                   />
@@ -635,6 +677,7 @@ type RowsState = {
 }
 
 export type FlightRecorderGlobalPanelProps = {
+  inspectorLabels?: { filters: string; metrics: string; notes: string }
   serverName: string
   projectName: string
   loadSummary: FlightRecorderGlobalLoadSummary
@@ -1039,24 +1082,35 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
     reload()
   }
 
+  const workspaceScope = () => filters.workspaceID
+    ? t("flightRecorder.global.scope.workspace", { workspace: workspaceLabel(filters.workspaceID) })
+    : t("flightRecorder.global.scope.workspaceScope")
+  const filterLabel = () => {
+    const label = props.inspectorLabels?.filters
+    const count = [filters.providerID, filters.modelID, filters.workspaceID, filters.sessionID].filter(Boolean).length
+    return label && count ? `${label} · ${count}` : label
+  }
   const summary = () => state.summary.data
 
   return (
-    <div ref={(element) => (root = element)} data-testid="flight-recorder-global-panel" class="flex flex-col gap-3">
+    <div ref={(element) => (root = element)} data-testid="flight-recorder-global-panel" class="recorder-panel flex flex-col gap-3">
       <div
         data-testid="flight-recorder-global-scope"
         class="flex flex-col gap-0.5 rounded-md border border-border-base bg-surface-base px-3 py-2 text-11-regular"
       >
         <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-          <span class="text-text-base">
-            {t("flightRecorder.global.scope.line", {
-              server: props.serverName,
-              project: props.projectName,
-              workspace: filters.workspaceID
-                ? t("flightRecorder.global.scope.workspace", { workspace: workspaceLabel(filters.workspaceID) })
-                : t("flightRecorder.global.scope.workspaceScope"),
-            })}
-          </span>
+          <Show when={props.inspectorLabels} fallback={
+            <span class="text-text-base">
+              {t("flightRecorder.global.scope.line", { server: props.serverName, project: props.projectName, workspace: workspaceScope() })}
+            </span>
+          }>
+            <div class="recorder-project-icon"><Icon name="folder" /></div>
+            <div class="recorder-project">
+              <strong>{props.projectName}</strong>
+              <span>{props.serverName}</span>
+            </div>
+            <span class="recorder-workspace">{workspaceScope()}</span>
+          </Show>
           <Show when={filters.sessionID}>
             {(id) => (
               <span class="text-text-weak">
@@ -1076,10 +1130,12 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
             <Icon name="reset" size="small" />
           </button>
         </div>
-        <div class="text-text-weaker">{t("flightRecorder.global.scope.note")}</div>
+        <Show when={!props.inspectorLabels}>
+          <div class="text-text-weaker">{t("flightRecorder.global.scope.note")}</div>
+        </Show>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 text-11-regular">
+      <div class="recorder-toolbar flex flex-wrap items-center gap-2 text-11-regular">
         <div class="flex shrink-0 gap-0.5 rounded-md bg-surface-base p-0.5" role="group" aria-label={t("flightRecorder.global.filter.time")}>
           <For each={FLIGHT_RECORDER_GLOBAL_RANGES}>
             {(range) => (
@@ -1099,153 +1155,161 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
             )}
           </For>
         </div>
-        <Select
-          options={providerOptions()}
-          current={filters.providerID ?? FLIGHT_RECORDER_GLOBAL_ANY}
-          value={(value) => value}
-          label={(value) =>
-            value === FLIGHT_RECORDER_GLOBAL_ANY ? t("flightRecorder.global.filter.all") : value
-          }
-          placeholder={t("flightRecorder.global.filter.provider")}
-          aria-label={t("flightRecorder.global.filter.provider")}
-          onSelect={(value) => {
-            if (value === undefined) return
-            applyProvider(value === FLIGHT_RECORDER_GLOBAL_ANY ? "" : value)
-          }}
-        />
-        <Select
-          options={models()}
-          current={currentModel()}
-          value={modelKey}
-          label={(model) => `${model.providerID} / ${model.modelID}`}
-          placeholder={t("flightRecorder.global.filter.model")}
-          aria-label={t("flightRecorder.global.filter.model")}
-          onSelect={(value) => applyModel(value)}
-        />
-        <Select
-          options={workspaceOptions()}
-          current={filters.workspaceID ?? FLIGHT_RECORDER_GLOBAL_ANY}
-          value={(value) => value}
-          label={(value) =>
-            value === FLIGHT_RECORDER_GLOBAL_ANY
-              ? t("flightRecorder.global.filter.all")
-              : workspaceLabel(value)
-          }
-          placeholder={t("flightRecorder.global.filter.workspace")}
-          aria-label={t("flightRecorder.global.filter.workspace")}
-          onSelect={(value) => {
-            if (value === undefined) return
-            applyWorkspace(value === FLIGHT_RECORDER_GLOBAL_ANY ? "" : value)
-          }}
-        />
-        <form
-          class="flex min-w-0 items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault()
-            applyProviderInput()
-          }}
-        >
-          <input
-            type="text"
-            data-testid="flight-recorder-global-provider-input"
-            class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
-            value={providerInput()}
-            placeholder={t("flightRecorder.global.filter.provider.placeholder")}
-            aria-label={t("flightRecorder.global.filter.provider.placeholder")}
-            spellcheck={false}
-            onInput={(event) => setProviderInput(event.currentTarget.value)}
+        <InspectorDisclosure kind="filters" label={filterLabel()}>
+          <Select
+            options={providerOptions()}
+            current={filters.providerID ?? FLIGHT_RECORDER_GLOBAL_ANY}
+            value={(value) => value}
+            label={(value) =>
+              value === FLIGHT_RECORDER_GLOBAL_ANY ? t("flightRecorder.global.filter.all") : value
+            }
+            placeholder={t("flightRecorder.global.filter.provider")}
+            aria-label={t("flightRecorder.global.filter.provider")}
+            triggerProps={{ "aria-label": t("flightRecorder.global.filter.provider") }}
+            class={props.inspectorLabels ? "recorder-select" : undefined}
+            onSelect={(value) => {
+              if (value === undefined) return
+              applyProvider(value === FLIGHT_RECORDER_GLOBAL_ANY ? "" : value)
+            }}
           />
-          <button
-            type="submit"
-            data-testid="flight-recorder-global-provider-apply"
-            class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
-          >
-            {t("flightRecorder.global.filter.apply")}
-          </button>
-        </form>
-        <form
-          class="flex min-w-0 items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault()
-            applyModelInput()
-          }}
-        >
-          <input
-            type="text"
-            data-testid="flight-recorder-global-model-input"
-            class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
-            value={modelInput()}
-            placeholder={t("flightRecorder.global.filter.model.placeholder")}
-            aria-label={t("flightRecorder.global.filter.model.placeholder")}
-            spellcheck={false}
-            onInput={(event) => setModelInput(event.currentTarget.value)}
+          <Select
+            options={models()}
+            current={currentModel()}
+            value={modelKey}
+            label={(model) => `${model.providerID} / ${model.modelID}`}
+            placeholder={t(props.inspectorLabels ? "flightRecorder.global.filter.all" : "flightRecorder.global.filter.model")}
+            aria-label={t("flightRecorder.global.filter.model")}
+            triggerProps={{ "aria-label": t("flightRecorder.global.filter.model") }}
+            class={props.inspectorLabels ? "recorder-select" : undefined}
+            onSelect={(value) => applyModel(value)}
           />
-          <button
-            type="submit"
-            data-testid="flight-recorder-global-model-apply"
-            class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
-          >
-            {t("flightRecorder.global.filter.apply")}
-          </button>
-        </form>
-        <form
-          class="flex min-w-0 items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault()
-            applyWorkspaceInput()
-          }}
-        >
-          <input
-            type="text"
-            data-testid="flight-recorder-global-workspace-input"
-            class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
-            value={workspaceInput()}
-            placeholder={t("flightRecorder.global.filter.workspace.placeholder")}
-            aria-label={t("flightRecorder.global.filter.workspace.placeholder")}
-            spellcheck={false}
-            onInput={(event) => setWorkspaceInput(event.currentTarget.value)}
+          <Select
+            options={workspaceOptions()}
+            current={filters.workspaceID ?? FLIGHT_RECORDER_GLOBAL_ANY}
+            value={(value) => value}
+            label={(value) =>
+              value === FLIGHT_RECORDER_GLOBAL_ANY
+                ? t("flightRecorder.global.filter.all")
+                : workspaceLabel(value)
+            }
+            placeholder={t("flightRecorder.global.filter.workspace")}
+            aria-label={t("flightRecorder.global.filter.workspace")}
+            triggerProps={{ "aria-label": t("flightRecorder.global.filter.workspace") }}
+            class={props.inspectorLabels ? "recorder-select" : undefined}
+            onSelect={(value) => {
+              if (value === undefined) return
+              applyWorkspace(value === FLIGHT_RECORDER_GLOBAL_ANY ? "" : value)
+            }}
           />
-          <button
-            type="submit"
-            data-testid="flight-recorder-global-workspace-apply"
-            class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+          <form
+            class="flex min-w-0 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              applyProviderInput()
+            }}
           >
-            {t("flightRecorder.global.filter.apply")}
-          </button>
-        </form>
-        <form
-          class="flex min-w-0 items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault()
-            applySession()
-          }}
-        >
-          <input
-            type="text"
-            data-testid="flight-recorder-global-session-input"
-            class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
-            value={sessionInput()}
-            placeholder={t("flightRecorder.global.filter.session.placeholder")}
-            aria-label={t("flightRecorder.global.filter.session")}
-            spellcheck={false}
-            onInput={(event) => setSessionInput(event.currentTarget.value)}
-          />
-          <button
-            type="submit"
-            data-testid="flight-recorder-global-session-apply"
-            class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+            <input
+              type="text"
+              data-testid="flight-recorder-global-provider-input"
+              class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
+              value={providerInput()}
+              placeholder={t("flightRecorder.global.filter.provider.placeholder")}
+              aria-label={t("flightRecorder.global.filter.provider.placeholder")}
+              spellcheck={false}
+              onInput={(event) => setProviderInput(event.currentTarget.value)}
+            />
+            <button
+              type="submit"
+              data-testid="flight-recorder-global-provider-apply"
+              class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+            >
+              {t("flightRecorder.global.filter.apply")}
+            </button>
+          </form>
+          <form
+            class="flex min-w-0 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              applyModelInput()
+            }}
           >
-            {t("flightRecorder.global.filter.apply")}
+            <input
+              type="text"
+              data-testid="flight-recorder-global-model-input"
+              class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
+              value={modelInput()}
+              placeholder={t("flightRecorder.global.filter.model.placeholder")}
+              aria-label={t("flightRecorder.global.filter.model.placeholder")}
+              spellcheck={false}
+              onInput={(event) => setModelInput(event.currentTarget.value)}
+            />
+            <button
+              type="submit"
+              data-testid="flight-recorder-global-model-apply"
+              class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+            >
+              {t("flightRecorder.global.filter.apply")}
+            </button>
+          </form>
+          <form
+            class="flex min-w-0 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              applyWorkspaceInput()
+            }}
+          >
+            <input
+              type="text"
+              data-testid="flight-recorder-global-workspace-input"
+              class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
+              value={workspaceInput()}
+              placeholder={t("flightRecorder.global.filter.workspace.placeholder")}
+              aria-label={t("flightRecorder.global.filter.workspace.placeholder")}
+              spellcheck={false}
+              onInput={(event) => setWorkspaceInput(event.currentTarget.value)}
+            />
+            <button
+              type="submit"
+              data-testid="flight-recorder-global-workspace-apply"
+              class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+            >
+              {t("flightRecorder.global.filter.apply")}
+            </button>
+          </form>
+          <form
+            class="flex min-w-0 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              applySession()
+            }}
+          >
+            <input
+              type="text"
+              data-testid="flight-recorder-global-session-input"
+              class="min-w-0 rounded-md border border-border-base bg-surface-base px-2 py-1 text-11-regular text-text-base outline-none"
+              value={sessionInput()}
+              placeholder={t("flightRecorder.global.filter.session.placeholder")}
+              aria-label={t("flightRecorder.global.filter.session")}
+              spellcheck={false}
+              onInput={(event) => setSessionInput(event.currentTarget.value)}
+            />
+            <button
+              type="submit"
+              data-testid="flight-recorder-global-session-apply"
+              class="rounded-md bg-surface-base px-2 py-1 text-11-regular text-text-strong"
+            >
+              {t("flightRecorder.global.filter.apply")}
+            </button>
+          </form>
+          <button
+            type="button"
+            data-testid="flight-recorder-global-clear"
+            class="rounded-md px-2 py-1 text-11-regular text-text-weaker"
+            onClick={clearFilters}
+          >
+            {t("flightRecorder.global.filter.clear")}
           </button>
-        </form>
-        <button
-          type="button"
-          data-testid="flight-recorder-global-clear"
-          class="rounded-md px-2 py-1 text-11-regular text-text-weaker"
-          onClick={clearFilters}
-        >
-          {t("flightRecorder.global.filter.clear")}
-        </button>
+        </InspectorDisclosure>
       </div>
 
       <Show when={options.workspacesError}>
@@ -1294,9 +1358,10 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
         <Show when={summary()}>
           {(data) => (
             <>
-              <div class="grid grid-cols-1 gap-2 lg:grid-cols-2">
+              <div class="recorder-ledgers grid grid-cols-1 gap-2 lg:grid-cols-2">
                 <LedgerCard
                   kind="steps"
+                  detailsLabel={props.inspectorLabels?.metrics}
                   title={t("flightRecorder.global.ledger.steps")}
                   summary={data().steps}
                   ownership={data().ownership.steps}
@@ -1305,6 +1370,7 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                 />
                 <LedgerCard
                   kind="requests"
+                  detailsLabel={props.inspectorLabels?.metrics}
                   title={t("flightRecorder.global.ledger.requests")}
                   summary={data().requests}
                   ownership={data().ownership.requests}
@@ -1312,59 +1378,9 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                   t={t}
                 />
               </div>
-              <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.ledger.note")}</div>
-              <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.hitRate")}</div>
-              <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.stepsCost")}</div>
-              <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.requests")}</div>
-
-              <div data-testid="flight-recorder-global-window" class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle>{t("flightRecorder.global.window.title")}</SectionTitle>
-                <CoverageLine
-                  label={t("flightRecorder.global.ledger.steps")}
-                  coverage={data().coverage.steps}
-                  format={format()}
-                  t={t}
-                />
-                <CoverageLine
-                  label={t("flightRecorder.global.ledger.requests")}
-                  coverage={data().coverage.requests}
-                  format={format()}
-                  t={t}
-                />
-                <Show when={data().truncated || data().next}>
-                  <div class="text-11-regular" style={{ color: "var(--syntax-warning)" }}>
-                    {t("flightRecorder.global.window.truncated")}
-                  </div>
-                </Show>
-                <Show when={data().breakdownsTruncated}>
-                  <div class="text-11-regular" style={{ color: "var(--syntax-warning)" }}>
-                    {t("flightRecorder.global.window.breakdowns", {
-                      groups: data().limits.groups.toString(),
-                      days: data().limits.trendDays.toString(),
-                    })}
-                  </div>
-                </Show>
-                <div class="text-11-regular text-text-weaker">
-                  {t("flightRecorder.global.window.scan", {
-                    scan: format().number(data().limits.scan),
-                    pageScan:
-                      data().limits.pageScan === undefined ? "—" : format().number(data().limits.pageScan),
-                  })}
-                </div>
-                <Show
-                  when={flightRecorderGlobalRetention(data()) !== undefined}
-                  fallback={
-                    <div class="text-11-regular text-text-weaker">
-                      {t("flightRecorder.global.window.retentionUnknown")}
-                    </div>
-                  }
-                >
-                  <div class="text-11-regular text-text-weaker">
-                    {t("flightRecorder.global.window.retention", {
-                      retention: format().number(flightRecorderGlobalRetention(data())),
-                    })}
-                  </div>
-                </Show>
+              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                <SectionTitle testid="flight-recorder-global-trend-title">{t("flightRecorder.global.trend.title")}</SectionTitle>
+                <Trend daily={data().daily} format={format()} t={t} />
               </div>
 
               <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
@@ -1373,9 +1389,13 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                   when={data().models.length > 0}
                   fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.groups.none")}</div>}
                 >
+                  <Show when={props.inspectorLabels}>
+                    <GroupColumns label={t("flightRecorder.global.filter.model")} t={t} />
+                  </Show>
                   <For each={data().models}>
                     {(group) => (
                       <GroupLine
+                        inspector={!!props.inspectorLabels}
                         name={`${group.providerID || "—"} / ${group.modelID || "—"}`}
                         group={group}
                         type="model"
@@ -1393,9 +1413,13 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                   when={data().workspaces.length > 0}
                   fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.groups.none")}</div>}
                 >
+                  <Show when={props.inspectorLabels}>
+                    <GroupColumns label={t("flightRecorder.global.filter.workspace")} t={t} />
+                  </Show>
                   <For each={data().workspaces}>
                     {(group) => (
                       <GroupLine
+                        inspector={!!props.inspectorLabels}
                         name={
                           group.workspaceID
                             ? workspaceLabel(group.workspaceID)
@@ -1411,16 +1435,74 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                 </Show>
               </div>
 
-              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
-                <SectionTitle testid="flight-recorder-global-trend-title">{t("flightRecorder.global.trend.title")}</SectionTitle>
-                <Trend daily={data().daily} format={format()} t={t} />
-              </div>
+              <Show when={props.inspectorLabels && (data().truncated || data().next)}>
+                <div class="recorder-window-notice">{t("flightRecorder.global.window.truncated")}</div>
+              </Show>
+              <InspectorDisclosure label={props.inspectorLabels?.notes} kind="notes">
+                <Show when={props.inspectorLabels}>
+                  <div class="text-text-weaker">{t("flightRecorder.global.scope.note")}</div>
+                </Show>
+                <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.ledger.note")}</div>
+                <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.hitRate")}</div>
+                <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.stepsCost")}</div>
+                <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.requests")}</div>
+
+                <div data-testid="flight-recorder-global-window" class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                  <SectionTitle>{t("flightRecorder.global.window.title")}</SectionTitle>
+                  <CoverageLine
+                    label={t("flightRecorder.global.ledger.steps")}
+                    coverage={data().coverage.steps}
+                    format={format()}
+                    t={t}
+                  />
+                  <CoverageLine
+                    label={t("flightRecorder.global.ledger.requests")}
+                    coverage={data().coverage.requests}
+                    format={format()}
+                    t={t}
+                  />
+                  <Show when={!props.inspectorLabels && (data().truncated || data().next)}>
+                    <div class="text-11-regular" style={{ color: "var(--syntax-warning)" }}>
+                      {t("flightRecorder.global.window.truncated")}
+                    </div>
+                  </Show>
+                  <Show when={data().breakdownsTruncated}>
+                    <div class="text-11-regular" style={{ color: "var(--syntax-warning)" }}>
+                      {t("flightRecorder.global.window.breakdowns", {
+                        groups: data().limits.groups.toString(),
+                        days: data().limits.trendDays.toString(),
+                      })}
+                    </div>
+                  </Show>
+                  <div class="text-11-regular text-text-weaker">
+                    {t("flightRecorder.global.window.scan", {
+                      scan: format().number(data().limits.scan),
+                      pageScan:
+                        data().limits.pageScan === undefined ? "—" : format().number(data().limits.pageScan),
+                    })}
+                  </div>
+                  <Show
+                    when={flightRecorderGlobalRetention(data()) !== undefined}
+                    fallback={
+                      <div class="text-11-regular text-text-weaker">
+                        {t("flightRecorder.global.window.retentionUnknown")}
+                      </div>
+                    }
+                  >
+                    <div class="text-11-regular text-text-weaker">
+                      {t("flightRecorder.global.window.retention", {
+                        retention: format().number(flightRecorderGlobalRetention(data())),
+                      })}
+                    </div>
+                  </Show>
+                </div>
+              </InspectorDisclosure>
             </>
           )}
         </Show>
       </Show>
 
-      <div class="flex flex-col gap-2">
+      <div class="recorder-records flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div role="tablist" aria-label={t("flightRecorder.global.rows.sources")} class="flex items-center gap-1">
             <For each={["steps", "requests"] as const}>

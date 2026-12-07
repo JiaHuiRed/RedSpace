@@ -1,3 +1,5 @@
+import { Show } from "solid-js"
+import { SealIcon } from "./seal-icon"
 import { Icon, type IconProps } from "./icon"
 
 export function toolIconName(tool: string): IconProps["name"] {
@@ -10,6 +12,7 @@ export function toolIconName(tool: string): IconProps["name"] {
     case "websearch": return "window-cursor"
     case "task": return "task"
     case "bash": return "console"
+    case "multiedit":
     case "edit":
     case "write":
     case "apply_patch": return "code-lines"
@@ -21,5 +24,10 @@ export function toolIconName(tool: string): IconProps["name"] {
 }
 
 export function ToolGlyph(props: { tool: string }) {
-  return <Icon size="small" name={toolIconName(props.tool)} data-tool-glyph={toolIconName(props.tool)} />
+  const name = () => toolIconName(props.tool)
+  return (
+    <Show when={props.tool === "bash"} fallback={<Icon size="small" name={name()} data-tool-glyph={name()} />}>
+      <SealIcon aria-hidden="true" data-tool-glyph="seal" />
+    </Show>
+  )
 }

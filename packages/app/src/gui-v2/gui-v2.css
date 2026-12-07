@@ -44,13 +44,14 @@ body {
 }
 
 .gui-v2-header {
+  --header-gutter: clamp(12px, 2vw, 28px);
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   min-height: 49px;
-  padding: 7px clamp(12px, 2vw, 28px);
+  padding: 7px var(--header-gutter);
   background: var(--v2-background-bg-base);
   border-bottom: 1px solid var(--v2-border-border-muted);
   -webkit-app-region: drag;
@@ -77,6 +78,16 @@ body {
   font-size: var(--v2-type-ui);
   font-weight: 600;
   letter-spacing: -0.025em;
+}
+
+/* Use the rail's icon column even while its labels are expanded. Native macOS
+   title bars reserve this area for the window controls. */
+:root:not([data-os="macos"]) .gui-v2-brand {
+  display: grid;
+  grid-template-columns: var(--rail-closed) auto;
+  justify-items: center;
+  gap: 0;
+  margin-inline-start: calc(0px - var(--header-gutter));
 }
 
 .gui-v2-header-context {
@@ -892,4 +903,21 @@ body {
     scrollbar-width: thin;
     scrollbar-color: var(--v2-border-border-base) transparent;
   }
+}
+
+/* The transcript and turn summary share ToolGlyph, including the activity island's Bash seal. */
+[data-component="gui-v2"] [data-tool-glyph] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--v2-icon-icon-info);
+}
+[data-component="gui-v2"] :is([data-tool-glyph="code-lines"], [data-tool-glyph="checklist"]) {
+  color: var(--v2-icon-icon-success);
+}
+[data-component="gui-v2"] :is([data-tool-glyph="magnifying-glass-menu"], [data-tool-glyph="window-cursor"]) {
+  color: var(--v2-icon-icon-warning);
+}
+[data-component="gui-v2"] :is([data-tool-glyph="task"], [data-tool-glyph="brain"], [data-tool-glyph="mcp"], [data-tool-glyph="bubble-5"]) {
+  color: light-dark(var(--v2-purple-700), var(--v2-purple-300));
 }

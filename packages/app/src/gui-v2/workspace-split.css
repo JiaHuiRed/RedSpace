@@ -34,6 +34,10 @@
   border-bottom: 1px solid var(--v2-border-border-muted);
   font-size: var(--v2-type-ui);
 }
+.gui-v2-side-title h2 {
+  margin: 0;
+  font-size: inherit;
+}
 .gui-v2-side-title b {
   flex: none;
 }

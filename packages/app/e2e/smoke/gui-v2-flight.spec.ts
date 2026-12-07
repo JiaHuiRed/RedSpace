@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
+import { summary } from "./flight-recorder.fixture"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test("the flight recorder opens in the side pane from the rail and closes again", async ({ page }, info) => {
@@ -9,15 +10,7 @@ test("the flight recorder opens in the side pane from the rail and closes again"
     pageMessages,
     flightRecorderSummary: (query) => {
       queries.push(`summary:${query.toString()}`)
-      return {
-        from: 0,
-        to: 1,
-        totals: { requests: 0, sessions: 0, input: 0, output: 0, cacheRead: 0, cacheMiss: 0, cost: 0 },
-        models: [],
-        sources: [],
-        workspaces: [],
-        outcomes: { booked: 0, estimated: 0 },
-      }
+      return summary
     },
     flightRecorderRows: (query) => {
       queries.push(`rows:${query.toString()}`)
@@ -40,8 +33,16 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   await expect
     .poll(() => queries.every((query) => query.includes(encodeURIComponent(fixture.directory).slice(0, 8)) || query.includes("directory=")))
     .toBe(true)
+  const side = page.locator(".gui-v2-side")
+  await expect(side.getByRole("heading")).toHaveCount(1)
+  await expect(side.locator('[data-testid="flight-recorder-global-steps-hit-rate"]')).toBeVisible()
+  await expect(side.locator(".recorder-metrics").first().locator("summary")).toBeVisible()
+  await side.locator(".recorder-filters > summary").click()
+  await expect(side.getByTestId("flight-recorder-global-model-input")).toBeVisible()
+  await side.locator(".recorder-filters > summary").click()
+  expect(errors).toEqual([])
   await page.screenshot({ path: info.outputPath("flight-pane.png") })
 
-  await page.locator('[data-action="close-flight-recorder"]').click()
+  await page.locator('[data-action="close-side-pane"]').click()
   await expect(page.locator('[data-slot="flight-recorder-scroll"]')).toHaveCount(0)
 })
