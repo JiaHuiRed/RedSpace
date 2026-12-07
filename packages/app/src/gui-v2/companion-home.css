@@ -1,0 +1,244 @@
+.gui-v2-main[data-home][data-workspace="chat"] .gui-v2-panel:has(> .gui-v2-companion-home) {
+  border: 0;
+  background: none;
+}
+
+.gui-v2-companion-home {
+  --house-warm: light-dark(#e9b071, #e9a972);
+  --house-cool: light-dark(#9983ce, #b9a4ec);
+  --house-ink: light-dark(#886976, #ccb6c7);
+  --house-halo: light-dark(#f9dfbc, #68516c);
+  --house-body: light-dark(#fff6e9, #474052);
+  --house-roof: light-dark(#e8c4cd, #6a536d);
+  --house-lit: #eab16c;
+  box-sizing: border-box;
+  width: min(100%, 850px);
+  padding: clamp(15px, 3vw, 30px);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--house-cool) 17%, transparent), transparent 56%),
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--house-warm) 18%, transparent), transparent 61%),
+    var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-raised);
+}
+
+.gui-v2-companion-home-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 270px);
+  align-items: center;
+  gap: 8px;
+  border-block-end: 1px solid var(--v2-border-border-muted);
+  margin-block-end: 18px;
+  padding-block-end: 15px;
+}
+
+.gui-v2-companion-home-copy {
+  min-width: 0;
+}
+
+.gui-v2-home-plaque {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+}
+
+.gui-v2-home-plaque i,
+.gui-v2-companion-room-plaque i {
+  inline-size: 6px;
+  block-size: 6px;
+  flex: none;
+  border-radius: var(--v2-radius-pill);
+  background: var(--house-warm);
+}
+
+.gui-v2-companion-home-head h2 {
+  margin: 9px 0 5px;
+  font-size: calc(clamp(23px, 3vw, 35px) * var(--gui-v2-font-scale, 1));
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.gui-v2-companion-home-head p {
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-ui);
+  line-height: 1.55;
+}
+
+.gui-v2-companion-house {
+  display: block;
+  justify-self: end;
+  width: min(100%, 260px);
+}
+
+.gui-v2-house-window {
+  fill: var(--house-body);
+}
+
+.gui-v2-house-window[data-lit] {
+  fill: var(--house-lit);
+}
+
+.gui-v2-companion-rooms {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 2vw, 18px);
+}
+
+.gui-v2-companion-room {
+  --room-accent: var(--house-warm);
+  position: relative;
+  min-width: 0;
+}
+
+.gui-v2-companion-room:nth-child(even) {
+  --room-accent: var(--house-cool);
+}
+
+.gui-v2-companion-room .gui-v2-catalog-entry {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 9px;
+  min-height: 210px;
+  height: 100%;
+  padding: 32px 18px 20px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background:
+    radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--room-accent) 23%, transparent), transparent 62%),
+    var(--v2-background-bg-base);
+  transition: transform 170ms ease, border-color 170ms ease, box-shadow 170ms ease;
+}
+
+.gui-v2-companion-room .gui-v2-catalog-entry:hover,
+.gui-v2-companion-room .gui-v2-catalog-entry:focus-visible {
+  border-color: color-mix(in srgb, var(--room-accent) 68%, var(--v2-border-border-base));
+  box-shadow: var(--v2-elevation-raised);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .gui-v2-companion-room .gui-v2-catalog-entry:hover {
+    transform: translateY(-3px);
+  }
+}
+
+.gui-v2-companion-room-plaque {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-start: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.gui-v2-companion-room-plaque i {
+  background: var(--room-accent);
+}
+
+.gui-v2-companion-room-portrait {
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--room-accent) 60%, var(--v2-border-border-muted));
+  border-radius: var(--v2-radius-pill) var(--v2-radius-pill) var(--v2-radius-card) var(--v2-radius-card);
+  background: color-mix(in srgb, var(--room-accent) 13%, var(--v2-background-bg-base));
+}
+
+.gui-v2-companion-room-portrait .gui-v2-companion-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: var(--v2-radius-pill) var(--v2-radius-pill) var(--v2-radius-control) var(--v2-radius-control);
+}
+
+.gui-v2-companion-room .gui-v2-item-title {
+  max-width: 100%;
+  font-size: var(--v2-type-title);
+  font-weight: 700;
+}
+
+.gui-v2-companion-room-enter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-companion-room > .gui-v2-session-menu {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 9px;
+}
+
+.gui-v2-companion-room-vacant {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 7px;
+  padding: 17px 12px;
+  min-height: 210px;
+  border: 1px dashed var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  text-align: center;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-companion-home[data-count="0"] .gui-v2-companion-room-vacant {
+  grid-column: 1 / -1;
+}
+
+.gui-v2-companion-room-vacant strong {
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-reading);
+}
+
+.gui-v2-companion-vacant-icon {
+  width: 34px;
+  height: 38px;
+  color: var(--house-ink);
+}
+
+.gui-v2-companion-room-vacant .gui-v2-companion-create {
+  margin-block-start: 4px;
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-companion-room-vacant [role="alert"] {
+  color: var(--v2-state-fg-danger);
+}
+
+@media (max-width: 560px) {
+  .gui-v2-companion-home-head {
+    grid-template-columns: minmax(0, 1fr) 96px;
+  }
+
+  .gui-v2-companion-rooms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gui-v2-companion-room .gui-v2-catalog-entry,
+  .gui-v2-companion-room-vacant {
+    min-height: 170px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gui-v2-companion-room .gui-v2-catalog-entry {
+    transition: none;
+  }
+}

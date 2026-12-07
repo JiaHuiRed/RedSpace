@@ -245,3 +245,50 @@ test("the row menu saves notes with the preferred name, pauses and finishes onbo
   await expect(card.locator('[data-action="companion-avatar-remove"]')).toHaveCount(0)
   expect(calls).toHaveLength(3)
 })
+
+test("the cottage lights occupied rooms and uses V2 card tooltips", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    const base = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800"><defs><linearGradient id="a" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#22223d"/><stop offset="1" stop-color="#52586f"/></linearGradient></defs><path d="M0 0h1280v800H0z" fill="url(#a)"/><circle cx="1055" cy="220" r="120" fill="#d0b8a1" opacity=".62"/><path d="M0 647q198-91 401-18t393 5q287-140 486-19v185H0z" fill="#233243"/><path d="M0 704q272-63 455 1t395-15q245-45 430 24v86H0z" fill="#283b48"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      homeBackground: "data:image/svg+xml," + encodeURIComponent(base),
+    }))
+  })
+  const residents = [
+    { ...companions[0]!, name: "秋秋", soulID: "qiuqiu" },
+    { ...companions[1]!, name: "大肥鱼", soulID: "fatfish" },
+  ]
+  await mockRedCodeServer(page, { ...fixture, sessions: [], pageMessages: () => ({ items: [] }) })
+  let count = 2
+  await page.route((url) => url.port === PORT && url.pathname === "/companion", (route) => json(route, residents.slice(0, count)))
+
+  await page.goto("/v2.html#chat")
+  const house = page.getByRole("region", { name: "伙伴小屋" })
+  const card = house.locator('[data-entry-id="comp_a"] > a')
+  const other = house.locator('[data-entry-id="comp_b"] > a')
+  await expect(house.locator(".gui-v2-house-window[data-lit]")).toHaveCount(2)
+  await expect(house.locator('[data-action="companion-create"]')).toHaveCount(0)
+  for (const [link, name] of [[card, "秋秋"], [other, "大肥鱼"]] as const) {
+    expect(await link.getAttribute("title")).toBeNull()
+    await link.hover()
+    await expect(page.getByRole("tooltip")).toHaveText(`打开会话 · ${name}`)
+  }
+  await page.screenshot({ path: info.outputPath("RedSpace-双人小屋.png"), animations: "disabled" })
+  await page.mouse.move(0, 0)
+  await expect(page.getByRole("tooltip")).toHaveCount(0)
+
+  count = 1
+  await page.reload()
+  await expect(house.locator(".gui-v2-house-window[data-lit]")).toHaveCount(1)
+  const vacancy = house.locator('[data-slot="companion-vacancy"]')
+  await expect(vacancy).toContainText("空着的一间")
+  await expect(vacancy.locator('[data-action="companion-create"]')).toBeVisible()
+  await page.screenshot({ path: info.outputPath("RedSpace-单人小屋.png"), animations: "disabled" })
+
+  await page.setViewportSize({ width: 390, height: 790 })
+  expect(await house.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await card.click()
+  await expect(page).toHaveURL(/#chat\/comp_a$/)
+})
