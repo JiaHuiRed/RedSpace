@@ -63,6 +63,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   const chatDirectory = "C:/RedCode/Karina"
   const companionID = "local_companion_17"
   const worktree = "C:/RedCode/SmokeProject-side"
+  const projectDirectory = "C:/RedCode/SPRM"
+  const otherWorktree = "C:/RedCode/SPRM-performance"
+  const otherProject = { ...fixture.project, id: "proj_sprm", name: "SPRM", worktree: projectDirectory, sandboxes: [otherWorktree] }
   const soul = (id: string, displayName: string) => ({ id, name: id, displayName, commitPrefix: "" })
   let roster = [
     soul("zhiwei", "知微"), soul("studio", "美术工坊"), soul("forge", "构建工程师"),
@@ -88,6 +91,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
       directory: chatDirectory,
       title: "小厨房排班",
     },
+    { ...first!, id: "ses_collision", soul: "forge", title: "同目录复核" },
+    { ...first!, id: "ses_cross", projectID: otherProject.id, directory: projectDirectory, soul: "zhiwei", title: "测试精灵跟随" },
+    { ...first!, id: "ses_workspace", projectID: otherProject.id, directory: otherWorktree, soul: "forge", title: "测帧率" },
     { ...first!, id: "ses_foreign", projectID: "other-project", soul: "zhiwei", title: "不属于工作区" },
     { ...first!, id: "ses_unknown", soul: "retired", title: "旧身份会话" },
   ]
@@ -97,6 +103,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     pageMessages,
     sessions,
   })
+  await page.route((url) => url.pathname === "/project", (route) =>
+    route.fulfill({ json: [{ ...fixture.project, name: "RedSpace", sandboxes: [worktree] }, otherProject] }),
+  )
   await page.route((url) => url.pathname === "/soul", (route) => route.fulfill({ json: roster }))
   await page.route(
     (url) => url.pathname === "/companion",
@@ -116,19 +125,24 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
         ],
       }),
   )
-  await page.route(
-    (url) => url.pathname === "/session/status",
-    (route) =>
-      route.fulfill({
-        json: { [first!.id]: { type: "busy" }, ses_chat: { type: "busy" } },
-      }),
-  )
-  await page.route(
-    (url) => url.pathname === "/permission",
-    (route) =>
-      route.fulfill({
-        json: [{ id: "per_test", sessionID: "ses_child" }],
-      }),
+  const statuses: Record<string, Record<string, { type: "busy" }>> = {
+    [fixture.directory]: { [first!.id]: { type: "busy" }, ses_collision: { type: "busy" } },
+    [chatDirectory]: { ses_chat: { type: "busy" } },
+    [projectDirectory]: { ses_cross: { type: "busy" } },
+    [otherWorktree]: { ses_workspace: { type: "busy" } },
+  }
+  const statusReads: string[] = []
+  await page.route((url) => url.pathname === "/session/status", (route) => {
+    const directory = new URL(route.request().url()).searchParams.get("directory") ?? ""
+    statusReads.push(directory)
+    return route.fulfill({ json: statuses[directory] ?? {} })
+  })
+  await page.route((url) => url.pathname === "/permission", (route) =>
+    route.fulfill({
+      json: new URL(route.request().url()).searchParams.get("directory") === worktree
+        ? [{ id: "per_test", sessionID: "ses_child" }]
+        : [],
+    }),
   )
   const music = info.outputPath("music")
   await mkdir(music, { recursive: true })
@@ -150,19 +164,34 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office.getByRole("button", { name: "关闭办公室" })).toBeFocused()
   await expect(office.locator(".office-desk")).toHaveCount(5)
   const zhiwei = office.getByRole("button", { name: /知微/ })
-  await expect(zhiwei).toContainText("等你确认")
+  await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
   await expect(office.getByRole("button", { name: /美术工坊/ })).toContainText("空闲")
   await expect(office.getByRole("button", { name: /敏敏/ })).toHaveCount(0)
   await expect(office.locator('.office-desk[data-soul-id="other"]')).toContainText("空闲")
   expect(await zhiwei.locator("i").evaluate((el) => getComputedStyle(el).animationName)).toBe("none")
-  await office.screenshot({ path: info.outputPath("office-overview.png") })
+  await expect(office.getByRole("button", { name: /构建工程师/ })).toContainText("2 条工作中")
+  expect(statusReads).toContain(projectDirectory)
+  expect(statusReads).toContain(otherWorktree)
   await page.setViewportSize({ width: 390, height: 740 })
   await expect(office.locator(".office-desk")).toHaveCount(5)
   expect(await office.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
   await page.setViewportSize({ width: 1280, height: 800 })
   await zhiwei.click()
-  await expect(office.locator(".office-list a").first()).toHaveText("等你确认等待授权")
+  const list = office.locator(".office-list")
+  await expect(list.locator('a [data-slot="office-session-title"]').first()).toHaveText("等待授权")
+  const concurrent = list.getByRole("link", { name: /正在构建/ })
+  const cross = list.getByRole("link", { name: /测试精灵跟随/ })
+  await expect(concurrent).toContainText("同目录并行")
+  await expect(cross).not.toContainText("同目录并行")
+  await expect(cross).toContainText("SPRM")
+  await expect(cross).toHaveAttribute("href", `#code/${otherProject.id}/ses_cross`)
   await expect(office.getByText("不属于工作区")).toHaveCount(0)
+  await office.screenshot({ path: info.outputPath("office-overview.png") })
+  await page.evaluate(({ directory }) => {
+    const test = window as Window & { officeEmit?: (value: unknown) => void }
+    test.officeEmit?.({ directory, payload: { type: "session.idle", properties: { sessionID: "ses_collision" } } })
+  }, { directory: fixture.directory })
+  await expect(concurrent).not.toContainText("同目录并行")
   await page.evaluate(
     ({ worktree }) => {
       const test = window as Window & { officeEmit?: (value: unknown) => void }
@@ -173,7 +202,8 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     },
     { worktree },
   )
-  await expect(zhiwei).toContainText("工作中")
+  await expect(zhiwei).toContainText("2 条工作中")
+  await expect(list.getByText("等待授权")).toHaveCount(0)
   await office.getByRole("button", { name: "冰箱机位", exact: true }).click()
   await expect(office.getByText("厨房 · 冰箱机位")).toBeVisible()
   await office.screenshot({ path: info.outputPath("office-fridge.png") })
@@ -185,9 +215,11 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect.poll(async () => (await musicState()).time).toBeGreaterThan(initialMusic.time)
   await page.evaluate(() => (window as Window & { officeDisconnect?: () => void }).officeDisconnect?.())
   await expect(zhiwei).toContainText("未同步", { timeout: 2_000 })
-  await expect(zhiwei).toContainText("等你确认")
+  await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
   // Code roster changes are reflected without changing the set of office cameras.
-  await office.getByRole("button", { name: /美术工坊/ }).click()
+  const studio = office.getByRole("button", { name: /美术工坊/ })
+  await studio.click()
+  await expect(studio).toHaveAttribute("aria-pressed", "true")
   roster = roster.filter((item) => item.id !== "studio").concat(soul("new-tester", "新来的测试员"))
   await office.locator('[data-action="office-refresh"]').click()
   await expect(office.getByRole("button", { name: /美术工坊/ })).toHaveCount(0)
@@ -198,12 +230,16 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(trigger).toBeFocused()
   await trigger.click()
   await office.getByRole("button", { name: /其他会话/ }).click()
+  await expect(office.getByRole("link", { name: /小厨房排班/ })).toBeVisible()
+  await expect(office.getByRole("link", { name: /旧身份会话/ })).toHaveCount(0)
+  await office.getByRole("button", { name: "显示近期空闲" }).click()
   await expect(office.getByRole("link", { name: /旧身份会话/ })).toBeVisible()
   await expect(office.getByRole("link", { name: /小厨房排班/ })).toHaveAttribute(
     "href",
     `#chat/${companionID}/ses_chat`,
   )
-  await office.getByRole("link", { name: /小厨房排班/ }).click()
+  await zhiwei.click()
+  await office.getByRole("link", { name: /测试精灵跟随/ }).click()
   await expect(office).toHaveCount(0)
-  await expect(page).toHaveURL(new RegExp(`#chat/${companionID}/ses_chat$`))
+  await expect(page).toHaveURL(new RegExp(`#code/${otherProject.id}/ses_cross$`))
 })

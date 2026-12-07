@@ -209,6 +209,12 @@
   justify-items: start;
   gap: 8px;
 }
+.office-session-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .office-sessions small {
   color: #beb3d5;
 }
@@ -230,6 +236,26 @@
   flex-shrink: 0;
   color: #efd387;
 }
+.office-session-label {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  overflow-wrap: anywhere;
+}
+
+.office-session-label small {
+  color: #ccbddf;
+  font-size: var(--v2-type-meta);
+}
+
+.office-directory-warning {
+  flex: none;
+  align-self: center;
+  color: #ffd19a;
+  font-size: var(--v2-type-meta);
+}
+
 @media (max-width: 490px) {
   .office-dialog {
     padding: 12px;

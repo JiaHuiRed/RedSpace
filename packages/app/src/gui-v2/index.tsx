@@ -977,15 +977,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <OfficePreview
               client={client()}
               eventSource={eventSource()}
-              project={
-                mode() === "code" && islandScope()
-                  ? {
-                      id: islandScope()!.projectID,
-                      directory: islandScope()!.directory,
-                      directories: islandScope()!.directories,
-                    }
-                  : undefined
-              }
+              currentProject={mode() === "code" && islandScope()
+                ? {
+                    id: islandScope()!.projectID,
+                    title: (codeHome() ? homeSelection()?.project.title : owner()?.title) ?? t("mode.code"),
+                    directory: islandScope()!.directory,
+                    sandboxes: islandScope()!.directories,
+                  }
+                : undefined}
               onClose={closeOffice}
             />
           </Suspense>
