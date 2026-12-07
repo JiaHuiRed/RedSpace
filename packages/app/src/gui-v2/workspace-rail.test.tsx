@@ -55,11 +55,11 @@ function mountRail(initial = false) {
   return states
 }
 
-test("a collapsed rail keeps just navigation, new and settings; tools mount when it opens", () => {
+test("a collapsed rail keeps navigation, file tree, new and settings; secondary tools mount when it opens", () => {
   mountRail(false)
   const rail = document.querySelector("#gui-v2-rail")!
   expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
-    .toEqual(["toggle-sidebar", "code", "chat", "rail-new", "open-settings"])
+    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", "open-settings"])
   rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!.click()
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
     .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight"])

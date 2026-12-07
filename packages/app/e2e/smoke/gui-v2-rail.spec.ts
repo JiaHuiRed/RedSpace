@@ -249,7 +249,7 @@ test("opening a background task keeps the parent editor and sends guidance only 
   expect(context.pages()).toHaveLength(1)
 })
 
-test("the rail groups secondary tools while its five everyday controls fit collapsed", async ({ page }, info) => {
+test("the rail keeps file tree and everyday controls visible when collapsed", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   await mockRedCodeServer(page, { ...fixture, pageMessages })
@@ -257,7 +257,8 @@ test("the rail groups secondary tools while its five everyday controls fit colla
   const rail = page.locator("#gui-v2-rail")
   const tools = rail.locator(".gui-v2-rail-tools")
   const settings = rail.locator('[data-action="open-settings"]')
-  await expect(rail.locator("a:visible, button:visible")).toHaveCount(5)
+  await expect(rail.locator("a:visible, button:visible")).toHaveCount(6)
+  await expect(rail.locator('[data-action="rail-project"]')).toBeInViewport()
   await expect(settings).toBeInViewport()
   await expect(tools).toHaveCount(0)
   if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
