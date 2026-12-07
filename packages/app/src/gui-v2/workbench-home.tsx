@@ -1,5 +1,6 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
+import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { RegisterHandoff } from "./handoff"
@@ -236,11 +237,8 @@ export function WorkbenchHome(props: {
     <section class="workbench-home" data-component="workbench-home" aria-label={t("catalog.workbench")}>
       <section class="workbench-home-compose" aria-label={t("sessions.new")}>
         <header class="workbench-home-hero">
-          <img src="./favicon-96x96-redspace.png" alt="" width="62" height="62" />
-          <div>
-            <span class="workbench-wordmark">RedSpace</span>
-            <h1 data-slot="mode-title">{greeting}</h1>
-          </div>
+          <WordmarkV2 class="workbench-wordmark" />
+          <h1 data-slot="mode-title">{greeting}</h1>
         </header>
         <Show
           when={draftKey()}

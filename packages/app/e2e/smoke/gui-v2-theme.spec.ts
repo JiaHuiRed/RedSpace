@@ -14,21 +14,34 @@ async function followsSurface(element: Locator) {
   })).toBe(true)
 }
 
-test("the new workbench puts the composer ahead of usage and preserves the user's expansion", async ({ page }) => {
+test("the home keeps its original banner, composer and expanded usage side by side", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await page.setViewportSize({ width: 1280, height: 800 })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.goto("/v2.html")
-  const draft = page.locator('textarea[data-slot="draft"]')
-  const panel = page.locator(".workbench-home-usage-panel")
-  const compact = panel.locator(".workbench-home-usage-compact")
+  const home = page.locator(".workbench-home")
+  const banner = home.locator(".workbench-home-hero")
+  const draft = home.locator('textarea[data-slot="draft"]')
+  const panel = home.locator(".workbench-home-usage-panel")
+  await expect(banner.locator(".workbench-wordmark")).toBeVisible()
   await expect(draft).toBeVisible()
-  await expect(panel).toHaveAttribute("data-collapsed", "")
-  expect((await draft.boundingBox())!.y).toBeLessThan((await compact.boundingBox())!.y)
-  await draft.fill("先保留这条草稿。")
-  await compact.click()
   await expect(panel.locator('[data-usage-tab="overview"]')).toBeVisible()
+  await expect(panel).not.toHaveAttribute("aria-busy", "true")
+  const [hero, composer, usage] = await Promise.all([banner.boundingBox(), draft.boundingBox(), panel.boundingBox()])
+  expect(hero!.height).toBeGreaterThanOrEqual(196)
+  expect(usage!.x).toBeGreaterThan(hero!.x + hero!.width)
+  expect(Math.abs(usage!.y - hero!.y)).toBeLessThan(2)
+  expect(composer!.y).toBeGreaterThan(hero!.y + hero!.height)
+  if (process.env.REDCODE_E2E_CAPTURE_HOME === "1") {
+    await home.screenshot({ path: info.outputPath("RedSpace-home.png"), animations: "disabled" })
+  }
+  await draft.fill("先保留这条草稿。")
+  await panel.locator('[data-action="home-usage-collapse"]').click()
+  await expect(panel).toHaveAttribute("data-collapsed", "")
   await expect(draft).toHaveValue("先保留这条草稿。")
   await page.reload()
-  await expect(panel.locator('[data-usage-tab="overview"]')).toBeVisible()
+  await expect(panel.locator('[data-action="home-usage-expand"]')).toBeVisible()
 })
 
 test("dark theme reaches the island, completion and session actions", async ({ page }) => {

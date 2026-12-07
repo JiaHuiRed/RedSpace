@@ -458,7 +458,7 @@ export function WorkbenchUsage(props: {
           <span>
             {labels().sessions} <b>{view() ? number(view()!.sessions) : "—"}</b>
           </span>
-          <span>{labels().expandUsage} <span aria-hidden="true">⌄</span></span>
+          <span aria-hidden="true">+</span>
         </button>
       </Show>
     </div>
