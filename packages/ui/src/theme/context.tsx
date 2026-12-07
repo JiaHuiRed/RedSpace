@@ -328,6 +328,7 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
       mode: () => store.mode,
       ids,
       name: (id: string) => store.themes[id]?.name ?? names[id] ?? id,
+      loadTheme: load,
       loadThemes,
       themes: () => store.themes,
       setTheme,

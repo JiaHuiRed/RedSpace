@@ -819,3 +819,197 @@
     transform: none;
   }
 }
+
+/* Grouped Settings navigation and its local search. */
+.gui-v2-settings-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(44%, 260px);
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-settings-search:focus-within {
+  border-color: var(--v2-border-border-focus);
+  outline: 1px solid var(--v2-border-border-focus);
+}
+
+.gui-v2-settings-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-ui);
+}
+
+.gui-v2-settings-search [data-component="icon"],
+.gui-v2-settings-nav button > svg {
+  flex: none;
+}
+
+.gui-v2-settings-nav-group:not(:first-child) {
+  margin-block-start: 8px;
+}
+
+.gui-v2-settings-nav-group h3 {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+}
+
+.gui-v2-settings-search-results h3 {
+  margin: 0 0 10px;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+}
+
+.gui-v2-settings-search-results ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gui-v2-settings-search-results button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-ui);
+  text-align: start;
+  cursor: pointer;
+}
+
+.gui-v2-settings-search-results button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-search-results small {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}
+
+/* The chips show a miniature of the current light/dark variant. */
+.gui-v2-theme-gallery {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.gui-v2-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gui-v2-theme-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.gui-v2-theme-card:hover {
+  border-color: var(--v2-border-border-focus);
+}
+
+.gui-v2-theme-card[aria-pressed="true"] {
+  border-color: var(--v2-workbench-brand);
+  background: var(--v2-workbench-brand-wash);
+  font-weight: 600;
+}
+
+.gui-v2-theme-name {
+  padding-inline: 2px;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-theme-sample {
+  position: relative;
+  display: block;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-background-bg-base);
+}
+
+.gui-v2-theme-sample i,
+.gui-v2-theme-sample b,
+.gui-v2-theme-sample em {
+  position: absolute;
+  display: block;
+  border-radius: var(--v2-radius-badge);
+}
+
+.gui-v2-theme-sample i {
+  inset: 4px 72% 4px 4px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-theme-sample b {
+  inset: 10px 8% 20px 34%;
+  background: var(--v2-text-text-muted);
+  opacity: 0.26;
+}
+
+.gui-v2-theme-sample em {
+  inset: 28px auto 8px 34%;
+  inline-size: 22%;
+  background: var(--settings-sample-accent, var(--v2-background-bg-accent));
+}
+
+.gui-v2-theme-gallery > button {
+  justify-self: start;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gui-v2-settings-search {
+    width: min(58%, 240px);
+  }
+
+  .gui-v2-settings-nav-group {
+    display: flex;
+    flex: none;
+  }
+
+  .gui-v2-settings-nav-group:not(:first-child) {
+    margin-block-start: 0;
+    padding-inline-start: 3px;
+    border-inline-start: 1px solid var(--v2-border-border-muted);
+  }
+
+  .gui-v2-settings-nav-group h3 {
+    display: none;
+  }
+}

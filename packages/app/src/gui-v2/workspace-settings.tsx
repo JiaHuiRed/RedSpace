@@ -6,15 +6,11 @@ import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
-import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import {
-  SIDEBAR_SCHEMES,
   setWorkspaceAppearanceState,
-  setWorkspaceThemeState,
   workspaceAppearance,
   workspaceSettingsActions,
-  workspaceTheme,
-  type SidebarScheme,
 } from "./workspace-settings-state"
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
@@ -23,24 +19,44 @@ import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
-import { setWorkspaceKeybinds } from "./workspace-shortcuts"
-import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
+import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
+import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
+import { WorkspaceThemeGallery } from "./workspace-theme-gallery"
+import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
   "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced"
 
-const SETTINGS_SECTIONS = [
-  { value: "general", label: "settings.tab.general", icon: "settings-gear" },
-  { value: "appearance", label: "settings.appearance.title", icon: "photo" },
-  { value: "providers", label: "settings.providers.title", icon: "providers" },
-  { value: "models", label: "settings.models.title", icon: "models" },
-  { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
-  { value: "files", label: "settings.files.tab", icon: "file-tree" },
-  { value: "code", label: "settings.code.title", icon: "terminal" },
-  { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
-  { value: "reminders", label: "settings.reminders", icon: "bullet-list" },
-  { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
+const SETTINGS_GROUPS = [
+  {
+    title: "settings.group.account",
+    items: [
+      { value: "general", label: "settings.tab.general", icon: "settings-gear" },
+      { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
+      { value: "files", label: "settings.files.tab", icon: "file-tree" },
+    ],
+  },
+  {
+    title: "settings.appearance.title",
+    items: [{ value: "appearance", label: "settings.appearance.title", icon: "photo" }],
+  },
+  {
+    title: "settings.group.models",
+    items: [
+      { value: "providers", label: "settings.providers.title", icon: "providers" },
+      { value: "models", label: "settings.models.title", icon: "models" },
+    ],
+  },
+  {
+    title: "settings.advanced.title",
+    items: [
+      { value: "code", label: "settings.code.title", icon: "terminal" },
+      { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
+      { value: "reminders", label: "settings.reminders", icon: "bell" },
+      { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
+    ],
+  },
 ] as const
 
 const SCHEME_LABELS = {
@@ -134,7 +150,6 @@ export function WorkspaceSettings(
 // touch the contexts.
 function SettingsBridge() {
   const settings = useSettings()
-  const theme = useTheme()
   setWorkspaceKeybinds(settings.keybinds)
 
   createEffect(() => {
@@ -142,16 +157,6 @@ function SettingsBridge() {
       displayName: settings.userProfile.displayName(),
       avatar: settings.userProfile.avatar(),
     })
-  })
-
-  createEffect(() => {
-    // Functional update: reading the same signal inside this effect would make
-    // it depend on its own write and re-run forever.
-    setWorkspaceThemeState((current) => ({
-      ...current,
-      scheme: theme.colorScheme(),
-      themeId: theme.themeId(),
-    }))
   })
 
   createEffect(() => {
@@ -167,15 +172,6 @@ function SettingsBridge() {
   // saved image keeps its id and never borrows the global assistant avatar.
   onMount(() => {
     workspaceSettingsActions.notificationEnabled = (kind) => settings.notifications[kind]()
-    workspaceSettingsActions.setScheme = (next) => theme.setColorScheme(next)
-    workspaceSettingsActions.setTheme = (id) => theme.setTheme(id)
-    workspaceSettingsActions.loadThemes = () => {
-      if (workspaceTheme().themes.length) return
-      setWorkspaceThemeState({
-        ...workspaceTheme(),
-        themes: theme.ids().map((id) => ({ id, name: theme.name(id) })),
-      })
-    }
     workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
     workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
     workspaceSettingsActions.setSoulAvatar = (id, value) => {
@@ -199,9 +195,6 @@ function SettingsBridge() {
   onCleanup(() => {
     workspaceSettingsActions.notificationEnabled = () => false
     setWorkspaceAssistantResolver(undefined)
-    workspaceSettingsActions.setScheme = () => {}
-    workspaceSettingsActions.setTheme = () => {}
-    workspaceSettingsActions.loadThemes = () => {}
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
@@ -234,20 +227,21 @@ function RailSettingsFoot(props: { onOpen: () => void }) {
 
 function SchemeStrip() {
   const language = useLanguage()
+  const theme = useTheme()
   return (
     <div
       class="gui-v2-scheme-strip"
       role="group"
       aria-label={language.t("settings.general.row.colorScheme.title")}
     >
-      <For each={SIDEBAR_SCHEMES}>
+      <For each={["system", "light", "dark"] as const}>
         {(item) => (
           <button
             type="button"
             data-value={item}
-            aria-pressed={workspaceTheme().scheme === item}
+            aria-pressed={theme.colorScheme() === item}
             title={language.t(SCHEME_LABELS[item])}
-            onClick={() => workspaceSettingsActions.setScheme(item)}
+            onClick={() => theme.setColorScheme(item)}
           >
             <i class="gui-v2-scheme-swatch" data-value={item} aria-hidden="true" />
             <span>{language.t(SCHEME_LABELS[item])}</span>
@@ -270,7 +264,75 @@ function SettingsDialog(
   },
 ) {
   const language = useLanguage()
+  const [query, setQuery] = createSignal("")
+  let content!: HTMLElement
   let dialog!: HTMLDialogElement
+  let focusFrame: number | undefined
+  onCleanup(() => {
+    if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
+  })
+  const groups = () => SETTINGS_GROUPS.map((group) => ({
+    title: group.title,
+    items: group.items.filter((item) => item.value !== "advanced" || props.onReturnToLegacy),
+  }))
+  const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
+    const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
+      group.items.map((item) => ({ section: item.value, title: t(item.label), pane: t(item.label), aliases: t(group.title) })),
+    )
+    const row = (section: WorkspaceSettingsSection, title: string, aliases?: string) => {
+      const pane = panes.find((entry) => entry.section === section)
+      if (pane) panes.push({ section, title, pane: pane.title, aliases, row: true })
+    }
+    row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
+    row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
+    if (props.checkDesktopUpdate) {
+      row("general", t("desktop.update.check"), "更新 update")
+      for (const key of ["desktop.notify.general", "desktop.notify.approval", "desktop.notify.error"] as const) row("general", t(key))
+    }
+    row("appearance", language.t("settings.general.row.colorScheme.title"), "深色 浅色 dark light")
+    row("appearance", language.t("settings.general.row.theme.title"), "配色 theme")
+    row("appearance", language.t("settings.general.row.chatBackground.title"), "聊天 壁纸 wallpaper")
+    row("appearance", language.t("settings.general.row.homeBackground.title"), "首页壁纸 首页 壁纸 wallpaper")
+    row("appearance", language.t("settings.general.row.wallpaperDim.title"), "壁纸 wallpaper")
+    row("providers", language.t("provider.custom.title"), "OAuth API Key 模型")
+    row("models", language.t("settings.models.title"), "可见性 隐藏 visibility")
+    for (const key of ["soul", "identity", "user", "memory"] as const) row("files", t(`settings.files.${key}`))
+    row("code", t("settings.code.agents"), "agent 智能体")
+    row("code", t("settings.code.permissions"))
+    for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
+    row("code", t("settings.code.mcp"), "MCP")
+    row("keys", t("settings.keys.send"), "发送键 回车 enter send keyboard")
+    for (const shortcut of workspaceShortcuts) row("keys", t(shortcut.label))
+    row("keys", t("settings.keys.commands"), "斜杠 slash")
+    row("advanced", t("settings.advanced.interface"), "V1 返回 回退 legacy")
+    return panes
+  }
+  const searching = () => query().trim().length > 0
+  const results = createMemo(() => findSettings(query(), entries()))
+  const visibleGroups = () => groups().map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !searching() || results().some((result) => result.section === item.value)),
+  })).filter((group) => group.items.length > 0)
+
+  function navigate(section: WorkspaceSettingsSection, title?: string) {
+    const focusResult = searching()
+    setQuery("")
+    props.onNavigate(section)
+    if (!focusResult) return
+    if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
+    focusFrame = requestAnimationFrame(() => {
+      focusFrame = undefined
+      const wanted = title && [...content.querySelectorAll<HTMLElement>(
+        ".gui-v2-settings-row-label, .gui-v2-settings-group-head h3, [data-settings-search-title]",
+      )].find((el) => (el.dataset.settingsSearchTitle ?? el.textContent?.trim()) === title)
+      const row = wanted && (wanted.closest<HTMLElement>('[data-component="settings-row"], [data-settings-search-title]') ?? wanted)
+      const focus = row && row.querySelector<HTMLElement>('input:not([hidden]):not(:disabled), select:not(:disabled), button:not(:disabled)')
+      const target = focus || row || content
+      if (target === row) target.tabIndex = -1
+      target.scrollIntoView({ block: "nearest" })
+      target.focus({ preventScroll: true })
+    })
+  }
   let pressedBackdrop = false
   onMount(() => {
     if (!dialog.open) dialog.showModal()
@@ -291,6 +353,31 @@ function SettingsDialog(
     >
       <header class="gui-v2-settings-head">
         <h2 id="gui-v2-settings-title">{language.t("settings.title")}</h2>
+        <label class="gui-v2-settings-search">
+          <Icon name="magnifying-glass" />
+          <input
+            type="search"
+            data-slot="settings-search"
+            aria-label={t("settings.search.label")}
+            placeholder={t("settings.search.label")}
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.isComposing || !searching()) return
+              if (event.key === "Escape") {
+                event.preventDefault()
+                setQuery("")
+              }
+              if (event.key === "Enter") {
+                const first = results()[0]
+                if (first) {
+                  event.preventDefault()
+                  navigate(first.section, first.row ? first.title : undefined)
+                }
+              }
+            }}
+          />
+        </label>
         <button
           type="button"
           class="gui-v2-settings-icon-button"
@@ -303,83 +390,114 @@ function SettingsDialog(
       </header>
       <div class="gui-v2-settings-layout">
         <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>
-          <For each={SETTINGS_SECTIONS.filter((item) => item.value !== "advanced" || props.onReturnToLegacy)}>
-            {(item) => (
-              <button
-                type="button"
-                data-section={item.value}
-                aria-current={props.section === item.value ? "page" : undefined}
-                onClick={() => props.onNavigate(item.value)}
-              >
-                <Icon name={item.icon} />
-                <span>{t(item.label)}</span>
-              </button>
+          <For each={visibleGroups()}>
+            {(group) => (
+              <section class="gui-v2-settings-nav-group" aria-label={t(group.title)}>
+                <h3>{t(group.title)}</h3>
+                <For each={group.items}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      data-section={item.value}
+                      aria-current={!searching() && props.section === item.value ? "page" : undefined}
+                      onClick={() => navigate(item.value)}
+                    >
+                      <Show when={item.icon === "bell"} fallback={<Icon name={item.icon === "bell" ? "bullet-list" : item.icon} />}>
+                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                          <path d="M4 14h12l-1.5-2V8.5a4.5 4.5 0 0 0-9 0V12L4 14Zm4 2a2 2 0 0 0 4 0M10 4V2.5" />
+                        </svg>
+                      </Show>
+                      <span>{t(item.label)}</span>
+                    </button>
+                  )}
+                </For>
+              </section>
             )}
           </For>
         </nav>
-        <section class="gui-v2-settings-content">
-          <Switch>
-            <Match when={props.section === "reminders"}>
-              <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(api) => <ReminderSettingsPanel api={api} />}
+        <section class="gui-v2-settings-content" ref={content} tabIndex={-1}>
+          <Show when={!searching()} fallback={
+            <div class="gui-v2-settings-search-results" data-slot="settings-search-results">
+              <h3>{t("settings.search.results")}</h3>
+              <Show when={results().length} fallback={<p class="gui-v2-settings-note" role="status">{t("settings.search.empty")}</p>}>
+                <ul aria-label={t("settings.search.results")}>
+                  <For each={results()}>
+                    {(result) => (
+                      <li>
+                        <button type="button" onClick={() => navigate(result.section, result.row ? result.title : undefined)}>
+                          <span>{result.title}</span>
+                          <Show when={result.row}><small>{result.pane}</small></Show>
+                        </button>
+                      </li>
+                    )}
+                  </For>
+                </ul>
               </Show>
-            </Match>
-            <Match when={props.section === "general"}>
-              <GeneralSection desktop={!!props.checkDesktopUpdate} />
-              <Show when={props.checkDesktopUpdate}>
-                <DesktopUpdateSettings
-                  checkDesktopUpdate={props.checkDesktopUpdate}
-                  installDesktopUpdate={props.installDesktopUpdate}
+            </div>
+          }>
+            <Switch>
+              <Match when={props.section === "reminders"}>
+                <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(api) => <ReminderSettingsPanel api={api} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "general"}>
+                <GeneralSection desktop={!!props.checkDesktopUpdate} />
+                <Show when={props.checkDesktopUpdate}>
+                  <DesktopUpdateSettings
+                    checkDesktopUpdate={props.checkDesktopUpdate}
+                    installDesktopUpdate={props.installDesktopUpdate}
+                  />
+                </Show>
+              </Match>
+              <Match when={props.section === "appearance"}>
+                <AppearanceSection />
+              </Match>
+              <Match when={props.section === "providers"}>
+                <ProvidersSection
+                  client={props.client}
+                  connectIntent={props.connectIntent}
+                  onConnectHandled={props.onConnectHandled}
                 />
-              </Show>
-            </Match>
-            <Match when={props.section === "appearance"}>
-              <AppearanceSection />
-            </Match>
-            <Match when={props.section === "providers"}>
-              <ProvidersSection
-                client={props.client}
-                connectIntent={props.connectIntent}
-                onConnectHandled={props.onConnectHandled}
-              />
-            </Match>
-            <Match when={props.section === "souls"}>
-              <SettingsSouls client={props.client!} />
-            </Match>
-            <Match when={props.section === "files"}>
-              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) => <SettingsFiles client={client} />}
-              </Show>
-            </Match>
-            <Match when={props.section === "keys"}>
-              <SettingsKeys client={props.client} />
-            </Match>
-            <Match when={props.section === "code"}>
-              <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                {(client) => <SettingsCode client={client} />}
-              </Show>
-            </Match>
-            <Match when={props.section === "models"}>
-              <ModelsSection client={props.client} />
-            </Match>
-            <Match when={props.section === "advanced" && props.onReturnToLegacy}>
-              <SettingsPanel title={t("settings.advanced.title")} slot="settings-advanced">
-                <SettingsGroup>
-                  <SettingsRow label={t("settings.advanced.interface")} hint={t("settings.advanced.interfaceDescription")}>
-                    <SettingsButton
-                      action="return-v1"
-                      onClick={() => {
-                        dialog.close()
-                        props.onReturnToLegacy?.()
-                      }}
-                    >
-                      {t("return")}
-                    </SettingsButton>
-                  </SettingsRow>
-                </SettingsGroup>
-              </SettingsPanel>
-            </Match>
-          </Switch>
+              </Match>
+              <Match when={props.section === "souls"}>
+                <SettingsSouls client={props.client!} />
+              </Match>
+              <Match when={props.section === "files"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsFiles client={client} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "keys"}>
+                <SettingsKeys client={props.client} />
+              </Match>
+              <Match when={props.section === "code"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsCode client={client} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "models"}>
+                <ModelsSection client={props.client} />
+              </Match>
+              <Match when={props.section === "advanced" && props.onReturnToLegacy}>
+                <SettingsPanel title={t("settings.advanced.title")} slot="settings-advanced">
+                  <SettingsGroup>
+                    <SettingsRow label={t("settings.advanced.interface")} hint={t("settings.advanced.interfaceDescription")}>
+                      <SettingsButton
+                        action="return-v1"
+                        onClick={() => {
+                          dialog.close()
+                          props.onReturnToLegacy?.()
+                        }}
+                      >
+                        {t("return")}
+                      </SettingsButton>
+                    </SettingsRow>
+                  </SettingsGroup>
+                </SettingsPanel>
+              </Match>
+            </Switch>
+          </Show>
         </section>
       </div>
     </dialog>
@@ -556,26 +674,15 @@ function GeneralSection(props: { desktop: boolean }) {
 
 function AppearanceSection() {
   const language = useLanguage()
-  onMount(() => workspaceSettingsActions.loadThemes())
   return (
     <SettingsPanel title={language.t("settings.general.section.appearance")} slot="settings-appearance">
-      <SettingsGroup>
-        <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
-          <SchemeStrip />
-        </SettingsRow>
-        <SettingsRow
+      <SettingsGroup title={language.t("settings.general.row.theme.title")}>
+        <WorkspaceThemeGallery
           label={language.t("settings.general.row.theme.title")}
           hint={language.t("settings.general.row.theme.description")}
-        >
-          <SettingsSelect
-            label={language.t("settings.general.row.theme.title")}
-            value={workspaceTheme().themeId}
-            options={workspaceTheme().themes.map((theme) => ({ value: theme.id, label: theme.name }))}
-            onChange={workspaceSettingsActions.setTheme}
-          />
-        </SettingsRow>
+        />
       </SettingsGroup>
-      <SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.wallpaper")}>
         <ImageRow
           label={language.t("settings.general.row.chatBackground.title")}
           value={workspaceAppearance().chatBackground}
@@ -604,6 +711,11 @@ function AppearanceSection() {
             />
             <output>{workspaceAppearance().wallpaperDim}%</output>
           </span>
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.other")}>
+        <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
+          <SchemeStrip />
         </SettingsRow>
       </SettingsGroup>
     </SettingsPanel>
