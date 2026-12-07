@@ -870,7 +870,7 @@ details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
 .reader-turn-tool {
   display: flex;
   flex: 1;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   padding: 2px 3px;
@@ -891,9 +891,14 @@ details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
   cursor: default;
 }
 
+.reader-turn-tool [data-component="icon"] {
+  color: var(--v2-icon-icon-muted);
+}
+
 .reader-turn-tool-mark {
-  flex: none;
+  display: inline-block;
   width: 12px;
+  margin-inline-end: 2px;
   color: var(--v2-state-fg-success);
   text-align: center;
 }

@@ -262,6 +262,10 @@
   line-height: 1.4;
 }
 
+.gui-v2-tool-head .session-reader-toggle > [data-component="icon"] {
+  color: var(--v2-icon-icon-muted);
+}
+
 .session-reader-tool-name {
   color: var(--v2-text-text-muted);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;

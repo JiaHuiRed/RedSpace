@@ -12,6 +12,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
+import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
@@ -440,6 +441,7 @@ function ToolFold(props: {
     <div class="session-reader-fold" data-slot="tool" data-part-id={props.part.id} data-status={status()}>
       <div class="gui-v2-tool-head">
         <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
+          <ToolGlyph tool={props.part.tool} />
           <span class="session-reader-tool-name">{props.part.tool}</span>
           <Show when={title()}>
             <span class="session-reader-tool-title">{title()}</span>

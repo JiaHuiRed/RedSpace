@@ -89,8 +89,15 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
 
   // From turn stats, opening a tool reveals its group, not the neighbouring group.
   await stats.locator("summary").click()
+  for (const [id, icon] of [["01_read", "glasses"], ["03_edit", "code-lines"], ["04_fail", "console"]]) {
+    const row = stats.locator(`[data-action="open-turn-tool"][data-part-id="prt_g_${id}"]`)
+    await expect(row.locator(`[data-tool-glyph="${icon}"] use`)).toHaveAttribute("href", `#redcode-icon-${icon}`)
+  }
+  const iconsOnly = process.env.REDCODE_E2E_CAPTURE_TOOL_ICONS === "1"
+  if (iconsOnly) await stats.screenshot({ path: info.outputPath("RedSpace-工具图标.png"), animations: "disabled" })
   await stats.locator('[data-action="open-turn-tool"][data-part-id="prt_g_02_read"]').click()
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(first.locator('[data-part-id="prt_g_02_read"] [data-tool-glyph="glasses"]')).toBeVisible()
   await expect(first.locator('[data-part-id="prt_g_02_read"] [data-slot="tool-output"]')).toContainText("reader-insights.ts")
   await expect(first.locator('[data-part-id="prt_g_04_fail"] [data-slot="tool-output"]')).toContainText("构建超时")
   await expect(groups.last().locator('[data-action="toggle-tool-group"]')).toHaveAttribute("aria-expanded", "false")

@@ -8,6 +8,7 @@ import type {
   ToolPart,
 } from "@redcode-ai/sdk/v2/client"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js"
 import {
   createReaderTurns,
@@ -1282,12 +1283,13 @@ export function ReaderTurnStats(props: {
                     title={readerText("turn.toolsTitle")}
                     onClick={() => props.onTool?.(tool.messageID, tool.id)}
                   >
-                    <span class="reader-turn-tool-mark" aria-hidden="true">
-                      {toolMark(tool.status)}
-                    </span>
+                    <ToolGlyph tool={tool.tool} />
                     <span class="reader-turn-tool-name">{tool.tool}</span>
                     <span class="reader-turn-tool-title">{tool.title}</span>
-                    <span class="reader-turn-tool-status">{readerText(toolKey(tool.status))}</span>
+                    <span class="reader-turn-tool-status">
+                      <span class="reader-turn-tool-mark" aria-hidden="true">{toolMark(tool.status)}</span>
+                      {readerText(toolKey(tool.status))}
+                    </span>
                   </button>
                 </li>
               )}
