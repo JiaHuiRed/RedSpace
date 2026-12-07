@@ -43,7 +43,7 @@ export function WorkbenchHome(props: {
   const [folderError, setFolderError] = createSignal(false)
   const projectMenuID = createUniqueId()
   const treeMenuID = createUniqueId()
-  const greeting = greetingFor(guiV2Locale, new Date().getHours())
+  const [greeting] = createSignal(greetingFor(guiV2Locale, new Date().getHours()))
   let region: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
   let choiceGeneration = 0
@@ -253,7 +253,7 @@ export function WorkbenchHome(props: {
       <section class="workbench-home-compose" aria-label={t("sessions.new")}>
         <header class="workbench-home-hero">
           <WordmarkV2 class="workbench-wordmark" />
-          <h1 data-slot="mode-title">{greeting}</h1>
+          <h1 data-slot="mode-title">{greeting()}</h1>
         </header>
         <Show
           when={draftKey()}

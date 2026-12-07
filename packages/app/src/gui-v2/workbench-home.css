@@ -59,6 +59,8 @@
 }
 .workbench-home-hero h1 {
   margin: 16px 0 0;
+  max-inline-size: min(36ch, 76%);
+  text-wrap: pretty;
   color: #f4dedc;
   font-family: Georgia, "Songti SC", "Noto Serif CJK SC", "Yu Mincho", serif;
   font-size: clamp(17px, 1.45vw, 23px);

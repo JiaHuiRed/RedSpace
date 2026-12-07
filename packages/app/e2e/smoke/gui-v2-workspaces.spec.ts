@@ -206,3 +206,18 @@ test("the home fits short windows and shows clear project and worktree controls"
     await page.screenshot({ path: info.outputPath("RedSpace-home-C-narrow.png"), animations: "disabled" })
   }
 })
+
+test("the Code home uses an evening greeting and keeps it while the view stays mounted", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await page.clock.setFixedTime(new Date(2026, 11, 7, 18, 0))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  const name = page.locator(".workbench-home-hero h1")
+  await expect(name).toHaveText(/^(晚上好|睡前记得|夜幕降临|忙了一天)/)
+  const phrase = await name.textContent()
+  await page.clock.setFixedTime(new Date(2026, 11, 7, 23, 0))
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(name).toHaveText(phrase!)
+  await page.reload()
+  await expect(name).not.toHaveText(phrase!)
+})

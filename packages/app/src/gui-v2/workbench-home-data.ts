@@ -1,3 +1,5 @@
+import { codeGreetings } from "@/i18n/code-greetings"
+import { codeGreetingKeys, greetingBucket } from "@/utils/greeting"
 import type {
   Event,
   OpencodeClient,
@@ -314,7 +316,13 @@ const LABELS = {
     folderError: "无法在这个目录建立工作区。",
     noProject: "还没有可用项目",
     noProjectHint: "打开一个 Git 项目或文件夹，第一句话会创建在它下面。",
-    greetings: ["早，今天先动哪一块？", "中午好，先吃饭。", "下午好，接着来。", "晚上好，收个尾？", "夜深了，慢慢来。"],
+    greetings: {
+      morning: "早，今天先动哪一块？",
+      noon: "中午好，先吃饭。",
+      afternoon: "下午好，接着来。",
+      evening: "晚上好，收个尾？",
+      night: "夜深了，慢慢来。",
+    },
     archiveTab: "已归档",
     archiveAction: "归档",
     restoreAction: "恢复",
@@ -374,13 +382,13 @@ const LABELS = {
     folderError: "Could not create a workspace in that folder.",
     noProject: "No project yet",
     noProjectHint: "Open a Git project or folder; your first message will be created there.",
-    greetings: [
-      "Morning. What should we pick up first?",
-      "Noon. Eat something first.",
-      "Afternoon. Let's keep going.",
-      "Evening. Shall we wrap this up?",
-      "Late night. Take it slow.",
-    ],
+    greetings: {
+      morning: "Morning. What should we pick up first?",
+      noon: "Noon. Eat something first.",
+      afternoon: "Afternoon. Let's keep going.",
+      evening: "Evening. Shall we wrap this up?",
+      night: "Late night. Take it slow.",
+    },
     archiveTab: "Archived",
     archiveAction: "Archive",
     restoreAction: "Restore",
@@ -440,13 +448,13 @@ const LABELS = {
     folderError: "このフォルダーではワークスペースを作れません。",
     noProject: "利用できるプロジェクトがありません",
     noProjectHint: "Git プロジェクトかフォルダーを開くと、最初のメッセージがその下に作成されます。",
-    greetings: [
-      "おはよう。今日はどれから始めますか？",
-      "お昼です。先にご飯を。",
-      "こんにちは。続きを進めましょう。",
-      "こんばんは。そろそろ締めますか？",
-      "夜も更けました。ゆっくりいきましょう。",
-    ],
+    greetings: {
+      morning: "おはよう。今日はどれから始めますか？",
+      noon: "お昼です。先にご飯を。",
+      afternoon: "こんにちは。続きを進めましょう。",
+      evening: "こんばんは。そろそろ締めますか？",
+      night: "夜も更けました。ゆっくりいきましょう。",
+    },
     archiveTab: "アーカイブ",
     archiveAction: "保管",
     restoreAction: "戻す",
@@ -503,17 +511,9 @@ export function intlLocale(locale: GuiV2Locale) {
   return locale === "zh" ? "zh-CN" : locale === "ja" ? "ja-JP" : "en-US"
 }
 
-export function greetingFor(locale: GuiV2Locale, hour: number) {
-  const labels = workbenchLabels(locale)
-  const index =
-    hour >= 5 && hour < 11
-      ? 0
-      : hour >= 11 && hour < 13
-        ? 1
-        : hour >= 13 && hour < 18
-          ? 2
-          : hour >= 18 && hour < 23
-            ? 3
-            : 4
-  return labels.greetings[index] ?? labels.greetings[0]
+export function greetingFor(locale: GuiV2Locale, hour: number, roll = Math.random()) {
+  const keys = codeGreetingKeys(hour)
+  const index = Math.floor(roll * (keys.length + 1))
+  if (index === keys.length) return workbenchLabels(locale).greetings[greetingBucket(hour)]
+  return codeGreetings[locale][keys[index] ?? keys[0]!]
 }
