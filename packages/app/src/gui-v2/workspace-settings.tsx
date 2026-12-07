@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
+import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import {
   setWorkspaceAppearanceState,
@@ -23,10 +24,12 @@ import { setWorkspaceKeybinds, workspaceShortcuts } from "./workspace-shortcuts"
 import { findSettings, type SettingSearchEntry } from "./workspace-settings-search"
 import { WorkspaceThemeGallery } from "./workspace-theme-gallery"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
+import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
+import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders" | "advanced" | "servers"
 
 const SETTINGS_GROUPS = [
   {
@@ -52,6 +55,7 @@ const SETTINGS_GROUPS = [
     title: "settings.advanced.title",
     items: [
       { value: "code", label: "settings.code.title", icon: "terminal" },
+      { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
       { value: "reminders", label: "settings.reminders", icon: "bell" },
       { value: "advanced", label: "settings.advanced.title", icon: "settings-gear" },
@@ -74,6 +78,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "models" ||
     value === "appearance" ||
     value === "general" ||
+    value === "servers" ||
     value === "reminders" ||
     value === "advanced"
   )
@@ -90,6 +95,12 @@ type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesk
 export function WorkspaceSettings(
   props: DesktopUpdates & {
     client?: OpencodeClient
+    // MCP 的即时连接作用于某个目录的运行实例；不传时走服务端默认实例。
+    directory?: string
+    // 应用版本：版本变化且开关开启时展示「新功能」。
+    appVersion?: string
+    // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
+    servers?: SettingsServersProps
     closeRail: () => void
     onReturnToLegacy?: () => void
   },
@@ -124,6 +135,7 @@ export function WorkspaceSettings(
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
+          <ReleaseHighlights version={props.appVersion} />
           <Show when={section()}>
             {(current) => (
               <SettingsDialog
@@ -131,6 +143,8 @@ export function WorkspaceSettings(
                 checkDesktopUpdate={props.checkDesktopUpdate}
                 installDesktopUpdate={props.installDesktopUpdate}
                 client={props.client}
+                directory={props.directory}
+                servers={props.servers}
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
@@ -148,6 +162,41 @@ export function WorkspaceSettings(
 // Mirrors the real V1 stores into module signals. Everything the always-visible
 // rail foot renders comes from those signals; only this bridge and the dialog
 // touch the contexts.
+// 应用版本变化且「新功能」开关开启时弹一次；读写的是 V1 同一份 highlights.v1，
+// 用户在 V1 看过的版本到 V2 不会再弹。
+function ReleaseHighlights(props: { version?: string }) {
+  const settings = useSettings()
+  const [controller, setController] = createSignal<ReturnType<typeof createReleaseHighlights>>()
+  createEffect(() => {
+    if (!props.version || !settings.ready()) return
+    const instance = createReleaseHighlights({
+      version: props.version,
+      enabled: () => settings.general.releaseNotes(),
+    })
+    setController(() => instance)
+    onCleanup(() => {
+      instance.dispose()
+      setController(undefined)
+    })
+  })
+  return (
+    <Show when={controller()}>
+      {(instance) => (
+        <Show when={instance().state() === "ready"}>
+          <ReleaseHighlightsDialog
+            notes={instance().notes()}
+            onDismiss={() => instance().dismiss()}
+            onDisable={() => {
+              settings.general.setReleaseNotes(false)
+              instance().disable()
+            }}
+          />
+        </Show>
+      )}
+    </Show>
+  )
+}
+
 function SettingsBridge() {
   const settings = useSettings()
   setWorkspaceKeybinds(settings.keybinds)
@@ -164,7 +213,18 @@ function SettingsBridge() {
       chatBackground: settings.appearance.chatBackground(),
       homeBackground: settings.appearance.homeBackground(),
       wallpaperDim: settings.appearance.wallpaperDim(),
+      fontSize: settings.appearance.fontSize(),
+      terminalFont: settings.appearance.terminalFont(),
     })
+  })
+
+  // The V1 settings store already publishes --font-family-sans/mono on the root,
+  // but its --font-size-* variables are not the px sizes used by the V2 sheets.
+  // Expose the scale once here so the gui-v2 CSS can size text relative to the
+  // same 14px baseline without duplicating the per-step table.
+  createEffect(() => {
+    if (typeof document === "undefined") return
+    document.documentElement.style.setProperty("--gui-v2-font-scale", String(settings.appearance.fontSize() / 14))
   })
 
   // The resolver reads the real store inside the caller's reactive scope, so
@@ -172,12 +232,26 @@ function SettingsBridge() {
   // saved image keeps its id and never borrows the global assistant avatar.
   onMount(() => {
     workspaceSettingsActions.notificationEnabled = (kind) => settings.notifications[kind]()
+    workspaceSettingsActions.soundFor = (kind) => {
+      switch (kind) {
+        case "agent":
+          return settings.sounds.agentEnabled() ? settings.sounds.agent() : undefined
+        case "permissions":
+          return settings.sounds.permissionsEnabled() ? settings.sounds.permissions() : undefined
+        case "errors":
+          return settings.sounds.errorsEnabled() ? settings.sounds.errors() : undefined
+      }
+    }
+    workspaceSettingsActions.playSound = (id) => {
+      void playSoundById(id)
+    }
     workspaceSettingsActions.setDisplayName = (value) => settings.userProfile.setDisplayName(value.trim())
     workspaceSettingsActions.setAvatar = (value) => settings.userProfile.setAvatar(value)
     workspaceSettingsActions.setSoulAvatar = (id, value) => {
       settings.personalization.setSoulAvatar(id, value)
       return true
     }
+    workspaceSettingsActions.soulAvatar = (id) => settings.personalization.soulAvatar(id)
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
     workspaceSettingsActions.setWallpaperDim = (value) => settings.appearance.setWallpaperDim(value)
@@ -194,10 +268,13 @@ function SettingsBridge() {
 
   onCleanup(() => {
     workspaceSettingsActions.notificationEnabled = () => false
+    workspaceSettingsActions.soundFor = () => undefined
+    workspaceSettingsActions.playSound = () => {}
     setWorkspaceAssistantResolver(undefined)
     workspaceSettingsActions.setDisplayName = () => {}
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
+    workspaceSettingsActions.soulAvatar = () => ""
     workspaceSettingsActions.setChatBackground = () => {}
     workspaceSettingsActions.setHomeBackground = () => {}
     workspaceSettingsActions.setWallpaperDim = () => {}
@@ -256,6 +333,8 @@ function SettingsDialog(
   props: DesktopUpdates & {
     section: WorkspaceSettingsSection
     client?: OpencodeClient
+    directory?: string
+    servers?: SettingsServersProps
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
@@ -273,7 +352,7 @@ function SettingsDialog(
   })
   const groups = () => SETTINGS_GROUPS.map((group) => ({
     title: group.title,
-    items: group.items.filter((item) => item.value !== "advanced" || props.onReturnToLegacy),
+    items: group.items.filter((item) => (item.value !== "advanced" || props.onReturnToLegacy) && (item.value !== "servers" || !!props.servers)),
   }))
   const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
     const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
@@ -285,12 +364,16 @@ function SettingsDialog(
     }
     row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
     row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
+    row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
     if (props.checkDesktopUpdate) {
       row("general", t("desktop.update.check"), "更新 update")
       for (const key of ["desktop.notify.general", "desktop.notify.approval", "desktop.notify.error"] as const) row("general", t(key))
     }
     row("appearance", language.t("settings.general.row.colorScheme.title"), "深色 浅色 dark light")
     row("appearance", language.t("settings.general.row.theme.title"), "配色 theme")
+    for (const key of ["uiFont", "font", "terminalFont", "fontSize"] as const) {
+      row("appearance", language.t(`settings.general.row.${key}.title`), "字体 font")
+    }
     row("appearance", language.t("settings.general.row.chatBackground.title"), "聊天 壁纸 wallpaper")
     row("appearance", language.t("settings.general.row.homeBackground.title"), "首页壁纸 首页 壁纸 wallpaper")
     row("appearance", language.t("settings.general.row.wallpaperDim.title"), "壁纸 wallpaper")
@@ -441,6 +524,11 @@ function SettingsDialog(
                   {(api) => <ReminderSettingsPanel api={api} />}
                 </Show>
               </Match>
+              <Match when={props.section === "servers"}>
+                <Show when={props.servers} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(servers) => <SettingsServers {...servers} />}
+                </Show>
+              </Match>
               <Match when={props.section === "general"}>
                 <GeneralSection desktop={!!props.checkDesktopUpdate} />
                 <Show when={props.checkDesktopUpdate}>
@@ -473,7 +561,7 @@ function SettingsDialog(
               </Match>
               <Match when={props.section === "code"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                  {(client) => <SettingsCode client={client} />}
+                  {(client) => <SettingsCode client={client} directory={props.directory} />}
                 </Show>
               </Match>
               <Match when={props.section === "models"}>
@@ -563,7 +651,8 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
 
 function GeneralSection(props: { desktop: boolean }) {
   const language = useLanguage()
-  const { notifications } = useSettings()
+  const settings = useSettings()
+  const { notifications } = settings
   const [error, setError] = createSignal<string>()
   let fileInput: HTMLInputElement | undefined
   const readAvatar = (file: File | undefined) => {
@@ -668,12 +757,27 @@ function GeneralSection(props: { desktop: boolean }) {
           </SettingsRow>
         </SettingsGroup>
       </Show>
+      <SettingsGroup>
+        <SettingsRow label={language.t("settings.general.row.releaseNotes.title")} hint={language.t("settings.general.row.releaseNotes.description")}>
+          <input
+            type="checkbox"
+            data-action="settings-release-notes"
+            aria-label={language.t("settings.general.row.releaseNotes.title")}
+            checked={settings.general.releaseNotes()}
+            onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <SoundsSection />
     </SettingsPanel>
   )
 }
 
+const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 20] as const
+
 function AppearanceSection() {
   const language = useLanguage()
+  const { appearance } = useSettings()
   return (
     <SettingsPanel title={language.t("settings.general.section.appearance")} slot="settings-appearance">
       <SettingsGroup title={language.t("settings.general.row.theme.title")}>
@@ -713,12 +817,171 @@ function AppearanceSection() {
           </span>
         </SettingsRow>
       </SettingsGroup>
+      <SettingsGroup>
+        {/* The V2 platform bridge exposes no font enumeration, so these rows take a
+            manual family name and treat an empty value as "system default" — the
+            same "" sentinel V1's setters persist. */}
+        <FontField
+          action="settings-ui-font"
+          title={language.t("settings.general.row.uiFont.title")}
+          description={language.t("settings.general.row.uiFont.description")}
+          value={appearance.uiFont()}
+          onInput={(value) => appearance.setUIFont(value)}
+        />
+        <FontField
+          action="settings-code-font"
+          title={language.t("settings.general.row.font.title")}
+          description={language.t("settings.general.row.font.description")}
+          value={appearance.font()}
+          onInput={(value) => appearance.setFont(value)}
+        />
+        <FontField
+          action="settings-terminal-font"
+          title={language.t("settings.general.row.terminalFont.title")}
+          description={language.t("settings.general.row.terminalFont.description")}
+          value={appearance.terminalFont()}
+          onInput={(value) => appearance.setTerminalFont(value)}
+        />
+        <SettingsRow label={language.t("settings.general.row.fontSize.title")} hint={language.t("settings.general.row.fontSize.description")}>
+          <select
+            class="gui-v2-settings-select"
+            data-action="settings-font-size"
+            aria-label={language.t("settings.general.row.fontSize.title")}
+            value={String(appearance.fontSize())}
+            onChange={(event) => appearance.setFontSize(Number(event.currentTarget.value))}
+          >
+            <For each={FONT_SIZES}>{(size) => <option value={String(size)}>{`${size}px`}</option>}</For>
+          </select>
+        </SettingsRow>
+      </SettingsGroup>
       <SettingsGroup title={t("settings.appearance.other")}>
         <SettingsRow label={language.t("settings.general.row.colorScheme.title")}>
           <SchemeStrip />
         </SettingsRow>
       </SettingsGroup>
     </SettingsPanel>
+  )
+}
+
+function FontField(props: {
+  action: string
+  title: string
+  description: string
+  value: string
+  onInput: (value: string) => void
+}) {
+  const language = useLanguage()
+  const fallback = () => language.t("settings.general.row.font.undefined")
+  return (
+    <div class="gui-v2-settings-field">
+      <span>{props.title}</span>
+      <div class="gui-v2-settings-font">
+        <input
+          type="text"
+          spellcheck={false}
+          autocomplete="off"
+          data-action={props.action}
+          aria-label={props.title}
+          placeholder={fallback()}
+          value={props.value}
+          onInput={(event) => props.onInput(event.currentTarget.value)}
+        />
+        <button
+          type="button"
+          class="gui-v2-settings-button"
+          data-action={`${props.action}-default`}
+          aria-label={`${language.t("common.default")}: ${props.title}`}
+          onClick={() => props.onInput("")}
+        >
+          {language.t("common.default")}
+        </button>
+      </div>
+      <small>{props.description}</small>
+    </div>
+  )
+}
+
+function SoundsSection() {
+  const language = useLanguage()
+  const { sounds } = useSettings()
+  const preview = (id: string) => workspaceSettingsActions.playSound(id)
+  return (
+    <div class="gui-v2-settings-sounds">
+      <h3>{language.t("settings.general.section.sounds")}</h3>
+      <SoundField
+        action="settings-sounds-agent"
+        title={language.t("settings.general.sounds.agent.title")}
+        description={language.t("settings.general.sounds.agent.description")}
+        enabled={sounds.agentEnabled()}
+        id={sounds.agent()}
+        onPick={(id) => {
+          sounds.setAgentEnabled(true)
+          sounds.setAgent(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setAgentEnabled(false)}
+      />
+      <SoundField
+        action="settings-sounds-permissions"
+        title={language.t("settings.general.sounds.permissions.title")}
+        description={language.t("settings.general.sounds.permissions.description")}
+        enabled={sounds.permissionsEnabled()}
+        id={sounds.permissions()}
+        onPick={(id) => {
+          sounds.setPermissionsEnabled(true)
+          sounds.setPermissions(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setPermissionsEnabled(false)}
+      />
+      <SoundField
+        action="settings-sounds-errors"
+        title={language.t("settings.general.sounds.errors.title")}
+        description={language.t("settings.general.sounds.errors.description")}
+        enabled={sounds.errorsEnabled()}
+        id={sounds.errors()}
+        onPick={(id) => {
+          sounds.setErrorsEnabled(true)
+          sounds.setErrors(id)
+          preview(id)
+        }}
+        onNone={() => sounds.setErrorsEnabled(false)}
+      />
+    </div>
+  )
+}
+
+function SoundField(props: {
+  action: string
+  title: string
+  description: string
+  enabled: boolean
+  id: string
+  onPick: (id: string) => void
+  onNone: () => void
+}) {
+  const language = useLanguage()
+  // A stored id from an older build may no longer exist; show "none" instead of
+  // a blank select so the row still reflects a valid state.
+  const current = () => (props.enabled && SOUND_OPTIONS.some((option) => option.id === props.id) ? props.id : "none")
+  return (
+    <label class="gui-v2-settings-field">
+      <span>{props.title}</span>
+      <select
+        class="gui-v2-settings-select"
+        data-action={props.action}
+        value={current()}
+        onChange={(event) => {
+          const id = event.currentTarget.value
+          if (id === "none") return props.onNone()
+          props.onPick(id)
+        }}
+      >
+        <option value="none">{language.t("sound.option.none")}</option>
+        <For each={SOUND_OPTIONS}>{(option) => <option value={option.id}>{language.t(option.label)}</option>}</For>
+      </select>
+      <small>{props.description}</small>
+    </label>
   )
 }
 

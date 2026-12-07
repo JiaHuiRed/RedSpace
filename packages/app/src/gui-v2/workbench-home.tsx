@@ -4,9 +4,12 @@ import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { RegisterHandoff } from "./handoff"
+import type { WorkspaceEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
 import { filterWorkspaceCatalog } from "./workspace-catalog"
 import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
+import { WorkbenchHomeBoard } from "./workbench-home-board"
+import { WorkbenchHomeImages } from "./workbench-home-images"
 import { WorkbenchUsage } from "./workbench-home-usage"
 import {
   directoryName,
@@ -26,7 +29,7 @@ export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTa
 export function WorkbenchHome(props: {
   client: OpencodeClient
   serverKey: string
-  eventSource?: import("./session-event-source").SessionEventSource
+  eventSource?: WorkspaceEventSource
   projects: WorkspaceEntry[]
   folderButton?: (label?: string) => JSX.Element
   resumeAction?: () => JSX.Element
@@ -320,6 +323,24 @@ export function WorkbenchHome(props: {
         <Show when={draftKey()}>{props.resumeAction?.()}</Show>
         <Show when={folderError()}>
           <p role="alert">{copy.folderError}</p>
+        </Show>
+        <Show when={project()}>
+          {(owner) => (
+            <Show when={owner().id !== "global" && usableDirectory(owner().directory)}>
+              <WorkbenchHomeBoard
+                client={props.client}
+                project={owner()}
+                eventSource={props.eventSource}
+                onUnauthorized={props.onUnauthorized}
+              />
+              <WorkbenchHomeImages
+                client={props.client}
+                projectID={owner().id}
+                directory={owner().directory}
+                onUnauthorized={props.onUnauthorized}
+              />
+            </Show>
+          )}
         </Show>
       </section>
       <Show when={project()}>

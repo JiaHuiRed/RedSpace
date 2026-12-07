@@ -1,0 +1,176 @@
+/* 设置里的服务器页：列表与表单。沿用 V2 设置面板的排版和主题变量，
+   只在行内增加健康状态、当前/默认标记与操作按钮，不另外做卡片。 */
+.gui-v2-servers-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gui-v2-servers-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-servers-row + .gui-v2-servers-row {
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-servers-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gui-v2-servers-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-ui);
+  line-height: 1.4;
+}
+
+.gui-v2-servers-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-servers-badge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.gui-v2-servers-badge[data-tone="current"] {
+  border-color: var(--v2-border-border-base);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-servers-url {
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, monospace);
+  font-size: var(--v2-type-meta);
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-servers-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 6px;
+  max-width: 58%;
+}
+
+.gui-v2-servers-health {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-end: 2px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  white-space: nowrap;
+}
+
+.gui-v2-servers-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--v2-border-border-base);
+}
+
+.gui-v2-servers-health[data-health="online"] .gui-v2-servers-dot {
+  background: var(--v2-state-fg-success, #0a7a32);
+}
+
+.gui-v2-servers-health[data-health="offline"] {
+  color: var(--v2-state-fg-danger, #b42318);
+}
+
+.gui-v2-servers-health[data-health="offline"] .gui-v2-servers-dot {
+  background: var(--v2-state-fg-danger, #b42318);
+}
+
+.gui-v2-servers-add {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.gui-v2-servers-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-servers-form h3 {
+  margin: 0;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+}
+
+.gui-v2-servers-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gui-v2-servers-credentials {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gui-v2-servers-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gui-v2-settings-button[data-tone="danger"] {
+  color: var(--v2-state-fg-danger, #b42318);
+}
+
+.gui-v2-servers-form [data-action="server-url"] {
+  font-family: var(--v2-workbench-font-mono, ui-monospace, monospace);
+}
+
+@media (max-width: 560px) {
+  .gui-v2-servers-row {
+    flex-direction: column;
+  }
+
+  .gui-v2-servers-actions {
+    justify-content: flex-start;
+    max-width: none;
+  }
+
+  .gui-v2-servers-credentials {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

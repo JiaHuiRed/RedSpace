@@ -8,11 +8,13 @@
     --v2-radius-card: 12px;
     --v2-radius-panel: 18px;
     --v2-radius-pill: 999px;
-    --v2-type-meta: 11px;
-    --v2-type-secondary: 12px;
-    --v2-type-ui: 13px;
-    --v2-type-reading: 15px;
-    --v2-type-title: 20px;
+    --v2-type-meta: calc(11px * var(--gui-v2-font-scale, 1));
+    --v2-type-secondary: calc(12px * var(--gui-v2-font-scale, 1));
+    --v2-type-ui: calc(13px * var(--gui-v2-font-scale, 1));
+    --v2-type-reading: calc(15px * var(--gui-v2-font-scale, 1));
+    --v2-type-title: calc(20px * var(--gui-v2-font-scale, 1));
+    --v2-workbench-font-sans: var(--font-family-sans);
+    --v2-workbench-font-mono: var(--font-family-mono);
 
     /* ── Background ── */
     --v2-background-bg-base: var(--v2-grey-100);

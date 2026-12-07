@@ -71,13 +71,15 @@ test("general and appearance share settings rows while preserving name and appea
   const general = modal.locator('[data-slot="settings-general"]')
   const appearance = modal.locator('[data-slot="settings-appearance"]')
   const rows = '[data-component="settings-row"]'
-  await expect(general.locator(rows)).toHaveCount(2)
+  await expect(general.locator(rows)).toHaveCount(3)
+  await expect(general.locator('[data-action="settings-release-notes"]')).toBeVisible()
   await general.getByRole("textbox").fill("横竖都清楚")
   if (process.env.REDCODE_E2E_CAPTURE_SETTINGS === "1") {
     await modal.screenshot({ path: info.outputPath("RedSpace-settings-dark.png"), animations: "disabled" })
   }
   await modal.locator('[data-section="appearance"]').click()
-  await expect(appearance.locator(rows)).toHaveCount(4)
+  await expect(appearance.locator(rows)).toHaveCount(5)
+  await expect(appearance.locator('[data-action="settings-font-size"]')).toBeVisible()
   await expect(appearance.locator('[data-theme-choice="oc-2"]')).toBeVisible()
   await expect(appearance.getByRole("slider")).toBeVisible()
   const light = appearance.locator('button[data-value="light"]')

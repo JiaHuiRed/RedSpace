@@ -22,6 +22,7 @@ import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
+import { ChatCompanionTools } from "./chat-companion-tools"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
@@ -355,17 +356,32 @@ export function WorkspaceSessions(props: {
           </h1>
           <Show when={session()} keyed>
             {(row) => (
-              <SessionMenu
-                client={props.client}
-                directory={row.directory}
-                session={row}
-                onRenamed={(title) => applyTitle(row.id, title)}
-                onDeleted={() => {
-                  recent = undefined
-                  if (!mounted || location.hash !== workspaceHref(props.mode, props.owner.id, row.id)) return
-                  location.hash = workspaceHref(props.mode, props.owner.id)
-                }}
-              />
+              <>
+                <SessionMenu
+                  client={props.client}
+                  directory={row.directory}
+                  session={row}
+                  onRenamed={(title) => applyTitle(row.id, title)}
+                  onDeleted={() => {
+                    recent = undefined
+                    if (!mounted || location.hash !== workspaceHref(props.mode, props.owner.id, row.id)) return
+                    location.hash = workspaceHref(props.mode, props.owner.id)
+                  }}
+                />
+                {/* 微信接力与梦境日记只属于 Chat 伙伴会话；其余判断在组件内。 */}
+                <Show when={props.mode === "chat" && row.companionID}>
+                  <ChatCompanionTools
+                    client={props.client}
+                    directory={row.directory}
+                    sessionID={row.id}
+                    companionID={row.companionID!}
+                    session={row}
+                    model={
+                      row.model ? { providerID: row.model.providerID, modelID: row.model.id } : undefined
+                    }
+                  />
+                </Show>
+              </>
             )}
           </Show>
         </div>

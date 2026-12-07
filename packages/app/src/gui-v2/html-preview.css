@@ -93,7 +93,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   line-height: 1.5;
   text-overflow: ellipsis;

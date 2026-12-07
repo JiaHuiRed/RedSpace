@@ -354,6 +354,7 @@
 /* ---------- 右侧会话/计划胶囊 ---------- */
 
 [data-component="reader-capsules"] {
+  /* 面板里的文字随字号缩放，框子跟着长；宽度写死时五个页签会被压到互相重叠。 */
   --reader-capsules-width: 320px;
   display: flex;
   flex: 0 0 auto;
@@ -713,7 +714,7 @@
   padding: 4px 6px;
   border-radius: var(--v2-radius-badge);
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   line-height: 1.5;
   cursor: pointer;
@@ -733,7 +734,7 @@
   border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-01);
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   line-height: 1.55;
   overflow: auto;
@@ -1037,7 +1038,7 @@ details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
 .reader-turn-tool-name {
   flex: none;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
 }
 

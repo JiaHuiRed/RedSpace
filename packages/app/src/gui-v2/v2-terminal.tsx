@@ -3,9 +3,18 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
+import { terminalFontFamily } from "@/context/settings"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
+import { workspaceAppearance } from "./workspace-settings-state"
 import { t } from "./strings"
 import "./v2-terminal.css"
+
+// Terminal text follows the same appearance settings as the rest of the shell:
+// 13px is the V2 base, scaled by fontSize/14, and the family goes through the
+// same terminalFontFamily() helper as the V1 terminal.
+const TERMINAL_BASE_FONT_SIZE = 13
+const terminalFontSize = () => Math.round(TERMINAL_BASE_FONT_SIZE * (workspaceAppearance().fontSize / 14) * 10) / 10
+const terminalFont = () => terminalFontFamily(workspaceAppearance().terminalFont)
 
 let ghostty:
   | Promise<{
@@ -138,7 +147,8 @@ export function V2Terminal(props: {
       const next = new mod.Terminal({
         cursorBlink: true,
         cursorStyle: "bar",
-        fontSize: 13,
+        fontSize: terminalFontSize(),
+        fontFamily: terminalFont(),
         allowTransparency: false,
         convertEol: false,
         scrollback: 10_000,
@@ -171,6 +181,21 @@ export function V2Terminal(props: {
     const frame = requestAnimationFrame(() => fit?.fit())
     onCleanup(() => cancelAnimationFrame(frame))
   })
+  // Appearance changes arrive from the always-mounted settings rail, so apply
+  // them to the live terminal instead of waiting for a reopen.
+  createEffect(
+    on(
+      () => [workspaceAppearance().fontSize, workspaceAppearance().terminalFont] as const,
+      () => {
+        if (!term) return
+        term.setOption("fontSize", terminalFontSize())
+        term.setOption("fontFamily", terminalFont())
+        const frame = requestAnimationFrame(() => fit?.fit())
+        onCleanup(() => cancelAnimationFrame(frame))
+      },
+      { defer: true },
+    ),
+  )
   // Explicit reopening returns the PTY to keyboard use. Returning to Code
   // after navigation only reveals it; it should not take the new view's focus.
   createEffect(

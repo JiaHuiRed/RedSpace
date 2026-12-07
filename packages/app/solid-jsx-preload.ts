@@ -11,6 +11,8 @@
 // 残留成运行时导入，引发 "Export named 'X' not found"（context 套件 10 fail /
 // 8 error 的根因，已反证）。类型消除必须留给 bun 自己的 TS 转译。
 import { plugin } from "bun"
+import { readdir } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { transformAsync } from "@babel/core"
 import solid from "babel-preset-solid"
 
@@ -18,7 +20,16 @@ plugin({
   name: "solid-jsx",
   setup(build) {
     build.onLoad({ filter: /\.tsx$/ }, async (args) => {
-      const source = await Bun.file(args.path).text()
+      let source = await Bun.file(args.path).text()
+      if (source.includes('import.meta.glob<{ default: DesktopTheme }>("./themes/*.json")')) {
+        // Mirror Vite's lazy catalog so settings tests can render the actual theme gallery.
+        const names = (await readdir(join(dirname(args.path), "themes"))).filter((name) => name.endsWith(".json"))
+        const entries = names.map((name) => {
+          const path = JSON.stringify("./themes/" + name)
+          return `${path}: () => import(${path})`
+        })
+        source = source.replace('import.meta.glob<{ default: DesktopTheme }>("./themes/*.json")', `({ ${entries.join(", ")} })`)
+      }
       const result = await transformAsync(source, {
         filename: args.path,
         presets: [[solid, {}]],

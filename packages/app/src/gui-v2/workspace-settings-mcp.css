@@ -1,0 +1,18 @@
+/* MCP 运行时状态：错误横幅嵌在设置行容器顶部，与行共用外框。 */
+.gui-v2-settings-mcp-error {
+  margin: 0;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  color: var(--v2-state-fg-danger);
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+}
+
+.gui-v2-settings-row[data-mcp-status="connected"] .gui-v2-settings-row-value {
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-settings-row[data-mcp-status="failed"] .gui-v2-settings-row-value,
+.gui-v2-settings-row[data-mcp-status="needs_client_registration"] .gui-v2-settings-row-value {
+  color: var(--v2-state-fg-danger);
+}

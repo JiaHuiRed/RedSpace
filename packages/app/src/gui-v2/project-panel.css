@@ -242,7 +242,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -315,7 +315,7 @@
   padding: 10px 12px;
   overflow: auto;
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-secondary);
   line-height: 1.5;
   tab-size: 2;
@@ -389,7 +389,7 @@
 
 .gui-v2-project-counts {
   flex: none;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   white-space: nowrap;
 }

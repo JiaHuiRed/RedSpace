@@ -1,0 +1,168 @@
+/*
+ * GUI V2 技能面板：入口在输入框工具条，面板向输入区上方弹出。
+ * 只用 V2 token 和 gui-v2- 前缀的类名，不改现有旧 CSS。
+ */
+.gui-v2-skill-deck {
+  position: relative;
+  display: inline-flex;
+}
+
+.gui-v2-skill-deck-trigger {
+  min-height: 30px;
+  padding: 3px 10px;
+  border-radius: var(--v2-radius-pill);
+}
+
+.gui-v2-skill-deck-panel {
+  position: absolute;
+  z-index: 30;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(55vh, 420px);
+  padding: 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: var(--v2-elevation-floating);
+  overflow-y: auto;
+}
+
+.gui-v2-skill-deck-search {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-skill-deck-search:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -1px;
+}
+
+.gui-v2-skill-deck-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.gui-v2-skill-deck-filter {
+  padding: 3px 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: var(--v2-type-meta);
+  cursor: pointer;
+}
+
+.gui-v2-skill-deck-filter[aria-pressed="true"] {
+  border-color: var(--v2-border-border-focus);
+  background: var(--v2-background-bg-layer-03);
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-skill-deck-loaded,
+.gui-v2-skill-deck-hint,
+.gui-v2-skill-deck-empty {
+  margin: 0;
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-skill-deck-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gui-v2-skill-deck-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-skill-deck-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.gui-v2-skill-deck-copy strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--v2-type-secondary);
+  font-weight: 600;
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-skill-deck-copy p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--v2-type-meta);
+  line-height: 1.45;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-skill-deck-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.gui-v2-skill-deck-star,
+.gui-v2-skill-deck-insert {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-meta);
+  cursor: pointer;
+}
+
+.gui-v2-skill-deck-star[aria-pressed="true"] {
+  color: var(--v2-state-fg-warning, #dfb27e);
+}
+
+.gui-v2-skill-deck-insert {
+  border-color: var(--v2-border-border-focus);
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-skill-deck-star:hover,
+.gui-v2-skill-deck-insert:hover:not(:disabled) {
+  background: var(--v2-background-bg-layer-03);
+}
+
+.gui-v2-skill-deck-insert:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gui-v2-skill-deck-star:focus-visible,
+.gui-v2-skill-deck-insert:focus-visible,
+.gui-v2-skill-deck-filter:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}

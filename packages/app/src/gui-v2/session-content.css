@@ -220,7 +220,7 @@ button.gui-v2-byline-avatar {
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-badge);
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-secondary);
 }
 
@@ -237,7 +237,7 @@ button.gui-v2-byline-avatar {
 .session-reader-text[data-markdown] [data-component="markdown"] pre code {
   display: block;
   padding: 10px 12px;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-secondary);
   line-height: 1.55;
 }

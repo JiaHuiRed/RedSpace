@@ -1,7 +1,7 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
-import { LanguageProvider } from "@/context/language"
+import { LanguageProvider, useLanguage } from "@/context/language"
 import { PlatformProvider } from "@/context/platform"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
@@ -9,6 +9,7 @@ import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEn
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { MusicIcon, musicLabels } from "./music-panel"
 import { WorkspaceSettings } from "./workspace-settings"
+import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
 import { t } from "./strings"
@@ -29,9 +30,15 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   owner?: WorkspaceEntry
   sessionID?: string
   client?: OpencodeClient
+  // The directory the shell is currently working in; settings act on its instance.
+  directory?: string
   retitled?: { id: string; title: string }
   // 近期列表的版本：草稿首发转入真实会话后由外壳递增；普通会话间切换不变，不重取列表。
   version?: number
+  // 应用版本，供设置里的「新功能」提示判断。
+  appVersion?: string
+  // 服务器列表与真实切换（桌面宿主提供）。
+  servers?: SettingsServersProps
 }
 
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
@@ -176,6 +183,7 @@ export function WorkspaceRail(props: RailProps) {
 }
 
 function RailBody(props: RailProps) {
+  const language = useLanguage()
   const [choosing, setChoosing] = createSignal(false)
   const [browseID, setBrowseID] = createSignal<string>()
   // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
@@ -366,6 +374,20 @@ function RailBody(props: RailProps) {
                   <MusicIcon name="music" />
                   <span class="gui-v2-rail-label">{musicLabels.music}</span>
                 </button>
+                <button
+                  type="button"
+                  class="gui-v2-rail-control"
+                  data-action="rail-flight"
+                  aria-label={language.t("flightRecorder.global.title")}
+                  title={language.t("flightRecorder.global.title")}
+                  onClick={() => {
+                    if (narrow() && props.expanded) close()
+                    window.dispatchEvent(new Event("gui-v2:open-flight-recorder"))
+                  }}
+                >
+                  <Icon name="dot-grid" />
+                  <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
+                </button>
               </section>
               <div class="gui-v2-rail-section" id="gui-v2-rail-history">
                 <h2 tabindex="-1" ref={historyHeading}>
@@ -430,6 +452,9 @@ function RailBody(props: RailProps) {
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
+          directory={props.directory}
+          appVersion={props.appVersion}
+          servers={props.servers}
           closeRail={() => {
             if (narrow() && props.expanded) close()
           }}

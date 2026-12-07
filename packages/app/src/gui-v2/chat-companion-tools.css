@@ -1,0 +1,296 @@
+/*
+ * Chat 标题栏的伙伴工具：⋯ 菜单、微信接力弹层与梦境日记弹层。
+ * 只补这一组控件；按钮与弹层沿用 gui-v2 的 v2 主题 token。
+ */
+.gui-v2-chat-tools {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.gui-v2-chat-tools-trigger {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted, rgba(0, 0, 0, 0.55));
+  font-size: var(--v2-type-reading);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gui-v2-chat-tools-trigger:hover,
+.gui-v2-chat-tools-trigger[aria-expanded="true"] {
+  background: var(--v2-overlay-simple-overlay-hover, rgba(0, 0, 0, 0.06));
+  color: var(--v2-text-text-base, inherit);
+}
+
+.gui-v2-chat-tools-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--v2-border-border-base, rgba(0, 0, 0, 0.12));
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01, #fff);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+}
+
+.gui-v2-chat-tools-menu button {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.gui-v2-chat-tools-menu button:hover {
+  background: var(--v2-overlay-simple-overlay-hover, rgba(0, 0, 0, 0.06));
+}
+
+.gui-v2-chat-tool-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 32px));
+  padding: 0;
+  border: 1px solid var(--v2-border-border-base, rgba(0, 0, 0, 0.12));
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01, #fff);
+  color: var(--v2-text-text-base, inherit);
+  box-shadow: 0 24px 80px #0006;
+}
+
+.gui-v2-chat-tool-dialog::backdrop {
+  background: color-mix(in srgb, #14121d 62%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.gui-v2-chat-tool-card {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.gui-v2-chat-tool-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--v2-border-border-muted, rgba(0, 0, 0, 0.08));
+}
+
+.gui-v2-chat-tool-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+}
+
+.gui-v2-chat-tool-close {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font-size: var(--v2-type-reading);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gui-v2-chat-tool-close:hover {
+  background: var(--v2-overlay-simple-overlay-hover, rgba(0, 0, 0, 0.06));
+}
+
+.gui-v2-chat-tool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  font-size: var(--v2-type-ui);
+}
+
+.gui-v2-chat-tool-description,
+.gui-v2-chat-tool-note {
+  margin: 0;
+  color: var(--v2-text-text-muted, rgba(0, 0, 0, 0.55));
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-chat-tool-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.gui-v2-chat-tool-stack p {
+  margin: 0;
+}
+
+.gui-v2-chat-tool-center {
+  align-items: center;
+}
+
+.gui-v2-chat-tool-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gui-v2-chat-tool-qr {
+  width: 240px;
+  height: 240px;
+  padding: 8px;
+  border-radius: var(--v2-radius-control);
+  background: #fff;
+}
+
+.gui-v2-chat-tool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-chat-tool-field input {
+  padding: 6px 8px;
+  border: 1px solid var(--v2-border-border-base, rgba(0, 0, 0, 0.16));
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.gui-v2-chat-tool-error {
+  color: var(--v2-state-fg-danger, #b42318);
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-dream-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gui-v2-dream-settings {
+  font-size: var(--v2-type-secondary);
+  color: var(--v2-text-text-muted, rgba(0, 0, 0, 0.55));
+}
+
+.gui-v2-dream-settings summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.gui-v2-dream-settings-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gui-v2-dream-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gui-v2-dream-field select,
+.gui-v2-dream-nav select {
+  min-width: 0;
+  max-width: 16rem;
+  padding: 4px 8px;
+  border: 1px solid var(--v2-border-border-base, rgba(0, 0, 0, 0.16));
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-dream-reader {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gui-v2-dream-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gui-v2-dream-nav-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.gui-v2-dream-nav-actions button {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  cursor: pointer;
+}
+
+.gui-v2-dream-nav-actions button:hover {
+  background: var(--v2-overlay-simple-overlay-hover, rgba(0, 0, 0, 0.06));
+}
+
+.gui-v2-dream-nav-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: transparent;
+}
+
+.gui-v2-dream-stamp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gui-v2-dream-stamp-row [data-slot="dream-diary-date"] {
+  font-weight: 500;
+}
+
+.gui-v2-dream-stamp-row [data-slot="dream-diary-position"] {
+  color: var(--v2-text-text-muted, rgba(0, 0, 0, 0.55));
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-dream-entry {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--v2-border-border-base, rgba(0, 0, 0, 0.12));
+  border-radius: var(--v2-radius-card);
+}
+
+.gui-v2-dream-markdown {
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}

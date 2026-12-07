@@ -69,7 +69,7 @@
 .session-controls-name {
   min-width: 0;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   overflow-wrap: anywhere;
 }
@@ -110,7 +110,7 @@
   border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-layer-02);
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   overflow-wrap: anywhere;
 }
@@ -157,7 +157,7 @@
   border-radius: var(--v2-radius-control);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
   line-height: 1.5;
   tab-size: 2;

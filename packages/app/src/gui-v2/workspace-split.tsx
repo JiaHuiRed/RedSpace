@@ -20,21 +20,41 @@ import "./workspace-split.css"
 
 const HtmlPreview = lazy(() => import("./html-preview").then((m) => ({ default: m.HtmlPreviewPane })))
 const ChildSession = lazy(() => import("./child-session").then((m) => ({ default: m.ChildSessionPane })))
+const FlightRecorderPane = lazy(() =>
+  import("./flight-recorder-pane").then((m) => ({ default: m.FlightRecorderPane })),
+)
 
 type ChildTarget = { directory: string; parentID: string; childID: string; source: SessionEventSource; title?: string }
-type Pane = ({ kind: "child" } & ChildTarget) | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
+type Pane =
+  | ({ kind: "child" } & ChildTarget)
+  | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
+  | { kind: "flight" }
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
   child(target: ChildTarget): void
   isOpen?: () => boolean
+  flight?: () => void
 }>()
 
 const labels = {
-  en: { browser: "HTML preview", child: "Subagent", close: "Close side pane", resize: "Side pane width" },
-  zh: { browser: "网页预览", child: "子代理", close: "关闭右栏", resize: "右栏宽度" },
+  en: {
+    browser: "HTML preview",
+    child: "Subagent",
+    flight: "Flight recorder",
+    close: "Close side pane",
+    resize: "Side pane width",
+  },
+  zh: {
+    browser: "网页预览",
+    child: "子代理",
+    flight: "飞行记录仪",
+    close: "关闭右栏",
+    resize: "右栏宽度",
+  },
   ja: {
     browser: "HTML プレビュー",
     child: "サブエージェント",
+    flight: "フライト記録計",
     close: "サイドパネルを閉じる",
     resize: "サイドパネルの幅",
   },
@@ -47,6 +67,8 @@ export function WorkspaceSplit(props: {
   directory?: string
   scope: string
   networkGeneration?: number
+  // 飞行记录仪点记录后跳到真实目录里的会话；由外壳决定怎么导航。
+  onOpenSession?: (directory: string, sessionID: string) => void
   preserve(change: () => void): void
 }) {
   const [pane, setPane] = createSignal<Pane>()
@@ -65,6 +87,7 @@ export function WorkspaceSplit(props: {
     const value = pane()
     return value?.kind === "html" ? value : undefined
   }
+  const activeFlight = () => pane()?.kind === "flight"
   const show = (value: Pane) => {
     if (!props.client) return
     const focused = document.activeElement
@@ -82,7 +105,13 @@ export function WorkspaceSplit(props: {
   }
   onMount(() => {
     window.addEventListener("gui-v2:open-browser", sidebar)
-    onCleanup(() => window.removeEventListener("gui-v2:open-browser", sidebar))
+    // 飞行记录仪是项目级的，入口在外壳别处（侧栏按钮），经事件落到右栏。
+    const flight = () => show({ kind: "flight" })
+    window.addEventListener("gui-v2:open-flight-recorder", flight)
+    onCleanup(() => {
+      window.removeEventListener("gui-v2:open-browser", sidebar)
+      window.removeEventListener("gui-v2:open-flight-recorder", flight)
+    })
   })
   createEffect(
     on(
@@ -103,7 +132,9 @@ export function WorkspaceSplit(props: {
       [() => props.scope, () => props.client],
       () => {
         opener = undefined
-        setPane(undefined)
+        // 子会话与 HTML 预览属于旧上下文，切 scope 就关；飞行记录仪按当前目录
+        // 自己重取，首页目标从空加载成具体值时不该把刚打开的面板关掉。
+        setPane((value) => (value?.kind === "flight" ? value : undefined))
       },
       { defer: true },
     ),
@@ -115,6 +146,7 @@ export function WorkspaceSplit(props: {
         html: (directory, target) => show({ kind: "html", directory, target }),
         child: (target) => show({ kind: "child", ...target }),
         isOpen: () => !!pane(),
+        flight: () => show({ kind: "flight" }),
       }}
     >
       <div
@@ -126,7 +158,11 @@ export function WorkspaceSplit(props: {
       >
         {props.children}
         <Show when={pane() && props.client}>
-          <aside class="gui-v2-side" ref={aside} aria-label={activeChild() ? labels.child : labels.browser}>
+          <aside
+            class="gui-v2-side"
+            ref={aside}
+            aria-label={activeChild() ? labels.child : activeFlight() ? labels.flight : labels.browser}
+          >
             <ResizeHandle
               direction={stacked() ? "vertical" : "horizontal"}
               edge="start"
@@ -141,6 +177,21 @@ export function WorkspaceSplit(props: {
               <header class="gui-v2-side-title">
                 <b>{labels.child}</b>
                 <span>{activeChild()?.title}</span>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="close-side-pane"
+                  aria-label={labels.close}
+                  title={labels.close}
+                  onClick={close}
+                >
+                  <Icon name="close-small" />
+                </button>
+              </header>
+            </Show>
+            <Show when={activeFlight()}>
+              <header class="gui-v2-side-title">
+                <b>{labels.flight}</b>
                 <button
                   type="button"
                   class="gui-v2-button"
@@ -173,6 +224,17 @@ export function WorkspaceSplit(props: {
                     onClose={close}
                   />
                 )}
+              </Show>
+              <Show when={activeFlight()}>
+                <FlightRecorderPane
+                  client={props.client!}
+                  directory={props.directory ?? ""}
+                  onClose={close}
+                  onOpenSession={(directory, sessionID) => {
+                    close()
+                    props.onOpenSession?.(directory, sessionID)
+                  }}
+                />
               </Show>
             </Suspense>
           </aside>

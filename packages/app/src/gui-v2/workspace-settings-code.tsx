@@ -3,6 +3,7 @@
 import { createResource, createSignal, For, Show } from "solid-js"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
+import { SettingsMcpGroup } from "./workspace-settings-mcp"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
 
 async function readConfig(client: OpencodeClient) {
@@ -10,7 +11,7 @@ async function readConfig(client: OpencodeClient) {
   return (data ?? {}) as Config
 }
 
-export function SettingsCode(props: { client: OpencodeClient }) {
+export function SettingsCode(props: { client: OpencodeClient; directory?: string }) {
   const [config, { refetch }] = createResource(() => readConfig(props.client))
   const [agents] = createResource(() => props.client.app.agents({}, { throwOnError: true }))
   const [busy, setBusy] = createSignal<string>()
@@ -99,38 +100,13 @@ export function SettingsCode(props: { client: OpencodeClient }) {
         </For>
       </SettingsGroup>
 
-      <SettingsGroup title={t("settings.code.mcp")} description={t("settings.code.mcp.hint")}>
-        <Show
-          when={mcpEntries().length > 0}
-          fallback={<p class="gui-v2-settings-empty">{t("settings.code.mcp.empty")}</p>}
-        >
-          <For each={mcpEntries()}>
-            {([name, entry]) => (
-              <SettingsRow
-                label={name}
-                item={{ "data-mcp": name }}
-                hint={"type" in (entry as object) ? String((entry as { type?: string }).type ?? "") : undefined}
-                value={
-                  (entry as { enabled?: boolean }).enabled !== false
-                    ? t("settings.code.mcp.enabled")
-                    : t("settings.code.mcp.disabled")
-                }
-              >
-                <SettingsButton
-                  action="toggle-mcp"
-                  tone={(entry as { enabled?: boolean }).enabled !== false ? "quiet" : "default"}
-                  disabled={!!busy()}
-                  onClick={() => void write("mcp", { mcp: { [name]: { enabled: entry.enabled === false } } })}
-                >
-                  {(entry as { enabled?: boolean }).enabled !== false
-                    ? t("settings.code.mcp.disable")
-                    : t("settings.code.mcp.enable")}
-                </SettingsButton>
-              </SettingsRow>
-            )}
-          </For>
-        </Show>
-      </SettingsGroup>
+      <SettingsMcpGroup
+        client={props.client}
+        directory={props.directory}
+        entries={mcpEntries()}
+        busy={!!busy()}
+        onToggleConfig={(name, enabled) => void write("mcp", { mcp: { [name]: { enabled } } })}
+      />
     </SettingsPanel>
   )
 }

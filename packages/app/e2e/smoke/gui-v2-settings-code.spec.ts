@@ -101,6 +101,66 @@ test("the code settings page lists agents, edits permissions and toggles MCP", a
   expect(calls[2]!.body).toEqual({ default_agent: "plan" })
 })
 
+test("MCP connect and disconnect act on the current directory and trust only the reported status", async ({
+  page,
+}) => {
+  const actions: { path: string; directory: string | null }[] = []
+  const reads: Array<string | null> = []
+  let status: Record<string, { status: string; error?: string }> = {
+    "ctx-local": { status: "failed", error: "spawn EADDRINUSE" },
+  }
+  await mockRedCodeServer(page, {
+    provider: fixture.provider,
+    directory: fixture.directory,
+    project: fixture.project,
+    sessions: fixture.sessions,
+    pageMessages: () => ({ items: [] }),
+  })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/global/config",
+    (route) =>
+      json(route, { mcp: { "ctx-local": { type: "local", enabled: true, command: ["node", "server.js"] } } }),
+  )
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/mcp",
+    (route) => {
+      reads.push(new URL(route.request().url()).searchParams.get("directory"))
+      return json(route, status)
+    },
+  )
+  for (const action of ["connect", "disconnect"]) {
+    await page.route(
+      (url) => url.port === PORT && url.pathname === `/mcp/ctx-local/${action}`,
+      (route) => {
+        actions.push({ path: action, directory: new URL(route.request().url()).searchParams.get("directory") })
+        // 操作返回成功不代表连上；界面只认之后读到的 status。
+        status = { "ctx-local": { status: action === "connect" ? "connected" : "disabled" } }
+        return json(route, true)
+      },
+    )
+  }
+
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const row = page.locator('[data-slot="settings-code"] [data-mcp="ctx-local"]')
+  await expect(row).toHaveAttribute("data-mcp-status", "failed")
+  await expect(row).toContainText("spawn EADDRINUSE")
+
+  await row.locator('[data-action="connect-mcp"]').click()
+  await expect(row).toHaveAttribute("data-mcp-status", "connected")
+  await row.locator('[data-action="disconnect-mcp"]').click()
+  await expect(row).toHaveAttribute("data-mcp-status", "disabled")
+
+  // 状态读取和两次操作都带着外壳当前的目录，不落到服务端默认实例。
+  expect(reads.length).toBeGreaterThanOrEqual(3)
+  expect(reads.every((directory) => directory === fixture.directory)).toBe(true)
+  expect(actions).toEqual([
+    { path: "connect", directory: fixture.directory },
+    { path: "disconnect", directory: fixture.directory },
+  ])
+})
+
 test("commands can be added and removed from the keys page", async ({ page }) => {
   const calls: Call[] = []
   let config: { default_agent: string; command: Record<string, { template: string; description?: string }> } = {

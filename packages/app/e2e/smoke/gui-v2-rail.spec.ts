@@ -265,7 +265,8 @@ test("the rail groups secondary tools while its five everyday controls fit colla
   }
 
   await toggle(page).click()
-  await expect(tools.getByRole("button")).toHaveCount(3)
+  await expect(tools.getByRole("button")).toHaveCount(4)
+  await expect(tools.locator('[data-action="rail-flight"]')).toBeVisible()
   await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()
   await expect(tools.getByRole("button", { name: "网页预览" })).toBeVisible()
   await expect(rail.locator('nav [data-action="rail-recent"]')).toBeVisible()

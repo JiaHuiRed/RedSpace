@@ -251,7 +251,8 @@
 
 .workbench-home-usage-tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* 列宽下限跟着字号走：放大后自动减列，而不是把标签挤成省略号或硬断单词。 */
+  grid-template-columns: repeat(auto-fit, minmax(5.2em, 1fr));
   gap: 12px 8px;
   min-width: 0;
   padding-top: 15px;
@@ -261,10 +262,12 @@
 .workbench-home-tile {
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   gap: 2px;
   min-width: 0;
 }
 
+/* 四列统计随字号放大后放不下：标签和数值允许折行，不截成省略号。 */
 .workbench-home-tile span {
   overflow: hidden;
   color: var(--v2-home-muted);
@@ -279,8 +282,7 @@
   font-size: var(--v2-type-reading);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .workbench-home-bars {

@@ -19,7 +19,10 @@ body {
   margin: 0;
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
-  font-family:
+  /* The V1 settings store rewrites --font-family-sans on the root; the literal
+     stack stays as the pre-settings fallback. */
+  font-family: var(
+    --v2-workbench-font-sans,
     ui-sans-serif,
     system-ui,
     -apple-system,
@@ -29,7 +32,8 @@ body {
     "Microsoft YaHei UI",
     "Microsoft YaHei",
     "PingFang SC",
-    sans-serif;
+    sans-serif
+  );
   -webkit-font-smoothing: antialiased;
 }
 
@@ -186,7 +190,7 @@ body {
 
 .gui-v2-title {
   margin: 0;
-  font-size: clamp(26px, 3.5vw, 38px);
+  font-size: calc(clamp(26px, 3.5vw, 38px) * var(--gui-v2-font-scale, 1));
   font-weight: 700;
   letter-spacing: -0.035em;
   line-height: 1.15;
@@ -506,7 +510,7 @@ body {
   gap: 9px;
 }
 .gui-v2-home-head .gui-v2-title {
-  font-size: clamp(32px, 4vw, 44px);
+  font-size: calc(clamp(32px, 4vw, 44px) * var(--gui-v2-font-scale, 1));
 }
 .gui-v2-folder .gui-v2-button,
 [data-action="new-session"].gui-v2-button {

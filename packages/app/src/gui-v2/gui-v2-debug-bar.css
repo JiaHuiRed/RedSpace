@@ -1,0 +1,76 @@
+/*
+ * V2 开发构建的性能 HUD：固定右上角，层级高于固定终端（60）与设置浮层（12），
+ * 只在 import.meta.env.DEV 下由外壳挂载。样式只取 v2 主题 token。
+ */
+.gui-v2-debug-bar {
+  position: fixed;
+  right: 12px;
+  top: 56px;
+  z-index: 70;
+  width: 324px;
+  max-width: calc(100vw - 24px);
+  padding: 2px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: var(--v2-elevation-floating, 0 8px 24px #0003);
+  color: var(--v2-text-text-base);
+  /* Read-only overlay: never swallow clicks on the workbench underneath. */
+  pointer-events: none;
+}
+
+.gui-v2-debug-bar-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
+.gui-v2-debug-bar-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 42px;
+  min-width: 0;
+  padding: 4px 2px;
+  border-radius: var(--v2-radius-control);
+  text-align: center;
+}
+
+.gui-v2-debug-bar-cell[data-metric="mem"] {
+  grid-column: span 2;
+}
+
+.gui-v2-debug-bar-label {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.gui-v2-debug-bar-value {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--v2-type-ui);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-debug-bar-cell.is-bad .gui-v2-debug-bar-value {
+  color: var(--v2-text-text-critical);
+}
+
+.gui-v2-debug-bar-cell.is-dim .gui-v2-debug-bar-value {
+  opacity: 0.55;
+}

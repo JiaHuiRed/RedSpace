@@ -268,7 +268,7 @@
 
 .session-reader-tool-name {
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
 }
 
 .session-reader-tool-title {
@@ -335,7 +335,7 @@
 .session-reader-pre {
   margin: 0;
   color: var(--v2-text-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-secondary);
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -476,6 +476,8 @@
   flex: none;
   position: relative;
   justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
   margin-block-end: 4px;
 }
 
@@ -734,7 +736,7 @@
 }
 .session-reader-welcome h2 {
   margin: 0;
-  font-size: clamp(23px, 3.4vw, 34px);
+  font-size: calc(clamp(23px, 3.4vw, 34px) * var(--gui-v2-font-scale, 1));
   font-weight: 600;
   letter-spacing: -0.035em;
   line-height: 1.2;

@@ -1,0 +1,261 @@
+/*
+ * GUI V2 轮次工件卡片：颜色与间距沿用 V2 token，类名带 gui-v2- 前缀，
+ * 不与 V1 pages/session/turn-deliverables.css 的同名规则互相覆盖。
+ */
+.gui-v2-turn-deliverables {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 0 0;
+  padding: 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+  text-align: left;
+}
+
+.gui-v2-turn-deliverables[data-single] {
+  padding: 6px;
+}
+
+.gui-v2-turn-deliverables-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-turn-deliverables-header p {
+  margin: 2px 0 0;
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverables-count {
+  padding: 0 6px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverables-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+
+.gui-v2-turn-deliverable,
+.gui-v2-turn-deliverable-compact {
+  --gui-v2-deliverable-accent: var(--v2-text-text-base);
+  min-width: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  overflow: hidden;
+  background: var(--v2-background-bg-layer-02);
+  transition: border-color 120ms ease;
+}
+
+.gui-v2-turn-deliverable[data-kind="document"],
+.gui-v2-turn-deliverable-compact[data-kind="document"] {
+  --gui-v2-deliverable-accent: var(--v2-text-text-link, #7aa2f7);
+}
+
+.gui-v2-turn-deliverable[data-kind="page"],
+.gui-v2-turn-deliverable-compact[data-kind="page"] {
+  --gui-v2-deliverable-accent: var(--v2-state-fg-warning, #c8a4e8);
+}
+
+.gui-v2-turn-deliverable[data-kind="image"],
+.gui-v2-turn-deliverable-compact[data-kind="image"] {
+  --gui-v2-deliverable-accent: var(--v2-state-fg-success, #8bcaba);
+}
+
+.gui-v2-turn-deliverable[data-kind="audio"],
+.gui-v2-turn-deliverable-compact[data-kind="audio"] {
+  --gui-v2-deliverable-accent: var(--v2-state-fg-warning, #dfb27e);
+}
+
+.gui-v2-turn-deliverable:hover,
+.gui-v2-turn-deliverable:focus-within,
+.gui-v2-turn-deliverable-compact:hover,
+.gui-v2-turn-deliverable-compact:focus-within {
+  border-color: var(--gui-v2-deliverable-accent);
+}
+
+.gui-v2-turn-deliverables button {
+  cursor: pointer;
+  font: inherit;
+}
+
+.gui-v2-turn-deliverables button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -3px;
+  border-radius: var(--v2-radius-control);
+}
+
+.gui-v2-turn-deliverable-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--gui-v2-deliverable-accent) 7%, transparent),
+    transparent 75%
+  );
+}
+
+.gui-v2-turn-deliverable-kind {
+  color: var(--gui-v2-deliverable-accent);
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
+}
+
+.gui-v2-turn-deliverable-open strong {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-turn-deliverable-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverable-action {
+  margin-top: 4px;
+  font-size: var(--v2-type-meta);
+  color: var(--gui-v2-deliverable-accent);
+}
+
+.gui-v2-turn-deliverable-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--v2-border-border-muted);
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverable-footer button,
+.gui-v2-turn-deliverables-pagination button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-deliverable-footer button:hover,
+.gui-v2-turn-deliverables-pagination button:hover {
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-turn-deliverables-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverables-pagination {
+  display: flex;
+  gap: 8px;
+}
+
+/* 单文件紧凑卡：第一行文件名 + 打开，第二行目录/变更 + 来源。 */
+.gui-v2-turn-deliverable-compact-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  text-align: left;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--gui-v2-deliverable-accent) 7%, transparent),
+    transparent 75%
+  );
+}
+
+.gui-v2-turn-deliverable-compact-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  color: var(--v2-text-text-strong);
+}
+
+.gui-v2-turn-deliverable-compact-action {
+  flex: none;
+  font-size: var(--v2-type-meta);
+  color: var(--gui-v2-deliverable-accent);
+}
+
+.gui-v2-turn-deliverable-compact-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px 7px 10px;
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-deliverable-compact-dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-turn-deliverable-compact-source {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 3px;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-deliverable-compact-source:hover {
+  color: var(--v2-text-text-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gui-v2-turn-deliverable,
+  .gui-v2-turn-deliverable-compact {
+    transition: none;
+  }
+}
