@@ -4,8 +4,10 @@ import { createResource, createSignal, Show } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { useSettings } from "@/context/settings"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
+import { companionActionsT } from "./companion-actions.strings"
 import { t } from "./strings"
 import type { WorkspaceEntry } from "./workspace-sessions"
+import "./companion-cards.css"
 
 function initial(title: string) {
   return title.trim().slice(0, 1).toUpperCase() || "?"
@@ -77,6 +79,30 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
     }
   }
 
+  // 只清本机设置里按 soulID 存的那张图；服务端从工作区导入的 avatar 客户端没有删除入口，
+  // 它仍在时不显示移除按钮，避免清掉本机图片后假装头像已经空了。
+  const removable = () => {
+    if (avatar()) return true
+    const soulID = details()?.data?.profile?.soulID
+    return !!soulID && !!settings.personalization.soulAvatar(soulID)
+  }
+
+  async function removeAvatar() {
+    if (busy()) return
+    const soulID = details()?.data?.profile?.soulID
+    if (!soulID) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      settings.personalization.setSoulAvatar(soulID, "")
+      setAvatar("")
+    } catch {
+      setError(companionActionsT("avatar.remove.failed"))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <article class="gui-v2-companion-card" data-companion={props.entry.id}>
       <button
@@ -101,6 +127,20 @@ function CompanionCardInner(props: { client: OpencodeClient; entry: WorkspaceEnt
           onChange={(event) => void pickAvatar(event)}
         />
       </button>
+
+      <Show when={removable()}>
+        <button
+          type="button"
+          class="gui-v2-companion-card-remove"
+          data-action="companion-avatar-remove"
+          aria-label={companionActionsT("avatar.remove")}
+          title={companionActionsT("avatar.remove")}
+          disabled={busy()}
+          onClick={() => void removeAvatar()}
+        >
+          {companionActionsT("avatar.remove")}
+        </button>
+      </Show>
 
       <button
         type="button"
