@@ -36,6 +36,10 @@ import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent, type SessionMessageActions } from "./session-content"
 import { ComposerCompletion, type CompletionItem } from "./composer-completion"
 import { activeTrigger, replaceTrigger, type Trigger } from "./composer-triggers"
+import { insertSkillText, SkillDeck, type SkillCommand } from "./skill-deck"
+import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
+import { collectTurnDeliverables, type TurnDeliverable } from "./turn-deliverables"
+import type { HtmlPreviewTarget } from "./html-preview-path"
 import { SessionQueue } from "./session-queue"
 import { SessionRevert, type RevertItem } from "./session-revert"
 import { SessionSearch } from "./session-search"
@@ -370,6 +374,20 @@ export function SessionReader(props: SessionReaderProps) {
         }),
       ),
   )
+  // 轮次工件与技能面板都只看已加载窗口：不另拉历史，也不依赖 V1 的全局 store。
+  const feedParts = createMemo(() => new Map(feed.rows.map((row) => [row.info.id, row.parts] as const)))
+  const loadedSkills = createMemo(() => {
+    const names = new Set<string>()
+    for (const row of feed.rows) {
+      if (row.info.role !== "assistant") continue
+      for (const part of row.parts) {
+        if (part.type !== "tool" || part.tool !== "skill" || part.state.status !== "completed") continue
+        const name = part.state.metadata.name
+        if (typeof name === "string" && name.trim()) names.add(name)
+      }
+    }
+    return [...names]
+  })
   const [latestSession, setLatestSession] = createSignal(props.session)
   const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)
@@ -681,6 +699,20 @@ export function SessionReader(props: SessionReaderProps) {
     lastTop = viewport.scrollTop
     refreshWindow()
     rememberAnchor()
+  }
+
+  // 工件「来源」复用搜索定位的滚动与工具展开，再用同一套高亮标记指出产生它的工具 part。
+  function revealDeliverable(file: TurnDeliverable) {
+    jumpToRow(file.messageID, file.partID)
+    const row = findRow(file.messageID)
+    if (!row) return
+    const part = openPart(row, file.partID)
+    const tool = feed.rows
+      .find((item) => item.info.id === file.messageID)
+      ?.parts.find((item) => item.id === file.partID)
+    if (!part || !tool || tool.type !== "tool") return
+    clearSearchMark()
+    searchMark = markSearchPart(part, tool.tool)
   }
 
   // 记下第一个可见行与它在视口里的偏移；跟随尾部时不需要锚点。
@@ -1557,15 +1589,29 @@ export function SessionReader(props: SessionReaderProps) {
   // 斜杠命令与 shell 不产生需要确认的文本 part，服务端也没有按 messageID 幂等的槽；
   // 因此它们不进未确认队列，失败只把原文放回输入框，绝不自动重试。
   let commandList: Command[] | undefined
+  // 技能面板只收 source === "skill" 的命令；命令表异步到达，用 signal 让面板响应式刷新。
+  const [skillCommands, setSkillCommands] = createSignal<SkillCommand[]>([])
   async function loadCommands() {
     if (commandList) return
+    let list: Command[] = []
     try {
       const { data } = await props.client.command.list({ directory: props.directory }, { throwOnError: true })
-      commandList = Array.isArray(data) ? data : []
+      list = Array.isArray(data) ? data : []
     } catch {
       // 命令表读不到只影响 / 的识别与补全，普通消息不受影响。
-      commandList = []
+      list = []
     }
+    commandList = list
+    setSkillCommands(
+      list
+        .filter((item) => item.source === "skill")
+        .map((item) => ({
+          id: item.name,
+          trigger: item.name,
+          title: item.name,
+          ...(item.description ? { description: item.description } : {}),
+        })),
+    )
   }
 
   function commandOf(text: string) {
@@ -1694,6 +1740,22 @@ export function SessionReader(props: SessionReaderProps) {
     if (disposed || !draftElement || draftElement.value) return
     draftElement.value = text
     setHasText(!!text.trim())
+    scheduleDraft(text)
+    draftElement.focus({ preventScroll: true })
+  }
+
+  // 技能命令只在空草稿里插入：替换整段输入为 `/trigger `，光标停在参数前，不自动发送。
+  function canInsertSkill() {
+    return !hasText() && attachments.files().length === 0 && !attachments.busy() && !hasNotes()
+  }
+
+  function insertSkill(command: SkillCommand) {
+    if (disposed || !draftElement || !canInsertSkill()) return
+    const { text, caret } = insertSkillText(command.trigger)
+    draftElement.value = text
+    draftElement.setSelectionRange(caret, caret)
+    draftVersion++
+    setHasText(text.trim().length > 0)
     scheduleDraft(text)
     draftElement.focus({ preventScroll: true })
   }
@@ -2035,6 +2097,10 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   const hasRows = () => feed.rows.length > 0
+  // 右栏预览按目录绑定；没有 WorkspaceInspector（嵌入式读者）时工件卡回退系统打开。
+  const openHtml = inspector
+    ? (target: HtmlPreviewTarget) => inspector.html(props.directory, target)
+    : undefined
   const soulPicker = () => (
     <SessionSoul
       client={props.client}
@@ -2136,6 +2202,17 @@ export function SessionReader(props: SessionReaderProps) {
                     <For each={rowWindow.rows()}>
                       {(row) => {
                         const ending = createMemo(() => endings().get(row.info.id))
+                        // 只有该轮全部 assistant 完成后才结算工件，运行中不把半轮结果当最终产出。
+                        const outputs = createMemo(() => {
+                          const turn = ending()
+                          if (!turn) return []
+                          return collectTurnDeliverables({
+                            userMessageID: turn.user.id,
+                            directory: props.directory,
+                            messages: turn.assistants,
+                            parts: (messageID) => feedParts().get(messageID) ?? [],
+                          })
+                        })
                         return (
                           <div class="session-reader-window-item" ref={(el) => rowWindow.bind(el, row.info.id)}>
                             <SessionMessageContent
@@ -2150,6 +2227,14 @@ export function SessionReader(props: SessionReaderProps) {
                             />
                             <Show when={ending()}>
                               {(turn) => <ReaderTurnStats turn={turn()} view={view} onTool={jumpToRow} />}
+                            </Show>
+                            <Show when={ending()}>
+                              <TurnDeliverablesPanel
+                                files={outputs()}
+                                directory={props.directory}
+                                onOpenHtml={openHtml}
+                                onSource={revealDeliverable}
+                              />
                             </Show>
                           </div>
                         )
@@ -2346,6 +2431,14 @@ export function SessionReader(props: SessionReaderProps) {
           <div class="session-reader-compose-actions">
             <Show when={props.writeAttachment || attachments.files().length || attachments.error()}>
               <ComposerFilesButton files={attachments} canPick={!!props.writeAttachment} />
+            </Show>
+            <Show when={props.mode === "code" && !props.homeContext}>
+              <SkillDeck
+                commands={skillCommands()}
+                loaded={loadedSkills()}
+                canInsert={canInsertSkill()}
+                onInsert={insertSkill}
+              />
             </Show>
             <Show when={props.mode === "code" && !props.homeContext}>{soulPicker()}</Show>
             <SessionModelPicker

@@ -1,0 +1,197 @@
+import { afterEach, expect, spyOn, test, vi } from "bun:test"
+import type { Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import { render } from "solid-js/web"
+import * as realFeed from "./session-feed"
+import type { SessionFeed, SessionFeedRow } from "./session-feed"
+import { SessionReader } from "./session-reader"
+import { WorkspaceInspector } from "./workspace-split"
+import type { TurnDeliverable } from "./turn-deliverables"
+import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
+
+const cleanups: Array<() => void> = []
+
+function file(path: string, kind: TurnDeliverable["kind"] = "file"): TurnDeliverable {
+  return { path, kind, change: "created", messageID: "msg_assistant", partID: `part_${path}` }
+}
+
+function mount(props: Parameters<typeof TurnDeliverablesPanel>[0]) {
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(render(() => <TurnDeliverablesPanel {...props} />, root))
+  return root
+}
+
+function stubOpenPath(openPath: (path: string) => Promise<void>) {
+  Object.defineProperty(window, "api", {
+    configurable: true,
+    value: { openPath },
+  })
+}
+
+afterEach(() => {
+  for (const dispose of cleanups.splice(0)) dispose()
+  document.body.replaceChildren()
+  delete (window as unknown as { api?: unknown }).api
+})
+
+test("renders nothing for an empty turn", () => {
+  const root = mount({ files: [], directory: "D:\\work", onSource: () => {} })
+  expect(root.querySelector('[data-component="turn-deliverables"]')).toBeNull()
+})
+
+test("a single file uses the compact card and opens through the system fallback", () => {
+  const openPath = vi.fn(async () => {})
+  stubOpenPath(openPath)
+  const source = vi.fn()
+  const item = file("docs/brief.md", "document")
+  const root = mount({ files: [item], directory: "D:\\work", onSource: source })
+
+  const card = root.querySelector('[data-component="turn-deliverables"]')
+  expect(card?.hasAttribute("data-single")).toBe(true)
+  expect(root.querySelector(".gui-v2-turn-deliverable-compact")).not.toBeNull()
+  expect(root.querySelector('[data-slot="deliverable-grid"]')).toBeNull()
+  expect(root.textContent).toContain("brief.md")
+  expect(root.textContent).toContain("Created")
+
+  root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+  expect(openPath).toHaveBeenCalledWith("D:\\work\\docs\\brief.md")
+
+  root.querySelector<HTMLButtonElement>('[data-action="deliverable-source"]')!.click()
+  expect(source).toHaveBeenCalledWith(item)
+})
+
+test("an HTML file opens in the workspace inspector instead of the system", () => {
+  const openPath = vi.fn(async () => {})
+  stubOpenPath(openPath)
+  const onOpenHtml = vi.fn()
+  const page = file("site/index.html", "page")
+  const root = mount({ files: [page], directory: "/work", onOpenHtml, onSource: () => {} })
+
+  root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+  expect(onOpenHtml).toHaveBeenCalledWith({ source: "project", path: "site/index.html" })
+  expect(openPath).not.toHaveBeenCalled()
+})
+
+test("an HTML file without an inspector still opens through the system", () => {
+  const openPath = vi.fn(async () => {})
+  stubOpenPath(openPath)
+  const root = mount({ files: [file("site/index.html", "page")], directory: "/work", onSource: () => {} })
+
+  root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+  expect(openPath).toHaveBeenCalledWith("/work/site/index.html")
+})
+
+const readerDirectory = "D:/gui-v2-deliverables-test"
+const readerSession = "ses_deliverables_test"
+
+function readerFeed(): SessionFeed {
+  const info = (id: string, role: "user" | "assistant", extra: Record<string, unknown> = {}) =>
+    ({
+      id,
+      sessionID: readerSession,
+      role,
+      time: { created: 1, ...(role === "assistant" ? { completed: 2 } : {}) },
+      ...extra,
+    }) as unknown as Message
+  const write: Part = {
+    id: "part_write",
+    sessionID: readerSession,
+    messageID: "msg_assistant",
+    type: "tool",
+    callID: "call_write",
+    tool: "write",
+    state: {
+      status: "completed",
+      input: { filePath: `${readerDirectory}/site/index.html` },
+      output: "",
+      title: "write",
+      metadata: { filepath: `${readerDirectory}/site/index.html`, exists: false },
+      time: { start: 1, end: 2 },
+    },
+  } as unknown as Part
+  const rows: SessionFeedRow[] = [
+    { info: info("msg_user", "user"), parts: [] },
+    { info: info("msg_assistant", "assistant", { parentID: "msg_user", finish: "stop" }), parts: [write] },
+  ]
+  return {
+    rows,
+    status: "ready",
+    more: false,
+    loadingOlder: false,
+    newer: false,
+    lastError: undefined,
+    loadOlder: async () => {},
+    loadLatest: async () => {},
+    loadAround: async () => false,
+    retry: () => {},
+    subscribe: () => () => {},
+  }
+}
+
+function readerClient() {
+  return {
+    session: {
+      status: async () => ({ data: {} }),
+      messageVersions: async () => ({ data: [] }),
+    },
+    permission: { list: async () => ({ data: [] }) },
+    question: { list: async () => ({ data: [] }) },
+    command: { list: async () => ({ data: [] }) },
+    config: { providers: async () => ({ data: { providers: [] } }) },
+    provider: { quota: async () => ({ data: [] }) },
+  } as unknown as OpencodeClient
+}
+
+async function waitFor(assertion: () => boolean, label: string) {
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    if (assertion()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+test("the reader routes HTML deliverables to the inspector and highlights the source tool", async () => {
+  const html = vi.fn()
+  const child = vi.fn()
+  const root = document.createElement("div")
+  document.body.append(root)
+  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementationOnce(() => readerFeed())
+  cleanups.push(
+    render(
+      () => (
+        <WorkspaceInspector.Provider value={{ html, child }}>
+          <SessionReader
+            client={readerClient()}
+            directory={readerDirectory}
+            sessionID={readerSession}
+            serverKey="desktop:local"
+            mode="code"
+          />
+        </WorkspaceInspector.Provider>
+      ),
+      root,
+    ),
+  )
+
+  await waitFor(() => !!root.querySelector('[data-action="open-deliverable"]'), "deliverable card")
+  root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+  expect(html).toHaveBeenCalledWith(readerDirectory, { source: "project", path: "site/index.html" })
+
+  root.querySelector<HTMLButtonElement>('[data-action="deliverable-source"]')!.click()
+  await waitFor(() => !!root.querySelector('[data-slot="tool"][data-search-target]'), "source tool highlighted")
+})
+
+test("multiple files show 4 cards, then 8 more per step", () => {
+  const files = Array.from({ length: 13 }, (_, index) => file(`out/file-${index}.ts`))
+  const root = mount({ files, directory: "/work", onSource: () => {} })
+
+  const cards = () => root.querySelectorAll('[data-slot="deliverable-grid"] article').length
+  expect(cards()).toBe(4)
+  root.querySelector<HTMLButtonElement>('[data-action="deliverable-more"]')!.click()
+  expect(cards()).toBe(12)
+  root.querySelector<HTMLButtonElement>('[data-action="deliverable-more"]')!.click()
+  expect(cards()).toBe(13)
+  root.querySelector<HTMLButtonElement>('[data-action="deliverable-less"]')!.click()
+  expect(cards()).toBe(4)
+})

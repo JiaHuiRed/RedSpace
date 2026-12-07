@@ -1,0 +1,103 @@
+import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
+import { mediaKindFromPath } from "@redcode-ai/ui/pierre/media"
+import { isWindowsRoot } from "@/context/file/path"
+
+/**
+ * GUI V2 的轮次工件：只收这一轮 assistant 已完成写入类工具里、落在工作区内的路径。
+ * 判定与 V1 的 pages/session/turn-deliverables 同口径（同 parentID、删除/移动、路径去重），
+ * 但输入来自阅读器已加载的行，不读 V1 的全局 store。
+ */
+export type TurnDeliverable = {
+  path: string
+  kind: "document" | "page" | "image" | "audio" | "file"
+  change: "created" | "updated" | "moved"
+  messageID: string
+  partID: string
+}
+
+function kind(path: string): TurnDeliverable["kind"] {
+  if (/\.(md|markdown|pdf)$/i.test(path)) return "document"
+  if (/\.html?$/i.test(path)) return "page"
+  const media = mediaKindFromPath(path)
+  if (media === "image" || media === "svg") return "image"
+  if (media === "audio") return "audio"
+  return "file"
+}
+
+// 只认工作区内的路径：外部文件打不开也不该混进这一轮的成果。保留文件名里的 # % ? 和
+// POSIX 反斜杠，只把 Windows 分隔符规范化后再做目录包含与 .. 越界判定。
+function relativePath(input: unknown, directory: string) {
+  if (typeof input !== "string" || !input || !directory) return
+  const windows = isWindowsRoot(directory)
+  const path = windows ? input.replaceAll("\\", "/") : input
+  const root = (windows ? directory.replaceAll("\\", "/") : directory).replace(/\/+$/, "")
+  const compare = (value: string) => (windows ? value.toLowerCase() : value)
+  const absolute = path.startsWith("/") || /^[A-Za-z]:/.test(path)
+  if (absolute && !compare(path).startsWith(compare(root) + "/")) return
+  const segments: string[] = []
+  for (const segment of (absolute ? path.slice(root.length + 1) : path).split("/")) {
+    if (!segment || segment === ".") continue
+    if (segment === "..") {
+      if (!segments.length) return
+      segments.pop()
+    } else segments.push(segment)
+  }
+  return segments.length ? segments.join("/") : undefined
+}
+
+export function collectTurnDeliverables(input: {
+  userMessageID: string
+  directory: string
+  messages: readonly AssistantMessage[]
+  parts: (messageID: string) => readonly Part[]
+}): TurnDeliverable[] {
+  const files = new Map<string, TurnDeliverable>()
+  const key = (path: string) => (isWindowsRoot(input.directory) ? path.toLowerCase() : path)
+  const remove = (path: unknown) => {
+    const relative = relativePath(path, input.directory)
+    if (relative) files.delete(key(relative))
+  }
+  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart) => {
+    const relative = relativePath(path, input.directory)
+    if (!relative) return
+    const previous = files.get(key(relative))
+    files.set(key(relative), {
+      path: relative,
+      kind: kind(relative),
+      // 同一文件先创建后编辑仍显示“已创建”，不能把本轮新产出的文件降级成更新。
+      change: previous?.change === "created" && change === "updated" ? "created" : change,
+      messageID: part.messageID,
+      partID: part.id,
+    })
+  }
+  // 归属用 parentID 而不是消息位置：steering 回执和其它轮的 assistant 不能混进来；
+  // 只有 completed 的工具才有真实落盘结果，running/error 都还不是证据。
+  for (const message of input.messages) {
+    if (message.parentID !== input.userMessageID) continue
+    for (const part of input.parts(message.id)) {
+      if (part.type !== "tool" || part.state.status !== "completed") continue
+      const { metadata, input: args } = part.state
+      if (part.tool === "write") {
+        put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part)
+      }
+      if (part.tool === "edit") {
+        const diff = metadata.filediff
+        put(diff && typeof diff === "object" && "file" in diff ? diff.file : args.filePath, "updated", part)
+      }
+      // 生成与编辑都拒绝覆盖，永远落一个新文件；解析后的路径是唯一输出证据。
+      if (part.tool === "image") put(metadata.filepath, "created", part)
+      if (part.tool !== "apply_patch" || !Array.isArray(metadata.files)) continue
+      for (const file of metadata.files) {
+        if (!file || typeof file !== "object") continue
+        if (file.type === "delete") {
+          remove(file.filePath)
+          continue
+        }
+        if (file.movePath) remove(file.filePath)
+        put(file.movePath ?? file.filePath, file.movePath ? "moved" : file.type === "add" ? "created" : "updated", part)
+      }
+    }
+  }
+  // 可直接阅读的输出在前；每组内保留操作顺序。
+  return [...files.values()].sort((a, b) => Number(a.kind === "file") - Number(b.kind === "file"))
+}
