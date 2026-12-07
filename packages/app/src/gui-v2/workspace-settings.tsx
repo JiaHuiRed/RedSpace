@@ -27,10 +27,20 @@ import { SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
 import { setWorkspaceKeybinds } from "./workspace-shortcuts"
 import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
+import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import "./workspace-settings.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "files" | "reminders"
+  | "general"
+  | "appearance"
+  | "providers"
+  | "models"
+  | "code"
+  | "keys"
+  | "souls"
+  | "files"
+  | "reminders"
+  | "servers"
 
 const SETTINGS_SECTIONS = [
   { value: "general", label: "settings.tab.general", icon: "settings-gear" },
@@ -40,6 +50,7 @@ const SETTINGS_SECTIONS = [
   { value: "souls", label: "settings.souls.tab", icon: "speech-bubble" },
   { value: "files", label: "settings.files.tab", icon: "file-tree" },
   { value: "code", label: "settings.code.title", icon: "terminal" },
+  { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
   { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
   { value: "reminders", label: "settings.reminders", icon: "bullet-list" },
 ] as const
@@ -59,6 +70,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "models" ||
     value === "appearance" ||
     value === "general" ||
+    value === "servers" ||
     value === "reminders"
   )
     return value
@@ -78,6 +90,8 @@ export function WorkspaceSettings(
     directory?: string
     // 应用版本：版本变化且开关开启时展示「新功能」。
     appVersion?: string
+    // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
+    servers?: SettingsServersProps
     expanded: boolean
     closeRail: () => void
   },
@@ -128,6 +142,7 @@ export function WorkspaceSettings(
                 installDesktopUpdate={props.installDesktopUpdate}
                 client={props.client}
                 directory={props.directory}
+                servers={props.servers}
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
@@ -407,6 +422,7 @@ function SettingsDialog(
     section: WorkspaceSettingsSection
     client?: OpencodeClient
     directory?: string
+    servers?: SettingsServersProps
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
@@ -447,7 +463,7 @@ function SettingsDialog(
       </header>
       <div class="gui-v2-settings-layout">
         <nav class="gui-v2-settings-nav" aria-label={language.t("settings.title")}>
-          <For each={SETTINGS_SECTIONS}>
+          <For each={SETTINGS_SECTIONS.filter((item) => item.value !== "servers" || !!props.servers)}>
             {(item) => (
               <button
                 type="button"
@@ -466,6 +482,11 @@ function SettingsDialog(
             <Match when={props.section === "reminders"}>
               <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
                 {(api) => <ReminderSettingsPanel api={api} />}
+              </Show>
+            </Match>
+            <Match when={props.section === "servers"}>
+              <Show when={props.servers} keyed fallback={<p role="status">{t("loading")}</p>}>
+                {(servers) => <SettingsServers {...servers} />}
               </Show>
             </Match>
             <Match when={props.section === "general"}>

@@ -36,6 +36,7 @@ import { t } from "./strings"
 import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff, type SeedDraft } from "./handoff"
 import { GuiV2HandoffPrompt } from "./handoff-prompt"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
+import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit } from "./workspace-split"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
@@ -62,6 +63,12 @@ export { createSdkForServer } from "@/utils/server"
 // 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。
 export { WeixinChatContext } from "./desktop-bridge"
 export type { WeixinChatBridge } from "./desktop-bridge"
+export type { SettingsServersProps } from "./workspace-settings-servers"
+// 桌面宿主用它读已保存的服务器连接，并复用同一套键与归一化口径。
+export { resolveServerList } from "@/context/server"
+export { connectionKey, normalizeServerConnection } from "./server-connections"
+export type { ServerConnectionEntry } from "./server-connections"
+export { checkServerHealth } from "@/utils/server-health"
 
 const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
@@ -83,6 +90,8 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   windowControls?: JSX.Element
   // 应用版本，用于「新功能」提示判断；不传就不检查。
   appVersion?: string
+  // 服务器列表与真实切换；桌面宿主提供，网页入口不传。
+  servers?: SettingsServersProps
 }
 
 // 「上次位置」只存模式与不透明 ID，按 serverKey 分桶：不存目录、标题或凭据，
@@ -1006,6 +1015,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           version={recentsVersion()}
           client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
           appVersion={props.appVersion}
+          servers={props.servers}
           directory={
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }

@@ -9,8 +9,17 @@
 //     the native window display lifecycle are translated into the shell props
 //     `networkGeneration` / `sidecarFailure` / `displayActive`.
 // Credentials are passed to the SDK Authorization header and never logged.
-import { createSdkForServer, GuiV2Shell, WeixinChatContext } from "@redcode-ai/app/gui-v2"
-import { ErrorBoundary, createSignal, onCleanup, onMount } from "solid-js"
+import {
+  checkServerHealth,
+  connectionKey,
+  createSdkForServer,
+  GuiV2Shell,
+  resolveServerList,
+  WeixinChatContext,
+  type ServerConnectionEntry,
+  type SettingsServersProps,
+} from "@redcode-ai/app/gui-v2"
+import { ErrorBoundary, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { render } from "solid-js/web"
 import { displayActive } from "../main/window-display-state"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
@@ -22,7 +31,52 @@ import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarF
 
 const root = document.getElementById("root")
 
-async function connect(onUrl: (url: string) => void) {
+// 当前连的是哪台服务器：V1 的连接列表存在 global.dat 的 server 键，这里只读同一份
+// 并复用同一套键与归一化；选中的连接只存本机窗口设置，切换时整页重载。
+const ACTIVE_SERVER_KEY = "RedCode.gui-v2.server-key"
+const SERVER_STORE = "RedCode.global.dat"
+const SERVER_STORE_KEY = "server"
+
+async function savedConnections(): Promise<ServerConnectionEntry[]> {
+  const raw = await window.api.storeGet(SERVER_STORE, SERVER_STORE_KEY).catch(() => null)
+  let stored: unknown[] = []
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { list?: unknown[] }
+      stored = Array.isArray(parsed?.list) ? parsed.list : Array.isArray(parsed) ? parsed : []
+    } catch {
+      stored = []
+    }
+  }
+  const list = resolveServerList({ stored: stored as never, props: [] }) as ServerConnectionEntry[]
+  const defaultUrl = await window.api.getDefaultServerUrl().catch(() => null)
+  return list.map((entry) => ({
+    ...entry,
+    ...(entry.type === "http" && defaultUrl && entry.http.url === defaultUrl ? { default: true } : {}),
+  }))
+}
+
+async function writeConnections(list: ServerConnectionEntry[]) {
+  const payload = list.map(({ default: _default, ...entry }) => entry)
+  await window.api.storeSet(SERVER_STORE, SERVER_STORE_KEY, JSON.stringify({ list: payload }))
+}
+
+async function activeConnection(): Promise<ServerConnectionEntry | undefined> {
+  const key = localStorage.getItem(ACTIVE_SERVER_KEY)
+  if (!key) return undefined
+  const list = await savedConnections()
+  return list.find((entry) => String(connectionKey(entry)) === key)
+}
+
+async function connectActive(
+  active: ServerConnectionEntry | undefined,
+  onUrl: (url: string) => void,
+): Promise<Awaited<ReturnType<typeof createSdkForServer>>> {
+  // 没有选中项或仍选本地 sidecar 时，用 preload 给的地址与凭据。
+  if (active && active.type === "http") {
+    onUrl(active.http.url)
+    return createSdkForServer({ server: active.http, fetch: platformFetch })
+  }
   const { url, username, password } = await window.api.awaitInitialization(() => undefined)
   onUrl(url)
   return createSdkForServer({
@@ -124,6 +178,40 @@ function App() {
   const [networkGeneration, setNetworkGeneration] = createSignal(0)
   const [windowState, setWindowState] = createSignal<WindowDisplayState>()
   const [failure, setFailure] = createSignal<SidecarFailure>()
+  const [active, setActive] = createSignal<ServerConnectionEntry>()
+  const [connections, setConnections] = createSignal<ServerConnectionEntry[]>([])
+  const [booted, setBooted] = createSignal(false)
+
+  const activeKey = () => (active() ? String(connectionKey(active()!)) : "desktop:local")
+  const servers = (): SettingsServersProps => ({
+    connections: connections(),
+    activeKey: activeKey(),
+    onChange: (next) => {
+      setConnections(next)
+      void writeConnections(next).then(() => {
+        const chosen = next.find((entry) => entry.default)
+        return window.api.setDefaultServerUrl(chosen && chosen.type === "http" ? chosen.http.url : null)
+      })
+    },
+    // 换服务器要换 SDK、事件流与全部缓存：把列表落盘后整页重载，比局部重建稳。
+    onActivate: async (connection) => {
+      localStorage.setItem(ACTIVE_SERVER_KEY, String(connectionKey(connection)))
+      window.location.reload()
+    },
+    checkHealth: async (connection, signal) => {
+      if (connection.type !== "http") return true
+      const result = await checkServerHealth(connection.http, platformFetch, { signal, retryCount: 0 })
+      return result.healthy
+    },
+  })
+
+  onMount(() => {
+    void (async () => {
+      setConnections(await savedConnections().catch(() => []))
+      setActive(await activeConnection().catch(() => undefined))
+      setBooted(true)
+    })()
+  })
 
   onMount(() => {
     const api = window.api
@@ -172,28 +260,31 @@ function App() {
 
   return (
     // 微信接力只在桌面可用；旧 preload 没有这个桥时值为 undefined，Chat 入口自然不出现。
-    <WeixinChatContext.Provider value={window.api.weixinChat}>
-      <GuiV2Shell
-        serverKey="desktop:local"
-        serverUrl={serverUrl()}
-        connect={() => connect(setServerUrl)}
-        subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
-        notifyReminder={notify}
-        notifyTask={notify}
-        checkDesktopUpdate={checkDesktopUpdate}
-        installDesktopUpdate={installDesktopUpdate}
-        subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
-        onReturn={returnToV1}
-        chooseDirectory={chooseDirectory}
-        musicLibrary={window.api.musicLibrary}
-        writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
-        windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
-        networkGeneration={networkGeneration()}
-        displayActive={currentDisplayActive()}
-        sidecarFailure={failure()}
-        appVersion={window.api.appVersion}
-      />
-    </WeixinChatContext.Provider>
+    <Show when={booted()}>
+      <WeixinChatContext.Provider value={window.api.weixinChat}>
+        <GuiV2Shell
+          serverKey={activeKey()}
+          serverUrl={serverUrl()}
+          connect={() => connectActive(active(), setServerUrl)}
+          servers={servers()}
+          subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
+          notifyReminder={notify}
+          notifyTask={notify}
+          checkDesktopUpdate={checkDesktopUpdate}
+          installDesktopUpdate={installDesktopUpdate}
+          subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
+          onReturn={returnToV1}
+          chooseDirectory={chooseDirectory}
+          musicLibrary={window.api.musicLibrary}
+          writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
+          windowControls={<WindowControls maximized={windowState()?.maximized === true} />}
+          networkGeneration={networkGeneration()}
+          displayActive={currentDisplayActive()}
+          sidecarFailure={failure()}
+          appVersion={window.api.appVersion}
+        />
+      </WeixinChatContext.Provider>
+    </Show>
   )
 }
 

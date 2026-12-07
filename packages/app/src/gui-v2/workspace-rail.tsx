@@ -8,6 +8,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import { WorkspaceSettings } from "./workspace-settings"
+import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
 import { t } from "./strings"
@@ -34,6 +35,8 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   version?: number
   // 应用版本，供设置里的「新功能」提示判断。
   appVersion?: string
+  // 服务器列表与真实切换（桌面宿主提供）。
+  servers?: SettingsServersProps
 }
 
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
@@ -428,6 +431,7 @@ function RailBody(props: RailProps) {
           client={props.client}
           directory={props.directory}
           appVersion={props.appVersion}
+          servers={props.servers}
           expanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()
