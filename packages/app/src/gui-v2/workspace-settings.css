@@ -10,25 +10,6 @@
   padding-top: 7px;
   border-top: 1px solid var(--v2-border-border-muted);
 }
-.gui-v2-rail-foot-quick {
-  display: grid;
-  gap: 3px;
-}
-.gui-v2-rail-scheme-anchor {
-  position: relative;
-}
-.gui-v2-rail-scheme-popover {
-  position: absolute;
-  z-index: 12;
-  inset-block-end: 0;
-  inset-inline-start: calc(100% + 6px);
-  width: 176px;
-  padding: 7px;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02, var(--v2-background-bg-layer-01));
-  box-shadow: var(--v2-elevation-floating);
-}
 .gui-v2-rail-settings {
   margin-top: 2px;
 }
@@ -38,11 +19,6 @@
   padding: 3px;
   border-radius: var(--v2-radius-control);
   background: var(--v2-overlay-simple-overlay-hover);
-}
-.gui-v2-scheme-strip[data-orientation="vertical"] {
-  flex-direction: column;
-  background: none;
-  padding: 0;
 }
 .gui-v2-scheme-strip button {
   display: inline-flex;
@@ -60,10 +36,6 @@
   font-size: var(--v2-type-secondary);
   white-space: nowrap;
   cursor: pointer;
-}
-.gui-v2-scheme-strip[data-orientation="vertical"] button {
-  justify-content: flex-start;
-  padding-inline: 8px;
 }
 .gui-v2-scheme-strip button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
@@ -406,11 +378,6 @@
   }
   .gui-v2-settings-pair {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .gui-v2-rail-scheme-popover {
-    background: var(--v2-background-bg-layer-01);
   }
 }
 

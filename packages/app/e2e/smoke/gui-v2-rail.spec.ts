@@ -248,3 +248,40 @@ test("opening a background task keeps the parent editor and sends guidance only 
   expect(new URL(page.url()).hash).toBe(route)
   expect(context.pages()).toHaveLength(1)
 })
+
+test("the rail groups secondary tools while its five everyday controls fit collapsed", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto("/v2.html")
+  const rail = page.locator("#gui-v2-rail")
+  const tools = rail.locator(".gui-v2-rail-tools")
+  const settings = rail.locator('[data-action="open-settings"]')
+  await expect(rail.locator("a:visible, button:visible")).toHaveCount(5)
+  await expect(settings).toBeInViewport()
+  await expect(tools).toHaveCount(0)
+  if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-rail-E-closed.png"), animations: "disabled" })
+  }
+
+  await toggle(page).click()
+  await expect(tools.getByRole("button")).toHaveCount(3)
+  await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()
+  await expect(tools.getByRole("button", { name: "网页预览" })).toBeVisible()
+  await expect(rail.locator('nav [data-action="rail-recent"]')).toBeVisible()
+  await expect(rail.locator('[data-action="rail-providers"], [data-action="rail-scheme"]')).toHaveCount(0)
+  if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-rail-E-expanded.png"), animations: "disabled" })
+  }
+
+  const before = page.url()
+  await rail.locator('nav [data-action="rail-recent"]').click()
+  await expect(rail.locator("#gui-v2-rail-history h2")).toBeFocused()
+  expect(page.url()).toBe(before)
+  await settings.click()
+  const modal = page.locator("dialog.gui-v2-settings")
+  await modal.locator('[data-section="appearance"]').click()
+  await expect(modal.locator(".gui-v2-scheme-strip")).toBeVisible()
+  await modal.locator('[data-section="providers"]').click()
+  await expect(modal.locator('[data-slot="settings-providers"]')).toBeVisible()
+})

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { openV2RailTool } from "../utils/v2-rail"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mockRedCodeServer } from "../utils/mock-server"
@@ -45,7 +46,7 @@ test("a local song keeps playing through session and Chat views while the island
   const action = (name: string) => page.locator('[data-action="music-' + name + '"]')
   await expect(island.locator("[data-island-tab=working]")).toBeVisible()
   const choose = page.waitForEvent("filechooser")
-  await page.locator("[data-action=rail-music]").click()
+  await openV2RailTool(page, "music")
   await (await choose).setFiles(folder)
   await expect(action("track")).toHaveCount(2)
   const player = island.locator(".music-panel")
@@ -69,7 +70,7 @@ test("a local song keeps playing through session and Chat views while the island
   await expect(caption.locator("[data-scroll]")).toHaveText(longLine)
   await seek(12)
   await expect(caption).toHaveText("Second line")
-  await page.locator("[data-action=rail-music]").click()
+  await openV2RailTool(page, "music")
   await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
   await expect(caption).toHaveCount(0)
   await page.locator(".gui-v2-rail [data-mode=chat]").click()
@@ -112,6 +113,6 @@ test("a local song keeps playing through session and Chat views while the island
   await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true)
   await page.locator(".gui-v2-rail [data-mode=code]").click()
   await expect(caption).toHaveText("02 Space")
-  await page.locator("[data-action=rail-browser]").click()
+  await openV2RailTool(page, "browser")
   await expect(page.locator("[data-component=html-preview-pane]")).toBeVisible()
 })

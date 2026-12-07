@@ -4,6 +4,10 @@ export type GuiV2Locale = "en" | "zh" | "ja"
 const en = {
   "nav.label": "Workspaces",
   "rail.label": "Navigation",
+  "rail.actions": "Actions",
+  "rail.tools": "Tools",
+  "rail.terminal": "Terminal",
+  "rail.preview": "Web preview",
   "rail.expand": "Expand sidebar",
   "rail.collapse": "Collapse sidebar",
   "rail.all": "View all",
@@ -327,6 +331,10 @@ export type GuiV2Key = keyof typeof en
 const zh: Record<GuiV2Key, string> = {
   "nav.label": "工作区",
   "rail.label": "导航",
+  "rail.actions": "操作",
+  "rail.tools": "工具",
+  "rail.terminal": "终端",
+  "rail.preview": "网页预览",
   "rail.expand": "展开侧栏",
   "rail.collapse": "收起侧栏",
   "rail.all": "查看全部",
@@ -642,6 +650,10 @@ const zh: Record<GuiV2Key, string> = {
 const ja: Record<GuiV2Key, string> = {
   "nav.label": "ワークスペース",
   "rail.label": "ナビゲーション",
+  "rail.actions": "操作",
+  "rail.tools": "ツール",
+  "rail.terminal": "ターミナル",
+  "rail.preview": "Web プレビュー",
   "rail.expand": "サイドバーを開く",
   "rail.collapse": "サイドバーを閉じる",
   "rail.all": "すべて表示",

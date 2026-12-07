@@ -135,10 +135,10 @@
   font-weight: 700;
   color: var(--v2-text-text-base);
 }
-.gui-v2-rail-divider {
-  height: 1px;
-  margin: 6px 6px;
-  background: var(--v2-border-border-muted);
+.gui-v2-rail-new-group {
+  margin-block-start: 6px;
+  padding-block-start: 6px;
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 [data-sidebar="closed"] .gui-v2-rail-label {
   display: none;
@@ -157,6 +157,12 @@
   display: grid;
   gap: 2px;
   margin-top: 16px;
+}
+.gui-v2-rail-tools {
+  margin-top: 10px;
+}
+.gui-v2-rail-tools .gui-v2-rail-control {
+  height: 34px;
 }
 .gui-v2-rail-section-head {
   display: flex;

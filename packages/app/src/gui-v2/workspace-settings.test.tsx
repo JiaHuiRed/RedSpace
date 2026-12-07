@@ -78,36 +78,27 @@ function shell(children: () => JSX.Element) {
   )
 }
 
-function mountIsland(expanded: boolean, client?: OpencodeClient) {
-  shell(() => <WorkspaceSettings client={client} expanded={expanded} closeRail={() => {}} />)
+function mountIsland(client?: OpencodeClient) {
+  shell(() => <WorkspaceSettings client={client} closeRail={() => {}} />)
 }
 
-test("the rail foot keeps a settings entry and opens the real V1 sections", async () => {
-  mountIsland(true)
+test("appearance and providers are available from Settings, not separate rail controls", async () => {
+  mountIsland()
   const settings = document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')
   expect(settings).not.toBeNull()
-  expect(document.querySelector(".gui-v2-scheme-strip")).not.toBeNull()
-  expect(document.querySelector('[data-action="rail-providers"]')).not.toBeNull()
+  expect(document.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
 
   settings!.click()
   await Promise.resolve()
   const dialog = document.querySelector<HTMLDialogElement>("dialog.gui-v2-settings")
-  expect(dialog).not.toBeNull()
-  expect(dialog!.open).toBe(true)
-  expect(document.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
-})
-
-test("the collapsed foot exposes settings, providers and the scheme popover", async () => {
-  mountIsland(false)
-  expect(document.querySelector('[data-action="open-settings"]')).not.toBeNull()
-  expect(document.querySelector('[data-action="rail-providers"]')).not.toBeNull()
-  document.querySelector<HTMLButtonElement>('[data-action="rail-scheme"]')!.click()
-  await Promise.resolve()
-  expect(document.querySelector(".gui-v2-rail-scheme-popover")).not.toBeNull()
+  expect(dialog?.open).toBe(true)
+  expect(dialog?.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
+  expect(dialog?.querySelector('[data-section="appearance"]')).not.toBeNull()
+  expect(dialog?.querySelector('[data-section="providers"]')).not.toBeNull()
 })
 
 test("the gui-v2:settings event opens providers with the connect intent", async () => {
-  mountIsland(false)
+  mountIsland()
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "providers", action: "connect" } }))
   await Promise.resolve()
   expect(document.querySelector('[data-section="providers"]')?.getAttribute("aria-current")).toBe("page")
@@ -115,7 +106,7 @@ test("the gui-v2:settings event opens providers with the connect intent", async 
 })
 
 test("the gui-v2:settings event opens the general page that hosts the user avatar", async () => {
-  mountIsland(false)
+  mountIsland()
   window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
   await Promise.resolve()
   expect(document.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
@@ -151,7 +142,6 @@ test("desktop update checks are explicit and a disabled build cannot install", a
   let installed = 0
   shell(() => (
     <WorkspaceSettings
-      expanded
       closeRail={() => {}}
       checkDesktopUpdate={async () => {
         checked++

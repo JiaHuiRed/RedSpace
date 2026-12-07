@@ -18,7 +18,6 @@ import {
 } from "./workspace-settings-state"
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
-import { MusicIcon, musicLabels } from "./music-panel"
 import { t } from "./strings"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsKeys } from "./workspace-settings-keys"
@@ -75,7 +74,6 @@ type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesk
 export function WorkspaceSettings(
   props: DesktopUpdates & {
     client?: OpencodeClient
-    expanded: boolean
     closeRail: () => void
     onReturnToLegacy?: () => void
   },
@@ -106,14 +104,7 @@ export function WorkspaceSettings(
   // theme providers stay local to the island.
   return (
     <>
-      <RailSettingsFoot
-        onMusic={() => {
-          props.closeRail()
-          window.dispatchEvent(new Event("gui-v2:toggle-music"))
-        }}
-        expanded={props.expanded}
-        onOpen={open}
-      />
+      <RailSettingsFoot onOpen={() => open("general")} />
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
@@ -222,82 +213,17 @@ function SettingsBridge() {
   return null
 }
 
-function RailSettingsFoot(props: {
-  onMusic: () => void
-  expanded: boolean
-  onOpen: (section: WorkspaceSettingsSection, connect?: boolean) => void
-}) {
+function RailSettingsFoot(props: { onOpen: () => void }) {
   const language = useLanguage()
-  const [schemeOpen, setSchemeOpen] = createSignal(false)
-  const schemeTitle = () => language.t("settings.general.row.colorScheme.title")
   return (
     <div class="gui-v2-rail-foot">
-      <button
-        type="button"
-        class="gui-v2-rail-control"
-        data-action="rail-music"
-        title={musicLabels.music}
-        aria-label={musicLabels.music}
-        onClick={props.onMusic}
-      >
-        <MusicIcon name="music" />
-        <span class="gui-v2-rail-label">{musicLabels.music}</span>
-      </button>
-      <Show
-        when={props.expanded}
-        fallback={
-          <div class="gui-v2-rail-foot-quick">
-            <button
-              type="button"
-              class="gui-v2-rail-control"
-              data-action="rail-providers"
-              aria-label={language.t("settings.providers.title")}
-              title={language.t("settings.providers.title")}
-              onClick={() => props.onOpen("providers")}
-            >
-              <Icon name="providers" />
-            </button>
-            <div class="gui-v2-rail-scheme-anchor">
-              <button
-                type="button"
-                class="gui-v2-rail-control"
-                data-action="rail-scheme"
-                aria-label={schemeTitle()}
-                title={schemeTitle()}
-                aria-expanded={schemeOpen()}
-                onClick={() => setSchemeOpen((open) => !open)}
-              >
-                <Icon name="photo" />
-              </button>
-              <Show when={schemeOpen()}>
-                <div class="gui-v2-rail-scheme-popover" role="dialog" aria-label={schemeTitle()}>
-                  <SchemeStrip vertical onPick={() => setSchemeOpen(false)} />
-                </div>
-              </Show>
-            </div>
-          </div>
-        }
-      >
-        <button
-          type="button"
-          class="gui-v2-rail-control"
-          data-action="rail-providers"
-          aria-label={language.t("settings.providers.title")}
-          title={language.t("settings.providers.title")}
-          onClick={() => props.onOpen("providers")}
-        >
-          <Icon name="providers" />
-          <span class="gui-v2-rail-label">{language.t("settings.providers.title")}</span>
-        </button>
-        <SchemeStrip />
-      </Show>
       <button
         type="button"
         class="gui-v2-rail-control gui-v2-rail-settings"
         data-action="open-settings"
         aria-label={language.t("settings.title")}
         title={language.t("settings.title")}
-        onClick={() => props.onOpen("general")}
+        onClick={props.onOpen}
       >
         <Icon name="settings-gear" />
         <span class="gui-v2-rail-label">{language.t("settings.title")}</span>
@@ -306,12 +232,11 @@ function RailSettingsFoot(props: {
   )
 }
 
-function SchemeStrip(props: { vertical?: boolean; onPick?: () => void }) {
+function SchemeStrip() {
   const language = useLanguage()
   return (
     <div
       class="gui-v2-scheme-strip"
-      data-orientation={props.vertical ? "vertical" : "horizontal"}
       role="group"
       aria-label={language.t("settings.general.row.colorScheme.title")}
     >
@@ -322,10 +247,7 @@ function SchemeStrip(props: { vertical?: boolean; onPick?: () => void }) {
             data-value={item}
             aria-pressed={workspaceTheme().scheme === item}
             title={language.t(SCHEME_LABELS[item])}
-            onClick={() => {
-              workspaceSettingsActions.setScheme(item)
-              props.onPick?.()
-            }}
+            onClick={() => workspaceSettingsActions.setScheme(item)}
           >
             <i class="gui-v2-scheme-swatch" data-value={item} aria-hidden="true" />
             <span>{language.t(SCHEME_LABELS[item])}</span>

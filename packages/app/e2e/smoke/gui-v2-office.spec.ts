@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { openV2RailTool } from "../utils/v2-rail"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mockRedCodeServer } from "../utils/mock-server"
@@ -127,7 +128,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await writeFile(join(music, "01 Office.wav"), silentWav())
   await page.goto("/v2.html#code")
   const choose = page.waitForEvent("filechooser")
-  await page.locator("[data-action=rail-music]").click()
+  await openV2RailTool(page, "music")
   await (await choose).setFiles(music)
   await page.locator("[data-action=music-play]").click()
   const audio = page.locator("audio[data-slot=music-audio]")
