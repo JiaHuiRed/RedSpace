@@ -317,9 +317,10 @@ test("agent selection is scoped to this project and does not expose hidden agent
   await waitFor(() => !!document.querySelector("[data-slot=session-agent]"))
   const picker = document.querySelector<HTMLElement>("[data-slot=session-agent]")!
   const choices = [...picker.querySelectorAll<HTMLButtonElement>("[data-agent-id]")]
-  expect(choices.map((choice) => choice.dataset.agentId)).toEqual(["", "build", "plan"])
+  // 2615e49e 起不再渲染「服务端默认」行：没有显式选择时按 redmind 展示并选中。
+  expect(choices.map((choice) => choice.dataset.agentId)).toEqual(["build", "plan"])
   expect(requests.map((url) => [url.pathname, url.searchParams.get("directory")])).toEqual([["/agent", directory]])
-  choices[2]!.click()
+  choices[1]!.click()
   expect(selected).toEqual(["plan"])
   expect(details.open).toBe(false)
 })

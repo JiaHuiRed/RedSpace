@@ -212,10 +212,11 @@ test("an explicit workspace link wins over the last place and becomes the new me
   })
   resetHash("#code/proj_nav")
   renderShell(client)
-  await waitFor(() => text().includes("Recent sessions"))
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
   expect(mainMode()).toBe("code")
   expect(document.querySelector('[data-slot="resume"]') === null).toBe(true)
-  expect(reads).not.toContain("/companion")
+  // 工作台的新会话 composer 会读取伙伴列表；这里要保证的是没有去恢复记忆里的旧伙伴。
+  expect(reads.some((path) => path.includes("comp_old"))).toBe(false)
   expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
 })
 
@@ -280,7 +281,7 @@ test("mode switching keeps each target and the home control clears the current o
   })
   resetHash("#code/proj_nav")
   renderShell(client)
-  await waitFor(() => (document.querySelector("main .gui-v2-crumbs")?.textContent ?? "").includes("Nav project"))
+  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
 
   const chat = document.querySelector<HTMLAnchorElement>('nav [data-mode="chat"]')!
   expect(chat.getAttribute("href")).toBe("#chat")
@@ -312,16 +313,20 @@ test("mode switching keeps each target and the home control clears the current o
 })
 
 test("the filter covers only loaded sessions, survives the round trip, and restores focus", async () => {
+  const chatSessions = [
+    { id: "ses_chat_a", companionID: companion.id, directory: companion.directory, mode: "chat", title: "Chat alpha", time: createdAt },
+    { id: "ses_chat_b", companionID: companion.id, directory: companion.directory, mode: "chat", title: "Chat beta", time: createdAt },
+    { id: "ses_chat_c", companionID: companion.id, directory: companion.directory, mode: "chat", title: "Chat gamma", time: createdAt },
+  ]
   const client = clientFor((url) => {
     if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/session") return Response.json(sessions)
-    if (url.pathname === "/session/ses_beta") {
-      // 不属于当前项目：视图停在 missing，不挂 reader。
-      return Response.json({ ...sessions[1], projectID: "proj_other" })
-    }
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session") return Response.json(chatSessions)
+    // 单条读取时不再属于当前伙伴：视图停在 missing，不挂 reader。
+    if (url.pathname === "/session/ses_chat_b") return Response.json({ ...chatSessions[1], companionID: "comp_other" })
     return emptyFallback(url)
   })
-  resetHash("#code/proj_nav")
+  resetHash("#chat/comp_nav")
   renderShell(client)
   await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
   expect(document.querySelectorAll("[data-session-id]").length).toBe(3)
@@ -333,16 +338,18 @@ test("the filter covers only loaded sessions, survives the round trip, and resto
   expect(document.querySelector('[data-slot="session-filter-count"]')?.textContent).toContain("1 / 3")
   const scope = document.querySelector('[data-slot="session-filter-scope"]')?.textContent ?? ""
   expect(scope).toContain("not the full server history")
-  expect(document.querySelector(`[data-session-id="ses_beta"] a`)?.getAttribute("href")).toBe("#code/proj_nav/ses_beta")
+  expect(document.querySelector(`[data-session-id="ses_chat_b"] a`)?.getAttribute("href")).toBe(
+    "#chat/comp_nav/ses_chat_b",
+  )
 
-  go("#code/proj_nav/ses_beta")
+  go("#chat/comp_nav/ses_chat_b")
   await waitFor(() => (document.querySelector('[role="alert"]')?.textContent ?? "").includes("not available"))
   const back = document.querySelector<HTMLAnchorElement>('[data-action="back-to-session-list"]')!
-  expect(back.getAttribute("href")).toBe("#code/proj_nav")
+  expect(back.getAttribute("href")).toBe("#chat/comp_nav")
   expect(document.querySelector('[data-slot="session-filter"]') === null).toBe(true)
-  expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
+  expect(stored(serverKey)).toEqual({ mode: "chat", ownerID: "comp_nav" })
 
-  go("#code/proj_nav")
+  go("#chat/comp_nav")
   await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
   const restored = document.querySelector<HTMLInputElement>('[data-slot="session-filter"]')!
   expect(restored.value).toBe("beta")
@@ -377,9 +384,10 @@ test("continuing into a deleted session downgrades the memory to its project", a
   expect(stored(serverKey)).toEqual({ mode: "code", ownerID: "proj_nav" })
 })
 
-test("a generated title updates the h1 and recent row without remounting the reader", async () => {
+test("a generated title updates the h1 and the island history row without remounting the reader", async () => {
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-  let listReads = 0
+  // 服务端在 session.updated 之后，列表与单条读取都会返回新标题。
+  const rows = sessions.map((row) => ({ ...row }))
   const client = clientFor((url) => {
     if (url.pathname === "/global/event") {
       return new Response(
@@ -394,58 +402,84 @@ test("a generated title updates the h1 and recent row without remounting the rea
       )
     }
     if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/session") {
-      listReads++
-      return Response.json(sessions)
-    }
-    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session") return Response.json(rows)
+    if (url.pathname === "/session/ses_alpha") return Response.json(rows[0])
     return emptyFallback(url)
   })
-  resetHash("#code/proj_nav")
+  resetHash("#code/proj_nav/ses_alpha")
   renderShell(client)
-  await waitFor(() => !!document.querySelector('[data-slot="session-filter"]'))
-  go("#code/proj_nav/ses_alpha")
-  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
-  expect(listReads).toBe(1)
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'), () => "reader draft did not mount")
   const heading = () => document.querySelector("main h1")?.textContent ?? ""
   expect(heading()).toBe("Alpha notes")
   const editor = document.querySelector('textarea[data-slot="draft"]')
 
-  await waitFor(() => !!stream)
+  await waitFor(() => !!stream, () => "event stream did not open")
+  const updated = { ...rows[0], title: "Generated title" }
+  rows[0] = updated
   const event = {
     directory: project.worktree,
     payload: {
       type: "session.updated",
-      properties: { info: { id: "ses_alpha", title: "Generated title" } },
+      properties: { info: updated },
     },
   }
   stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
-  await waitFor(() => heading() === "Generated title")
+  await waitFor(() => heading() === "Generated title", () => `h1 still "${heading()}"`)
   // 标题更新不能替换 session 视图的 keyed row，编辑框必须还是同一个节点。
   expect(document.querySelector('textarea[data-slot="draft"]') === editor).toBe(true)
 
+  // 项目根直达工作台后，最近会话行由顶部灵动岛的历史分组承接。路由切走会话会
+  // 关掉已开的面板，所以这里直接点击当前节点（Solid 事件走 document 委托），
+  // 面板被关就再点开，直到行上出现新标题。
   go("#code/proj_nav")
-  await waitFor(() => !!document.querySelector('[data-session-id="ses_alpha"]'))
-  expect(document.querySelector('[data-session-id="ses_alpha"]')?.textContent).toContain("Generated title")
-  expect(listReads).toBe(1)
+  await waitFor(
+    () => {
+      if (!document.querySelector("[data-slot=island-search]"))
+        document.querySelector<HTMLButtonElement>('[data-island-tab="idle"]')?.click()
+      return (document.querySelector('[data-session-id="ses_alpha"]')?.textContent ?? "").includes("Generated title")
+    },
+    () => {
+      const section = document.querySelector(".workbench-island-popover")
+      return `island row: pane=${section?.getAttribute("data-pane")} rows=${
+        document.querySelectorAll(".workbench-island-row").length
+      } body="${section?.textContent?.slice(0, 120)}"`
+    },
+  )
 })
 
 test("a saved draft below a project remains reachable outside the recent window", async () => {
-  const directory = `${project.worktree}/packages/site`
-  const old = { ...sessions[0], id: "ses_saved", directory, time: { created: 1, updated: 1 } }
-  const foreign = { ...old, id: "ses_moved", projectID: "another_project" }
+  const directory = companion.directory
+  const old = {
+    id: "ses_saved",
+    companionID: companion.id,
+    directory,
+    mode: "chat",
+    title: "Saved draft",
+    time: { created: 1, updated: 1 },
+  }
+  const foreign = { ...old, id: "ses_moved", companionID: "comp_other" }
   for (const row of [old, foreign]) {
     localStorage.setItem(`RedCode.gui-v2.reader.draft.v1:${JSON.stringify([serverKey, directory, row.id])}`, "unsent")
   }
   const client = clientFor((url) => {
     if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/session")
-      return Response.json(Array.from({ length: 100 }, (_, i) => ({ ...sessions[0], id: `ses_recent_${i}` })))
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session")
+      return Response.json(
+        Array.from({ length: 100 }, (_, i) => ({
+          id: `ses_recent_${i}`,
+          companionID: companion.id,
+          directory,
+          mode: "chat",
+          title: `Recent ${i}`,
+          time: createdAt,
+        })),
+      )
     if (url.pathname === `/session/${old.id}`) return Response.json(old)
     if (url.pathname === `/session/${foreign.id}`) return Response.json(foreign)
     return emptyFallback(url)
   })
-  resetHash("#code/proj_nav")
+  resetHash("#chat/comp_nav")
   renderShell(client)
   await waitFor(() => !!document.querySelector('[data-draft-session-id="ses_saved"]'))
   expect(document.querySelectorAll("[data-session-id]").length).toBe(100)
@@ -655,39 +689,44 @@ test("a directory refresh does not remount the session view; only a real identit
 })
 
 test("recent links keep their rows across session switches and a collapsed rail", async () => {
+  const chatSessions = [
+    { id: "ses_chat_a", companionID: companion.id, directory: companion.directory, mode: "chat", title: "Chat alpha", time: createdAt },
+    { id: "ses_chat_b", companionID: companion.id, directory: companion.directory, mode: "chat", title: "Chat beta", time: createdAt },
+  ]
   let holdLists = false
   const pending: Array<() => void> = []
   let railReads = 0
   const client = clientFor((url) => {
     if (url.pathname === "/global/event") return openStream(url)
     if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/session" && url.searchParams.get("limit") === "12") {
+    if (url.pathname === "/companion") return Response.json([companion])
+    if (url.pathname === "/experimental/session" && url.searchParams.get("limit") === "12") {
       railReads++
-      if (!holdLists) return Response.json(sessions)
+      if (!holdLists) return Response.json(chatSessions)
       return new Promise<Response>((resolve) => {
-        pending.push(() => resolve(Response.json(sessions)))
+        pending.push(() => resolve(Response.json(chatSessions)))
       })
     }
-    if (url.pathname === "/session") return Response.json(sessions)
-    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
-    if (url.pathname === "/session/ses_beta") return Response.json(sessions[1])
+    if (url.pathname === "/experimental/session") return Response.json(chatSessions)
+    if (url.pathname === "/session/ses_chat_a") return Response.json(chatSessions[0])
+    if (url.pathname === "/session/ses_chat_b") return Response.json(chatSessions[1])
     return emptyFallback(url)
   })
-  resetHash("#code/proj_nav/ses_alpha")
+  resetHash("#chat/comp_nav/ses_chat_a")
   renderShell(client)
-  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
   const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!
+  await waitFor(() => !!document.querySelector('[data-action="toggle-sidebar"]'))
   toggle().click()
-  await waitFor(() => !!document.querySelector('[data-rail-session="ses_beta"]'))
+  await waitFor(() => !!document.querySelector('[data-rail-session="ses_chat_b"]'))
   expect(railReads).toBe(1)
-  const alpha = document.querySelector('[data-rail-session="ses_alpha"]')
+  const alpha = document.querySelector('[data-rail-session="ses_chat_a"]')
   const box = document.querySelector("[data-slot=rail-recents]")
 
-  // 同一工作区内切会话：近期行不重取也不消失，只更新选中项。
-  go("#code/proj_nav/ses_beta")
-  await waitFor(() => document.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current") === "page")
+  // 同一伙伴工作区内切会话：近期行不重取也不消失，只更新选中项。
+  go("#chat/comp_nav/ses_chat_b")
+  await waitFor(() => document.querySelector('[data-rail-session="ses_chat_b"]')?.getAttribute("aria-current") === "page")
   // DOM 节点只比身份：失败时不要把整个节点打进日志。
-  expect(document.querySelector('[data-rail-session="ses_alpha"]') === alpha).toBe(true)
+  expect(document.querySelector('[data-rail-session="ses_chat_a"]') === alpha).toBe(true)
   expect(document.querySelector("[data-slot=rail-recents]") === box).toBe(true)
   expect(railReads).toBe(1)
 
@@ -699,14 +738,14 @@ test("recent links keep their rows across session switches and a collapsed rail"
   await waitFor(() => railReads === 2)
   const recents = () => document.querySelector("[data-slot=rail-recents]")
   expect(recents()?.getAttribute("aria-busy")).toBe("true")
-  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]')?.textContent).toContain("Alpha notes")
-  expect(recents()?.querySelector('[data-rail-session="ses_beta"]')?.getAttribute("aria-current")).toBe("page")
-  const relinked = recents()?.querySelector('[data-rail-session="ses_alpha"]')
+  expect(recents()?.querySelector('[data-rail-session="ses_chat_a"]')?.textContent).toContain("Chat alpha")
+  expect(recents()?.querySelector('[data-rail-session="ses_chat_b"]')?.getAttribute("aria-current")).toBe("page")
+  const relinked = recents()?.querySelector('[data-rail-session="ses_chat_a"]')
   holdLists = false
   for (const resolve of pending.splice(0)) resolve()
   await waitFor(() => recents()?.getAttribute("aria-busy") === "false")
   // 刷新带回新一批 row 对象：链接按会话 ID 复用，不重建节点。
-  expect(recents()?.querySelector('[data-rail-session="ses_alpha"]') === relinked).toBe(true)
+  expect(recents()?.querySelector('[data-rail-session="ses_chat_a"]') === relinked).toBe(true)
 })
 
 test("the header searches the project selected on Code home and releases its shortcut when leaving Code", async () => {
