@@ -96,7 +96,7 @@ export const Parameters = Schema.Struct({
       "  + content at end\n" +
       "  insert head:\n" +
       "  + content at start\n\n" +
-      "Body lines start with `+ `. The TAG comes from the Read tool's output header `[path#TAG]`.",
+      "Body lines start with `+ `. Copy the entire bracketed header from Read, including its actual file path and TAG.",
   }),
 })
 
@@ -116,7 +116,7 @@ export const EditTool = Tool.define(
         Effect.gen(function* () {
           // Hashline mode — self-contained [path#TAG] + operation format
           if (params.input) {
-            return yield* executeHashline(params.input, ctx, lsp, afs, format, bus, !flags.disableLspDiagnostics)
+            return yield* executeHashline(params.input, params.filePath, ctx, lsp, afs, format, bus, !flags.disableLspDiagnostics)
           }
 
           if (!params.filePath) {
@@ -566,6 +566,7 @@ function renderCurrentFile(filePath: string, tag: string, content: string) {
 
 const executeHashline = (
   input: string,
+  declaredPath: string | undefined,
   ctx: Tool.Context,
   lsp: LSP.Interface,
   afs: AppFileSystem.Interface,
@@ -578,6 +579,9 @@ const executeHashline = (
 
     const { filePath, expectedHash, ops } = parseHashline(input)
     const resolvedPath = AppFileSystem.resolveFrom(instance.directory, filePath)
+    if (declaredPath && path.relative(resolvedPath, AppFileSystem.resolveFrom(instance.directory, declaredPath))) {
+      throw new Error(`Edit targets disagree: filePath is "${declaredPath}" but the patch header names "${filePath}". Copy the entire [absolute file path#TAG] line from the Read result into input, or use filePath with oldString and newString.`)
+    }
     yield* assertExternalDirectoryEffect(ctx, resolvedPath, { write: true })
 
     let contentOld = ""

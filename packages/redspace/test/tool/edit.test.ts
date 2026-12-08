@@ -844,6 +844,21 @@ describe("tool.edit", () => {
       }),
     )
 
+    it.instance("rejects different explicit and header targets before writing either file", () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const intended = path.join(directory, "label.txt")
+        const other = path.join(directory, "path")
+        const content = "pending"
+        yield* put(intended, content)
+        yield* put(other, content)
+        const error = yield* fail({ filePath: intended, input: `[path#${Hash.fileTag(content)}]\nreplace 1..1:\n+ ready` })
+        expect(error.message).toContain("Edit targets disagree")
+        expect(yield* load(intended)).toBe(content)
+        expect(yield* load(other)).toBe(content)
+      }),
+    )
+
     it.instance("补丁结果与原文完全一致时必须报错，不能报成功", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
