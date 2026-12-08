@@ -36,6 +36,10 @@ export type StoredSend = {
   comments?: ReviewComment[]
 }
 
+/** 深链草稿播种：只往仍然空的桶里放文本，不覆盖已经开始写的内容。 */
+export type SeedDraft = (bucket: string, text: string) => "applied" | "occupied" | "not-mounted"
+export type RegisterHandoff = (seedDraft?: SeedDraft) => () => void
+
 export function newDraftKey(serverKey: string, mode: "code" | "chat", ownerID: string, directory: string) {
   return `${NEW_DRAFT_STORAGE}:${JSON.stringify([serverKey, mode, ownerID, pathKey(directory)])}`
 }

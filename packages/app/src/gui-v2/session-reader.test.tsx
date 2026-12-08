@@ -33,7 +33,6 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
-import type { ReaderHandoff } from "./handoff"
 
 const directory = "D:/gui-v2-reader-test"
 const sessionID = "ses_reader_test"
@@ -2719,36 +2718,6 @@ test("a comment-only send survives a rejection, remount and exact-part acknowled
   } finally {
     second.dispose()
     localStorage.removeItem(key)
-  }
-})
-
-test("V1 handoff requires the remounted reader's draft and attachments to be on disk", async () => {
-  resetReaderStorage()
-  const key = readerDraftKey(serverKey, directory, sessionID)
-  const filesKey = key + ":files"
-  const file = { ...draftAttachment(), path: directory + "/.attachments/note.txt" }
-  {
-    using denyWrites = rejectStorageWrites()
-    expect(writeDraftText(key, "local draft")).toBe(false)
-    expect(writeDraftFiles(filesKey, [file])).toBe(false)
-  }
-  let read!: () => ReaderHandoff
-  const view = await mount(fakeFeed({ rows }), undefined, {
-    registerHandoff: (handoff) => {
-      read = handoff
-      return () => {}
-    },
-  })
-  try {
-    expect(read()).toMatchObject({ hasDraft: true, saved: false })
-    writeDraftText(key, "local draft")
-    expect(read().saved).toBe(false)
-    writeDraftFiles(filesKey, [file])
-    expect(read().saved).toBe(true)
-  } finally {
-    view.dispose()
-    writeDraftText(key, "")
-    writeDraftFiles(filesKey, [])
   }
 })
 

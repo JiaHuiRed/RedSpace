@@ -33,7 +33,7 @@ import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
-import type { RegisterHandoff, SeedDraft } from "./handoff"
+import type { RegisterHandoff, SeedDraft } from "./session-draft"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { ProjectPanel } from "./project-panel"
 import type { SettingsServersProps } from "./workspace-settings-servers"
@@ -419,7 +419,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [projectOpen, setProjectOpen] = createSignal(false)
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
   let seedMountedDraft: SeedDraft | undefined
-  const registerHandoff: RegisterHandoff = (_read, seed) => {
+  const registerHandoff: RegisterHandoff = (seed) => {
     seedMountedDraft = seed
     return () => {
       if (seedMountedDraft !== seed) return

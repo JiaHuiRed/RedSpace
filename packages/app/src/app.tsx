@@ -46,7 +46,6 @@ import { ErrorPage, formatError } from "./pages/error"
 import { decodeDirectory } from "@/utils/project-dir"
 import { useCheckServerHealth } from "./utils/server-health"
 import { awaitStartupHealth } from "./utils/startup-health"
-import { GuiV2HandoffNotice } from "./gui-v2/handoff-notice"
 
 const HomeRoute = lazy(() => import("@/pages/home"))
 const ChatRoute = lazy(() => import("@/pages/chat"))
@@ -176,7 +175,6 @@ function RouterRoot(props: ParentProps<{ appChildren?: JSX.Element }>) {
   const navigate = useNavigate()
   return (
     <AppShellProviders>
-      <GuiV2HandoffNotice navigate={navigate} />
       {/*<Suspense fallback={<Loading />}>*/}
       {props.appChildren}
       {/* 261011 Red B1.1（审计 B1.1-4）：页面级局部隔离——路由内容崩溃时外壳仍在，
@@ -307,7 +305,6 @@ function ConnectionError(props: { onRetry?: () => void; onServerSelected?: (key:
 
   return (
     <div data-splash-surface class="h-dvh w-screen flex flex-col items-center justify-center gap-6 p-6">
-      <GuiV2HandoffNotice />
       <div class="flex flex-col items-center max-w-md text-center">
         <Splash class="size-24 mb-4" />
         <p class="text-14-regular text-text-base">

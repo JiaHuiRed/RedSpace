@@ -26,7 +26,7 @@ import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import { workspaceLastSoul, workspaceSettingsActions } from "./workspace-settings-state"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
-import type { RegisterHandoff } from "./handoff"
+import type { RegisterHandoff } from "./session-draft"
 import type { SessionEventSource } from "./session-event-source"
 import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./session-feed"
 import { rewindSuccessor } from "./rewind-window"
@@ -2038,30 +2038,7 @@ export function SessionReader(props: SessionReaderProps) {
     if (draftElement) props.onEditorReady?.(draftElement)
     if (props.registerHandoff)
       onCleanup(
-        props.registerHandoff(
-          () => {
-            flushDraft()
-            const files = attachments.files()
-            const savedFiles = files.length
-              ? readComposerFiles(readPersistedDraftValue(attachmentsKey), props.directory)
-              : []
-            const pending = unconfirmed()
-            const stored = readUnconfirmed(unconfirmedKey, props.directory)
-            const sessionID = liveSessionID ?? prepared()?.id
-            return {
-              hasDraft: !!draft || files.length > 0 || attachments.busy() || hasNotes(),
-              hasUnconfirmed: !!(pending || stored),
-              saved:
-                !draftDirty &&
-                (notes?.saved() ?? true) &&
-                (!draft || readPersistedDraftValue(draftKey) === draft) &&
-                !attachments.busy() &&
-                files.every((file) => savedFiles.some((f) => f.id === file.id)) &&
-                (!pending || (pending.messageID === stored?.messageID && pending.partID === stored.partID)),
-              session: sessionID ? { directory: props.directory, sessionID } : undefined,
-            }
-          },
-          (targetBucket, text) => {
+        props.registerHandoff((targetBucket, text) => {
             if (disposed || !props.draft || bucket !== targetBucket || !draftElement) return "not-mounted"
             if (
               inFlight ||

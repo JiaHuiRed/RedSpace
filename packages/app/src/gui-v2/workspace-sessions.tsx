@@ -16,10 +16,9 @@ import {
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { sessionTitle } from "@/utils/session-title"
-import { NEW_SESSION_ID, localSessionDrafts, type DraftSession } from "./session-draft"
+import { NEW_SESSION_ID, localSessionDrafts, type DraftSession, type RegisterHandoff } from "./session-draft"
 import { guiV2Locale, t } from "./strings"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
-import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
 import { ChatCompanionTools } from "./chat-companion-tools"

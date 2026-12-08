@@ -51,7 +51,6 @@ test("cancelling the folder picker does not resolve; a confirmed folder opens it
           connect={async () => client}
           serverKey="test"
           chooseDirectory={async () => picked}
-          onReturn={() => {}}
         />
       ),
       document.body,
@@ -88,7 +87,6 @@ test("leaving Code before the native folder chooser returns cannot open a draft"
           connect={async () => client}
           serverKey="test"
           chooseDirectory={() => choice.promise}
-          onReturn={() => {}}
         />
       ),
       document.body,
@@ -147,7 +145,6 @@ test("a non-Git folder draft keeps its exact directory across a refresh and send
           connect={async () => client}
           serverKey="test"
           chooseDirectory={async () => directory}
-          onReturn={() => {}}
         />
       ),
       document.body,
