@@ -23,12 +23,16 @@ const ChildSession = lazy(() => import("./child-session").then((m) => ({ default
 const FlightRecorderPane = lazy(() =>
   import("./flight-recorder-pane").then((m) => ({ default: m.FlightRecorderPane })),
 )
+const GlobalBackgroundPane = lazy(() =>
+  import("./global-background-pane").then((m) => ({ default: m.GlobalBackgroundPane })),
+)
 
 type ChildTarget = { directory: string; parentID: string; childID: string; source: SessionEventSource; title?: string }
 type Pane =
   | ({ kind: "child" } & ChildTarget)
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
   | { kind: "flight" }
+  | { kind: "background" }
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
   child(target: ChildTarget): void
@@ -41,6 +45,7 @@ const labels = {
     browser: "HTML preview",
     child: "Subagent",
     flight: "Flight recorder",
+    background: "Background tasks",
     close: "Close side pane",
     resize: "Side pane width",
   },
@@ -48,6 +53,7 @@ const labels = {
     browser: "网页预览",
     child: "子代理",
     flight: "飞行记录仪",
+    background: "后台任务",
     close: "关闭右栏",
     resize: "右栏宽度",
   },
@@ -55,6 +61,7 @@ const labels = {
     browser: "HTML プレビュー",
     child: "サブエージェント",
     flight: "フライト記録計",
+    background: "バックグラウンドタスク",
     close: "サイドパネルを閉じる",
     resize: "サイドパネルの幅",
   },
@@ -89,6 +96,7 @@ export function WorkspaceSplit(props: {
     return value?.kind === "html" ? value : undefined
   }
   const activeFlight = () => pane()?.kind === "flight"
+  const activeBackground = () => pane()?.kind === "background"
   const show = (value: Pane) => {
     if (!props.client) return
     const focused = document.activeElement
@@ -106,12 +114,15 @@ export function WorkspaceSplit(props: {
   }
   onMount(() => {
     window.addEventListener("gui-v2:open-browser", sidebar)
-    // 飞行记录仪是项目级的，入口在外壳别处（侧栏按钮），经事件落到右栏。
+    // 飞行记录仪与后台任务是项目/服务器级的，入口在外壳别处（侧栏按钮），经事件落到右栏。
     const flight = () => show({ kind: "flight" })
+    const background = () => show({ kind: "background" })
     window.addEventListener("gui-v2:open-flight-recorder", flight)
+    window.addEventListener("gui-v2:open-global-background", background)
     onCleanup(() => {
       window.removeEventListener("gui-v2:open-browser", sidebar)
       window.removeEventListener("gui-v2:open-flight-recorder", flight)
+      window.removeEventListener("gui-v2:open-global-background", background)
     })
   })
   createEffect(
@@ -135,7 +146,7 @@ export function WorkspaceSplit(props: {
         opener = undefined
         // 子会话与 HTML 预览属于旧上下文，切 scope 就关；飞行记录仪按当前目录
         // 自己重取，首页目标从空加载成具体值时不该把刚打开的面板关掉。
-        setPane((value) => (value?.kind === "flight" ? value : undefined))
+        setPane((value) => (value?.kind === "flight" || value?.kind === "background" ? value : undefined))
       },
       { defer: true },
     ),
@@ -162,7 +173,15 @@ export function WorkspaceSplit(props: {
           <aside
             class="gui-v2-side"
             ref={aside}
-            aria-label={activeChild() ? labels.child : activeFlight() ? labels.flight : labels.browser}
+            aria-label={
+              activeChild()
+                ? labels.child
+                : activeFlight()
+                  ? labels.flight
+                  : activeBackground()
+                    ? labels.background
+                    : labels.browser
+            }
           >
             <ResizeHandle
               direction={stacked() ? "vertical" : "horizontal"}
@@ -205,6 +224,21 @@ export function WorkspaceSplit(props: {
                 </button>
               </header>
             </Show>
+            <Show when={activeBackground()}>
+              <header class="gui-v2-side-title">
+                <h2>{labels.background}</h2>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="close-side-pane"
+                  aria-label={labels.close}
+                  title={labels.close}
+                  onClick={close}
+                >
+                  <Icon name="close-small" />
+                </button>
+              </header>
+            </Show>
             <Suspense fallback={<p role="status">{t("loading")}</p>}>
               <Show when={activeChild()} keyed>
                 {(target) => (
@@ -231,6 +265,15 @@ export function WorkspaceSplit(props: {
                 <FlightRecorderPane
                   client={props.client!}
                   directory={props.directory ?? ""}
+                  onOpenSession={(directory, sessionID) => {
+                    close()
+                    props.onOpenSession?.(directory, sessionID)
+                  }}
+                />
+              </Show>
+              <Show when={activeBackground()}>
+                <GlobalBackgroundPane
+                  client={props.client!}
                   onOpenSession={(directory, sessionID) => {
                     close()
                     props.onOpenSession?.(directory, sessionID)

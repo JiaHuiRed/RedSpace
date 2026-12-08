@@ -1,0 +1,79 @@
+/* 跨会话后台列表：复用 V2 的 surface 层级，不引入 V1 的 reset 或组件样式。 */
+.global-background {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  color: var(--v2-text-text-base);
+  font: var(--v2-type-ui);
+}
+
+.global-background-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--v2-text-text-muted);
+  font: var(--v2-type-secondary);
+}
+
+.global-background-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.global-background-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.global-background-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.global-background-kind {
+  padding: 0 6px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  font: var(--v2-type-secondary);
+}
+
+.global-background-status {
+  margin-left: auto;
+  color: var(--v2-text-text-muted);
+  font: var(--v2-type-secondary);
+}
+
+.global-background-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.global-background-output {
+  margin: 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--v2-background-bg-base);
+  border-radius: var(--v2-radius-control);
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  font-size: 12px;
+}
