@@ -238,12 +238,15 @@ export function startsWithHistoryMessageReference(text: string): boolean {
 
 const EMPTY: string[] = []
 
+function maskMarkdownCode(text: string) {
+  const code = new MarkdownCode()
+  return text.split("").map((char) => (code.feed(char) && char !== "\n" ? " " : char)).join("")
+}
+
 // 261028 Red 仅净化回放副本里的引用回声，不改其他指令或代码示例。
 export function stripHistoryReferences(text: string): string {
   if (text.search(REPLAY_REFERENCE) < 0) return text
-  const code = new MarkdownCode()
-  const masked = text.split("").map((char) => (code.feed(char) && char !== "\n" ? " " : char)).join("")
-  const matches = [...masked.matchAll(REPLAY_REFERENCE)]
+  const matches = [...maskMarkdownCode(text).matchAll(REPLAY_REFERENCE)]
   for (const match of matches.reverse()) text = text.slice(0, match.index) + text.slice(match.index! + match[0].length)
   return text
 }
@@ -356,14 +359,15 @@ export function detect(text: string): EchoResult {
     out = text.slice(0, bodyAt)
     kinds.push("native-compaction-body")
   }
+  let masked: string | undefined
   for (const [kind, re] of OWN_BLOCKS) {
-    const code = new MarkdownCode()
-    const masked = out.split("").map((char) => (code.feed(char) && char !== "\n" ? " " : char)).join("")
+    masked ??= maskMarkdownCode(out)
     re.lastIndex = 0
     const matches = [...masked.matchAll(re)]
     if (matches.length) {
       for (const match of matches.reverse()) out = out.slice(0, match.index) + out.slice(match.index! + match[0].length)
       kinds.push(kind)
+      masked = undefined
     }
   }
   const reminder = stripReminderLoop(out)
