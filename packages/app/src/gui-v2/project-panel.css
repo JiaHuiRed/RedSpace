@@ -1,6 +1,6 @@
 /*
  * GUI V2 工程面板：只服务 project-panel 的局部样式，只用 ui/v2 主题 token。
- * 不定义全局元素样式；面板挂在会话阅读区顶部，关闭时只留一个切换按钮。
+ * 文件抽屉与会话内的变更审查共用阅读样式，入口分别由侧栏和审查胶囊持有。
  */
 [data-component="project-panel-shell"] {
   display: flex;
@@ -25,28 +25,49 @@
 [data-component="project-panel-shell"][data-sidebar] [data-component="project-panel"] {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  max-height: none;
 }
 
-/* 侧栏只有 300px 宽：文件树与内容上下排，不套用宽屏的两栏（那条按视口宽度判断，
-   在这里会命中并挤成一条细缝）。 */
 [data-component="project-panel-shell"][data-sidebar] .gui-v2-project-files {
   flex-direction: column;
 }
 
 [data-component="project-panel-shell"][data-sidebar] .gui-v2-project-tree {
-  flex: 0 0 auto;
-  max-height: 45%;
-  border-right: 0;
-  border-bottom: 1px solid var(--v2-border-border-muted);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  border: 0;
+}
+
+[data-component="project-panel-shell"][data-sidebar] .gui-v2-project-files[data-has-file] .gui-v2-project-tree {
+  flex: 1 1 56%;
 }
 
 [data-component="project-panel-shell"][data-sidebar] .gui-v2-project-file {
-  border-top: 0;
+  position: relative;
+  flex: 1 1 44%;
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 
-.gui-v2-project-toggle {
-  align-self: flex-start;
+.gui-v2-project-file .gui-v2-project-close-file {
+  position: absolute;
+  inset: 5px 6px auto auto;
+  z-index: 1;
+}
+
+.gui-v2-project-file:has(.gui-v2-project-close-file) .gui-v2-project-subhead {
+  padding-inline-end: 36px;
+}
+
+@container gui-v2-split (max-width: 680px) {
+  [data-component="project-panel-shell"][data-sidebar] {
+    position: absolute;
+    z-index: 3;
+    inset: 0 auto 0 0;
+    width: min(300px, calc(100% - 18px));
+    max-width: none;
+    box-shadow: var(--v2-elevation-floating);
+  }
 }
 
 [data-component="project-panel"] {
@@ -58,6 +79,34 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-layer-01);
+}
+
+[data-component="project-panel-shell"][data-embedded] {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+}
+
+[data-component="project-panel-shell"][data-embedded] [data-component="project-panel"] {
+  flex: 1 1 auto;
+  max-height: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+[data-component="project-panel-shell"][data-embedded] .gui-v2-project-changes {
+  flex-direction: column;
+}
+
+[data-component="project-panel-shell"][data-embedded] .gui-v2-project-changelist {
+  flex: 0 1 auto;
+  max-height: min(39%, 176px);
+  border: 0;
+}
+
+[data-component="project-panel-shell"][data-embedded] .gui-v2-project-diffpane {
+  border-top: 1px solid var(--v2-border-border-muted);
 }
 
 .gui-v2-project-head {
@@ -87,53 +136,12 @@
   white-space: nowrap;
 }
 
-.gui-v2-project-tabs {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  padding: 0 8px 8px;
-  border-bottom: 1px solid var(--v2-border-border-muted);
-}
-
-.gui-v2-project-tab {
-  padding: 4px 10px;
-  border: 0;
-  border-radius: var(--v2-radius-control);
-  background: transparent;
-  color: var(--v2-text-text-muted);
-  font: inherit;
-  font-size: var(--v2-type-secondary);
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.gui-v2-project-tab:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-  color: var(--v2-text-text-base);
-}
-
-.gui-v2-project-tab[aria-selected="true"] {
-  background: var(--v2-background-bg-base);
-  color: var(--v2-text-text-base);
-  box-shadow: var(--v2-elevation-raised);
-}
-
-.gui-v2-project-tab:focus-visible {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: 1px;
-}
-
 .gui-v2-project-pane {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-}
-
-/* hidden 必须在作者样式里显式生效，否则上面的 display:flex 会盖过 UA 的 display:none。 */
-.gui-v2-project-pane[hidden] {
-  display: none;
 }
 
 .gui-v2-project-files {
@@ -284,6 +292,69 @@
   font-size: var(--v2-type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gui-v2-project-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--v2-background-bg-base) 68%, transparent);
+}
+
+.gui-v2-project-scope label {
+  position: relative;
+  cursor: pointer;
+}
+
+.gui-v2-project-scope input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: inherit;
+}
+
+.gui-v2-project-scope label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.gui-v2-project-scope label:hover > span {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-scope input:checked + span {
+  border-color: color-mix(in srgb, var(--v2-border-border-focus) 38%, transparent);
+  background: var(--v2-workbench-action-wash);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-scope input:focus-visible + span {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-project-scope svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
 }
 
 .gui-v2-project-refresh {

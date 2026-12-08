@@ -1,7 +1,7 @@
 import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { HtmlPreviewTarget } from "./html-preview-path"
-import { projectHtmlPreviewTarget } from "./html-preview-path"
+import { deliverablePreviewTarget } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
 import { turnDeliverablesT } from "./turn-deliverables.strings"
 import type { TurnDeliverable } from "./turn-deliverables"
@@ -21,8 +21,9 @@ function directoryOf(path: string) {
 }
 
 export function deliverableAbsolutePath(directory: string, path: string) {
-  const root = directory.replace(/[\\/]+$/, "")
-  const separator = isWindowsRoot(directory) ? "\\" : "/"
+  const windows = isWindowsRoot(directory)
+  const root = (windows ? directory.replaceAll("/", "\\") : directory).replace(/[\\/]+$/, "")
+  const separator = windows ? "\\" : "/"
   return `${root}${separator}${path.split("/").join(separator)}`
 }
 
@@ -57,7 +58,7 @@ function openLabel() {
   return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
 }
 
-function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; onSource: () => void }) {
+function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOpen: () => void; onSource: () => void }) {
   const directory = () => directoryOf(props.file.path)
   return (
     <article class="gui-v2-turn-deliverable-compact" data-kind={props.file.kind}>
@@ -65,12 +66,12 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
         type="button"
         class="gui-v2-turn-deliverable-compact-open"
         data-action="open-deliverable"
-        aria-label={`${openLabel()} ${props.file.path}`}
+        aria-label={`${props.action} ${props.file.path}`}
         data-v2-tooltip={props.file.path}
         onClick={props.onOpen}
       >
         <span class="gui-v2-turn-deliverable-compact-name">{filename(props.file.path)}</span>
-        <span class="gui-v2-turn-deliverable-compact-action">{openLabel()}</span>
+        <span class="gui-v2-turn-deliverable-compact-action">{props.action}</span>
       </button>
       <div class="gui-v2-turn-deliverable-compact-meta">
         <Show when={directory()}>
@@ -101,12 +102,13 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
 
 /**
  * 每轮一张成果卡：0 项不渲染，1 项是紧凑横卡，多项网格初始 4 项、每次多 8 项。
- * 「打开」由父级决定 HTML 走右栏预览、其余交给系统；「来源」只发定位意图。
+ * HTML、文本与图片走右栏预览，其他格式保留系统打开；「来源」只发定位意图。
  */
 export function TurnDeliverablesPanel(props: {
   files: readonly TurnDeliverable[]
   directory: string
   onOpenHtml?: (target: HtmlPreviewTarget) => void
+  onViewFile?: (path: string) => void
   onSource: (file: TurnDeliverable) => void
 }) {
   const [state, setState] = createStore({
@@ -118,11 +120,21 @@ export function TurnDeliverablesPanel(props: {
   const single = () => props.files.length === 1
   const file = () => props.files[0]!
 
+  function preview(target: TurnDeliverable) {
+    const value = deliverablePreviewTarget(props.directory, target.path)
+    if (value?.kind === "html" && props.onOpenHtml) return value
+    if (value?.kind === "file" && props.onViewFile) return value
+  }
+
+  function action(target: TurnDeliverable) {
+    return preview(target) ? turnDeliverablesT("view") : openLabel()
+  }
+
   async function open(target: TurnDeliverable) {
-    if (target.kind === "page") {
-      const preview = projectHtmlPreviewTarget(props.directory, target.path)
-      if (preview && props.onOpenHtml) return props.onOpenHtml(preview)
-    }
+    const value = preview(target)
+    setState("feedback", undefined)
+    if (value?.kind === "html") return props.onOpenHtml?.(value.target)
+    if (value?.kind === "file") return props.onViewFile?.(value.path)
     const result = await openWithSystem(deliverableAbsolutePath(props.directory, target.path))
     setState("feedback", result === "opened" ? undefined : { kind: result, path: target.path })
   }
@@ -138,7 +150,7 @@ export function TurnDeliverablesPanel(props: {
         <Show
           when={!single()}
           fallback={
-            <CompactDeliverable file={file()} onOpen={() => void open(file())} onSource={() => props.onSource(file())} />
+            <CompactDeliverable file={file()} action={action(file())} onOpen={() => void open(file())} onSource={() => props.onSource(file())} />
           }
         >
           <header class="gui-v2-turn-deliverables-header">
@@ -158,7 +170,7 @@ export function TurnDeliverablesPanel(props: {
                     type="button"
                     class="gui-v2-turn-deliverable-open"
                     data-action="open-deliverable"
-                    aria-label={`${openLabel()} ${entry.path}`}
+                    aria-label={`${action(entry)} ${entry.path}`}
                     data-v2-tooltip={entry.path}
                     onClick={() => void open(entry)}
                   >
@@ -167,7 +179,7 @@ export function TurnDeliverablesPanel(props: {
                     <span class="gui-v2-turn-deliverable-path" dir="auto">
                       {entry.path}
                     </span>
-                    <span class="gui-v2-turn-deliverable-action">{openLabel()}</span>
+                    <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
                   </button>
                   <footer class="gui-v2-turn-deliverable-footer">
                     <span>{turnDeliverablesT(`change.${entry.change}`)}</span>

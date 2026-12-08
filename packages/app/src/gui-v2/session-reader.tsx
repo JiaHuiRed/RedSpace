@@ -22,6 +22,7 @@ import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { compareTime, Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
+import { previewTargetFromLink } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import { workspaceLastSoul, workspaceSettingsActions } from "./workspace-settings-state"
@@ -32,7 +33,7 @@ import { createSessionFeed, type SessionFeed, type SessionFeedRow } from "./sess
 import { rewindSuccessor } from "./rewind-window"
 import { RewindConfirm } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
-import { ProjectPanel } from "./project-panel"
+import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent, type SessionMessageActions } from "./session-content"
@@ -51,7 +52,7 @@ import { markSearchPart } from "./reader-search-mark"
 import { readerWindow } from "./reader-window"
 import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
-import { SessionAgentPicker, SessionDeliveryPicker, SessionModelPicker, type ModelSelection } from "./session-model"
+import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
@@ -345,9 +346,8 @@ export function SessionReader(props: SessionReaderProps) {
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
-  let review: ((note?: ReviewComment) => void) | undefined
-  let toggleReview: (() => void) | undefined
-  const [reviewOpen, setReviewOpen] = createSignal(false)
+  const fileReview = useContext(WorkspaceFileReview)
+  const [reviewFocus, setReviewFocus] = createSignal<ReviewComment>()
   const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
   createEffect(() => {
     const id = props.soul
@@ -454,6 +454,10 @@ export function SessionReader(props: SessionReaderProps) {
             .then((result) => result.data),
         )
       : undefined
+  createEffect(() => {
+    if (!liveSessionID || !notes || !fileReview || archived()) return
+    onCleanup(fileReview.register(liveSessionID, notes))
+  })
   const hasNotes = () => !!notes?.items().length
   const initialDraft = readDraft(draftKey)
   const attachments = createComposerFiles({
@@ -555,7 +559,8 @@ export function SessionReader(props: SessionReaderProps) {
   const [pendingRoute, setPendingRoute] = createSignal<PendingDraftRoute | undefined>()
   const [running, setRunning] = createSignal(false)
   const [stopTarget, setStopTarget] = createSignal<HTMLDivElement>()
-  const [busyDelivery, setBusyDelivery] = createSignal<"steer" | "queue">("steer")
+  const [interrupting, setInterrupting] = createSignal(false)
+  const [stopping, setStopping] = createSignal(false)
   // 唯一未确认项；存在时禁止下一次发送直接覆盖，必须先取回或明确放弃。
   const [unconfirmed, setUnconfirmed] = createSignal<UnconfirmedSend | undefined>(
     readUnconfirmed(unconfirmedKey, props.directory),
@@ -1602,6 +1607,7 @@ export function SessionReader(props: SessionReaderProps) {
     attempt: SendAttempt
     selection: SendSelection
     version: number
+    interrupt: boolean
   }) {
     const errorBaseline = feed.lastError?.id
     let postAccepted = false
@@ -1611,16 +1617,17 @@ export function SessionReader(props: SessionReaderProps) {
         timeoutMs: 30_000,
         pollMs: 1_000,
         submit: async (signal) => {
-          await input.client.session.promptAsync(
-            {
-              directory: input.directory,
-              sessionID: input.sessionID,
-              messageID: input.attempt.messageID,
-              parts: sendParts(input.attempt, input.directory),
-              ...input.selection,
-            },
-            { throwOnError: true, signal },
-          )
+          const payload = {
+            directory: input.directory,
+            sessionID: input.sessionID,
+            messageID: input.attempt.messageID,
+            parts: sendParts(input.attempt, input.directory),
+            ...input.selection,
+          }
+          const options = { throwOnError: true, signal } as const
+          // The backend owns cancel → new prompt as one operation. Never race two HTTP calls.
+          if (input.interrupt) await input.client.session.interruptPrompt(payload, options)
+          else await input.client.session.promptAsync(payload, options)
           postAccepted = true
         },
         lookup: (signal) => messageExists(input.client, input.directory, input.sessionID, input.attempt, signal),
@@ -1631,6 +1638,8 @@ export function SessionReader(props: SessionReaderProps) {
               if (receipt(part, input.sessionID, input.attempt)) notify({ type: "accepted" })
             }
             if (
+              // An error event from the canceled turn is not a receipt for the new draft.
+              !input.interrupt &&
               event.type === "session.error" &&
               event.properties.sessionID === input.sessionID &&
               event.properties.error
@@ -1649,7 +1658,7 @@ export function SessionReader(props: SessionReaderProps) {
         return
       }
       const status = responseStatus(error)
-      const fresh = feed.lastError && feed.lastError.id !== errorBaseline ? feed.lastError.message : undefined
+      const fresh = !input.interrupt && feed.lastError && feed.lastError.id !== errorBaseline ? feed.lastError.message : undefined
       const detail = fresh ?? errorDetail(error)
       if (!postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408) {
         // POST 明确被拒才标未发；204 之后的 GET 失败不能证明后台没有在执行。
@@ -1911,8 +1920,10 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  async function send() {
+  async function send(intent: "normal" | "interrupt" = "normal") {
     if (inFlight || pendingRoute()) return
+    const interrupt = intent === "interrupt"
+    if (interrupt && (!liveSessionID || !running() || stopping())) return
     // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
     const blocked = unconfirmed() ?? readUnconfirmed(unconfirmedKey, props.directory)
     if (blocked) {
@@ -1955,7 +1966,7 @@ export function SessionReader(props: SessionReaderProps) {
     const selection: SendSelection = {
       ...identity(),
       agent: agent(),
-      ...(liveSessionID && running() ? { delivery: busyDelivery() } : {}),
+      ...(liveSessionID && running() && !interrupt ? { delivery: "steer" as const } : {}),
     }
     // Soul 与模型/代理一样在点击这一刻冻结；create 往返期间改选择不能改写本次首发。
     const soulAtSend = props.draft ? soul() : undefined
@@ -1970,14 +1981,16 @@ export function SessionReader(props: SessionReaderProps) {
 
     inFlight = true
     setSending(true)
+    setInterrupting(interrupt)
     setSendError(null)
 
     try {
       if (props.draft)
         await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend, persisted })
-      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version })
+      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt })
     } finally {
       inFlight = false
+      setInterrupting(false)
       setSending(false)
       // 回滚后的重发会把旧后缀分岛、新消息接成兄弟版本；确认后刷新版本组。
       if (liveSessionID && wasReverted && !disposed) void loadVersions()
@@ -2176,6 +2189,21 @@ export function SessionReader(props: SessionReaderProps) {
   const openHtml = inspector
     ? (target: HtmlPreviewTarget) => inspector.html(props.directory, target)
     : undefined
+  const openBodyFile = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    if (!(event.target instanceof Element)) return
+    const anchor = event.target.closest('[data-markdown] a[href]')
+    const href = anchor?.getAttribute("href")
+    if (!href) return
+    const target = previewTargetFromLink(props.directory, href)
+    if (target?.kind === "html" && openHtml) {
+      event.preventDefault()
+      openHtml(target.target)
+    } else if (target?.kind === "file" && inspector?.file) {
+      event.preventDefault()
+      inspector.file(props.directory, target.path)
+    }
+  }
   const soulPicker = () => (
     <SessionSoul
       client={props.client}
@@ -2206,20 +2234,6 @@ export function SessionReader(props: SessionReaderProps) {
       data-draft={props.draft ? "" : undefined}
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
-      <Show when={props.mode === "code" && liveSessionID && !archived()}>
-        <ProjectPanel
-          client={props.client}
-          directory={props.directory}
-          sessionID={liveSessionID!}
-          onPreview={inspector && ((target) => inspector.html(props.directory, target))}
-          review={notes}
-          onReviewOpenChange={setReviewOpen}
-          registerReviewToggle={(toggle) => { toggleReview = toggle }}
-          registerReview={(open) => {
-            review = open
-          }}
-        />
-      </Show>
       <Show when={props.mode === "chat" && liveSessionID}>
         {(id) => (
           <SessionSearch
@@ -2257,7 +2271,11 @@ export function SessionReader(props: SessionReaderProps) {
           onKeyDown={cancelLocate}
         >
           {/* 常驻包装层让尺寸观察在加载态也能订阅；状态切换不会把已读行无条件卸掉。 */}
-          <div class="session-reader-stream" ref={content}>
+          <div class="session-reader-stream" ref={(el) => {
+            content = el
+            el.addEventListener("click", openBodyFile, true)
+            onCleanup(() => el.removeEventListener("click", openBodyFile, true))
+          }}>
             <Show when={!hasRows() && feed.status === "loading"}>
               <p class="session-reader-state" role="status">
                 {t("loading")}
@@ -2304,7 +2322,7 @@ export function SessionReader(props: SessionReaderProps) {
                     </button>
                   </Show>
                 </div>
-                <MarkedProvider deferMedia>
+                <MarkedProvider deferMedia workspaceImageLinks>
                   <div
                     class="session-reader-window"
                     ref={rowList}
@@ -2347,6 +2365,7 @@ export function SessionReader(props: SessionReaderProps) {
                                 files={outputs()}
                                 directory={props.directory}
                                 onOpenHtml={openHtml}
+                                onViewFile={inspector?.file && ((path) => inspector.file?.(props.directory, path))}
                                 onSource={revealDeliverable}
                               />
                             </Show>
@@ -2403,8 +2422,19 @@ export function SessionReader(props: SessionReaderProps) {
             onJump={jumpToRow}
             onSearchHit={locateSearchHit}
             onClearSearch={clearSearchMark}
-            onReview={() => toggleReview?.()}
-            reviewOpen={reviewOpen()}
+            reviewRequest={reviewFocus()}
+            renderReview={() => (
+              <ProjectPanel
+                kind="changes"
+                embedded
+                open
+                client={props.client}
+                directory={props.directory}
+                sessionID={liveSessionID!}
+                review={notes}
+                focusChange={reviewFocus()}
+              />
+            )}
           />
         </Show>
       </div>
@@ -2427,6 +2457,8 @@ export function SessionReader(props: SessionReaderProps) {
           sessionID={liveSessionID!}
           feed={feed}
           onRunningChange={setRunning}
+          onStoppingChange={setStopping}
+          interrupting={interrupting()}
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />
       </Show>
@@ -2461,8 +2493,18 @@ export function SessionReader(props: SessionReaderProps) {
               onInsert={insertSkill}
             />
           </Show>
-          <Show when={!archived() && liveSessionID && running()}>
-            <SessionDeliveryPicker value={busyDelivery()} onSelect={setBusyDelivery} />
+          <Show when={!archived() && liveSessionID && (running() || interrupting())}>
+            <button
+              type="button"
+              class="gui-v2-button session-reader-interrupt"
+              data-action="interrupt-and-send"
+              data-v2-tooltip={t("reader.interruptHint")}
+              aria-busy={interrupting()}
+              disabled={stopping() || sending() || !sendable() || !!unconfirmed()}
+              onClick={() => void send("interrupt")}
+            >
+              {t(interrupting() ? "reader.interrupting" : "reader.interruptSend")}
+            </button>
           </Show>
           <Show when={hasRows()}>
             {/* Keep the space occupied while following: adding the button must not resize the viewport. */}
@@ -2506,7 +2548,10 @@ export function SessionReader(props: SessionReaderProps) {
         >
           <Show when={notes}>
             {(draft) => (
-              <ReviewCommentList notes={draft().items()} onLocate={(note) => review?.(note)} review={draft()} />
+              <ReviewCommentList notes={draft().items()} onLocate={(note) => {
+                if (note.source === "file" && liveSessionID) fileReview?.locate(liveSessionID, note)
+                else setReviewFocus({ ...note })
+              }} review={draft()} />
             )}
           </Show>
           {/* 回滚栏只列已加载窗口里仍在等待恢复的消息；更早的边界用「全部恢复」兜底。 */}
@@ -2643,9 +2688,7 @@ export function SessionReader(props: SessionReaderProps) {
                 >
                   {sending()
                     ? t("reader.sending")
-                    : running() && busyDelivery() === "queue"
-                      ? t("reader.enqueue")
-                      : t("reader.send")}
+                    : t(running() ? "reader.sendFollowup" : "reader.send")}
                 </button>
               }
             >

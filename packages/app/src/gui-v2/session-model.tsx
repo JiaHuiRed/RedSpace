@@ -21,7 +21,6 @@ import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
-import { createV2Tooltip } from "./v2-tooltip"
 import "./session-model.css"
 
 export type ModelSelection = { providerID: string; modelID: string }
@@ -464,69 +463,6 @@ export function SessionAgentPicker(props: {
           </Show>
         </Capsule>
       </Show>
-    </details>
-  )
-}
-
-export function SessionDeliveryPicker(props: {
-  value: "steer" | "queue"
-  onSelect: (value: "steer" | "queue") => void
-}) {
-  const picker = pickerLayer()
-  const title = t("reader.followup")
-  const choices = ["steer", "queue"] as const
-  const deliveryTip = createV2Tooltip({ label: () => title, placement: "top" })
-
-  return (
-    <details
-      ref={picker.ref}
-      class="gui-v2-model gui-v2-model-picker"
-      onToggle={(event) => {
-        picker.onToggle()
-        if (event.currentTarget.open)
-          event.currentTarget.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true })
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return picker.onKeyDown(event)
-        event.preventDefault()
-        if (!event.currentTarget.open) {
-          event.currentTarget.open = true
-          return
-        }
-        const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-delivery]")
-        // Two choices: previous and next both move to the other row.
-        buttons[document.activeElement === buttons[0] ? 1 : 0]?.focus()
-      }}
-    >
-      <summary data-slot="busy-delivery" {...deliveryTip.trigger} aria-label={`${title}: ${t(`reader.${props.value}`)}`}>
-        <Icon name={props.value === "steer" ? "arrow-undo-down" : "chevron-double-right"} />
-        <span class="gui-v2-model-name">{t(`reader.${props.value}`)}</span>
-      </summary>
-      <Show when={picker.open()}>
-        <Capsule class="gui-v2-model-popover gui-v2-choice-popover" attach="floating" title={title}>
-          <div class="gui-v2-choice-list" role="group" aria-label={title}>
-            <For each={choices}>
-              {(value) => (
-                <button
-                  type="button"
-                  data-delivery={value}
-                  aria-pressed={props.value === value}
-                  onClick={() => {
-                    props.onSelect(value)
-                    picker.close(true)
-                  }}
-                >
-                  {t(`reader.${props.value}`)}
-                  <Show when={props.value === value}>
-                    <Icon name="check" />
-                  </Show>
-                </button>
-              )}
-            </For>
-          </div>
-        </Capsule>
-      </Show>
-      {deliveryTip.tooltip()}
     </details>
   )
 }

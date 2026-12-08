@@ -77,10 +77,10 @@ export function record(input: {
     .where(
       and(
         eq(SessionChangeTable.session_id, input.sessionID as SessionID),
-        sql`${SessionChangeTable.seq} NOT IN (
+        sql`${SessionChangeTable.seq} <= (
           SELECT seq FROM ${SessionChangeTable}
           WHERE session_id = ${input.sessionID}
-          ORDER BY seq DESC LIMIT ${input.config.max_events_per_session}
+          ORDER BY seq DESC LIMIT 1 OFFSET ${input.config.max_events_per_session}
         )`,
       ),
     )
@@ -89,13 +89,14 @@ export function record(input: {
     .delete(SessionChangeTable)
     .where(lt(SessionChangeTable.time_created, input.time - input.config.retention_ms))
     .run()
+  // SQLite treats a negative LIMIT as unlimited. Clamp the overflow to zero below the cap.
   input.tx
     .delete(SessionChangeTable)
     .where(
       sql`(${SessionChangeTable.session_id}, ${SessionChangeTable.seq}) IN (
         SELECT session_id, seq FROM ${SessionChangeTable}
-        ORDER BY time_created DESC, id DESC, session_id DESC, seq DESC
-        LIMIT -1 OFFSET ${input.config.max_total_events}
+        ORDER BY time_created, id, session_id, seq
+        LIMIT max(0, (SELECT count(*) FROM ${SessionChangeTable}) - ${input.config.max_total_events})
       )`,
     )
     .run()

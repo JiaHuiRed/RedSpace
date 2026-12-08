@@ -362,6 +362,7 @@ function storedUser(payload: PromptPayload) {
 
 function sendClient(handlers: {
   prompt?: (payload: PromptPayload, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>
+  interrupt?: (payload: PromptPayload, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>
   lookup?: (
     messageID: string,
   ) => { info: Message; parts: Part[] } | undefined | Promise<{ info: Message; parts: Part[] } | undefined>
@@ -369,11 +370,16 @@ function sendClient(handlers: {
 }) {
   const prompts: PromptPayload[] = []
   const lookups: string[] = []
+  const interruptions: PromptPayload[] = []
   const client = {
     session: {
       promptAsync: (payload: PromptPayload, options?: { signal?: AbortSignal }) => {
         prompts.push(payload)
         return handlers.prompt?.(payload, options)
+      },
+      interruptPrompt: (payload: PromptPayload, options?: { signal?: AbortSignal }) => {
+        interruptions.push(payload)
+        return handlers.interrupt?.(payload, options)
       },
       message: async (params: { messageID: string }) => {
         lookups.push(params.messageID)
@@ -387,7 +393,7 @@ function sendClient(handlers: {
     // 额度快照与真实 API 同形：选择器打开时会读一次，测试统一给空数组（缺数据不造）。
     provider: { quota: async () => ({ data: [] }) },
   }
-  return { client: client as unknown as OpencodeClient, prompts, lookups }
+  return { client: client as unknown as OpencodeClient, prompts, lookups, interruptions }
 }
 
 function resetReaderStorage() {
@@ -1637,41 +1643,53 @@ test("the empty running composer replaces Send with Stop and restores it after i
   }
 })
 
-test("while running, the selected follow-up is queued on the original backend with the unchanged effort", async () => {
+test("busy Enter uses the next safe step; interrupt and send uses the single restart endpoint", async () => {
   resetReaderStorage()
   const feed = fakeFeed({ rows })
   let sent: PromptPayload | undefined
-  const { client, prompts } = sendClient({
-    prompt: (p) => {
-      sent = p
+  let replacement: PromptPayload | undefined
+  const gate = Promise.withResolvers<void>()
+  const { client, prompts, interruptions } = sendClient({
+    prompt: (p) => { sent = p },
+    interrupt: (p) => {
+      replacement = p
+      return gate.promise
     },
-    lookup: () => sent && storedUser(sent),
+    lookup: (id) => {
+      const match = [sent, replacement].find((item) => item?.messageID === id)
+      return match && storedUser(match)
+    },
   })
-  const view = await mount(feed, client, {
-    agent: "plan",
-    model: { providerID: "test", modelID: "same" },
-    variant: "high",
-  })
+  const identity = { agent: "plan", model: { providerID: "test", modelID: "same" }, variant: "high" }
+  const view = await mount(feed, client, identity)
+  const interrupt = () => view.root.querySelector<HTMLButtonElement>('[data-action="interrupt-and-send"]')
   try {
+    expect(interrupt()).toBeNull()
     feed.pushEvent({ id: "evt_busy", type: "session.status", properties: { sessionID, status: { type: "busy" } } })
-    await waitFor(() => !!view.root.querySelector('[data-slot="busy-delivery"]'), "server busy")
-    const picker = view.root.querySelector<HTMLElement>('summary[data-slot="busy-delivery"]')!
-    picker.click()
-    await waitFor(() => !!view.root.querySelector('[data-delivery="queue"]'), "delivery choices")
-    expect(view.root.querySelector('[data-delivery="steer"]')?.getAttribute("aria-pressed")).toBe("true")
-    view.root.querySelector<HTMLButtonElement>('[data-delivery="queue"]')!.click()
-    expect(picker.textContent).toContain("After this turn")
-    expect(view.root.querySelector('[data-delivery="queue"]')).toBeNull()
-    expect(document.activeElement === picker).toBe(true)
-    expect(prompts).toHaveLength(0)
-    typeDraft(view.root, "after the current task")
-    sendButton(view.root).click()
-    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "queued message receipt")
+    await waitFor(() => !!interrupt(), "busy composer")
+    expect(interrupt()?.disabled).toBe(true)
+    typeDraft(view.root, "A useful detail").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    await waitFor(() => prompts.length === 1 && !view.root.querySelector('[data-slot="unconfirmed"]'), "follow-up receipt")
+    expect(prompts[0]).toMatchObject({ sessionID, directory, delivery: "steer", ...identity })
+    expect(interruptions).toHaveLength(0)
+
+    typeDraft(view.root, "Change direction")
+    interrupt()!.click()
+    await waitFor(() => interruptions.length === 1, "single interrupt post")
+    expect(interrupt()?.disabled).toBe(true)
+    interrupt()!.click()
+    expect(interruptions).toHaveLength(1)
     expect(prompts).toHaveLength(1)
-    expect(prompts[0]).toMatchObject({ sessionID, directory, delivery: "queue", agent: "plan", variant: "high" })
+    expect(interruptions[0]).toMatchObject({ sessionID, directory, ...identity, parts: [{ type: "text", text: "Change direction" }] })
+    expect(interruptions[0]?.delivery).toBeUndefined()
+    typeDraft(view.root, "Do not overwrite my next draft")
+    gate.resolve()
+    await waitFor(() => !view.root.querySelector('[data-slot="unconfirmed"]'), "replacement message receipt")
+    expect(draftField(view.root).value).toBe("Do not overwrite my next draft")
     feed.pushEvent({ id: "evt_idle", type: "session.status", properties: { sessionID, status: { type: "idle" } } })
-    expect(view.root.querySelector('[data-slot="busy-delivery"]')).toBeNull()
+    expect(interrupt()).toBeNull()
   } finally {
+    gate.resolve()
     view.dispose()
   }
 })
@@ -2773,12 +2791,12 @@ function filePart(messageID: string, id: string, filename: string): Part {
 }
 
 type QueueReply = { status?: number; error?: string; wait?: Promise<void>; throw?: unknown }
-type QueueCall = "deliver" | "edit" | "cancel"
+type QueueCall = "edit" | "cancel"
 
-// 队列三个端点的应答与 SDK 同形（{ data, error, response }）；reply() 可在测试中途换下一次应答。
+// 队列编辑和撤回端点的应答与 SDK 同形（{ data, error, response }）；reply() 可在测试中途换下一次应答。
 function queueClient() {
-  const calls: Record<QueueCall, Record<string, unknown>[]> = { deliver: [], edit: [], cancel: [] }
-  const handlers: Record<QueueCall, QueueReply | undefined> = { deliver: undefined, edit: undefined, cancel: undefined }
+  const calls: Record<QueueCall, Record<string, unknown>[]> = { edit: [], cancel: [] }
+  const handlers: Record<QueueCall, QueueReply | undefined> = { edit: undefined, cancel: undefined }
   async function respond(kind: QueueCall, params: Record<string, unknown>) {
     calls[kind].push(params)
     const reply = handlers[kind]
@@ -2796,7 +2814,6 @@ function queueClient() {
     ...base,
     session: {
       ...base.session,
-      deliverQueuedMessage: (params: Record<string, unknown>) => respond("deliver", params),
       editQueuedMessage: (params: Record<string, unknown>) => respond("edit", params),
       cancelQueuedMessage: (params: Record<string, unknown>) => respond("cancel", params),
     },
@@ -2854,35 +2871,26 @@ test("waiting messages are listed above the editor and marked in the transcript 
   }
 })
 
-test("send now delivers the waiting message once and retires the entry without rewriting the transcript", async () => {
+test("the queue has no redundant send-now action and locks edit while a withdrawal is pending", async () => {
   resetReaderStorage()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => (release = resolve))
+  const gate = Promise.withResolvers<void>()
   const { client, calls, reply } = queueClient()
-  reply("deliver", { wait: gate })
+  reply("cancel", { wait: gate.promise })
   const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "after this", "queued")] })
   const view = await mount(feed, client)
   try {
-    queueButton(view.root, "queue-send")!.click()
-    await waitFor(() => calls.deliver.length === 1, "deliver request")
-    // 在途：整组禁用，重复点击不再发第二条命令，条目只显示处理中。
-    for (const action of ["queue-send", "queue-edit", "queue-withdraw"])
-      expect(queueButton(view.root, action)?.getAttribute("aria-disabled")).toBe("true")
+    expect(queueButton(view.root, "queue-send")).toBeNull()
+    queueButton(view.root, "queue-withdraw")!.click()
+    await waitFor(() => calls.cancel.length === 1, "withdraw request")
+    expect(queueButton(view.root, "queue-edit")?.getAttribute("aria-disabled")).toBe("true")
     expect(queueText(view.root)).toBe("Updating…")
-    queueButton(view.root, "queue-send")!.click()
-    expect(calls.deliver).toHaveLength(1)
-    release()
+    queueButton(view.root, "queue-withdraw")!.click()
+    expect(calls.cancel).toHaveLength(1)
+    gate.resolve()
     await waitFor(() => queueItems(view.root).length === 0, "entry retired")
-    expect(calls.deliver).toEqual([{ sessionID, messageID: "msg_queued", directory }])
-    // 正文行归 feed：服务端的 steer 事件回流后才换标记，界面不替它改。
-    expect(view.root.querySelector('[data-row-id="msg_queued"]')?.getAttribute("data-delivery")).toBe("queued")
-    feed.putRow(queuedRow("msg_queued", "after this", "steer"))
-    await waitFor(
-      () => view.root.querySelector('[data-row-id="msg_queued"]')?.getAttribute("data-delivery") === "steer",
-      "steer mark",
-    )
-    expect(queueItems(view.root)).toHaveLength(0)
+    expect(calls.cancel).toEqual([{ sessionID, messageID: "msg_queued", directory }])
   } finally {
+    gate.resolve()
     view.dispose()
   }
 })
@@ -3038,7 +3046,7 @@ test("a missing queue target does not discard an unconfirmed send or replace its
   }
 })
 
-test("a waiting message without editable text cannot be edited but can still be sent or withdrawn", async () => {
+test("a waiting message without editable text cannot be edited but can still be withdrawn", async () => {
   resetReaderStorage()
   const { client, calls } = queueClient()
   // 行评是合成正文：服务端编辑只认非合成正文，这里同样不能把它当作可改的文字。
@@ -3066,12 +3074,12 @@ test("a waiting message without editable text cannot be edited but can still be 
     for (const item of [file!, comment!]) {
       const edit = item.querySelector<HTMLButtonElement>('[data-action="queue-edit"]')!
       expect(edit.disabled).toBe(true)
-      expect(edit.title).toBe("Only the text of a waiting message can be edited.")
+      expect(edit.dataset.v2Tooltip).toBe("Only the text of a waiting message can be edited.")
       edit.click()
       expect(item.querySelector('[data-slot="queue-editor"]')).toBeNull()
     }
     expect(calls.edit).toHaveLength(0)
-    expect(queueButton(view.root, "queue-send")!.disabled).toBe(false)
+    expect(queueButton(view.root, "queue-send")).toBeNull()
     expect(queueButton(view.root, "queue-withdraw")!.disabled).toBe(false)
     queueButton(view.root, "queue-withdraw")!.click()
     await waitFor(() => calls.cancel.length === 1, "cancel request")
@@ -3115,9 +3123,12 @@ test("focus moves to the next waiting message when the focused entry is withdraw
     expect(document.activeElement === withdraw).toBe(true)
     withdraw.click()
     await waitFor(() => calls.cancel.length === 1 && queueItems(view.root).length === 1, "first entry retired")
-    expect(document.activeElement === queueButton(view.root, "queue-send")).toBe(true)
-    queueButton(view.root, "queue-send")!.click()
-    await waitFor(() => calls.deliver.length === 1 && document.activeElement === draftField(view.root), "back to draft")
+    const nextEdit = queueButton(view.root, "queue-edit")!
+    expect(document.activeElement === nextEdit).toBe(true)
+    const nextWithdraw = queueButton(view.root, "queue-withdraw")!
+    nextWithdraw.focus()
+    nextWithdraw.click()
+    await waitFor(() => calls.cancel.length === 2 && document.activeElement === draftField(view.root), "back to draft")
   } finally {
     view.dispose()
   }

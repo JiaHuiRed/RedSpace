@@ -1,6 +1,14 @@
+.gui-v2-workspace-stack {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .gui-v2-split {
   position: relative;
-  grid-area: main;
+  flex: 1 1 0;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -126,4 +134,44 @@
   object-position: top center;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
+}
+
+
+.gui-v2-side .gui-v2-side-file {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+.gui-v2-side-file [data-slot="file-head"] {
+  flex: none;
+  min-width: 0;
+}
+
+.gui-v2-file-preview-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-file-preview-body[data-slot="file-image"] {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.gui-v2-file-preview-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+  border-radius: var(--v2-radius-card);
+}
+
+.gui-v2-file-preview-controls {
+  flex: none;
+  padding: 6px 12px;
+  align-self: flex-end;
 }

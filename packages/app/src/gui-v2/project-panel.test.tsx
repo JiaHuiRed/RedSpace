@@ -3,7 +3,7 @@ import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { HtmlPreviewTarget } from "./html-preview-path"
-import { ProjectPanel } from "./project-panel"
+import { ProjectPanel, type ProjectPanelProps } from "./project-panel"
 import { createReviewDraft } from "./review-comments"
 
 const directory = "D:\\example\\工程"
@@ -38,6 +38,21 @@ function generatedPatch(lines: number, tail: string) {
   return [...header, ...body].join("\n")
 }
 
+function TestPanel(props: ProjectPanelProps) {
+  const [open, setOpen] = createSignal(false)
+  let button: HTMLButtonElement | undefined
+  return (
+    <>
+      <button ref={button} data-action="project-panel" aria-expanded={open()} onClick={() => setOpen(!open())} />
+      <ProjectPanel {...props} open={open()} onOpenChange={setOpen} restoreFocus={() => button?.focus()} />
+    </>
+  )
+}
+
+function switchScope(scope: string) {
+  document.querySelector<HTMLInputElement>(`[data-slot="change-scope"] input[value="${scope}"]`)!.click()
+}
+
 const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel"]')!
 
 // 路径里带反斜杠时不能直接塞进 CSS 属性选择器（\a 会被当成转义）。
@@ -70,7 +85,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
     return Response.json([])
   })
   const dispose = render(
-    () => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />,
+    () => <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" />,
     document.body,
   )
   cleanups.push(dispose)
@@ -100,13 +115,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
   expect(read.searchParams.get("directory")).toBe(directory)
   expect(read.searchParams.get("path")).toBe("src\\app.ts")
 
-  const filesTab = document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!
-  filesTab.focus()
-  filesTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
-  await waitFor(
-    () => document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected") === "true",
-  )
-  expect(document.activeElement).toBe(document.querySelector('[data-action="project-panel-tab-changes"]'))
+  expect(document.querySelector('[data-slot="change-scope"]')).toBeNull()
 
   toggle().click()
   expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
@@ -125,7 +134,7 @@ test("stops at the binary and truncation boundaries instead of rendering raw pay
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
   await waitFor(() => !!document.querySelector('[data-action="project-panel-file"][data-path="img.png"]'))
@@ -161,11 +170,10 @@ test("shows working tree changes from vcs.diff and never substitutes session sna
     if (url.pathname === "/file") return Response.json([])
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  await waitFor(() => !!document.querySelector('[data-action="project-panel-tab-changes"]'))
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-component="project-panel"][data-tab="changes"]'))
   await waitFor(() => document.querySelectorAll('[data-action="project-panel-change"]').length === 2)
 
   const vcs = requests.find((url) => url.pathname === "/vcs/diff")!
@@ -217,13 +225,12 @@ test("bounds a large patch to one page, pages to the end, restores the page and 
     },
   })
 
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
   const lines = () => document.querySelectorAll<HTMLElement>('[data-slot="diff"] .gui-v2-project-diff-line')
   const range = () => document.querySelector('[data-slot="diff-window"]')?.textContent ?? ""
   const button = (action: string) => document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!
   try {
     toggle().click()
-    document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
     await waitFor(() => !!row("project-panel-change", "big.ts"))
     row("project-panel-change", "big.ts")!.click()
 
@@ -277,12 +284,9 @@ test("bounds a large patch to one page, pages to the end, restores the page and 
     // 换来源同样不串页码：回到工作区后重新选中大文件从第一页开始。
     button("project-panel-diff-next").click()
     await waitFor(() => range().includes("401–800"))
-    const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-    scope.value = "session"
-    scope.dispatchEvent(new Event("change", { bubbles: true }))
+    switchScope("session")
     await waitFor(() => !!document.querySelector('[data-slot="changes-empty"]'))
-    scope.value = "worktree"
-    scope.dispatchEvent(new Event("change", { bubbles: true }))
+    switchScope("worktree")
     await waitFor(() => !!row("project-panel-change", "big.ts"))
     row("project-panel-change", "big.ts")!.click()
     await waitFor(() => range().includes("1–400") && lines().length === 400)
@@ -301,11 +305,10 @@ test("reports an empty working tree honestly", async () => {
     if (url.pathname === "/vcs/diff") return Response.json([])
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  await waitFor(() => !!document.querySelector('[data-action="project-panel-tab-changes"]'))
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-component="project-panel"][data-tab="changes"]'))
   await waitFor(() => !!document.querySelector('[data-slot="changes-empty"]'))
   expect(requests.find((url) => url.pathname === "/vcs/diff")!.searchParams.get("mode")).toBe("git")
   expect(requests.some((url) => url.pathname.startsWith("/session/"))).toBe(false)
@@ -328,13 +331,10 @@ test("switching to the session requests only its snapshot summary; a late worktr
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_src" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_src" />, document.body))
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => requests.some((url) => url.pathname === "/vcs/diff"))
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  scope.value = "session"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  switchScope("session")
   await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
   const url = requests.find((u) => u.pathname === "/session/ses_src/diff")!
   expect(url.searchParams.get("directory")).toBe(directory)
@@ -364,7 +364,7 @@ test("surfaces list and read failures with retries that stay on the same folder 
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
   await waitFor(() => !!document.querySelector('[data-action="project-panel-retry-files"]'))
@@ -380,16 +380,12 @@ test("surfaces list and read failures with retries that stay on the same folder 
 
 test("switching sessions aborts old requests and ignores late results without touching the draft", async () => {
   const pending: Array<{ path: string; url: URL; resolve: (response: Response) => void; signal: AbortSignal }> = []
-  const pendingDiff: Array<{ resolve: (response: Response) => void; signal: AbortSignal }> = []
   const client = clientFor((r) => {
     const url = new URL(r.url)
     if (url.pathname === "/file") {
       return new Promise<Response>((resolve) =>
         pending.push({ path: url.searchParams.get("path") ?? "", url, resolve, signal: r.signal }),
       )
-    }
-    if (url.pathname === "/vcs/diff") {
-      return new Promise<Response>((resolve) => pendingDiff.push({ resolve, signal: r.signal }))
     }
     return Response.json([])
   })
@@ -399,7 +395,7 @@ test("switching sessions aborts old requests and ignores late results without to
       () => (
         <div>
           <textarea value="draft" />
-          <ProjectPanel client={client} directory={target().directory} sessionID={target().sessionID} />
+          <TestPanel kind="files" client={client} directory={target().directory} sessionID={target().sessionID} />
         </div>
       ),
       document.body,
@@ -428,16 +424,8 @@ test("switching sessions aborts old requests and ignores late results without to
   expect(document.querySelector('[data-action="project-panel-file"][data-path="old.txt"]')).toBeNull()
   expect(document.querySelector('[data-action="project-panel-file"][data-path="next.txt"]')).not.toBeNull()
 
-  // 关闭面板要撤销还在飞的变更请求。
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
-  await waitFor(() => pendingDiff.length === 1)
   toggle().click()
   expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
-  expect(pendingDiff[0]!.signal.aborted).toBe(true)
-  pendingDiff[0]!.resolve(Response.json([{ file: "late.ts", additions: 1, deletions: 0, status: "modified" }]))
-  await Bun.sleep(10)
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
-
   expect(draft.value).toBe("draft text")
   expect(draft.isConnected).toBe(true)
 })
@@ -453,7 +441,7 @@ test("Escape closes the panel only from inside it and returns focus to the toggl
       () => (
         <div>
           <textarea value="draft" />
-          <ProjectPanel client={client} directory={directory} sessionID="ses_one" />
+          <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" />
         </div>
       ),
       document.body,
@@ -470,7 +458,7 @@ test("Escape closes the panel only from inside it and returns focus to the toggl
   expect(document.querySelector('[data-component="project-panel"]')).not.toBeNull()
   expect(document.activeElement).toBe(draft)
 
-  const tab = document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!
+  const tab = document.querySelector<HTMLButtonElement>('[data-action="project-panel-close"]')!
   tab.focus()
   tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
   expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
@@ -494,7 +482,7 @@ test("reopening keeps the tab, expanded folders and selected file while reloadin
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
   await waitFor(() => !!row("project-panel-file", "README.md"))
@@ -547,14 +535,11 @@ test("reopening on the changes tab keeps the scope and restores a selection that
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => !!row("project-panel-change", "from-worktree.txt"))
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  scope.value = "session"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  switchScope("session")
   await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
   row("project-panel-change", "from-this-session.txt")!.click()
 
@@ -562,7 +547,7 @@ test("reopening on the changes tab keeps the scope and restores a selection that
   expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
   toggle().click()
   // 直接落回变更页与会话来源，不退回工作区；选中在列表回来后恢复。
-  expect(document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!.value).toBe("session")
+  expect(document.querySelector<HTMLInputElement>('[data-slot="change-scope"] input:checked')?.value).toBe("session")
   await waitFor(() => !!row("project-panel-change", "from-this-session.txt"))
   expect(row("project-panel-change", "from-this-session.txt")!.getAttribute("aria-current")).toBe("true")
   expect(requests.filter((url) => url.pathname === "/vcs/diff")).toHaveLength(1)
@@ -587,10 +572,9 @@ test("refresh keeps the change list and selection; a vanished file loses selecti
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => document.querySelectorAll('[data-action="project-panel-change"]').length === 2)
   row("project-panel-change", "src/a.ts")!.click()
   const refresh = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-changes"]')!
@@ -636,67 +620,6 @@ test("refresh keeps the change list and selection; a vanished file loses selecti
   expect(row("project-panel-change", "src/c.ts")!.getAttribute("aria-current")).toBe("true")
 })
 
-test("reopening on the changes tab and switching to files still reloads the tree and the selected file", async () => {
-  const requests: URL[] = []
-  const client = clientFor((r) => {
-    const url = new URL(r.url)
-    requests.push(url)
-    if (url.pathname === "/file") {
-      const path = url.searchParams.get("path")
-      if (path === "") return Response.json([node("src", "src", "directory"), node("README.md", "README.md", "file")])
-      if (path === "src") return Response.json([node("app.ts", "src\\app.ts", "file")])
-      return Response.json([])
-    }
-    if (url.pathname === "/file/content") {
-      return Response.json({ type: "text", content: `text:${url.searchParams.get("path")}` })
-    }
-    if (url.pathname === "/vcs/diff") {
-      return Response.json([{ file: "README.md", additions: 1, deletions: 0, status: "modified" }])
-    }
-    return Response.json([])
-  })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
-
-  toggle().click()
-  await waitFor(() => !!row("project-panel-file", "README.md"))
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-dir"][data-path="src"]')!.click()
-  await waitFor(() => !!row("project-panel-file", "src\\app.ts"))
-  row("project-panel-file", "src\\app.ts")!.click()
-  await waitFor(
-    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
-  )
-
-  // 关闭前停在变更页：关闭只放掉目录与正文，tab、展开与选中留给下次打开。
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
-  await waitFor(() => !!row("project-panel-change", "README.md"))
-  toggle().click()
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
-
-  const before = requests.length
-  toggle().click()
-  await waitFor(() => !!row("project-panel-change", "README.md"))
-  // 重开先落在变更页，再转文件页：树与选中文件都要重新按当前目标加载。
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!.click()
-  await waitFor(() => !!row("project-panel-file", "src\\app.ts"))
-  await waitFor(
-    () => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("text:src\\app.ts") === true,
-  )
-  expect(
-    document
-      .querySelector<HTMLButtonElement>('[data-action="project-panel-dir"][data-path="src"]')!
-      .getAttribute("aria-expanded"),
-  ).toBe("true")
-  expect(row("project-panel-file", "src\\app.ts")!.getAttribute("aria-current")).toBe("true")
-  const after = requests.slice(before)
-  expect(after.filter((url) => url.pathname === "/file").map((url) => url.searchParams.get("path"))).toEqual([
-    "",
-    "src",
-  ])
-  expect(after.filter((url) => url.pathname === "/file/content").map((url) => url.searchParams.get("path"))).toEqual([
-    "src\\app.ts",
-  ])
-})
-
 test("switching the change source never carries a same-named selection across", async () => {
   const client = clientFor((r) => {
     const url = new URL(r.url)
@@ -716,27 +639,23 @@ test("switching the change source never carries a same-named selection across", 
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => !!row("project-panel-change", "shared.ts"))
   row("project-panel-change", "shared.ts")!.click()
   await waitFor(() => !!document.querySelector('[data-slot="diff"]'))
   expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBe("true")
 
   // 同名文件出现在另一来源：旧选中必须清掉，不能借同名继续挂着。
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  scope.value = "session"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  switchScope("session")
   await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+2") === true)
   expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBeNull()
   expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
   expect(document.querySelector('[data-slot="diff"]')).toBeNull()
 
   // 切回工作区同样不恢复旧选中。
-  scope.value = "worktree"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  switchScope("worktree")
   await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+1") === true)
   expect(row("project-panel-change", "shared.ts")!.getAttribute("aria-current")).toBeNull()
   expect(document.querySelector('[data-slot="changes-none"]')).not.toBeNull()
@@ -764,7 +683,7 @@ test("offers an explicit preview button only for HTML files and hands the projec
   cleanups.push(
     render(
       () => (
-        <ProjectPanel
+        <TestPanel kind="files"
           client={client}
           directory={directory}
           sessionID="ses_one"
@@ -799,7 +718,7 @@ test("registers a review entry that opens the changes tab and clears itself when
   let open: (() => void) | undefined
   const dispose = render(
     () => (
-      <ProjectPanel
+      <TestPanel kind="changes"
         client={client}
         directory={directory}
         sessionID="ses_one"
@@ -813,9 +732,7 @@ test("registers a review entry that opens the changes tab and clears itself when
   expect(open).toBeDefined()
   open!()
   await waitFor(() => !!document.querySelector('[data-component="project-panel"]'))
-  expect(document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected")).toBe(
-    "true",
-  )
+  expect(document.querySelector('[data-component="project-panel"]')!.getAttribute("data-tab")).toBe("changes")
   await waitFor(() => requests.some((url) => url.pathname === "/vcs/diff"))
 
   // 已开时复用 selectTab('changes')：不再重复拉一份 diff。
@@ -824,15 +741,7 @@ test("registers a review entry that opens the changes tab and clears itself when
   await Bun.sleep(10)
   expect(requests.filter((url) => url.pathname === "/vcs/diff").length).toBe(diffs)
 
-  // 从文件页再调用：回到变更页。
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-files"]')!.click()
-  await waitFor(
-    () => document.querySelector('[data-action="project-panel-tab-files"]')!.getAttribute("aria-selected") === "true",
-  )
-  open!()
-  await waitFor(
-    () => document.querySelector('[data-action="project-panel-tab-changes"]')!.getAttribute("aria-selected") === "true",
-  )
+  expect(requests.some((url) => url.pathname === "/file")).toBe(false)
 
   // 面板销毁时把 reader 手里的旧入口换成空函数，迟到调用不再碰已释放状态。
   const stale = open
@@ -862,18 +771,16 @@ test("offers the default-branch comparison only for git on another branch and di
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => !!row("project-panel-change", "worktree.ts"))
   const info = requests.find((url) => url.pathname === "/vcs")!
   expect(info.searchParams.get("directory")).toBe(directory)
 
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
-  scope.value = "branch"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  const scope = document.querySelector<HTMLElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('input[value="branch"]'))
+  switchScope("branch")
   await waitFor(() => !!row("project-panel-change", "branch.ts"))
 
   const branchDiff = requests.find((url) => url.pathname === "/vcs/diff" && url.searchParams.get("mode") === "branch")!
@@ -899,15 +806,14 @@ test("hides the default-branch comparison on the default branch, outside git or 
       return Response.json([])
     })
     cleanups.push(
-      render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body),
+      render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body),
     )
   }
   async function openChanges() {
     toggle().click()
-    document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
     await waitFor(() => requests.some((url) => url.pathname === "/vcs"))
     await Bun.sleep(10)
-    return document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
+    return document.querySelector<HTMLElement>('[data-slot="change-scope"]')!
   }
 
   for (const info of [
@@ -917,9 +823,9 @@ test("hides the default-branch comparison on the default branch, outside git or 
   ]) {
     mount(info)
     const scope = await openChanges()
-    expect(scope.querySelector('option[value="branch"]')).toBeNull()
+    expect(scope.querySelector('input[value="branch"]')).toBeNull()
     // 取不到 Git 信息不影响面板其余部分，来源仍停在工作树。
-    expect(scope.value).toBe("worktree")
+    expect(scope.querySelector<HTMLInputElement>("input:checked")?.value).toBe("worktree")
     expect(document.querySelector('[data-component="project-panel"]')).not.toBeNull()
     cleanups.pop()!()
     document.body.replaceChildren()
@@ -943,17 +849,15 @@ test("a failed default-branch diff leaves the panel usable and retryable", async
     }
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
-  scope.value = "branch"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  const scope = document.querySelector<HTMLElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('input[value="branch"]'))
+  switchScope("branch")
   await waitFor(() => !!document.querySelector('[data-action="project-panel-retry-changes"]'))
   expect(document.querySelector('[data-component="project-panel"]')).not.toBeNull()
-  expect(scope.value).toBe("branch")
+  expect(scope.querySelector<HTMLInputElement>("input:checked")?.value).toBe("branch")
 
   fail = false
   document.querySelector<HTMLButtonElement>('[data-action="project-panel-retry-changes"]')!.click()
@@ -968,14 +872,12 @@ test("reports an honest empty state when the branch matches the default branch",
     if (url.pathname === "/vcs") return Response.json({ branch: "feature/x", default_branch: "main" })
     return Response.json([])
   })
-  cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" />, document.body))
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
-  scope.value = "branch"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  const scope = document.querySelector<HTMLElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('input[value="branch"]'))
+  switchScope("branch")
   await waitFor(
     () =>
       document.querySelector('[data-slot="changes-empty"]')?.textContent === "No changes against the default branch.",
@@ -1027,7 +929,7 @@ test("keeps default-branch review comments separate from working tree comments",
   ])
   cleanups.push(
     render(
-      () => <ProjectPanel client={client} directory={directory} sessionID="ses_one" review={draft} />,
+      () => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" review={draft} />,
       document.body,
     ),
   )
@@ -1038,7 +940,6 @@ test("keeps default-branch review comments separate from working tree comments",
   const notes = () => document.querySelector('[data-slot="review-comments"]')!.textContent ?? ""
 
   toggle().click()
-  document.querySelector<HTMLButtonElement>('[data-action="project-panel-tab-changes"]')!.click()
   await waitFor(() => !!row("project-panel-change", "shared.ts"))
   row("project-panel-change", "shared.ts")!.click()
   await waitFor(() => !!document.querySelector('[data-slot="review-comments"]'))
@@ -1050,10 +951,9 @@ test("keeps default-branch review comments separate from working tree comments",
   await waitFor(() => !!document.querySelector(".gui-v2-review-editor"))
   expect(document.querySelector(".gui-v2-review-editor")!.getAttribute("aria-label")).toContain("shared.ts:1")
 
-  const scope = document.querySelector<HTMLSelectElement>('[data-slot="change-scope"]')!
-  await waitFor(() => !!scope.querySelector('option[value="branch"]'))
-  scope.value = "branch"
-  scope.dispatchEvent(new Event("change", { bubbles: true }))
+  const scope = document.querySelector<HTMLElement>('[data-slot="change-scope"]')!
+  await waitFor(() => !!scope.querySelector('input[value="branch"]'))
+  switchScope("branch")
   await waitFor(() => document.querySelector('[data-slot="changes-list"]')?.textContent?.includes("+2") === true)
   row("project-panel-change", "shared.ts")!.click()
   await waitFor(() => document.querySelector('[data-slot="diff"]')?.textContent?.includes("branch line 2") === true)
@@ -1083,9 +983,8 @@ test("the files tab refreshes loaded folders without collapsing them", async () 
    }
    return Response.json([])
  })
- cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+ cleanups.push(render(() => <ProjectPanel kind="files" open client={client} directory={directory} sessionID="ses_one" />, document.body))
 
- toggle().click()
  await waitFor(() => !!row("project-panel-dir", "src"))
  row("project-panel-dir", "src")!.click()
  await waitFor(() => !!row("project-panel-file", "src/a.txt"))

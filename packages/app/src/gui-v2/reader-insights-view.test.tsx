@@ -318,7 +318,6 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
     secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
   }
   const jumps: string[] = []
-  let reviews = 0
   const fake = client({
     config: {
       providers: async () => ({ data: { providers: [provider()] } }),
@@ -354,7 +353,7 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
       rows={rows}
       session={session()}
       onJump={(messageID) => jumps.push(messageID)}
-      onReview={() => reviews++}
+      renderReview={() => <p data-test-review="">Review content</p>}
     />
   ))
   try {
@@ -389,8 +388,7 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
     expect(view.root.textContent).toContain("First")
 
     ;(view.root.querySelector('[data-tab="review"]') as HTMLButtonElement).click()
-    ;(view.root.querySelector('[data-action="review-changes"]') as HTMLButtonElement).click()
-    expect(reviews).toBe(1)
+    expect(view.root.querySelector('[data-slot="review-panel"] [data-test-review]')?.textContent).toBe("Review content")
 
     ;(view.root.querySelector('[data-tab="context"]') as HTMLButtonElement).click()
     const raw = Array.from(view.root.querySelectorAll("details")).find((entry) =>

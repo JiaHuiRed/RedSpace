@@ -47,19 +47,8 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   await expect(main).toHaveAttribute("data-wallpaper", "")
   const bubble = main.locator('[data-role="user"] .session-reader-row-body')
   await expect(bubble).toBeVisible()
-  const values = await bubble.evaluate((node) => {
-    const swatch = document.createElement("span")
-    swatch.style.backgroundColor = "var(--v2-background-bg-base)"
-    swatch.style.borderColor = "var(--v2-border-border-base)"
-    node.append(swatch)
-    const actual = getComputedStyle(node)
-    const expected = getComputedStyle(swatch)
-    const match = [actual.backgroundColor, actual.borderTopColor].join("/") ===
-      [expected.backgroundColor, expected.borderTopColor].join("/")
-    swatch.remove()
-    return match
-  })
-  expect(values).toBe(true)
+  await expect(bubble).toHaveCSS("background-color", "rgb(228, 242, 255)")
+  await expect(bubble).toHaveCSS("border-top-color", "rgb(191, 220, 242)")
   await expect(main.locator('[data-role="assistant"] .session-reader-row-body')).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
 
   const groups = main.locator('[data-slot="tool-group"][data-grouped]')
@@ -271,7 +260,7 @@ test("collapsing reasoning at the tail keeps following the running reply", async
   await expect(latest).toBeHidden()
 })
 
-test("capsule metrics disclose their detail and change review can close from either entry", async ({ page }, info) => {
+test("capsule metrics disclose their detail and review opens inside the capsule", async ({ page }, info) => {
   const original = fixture.sessions.find((row) => row.id === fixture.sourceID)!
   const session = { ...original, summary: { files: 3, additions: 18, deletions: 4 } }
   await page.setViewportSize({ width: 1440, height: 860 })
@@ -306,18 +295,35 @@ test("capsule metrics disclose their detail and change review can close from eit
   await expect(panel).toBeHidden()
   await open.click()
   await capsule.locator('[data-tab="review"]').click()
-  const review = capsule.locator('[data-action="review-changes"]')
-  const project = page.locator('main [data-component="project-panel"]')
-  await expect(review).toHaveAttribute("aria-expanded", "false")
-  await review.click()
-  await expect(project).toHaveAttribute("data-tab", "changes")
-  await expect(review).toHaveAttribute("aria-expanded", "true")
-  await review.click()
-  await expect(project).toBeHidden()
-  await expect(review).toHaveAttribute("aria-expanded", "false")
-  await review.click()
-  await expect(project).toBeVisible()
-  await project.locator('[data-action="project-panel-close"]').click()
-  await expect(project).toBeHidden()
-  await expect(review).toHaveAttribute("aria-expanded", "false")
+  const review = capsule.locator('[data-slot="review-panel"]')
+  await expect(review.locator('[data-component="project-panel"]')).toBeVisible()
+  await expect(page.locator('main [data-component="project-panel"]')).toHaveCount(1)
+  await expect(page.locator('main [data-component="project-panel"]:not([data-tab="changes"])')).toHaveCount(0)
+  await expect(page.locator('[data-action="review-changes"], [data-action="project-panel"]')).toHaveCount(0)
+  expect((await panel.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
+  await capsule.locator('[data-tab="context"]').click()
+  await expect(review).toHaveCount(0)
+  await capsule.locator('[data-tab="review"]').click()
+  await expect(review).toBeVisible()
+  await capsule.locator('[data-action="collapse-capsules"]').click()
+  await expect(review).toHaveCount(0)
+  await expect(open).toBeFocused()
+
+  await page.setViewportSize({ width: 560, height: 750 })
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await open.click()
+  await expect(panel.locator('[role="tab"]')).toHaveCount(5)
+  const selected = panel.locator('[aria-selected="true"]')
+  await selected.press("Home")
+  await expect(panel.locator('[data-tab="review"]')).toBeFocused()
+  await selected.press("ArrowRight")
+  await expect(panel.locator('[data-tab="context"]')).toBeFocused()
+  const bounds = (await panel.boundingBox())!
+  expect(bounds.x).toBeGreaterThanOrEqual(0)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(560)
+  if (process.env.REDCODE_E2E_CAPTURE_CAPSULE === "1") {
+    await panel.screenshot({ path: info.outputPath("RedSpace-胶囊窄幅浅色.png"), animations: "disabled" })
+  }
+  await selected.press("Escape")
+  await expect(open).toBeFocused()
 })

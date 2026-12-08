@@ -27,7 +27,8 @@ function json(route: Route, body: unknown, status = 200) {
   })
 }
 
-test("the rail opens a terminal, creates one pty, and closing it ends that pty", async ({ page }) => {
+test("the terminal docks below the workbench, toggles from the rail, and Close ends its pty", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1480, height: 900 })
   const other = { ...session, id: fixture.targetID, title: "Second session" }
   const calls: Call[] = []
   const received: string[] = []
@@ -86,15 +87,47 @@ test("the rail opens a terminal, creates one pty, and closing it ends that pty",
   await page.goto(`/v2.html#code/${fixture.project.id}/${id}`)
   await expect(page.locator('main [data-component="session-reader"] [data-slot="row"]').first()).toBeVisible()
 
+  const railButton = page.locator('[data-action="rail-terminal"]')
+  const rail = page.locator("#gui-v2-rail")
+  const workspace = page.locator(".gui-v2-split")
+  const composer = page.locator('[data-component="session-reader"] textarea')
+  const naturalHeight = (await workspace.boundingBox())!.height
+  const railHeight = (await rail.boundingBox())!.height
+  await expect(railButton).toHaveAttribute("aria-pressed", "false")
   await openV2RailTool(page, "terminal")
   const panel = page.locator('[data-slot="terminal"]')
   await expect(panel).toBeVisible()
   await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
+  await expect(railButton).toHaveAttribute("aria-pressed", "true")
+  const dock = (await panel.boundingBox())!
+  const work = (await workspace.boundingBox())!
+  const sidebar = (await rail.boundingBox())!
+  const input = (await composer.boundingBox())!
+  expect(dock.x).toBeCloseTo(sidebar.x + sidebar.width)
+  expect(dock.x).toBeCloseTo(work.x)
+  expect(dock.width).toBeCloseTo(work.width)
+  expect(dock.y).toBeCloseTo(work.y + work.height)
+  expect(work.height).toBeLessThan(naturalHeight - 100)
+  expect(input.y + input.height).toBeLessThan(dock.y)
+  expect(sidebar.height).toBeCloseTo(railHeight)
   expect(wsURL?.port).toBe(PORT)
   expect(wsURL?.searchParams.get("directory")).toBe(worktree)
   expect(wsURL?.searchParams.get("ticket")).toBe("terminal-test-ticket")
   await page.keyboard.press("a")
   await expect.poll(() => received.join("")).toContain("a")
+  if (process.env.REDCODE_E2E_CAPTURE_TERMINAL === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-底部终端.png"), animations: "disabled" })
+  }
+  await railButton.click()
+  await expect(panel).toBeHidden()
+  await expect(railButton).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(async () => (await workspace.boundingBox())!.height).toBe(naturalHeight)
+  await railButton.click()
+  await expect(panel).toBeVisible()
+  await expect(railButton).toHaveAttribute("aria-pressed", "true")
+  await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
+  expect(requests).toBe(1)
+  expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0)
   await page.evaluate((project) => (location.hash = project), `#code/${fixture.project.id}/${other.id}`)
   await expect(page.locator(".gui-v2-title")).toHaveText(other.title)
   await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")

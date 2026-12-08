@@ -6,6 +6,7 @@ import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { SessionReader } from "./session-reader"
 import { WorkspaceInspector } from "./workspace-split"
 import type { TurnDeliverable } from "./turn-deliverables"
+import { previewTargetFromLink } from "./deliverable-preview-target"
 import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
 
 const cleanups: Array<() => void> = []
@@ -58,6 +59,25 @@ test("a single file uses the compact card and opens through the system fallback"
 
   root.querySelector<HTMLButtonElement>('[data-action="deliverable-source"]')!.click()
   expect(source).toHaveBeenCalledWith(item)
+})
+
+test("source code is viewed in-app, without changing the system-open behavior of binary formats", () => {
+  const openPath = vi.fn(async () => {})
+  stubOpenPath(openPath)
+  const onViewFile = vi.fn()
+  const root = mount({
+    files: [file("src/panel.tsx"), file("docs/brief.pdf", "document")],
+    directory: "D:/work",
+    onViewFile,
+    onSource: () => {},
+  })
+  const [code, pdf] = root.querySelectorAll<HTMLButtonElement>('[data-action="open-deliverable"]')
+  expect(code?.getAttribute("aria-label")).toBe("View src/panel.tsx")
+  code?.click()
+  expect(onViewFile).toHaveBeenCalledWith("src/panel.tsx")
+  expect(openPath).not.toHaveBeenCalled()
+  pdf?.click()
+  expect(openPath).toHaveBeenCalledTimes(1)
 })
 
 test("an HTML file opens in the workspace inspector instead of the system", () => {
@@ -220,4 +240,21 @@ test("without a desktop host the action copies the path and reports success", as
   await waitFor(() => !!root.querySelector('[data-kind="copied"]'), "copied feedback")
   expect(writeText.mock.calls.length).toBe(1)
   expect(root.querySelector('[data-kind="copied"]')?.textContent).toContain("Path copied")
+})
+
+test("assistant links only preview supported files within this workspace", () => {
+  const dir = "D:/work"
+  expect(previewTargetFromLink(dir, "./.redcode/temp/merge-msg-dev.txt")).toEqual({
+    kind: "file", path: ".redcode/temp/merge-msg-dev.txt",
+  })
+  expect(previewTargetFromLink(dir, "docs/Release%20Notes.MD#heading")).toEqual({
+    kind: "file", path: "docs/Release Notes.MD",
+  })
+  expect(previewTargetFromLink(dir, "./site/demo.html")).toEqual({
+    kind: "html", target: { source: "project", path: "site/demo.html" },
+  })
+  for (const href of ["../outside.txt", "%2e%2e/outside.txt", "%5coutside.txt", "https://example.com/report.md",
+    "/private.png", "file:///D:/work/private.txt", "D:/other/note.txt", "#heading", "bad%ZZ.txt", "out.zip"]) {
+    expect(previewTargetFromLink(dir, href)).toBeUndefined()
+  }
 })
