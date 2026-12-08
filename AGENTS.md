@@ -17,7 +17,7 @@
 `seed/` 由 `script/sync-home.bat` 同步到 `~/.redcode/` 后生效：
 
 - `seed/scripts`：由 `sync-home-scripts.bat` 镜像同步，以 seed 为准；仅修改 home 中的脚本会在下次构建时丢失。
-- `seed/{skill,command}`：seed-only，已有同名文件不覆盖；修改 seed 后，本机已有版本需另行同步。这里是内置技能与命令的唯一权威：13 个内置技能与 12 个命令已从私仓摘除跟踪，私仓只保留 7 个自建技能（bump-version、config-edit、new-project、officecli、redgd、run-redcode、technical-documentation）。
+- `seed/{skill,command}`：seed-only，已有同名文件不覆盖；修改 seed 后，本机已有版本需另行同步。
 - `seed/tool`：只同步 `sqlite.ts`。
 
 # 验证
