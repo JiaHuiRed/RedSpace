@@ -94,16 +94,21 @@ test("the changes tab offers a default-branch comparison only off the default br
 
   const session = fixture.sessions[0]!
   await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
-  await page.locator('[data-action="rail-project"]').click()
-  await page.locator('[data-action="project-panel-tab-changes"]').click()
+  const capsule = page.locator('[data-component="reader-capsules"]')
+  await expect(capsule).toBeVisible()
+  if (!(await capsule.locator('[data-slot="capsules-panel"]').isVisible())) await capsule.locator('[data-action="open-capsules"]').click()
+  await capsule.locator('[data-tab="review"]').click()
 
   const panel = page.locator('[data-component="project-panel"]')
   const scope = panel.locator('[data-slot="change-scope"]')
   await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
-  await expect(scope.locator('option[value="branch"]')).toHaveCount(1)
+  await expect(scope.locator('input[value="branch"]')).toHaveCount(1)
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
 
-  await scope.selectOption("branch")
+  await expect(scope.locator('input[value="worktree"]')).toBeChecked()
+  await scope.locator('input[value="worktree"]').focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(scope.locator('input[value="branch"]')).toBeChecked()
   // 换来源后列表来自 mode=branch，旧行不留在原地。
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toBeVisible()
   await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toHaveCount(0)
@@ -118,7 +123,7 @@ test("the changes tab offers a default-branch comparison only off the default br
   expect(requests.some((url) => url.pathname.startsWith("/session/"))).toBe(false)
 
   // 回到工作树来源，列表跟着换回去。
-  await scope.selectOption("worktree")
+  await scope.locator('[data-change-scope="worktree"]').click()
   await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
 })
@@ -136,13 +141,15 @@ test("a default branch or a missing git answer keeps the comparison out of the c
 
   const session = fixture.sessions[0]!
   await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
-  await page.locator('[data-action="rail-project"]').click()
-  await page.locator('[data-action="project-panel-tab-changes"]').click()
+  const capsule = page.locator('[data-component="reader-capsules"]')
+  await expect(capsule).toBeVisible()
+  if (!(await capsule.locator('[data-slot="capsules-panel"]').isVisible())) await capsule.locator('[data-action="open-capsules"]').click()
+  await capsule.locator('[data-tab="review"]').click()
 
   const panel = page.locator('[data-component="project-panel"]')
   const scope = panel.locator('[data-slot="change-scope"]')
   await expect(panel.locator('[data-slot="changes-empty"]')).toBeVisible()
-  await expect(scope).toHaveValue("worktree")
-  await expect(scope.locator('option[value="branch"]')).toHaveCount(0)
+  await expect(scope.locator('input[value="worktree"]')).toBeChecked()
+  await expect(scope.locator('input[value="branch"]')).toHaveCount(0)
   expect(modes).toEqual(["git"])
 })

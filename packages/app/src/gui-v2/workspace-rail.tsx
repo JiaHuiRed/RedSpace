@@ -14,6 +14,7 @@ import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { projectT } from "./project-panel.strings"
 import { shortcutAria, terminalShortcut, workspaceBinding } from "./workspace-shortcuts"
+import type { RailInspector } from "./workspace-split"
 import { t } from "./strings"
 import "./workspace-rail.css"
 
@@ -23,6 +24,8 @@ export const ReaderReflow = createContext<(hold: (change: () => void) => void) =
 
 type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate"> & {
   onToggleTerminal?: () => void
+  terminalOpen?: boolean
+  activeInspector?: RailInspector
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
@@ -303,6 +306,7 @@ function RailBody(props: RailProps) {
           class="gui-v2-rail-control"
           data-action="rail-terminal"
           aria-label={t("rail.terminal")}
+          aria-pressed={!!props.terminalOpen}
           aria-keyshortcuts={props.mode === "code" ? shortcutAria(workspaceBinding(terminalShortcut)) : undefined}
           {...terminalTip.trigger}
           onClick={() => {
@@ -319,6 +323,7 @@ function RailBody(props: RailProps) {
           class="gui-v2-rail-control"
           data-action="rail-browser"
           aria-label={t("rail.preview")}
+          aria-pressed={props.activeInspector === "browser"}
           {...browserTip.trigger}
           onClick={() => {
             if (narrow() && props.expanded) close()
@@ -349,6 +354,7 @@ function RailBody(props: RailProps) {
           class="gui-v2-rail-control"
           data-action="rail-flight"
           aria-label={language.t("flightRecorder.global.title")}
+          aria-pressed={props.activeInspector === "flight"}
           {...flightTip.trigger}
           onClick={() => {
             if (narrow() && props.expanded) close()
@@ -472,21 +478,23 @@ function RailBody(props: RailProps) {
           </Show>
         </nav>
         <div class="gui-v2-rail-actions gui-v2-rail-new-group" role="group" aria-label={t("rail.actions")}>
-          <button
-            type="button"
-            class="gui-v2-rail-control"
-            data-action="rail-project"
-            aria-label={projectT("panel.open")}
-            aria-pressed={props.projectOpen ? "true" : "false"}
-            {...projectTip.trigger}
-            onClick={() => {
-              if (narrow() && props.expanded) close()
-              props.onToggleProject?.()
-            }}
-          >
-            <Icon name="file-tree" />
-            <span class="gui-v2-rail-label">{projectT("panel.title")}</span>
-          </button>
+          <Show when={props.onToggleProject}>
+            <button
+              type="button"
+              class="gui-v2-rail-control"
+              data-action="rail-project"
+              aria-label={projectT("panel.open")}
+              aria-pressed={props.projectOpen ? "true" : "false"}
+              {...projectTip.trigger}
+              onClick={() => {
+                if (narrow() && props.expanded) close()
+                props.onToggleProject?.()
+              }}
+            >
+              <Icon name="file-tree" />
+              <span class="gui-v2-rail-label">{projectT("panel.title")}</span>
+            </button>
+          </Show>
           {projectTip.tooltip()}
           <button
             type="button"

@@ -272,28 +272,9 @@ test("pending decisions and stopping stay with the selected session and never re
   await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
   const editor = page.locator('textarea[data-slot="draft"]')
   await editor.fill("Keep this draft while I answer")
-  const delivery = page.locator('summary[data-slot="busy-delivery"]')
-  const agent = page.locator('[data-action="choose-agent"]')
-  await expect(delivery).toBeVisible()
-  // Delivery has its own running-only row. The composer still uses the same draft and send flow.
-  await expect(page.locator('.session-reader-composer [data-slot="busy-delivery"]')).toHaveCount(0)
-  await expect(page.locator('[data-slot="session-delivery"] [data-slot="busy-delivery"]')).toBeVisible()
-  await expect(delivery).toHaveCSS("height", await agent.evaluate((el) => getComputedStyle(el).height))
-  await expect(delivery).toHaveCSS("border-radius", await agent.evaluate((el) => getComputedStyle(el).borderRadius))
-  const steer = page.locator('[data-delivery="steer"]')
-  const queue = page.locator('[data-delivery="queue"]')
-  await delivery.press("ArrowDown")
-  await expect(steer).toBeFocused()
-  await steer.press("ArrowDown")
-  await expect(queue).toBeFocused()
-  await queue.press("Escape")
-  await expect(delivery).toBeFocused()
-  await delivery.press("Enter")
-  await expect(steer).toHaveAttribute("aria-pressed", "true")
-  await steer.press("ArrowUp")
-  await queue.press("Enter")
-  await expect(delivery).toBeFocused()
-  await expect(queue).toHaveCount(0)
+  const interrupt = page.locator('[data-action="interrupt-and-send"]')
+  await expect(interrupt).toBeEnabled()
+  await expect(page.locator('[data-slot="busy-delivery"]')).toHaveCount(0)
   await expect(editor).toHaveValue("Keep this draft while I answer")
   expect(actions).toHaveLength(0)
   const once = page.locator('[data-action="permission-once"]')
@@ -307,7 +288,7 @@ test("pending decisions and stopping stay with the selected session and never re
   await expect(page.locator('[data-slot="question"]')).toHaveCount(0)
   await page.locator('[data-action="stop-session"]').click()
   await expect(page.locator('[data-action="stop-session"]')).toHaveCount(0)
-  await expect(delivery).toHaveCount(0)
+  await expect(interrupt).toHaveCount(0)
   await expect(editor).toHaveValue("Keep this draft while I answer")
   expect(actions).toEqual([
     ["permission", { reply: "once" }],
@@ -318,7 +299,7 @@ test("pending decisions and stopping stay with the selected session and never re
   await expect(page).toHaveURL(new RegExp(`v2\\.html#code/.+/${session.id}$`))
 })
 
-test("a queued message waits above the editor until it is edited, sent now or withdrawn", async ({ page }, info) => {
+test("a queued message waits above the editor and can be edited or withdrawn", async ({ page }, info) => {
   const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
   const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
   // 附加消息必须晚于夹具最后一条，feed 按 created 排序；从夹具推导，不手写时间戳。
@@ -342,7 +323,6 @@ test("a queued message waits above the editor until it is edited, sent now or wi
   })
   // 队列命令走真实 SDK 序列化：方法、路径、目录与正文都要对得上服务端路由。
   const commands: Array<{ method: string; path: string; directory: string | null; body: unknown }> = []
-  const deliver = Promise.withResolvers<Route>()
   await page.route(
     (url) => url.port === port && url.pathname.startsWith(`/session/${session.id}/message/msg_`),
     (route) => {
@@ -354,7 +334,6 @@ test("a queued message waits above the editor until it is edited, sent now or wi
         directory: url.searchParams.get("directory"),
         body: request.postData() ? request.postDataJSON() : null,
       })
-      if (url.pathname.endsWith("/deliver")) return deliver.resolve(route)
       if (request.method() === "PATCH") {
         const text = request.postDataJSON().text
         return route.fulfill({ json: { info: queued.info, parts: [{ ...queued.parts[0], text }] } })
@@ -431,21 +410,19 @@ test("a queued message waits above the editor until it is edited, sent now or wi
     directory: fixture.directory,
   })
   // 焦点原本在被撤回的那条里：交给队列里的下一条，不丢到页面上。
-  await expect(items.nth(0).locator('[data-action="queue-send"]')).toBeFocused()
-  await items.nth(0).locator('[data-action="queue-send"]').press("Enter")
-  const request = await deliver.promise
+  await expect(items.nth(0).locator('[data-action="queue-edit"]')).toBeFocused()
+  await expect(page.locator('[data-action="queue-send"]')).toHaveCount(0)
   const draft = page.getByRole("textbox", { name: "Message draft" })
-  await draft.fill("Next draft while delivery is in flight")
-  await request.fulfill({ json: true })
+  await draft.fill("Keep my new draft")
+  await items.nth(0).locator('[data-action="queue-withdraw"]').click()
   await expect(items).toHaveCount(0)
-  await expect.poll(() => commands.length).toBe(3)
   expect(commands[2]).toMatchObject({
-    method: "POST",
-    path: `/session/${session.id}/message/msg_steering/deliver`,
+    method: "DELETE",
+    path: `/session/${session.id}/message/msg_steering/queued`,
     directory: fixture.directory,
   })
   await expect(draft).toBeFocused()
-  await expect(draft).toHaveValue("Next draft while delivery is in flight")
+  await expect(draft).toHaveValue("Keep my new draft")
   expect(errors).toEqual([])
 })
 
@@ -545,4 +522,78 @@ test("an accepted send with an unknown receipt reconciles its original IDs acros
   await expect(send).toBeEnabled()
   await expect(restored).toHaveValue(next)
   expect(posts).toHaveLength(1)
+})
+
+test("busy composer steers at the next step or interrupts in one explicit request", async ({ page }, info) => {
+  const session = fixture.sessions.find((item) => item.id === fixture.sourceID)!
+  const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+  const api = (path: string) => (url: URL) => url.port === port && url.pathname === path
+  await page.setViewportSize({ width: 1400, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/session/status"), (route) => route.fulfill({ json: { [session.id]: { type: "busy" } } }))
+  type Payload = { messageID: string; delivery?: string; parts: { id: string; type: string; text: string }[] }
+  const posts: { endpoint: string; directory: string | null; body: Payload }[] = []
+  const persisted = new Map<string, Payload>()
+  const restart = Promise.withResolvers<void>()
+  for (const endpoint of ["prompt_async", "interrupt_prompt", "abort"]) {
+    await page.route(api(`/session/${session.id}/${endpoint}`), async (route) => {
+      const request = route.request()
+      const body = request.postDataJSON() as Payload
+      posts.push({ endpoint, directory: new URL(request.url()).searchParams.get("directory"), body })
+      if (endpoint === "interrupt_prompt") await restart.promise
+      if (body?.messageID) persisted.set(body.messageID, body)
+      return route.fulfill({ status: 204 })
+    })
+  }
+  await page.route((url) => url.port === port && url.pathname.startsWith(`/session/${session.id}/message/`), (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)!
+    const payload = persisted.get(id)
+    return payload
+      ? route.fulfill({ json: {
+          info: { id, role: "user", sessionID: session.id, time: { created: Date.now() } },
+          parts: payload.parts.map((part) => ({ ...part, sessionID: session.id, messageID: id })),
+        } })
+      : route.fulfill({ status: 404, json: {} })
+  })
+  try {
+    await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+    const editor = page.locator('textarea[data-slot="draft"]')
+    const normal = page.locator('[data-action="send-message"]')
+    const interrupt = page.locator('[data-action="interrupt-and-send"]')
+    await expect(interrupt).toBeDisabled()
+    await editor.fill("补充：保留原来的文件命名。")
+    await expect(normal).toHaveText("发送补充")
+    await expect(interrupt).toHaveText("中断并发送")
+    if (process.env.REDCODE_E2E_CAPTURE_INTERRUPT === "1") {
+      await page.screenshot({ path: info.outputPath("RedSpace-发送补充与中断.png"), animations: "disabled" })
+    }
+    await editor.press("Enter")
+    await expect.poll(() => posts.length).toBe(1)
+    await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
+    expect(posts[0]).toMatchObject({ endpoint: "prompt_async", directory: fixture.directory, body: {
+      delivery: "steer", parts: [{ type: "text", text: "补充：保留原来的文件命名。" }],
+    } })
+
+    await editor.fill("改方向：先只修复加载失败。")
+    await interrupt.click()
+    await expect.poll(() => posts.length).toBe(2)
+    expect(posts[1]).toMatchObject({ endpoint: "interrupt_prompt", directory: fixture.directory, body: {
+      parts: [{ type: "text", text: "改方向：先只修复加载失败。" }],
+    } })
+    expect(posts[1]?.body.delivery).toBeUndefined()
+    expect(posts[1]?.body.messageID).not.toBe(posts[0]?.body.messageID)
+    await expect(interrupt).toBeDisabled()
+    await expect(interrupt).toHaveText("正在中断…")
+    await expect(page.locator('[data-action="stop-session"]')).toBeDisabled()
+    await editor.fill("下一条草稿，不要抢发。")
+    await editor.press("Enter")
+    expect(posts).toHaveLength(2)
+    restart.resolve()
+    await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
+    await expect(editor).toHaveValue("下一条草稿，不要抢发。\n")
+    expect(posts.map(({ endpoint }) => endpoint)).toEqual(["prompt_async", "interrupt_prompt"])
+  } finally {
+    restart.resolve()
+  }
 })

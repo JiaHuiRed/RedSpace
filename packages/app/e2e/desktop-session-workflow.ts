@@ -554,9 +554,9 @@ async function questionStep(page: Page, draft: Locator, prompt: string, nonce: s
 }
 
 async function panelCheck(page: Page, nonce: string, screenshotPath: string | undefined) {
-  const toggle = page.locator('[data-action="project-panel"]').first()
+  const toggle = page.locator('[data-action="rail-project"]').first()
   await waitFor("project panel toggle", 30_000, async () => ((await toggle.count()) > 0 ? toggle : undefined))
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click()
   await waitFor("project panel", 30_000, async () =>
     (await page.locator('[data-component="project-panel"]').count()) > 0 ? true : undefined,
   )
@@ -589,9 +589,9 @@ async function panelCheck(page: Page, nonce: string, screenshotPath: string | un
   const readVisible = await openFile("workflow-read-note.md", `workflow-marker: ${nonce}`)
 
   // The workspace changes tab must show the actual new file and its patch.
-  const changesTab = page.locator('[data-action="project-panel-tab-changes"]').first()
-  await waitFor("changes tab", 15_000, async () => ((await changesTab.count()) > 0 ? changesTab : undefined))
-  await changesTab.click()
+  const capsule = page.locator('[data-component="reader-capsules"]')
+  if (!(await capsule.locator('[data-slot="capsules-panel"]').isVisible())) await capsule.locator('[data-action="open-capsules"]').click()
+  await capsule.locator('[data-tab="review"]').click()
   const change = page.locator('[data-action="project-panel-change"]').filter({ hasText: "workflow-edit.txt" }).first()
   await waitFor("workspace change entry", 30_000, async () => ((await change.count()) > 0 ? change : undefined))
   const changeStatus = await change.getAttribute("data-status")
@@ -607,7 +607,8 @@ async function panelCheck(page: Page, nonce: string, screenshotPath: string | un
     changesScreenshot = screenshotPath.replace(/\.png$/i, "-changes.png")
     await page.screenshot({ path: changesScreenshot, fullPage: false })
   }
-  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click()
+  if ((await toggle.getAttribute("aria-pressed")) === "true") await toggle.click()
+  await capsule.locator('[data-action="collapse-capsules"]').click()
   return { editVisible, readVisible, changeStatus, changeVisible: true, diffVisible: true, fileScreenshot, changesScreenshot }
 }
 

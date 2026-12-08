@@ -35,9 +35,10 @@ import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
 import type { RegisterHandoff, SeedDraft } from "./session-draft"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
-import { ProjectPanel } from "./project-panel"
+import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
+import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
-import { WorkspaceSplit } from "./workspace-split"
+import { WorkspaceSplit, type RailInspector } from "./workspace-split"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
@@ -479,8 +480,23 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const catalogs = new Map<string, WorkspaceEntry[]>()
   const catalogKey = (target: ProductMode) => `${props.serverKey}\n${target}`
   const [railOpen, setRailOpen] = createSignal(false)
+  const [railInspector, setRailInspector] = createSignal<RailInspector>()
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
+  const [fileDraft, setFileDraft] = createSignal<{ sessionID: string; draft: ReviewDraft }>()
+  const [fileFocus, setFileFocus] = createSignal<{ sessionID: string; note: ReviewComment }>()
+  const fileReview = {
+    register(sessionID: string, draft: ReviewDraft) {
+      const record = { sessionID, draft }
+      setFileDraft(record)
+      return () => setFileDraft((current) => current === record ? undefined : current)
+    },
+    locate(sessionID: string, note: ReviewComment) {
+      if (sessionID !== route().sessionID) return
+      setFileFocus({ sessionID, note: { ...note } })
+      setProjectOpen(true)
+    },
+  }
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
   let seedMountedDraft: SeedDraft | undefined
   const registerHandoff: RegisterHandoff = (seed) => {
@@ -493,6 +509,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [homeSelection, setHomeSelection] = createSignal<WorkbenchSelection>()
   const homeTarget = () => homeSelection()?.target
   const [readerDirectory, setReaderDirectory] = createSignal<string>()
+  let holdReader: ((change: () => void) => void) | undefined
+  const preserveReader = (change: () => void) => (holdReader ? holdReader(change) : change())
   // Shell owns one terminal until Close. Navigation may hide the viewport without disposing its process.
   const [terminal, setTerminal] = createSignal<{ client: OpencodeClient; directory: string; serverUrl?: string }>()
   const [terminalVisible, setTerminalVisible] = createSignal(false)
@@ -502,7 +520,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const active = document.activeElement
     if (terminalVisible()) {
       const restore = active?.closest('[data-slot="terminal"]') && terminalReturnTo?.isConnected
-      setTerminalVisible(false)
+      preserveReader(() => setTerminalVisible(false))
       if (restore) terminalReturnTo?.focus({ preventScroll: true })
       terminalReturnTo = undefined
       return true
@@ -518,7 +536,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       setTerminal({ client: sdk, directory, serverUrl: props.serverUrl })
     }
     terminalReturnTo = active instanceof HTMLElement && active !== document.body ? active : undefined
-    setTerminalVisible(true)
+    preserveReader(() => setTerminalVisible(true))
     return true
   }
   const webQaTarget = createMemo(() => {
@@ -530,7 +548,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
   )
-  let holdReader: ((change: () => void) => void) | undefined
   const resizeRail = (expanded: boolean) => {
     if (expanded === railOpen()) return
     const change = () => {
@@ -572,6 +589,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       (!codeHome() && loaded())
     ) revealInitialView()
   })
+  const projectDirectory = () => mode() === "code"
+    ? (codeHome() ? homeTarget()?.directory : readerDirectory() ?? draftDirectory() ?? owner()?.directory)
+    : undefined
+  function toggleProject() {
+    if (!projectDirectory() || !client()) return
+    const next = !projectOpen()
+    if (!next) setFileFocus(undefined)
+    if (holdReader) holdReader(() => setProjectOpen(next))
+    else setProjectOpen(next)
+  }
   const wallpaper = createMemo(() =>
     mode() === "chat" || (route().sessionID && !isNewSessionRoute(route().sessionID))
       ? workspaceAppearance().chatBackground
@@ -1143,10 +1170,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
+          terminalOpen={mode() === "code" && terminalVisible()}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           serverKey={props.serverKey}
           expanded={railOpen()}
+          activeInspector={railInspector()}
           setExpanded={resizeRail}
           mode={mode()}
           places={places}
@@ -1161,12 +1190,14 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }
           retitled={retitled()}
-          projectOpen={projectOpen()}
-          onToggleProject={() => setProjectOpen((open) => !open)}
+          projectOpen={projectOpen() && !!projectDirectory()}
+          onToggleProject={projectDirectory() ? toggleProject : undefined}
         />
         <Show when={currentTab() && tabs().length > 1}>
           <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
         </Show>
+        <div class="gui-v2-workspace-stack">
+        <WorkspaceFileReview.Provider value={fileReview}>
         <WorkspaceSplit
           pathForSelectedFile={props.pathForSelectedFile}
           client={client()}
@@ -1175,6 +1206,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }
           scope={inspectorScope()}
+          onRailInspectorChange={(kind) => setRailInspector(kind)}
           eventSource={eventSource()}
           webQaTarget={webQaTarget()}
           networkGeneration={props.networkGeneration}
@@ -1193,26 +1225,25 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             if (!target) return
             location.hash = workspaceHref("code", target.id, sessionID)
           }}
-          preserve={(change) => (holdReader ? holdReader(change) : change())}
+          preserve={preserveReader}
         >
-          <Show
-            when={
-              projectOpen() && client() && route().sessionID && !route().sessionID!.startsWith("new:")
-                ? route().sessionID!
-                : undefined
-            }
-            keyed
-          >
-            {(sessionID) => (
-              <ProjectPanel
-                client={client()!}
-                directory={readerDirectory() ?? draftDirectory() ?? owner()?.directory ?? ""}
-                sessionID={sessionID}
-                open
-                showToggle={false}
-                onOpenChange={setProjectOpen}
-              />
-            )}
+          <Show when={projectOpen() && client() && projectDirectory()}>
+            <ProjectPanel
+              kind="files"
+              client={client()!}
+              directory={projectDirectory()!}
+              sessionID={route().sessionID ?? ""}
+              open
+              review={fileDraft()?.sessionID === route().sessionID ? fileDraft()?.draft : undefined}
+              focusFile={fileFocus()?.sessionID === route().sessionID ? fileFocus()?.note : undefined}
+              restoreFocus={() => document.querySelector<HTMLButtonElement>('[data-action="rail-project"]')?.focus()}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setFileFocus(undefined)
+                  toggleProject()
+                }
+              }}
+            />
           </Show>
           <main
             data-workspace={mode()}
@@ -1378,6 +1409,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           </main>
         </WorkspaceSplit>
+        </WorkspaceFileReview.Provider>
         <Show when={terminal()} keyed>
           {(target) => (
             <Suspense fallback={null}>
@@ -1386,14 +1418,20 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 hidden={mode() !== "code" || !terminalVisible()}
                 focusOnOpen={terminalVisible()}
                 onClose={() => {
+                  const restore = terminalReturnTo?.isConnected ? terminalReturnTo :
+                    document.querySelector<HTMLButtonElement>('[data-action="rail-terminal"]')
                   terminalReturnTo = undefined
-                  setTerminalVisible(false)
-                  setTerminal(undefined)
+                  preserveReader(() => {
+                    setTerminalVisible(false)
+                    setTerminal(undefined)
+                  })
+                  restore?.focus({ preventScroll: true })
                 }}
               />
             </Suspense>
           )}
         </Show>
+        </div>
       </div>
     </ReaderReflow.Provider>
   )

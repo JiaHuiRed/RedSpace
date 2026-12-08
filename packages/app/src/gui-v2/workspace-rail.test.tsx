@@ -45,6 +45,7 @@ function mountRail(initial = false, titles: string[] = []) {
             setExpanded(value)
           }}
           mode="code"
+          onToggleProject={() => {}}
           serverKey="test-server"
           places={{ code: "#code", chat: "#chat" }}
           items={titles.map((title) => ({ id: title, title, directory: "/" + title, detail: title }))}
@@ -60,11 +61,11 @@ test("both rail layouts offer one set of tools, with shortcuts above settings wh
   mountRail(false)
   const rail = document.querySelector("#gui-v2-rail")!
   expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
-    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", "rail-terminal", "rail-browser", "rail-music", "rail-flight", "open-settings"])
+    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", "rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background", "open-settings"])
   expect(rail.querySelector(".gui-v2-rail-quick-tools")?.getAttribute("aria-label")).toBeTruthy()
   rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!.click()
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
-    .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight"])
+    .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background"])
   expect(rail.querySelector(".gui-v2-rail-quick-tools")).toBeNull()
   expect(rail.querySelector('nav [data-action="rail-recent"]')).toBeNull()
   expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
