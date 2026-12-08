@@ -36,7 +36,9 @@ import { setPartExpanded, type SessionViewState } from "./session-view"
 import { createV2Tooltip } from "./v2-tooltip"
 import { guiV2Locale } from "./strings"
 import { WorkspaceInspector } from "./workspace-split"
+import { readerContextSamples } from "./reader-context-trend"
 import "./reader-insights.css"
+import "./reader-context-weather.css"
 
 /**
  * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
@@ -49,6 +51,11 @@ import "./reader-insights.css"
 
 const formatter = createSessionContextFormatter(guiV2Locale)
 const numbers = new Intl.NumberFormat(guiV2Locale)
+const tokenDecimals = new Intl.NumberFormat(guiV2Locale, { maximumFractionDigits: 1 })
+const weatherTokens = (tokens: number | undefined) => tokens === undefined ? readerText("none")
+  : tokens >= 1_000_000 ? tokenDecimals.format(tokens / 1_000_000) + "M"
+  : tokens >= 1_000 ? numbers.format(Math.round(tokens / 1_000)) + "k"
+  : numbers.format(tokens)
 
 type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected">
 
@@ -57,7 +64,7 @@ export type ReaderContextUsageProps = {
   directory: string
   sessionID: string
   rows?: readonly SessionFeedRow[]
-  feed?: Pick<SessionFeed, "rows">
+  feed?: Pick<SessionFeed, "rows"> & Partial<Pick<SessionFeed, "newer">>
   session?: Session
   /** reader 的当前运行态；只影响提示，不把累计账本混进本轮窗口。 */
   busy?: boolean
@@ -205,6 +212,41 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   const [providers, setProviders] = createSignal<Provider[]>()
   const [catalogState, setCatalogState] = createSignal<"loading" | "ready" | "error">("loading")
   let root: HTMLDivElement | undefined
+  let anchor: HTMLButtonElement | undefined
+  const [panel, setPanel] = createSignal<HTMLDivElement>()
+  createEffect(() => {
+    if (!open()) return
+    const element = panel()
+    const button = anchor
+    const frame = root?.closest("main") ?? root?.closest('[data-component="session-reader"]')
+    if (!element || !button || !frame) return
+    const place = () => {
+      const parent = element.offsetParent
+      if (!(parent instanceof HTMLElement)) return
+      const buttonBox = button.getBoundingClientRect()
+      const frameBox = frame.getBoundingClientRect()
+      const min = Math.max(0, frameBox.left) + 10
+      const max = Math.min(window.innerWidth, frameBox.right) - 10
+      const preferred = Math.min(365, Math.max(0, max - min))
+      const gutter = Math.floor(buttonBox.left - min - 10)
+      const width = gutter >= 208 ? Math.min(gutter, preferred) : preferred
+      const left = Math.max(min, Math.min(buttonBox.left - width - 10, max - width))
+      element.style.width = width + "px"
+      element.style.left = left - parent.getBoundingClientRect().left - parent.clientLeft + "px"
+      element.toggleAttribute("data-compact-card", width < 345)
+    }
+    place()
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place)
+    observer?.observe(frame)
+    if (root) observer?.observe(root)
+    const stream = root?.closest('[data-component="session-reader"]')?.querySelector(".session-reader-stream")
+    if (stream) observer?.observe(stream)
+    window.addEventListener("resize", place)
+    onCleanup(() => {
+      observer?.disconnect()
+      window.removeEventListener("resize", place)
+    })
+  })
   let disposed = false
   let catalogGeneration = 0
   const abort = new AbortController()
@@ -230,7 +272,11 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   })
 
   const rows = () => readerRows(props)
-  const context = createMemo(() => readerContextView(rows(), providers()))
+  // Search may temporarily replace the visible feed with older rows; those are not the current window.
+  const context = createMemo<ReaderContextView>((previous) => props.feed?.newer ? previous : readerContextView(rows(), providers()), readerContextView([], undefined))
+  const trend = createMemo(() => !open() || props.feed?.newer ? [] : readerContextSamples(rows()))
+  const trendMax = () => Math.max(1, ...trend().map((sample) => sample.tokens))
+  const hasCompaction = () => trend().some((sample) => sample.compacted)
   const tip = createV2Tooltip({
     label: () => contextValue(context(), catalogState() === "error"),
     placement: "top",
@@ -290,6 +336,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
     <div class="reader-context" data-component="reader-context" ref={root} data-busy={props.busy ? "true" : "false"}>
       <button
         type="button"
+        ref={anchor}
         class="reader-context-trigger"
         data-action="open-context-usage"
         data-slot="reader-context-trigger"
@@ -335,12 +382,14 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
       </Show>
       <Show when={open()}>
         <div
-          class="reader-context-popover"
+          ref={setPanel}
+          class="reader-context-popover reader-context-weather"
           data-state={confirm() ? "confirm" : "details"}
           role="dialog"
           aria-label={readerText("context.window")}
         >
           <div class="reader-context-head">
+            <span class="reader-context-weather-title">{readerText("context.panelTitle")}</span>
             <span class="reader-context-model">
               {context().modelLabel ?? context().message?.modelID ?? readerText("none")}
             </span>
@@ -358,13 +407,48 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
             </button>
           </div>
           <Show when={!confirm()}>
-            <dl class="reader-context-metrics">
-              <div>
-                <dt>{readerText("context.window")}</dt>
-                <dd data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}>
-                  {contextValue(context(), catalogState() === "error")}
-                </dd>
+            <div class="reader-weather-brief" data-has-trend={trend().length > 0 ? "" : undefined}>
+              <div class="reader-weather-main">
+                <span>{readerText(props.feed?.newer ? "context.lastKnownUsage" : "context.currentUsage")}</span>
+                <strong data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}
+                  title={contextValue(context(), catalogState() === "error")}>
+                  {weatherTokens(context().window)}
+                </strong>
+                <small>{limit() ? readerText("context.upperLimit", { limit: weatherTokens(context().limit) }) : readerText("context.limitUnavailable")}
+                  <Show when={context().usage !== undefined}> · {context().usage}%</Show>
+                </small>
+                <Show when={context().usage !== undefined}>
+                  <div class="reader-weather-meter" aria-hidden="true">
+                    <i style={{ width: Math.min(100, context().usage!) + "%" }} />
+                  </div>
+                </Show>
               </div>
+              <Show when={trend().length > 0}>
+                <div class="reader-weather-trend">
+                  <span>{readerText("context.recentUsage", { count: trend().length })}</span>
+                  <small>{readerText("context.recentNote")}</small>
+                  <div class="reader-weather-bars" role="list" aria-label={readerText("context.recentUsage", { count: trend().length })}
+                    style={{ "--reader-weather-count": trend().length }}>
+                    <For each={trend()}>{(sample) =>
+                      <div role="listitem" class="reader-weather-bar" data-compacted={sample.compacted ? "" : undefined}
+                        aria-label={numbers.format(sample.tokens) + (sample.compacted ? " · " + readerText("context.afterCompaction") : "")}
+                        title={numbers.format(sample.tokens)}
+                        style={{ "--reader-weather-bar": Math.max(2, sample.tokens / trendMax() * 70) + "%" }}>
+                        <span>{weatherTokens(sample.tokens)}</span>
+                      </div>
+                    }</For>
+                  </div>
+                  <div class="reader-weather-axis">
+                    <span>{readerText("context.older")}</span>
+                    <Show when={hasCompaction()}>
+                      <span class="reader-weather-marker">{readerText("context.compactionMarker")}</span>
+                    </Show>
+                    <span>{readerText("context.latest")}</span>
+                  </div>
+                </div>
+              </Show>
+            </div>
+            <dl class="reader-context-metrics reader-weather-metrics">
               <div>
                 <dt>{readerText("context.firstToken")}</dt>
                 <dd data-slot="context-first-token" data-empty={context().firstChunkMs === undefined ? "true" : undefined}>
@@ -407,7 +491,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                 {compacting() ? readerText("context.compacting") : readerText("context.compact")}
               </button>
             </Show>
-            <p class="reader-context-hint">{readerText("context.hint")}</p>
+            <p class="reader-context-hint">{readerText("context.confirmHint")}</p>
           </Show>
           <Show when={confirm()}>
             <p class="reader-context-confirm">{readerText("context.compactBody")}</p>
