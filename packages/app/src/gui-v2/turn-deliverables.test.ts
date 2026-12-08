@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
-import { collectTurnDeliverables } from "./turn-deliverables"
+import { collectTurnDeliverables as collectHome } from "../pages/session/turn-deliverables"
+import { collectTurnDeliverables as collectReader } from "./turn-deliverables"
 
 const message = (id: string, parentID = "user_1") => ({ id, parentID }) as AssistantMessage
 const tool = (
@@ -20,15 +21,19 @@ const tool = (
     tool: name,
     state: { status, input, metadata, ...(status === "completed" ? { output: "", title: name } : {}) },
   }) as unknown as ToolPart
-const collect = (parts: Part[], directory = "/project") =>
-  collectTurnDeliverables({
-    userMessageID: "user_1",
-    directory,
-    messages: [message("assistant_1")],
-    parts: () => parts,
-  })
 
-describe("collectTurnDeliverables", () => {
+describe.each([
+  ["session reader", collectReader],
+  ["workbench home", collectHome],
+] as const)("%s turn deliverables", (_surface, collectTurnDeliverables) => {
+  const collect = (parts: Part[], directory = "/project") =>
+    collectTurnDeliverables({
+      userMessageID: "user_1",
+      directory,
+      messages: [message("assistant_1")],
+      parts: () => parts,
+    })
+
   test("only completed file tools from the same parent turn become outputs", () => {
     const parts = [
       tool("read", "read", { filePath: "/project/old.md" }),
@@ -134,14 +139,45 @@ describe("collectTurnDeliverables", () => {
     ).toEqual(["report.md", "literal\\name.md"])
   })
 
-  test("image parts only count when completed and inside the workspace", () => {
+  test("completed image generation and edits are created image deliverables", () => {
     const result = collect([
-      tool("pending", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/pending.png" }, "running"),
-      tool("metadata", "image", { prompt: "draw" }, {}),
-      tool("external", "image", { prompt: "draw" }, { filepath: "/other/image.png" }),
-      tool("escape", "image", { prompt: "draw" }, { filepath: "../outside.png" }),
-      tool("kept", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/kept.jpg" }),
+      tool(
+        "gen",
+        "image",
+        { prompt: "draw a cat" },
+        { filepath: "/project/.redcode/temp/image-gen.png", mode: "generate" },
+      ),
+      tool(
+        "edit",
+        "image",
+        { prompt: "add a hat", image: "src/photo.png" },
+        { filepath: "/project/.redcode/temp/image-edit.webp", mode: "edit" },
+      ),
     ])
+    expect(result.map((file) => [file.path, file.kind, file.change, file.partID])).toEqual([
+      [".redcode/temp/image-gen.png", "image", "created", "gen"],
+      [".redcode/temp/image-edit.webp", "image", "created", "edit"],
+    ])
+  })
+
+  test("image parts only count when completed, in this turn, and inside the workspace", () => {
+    const parts = [
+      tool("pending", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/pending.png" }, "running"),
+      tool("failed", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/failed.png" }, "error"),
+      tool("metadata", "image", { prompt: "draw" }, {}),
+      tool("external", "image", { prompt: "draw" }, { filepath: "/other/image.png", mode: "generate" }),
+      tool("escape", "image", { prompt: "draw" }, { filepath: "../outside.png", mode: "generate" }),
+      tool("kept", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/kept.jpg", mode: "generate" }),
+    ]
+    const result = collectTurnDeliverables({
+      userMessageID: "user_1",
+      directory: "/project",
+      messages: [message("assistant_1"), message("other", "user_2")],
+      parts: (id) =>
+        id === "assistant_1"
+          ? parts
+          : [tool("other", "image", { prompt: "draw" }, { filepath: "/project/.redcode/temp/other.png" })],
+    })
     expect(result.map((file) => [file.path, file.kind, file.change])).toEqual([
       [".redcode/temp/kept.jpg", "image", "created"],
     ])

@@ -1,7 +1,7 @@
 // 输入区三件套：/ 命令、! 直接执行、@ 文件；以及从用户轮次分叉出新会话。
 // 全部走真实路由与请求体，不靠按钮成功响应伪造历史。
-import { expect, test, type Page, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test, type Page } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -19,15 +19,6 @@ const users = loaded.filter((row) => row.info.role === "user")
 const firstBody = users[0]!.parts.find((part) => part.type === "text")?.text ?? ""
 
 type Command = { method: string; path: string; body?: unknown; url?: string }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 async function open(
   page: Page,

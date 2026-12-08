@@ -26,7 +26,6 @@ describe("companion dream generation guards", () => {
     expect(affordable({ input: 1, output: 2 })).toBe("USD")
     expect(affordable({ input: 1, output: 2, currency: "CNY" })).toBe("CNY")
     expect(affordable({ input: 100, output: 100 })).toBeUndefined()
-    expect(affordable({ input: 1, output: 2, currency: "CNY" })).toBe("CNY")
     expect(affordable({ input: 1000, output: 1000, currency: "CNY" })).toBeUndefined()
     expect(affordable({ input: Number.NaN, output: 1 })).toBeUndefined()
     expect(affordable({ input: -1, output: -1 })).toBeUndefined()

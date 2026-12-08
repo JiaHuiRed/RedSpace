@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import path from "path"
 import { unlink } from "fs/promises"
@@ -147,131 +147,27 @@ it.instance(
   { config: { provider: { "amazon-bedrock": { options: { region: "us-east-1" } } } } },
 )
 
-// Cross-region inference profile prefix handling.
-// Models from models.dev may come with prefixes already (e.g. us., eu., global.).
-// These should NOT be double-prefixed when passed to the SDK.
-
-it.instance(
-  "Bedrock: model with us. prefix should not be double-prefixed",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock]).toBeDefined()
-      expect(providers[ProviderID.amazonBedrock].models["us.anthropic.claude-opus-4-5-20251101-v1:0"]).toBeDefined()
-    }),
-  {
-    config: {
-      provider: {
-        "amazon-bedrock": {
-          options: { region: "us-east-1" },
-          models: { "us.anthropic.claude-opus-4-5-20251101-v1:0": { name: "Claude Opus 4.5 (US)" } },
+// The provider registry preserves configured keys. The core plugin tests exercise
+// the SDK's actual choice of model ID for each region.
+const opus = "anthropic.claude-opus-4-5-20251101-v1:0"
+for (const { region, models } of [
+  { region: "us-east-1", models: [opus, "us." + opus, "global." + opus] },
+  { region: "eu-west-1", models: ["eu." + opus] },
+]) {
+  it.instance(
+    `Bedrock lists configured model IDs in ${region}`,
+    () =>
+      Effect.gen(function* () {
+        yield* set("AWS_PROFILE", "default")
+        const registered = (yield* list)[ProviderID.amazonBedrock].models
+        for (const id of models) expect(registered[id]).toBeDefined()
+      }),
+    {
+      config: {
+        provider: {
+          "amazon-bedrock": { options: { region }, models: Object.fromEntries(models.map((id) => [id, { name: id }])) },
         },
       },
     },
-  },
-)
-
-it.instance(
-  "Bedrock: model with global. prefix should not be prefixed",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock]).toBeDefined()
-      expect(providers[ProviderID.amazonBedrock].models["global.anthropic.claude-opus-4-5-20251101-v1:0"]).toBeDefined()
-    }),
-  {
-    config: {
-      provider: {
-        "amazon-bedrock": {
-          options: { region: "us-east-1" },
-          models: { "global.anthropic.claude-opus-4-5-20251101-v1:0": { name: "Claude Opus 4.5 (Global)" } },
-        },
-      },
-    },
-  },
-)
-
-it.instance(
-  "Bedrock: model with eu. prefix should not be double-prefixed",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock]).toBeDefined()
-      expect(providers[ProviderID.amazonBedrock].models["eu.anthropic.claude-opus-4-5-20251101-v1:0"]).toBeDefined()
-    }),
-  {
-    config: {
-      provider: {
-        "amazon-bedrock": {
-          options: { region: "eu-west-1" },
-          models: { "eu.anthropic.claude-opus-4-5-20251101-v1:0": { name: "Claude Opus 4.5 (EU)" } },
-        },
-      },
-    },
-  },
-)
-
-it.instance(
-  "Bedrock: model without prefix in US region should get us. prefix added",
-  () =>
-    Effect.gen(function* () {
-      yield* set("AWS_PROFILE", "default")
-      const providers = yield* list
-      expect(providers[ProviderID.amazonBedrock]).toBeDefined()
-      expect(providers[ProviderID.amazonBedrock].models["anthropic.claude-opus-4-5-20251101-v1:0"]).toBeDefined()
-    }),
-  {
-    config: {
-      provider: {
-        "amazon-bedrock": {
-          options: { region: "us-east-1" },
-          models: { "anthropic.claude-opus-4-5-20251101-v1:0": { name: "Claude Opus 4.5" } },
-        },
-      },
-    },
-  },
-)
-
-// Direct unit tests for cross-region inference profile prefix detection.
-describe("Bedrock cross-region prefix detection", () => {
-  const crossRegionPrefixes = ["global.", "us.", "eu.", "jp.", "apac.", "au."]
-
-  test("should detect global. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "global.anthropic.claude-opus-4-5-20251101-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should detect us. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "us.anthropic.claude-opus-4-5-20251101-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should detect eu. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "eu.anthropic.claude-opus-4-5-20251101-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should detect jp. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "jp.anthropic.claude-sonnet-4-20250514-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should detect apac. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "apac.anthropic.claude-sonnet-4-20250514-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should detect au. prefix", () => {
-    expect(crossRegionPrefixes.some((p) => "au.anthropic.claude-sonnet-4-5-20250929-v1:0".startsWith(p))).toBe(true)
-  })
-
-  test("should NOT detect prefix for non-prefixed model", () => {
-    expect(crossRegionPrefixes.some((p) => "anthropic.claude-opus-4-5-20251101-v1:0".startsWith(p))).toBe(false)
-  })
-
-  test("should NOT detect prefix for amazon nova models", () => {
-    expect(crossRegionPrefixes.some((p) => "amazon.nova-pro-v1:0".startsWith(p))).toBe(false)
-  })
-
-  test("should NOT detect prefix for cohere models", () => {
-    expect(crossRegionPrefixes.some((p) => "cohere.command-r-plus-v1:0".startsWith(p))).toBe(false)
-  })
-})
+  )
+}

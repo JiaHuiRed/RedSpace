@@ -1,7 +1,7 @@
 // 工程终端：左栏入口、pty 创建与关闭、面板出现与收起。
-import { expect, test, type Route } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -17,15 +17,6 @@ type Row = { info: { id: string; role: "user" | "assistant"; time: { created: nu
 const loaded = ((fixture.messages[id] ?? []).slice(0, 4) as unknown as Row[]).slice()
 
 type Call = { method: string; path: string }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 test("the terminal docks below the workbench, toggles from the rail, and Close ends its pty", async ({ page }, info) => {
   await page.setViewportSize({ width: 1480, height: 900 })

@@ -1,20 +1,11 @@
 // 设置里的「我的智能伙伴」：卡片渲染、头像上传、主区域打开目录。
-import { expect, test, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
 
 const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 const soul = `# 知微
 银白长发、浅色龙角，喜欢鸡腿的小龙娘。

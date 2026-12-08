@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test } from "@playwright/test"
+import { trackPageErrors } from "../utils/errors"
 import { mockRedCodeServer } from "../utils/mock-server"
-import { createRenderingBaseline } from "./session-timeline.fixture"
+import { createRenderingBaseline, frozenRenderingSizes } from "./session-timeline.fixture"
 
 const nativeControl = process.env.REDCODE_E2E_NATIVE_CONTROL === "1"
 const kindList = ["manyTurns", "giantTurn"] as const
@@ -12,6 +13,8 @@ test.describe("GUI V2 rendering workloads", () => {
   for (const kind of kindList)
     test(kind, async ({ page }) => {
       const fixture = createRenderingBaseline(kind)
+      const errors = trackPageErrors(page)
+      expect({ turns: fixture.sample.turns, ...fixture.sample.stats }).toEqual(frozenRenderingSizes[kind])
       const calls: number[] = []
       await mockRedCodeServer(page, {
         ...fixture,
@@ -56,7 +59,10 @@ test.describe("GUI V2 rendering workloads", () => {
             }
           ).v2RenderingProbe.started,
       )
-      if (kind === "manyTurns") {
+      if (fixture.sample.kind === "manyTurns") {
+        const { firstUserID, lastUserID } = fixture.sample.expected
+        await expect(viewport.locator(`[data-row-id="${firstUserID}"]`)).toHaveCount(0)
+        await expect(viewport.locator(`[data-row-id="${lastUserID}"]`)).toHaveCount(1)
         const older = viewport.locator('[data-slot="older"]')
         for (let i = 1; i <= 6; i++) {
           await older.click()
@@ -66,16 +72,31 @@ test.describe("GUI V2 rendering workloads", () => {
         expect(calls.slice(0, 7)).toEqual([40, 80, 80, 80, 80, 80, 80])
       } else {
         expect(calls).toContain(2)
+        await expect(viewport.locator('[data-slot="row"][data-role="user"]')).toHaveCount(1)
         await expect(viewport.locator('[data-slot="tool"]')).toHaveCount(100)
       }
       const mounted = await viewport.locator(row).count()
-      if (kind === "manyTurns") {
+      if (fixture.sample.kind === "manyTurns") {
         if (nativeControl) expect(mounted).toBe(400)
         else expect(mounted).toBeLessThan(40)
       } else {
-        await expect(viewport.locator('[data-action="open-turn-tool"]')).toHaveCount(0)
-        await viewport.locator('details[data-slot="turn-stats"] summary').click()
-        await expect(viewport.locator('[data-action="open-turn-tool"]')).toHaveCount(100)
+        const tools = viewport.locator('[data-action="open-turn-tool"]')
+        const summary = viewport.locator('details[data-slot="turn-stats"] summary')
+        await expect(tools).toHaveCount(0)
+        await summary.click()
+        const ids = await tools.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-part-id")).sort())
+        expect(ids).toEqual([...fixture.sample.expected.toolPartIDs].sort())
+        await expect(tools.filter({ hasText: "file-001.ts" })).toBeVisible()
+        await expect(tools.filter({ hasText: "file-100.ts" })).toBeVisible()
+        await summary.click()
+        await viewport.evaluate((node) => node.scrollTo({ top: node.scrollHeight }))
+        await expect(tail).toBeInViewport()
+        const before = await viewport.evaluate((node) => node.scrollTop)
+        await viewport.hover()
+        await page.mouse.wheel(0, -500)
+        await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeLessThan(before)
+        await page.locator('[data-component="session-reader"] [data-slot="latest"]').click()
+        await expect(tail).toBeInViewport()
       }
       const editor = page.locator('[data-component="session-reader"] textarea')
       await editor.pressSequentially(fixture.sample.expected.draft)
@@ -91,6 +112,10 @@ test.describe("GUI V2 rendering workloads", () => {
       console.log(
         `[v2-rendering] ${nativeControl ? "plain" : "virtual"}/${kind} init=${initial} loaded=${kind === "manyTurns" ? 400 : 2} mounted=${mounted} tailObservedMs=${Math.round(tailMs)} keydownToInputMedianMs=${keys[Math.floor(keys.length / 2)]?.toFixed(2)}`,
       )
+      await page.reload()
+      await expect(editor).toHaveValue(fixture.sample.expected.draft)
+      await expect(page.locator('[data-component="toast"][data-variant="error"]')).toHaveCount(0)
+      expect(errors).toEqual([])
     })
 })
 

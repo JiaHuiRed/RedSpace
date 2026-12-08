@@ -1,7 +1,7 @@
 // V2 旧消息回滚与兄弟版本：先用已加载的用户轮次验证，再切换版本并重读当前分支。
 // revert / unrevert / select 都按真实方法、路径和请求体断言；失败以 HTTP 状态表达。
-import { expect, test, type Page, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test, type Page } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -20,15 +20,6 @@ const users = loaded.filter((row) => row.info.role === "user")
 const textOf = (row: Row) => row.parts.find((part) => part.type === "text")?.text ?? ""
 
 type Command = { method: string; path: string; body?: unknown; url?: string }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 async function open(
   page: Page,

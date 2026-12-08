@@ -1,6 +1,6 @@
 // 伙伴管理：目录页新建伙伴、条目内改名。
-import { expect, test, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -8,15 +8,6 @@ test.use({ trace: "off" })
 const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 
 type Call = { method: string; path: string; body?: unknown }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 const companions = [
   { id: "comp_a", name: "Aster", directory: "C:/RedCode/companions/comp_a" },
