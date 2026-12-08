@@ -11,12 +11,16 @@ import {
 
 // V1 删壳前把未发草稿接回 V2：正文在 Persist.scoped(dir, session, "prompt")，
 // 图片另存 RedCode.media.dat。这里只读 V1 的存储，不改写、不删除、不发送。
+// 正文与图片任一存在都算草稿——V1 允许只带图片发送，纯图片稿也要迁。
 // 目录身份靠 V1 的项目列表反推：工作区存储名由 base64 路由目录的 checksum 决定。
 
 const GLOBAL_STORE = "RedCode.global.dat"
 const MEDIA_STORE = "RedCode.media.dat"
 const IMPORTED_STORAGE = "RedCode.gui-v2.imported.v1"
 const DONE_STORAGE = "RedCode.gui-v2.v1-import.v1"
+// V1 图片键 = `prompt:<工作区 store>:<prompt 键>:images.v1`，中间就是正文键。
+const MEDIA_PREFIX = "prompt:"
+const MEDIA_SUFFIX = ":images.v1"
 
 type RawStore = {
   keys(name: string): Promise<string[]>
@@ -159,8 +163,58 @@ const doneKey = (storage: string, key: string) => `${DONE_STORAGE}:${JSON.string
 const importedKey = (serverKey: string, directory: string, sessionID: string) =>
   `${IMPORTED_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
 
+/** V2 的附件槽里还有没有条目；损坏值按空处理，与 V2 读取口径一致。 */
+function hasFiles(storage: Storage, filesKey: string) {
+  const raw = storage.getItem(filesKey)
+  if (!raw) return false
+  try {
+    const value: unknown = JSON.parse(raw)
+    return Array.isArray(value) && value.length > 0
+  } catch {
+    return false
+  }
+}
+
 /**
- * 一次性把 V1 未发草稿写进 V2 的同一位置。已有 V2 草稿时不覆盖：
+ * V2 同位置是否已有草稿。正文或有效附件任一存在即算有稿：
+ * V2 允许纯附件草稿（session-reader 也按这个口径判可发送），只判正文会把仅附件稿覆盖掉。
+ */
+function hasDraft(storage: Storage, textKey: string, filesKey: string) {
+  return (storage.getItem(textKey) ?? "").trim().length > 0 || hasFiles(storage, filesKey)
+}
+
+type V1DraftCandidate = { key: string; raw: string | null; media: string | null }
+
+/**
+ * 候选 = 本工作区的 prompt 键 + 只写成媒体键的草稿。
+ * V1 正文与图片分开落盘，正常情况下两边都有；配额满等情况下可能只落成媒体键，
+ * 所以把属于本工作区的媒体键也补进候选，避免纯图片草稿漏迁。
+ */
+async function draftCandidates(
+  store: RawStore,
+  source: string,
+  mediaKeys: string[],
+): Promise<V1DraftCandidate[]> {
+  const keys = new Set<string>()
+  for (const key of await store.keys(source)) {
+    if (key.endsWith(":prompt")) keys.add(key)
+  }
+  const mediaPrefix = `${MEDIA_PREFIX}${source}:`
+  for (const key of mediaKeys) {
+    if (!key.startsWith(mediaPrefix) || !key.endsWith(MEDIA_SUFFIX)) continue
+    keys.add(key.slice(mediaPrefix.length, -MEDIA_SUFFIX.length))
+  }
+  return Promise.all(
+    [...keys].map(async (key) => ({
+      key,
+      raw: await store.get(source, key),
+      media: await store.get(MEDIA_STORE, `${mediaPrefix}${key}${MEDIA_SUFFIX}`),
+    })),
+  )
+}
+
+/**
+ * 一次性把 V1 未发草稿写进 V2 的同一位置。已有 V2 草稿时不覆盖（正文或附件任一非空都算有稿）：
  * 旧稿单独存到 imported 键，V1 原存储也保持原样，两份都还在。
  * 每个 V1 键迁移成功后落标记，二次启动跳过。
  */
@@ -174,40 +228,41 @@ export async function importV1Drafts(options: {
   if (typeof localStorage === "undefined" && !options.storage) return result
   const storage = options.storage ?? localStorage
   const directories = await knownDirectories(options.store)
+  const mediaKeys = await options.store.keys(MEDIA_STORE)
   for (const directory of directories) {
     const source = PersistTesting.workspaceStorage(pathKey(base64Encode(directory)))
-    const keys = await options.store.keys(source)
     let projectID: string | undefined
-    for (const key of keys) {
-      if (!key.endsWith(":prompt")) continue
+    for (const candidate of await draftCandidates(options.store, source, mediaKeys)) {
+      const key = candidate.key
+      if (!candidate.raw && !candidate.media) continue
       const mark = doneKey(source, key)
       if (storage.getItem(mark)) continue
-      const raw = await options.store.get(source, key)
-      if (!raw) continue
       let parsed: unknown
-      try {
-        parsed = JSON.parse(raw)
-      } catch {
-        result.skipped++
-        continue
+      if (candidate.raw) {
+        try {
+          parsed = JSON.parse(candidate.raw)
+        } catch {
+          result.skipped++
+          continue
+        }
       }
       const text = promptText(parsed)
-      if (!text) continue
-      const media = await options.store.get(MEDIA_STORE, `prompt:${source}:${key}:images.v1`)
       let files: ComposerFile[] = []
-      if (media) {
+      if (candidate.media) {
         try {
-          files = composerFiles(JSON.parse(media))
+          files = composerFiles(JSON.parse(candidate.media))
         } catch {
           files = []
         }
       }
+      // V1 允许只带图片就发，正文为空不等于没有内容：任一有效即视为草稿。
+      if (!text && !files.length) continue
       const sessionID = key.startsWith("session:") ? key.slice("session:".length, -":prompt".length) : ""
       if (!sessionID && key !== "workspace:prompt") continue
       try {
         if (sessionID) {
           const target = readerDraftKey(options.serverKey, directory, sessionID)
-          if ((storage.getItem(target) ?? "").trim()) {
+          if (hasDraft(storage, target, `${target}:files`)) {
             storage.setItem(importedKey(options.serverKey, directory, sessionID), JSON.stringify({ text, files }))
             result.conflicts++
           } else {
@@ -222,8 +277,7 @@ export async function importV1Drafts(options: {
             continue
           }
           const bucket = newDraftKey(options.serverKey, "code", projectID, directory)
-          const existingFiles = storage.getItem(newDraftFilesKey(bucket)) ?? ""
-          if ((storage.getItem(newDraftTextKey(bucket)) ?? "").trim() || existingFiles) {
+          if (hasDraft(storage, newDraftTextKey(bucket), newDraftFilesKey(bucket))) {
             storage.setItem(importedKey(options.serverKey, directory, ""), JSON.stringify({ text, files }))
             result.conflicts++
           } else {

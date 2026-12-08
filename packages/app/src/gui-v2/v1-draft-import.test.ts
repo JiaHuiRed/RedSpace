@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { base64Encode } from "@redcode-ai/core/util/encode"
 import { PersistTesting } from "@/utils/persist"
 import { pathKey } from "@/utils/path-key"
-import { newDraftKey, newDraftTextKey, readerDraftKey } from "./session-draft"
+import { newDraftFilesKey, newDraftKey, newDraftTextKey, readerDraftKey } from "./session-draft"
 import { composerFiles, importV1Drafts, promptText, webV1Store, type V1DraftImportResult } from "./v1-draft-import"
 
 const serverKey = "local"
@@ -53,6 +53,13 @@ const media = JSON.stringify({
   ],
 })
 
+// V1 只贴图不写字时正文是空 parts，图片单独落在媒体 store。
+const imageOnly = JSON.stringify({ prompt: [], cursor: 0 })
+const imageOnlyFiles = [
+  { id: "img_1", filename: "shot.png", mime: "image/png", dataUrl: "data:image/png;base64,QUJD", size: 3 },
+]
+const mediaKey = (key: string) => `prompt:${v1Storage()}:${key}:images.v1`
+
 function run(storage: Storage, files: Record<string, Record<string, string>>, projectID = "proj_1") {
   return importV1Drafts({
     store: rawStore(files),
@@ -77,6 +84,83 @@ test("V1 会话稿正文和图片迁到 V2 同位置", async () => {
   expect(storage.getItem(readerDraftKey(serverKey, directory, sessionID))).toBe("先看一下 [src/app.ts] 再跑测试")
   const images = JSON.parse(storage.getItem(`${readerDraftKey(serverKey, directory, sessionID)}:files`) ?? "[]")
   expect(images).toEqual([{ id: "img_1", filename: "shot.png", mime: "image/png", dataUrl: "data:image/png;base64,QUJD", size: 3 }])
+})
+
+test("V1 纯图片稿迁到 V2 同位置（正文为空）", async () => {
+  const storage = memoryStorage()
+  const files: Record<string, Record<string, string>> = {
+    "RedCode.global.dat": { server: serverStore() },
+    [v1Storage()]: { [`session:${sessionID}:prompt`]: imageOnly },
+    "RedCode.media.dat": { [mediaKey(`session:${sessionID}:prompt`)]: media },
+  }
+  const result = await run(storage, files)
+
+  const target = readerDraftKey(serverKey, directory, sessionID)
+  expect(result).toEqual({ directories: 1, drafts: 1, conflicts: 0, skipped: 0 })
+  expect(storage.getItem(target)).toBe("")
+  expect(JSON.parse(storage.getItem(`${target}:files`) ?? "[]")).toEqual(imageOnlyFiles)
+})
+
+test("V1 只落了媒体键的纯图片稿也能迁", async () => {
+  const storage = memoryStorage()
+  const files: Record<string, Record<string, string>> = {
+    "RedCode.global.dat": { server: serverStore() },
+    [v1Storage()]: {},
+    "RedCode.media.dat": { [mediaKey(`session:${sessionID}:prompt`)]: media },
+  }
+  const result = await run(storage, files)
+
+  const target = readerDraftKey(serverKey, directory, sessionID)
+  expect(result.drafts).toBe(1)
+  expect(JSON.parse(storage.getItem(`${target}:files`) ?? "[]")).toEqual(imageOnlyFiles)
+})
+
+test("V2 只有附件时不覆盖，旧稿进冲突槽", async () => {
+  const storage = memoryStorage()
+  const target = readerDraftKey(serverKey, directory, sessionID)
+  const kept = [{ id: "img_v2", filename: "v2.png", mime: "image/png", dataUrl: "data:image/png;base64,VjI=", size: 3 }]
+  storage.setItem(`${target}:files`, JSON.stringify(kept))
+  const files: Record<string, Record<string, string>> = {
+    "RedCode.global.dat": { server: serverStore() },
+    [v1Storage()]: { [`session:${sessionID}:prompt`]: prompt },
+    "RedCode.media.dat": { [mediaKey(`session:${sessionID}:prompt`)]: media },
+  }
+  const result = await run(storage, files)
+
+  expect(result.conflicts).toBe(1)
+  expect(storage.getItem(target)).toBeNull()
+  expect(JSON.parse(storage.getItem(`${target}:files`) ?? "[]")).toEqual(kept)
+  const imported = storage.getItem(`RedCode.gui-v2.imported.v1:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`)
+  expect(JSON.parse(imported ?? "{}").files).toEqual(imageOnlyFiles)
+})
+
+test("V2 附件槽清空后的空数组不算有稿", async () => {
+  const storage = memoryStorage()
+  const target = readerDraftKey(serverKey, directory, sessionID)
+  storage.setItem(`${target}:files`, "[]")
+  const files: Record<string, Record<string, string>> = {
+    "RedCode.global.dat": { server: serverStore() },
+    [v1Storage()]: { [`session:${sessionID}:prompt`]: prompt },
+  }
+  const result = await run(storage, files)
+
+  expect(result.drafts).toBe(1)
+  expect(storage.getItem(target)).toBe("先看一下 [src/app.ts] 再跑测试")
+})
+
+test("V2 新建桶只有附件时同样不覆盖", async () => {
+  const storage = memoryStorage()
+  const bucket = newDraftKey(serverKey, "code", "proj_42", directory)
+  storage.setItem(newDraftFilesKey(bucket), JSON.stringify(imageOnlyFiles))
+  const files: Record<string, Record<string, string>> = {
+    "RedCode.global.dat": { server: serverStore() },
+    [v1Storage()]: { "workspace:prompt": prompt },
+  }
+  const result = await run(storage, files, "proj_42")
+
+  expect(result.conflicts).toBe(1)
+  expect(storage.getItem(newDraftTextKey(bucket))).toBeNull()
+  expect(JSON.parse(storage.getItem(newDraftFilesKey(bucket)) ?? "[]")).toEqual(imageOnlyFiles)
 })
 
 test("V1 新建稿迁到项目的新建草稿桶", async () => {
