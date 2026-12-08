@@ -121,6 +121,42 @@ it.instance(
   { git: true },
 )
 
+it.instance(
+  "interrupted ask broadcasts dismissal and rejects late answers",
+  () =>
+    Effect.gen(function* () {
+      const sessionID = SessionID.make("ses_test")
+      const fiber = yield* askEffect({
+        sessionID,
+        questions: [
+          { question: "Proceed?", header: "Action", options: [{ label: "Yes", description: "Proceed" }] },
+        ],
+      }).pipe(Effect.forkScoped)
+      const [{ id: requestID }] = yield* waitForPending(1)
+      const dismissed = yield* Queue.unbounded<void>()
+      const onRejected = (event: { payload: { type: string; properties?: { sessionID?: string; requestID?: string } } }) => {
+        const payload = event.payload
+        if (
+          payload.type === Question.Event.Rejected.type &&
+          payload.properties?.sessionID === sessionID &&
+          payload.properties.requestID === requestID
+        ) {
+          Queue.offerUnsafe(dismissed, undefined)
+        }
+      }
+      yield* Effect.acquireRelease(
+        Effect.sync(() => GlobalBus.on("event", onRejected as never)),
+        () => Effect.sync(() => GlobalBus.off("event", onRejected as never)),
+      )
+      yield* Fiber.interrupt(fiber)
+      expect(yield* listEffect).toHaveLength(0)
+      const late = yield* replyEffect({ requestID, answers: [["Yes"]] }).pipe(Effect.exit)
+      expect(Exit.isFailure(late)).toBe(true)
+      yield* Queue.take(dismissed).pipe(Effect.timeout("2 seconds"))
+    }),
+  { git: true },
+)
+
 // reply tests
 
 it.instance(
