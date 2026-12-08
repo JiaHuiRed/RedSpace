@@ -40,6 +40,21 @@ export function newDraftKey(serverKey: string, mode: "code" | "chat", ownerID: s
   return `${NEW_DRAFT_STORAGE}:${JSON.stringify([serverKey, mode, ownerID, pathKey(directory)])}`
 }
 
+/**
+ * V1 的富草稿由 Persist.scoped(dir, session, "prompt") 存在工作区 store 里，
+ * 键是 session:<id>:prompt。V2 的文本、已暂存的附件引用和未确认提交各自独立。
+ *
+ * 身份用 JSON 数组编码而不是哈希：目录 + 会话 ID 组合也不会撞键，避免两个会话串草稿。
+ */
+export function readerDraftKey(serverKey: string, directory: string, sessionID: string) {
+  // pathKey 只统一 Windows 分隔符与末尾斜杠；大小写仍按服务器返回的目录区分。
+  return `${READER_DRAFT_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
+}
+
+export function readerUnconfirmedKey(serverKey: string, directory: string, sessionID: string) {
+  return `${READER_UNCONFIRMED_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
+}
+
 export const newDraftTextKey = (bucket: string) => `${bucket}:text`
 export const newDraftFilesKey = (bucket: string) => `${bucket}:files`
 export const newDraftAttemptKey = (bucket: string) => `${bucket}:attempt`

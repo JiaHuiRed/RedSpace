@@ -47,6 +47,7 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
@@ -621,6 +622,26 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             setReminders((rows) => [...rows.slice(-7), { id: ++nextReminder, text }])
         }),
       )
+    }),
+  )
+
+  // V1 删壳前把未发草稿接回 V2 同一位置：只读 V1 存储，不发送、不删原稿；
+  // V2 同位置已有稿时旧稿另存 imported 键，两份都还在。
+  createEffect(
+    on(client, (sdk) => {
+      if (!sdk) return
+      void importV1Drafts({
+        store: desktopV1Store() ?? webV1Store(),
+        serverKey: props.serverKey,
+        resolveProjectID: async (directory) => {
+          try {
+            const { data } = await sdk.project.current({ directory }, { throwOnError: true })
+            return data?.id
+          } catch {
+            return
+          }
+        },
+      }).catch(() => undefined)
     }),
   )
 

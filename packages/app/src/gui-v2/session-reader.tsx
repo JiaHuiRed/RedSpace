@@ -68,6 +68,8 @@ import {
   readDraftText,
   readDraftWorktree,
   readStoredSend,
+  readerDraftKey,
+  readerUnconfirmedKey,
   writeDraftFiles,
   writeDraftIdentity,
   writeDraftSession,
@@ -151,27 +153,9 @@ const ATTEMPT_ABANDONED = Symbol("draft-attempt-abandoned")
 const AT_BOTTOM_PX = 24
 // 滚动停下这么久后记一次锚行；卸载前再补一次。
 const ANCHOR_MS = 150
-const DRAFT_STORAGE = "RedCode.gui-v2.reader.draft.v1"
-// 一次只保留一份未确认发送：按下发送即把原文从编辑框移到这里，确认后按 ID 清除。
-const UNCONFIRMED_STORAGE = "RedCode.gui-v2.reader.unconfirmed.v1"
-
+// 一次性发送对应的本地键由 session-draft 统一构造，V1 导入读取同一份形状。
 export type UnconfirmedSend = StoredSend
-
-/**
- * V1 的富草稿由 Persist.scoped(dir, session, "prompt") 存在工作区 store 里，
- * 键是 session:<id>:prompt。V2 的文本、已暂存的附件引用和未确认提交各自独立，
- * 不改写 V1 的 prompt/images 结构，也不把附件正文塞进 localStorage。
- *
- * 身份用 JSON 数组编码而不是哈希：目录 + 会话 ID 组合也不会撞键，避免两个会话串草稿。
- */
-export function readerDraftKey(serverKey: string, directory: string, sessionID: string) {
-  // pathKey 只统一 Windows 分隔符与末尾斜杠；大小写仍按服务器返回的目录区分。
-  return `${DRAFT_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
-}
-
-export function readerUnconfirmedKey(serverKey: string, directory: string, sessionID: string) {
-  return `${UNCONFIRMED_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
-}
+export { readerDraftKey, readerUnconfirmedKey }
 
 // 两套键（已有会话 / 新建草稿）共用同一个磁盘形状，避免刷新对账出现第二种解析。
 const readUnconfirmed = readStoredSend
