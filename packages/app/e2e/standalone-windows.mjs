@@ -1,6 +1,6 @@
 // Runs against an installed EXE on a fresh hosted Windows runner.
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
@@ -18,7 +18,11 @@ const home = homedir()
 const globalRoot = path.join(home, ".redspace")
 const legacy = path.join(home, ".redcode")
 assert.ok(!existsSync(globalRoot) && !existsSync(legacy), "This runner already has a user profile")
-const project = await mkdtemp(path.join(process.env.RUNNER_TEMP, "redspace-project-"))
+const fixture = await mkdtemp(path.join(process.env.RUNNER_TEMP, "redspace-project-"))
+await mkdir(path.join(fixture, ".git")) // An incomplete ancestor must not own the selected folders.
+const project = path.join(fixture, "first")
+const sibling = path.join(fixture, "second")
+await Promise.all([mkdir(project), mkdir(sibling)])
 const projectRoot = path.join(project, ".redspace")
 const globalMemory = path.join(globalRoot, "MEMORY.md")
 const projectMemory = path.join(projectRoot, "MEMORY.md")
@@ -76,9 +80,9 @@ async function open() {
   const page = await desktop.firstWindow()
   const server = await page.evaluate(() => window.api.awaitInitialization(() => {}))
   const authorization = "Basic " + Buffer.from(`${server.username ?? "redcode"}:${server.password}`).toString("base64")
-  return async (method, route, data) => {
+  return async (method, route, data, directory = project) => {
     const url = new URL(route, server.url)
-    url.searchParams.set("directory", project)
+    url.searchParams.set("directory", directory)
     const res = await fetch(url, { method, headers: { authorization, "content-type": "application/json" }, body: data && JSON.stringify(data), signal: AbortSignal.timeout(90000) })
     const text = await res.text()
     assert.ok(res.ok, `${method} ${route}: ${res.status} ${text.slice(0, 300)}`)
@@ -111,6 +115,20 @@ try {
   assert.ok(existsSync(globalRoot) && !existsSync(globalMemory) && !existsSync(projectMemory))
   const info = await api("GET", "/path")
   assert.equal(path.normalize(info.config), globalRoot)
+  assert.equal(path.normalize(info.worktree), project)
+  const first = await api("GET", "/project/current")
+  const secondProject = await api("GET", "/project/current", undefined, sibling)
+  assert.notEqual(first.id, secondProject.id)
+  assert.ok(!existsSync(path.join(fixture, ".redspace")))
+  const repo = path.join(fixture, "source")
+  execFileSync("git", ["init", "--quiet", repo])
+  execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-C", repo, "commit", "--quiet", "--allow-empty", "-m", "fixture"])
+  const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+  const oldProjectId = path.join(repo, ".git", "redcode")
+  await writeFile(oldProjectId, "development sentinel")
+  assert.equal((await api("GET", "/project/current", undefined, repo)).id, head)
+  assert.equal(await readFile(oldProjectId, "utf8"), "development sentinel")
+  assert.ok(existsSync(path.join(repo, ".redspace")))
   const skill = (await api("GET", "/skill")).find((s) => s.name === "memory")
   assert.equal(path.normalize(skill.location), path.join(resources, "skill", "memory", "SKILL.md"))
   const model = "localbench/local-coder"

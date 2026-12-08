@@ -207,10 +207,11 @@ test("V2 已有稿不覆盖，旧稿单独保留且原存储不动", async () =>
   expect(files[v1Storage()][`session:${sessionID}:prompt`]).toBe(prompt)
 })
 
-test("二次运行不重复导入", async () => {
+test("二次运行不重复导入也不再读取旧图片", async () => {
   const storage = memoryStorage()
   const files: Record<string, Record<string, string>> = {
     "RedCode.global.dat": { server: serverStore() },
+    "RedCode.media.dat": { [mediaKey(`session:${sessionID}:prompt`)]: media },
     [v1Storage()]: { [`session:${sessionID}:prompt`]: prompt },
   }
   const first: V1DraftImportResult = await run(storage, files)
