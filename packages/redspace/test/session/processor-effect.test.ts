@@ -1737,8 +1737,14 @@ it.live("session.processor effect tests retry recognized structured json errors"
   ),
 )
 
-for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repeated EOF"] as const) {
-  it.live(`handles a missing finish reason after ${scenario}`, () =>
+for (const [scenario, stepModel] of [
+  ["reasoning only", false],
+  ["truncated tool", false],
+  ["truncated tool", true],
+  ["valid tool", true],
+  ["repeated EOF", false],
+] as const) {
+  it.live(`handles a missing finish reason after ${scenario}${stepModel ? " on Step" : ""}`, () =>
     provideTmpdirServer(
       ({ dir, llm }) =>
         Effect.gen(function* () {
@@ -1752,7 +1758,7 @@ for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repea
                 choices: [{
                   delta: {
                     tool_calls: [
-                      { index: 0, id: "call_probe", type: "function", function: { name: "probe", arguments: "" } },
+                      { index: 0, id: "call_probe", type: "function", function: { name: "write", arguments: "" } },
                     ],
                   },
                 }],
@@ -1776,7 +1782,7 @@ for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repea
           const chat = yield* session.create({})
           const parent = yield* user(chat.id, "check")
           const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
-          const model = yield* provider.getModel(ref.providerID, ref.modelID)
+          const model = yield* provider.getModel(ref.providerID, stepModel ? ModelID.make("step-5") : ref.modelID)
           const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
           let executions = 0
           const result = yield* handle.process({
@@ -1787,7 +1793,7 @@ for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repea
             system: [],
             messages: [{ role: "user", content: "check" }],
             tools: {
-              probe: tool({
+              write: tool({
                 inputSchema: z.object({ value: z.string() }),
                 execute: async () => {
                   executions++
@@ -1798,6 +1804,19 @@ for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repea
           })
 
           const parts = MessageV2.parts(msg.id)
+          const requests = yield* llm.inputs
+          const hint = "50 generated lines"
+          expect(JSON.stringify(requests[0].messages)).not.toContain(hint)
+          if (stepModel && scenario === "truncated tool") {
+            expect(requests[1].messages.slice(0, -1)).toEqual(requests[0].messages)
+            expect(requests[1].messages.at(-1)).toMatchObject({
+              role: "system",
+              content: expect.stringContaining(hint),
+            })
+          } else {
+            expect(JSON.stringify(requests)).not.toContain(hint)
+          }
+          expect(JSON.stringify(parts)).not.toContain(hint)
           // This SDK defers execution until a model-call-end that permits it. Still preserve
           // valid calls on EOF; only explicit invalid calls can override the replay guard.
           expect(executions).toBe(0)
@@ -1820,7 +1839,23 @@ for (const scenario of ["reasoning only", "truncated tool", "valid tool", "repea
           expect(parts.some((part) => part.type === "text" && part.text === "recovered")).toBe(true)
           expect(handle.message.error).toBeUndefined()
         }),
-      { config: (url) => providerCfg(url) },
+      {
+        config: (url) => {
+          const config = providerCfg(url)
+          return {
+            ...config,
+            provider: {
+              test: {
+                ...config.provider.test,
+                models: {
+                  ...cfg.provider.test.models,
+                  "step-5": { ...cfg.provider.test.models["test-model"], id: "step-5" },
+                },
+              },
+            },
+          }
+        },
+      },
     ),
   )
 }
