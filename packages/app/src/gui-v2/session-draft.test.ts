@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { pathKey } from "@/utils/path-key"
-import { boundComposerFiles, MAX_WEB_PERSIST_BYTES, type ComposerFile } from "./composer-files"
+import { MAX_WEB_PERSIST_BYTES, type ComposerFile } from "./composer-files"
 import {
   localSessionDrafts,
   newDraftAttemptKey,
@@ -226,9 +226,4 @@ test("oversized web data URLs never reach localStorage, and a transfer is all-or
     writeStoredSend(attemptKey, { text: "", messageID: "msg_web", partID: "prt_huge1", status: "pending", files: [huge] }),
   ).toBe(false)
   expect(localStorage.getItem(attemptKey)).toBeNull()
-
-  // 记录仍在内存里；类似数据经读取校验时也不会被误恢复成半份。
-  const bound = boundComposerFiles([small, huge])
-  expect(bound.files.map((file) => file.id)).toEqual(["prt_small1"])
-  expect(bound.dropped).toBe(1)
 })

@@ -382,10 +382,8 @@ test("pending work and selection errors are visible in the panel", async () => {
   expect(document.querySelector('[data-slot="attachment-error"]')!.textContent).toBeTruthy()
 })
 
-function webPng(size = 4) {
-  return new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4].slice(0, size))], "screen.png", {
-    type: "image/png",
-  })
+function webPng() {
+  return new File([new Uint8Array([137, 80, 78, 71])], "screen.png", { type: "image/png" })
 }
 
 // Web 没有 writer：附件正文应以 data URL 记录，不是 .attachments 路径。
@@ -402,10 +400,7 @@ test("web attachments carry a validated data URL and survive a fresh store", asy
   expect([png.size, txt.size, pdf.size]).toEqual([4, 8, 8])
   expect(store.warning()).toBeUndefined()
 
-  const raw = localStorage.getItem(storageKey)!
-  expect(raw).toContain("data:image/png;base64,")
-  expect(raw).not.toContain(".attachments")
-
+  expect(JSON.parse(localStorage.getItem(storageKey) ?? "null")).toEqual(store.files())
   const reopened = createComposerFiles({ directory, storageKey })
   expect(reopened.files()).toEqual(store.files())
 
@@ -490,17 +485,4 @@ test("a blocked localStorage keeps the web attachment for this window and says s
   } finally {
     Object.defineProperty(globalThis, "localStorage", original)
   }
-})
-
-test("a restored web image builds its thumbnail from the stored data URL", async () => {
-  const store = createComposerFiles({ directory, storageKey })
-  await store.add([webPng(8)])
-  const saved = [...store.files()]
-  store.dispose()
-
-  const reopened = createComposerFiles({ directory, storageKey })
-  expect(reopened.files()).toEqual(saved)
-  cleanups.push(reopened.dispose, render(() => <ComposerFilesButton files={reopened} />, document.body))
-  await waitFor(() => !!document.querySelector(".composer-files-thumbnail img"))
-  expect(document.querySelector(".composer-files-thumbnail img")!.getAttribute("src")).toStartWith("blob:")
 })

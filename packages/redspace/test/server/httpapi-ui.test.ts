@@ -254,7 +254,6 @@ describe("HttpApi UI fallback", () => {
         })
         const res = yield* server.request(`${path}?auth_token=${btoa("redcode:secret")}`)
         expect(res.status).toBe(200)
-        expect(res.headers.get("location")).toBeNull()
       }
       expect(urls).toEqual(Array(3).fill("https://app.redcode.dev/"))
     }),

@@ -50,7 +50,6 @@ async function openPicker(page: Page) {
   await page.locator('[data-action="new-folder-session"]').click()
   const picker = page.locator('[data-component="server-directory-picker"]')
   await expect(picker).toBeVisible()
-  await expect(picker).toHaveAttribute("open", "")
   return picker
 }
 

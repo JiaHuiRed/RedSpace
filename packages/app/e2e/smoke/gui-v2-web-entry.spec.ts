@@ -47,9 +47,12 @@ test("an old session URL resolves server ownership and consumes its token only o
   await expect(page).toHaveURL(new RegExp(`/\\?keep=1#code/${fixture.project.id}/${session.id}$`))
   expect(requests[0]?.authorized).toBe(true)
   expect(decodeURIComponent(requests[0]!.directory ?? "")).toBe(directory)
+  const beforeReload = requests.length
   await page.reload()
   await expect(page.getByRole("heading", { name: session.title })).toBeVisible()
-  expect(requests.at(-1)?.authorized).toBe(false)
+  const reloaded = requests.slice(beforeReload)
+  expect(reloaded.length).toBeGreaterThan(0)
+  expect(reloaded.some((request) => request.authorized)).toBe(false)
 })
 
 test("old Chat URLs preserve a named companion and report an unavailable session in place", async ({ page }) => {
