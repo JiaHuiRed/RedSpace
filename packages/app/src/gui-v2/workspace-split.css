@@ -84,3 +84,46 @@
 .gui-v2-side > [data-direction="vertical"]:is(:hover, :focus-visible) {
   background: linear-gradient(transparent 3px, var(--v2-border-border-focus) 3px 5px, transparent 5px);
 }
+
+.gui-v2-webqa-header span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--v2-type-meta);
+}
+
+.gui-v2-webqa-header span::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+
+.gui-v2-webqa-header span[data-live]::before {
+  background: var(--v2-state-fg-success, #53c69a);
+  box-shadow: 0 0 9px var(--v2-state-fg-success, #53c69a);
+}
+
+.gui-v2-webqa-stage {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: start center;
+  align-content: start;
+  padding: 8px;
+  overflow: hidden;
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-webqa-stage img {
+  width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: top center;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+}

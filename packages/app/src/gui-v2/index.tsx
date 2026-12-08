@@ -517,6 +517,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     setTerminalVisible(true)
     return true
   }
+  const webQaTarget = createMemo(() => {
+    const current = route()
+    const directory = readerDirectory()
+    if (!directory || current.mode !== "code" || !current.sessionID || isNewSessionRoute(current.sessionID)) return
+    return { directory, sessionID: current.sessionID }
+  })
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
   )
@@ -1100,6 +1106,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           onToggleTerminal={toggleTerminal}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
+          serverKey={props.serverKey}
           expanded={railOpen()}
           setExpanded={resizeRail}
           mode={mode()}
@@ -1129,6 +1136,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }
           scope={inspectorScope()}
+          eventSource={eventSource()}
+          webQaTarget={webQaTarget()}
           networkGeneration={props.networkGeneration}
           onOpenSession={(directory, sessionID) => {
             // 记录里的目录可能属于某个工作树：先按项目根精确匹配，再按前缀落回所属项目。

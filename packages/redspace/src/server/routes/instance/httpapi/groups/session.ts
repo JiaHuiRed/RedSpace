@@ -221,6 +221,7 @@ export const SessionPaths = {
   status: `${root}/status`,
   usage: `${root}/usage`,
   get: `${root}/:sessionID`,
+  webQaPreview: `${root}/:sessionID/webqa-preview`,
   children: `${root}/:sessionID/children`,
   todo: `${root}/:sessionID/todo`,
   // 260820 cc 刻意不叫 /context —— v2 那边已经有个同名端点（/api/session/:id/context），
@@ -316,6 +317,21 @@ export const SessionApi = HttpApi.make("session")
             description: "Retrieve detailed information about a specific RedCode session.",
           }),
         ),
+        HttpApiEndpoint.get("webQaPreview", SessionPaths.webQaPreview, {
+          params: { sessionID: SessionID },
+          query: Schema.Struct({ ...WorkspaceRoutingQueryFields, after: Schema.optional(Schema.NumberFromString) }),
+          success: Schema.Struct({
+            snapshot: Schema.optional(Schema.Struct({
+              run: Schema.String,
+              revision: Schema.Int,
+              active: Schema.Boolean,
+              jpeg: Schema.optional(Schema.String),
+            })),
+          }),
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "session.webQaPreview",
+          summary: "Read the latest ephemeral WebQA frame for this workspace and session",
+        })),
         HttpApiEndpoint.get("children", SessionPaths.children, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,

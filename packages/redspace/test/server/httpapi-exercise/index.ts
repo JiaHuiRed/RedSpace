@@ -1360,6 +1360,17 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: "/soul/default?client=other", headers: ctx.headers() }))
     .status(400),
   http.protected
+    .get("/session/{sessionID}/webqa-preview", "session.webQaPreview")
+    .seeded((ctx) => ctx.session({ title: "WebQA preview" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/webqa-preview", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.snapshot === undefined, "an idle session must not have a live frame")
+    }),
+  http.protected
     .get("/session/{sessionID}", "session.get")
     .seeded((ctx) => ctx.session({ title: "Get me" }))
     .at((ctx) => ({ path: route("/session/{sessionID}", { sessionID: ctx.state.id }), headers: ctx.headers() }))

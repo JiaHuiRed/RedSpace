@@ -45,6 +45,7 @@ function mountRail(initial = false, titles: string[] = []) {
             setExpanded(value)
           }}
           mode="code"
+          serverKey="test-server"
           places={{ code: "#code", chat: "#chat" }}
           items={titles.map((title) => ({ id: title, title, directory: "/" + title, detail: title }))}
         />

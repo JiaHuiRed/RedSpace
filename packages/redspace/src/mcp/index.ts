@@ -1,3 +1,4 @@
+import * as WebQaPreview from "@/session/webqa-preview"
 import { dynamicTool, type Tool, jsonSchema, type JSONSchema7 } from "ai"
 import { serviceUse } from "@/effect/service-use"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -387,6 +388,8 @@ function listTools(key: string, client: MCPClient, timeout: number) {
 
 // 261128 Red 每次发送读当前连接及其工具声明，不沿用旧缓存或已替换的 client。
 // docs/notes/implemented/bug-fix/2026-11-28-mcp-replay.md
+const localPreviewTransports = new WeakSet<object>()
+
 function mcpToolExecute(
   mcpTool: MCPToolDef,
   serverName: string,
@@ -414,11 +417,21 @@ function mcpToolExecute(
         if (wasRetry && !replaySafe) throw new Error("MCP tool no longer declares replay safety; call was not retried.")
         // 260603 Red 进度推送：实时记录 MCP 工具调用进度
         let progressLog = ""
+        const preview = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
+          (mcpTool.name === "webqa_interact" || mcpTool.name === "webqa_screenshot") ? WebQaPreview.current() : undefined
         return await client.callTool(
-          { name: mcpTool.name, arguments: (args || {}) as Record<string, unknown> },
+          {
+            name: mcpTool.name,
+            arguments: (args || {}) as Record<string, unknown>,
+            ...(preview ? { _meta: { "redspace/webqaPreview": true } } : {}),
+          },
           CallToolResultSchema,
           {
             onprogress: (progress) => {
+              if (progress.message?.startsWith(WebQaPreview.PREFIX)) {
+                if (preview) WebQaPreview.accept(preview, progress.message)
+                return
+              }
               const msg =
                 progress.message ?? `progress ${progress.progress}${progress.total ? "/" + progress.total : ""}`
               if (msg !== progressLog) {
@@ -426,7 +439,7 @@ function mcpToolExecute(
                 log.info("MCP tool progress", { server: serverName, tool: mcpTool.name, ...progress })
               }
             },
-            resetTimeoutOnProgress: true,
+            resetTimeoutOnProgress: !preview,
             timeout,
             signal: toolOptions?.abortSignal,
           },
@@ -912,6 +925,7 @@ export const layer = Layer.effect(
           ...(cmd === "redcode" ? { BUN_BE_BUN: "1" } : {}),
         },
       })
+      if (key === "webqa") localPreviewTransports.add(transport)
       // 260620 Red capture PID immediately — stdio transport starts the process during connect,
       // but t.close() in acquireUseRelease release handler uses process.kill() which is
       // unreliable on Windows for compiled exes. We need the PID to killProcessTree on failure.

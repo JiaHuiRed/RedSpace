@@ -286,6 +286,8 @@ import type {
   SessionUpdateResponses,
   SessionUsageErrors,
   SessionUsageResponses,
+  SessionWebQaPreviewErrors,
+  SessionWebQaPreviewResponses,
   SoulCreateErrors,
   SoulCreateResponses,
   SoulDefaultErrors,
@@ -3712,6 +3714,38 @@ export class Session2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Read the latest ephemeral WebQA frame for this workspace and session
+   */
+  public webQaPreview<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      after?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "after" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionWebQaPreviewResponses, SessionWebQaPreviewErrors, ThrowOnError>({
+      url: "/session/{sessionID}/webqa-preview",
+      ...options,
+      ...params,
     })
   }
 

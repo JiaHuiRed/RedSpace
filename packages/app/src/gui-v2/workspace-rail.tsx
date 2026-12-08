@@ -26,6 +26,7 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
+  serverKey: string
   places: Readonly<Record<ProductMode, string>>
   items: WorkspaceEntry[]
   owner?: WorkspaceEntry
@@ -48,6 +49,19 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
 // 近期列表按作用域（模式 + owner）留最后一份结果，最多这些份；超出丢最久未用的作用域。
 const RECENT_SCOPES = 16
 const RECENT_PROJECTS = 5
+const MAX_WORKSPACE_HISTORY = 24
+const workspaceHistoryKey = (server: string) => `redspace.gui-v2.workspace-recents:${server}`
+
+function readWorkspaceHistory(server: string): string[] | undefined {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(workspaceHistoryKey(server)) ?? "[]")
+    if (!Array.isArray(data)) return []
+    return Array.from(new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0)))
+      .slice(0, MAX_WORKSPACE_HISTORY)
+  } catch {
+    return undefined
+  }
+}
 
 type Recents = {
   remembered(scope: string): Session[] | undefined
@@ -203,10 +217,38 @@ function RailBody(props: RailProps) {
     choosing() && props.mode === "code" ? props.items.filter((item) => item.id !== "global") : props.items,
   )
   const hasMoreProjects = () => props.mode === "code" && owners().length > RECENT_PROJECTS
-  const visibleOwners = createMemo(() =>
-    hasMoreProjects() && !allProjects() ? owners().slice(0, RECENT_PROJECTS) : owners(),
-  )
-  createEffect(on([() => props.mode, () => props.expanded, choosing], () => setAllProjects(false)))
+  const [history, setHistory] = createSignal({ server: props.serverKey, ids: readWorkspaceHistory(props.serverKey) ?? [] })
+  const openProject = createMemo(() => props.mode === "code" && props.owner?.id !== "global" ? props.owner?.id : undefined)
+  createEffect(on([() => props.serverKey, openProject], ([server, id]) => {
+    const previous = history()
+    const stored = readWorkspaceHistory(server) ?? (previous.server === server ? previous.ids : [])
+    if (!id) {
+      if (previous.server !== server) setHistory({ server, ids: stored })
+      return
+    }
+    if (previous.server === server && previous.ids[0] === id && stored[0] === id) return
+    const ids = [id, ...stored.filter((seen) => seen !== id)].slice(0, MAX_WORKSPACE_HISTORY)
+    setHistory({ server, ids })
+    try {
+      localStorage.setItem(workspaceHistoryKey(server), JSON.stringify(ids))
+    } catch {
+      // In-memory ordering still works if local storage is unavailable.
+    }
+  }))
+  const visibleOwners = createMemo(() => {
+    const all = owners()
+    if (!hasMoreProjects() || allProjects()) return all
+    const used = history()
+    const byID = new Map(all.map((item) => [item.id, item]))
+    const order = new Set([openProject(), ...(used.server === props.serverKey ? used.ids : [])])
+    const front = [...order].flatMap((id) => {
+      const item = id ? byID.get(id) : undefined
+      return item ? [item] : []
+    }).slice(0, RECENT_PROJECTS)
+    const shown = new Set(front.map((item) => item.id))
+    return [...front, ...all.filter((item) => !shown.has(item.id))].slice(0, RECENT_PROJECTS)
+  })
+  createEffect(on([() => props.mode, () => props.expanded, choosing, openProject], () => setAllProjects(false)))
   // 近期列表的记忆随常驻侧栏存活：收起时这一段卸载（不取历史），展开先显示它。
   const recents = createRecents()
   let aside!: HTMLElement

@@ -1,3 +1,4 @@
+import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
@@ -597,7 +598,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           }
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
-            return yield* Effect.promise(() => execute(args, opts))
+            return yield* Effect.promise(() => {
+              if (input.session.mode === "chat" ||
+                (key !== "webqa_webqa_interact" && key !== "webqa_webqa_screenshot")) return execute(args, opts)
+              return WebQaPreview.withPreview({
+                directory: input.session.directory,
+                sessionID: ctx.sessionID,
+                run: input.processor.message.id,
+                call: opts.toolCallId,
+              }, () => execute(args, opts))
+            })
           }).pipe(
             Effect.withSpan("Tool.execute", {
               attributes: {

@@ -16,6 +16,7 @@ import {
 import type { SessionEventSource } from "./session-feed"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { guiV2Locale, t } from "./strings"
+import { createWebQaLive } from "./webqa-live"
 import "./workspace-split.css"
 
 const HtmlPreview = lazy(() => import("./html-preview").then((m) => ({ default: m.HtmlPreviewPane })))
@@ -31,6 +32,7 @@ type ChildTarget = { directory: string; parentID: string; childID: string; sourc
 type Pane =
   | ({ kind: "child" } & ChildTarget)
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
+  | { kind: "webqa" }
   | { kind: "flight" }
   | { kind: "background" }
 export const WorkspaceInspector = createContext<{
@@ -43,6 +45,10 @@ export const WorkspaceInspector = createContext<{
 const labels = {
   en: {
     browser: "HTML preview",
+    webqa: "Live browser",
+    webqaActive: "WebQA working",
+    webqaDone: "Last view",
+    webqaWaiting: "Waiting for WebQA’s page…",
     child: "Subagent",
     flight: "Flight recorder",
     background: "Background tasks",
@@ -51,6 +57,10 @@ const labels = {
   },
   zh: {
     browser: "网页预览",
+    webqa: "实况浏览器",
+    webqaActive: "WebQA 正在操作",
+    webqaDone: "最后画面",
+    webqaWaiting: "等待 WebQA 打开页面…",
     child: "子代理",
     flight: "飞行记录仪",
     background: "后台任务",
@@ -59,6 +69,10 @@ const labels = {
   },
   ja: {
     browser: "HTML プレビュー",
+    webqa: "ライブブラウザー",
+    webqaActive: "WebQA が操作中",
+    webqaDone: "最後の画面",
+    webqaWaiting: "WebQA のページを待っています…",
     child: "サブエージェント",
     flight: "フライト記録計",
     background: "バックグラウンドタスク",
@@ -75,6 +89,8 @@ export function WorkspaceSplit(props: {
   scope: string
   pathForSelectedFile?: (file: File) => string
   networkGeneration?: number
+  eventSource?: SessionEventSource
+  webQaTarget?: { directory: string; sessionID: string }
   // 飞行记录仪点记录后跳到真实目录里的会话；由外壳决定怎么导航。
   onOpenSession?: (directory: string, sessionID: string) => void
   preserve(change: () => void): void
@@ -95,6 +111,11 @@ export function WorkspaceSplit(props: {
     const value = pane()
     return value?.kind === "html" ? value : undefined
   }
+  const activeWebQa = () => pane()?.kind === "webqa"
+  const live = createWebQaLive(() => props.client, () => props.eventSource, () => props.webQaTarget)
+  // Only the visible Code session can open its preview. A dismissal lasts for that turn.
+  const dismissed = new Map<string, string>()
+  const dismissalKey = () => JSON.stringify([props.serverKey, props.scope])
   const activeFlight = () => pane()?.kind === "flight"
   const activeBackground = () => pane()?.kind === "background"
   const show = (value: Pane) => {
@@ -103,14 +124,28 @@ export function WorkspaceSplit(props: {
     if (focused instanceof HTMLElement && !aside?.contains(focused)) opener = focused
     props.preserve(() => setPane(value))
   }
+  createEffect(on(live.snapshot, (next) => {
+    if (!next || (!next.active && !next.jpeg) || dismissed.get(dismissalKey()) === next.run) return
+    if (!pane() || activePage()) show({ kind: "webqa" })
+  }))
   const close = () => {
+    if (activeWebQa() && live.snapshot()) {
+      dismissed.set(dismissalKey(), live.snapshot()!.run)
+      if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
+    }
     props.preserve(() => setPane(undefined))
     if (opener?.isConnected) opener.focus({ preventScroll: true })
     opener = undefined
   }
   const sidebar = () => {
+    if (live.snapshot()) {
+      show({ kind: "webqa" })
+      void live.refresh()
+      return
+    }
     if (activePage()) return
     show({ kind: "html", directory: props.directory ?? "" })
+    void live.refresh()
   }
   onMount(() => {
     window.addEventListener("gui-v2:open-browser", sidebar)
@@ -180,7 +215,7 @@ export function WorkspaceSplit(props: {
                   ? labels.flight
                   : activeBackground()
                     ? labels.background
-                    : labels.browser
+                    : activeWebQa() ? labels.webqa : labels.browser
             }
           >
             <ResizeHandle
@@ -238,6 +273,28 @@ export function WorkspaceSplit(props: {
                   <Icon name="close-small" />
                 </button>
               </header>
+            </Show>
+            <Show when={activeWebQa()}>
+              <header class="gui-v2-side-title gui-v2-webqa-header">
+                <h2>{labels.webqa}</h2>
+                <span data-live={live.snapshot()?.active || undefined}>
+                  {live.snapshot()?.active ? labels.webqaActive : labels.webqaDone}
+                </span>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="close-side-pane"
+                  aria-label={labels.close}
+                  onClick={close}
+                >
+                  <Icon name="close-small" />
+                </button>
+              </header>
+              <div class="gui-v2-webqa-stage">
+                <Show when={live.snapshot()?.jpeg} fallback={<p role="status">{labels.webqaWaiting}</p>}>
+                  <img alt={labels.webqa} src={`data:image/jpeg;base64,${live.snapshot()!.jpeg}`} />
+                </Show>
+              </div>
             </Show>
             <Suspense fallback={<p role="status">{t("loading")}</p>}>
               <Show when={activeChild()} keyed>

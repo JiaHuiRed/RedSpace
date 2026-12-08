@@ -1,3 +1,4 @@
+import * as WebQaPreview from "@/session/webqa-preview"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import { Auth } from "@/auth"
 import { Bus } from "@/bus"
@@ -869,6 +870,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("flightRecorderSummary", flightRecorderSummary)
       .handle("flightRecorderRows", flightRecorderRows)
       .handle("diff", diff)
+      .handleRaw("webQaPreview", (ctx) =>
+        Effect.gen(function* () {
+          const directory = yield* InstanceState.directory
+          return HttpServerResponse.jsonUnsafe(
+            { snapshot: WebQaPreview.read(directory, ctx.params.sessionID, ctx.query.after) ?? undefined },
+            { headers: { "Cache-Control": "private, no-store" } },
+          )
+        }),
+      )
       .handle("outline", outline)
       .handle("messages", messages)
       .handle("messageVersions", messageVersions)

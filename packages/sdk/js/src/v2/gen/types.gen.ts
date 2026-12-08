@@ -8379,6 +8379,44 @@ export type SessionUpdateResponses = {
 
 export type SessionUpdateResponse = SessionUpdateResponses[keyof SessionUpdateResponses]
 
+export type SessionWebQaPreviewData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+    after?: string
+  }
+  url: "/session/{sessionID}/webqa-preview"
+}
+
+export type SessionWebQaPreviewErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionWebQaPreviewError = SessionWebQaPreviewErrors[keyof SessionWebQaPreviewErrors]
+
+export type SessionWebQaPreviewResponses = {
+  /**
+   * Success
+   */
+  200: {
+    snapshot?: {
+      run: string
+      revision: number
+      active: boolean
+      jpeg?: string
+    }
+  }
+}
+
+export type SessionWebQaPreviewResponse = SessionWebQaPreviewResponses[keyof SessionWebQaPreviewResponses]
+
 export type SessionChildrenData = {
   body?: never
   path: {

@@ -16,6 +16,7 @@ import { Server } from "../../src/server/server"
 import * as HttpSessionError from "../../src/server/routes/instance/httpapi/handlers/session-errors"
 import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/session"
 import { Session } from "@/session/session"
+import * as WebQaPreview from "@/session/webqa-preview"
 import { MessageID, PartID, SessionID, type SessionID as SessionIDType } from "../../src/session/schema"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Database } from "@/storage/db"
@@ -295,6 +296,37 @@ describe("session HttpApi", () => {
           name: "NotFoundError",
           data: { message: `Message not found: ${missingMessage}` },
         })
+      }),
+    { git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "serves uncached live WebQA frames only for the matching session and directory",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* TestInstance
+        const session = yield* createSession()
+        const other = yield* createSession()
+        const owner = { directory: session.directory, sessionID: session.id, run: "test", call: "tool" }
+        const headers = { "x-redcode-directory": instance.directory }
+        const url = (sessionID: string) => pathFor(SessionPaths.webQaPreview, { sessionID })
+        yield* Effect.promise(() => WebQaPreview.withPreview(owner, async () => {
+          WebQaPreview.accept(owner, WebQaPreview.PREFIX + "start")
+          WebQaPreview.accept(owner, WebQaPreview.PREFIX + "/9j/AAAA")
+        }))
+        const response = yield* request(url(session.id), { headers })
+        expect(response.status).toBe(200)
+        expect(response.headers.get("Cache-Control")).toBe("private, no-store")
+        const body = (yield* responseJson(response)) as {
+          snapshot: { run: string; active: boolean; revision: number; jpeg: string }
+        }
+        expect(body.snapshot).toMatchObject({ run: "test", active: false, jpeg: "/9j/AAAA" })
+        expect(yield* requestJson(`${url(session.id)}?after=${body.snapshot.revision}`, { headers })).toEqual({
+          snapshot: { run: "test", active: false, revision: body.snapshot.revision },
+        })
+        expect(yield* requestJson(url(other.id), { headers })).toEqual({})
+        expect(yield* requestJson(url(session.id), { headers: { "x-redcode-directory": path.dirname(instance.directory) } }))
+          .toEqual({})
       }),
     { git: true, config: { formatter: false, lsp: false } },
   )

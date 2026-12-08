@@ -54,6 +54,7 @@ import { z } from "zod"
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { livePreview } from "./live-preview.js"
 
 // 261019 Red 延迟加载：模块解析放在首次真实调用，省掉未使用时的 63MiB 常驻。
 let chromiumPromise = null
@@ -107,7 +108,7 @@ let context = null
 let page = null
 
 async function getBrowser() {
-  if (!browser) browser = await (await getChromium()).launch({ headless: true })
+  if (!browser) browser = await (await getChromium()).launch({ headless: true, ...(process.env.WEBQA_CHROMIUM_EXECUTABLE ? { executablePath: process.env.WEBQA_CHROMIUM_EXECUTABLE } : {}) })
   return browser
 }
 
@@ -183,15 +184,17 @@ server.tool(
     waitUntil: z.enum(["load", "domcontentloaded", "networkidle", "commit"]).optional(),
     waitMs: z.number().int().positive().optional().describe("extra settle time after load"),
   },
-  async ({ url, width, height, fullPage, waitUntil, waitMs }) =>
+  async ({ url, width, height, fullPage, waitUntil, waitMs }, extra) =>
     serialize(async () => {
       // 261019 Red 复用已有浏览器，用独立 context 隔离截图与交互页面；
       // 浏览器原本没开时用完立即回收，避免"只截一次图"把 Chromium 留成常驻。
       const reused = browser !== null
       const b = await getBrowser()
       const ctx = await b.newContext({ viewport: { width: width ?? 1280, height: height ?? 800 } })
+      const live = livePreview(extra, url)
       try {
         const p = await ctx.newPage()
+        live?.show(p)
         await p.goto(url, { waitUntil: waitUntil ?? "networkidle", timeout: 30000 })
         if (waitMs) await p.waitForTimeout(waitMs)
         const out = nextShotPath()
@@ -200,6 +203,7 @@ server.tool(
           content: [{ type: "text", text: JSON.stringify({ path: out, width: width ?? 1280, height: height ?? 800 }) }],
         }
       } finally {
+        await live?.finish()
         await ctx.close()
         if (!reused && !page) await closePage()
         touchIdle()
@@ -290,11 +294,12 @@ server.tool(
           "用 clickAt 坐标点（坐标从截图上量，1 截图像素=1 CSS 像素）。大 DOM 变更后 ref 失效，重新 observe",
       ),
   },
-  async ({ steps }) => serialize(() => runSteps(steps)),
+  async ({ steps }, extra) => serialize(() => runSteps(steps, extra)),
 )
 
-async function runSteps(steps) {
+async function runSteps(steps, extra) {
   const results = []
+  let live = livePreview(extra, steps[0]?.action === "goto" ? steps[0].url : page?.url())
   try {
     const first = steps[0]
     if (first.action !== "goto" && first.action !== "newpage") {
@@ -311,6 +316,8 @@ async function runSteps(steps) {
     }
     for (const s of steps) {
       const p = await getPage()
+      if (!live && s.action === "goto") live = livePreview(extra, s.url)
+      live?.show(p)
       try {
         switch (s.action) {
           case "goto":
@@ -465,6 +472,7 @@ async function runSteps(steps) {
             results.push({ action: "close", ok: true, url: "about:blank" })
             break
         }
+        if (page) live?.show(page)
       } catch (e) {
         // 260908 Red 单步容错：状态链一步失败后面全错位，中止并保留已成功的结果，
         // 不让一次坏 selector 把整批 observe/截图一起带走。
@@ -475,6 +483,7 @@ async function runSteps(steps) {
     return { content: [{ type: "text", text: JSON.stringify(results) }] }
   } finally {
     // 页面/浏览器保持打开，供下一次调用复用
+    await live?.finish()
     touchIdle()
   }
 }
