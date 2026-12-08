@@ -294,6 +294,10 @@ async function createSidecarEnv(): Promise<Record<string, string>> {
     Object.entries(process.env).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])),
   )
   delete env.DEBUG
+  // Only the local electron-vite dev server opts in; preview and packaged builds do not.
+  if (!app.isPackaged && env.ELECTRON_RENDERER_URL) {
+    env.REDCODE_EXPERIMENTAL_RUN_CODE ??= "true"
+  }
   if (process.platform === "linux") delete env.LD_PRELOAD
   // 260608 Red sidecar 是 Node，只认 HTTP(S)_PROXY 环境变量、不读系统代理；Clash 等只设系统代理 →
   // sidecar 直连卡死（npm reify @opencode-ai/plugin 拖到 ~37s，冻住首页）。把系统代理注入 env 让其走代理。

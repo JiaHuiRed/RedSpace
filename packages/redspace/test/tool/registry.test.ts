@@ -329,18 +329,15 @@ describe("tool.registry", () => {
       const sessionB = SessionID.make("ses_gated_b")
       const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
       if (!search) throw new Error("search_tools tool was not loaded")
-      yield* search.execute(
-        { query: "", enable: "ast_grep" },
-        {
-          sessionID: sessionA,
-          messageID: MessageID.make("msg_gated_a"),
-          agent: build.name,
-          abort: new AbortController().signal,
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        } satisfies Tool.Context,
-      )
+      yield* search.execute({ query: "", enable: "ast_grep" }, {
+        sessionID: sessionA,
+        messageID: MessageID.make("msg_gated_a"),
+        agent: build.name,
+        abort: new AbortController().signal,
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      } satisfies Tool.Context)
 
       const activated = yield* registry.tools({ ...model, agent: build, sessionID: sessionA })
       const isolated = yield* registry.tools({ ...model, agent: build, sessionID: sessionB })
@@ -358,18 +355,15 @@ describe("tool.registry", () => {
       const sessionID = SessionID.make("ses_gated_no_session")
       const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
       if (!search) throw new Error("search_tools tool was not loaded")
-      yield* search.execute(
-        { query: "", enable: "ast_grep" },
-        {
-          sessionID,
-          messageID: MessageID.make("msg_gated_no_session"),
-          agent: build.name,
-          abort: new AbortController().signal,
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        } satisfies Tool.Context,
-      )
+      yield* search.execute({ query: "", enable: "ast_grep" }, {
+        sessionID,
+        messageID: MessageID.make("msg_gated_no_session"),
+        agent: build.name,
+        abort: new AbortController().signal,
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      } satisfies Tool.Context)
 
       const tools = yield* registry.tools({
         providerID: ProviderID.redcode,
@@ -429,18 +423,15 @@ describe("tool.registry", () => {
       const sessionID = SessionID.make("ses_gated_explicit_off")
       const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")
       if (!search) throw new Error("search_tools tool was not loaded")
-      yield* search.execute(
-        { query: "", enable: "ast_grep" },
-        {
-          sessionID,
-          messageID: MessageID.make("msg_gated_explicit_off"),
-          agent: build.name,
-          abort: new AbortController().signal,
-          messages: [],
-          metadata: () => Effect.void,
-          ask: () => Effect.void,
-        } satisfies Tool.Context,
-      )
+      yield* search.execute({ query: "", enable: "ast_grep" }, {
+        sessionID,
+        messageID: MessageID.make("msg_gated_explicit_off"),
+        agent: build.name,
+        abort: new AbortController().signal,
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      } satisfies Tool.Context)
 
       const tools = yield* registry.tools({
         providerID: ProviderID.redcode,
@@ -531,7 +522,13 @@ describe("tool.registry", () => {
     Effect.gen(function* () {
       const registry = yield* ToolRegistry.Service
       const agents = yield* Agent.Service
-      for (const [name, visible] of [["redmind", true], ["auto", true], ["execute", true], ["plan", false], ["explore", false]] as const) {
+      for (const [name, visible] of [
+        ["redmind", true],
+        ["auto", true],
+        ["execute", true],
+        ["plan", false],
+        ["explore", false],
+      ] as const) {
         const agent = yield* agents.get(name)
         if (!agent) throw new Error(`Missing agent ${name}`)
         const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent })
@@ -581,6 +578,46 @@ describe("tool.registry", () => {
       expect(code?.description.indexOf("\n  bash(input:")).toBeLessThan(
         code?.description.indexOf("\n  read(input:") ?? -1,
       )
+    }),
+  )
+
+  runCode.instance("asks before executing a program and never dispatches when denied", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const code = (yield* registry.all()).find((tool) => tool.id === "run_code")
+      if (!code) throw new Error("run_code not found")
+      const program = "return await tools.read({ filePath: 'demo.txt' })"
+      let asked = false
+      let dispatched = false
+      const exit = yield* code
+        .execute(
+          { code: program, description: "Read demo" },
+          {
+            sessionID: SessionID.make("ses_run_code"),
+            messageID: MessageID.make("msg_run_code"),
+            agent: "redmind",
+            messages: [],
+            abort: new AbortController().signal,
+            metadata: () => Effect.void,
+            ask: (request) => {
+              expect(request.permission).toBe("run_code")
+              expect(request.patterns).toEqual([program])
+              expect(request.always).toEqual([])
+              asked = true
+              return Effect.die(new Error("denied"))
+            },
+            extra: {
+              runCodeDispatch: async () => {
+                dispatched = true
+                return { output: "unexpected" }
+              },
+            },
+          },
+        )
+        .pipe(Effect.exit)
+      expect(exit._tag).toBe("Failure")
+      expect(asked).toBe(true)
+      expect(dispatched).toBe(false)
     }),
   )
 
@@ -636,6 +673,12 @@ describe("tool.registry", () => {
       }
       const tools = yield* registry.tools({ ...model, agent: readonly })
       expect(tools.some((tool) => tool.id === "run_code")).toBe(false)
+      const noShell = {
+        ...build,
+        permission: [...build.permission, { permission: "bash", pattern: "*", action: "deny" as const }],
+      }
+      const noShellTools = yield* registry.tools({ ...model, agent: noShell })
+      expect(noShellTools.some((tool) => tool.id === "run_code")).toBe(false)
     }),
   )
 
@@ -1195,7 +1238,10 @@ describe("tool.registry", () => {
     { name: "result metadata", body: "return { output: 'raw', metadata: { view: huge } }" },
     { name: "callback metadata", body: "ctx.metadata({ metadata: { view: huge, source: 'callback' } }); return 'raw'" },
     { name: "UTF-8 bytes", body: "return { output: 'raw', view: { summary: '\\u6570'.repeat(3000) } }" },
-    { name: "oversized result overrides metadata", body: "return { output: 'raw', metadata: { view: huge }, view: huge }" },
+    {
+      name: "oversized result overrides metadata",
+      body: "return { output: 'raw', metadata: { view: huge }, view: huge }",
+    },
   ]) {
     it.instance(`bounds plugin view from ${scenario.name}`, () =>
       Effect.gen(function* () {
@@ -1218,7 +1264,10 @@ describe("tool.registry", () => {
           agent: (yield* (yield* Agent.Service).defaultInfo()).name,
           abort: new AbortController().signal,
           messages: [],
-          metadata: (value) => Effect.sync(() => { updates.push(value) }),
+          metadata: (value) =>
+            Effect.sync(() => {
+              updates.push(value)
+            }),
           ask: () => Effect.void,
         } satisfies Tool.Context)
         expect(result.metadata.view).toBeUndefined()

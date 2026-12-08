@@ -182,7 +182,10 @@ function parseJSON(value: unknown) {
 export function policy(opts: {
   provider: string
   parse: (error: unknown) => Err
-  set: (input: { attempt: number; message: string; action?: Retryable["action"]; next: number }) => Effect.Effect<void>
+  set: (
+    input: { attempt: number; message: string; action?: Retryable["action"]; next: number },
+    error: unknown,
+  ) => Effect.Effect<void>
   // 261017 Red 本轮已经出现工具调用时不再自动重试。重试会删掉本轮新建的 part 并重放
   // 同一份请求，模型看不到刚才的调用结果、会再发一次同样的调用——对追加写/执行命令
   // 这类非幂等操作就是执行两遍。工具尚未出现时的失败照旧重试。
@@ -200,12 +203,15 @@ export function policy(opts: {
       return Effect.gen(function* () {
         const wait = delay(meta.attempt, MessageV2.APIError.isInstance(parsed) ? parsed : undefined)
         const now = yield* Clock.currentTimeMillis
-        yield* opts.set({
-          attempt: meta.attempt,
-          message: retry.message,
-          action: retry.action,
-          next: now + wait,
-        })
+        yield* opts.set(
+          {
+            attempt: meta.attempt,
+            message: retry.message,
+            action: retry.action,
+            next: now + wait,
+          },
+          meta.input,
+        )
         return [meta.attempt, Duration.millis(wait)] as [number, Duration.Duration]
       })
     }),

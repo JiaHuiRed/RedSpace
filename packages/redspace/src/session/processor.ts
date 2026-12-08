@@ -18,6 +18,7 @@ import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
+import { wantsStepAnchor } from "./system"
 import { Canary } from "./canary"
 import type { Provider } from "@/provider/provider"
 import { Snippet } from "./snippet"
@@ -1534,6 +1535,8 @@ export const layer = Layer.effect(
         ctx.needsCompaction = false
         let responseReceived = false
         let messages = streamInput.messages
+        let smallerWriteRetry = false
+        const canWrite = ["write", "edit", "apply_patch"].some((name) => Object.hasOwn(streamInput.tools ?? {}, name))
         ctx.shouldBreak = (yield* config.get()).experimental?.continue_loop_on_deny !== true
         // 260728 Red 打捞只认本 step 真实注册的工具名，避免把讨论/日志里出现的
         // <tool_call> 字样当成真调用摘掉
@@ -1609,7 +1612,19 @@ export const layer = Layer.effect(
               // 261126 Red 普通回复与压缩摘要的实际请求都归属这个助手消息；重试不另建消息。
               const stream = llm.stream({
                 ...streamInput,
-                messages,
+                // A request-local tail instruction keeps the fixed prefix and stored history intact.
+                messages: smallerWriteRetry
+                  ? [
+                      ...messages,
+                      {
+                        role: "system",
+                        content:
+                          "The previous response was interrupted. Preserve earlier confirmed tool results. " +
+                          "For a large write, reread the current state if needed and make one focused tool call with roughly " +
+                          "50 generated lines or a few KB. Continue in separate turns; never resend the full payload or put it in a shell command.",
+                      },
+                    ]
+                  : messages,
                 messageID: ctx.assistantMessage.id,
                 // 261129 Red uploading = 请求体开始上传（大请求在窄带上行时就是几十秒），
                 // awaiting = 响应头已到、等上游首 token。两者都只更新 phase，不碰计费。
@@ -1735,7 +1750,12 @@ export const layer = Layer.effect(
                     )
                   )
                 },
-                set: (info) => {
+                set: (info, error) => {
+                  // Called only after the replay guard and retry limit accept this error.
+                  smallerWriteRetry =
+                    canWrite &&
+                    wantsStepAnchor(streamInput.model.api.id, streamInput.model.providerID) &&
+                    error instanceof MissingFinishReasonError
                   return status.set(ctx.sessionID, {
                     type: "retry",
                     attempt: info.attempt,

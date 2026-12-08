@@ -433,6 +433,16 @@ export const RunCodeTool = Tool.define(
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const dispatch = ctx.extra?.["runCodeDispatch"]
+          if (typeof dispatch === "function" && !ctx.abort.aborted) {
+            // The program itself is not sandboxed; nested tool approvals alone
+            // cannot authorize direct operations performed by the program.
+            yield* ctx.ask({
+              permission: "run_code",
+              patterns: [params.code],
+              always: [],
+              metadata: { description: params.description },
+            })
+          }
           const outcome = yield* Effect.promise(() =>
             runProgram({
               code: params.code,

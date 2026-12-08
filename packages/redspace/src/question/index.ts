@@ -211,13 +211,14 @@ export const layer = Layer.effect(
       }
       pending.set(id, { info, deferred })
       owners.set(id, owner)
-      yield* bus.publish(Event.Asked, info)
-
       return yield* Effect.ensuring(
-        Deferred.await(deferred),
-        Effect.sync(() => {
+        bus.publish(Event.Asked, info).pipe(Effect.andThen(Deferred.await(deferred))),
+        Effect.gen(function* () {
+          // Reply/reject already removed the request and notified clients. If the
+          // caller interrupted the wait, dismiss the still-pending UI as well.
+          if (!pending.delete(id)) return
           owners.delete(id)
-          pending.delete(id)
+          yield* bus.publish(Event.Rejected, { sessionID: info.sessionID, requestID: id })
         }),
       )
     })
