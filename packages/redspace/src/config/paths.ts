@@ -1,5 +1,6 @@
 export * as ConfigPaths from "./paths"
 
+import { profileDirectory } from "@redcode-ai/core/profile"
 import path from "path"
 import { Flag } from "@redcode-ai/core/flag/flag"
 import { Global } from "@redcode-ai/core/global"
@@ -26,13 +27,13 @@ export const directories = Effect.fn("ConfigPaths.directories")(function* (direc
     Global.Path.config,
     ...(!Flag.REDCODE_DISABLE_PROJECT_CONFIG
       ? yield* afs.up({
-          targets: [".redcode"],
+          targets: [profileDirectory()],
           start: directory,
           stop: worktree,
         })
       : []),
     ...(yield* afs.up({
-      targets: [".redcode"],
+      targets: [profileDirectory()],
       start: Global.Path.home,
       stop: Global.Path.home,
     })),

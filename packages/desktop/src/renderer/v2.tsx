@@ -265,6 +265,7 @@ function App() {
     <Show when={booted()}>
       <WeixinChatContext.Provider value={window.api.weixinChat}>
         <GuiV2Shell
+          standalone={import.meta.env.REDCODE_CHANNEL === "prod"}
           serverKey={activeKey()}
           serverUrl={serverUrl()}
           connect={() => connectActive(active(), setServerUrl)}

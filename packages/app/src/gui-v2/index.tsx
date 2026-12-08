@@ -82,6 +82,7 @@ const GuiV2DebugBar = lazy(() =>
 )
 
 export type GuiV2ShellProps = DesktopLifecycle & {
+  standalone?: boolean
   connect: () => Promise<OpencodeClient>
   onInitialViewReady?: () => void
   serverKey: string
@@ -709,7 +710,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // V2 同位置已有稿时旧稿另存 imported 键，两份都还在。
   createEffect(
     on(client, (sdk) => {
-      if (!sdk) return
+      if (!sdk || props.standalone) return
       void importV1Drafts({
         store: desktopV1Store() ?? webV1Store(),
         serverKey: props.serverKey,
@@ -998,7 +999,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         void pick()
           .then((directory) => {
             if (!directory || disposed) return
-            const link = "redcode://open-project?" + new URLSearchParams({ directory })
+            const link = (props.standalone ? "redspace://open-project?" : "redcode://open-project?") + new URLSearchParams({ directory })
             setPendingDeepLinks((pending) => [...pending, link].slice(-32))
           })
           .catch(() => setLinkError(true))

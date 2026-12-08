@@ -1,3 +1,4 @@
+import { profileName } from "@redcode-ai/core/profile"
 import { type SQLiteBunDatabase } from "drizzle-orm/bun-sqlite"
 import { type SQLiteBunTransaction } from "drizzle-orm/bun-sqlite/session"
 import { migrate } from "drizzle-orm/bun-sqlite/migrator"
@@ -28,7 +29,7 @@ const readRuntimeFlags = () =>
   Effect.runSync(RuntimeFlags.Service.useSync((flags) => flags).pipe(Effect.provide(RuntimeFlags.defaultLayer)))
 
 export function getChannelPath() {
-  return path.join(Global.Path.data, "redcode.db")
+  return path.join(Global.Path.data, `${profileName()}.db`)
 }
 
 export const getPath = (flags?: Pick<DatabaseFlags, "skipMigrations">) => {

@@ -15,11 +15,19 @@ RedSpace is an AI workspace for the terminal and desktop. You can connect it to 
 
 ## 🚀 Install and run
 
-We test on Windows 10 and 11 only. For the source setup below, install Git, Node.js 24, and Bun 1.3.14.
+### Windows x64 installer
+
+When a release is available, download `RedSpace-Setup-<version>-win-x64.exe` from its assets. Open the installed app, connect a model under Settings → Providers and select a project folder in Code. Soul and Chat companions are optional. [GitHub Releases](https://github.com/JiaHuiRed/RedSpace/releases)
+
+The installer uses `%USERPROFILE%\.redspace` for your profile. When there is a durable preference or project decision to record, the built-in memory skill can create the user’s `MEMORY.md` or the project's `.redspace/MEMORY.md`. Writing to the user directory may prompt for permission.
+
+### From source
+
+For source development on Windows 10 or 11, install Git, Node.js 24 and Bun.
 
 ```bash
-git clone https://github.com/JiaHuiRed/RedCode.git
-cd RedCode
+git clone https://github.com/JiaHuiRed/RedSpace.git
+cd RedSpace
 bun install
 ```
 
@@ -30,7 +38,7 @@ From the repository root, run the command for the interface you want:
 | Terminal (TUI) | `bun dev`             |
 | Desktop (GUI)  | `bun run dev:desktop` |
 
-**New workbench:** The desktop app opens the new workbench by default: start a conversation from Home, see usage and sessions that need your attention, and open HTML output or a subagent beside the conversation. To use the old interface, launch the desktop app with `--gui-v1`. See the [migration checklist](docs/plans/2026-12-04-gui-v2.md) for what has moved and what remains before the old interface is retired.
+**New workbench:** The desktop app opens the new workbench by default: start a conversation from Home, see usage and sessions that need your attention, and open HTML output or a subagent beside the conversation. See the [migration checklist](docs/plans/2026-12-04-gui-v2.md) for what has moved and what remains before the old interface is retired.
 
 Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模型) (instructions in Chinese). RedSpace does not include model credits. If you use an API key, keep it in `~/.redcode/redcode.local.jsonc` on your machine and out of Git.
 

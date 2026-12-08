@@ -1,3 +1,4 @@
+import { bundledResources } from "@redcode-ai/core/profile"
 import { Context, Effect, Layer } from "effect"
 import { Database, type TxOrDb } from "./storage/db"
 import { DataMigrationTable } from "./data-migration.sql"
@@ -214,7 +215,8 @@ export const layer = Layer.effect(
       {
         name: "session_soul_from_client",
         run: Effect.gen(function* () {
-          const migration = migrateLegacySouls(path.join(Global.Path.home, ".redcode", "souls"))
+          if (bundledResources()) return
+          const migration = migrateLegacySouls(path.join(Global.Path.config, "souls"))
           for (const issue of migration.issues) log.warn(issue)
           const currentVersions = yield* currentSoulVersions()
           return Database.transaction((tx) => {

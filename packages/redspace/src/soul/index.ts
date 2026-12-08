@@ -3,6 +3,7 @@
 // 「当前 AI 是谁」（注入正文 / 显示名 / commit 前缀）的地方都从这里取，禁止 client→身份推导。
 // 设计与实现记录：docs/notes/implemented/architecture/2026-10-07-soul-system-v2-design.md、
 // docs/notes/implemented/architecture/2026-10-07-soul-system-v2.md。
+import { bundledResources } from "@redcode-ai/core/profile"
 import { Global } from "@redcode-ai/core/global"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Context, Effect, Layer, Schema } from "effect"
@@ -62,7 +63,7 @@ export class SoulNotFound extends Schema.TaggedError<SoulNotFound>()("SoulNotFou
 
 // 目录走 Context.Reference（包规范：配置路径可测）：测试用 Layer.succeed 覆盖。
 export const directory = Context.Reference<string>("opencode/Soul.directory", {
-  defaultValue: () => path.join(Global.Path.home, ".redcode", "souls"),
+  defaultValue: () => path.join(Global.Path.config, "souls"),
 })
 
 export interface Interface {
@@ -107,7 +108,7 @@ export const layer = Layer.effect(
 
     const defaultForClient = Effect.fn("Soul.defaultForClient")(function* (client: string) {
       // 迁移期默认映射（设计 §13）：只作「新会话缺省偏好」，不是身份推理。
-      if (client !== "tui" && client !== "desktop") return ""
+      if (bundledResources() || (client !== "tui" && client !== "desktop")) return ""
       const dir = yield* directory
       const state = scan(dir)
       const marker = readLegacyDefaults(dir)

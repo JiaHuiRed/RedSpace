@@ -49,7 +49,14 @@ const prompt = JSON.stringify({
 
 const media = JSON.stringify({
   attachments: [
-    { type: "image", id: "img_1", filename: "shot.png", mime: "image/png", dataUrl: "data:image/png;base64,QUJD", size: 3 },
+    {
+      type: "image",
+      id: "img_1",
+      filename: "shot.png",
+      mime: "image/png",
+      dataUrl: "data:image/png;base64,QUJD",
+      size: 3,
+    },
   ],
 })
 
@@ -83,7 +90,9 @@ test("V1 会话稿正文和图片迁到 V2 同位置", async () => {
   expect(result).toEqual({ directories: 1, drafts: 1, conflicts: 0, skipped: 0 })
   expect(storage.getItem(readerDraftKey(serverKey, directory, sessionID))).toBe("先看一下 [src/app.ts] 再跑测试")
   const images = JSON.parse(storage.getItem(`${readerDraftKey(serverKey, directory, sessionID)}:files`) ?? "[]")
-  expect(images).toEqual([{ id: "img_1", filename: "shot.png", mime: "image/png", dataUrl: "data:image/png;base64,QUJD", size: 3 }])
+  expect(images).toEqual([
+    { id: "img_1", filename: "shot.png", mime: "image/png", dataUrl: "data:image/png;base64,QUJD", size: 3 },
+  ])
 })
 
 test("V1 纯图片稿迁到 V2 同位置（正文为空）", async () => {
@@ -130,7 +139,9 @@ test("V2 只有附件时不覆盖，旧稿进冲突槽", async () => {
   expect(result.conflicts).toBe(1)
   expect(storage.getItem(target)).toBeNull()
   expect(JSON.parse(storage.getItem(`${target}:files`) ?? "[]")).toEqual(kept)
-  const imported = storage.getItem(`RedCode.gui-v2.imported.v1:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`)
+  const imported = storage.getItem(
+    `RedCode.gui-v2.imported.v1:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`,
+  )
   expect(JSON.parse(imported ?? "{}").files).toEqual(imageOnlyFiles)
 })
 
@@ -187,9 +198,12 @@ test("V2 已有稿不覆盖，旧稿单独保留且原存储不动", async () =>
 
   expect(result.conflicts).toBe(1)
   expect(storage.getItem(target)).toBe("V2 正在写的")
-  expect(JSON.parse(storage.getItem(`RedCode.gui-v2.imported.v1:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`) ?? "{}").text).toContain(
-    "再跑测试",
-  )
+  expect(
+    JSON.parse(
+      storage.getItem(`RedCode.gui-v2.imported.v1:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`) ??
+        "{}",
+    ).text,
+  ).toContain("再跑测试")
   expect(files[v1Storage()][`session:${sessionID}:prompt`]).toBe(prompt)
 })
 
@@ -201,7 +215,21 @@ test("二次运行不重复导入", async () => {
   }
   const first: V1DraftImportResult = await run(storage, files)
   storage.setItem(readerDraftKey(serverKey, directory, sessionID), "改过的 V2 稿")
-  const second = await run(storage, files)
+  const store = rawStore(files)
+  const payloadReads: string[] = []
+  const second = await importV1Drafts({
+    storage,
+    serverKey,
+    resolveProjectID: async () => "project",
+    store: {
+      ...store,
+      get: async (name, key) => {
+        if (name === "RedCode.media.dat" || name === v1Storage()) payloadReads.push(key)
+        return store.get(name, key)
+      },
+    },
+  })
+  expect(payloadReads).toEqual([])
 
   expect(first.drafts).toBe(1)
   expect(second).toEqual({ directories: 1, drafts: 0, conflicts: 0, skipped: 0 })

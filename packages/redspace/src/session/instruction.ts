@@ -1,3 +1,4 @@
+import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
 import path from "path"
 import { Effect, Layer, Context, Option, Schema, Stream } from "effect"
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest } from "effect/http"
@@ -173,7 +174,7 @@ export const layer: Layer.Layer<
     const http = HttpClient.filterStatusOk(withTransientReadRetry(yield* HttpClient.HttpClient))
     const globalFiles = [
       path.join(global.config, "AGENTS.md"),
-      ...(!flags.disableClaudeCodePrompt ? [path.join(global.home, ".claude", "CLAUDE.md")] : []),
+      ...(!bundledResources() && !flags.disableClaudeCodePrompt ? [path.join(global.home, ".claude", "CLAUDE.md")] : []),
     ]
     const instructionFiles = files(flags.disableClaudeCodePrompt)
 
@@ -336,7 +337,7 @@ export const layer: Layer.Layer<
           // 后果是双向的：读会去盘符根读，写也会写到盘符根。本机 C:/D:/E: 三个盘根下都留着
           // 一整套被 scaffold 出来的 .redcode/（MEMORY.md + .gitignore + package.json +
           // node_modules），就是这么来的。非 git 项目退回 ctx.directory 作为项目根。
-          const projectMemory = path.join(projectRoot(ctx), ".redcode", "MEMORY.md")
+          const projectMemory = path.join(projectRoot(ctx), profileDirectory(), "MEMORY.md")
           if (yield* fs.existsSafe(projectMemory)) add(projectMemory, "memory")
         }
       }

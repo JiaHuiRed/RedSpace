@@ -1,5 +1,6 @@
 export * as ConfigManaged from "./managed"
 
+import { profileName } from "@redcode-ai/core/profile"
 import { existsSync } from "fs"
 import os from "os"
 import path from "path"
@@ -8,7 +9,6 @@ import { Process } from "@/util/process"
 
 const log = Log.create({ service: "config" })
 
-const MANAGED_PLIST_DOMAIN = "ai.redcode.managed"
 
 // Keys injected by macOS/MDM into the managed plist that are not RedCode config
 const PLIST_META = new Set([
@@ -23,11 +23,11 @@ const PLIST_META = new Set([
 function systemManagedConfigDir(): string {
   switch (process.platform) {
     case "darwin":
-      return "/Library/Application Support/redcode"
+      return path.join("/Library/Application Support", profileName())
     case "win32":
-      return path.join(process.env.ProgramData || "C:\\ProgramData", "redcode")
+      return path.join(process.env.ProgramData || "C:\\ProgramData", profileName())
     default:
-      return "/etc/redcode"
+      return path.join("/etc", profileName())
   }
 }
 
@@ -48,8 +48,8 @@ export async function readManagedPreferences() {
 
   const user = os.userInfo().username
   const paths = [
-    path.join("/Library/Managed Preferences", user, `${MANAGED_PLIST_DOMAIN}.plist`),
-    path.join("/Library/Managed Preferences", `${MANAGED_PLIST_DOMAIN}.plist`),
+    path.join("/Library/Managed Preferences", user, `ai.${profileName()}.managed.plist`),
+    path.join("/Library/Managed Preferences", `ai.${profileName()}.managed.plist`),
   ]
 
   for (const plist of paths) {

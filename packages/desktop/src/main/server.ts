@@ -1,3 +1,4 @@
+import { bundledResources } from "@redcode-ai/core/profile"
 import { killSidecarTree, killSidecarTreeSync } from "./sidecar-process"
 import { waitForSidecarHealth } from "./server-health"
 
@@ -294,6 +295,12 @@ async function createSidecarEnv(): Promise<Record<string, string>> {
     Object.entries(process.env).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])),
   )
   delete env.DEBUG
+  const resources = bundledResources()
+  delete env.REDSPACE_RESOURCES_DIR
+  if (resources) {
+    env.REDSPACE_RESOURCES_DIR = resources
+    env.REDCODE_DISABLE_PLUGIN_DEP_INSTALL = "true"
+  }
   // Only the local electron-vite dev server opts in; preview and packaged builds do not.
   if (!app.isPackaged && env.ELECTRON_RENDERER_URL) {
     env.REDCODE_EXPERIMENTAL_RUN_CODE ??= "true"

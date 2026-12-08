@@ -43,7 +43,7 @@ import {
 export * from "./schema"
 
 export const directory = Context.Reference<string>("opencode/Companion.directory", {
-  defaultValue: () => path.join(Global.Path.home, ".redcode", "companions"),
+  defaultValue: () => path.join(Global.Path.config, "companions"),
 })
 
 export interface Interface {

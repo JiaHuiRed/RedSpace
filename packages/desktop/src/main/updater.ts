@@ -1,6 +1,6 @@
 import { app, dialog } from "electron"
 import pkg from "electron-updater"
-import { UPDATER_ENABLED } from "./constants"
+import { CHANNEL, UPDATER_ENABLED } from "./constants"
 import { getLogger } from "./logging"
 
 const { autoUpdater } = pkg
@@ -32,7 +32,7 @@ export function setupAutoUpdater() {
   autoUpdater.logger = logger
   autoUpdater.channel = "latest"
   autoUpdater.allowPrerelease = false
-  autoUpdater.allowDowngrade = true
+  autoUpdater.allowDowngrade = CHANNEL === "beta"
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
   // 261116 Red EventEmitter 的 error 事件没有监听者会直接抛出，失败就变成

@@ -1,3 +1,4 @@
+import { profileName, profileDirectory } from "./profile"
 import path from "path"
 import fs from "fs/promises"
 import os from "os"
@@ -12,7 +13,7 @@ import { Flag } from "./flag/flag"
 // live 配置的根源）。改为访问时从 env-aware 的 home 派生：live 进程 env 恒定，
 // 行为与常量等价；测试进程 preload 先设 env 再 import src，天然拿到隔离目录。
 const home = () => process.env["REDCODE_TEST_HOME"] ?? os.homedir()
-const root = () => path.join(home(), ".redcode")
+const root = () => path.join(home(), profileDirectory())
 
 type DerivedKey = "data" | "bin" | "log" | "repos" | "cache" | "config" | "state"
 
@@ -35,7 +36,7 @@ const paths = {
   get home() {
     return home()
   },
-  tmp: path.join(os.tmpdir(), "redcode"),
+  tmp: path.join(os.tmpdir(), profileName()),
 } as { home: string; tmp: string } & Record<DerivedKey, string>
 
 for (const key of Object.keys(derive) as DerivedKey[]) {
