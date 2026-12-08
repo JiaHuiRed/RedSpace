@@ -4,6 +4,10 @@ import { createRenderingBaseline, frozenRenderingSizes } from "./session-timelin
 import { expectNoSmokeErrors, trackPageErrors } from "../utils/errors"
 import { mockRedCodeServer } from "../utils/mock-server"
 
+// V1 已退役：openSession() 走 `/v1/...`，断言还依赖 V1 的 `prompt-input` 与
+// `data-timeline-part-id`。待按 V2 入口与选择器重写后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 // Heavy M0 probe. The samples are only built inside the test bodies; the daily
 // smoke suite skips this file without constructing the 1,000-message history.
 const heavy = process.env.REDCODE_E2E_HEAVY === "1"
@@ -207,7 +211,7 @@ async function configurePage(page: Page, directory: string) {
 }
 
 async function openSession(page: Page, directory: string, sessionID: string) {
-  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(directory)}/session/${sessionID}`)
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
   await expect(page.locator('[data-timeline-row]:not([data-timeline-row="bottom-spacer"])').first()).toBeVisible({
     timeout: 60_000,

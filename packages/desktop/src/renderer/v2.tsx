@@ -2,7 +2,6 @@
 // `@redcode-ai/app/gui-v2`; this file only supplies desktop wiring:
 //   - connect: authenticated SDK client over the existing preload contract
 //     (`awaitInitialization` -> sidecar URL/credentials) and platform fetch.
-//   - onReturn: same-window navigation back to the trusted V1 entry.
 //   - windowControls: Windows chrome only; macOS keeps its native traffic
 //     lights (header inset below), Linux keeps its native frame.
 //   - host recovery: Network Service restarts, sidecar `failed` end states and
@@ -82,13 +81,6 @@ async function connectActive(
     server: { url, username: username ?? undefined, password: password ?? undefined },
     fetch: platformFetch,
   })
-}
-
-// Relative target keeps the same origin in both modes:
-// packaged oc://renderer/v2.html -> oc://renderer/index.html, dev stays on the
-// Vite origin. The main-process navigation policy already trusts both pages.
-function returnToV1() {
-  window.location.assign("./index.html")
 }
 
 async function chooseDirectory() {
@@ -273,7 +265,6 @@ function App() {
           checkDesktopUpdate={checkDesktopUpdate}
           installDesktopUpdate={installDesktopUpdate}
           subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
-          onReturn={returnToV1}
           chooseDirectory={chooseDirectory}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}

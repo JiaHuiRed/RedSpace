@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { pathKey } from "@/utils/path-key"
+import { MAX_WEB_PERSIST_BYTES, type ComposerFile } from "./composer-files"
 import {
   localSessionDrafts,
   newDraftAttemptKey,
@@ -22,7 +23,6 @@ import {
   writeStoredSend,
 } from "./session-draft"
 import { readerDraftKey, readerUnconfirmedKey } from "./session-reader"
-import type { ComposerFile } from "./composer-files"
 
 const server = "desktop:local"
 const directory = "D:/gui-v2-draft-unit"
@@ -183,4 +183,47 @@ test("storage rejection keeps the local draft, and a failed transfer leaves the 
     Object.defineProperty(globalThis, "localStorage", original)
     writeDraftText(source, "")
   }
+})
+
+// Web 附件没有路径，只有 data URL；读写都要保留正文，超出有界保存上限则整份不写。
+function webAttachment(id = "prt_webfile", size = 8): ComposerFile {
+  return {
+    id,
+    filename: "screen.png",
+    mime: "image/png",
+    dataUrl: "data:image/png;base64,UE5HQllURVM=",
+    size,
+  }
+}
+
+test("web attachment data URLs round-trip through the files slot and the send slot", () => {
+  reset()
+  const bucket = newDraftKey(server, mode, owner, directory)
+  const file = webAttachment()
+  expect(writeDraftFiles(newDraftFilesKey(bucket), [file])).toBe(true)
+  expect(readDraftFiles(newDraftFilesKey(bucket), directory)).toEqual([file])
+
+  const key = newDraftAttemptKey(bucket)
+  expect(
+    writeStoredSend(key, { text: "", messageID: "msg_web", partID: "prt_web", status: "pending", files: [file] }),
+  ).toBe(true)
+  expect(readStoredSend(key, directory)?.files).toEqual([file])
+})
+
+test("oversized web data URLs never reach localStorage, and a transfer is all-or-nothing", () => {
+  reset()
+  const bucket = newDraftKey(server, mode, owner, directory)
+  const small = webAttachment("prt_small1")
+  const huge = { ...webAttachment("prt_huge1", MAX_WEB_PERSIST_BYTES + 1) }
+
+  const filesKey = newDraftFilesKey(bucket)
+  localStorage.setItem(filesKey, "keep")
+  expect(writeDraftFiles(filesKey, [small, huge])).toBe(false)
+  expect(localStorage.getItem(filesKey)).toBe("keep")
+
+  const attemptKey = newDraftAttemptKey(bucket)
+  expect(
+    writeStoredSend(attemptKey, { text: "", messageID: "msg_web", partID: "prt_huge1", status: "pending", files: [huge] }),
+  ).toBe(false)
+  expect(localStorage.getItem(attemptKey)).toBeNull()
 })

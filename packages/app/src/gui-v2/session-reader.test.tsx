@@ -33,7 +33,6 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
-import type { ReaderHandoff } from "./handoff"
 
 const directory = "D:/gui-v2-reader-test"
 const sessionID = "ses_reader_test"
@@ -2722,36 +2721,6 @@ test("a comment-only send survives a rejection, remount and exact-part acknowled
   }
 })
 
-test("V1 handoff requires the remounted reader's draft and attachments to be on disk", async () => {
-  resetReaderStorage()
-  const key = readerDraftKey(serverKey, directory, sessionID)
-  const filesKey = key + ":files"
-  const file = { ...draftAttachment(), path: directory + "/.attachments/note.txt" }
-  {
-    using denyWrites = rejectStorageWrites()
-    expect(writeDraftText(key, "local draft")).toBe(false)
-    expect(writeDraftFiles(filesKey, [file])).toBe(false)
-  }
-  let read!: () => ReaderHandoff
-  const view = await mount(fakeFeed({ rows }), undefined, {
-    registerHandoff: (handoff) => {
-      read = handoff
-      return () => {}
-    },
-  })
-  try {
-    expect(read()).toMatchObject({ hasDraft: true, saved: false })
-    writeDraftText(key, "local draft")
-    expect(read().saved).toBe(false)
-    writeDraftFiles(filesKey, [file])
-    expect(read().saved).toBe(true)
-  } finally {
-    view.dispose()
-    writeDraftText(key, "")
-    writeDraftFiles(filesKey, [])
-  }
-})
-
 test("opening a prepared session retains its failed send until the destination can persist it", async () => {
   resetDraftBucket()
   const bucket = draftBucket()
@@ -3689,5 +3658,56 @@ test("a failed fork reports it and stays in the current session", async () => {
     expect(opened).toHaveLength(0)
   } finally {
     view.dispose()
+  }
+})
+
+// Web 没有 writeAttachment：粘贴的图片/PDF 以 data URL 记录，小附件可换实例恢复并原样进请求。
+test("web paste restores small image and PDF attachments and sends them as data URLs", async () => {
+  resetReaderStorage()
+  const { client, prompts } = sendClient({})
+  const filesKey = `${readerDraftKey(serverKey, directory, sessionID)}:files`
+  const pasted = [
+    new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "screen.png", { type: "image/png" }),
+    new File([new Uint8Array([37, 80, 68, 70])], "doc.pdf", { type: "application/pdf" }),
+  ]
+  const paste = new Event("paste", { bubbles: true, cancelable: true })
+  Object.defineProperty(paste, "clipboardData", {
+    value: {
+      files: pasted,
+      items: pasted.map((file) => ({ kind: "file", getAsFile: () => file })),
+      getData: () => "",
+    },
+  })
+
+  const first = await mount(fakeFeed({ rows }), client)
+  try {
+    draftField(first.root).dispatchEvent(paste)
+    await waitFor(() => first.root.querySelectorAll('[data-slot="attachment"]').length === 2, "web attachments")
+  } finally {
+    first.dispose()
+  }
+
+  const second = await mount(fakeFeed({ rows }), client)
+  try {
+    expect(second.root.textContent).toContain("screen.png")
+    expect(second.root.textContent).toContain("doc.pdf")
+    await waitFor(
+      () => !!second.root.querySelector('[data-action="preview-attachment"] img[src]'),
+      "web image thumbnail",
+    )
+    typeDraft(second.root, "see attachments")
+    sendButton(second.root).click()
+    await waitFor(() => prompts.length === 1, "web files sent")
+    const parts = prompts[0]!.parts
+    expect(parts.find((part) => part.type === "text")?.text).toBe("see attachments")
+    const files = parts.filter((part) => part.type === "file")
+    expect(files.map((part) => part.filename)).toEqual(["screen.png", "doc.pdf"])
+    expect(files[0]!.url).toStartWith("data:image/png;base64,")
+    expect(files[1]!.url).toStartWith("data:application/pdf;base64,")
+    // 发送即清附件槽，未确认槽由 service 契约另行覆盖。
+    expect(localStorage.getItem(filesKey)).toBeNull()
+  } finally {
+    second.dispose()
+    resetReaderStorage()
   }
 })

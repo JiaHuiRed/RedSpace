@@ -33,8 +33,7 @@ import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
-import { writeGuiV2Handoff, type ReaderHandoff, type RegisterHandoff, type SeedDraft } from "./handoff"
-import { GuiV2HandoffPrompt } from "./handoff-prompt"
+import type { RegisterHandoff, SeedDraft } from "./session-draft"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { ProjectPanel } from "./project-panel"
 import type { SettingsServersProps } from "./workspace-settings-servers"
@@ -47,6 +46,7 @@ import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
@@ -87,9 +87,9 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
+  browseServer?: boolean
   pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
-  onReturn: () => void
   windowControls?: JSX.Element
   // 应用版本，用于「新功能」提示判断；不传就不检查。
   appVersion?: string
@@ -274,8 +274,8 @@ async function loadCompanions(client: OpencodeClient, signal: AbortSignal): Prom
 // A native choice can be a subfolder, linked worktree, or a non-Git directory.
 // A pasted hash is not a directory grant: resolve its opaque handle only in the
 // picker’s own server/project bucket. Re-selecting a folder reopens its draft.
-function folderKey(server: string, project: string, handle: string) {
-  return `RedCode.gui-v2.folder-draft:${JSON.stringify([server, project, handle])}`
+function folderPrefix(server: string, project: string) {
+  return `RedCode.gui-v2.folder-draft:${JSON.stringify([server, project]).slice(0, -1)},"`
 }
 
 function folderIdentity(path: string) {
@@ -284,36 +284,51 @@ function folderIdentity(path: string) {
 }
 
 function readFolder(server: string, project: string, handle: string) {
+  if (!/^new:[0-9a-f]+$/.test(handle)) return
   try {
-    return localStorage.getItem(folderKey(server, project, handle)) || undefined
+    return localStorage.getItem(`${folderPrefix(server, project)}${handle}"]`) || undefined
   } catch {
     return undefined
   }
 }
 
 async function rememberFolder(server: string, project: string, directory: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(folderIdentity(directory)))
-  const handle = `new:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`
-  localStorage.setItem(folderKey(server, project, handle), directory)
+  const prefix = folderPrefix(server, project)
+  const identity = folderIdentity(directory)
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key?.startsWith(prefix)) continue
+    const handle = key.slice(prefix.length, -2)
+    const saved = localStorage.getItem(key)
+    if (saved && /^new:[0-9a-f]+$/.test(handle) && folderIdentity(saved) === identity) return handle
+  }
+  // Plain HTTP on a LAN has getRandomValues but not SubtleCrypto. Keep old handles readable.
+  const handle = `new:${Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`
+  localStorage.setItem(`${prefix}${handle}"]`, directory)
   return handle
 }
+
+const ServerDirectoryPicker = lazy(() =>
+  import("./server-directory-picker").then(({ ServerDirectoryPicker: view }) => ({ default: view })),
+)
 
 function OpenFolder(props: {
   client: OpencodeClient
   serverKey: string
-  choose: () => Promise<string | undefined>
+  choose?: () => Promise<string | undefined>
   label?: string
   opened: (projectID: string, draft: string) => void
   unauthorized: () => void
 }) {
   const controller = new AbortController()
   const [state, setState] = createSignal<"ready" | "busy" | "error">("ready")
+  const [browsing, setBrowsing] = createSignal(false)
   onCleanup(() => controller.abort())
-  async function open() {
+  async function open(selected?: string) {
     if (state() === "busy") return
     setState("busy")
     try {
-      const directory = await props.choose()
+      const directory = selected ?? (await props.choose?.())
       if (controller.signal.aborted) return
       if (!directory) return void setState("ready")
       const { data } = await props.client.project.current(
@@ -340,13 +355,29 @@ function OpenFolder(props: {
         class="gui-v2-button"
         data-action="new-folder-session"
         disabled={state() === "busy"}
-        onClick={() => void open()}
+        onClick={() => (props.choose ? void open() : setBrowsing(true))}
       >
         <Icon name="folder-add-left" />
         {state() === "busy" ? t("catalog.opening") : props.label ?? t("sessions.inFolder")}
       </button>
       <Show when={state() === "error"}>
         <span role="alert">{t("catalog.openError")}</span>
+      </Show>
+      <Show when={browsing()}>
+        <Suspense fallback={<Loading />}>
+          <ServerDirectoryPicker
+            client={props.client}
+            onSelect={(directory) => {
+              setBrowsing(false)
+              void open(directory)
+            }}
+            onCancel={() => setBrowsing(false)}
+            onUnauthorized={() => {
+              setBrowsing(false)
+              props.unauthorized()
+            }}
+          />
+        </Suspense>
       </Show>
     </div>
   )
@@ -387,16 +418,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
   const [retitled, setRetitled] = createSignal<{ id: string; title: string }>()
-  // 返回 V1 只交接当前视图：Reader 上报同步事实（含未落盘输入），有内容先确认，
-  // 没内容保持原来的一步返回。
-  let readHandoff: (() => ReaderHandoff) | undefined
   let seedMountedDraft: SeedDraft | undefined
-  const registerHandoff: RegisterHandoff = (read, seed) => {
-    readHandoff = read
+  const registerHandoff: RegisterHandoff = (seed) => {
     seedMountedDraft = seed
     return () => {
-      if (readHandoff !== read) return
-      readHandoff = undefined
+      if (seedMountedDraft !== seed) return
       seedMountedDraft = undefined
     }
   }
@@ -434,8 +460,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const inspectorScope = createMemo(() =>
     JSON.stringify([mode(), route().ownerID, route().sessionID, homeTarget()?.ownerID, homeTarget()?.directory]),
   )
-  const [handoff, setHandoff] = createSignal<ReaderHandoff>()
-  const [handoffFailed, setHandoffFailed] = createSignal(false)
   let holdReader: ((change: () => void) => void) | undefined
   const resizeRail = (expanded: boolean) => {
     if (expanded === railOpen()) return
@@ -485,6 +509,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })
   const folderHandle = () =>
     route().mode === "code" && route().sessionID?.startsWith("new:") ? route().sessionID : undefined
+  const canOpenFolder = () => !!props.chooseDirectory || !!props.browseServer
   const draftDirectory = createMemo(() => {
     const handle = folderHandle()
     const id = route().ownerID
@@ -492,7 +517,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const directory = readFolder(props.serverKey, id, handle)
     if (
       directory &&
-      (props.chooseDirectory ||
+      (canOpenFolder() ||
         items()
           .find((item) => item.id === id)
           ?.sandboxes?.includes(directory))
@@ -588,6 +613,26 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             setReminders((rows) => [...rows.slice(-7), { id: ++nextReminder, text }])
         }),
       )
+    }),
+  )
+
+  // V1 删壳前把未发草稿接回 V2 同一位置：只读 V1 存储，不发送、不删原稿；
+  // V2 同位置已有稿时旧稿另存 imported 键，两份都还在。
+  createEffect(
+    on(client, (sdk) => {
+      if (!sdk) return
+      void importV1Drafts({
+        store: desktopV1Store() ?? webV1Store(),
+        serverKey: props.serverKey,
+        resolveProjectID: async (directory) => {
+          try {
+            const { data } = await sdk.project.current({ directory }, { throwOnError: true })
+            return data?.id
+          } catch {
+            return
+          }
+        },
+      }).catch(() => undefined)
     }),
   )
 
@@ -771,7 +816,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   )
 
   function applyLocation() {
-    setHandoff(undefined)
     const next = workspaceLink(location.hash).location
     const changed = mode() !== next.mode
     // 草稿首发后转入真实会话：近期列表这时才有这一行。先记下再改路由。
@@ -806,49 +850,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (current.status === "ready") startLoad(current.client)
   }
 
-  // F15：没有当前草稿/未确认发送时保持原来的一步返回；有内容先确认，
-  // 凭条只存 locator，原稿仍留在 V2，不迁移、不清空、不重发。
-  function returnToV1(confirmed = false) {
-    const current = codeHome() && homeTarget() ? { mode: mode(), ...homeTarget()! } : route()
-    const facts = readHandoff?.()
-    if (!facts || !current.ownerID || !current.sessionID) {
-      writeGuiV2Handoff()
-      props.onReturn()
-      return
-    }
-    const hasLocal = facts.hasDraft || facts.hasUnconfirmed
-    if (hasLocal && !confirmed) {
-      setHandoffFailed(false)
-      setHandoff(facts)
-      return
-    }
-    const slip =
-      facts.session || hasLocal
-        ? {
-            serverKey: props.serverKey,
-            mode: current.mode,
-            ownerID: current.ownerID,
-            routeSessionID: current.sessionID,
-            session: facts.session,
-            ...(!hasLocal && facts.session ? { openSession: true as const } : {}),
-          }
-        : undefined
-    if (!facts.saved || !writeGuiV2Handoff(slip)) {
-      setHandoff(facts)
-      setHandoffFailed(true)
-      return
-    }
-    setHandoff(undefined)
-    props.onReturn()
-  }
-
   function folderButton(label?: string) {
-    const choose = props.chooseDirectory
     const sdk = client()
-    if (!choose || !sdk) return
+    if (!canOpenFolder() || !sdk) return
     return (
       <OpenFolder
-        choose={choose}
+        choose={props.chooseDirectory}
         label={label}
         client={sdk}
         serverKey={props.serverKey}
@@ -870,8 +877,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     // The toggle must also close a focused terminal without sending the chord to its PTY.
     document.addEventListener("keydown", terminalKey, true)
     onCleanup(() => document.removeEventListener("keydown", terminalKey, true))
-    // 已经回到 V2，上一次的 V1 提示凭条完成使命；若草稿仍在，下次返回会重新生成。
-    writeGuiV2Handoff()
     window.addEventListener("hashchange", applyLocation)
     const unsubscribeMenu = props.subscribeDesktopMenu?.((command) => {
       if (disposed) return
@@ -1012,16 +1017,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           )}
         </For>
-        <Show when={handoff()}>
-          {(data) => (
-            <GuiV2HandoffPrompt
-              pending={data()}
-              failed={handoffFailed()}
-              onStay={() => setHandoff(undefined)}
-              onReturn={() => returnToV1(true)}
-            />
-          )}
-        </Show>
         <audio data-slot="music-audio" ref={music.attach} preload="none" hidden />
         <input
           type="file"
@@ -1040,7 +1035,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <WorkspaceRail
           onToggleTerminal={toggleTerminal}
-          onReturnToLegacy={() => returnToV1()}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           expanded={railOpen()}
@@ -1217,7 +1211,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   projectID={route().ownerID}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
-                                  folderButton={props.chooseDirectory ? folderButton : undefined}
+                                  folderButton={canOpenFolder() ? folderButton : undefined}
                                   resumeAction={resumeControl}
                                   onRefresh={() => startLoad(client()!)}
                                   readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}

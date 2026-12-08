@@ -1,12 +1,9 @@
 export const rendererProtocol = "oc"
 export const rendererHost = "renderer"
 
-// V2 is the default entry. V1 stays reachable for one release through an
-// explicit `--gui-v1` launch flag; there is no stored setting and the pet
-// window keeps its own HTML. `--gui-v2` is still accepted so existing launch
-// scripts keep working.
-export function rendererEntry(argv: readonly string[] = process.argv) {
-  if (argv.includes("--gui-v1")) return "index.html"
+// V1 已退役：V2 是唯一入口。旧启动参数（--gui-v1 / --gui-v2）不再生效，
+// 老脚本照常启动时落到 V2；桌宠窗口保留自己的 HTML。
+export function rendererEntry() {
   return "v2.html"
 }
 

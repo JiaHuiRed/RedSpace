@@ -160,7 +160,6 @@ export default defineConfig({
       sourcemap: true,
       rollupOptions: {
         input: {
-          main: "src/renderer/index.html",
           v2: "src/renderer/v2.html",
           pet: "src/renderer/pet.html",
         },

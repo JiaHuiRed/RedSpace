@@ -28,7 +28,7 @@ export function tuiTerminalHtml() {
 export const UI_UPSTREAM = new URL("https://app.redcode.dev")
 
 export const csp = (hash = "") =>
-  `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${hash ? ` 'sha256-${hash}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; media-src 'self' data:; connect-src * data:`
+  `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'${hash ? ` 'sha256-${hash}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src * data:`
 export const DEFAULT_CSP = csp()
 
 export function themePreloadHash(body: string) {
@@ -139,8 +139,13 @@ export function serveUIEffect(
 
     if (embeddedWebUI) return yield* serveEmbeddedUIEffect(reqPath, services.fs, embeddedWebUI)
 
+    // The hosted shell sees the original local URL in the browser. Fetch it without a redirect
+    // so the upstream doesn't need SPA path rewrites or the local query parameters.
+    const navigation =
+      (request.method === "GET" || request.method === "HEAD") &&
+      (/^\/chat\/?$/.test(reqPath) || /^\/[^/]+\/session(?:\/[^/]+)?\/?$/.test(reqPath))
     const response = yield* services.client.execute(
-      HttpClientRequest.make(request.method)(upstreamURL(reqPath), {
+      HttpClientRequest.make(request.method)(upstreamURL(navigation ? "/" : reqPath), {
         headers: upstreamHeaders(request.headers),
         body: requestBody(request),
       }),

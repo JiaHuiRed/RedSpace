@@ -1,7 +1,7 @@
 import { readReviewComments, type ReviewComment } from "./review-comments"
 import { pathKey } from "@/utils/path-key"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
-import { readComposerFiles, type ComposerFile } from "./composer-files"
+import { boundComposerFiles, readComposerFiles, type ComposerFile } from "./composer-files"
 
 // V2 新建会话在真实首发前只是本地草稿：
 // - 路由用 `new` 占位，不建服务端会话；
@@ -36,8 +36,27 @@ export type StoredSend = {
   comments?: ReviewComment[]
 }
 
+/** 深链草稿播种：只往仍然空的桶里放文本，不覆盖已经开始写的内容。 */
+export type SeedDraft = (bucket: string, text: string) => "applied" | "occupied" | "not-mounted"
+export type RegisterHandoff = (seedDraft?: SeedDraft) => () => void
+
 export function newDraftKey(serverKey: string, mode: "code" | "chat", ownerID: string, directory: string) {
   return `${NEW_DRAFT_STORAGE}:${JSON.stringify([serverKey, mode, ownerID, pathKey(directory)])}`
+}
+
+/**
+ * V1 的富草稿由 Persist.scoped(dir, session, "prompt") 存在工作区 store 里，
+ * 键是 session:<id>:prompt。V2 的文本、已暂存的附件引用和未确认提交各自独立。
+ *
+ * 身份用 JSON 数组编码而不是哈希：目录 + 会话 ID 组合也不会撞键，避免两个会话串草稿。
+ */
+export function readerDraftKey(serverKey: string, directory: string, sessionID: string) {
+  // pathKey 只统一 Windows 分隔符与末尾斜杠；大小写仍按服务器返回的目录区分。
+  return `${READER_DRAFT_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
+}
+
+export function readerUnconfirmedKey(serverKey: string, directory: string, sessionID: string) {
+  return `${READER_UNCONFIRMED_STORAGE}:${JSON.stringify([serverKey, pathKey(directory), sessionID])}`
 }
 
 export const newDraftTextKey = (bucket: string) => `${bucket}:text`
@@ -67,8 +86,12 @@ export function readDraftFiles(key: string, directory: string): ComposerFile[] {
   return readComposerFiles(readDraftValue(key), directory)
 }
 
+// 换桶搬运是原子的：只要有一件 Web 正文超过有界保存上限，就整份不写、返回 false，
+// 让调用方保留原稿；绝不把附件列表搬成缺件的半份。
 export function writeDraftFiles(key: string, files: readonly ComposerFile[], fallback = true) {
-  return writeDraftValue(key, files.length ? JSON.stringify(files) : "", fallback)
+  const { files: kept, dropped } = boundComposerFiles(files)
+  if (dropped > 0) return false
+  return writeDraftValue(key, kept.length ? JSON.stringify(kept) : "", fallback)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,8 +125,12 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
 export function writeStoredSend(key: string, value: StoredSend | undefined) {
   try {
     if (typeof localStorage === "undefined") return false
-    if (value) localStorage.setItem(key, JSON.stringify(value))
-    else localStorage.removeItem(key)
+    if (value) {
+      // 未确认槽也是 localStorage：超过有界保存上限的 data URL 一律不写，
+      // 保持内存副本用于当窗发送，返回 false 让调用方按“未持久化”处理。
+      if (boundComposerFiles(value.files ?? []).dropped > 0) return false
+      localStorage.setItem(key, JSON.stringify(value))
+    } else localStorage.removeItem(key)
     return true
   } catch {
     // 存储失败只影响刷新取回，不影响本次发送。

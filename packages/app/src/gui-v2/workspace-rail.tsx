@@ -23,7 +23,6 @@ export const ReaderReflow = createContext<(hold: (change: () => void) => void) =
 
 type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUpdate"> & {
   onToggleTerminal?: () => void
-  onReturnToLegacy?: () => void
   expanded: boolean
   setExpanded: (expanded: boolean) => void
   mode: ProductMode
@@ -254,6 +253,7 @@ function RailBody(props: RailProps) {
     const browserTip = tip(() => t("rail.preview"))
     const musicTip = tip(() => musicLabels.music)
     const flightTip = tip(() => language.t("flightRecorder.global.title"))
+    const backgroundTip = tip(() => t("rail.background"))
     return (
       <>
         <button
@@ -317,6 +317,21 @@ function RailBody(props: RailProps) {
           <span class="gui-v2-rail-label">{language.t("flightRecorder.global.title")}</span>
         </button>
         {flightTip.tooltip()}
+        <button
+          type="button"
+          class="gui-v2-rail-control"
+          data-action="rail-background"
+          aria-label={t("rail.background")}
+          {...backgroundTip.trigger}
+          onClick={() => {
+            if (narrow() && props.expanded) close()
+            window.dispatchEvent(new Event("gui-v2:open-global-background"))
+          }}
+        >
+          <Icon name="brain" />
+          <span class="gui-v2-rail-label">{t("rail.background")}</span>
+        </button>
+        {backgroundTip.tooltip()}
       </>
     )
   }
@@ -551,7 +566,6 @@ function RailBody(props: RailProps) {
           </div>
         </Show>
         <WorkspaceSettings
-          onReturnToLegacy={props.onReturnToLegacy}
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}

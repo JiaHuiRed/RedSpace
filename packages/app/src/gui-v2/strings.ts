@@ -8,6 +8,7 @@ const en = {
   "rail.tools": "Tools",
   "rail.terminal": "Terminal",
   "rail.preview": "Web preview",
+  "rail.background": "Background tasks",
   "rail.expand": "Expand sidebar",
   "rail.collapse": "Collapse sidebar",
   "rail.all": "View all",
@@ -336,21 +337,6 @@ const en = {
   loading: "Loading…",
   retry: "Retry",
   return: "Back to V1",
-  // 返回 V1 时的数据交接：只说明原稿留在 V2，不声称导入 V1；未确认发送不重发。
-  "handoff.title": "Before you return to V1",
-  "handoff.body": "Nothing from this draft is imported into V1, and nothing is sent automatically.",
-  "handoff.draft": "Your unsent draft stays in V2.",
-  "handoff.unconfirmed": "Your unconfirmed send stays in V2 and won't be resent.",
-  "handoff.session": "The created session can be opened from the V1 note.",
-  "handoff.stay": "Stay in V2",
-  "handoff.return": "Return to V1",
-  "handoff.failed": "Couldn't save the handoff note. You're still in V2 and your draft is unchanged.",
-  "handoffNotice.title": "A V2 draft is waiting",
-  "handoffNotice.body":
-    "Your unsent draft or unconfirmed send is still stored in V2, not imported into V1. Nothing is sent automatically.",
-  "handoffNotice.back": "Continue in V2",
-  "handoffNotice.openSession": "Open the created session in V1",
-  "handoffNotice.dismiss": "Hide this note",
 }
 
 export type GuiV2Key = keyof typeof en
@@ -362,6 +348,7 @@ const zh: Record<GuiV2Key, string> = {
   "rail.tools": "工具",
   "rail.terminal": "终端",
   "rail.preview": "网页预览",
+  "rail.background": "后台任务",
   "rail.expand": "展开侧栏",
   "rail.collapse": "收起侧栏",
   "rail.all": "查看全部",
@@ -685,20 +672,6 @@ const zh: Record<GuiV2Key, string> = {
   loading: "加载中…",
   retry: "重试",
   return: "返回 V1",
-  // 返回 V1 时的数据交接：只说明原稿留在 V2，不声称导入 V1；未确认发送不重发。
-  "handoff.title": "返回 V1 前",
-  "handoff.body": "这份草稿不会导入 V1，也不会自动发送任何内容。",
-  "handoff.draft": "未发送的草稿留在 V2。",
-  "handoff.unconfirmed": "未确认的发送留在 V2，不会重发。",
-  "handoff.session": "已创建的会话可以从 V1 的提示里打开。",
-  "handoff.stay": "留在 V2",
-  "handoff.return": "返回 V1",
-  "handoff.failed": "未能保存交接提示；你仍留在 V2，草稿没有变化。",
-  "handoffNotice.title": "V2 里还有待处理的草稿",
-  "handoffNotice.body": "未发送的草稿或未确认的发送仍存在 V2，没有导入 V1，也不会自动发送。",
-  "handoffNotice.back": "回到 V2 继续",
-  "handoffNotice.openSession": "在 V1 打开已创建的会话",
-  "handoffNotice.dismiss": "隐藏这条提示",
 }
 
 const ja: Record<GuiV2Key, string> = {
@@ -708,6 +681,7 @@ const ja: Record<GuiV2Key, string> = {
   "rail.tools": "ツール",
   "rail.terminal": "ターミナル",
   "rail.preview": "Web プレビュー",
+  "rail.background": "バックグラウンドタスク",
   "rail.expand": "サイドバーを開く",
   "rail.collapse": "サイドバーを閉じる",
   "rail.all": "すべて表示",
@@ -1033,21 +1007,6 @@ const ja: Record<GuiV2Key, string> = {
   loading: "読み込み中…",
   retry: "再試行",
   return: "V1 に戻る",
-  // 返回 V1 时的数据交接：只说明原稿留在 V2，不声称导入 V1；未确认发送不重发。
-  "handoff.title": "V1 に戻る前に",
-  "handoff.body": "この下書きは V1 に取り込まれず、自動送信も行いません。",
-  "handoff.draft": "未送信の下書きは V2 に残ります。",
-  "handoff.unconfirmed": "未確認の送信は V2 に残り、再送されません。",
-  "handoff.session": "作成済みのセッションは V1 の案内から開けます。",
-  "handoff.stay": "V2 に残る",
-  "handoff.return": "V1 に戻る",
-  "handoff.failed": "案内を保存できませんでした。V2 に残っています。下書きは変更されていません。",
-  "handoffNotice.title": "V2 に下書きがあります",
-  "handoffNotice.body":
-    "未送信の下書きまたは未確認の送信は V2 に保存されたままで、V1 には取り込まれていません。自動送信は行いません。",
-  "handoffNotice.back": "V2 で続ける",
-  "handoffNotice.openSession": "作成済みのセッションを V1 で開く",
-  "handoffNotice.dismiss": "この案内を閉じる",
 }
 
 const dictionaries: Record<GuiV2Locale, Record<GuiV2Key, string>> = { en, zh, ja }

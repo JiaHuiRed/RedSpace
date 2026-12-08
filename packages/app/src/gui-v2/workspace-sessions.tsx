@@ -16,10 +16,9 @@ import {
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { sessionTitle } from "@/utils/session-title"
-import { NEW_SESSION_ID, localSessionDrafts, type DraftSession } from "./session-draft"
+import { NEW_SESSION_ID, localSessionDrafts, type DraftSession, type RegisterHandoff } from "./session-draft"
 import { guiV2Locale, t } from "./strings"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
-import type { RegisterHandoff } from "./handoff"
 
 import { SessionMenu } from "./session-menu"
 import { ChatCompanionTools } from "./chat-companion-tools"
@@ -192,14 +191,14 @@ export function WorkspaceSessions(props: {
 
   const belongsToOwner = (session: Session) =>
     !!session.directory &&
-    !session.parentID &&
     (props.mode === "code"
       ? session.mode !== "chat" && session.projectID === props.owner.id
       : session.mode === "chat" &&
         session.companionID === props.owner.id &&
         pathKey(session.directory) === pathKey(props.owner.directory))
 
-  const isRecent = (session: Session) => session.time?.archived == null && belongsToOwner(session)
+  // An explicit link may open a child; it still doesn't belong in the root-session list.
+  const isRecent = (session: Session) => !session.parentID && session.time?.archived == null && belongsToOwner(session)
 
   async function loadChatPage(signal: AbortSignal, cursor?: string) {
     const result = await props.client.experimental.session.list(

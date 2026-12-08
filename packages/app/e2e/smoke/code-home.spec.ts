@@ -3,7 +3,11 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
-const homeEntry = `/${base64Encode(fixture.directory)}/session`
+// V1 已退役：本文件测的是已删除的 V1 首页与编辑器（home-compose-section、prompt-input 等）
+// 以及 `/v1/...` 入口。待按 V2 对应组件重写或确认删除后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 组件重写")
+
+const homeEntry = `/v1/${base64Encode(fixture.directory)}/session`
 const newSession = { ...fixture.sessions[0]!, id: "ses_home_first", title: "First from the workspace" }
 
 test("Code workspace puts the composer below usage and caps only unfiltered idle cards", async ({ page }) => {
@@ -42,7 +46,7 @@ test("Code workspace puts the composer below usage and caps only unfiltered idle
     if (path === "/companion") return route.fulfill({ json: [] })
     return route.fallback()
   })
-  await page.goto("/")
+  await page.goto("/v1")
   const composer = page.locator('[data-component="home-compose-section"]')
   const board = page.locator('[data-component="home-board-section"]')
   const editor = composer.getByRole("textbox")
@@ -67,7 +71,7 @@ test("Code workspace puts the composer below usage and caps only unfiltered idle
   await board.getByRole("button", { name: "Clear search" }).click()
   await expect(search).toBeFocused()
   await expect(cards).toHaveCount(9)
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/v1\/?$/)
   expect(created).toHaveLength(0)
   await expect(composer.locator('[data-action="prompt-model"]')).toContainText("Claude Opus 4.6")
   await editor.pressSequentially("First from the workspace")
@@ -89,7 +93,7 @@ test("the old new-session URL opens the same workspace and preserves its deep-li
 
 test("saving a custom provider reports a configuration save, not a verified connection", async ({ page }) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.goto("/")
+  await page.goto("/v1")
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   await page.getByRole("button", { name: "Providers", exact: true }).click()
   await page
@@ -141,7 +145,7 @@ for (const width of [1024, 900]) {
       if (url.pathname === "/companion") return route.fulfill({ json: [] })
       return route.fallback()
     })
-    await page.goto("/")
+    await page.goto("/v1")
     const board = page.locator('[data-component="home-board-section"]')
     await expect(board.locator('[data-component="kanban-card"]').first()).toBeVisible()
     const view = await page.evaluate(() => ({
@@ -166,7 +170,7 @@ for (const selectLinked of [false, true]) {
     const dirSlug = base64Encode(linked)
     const linkedSession = { ...fixture.sessions[0]!, directory: linked }
     const sessions = [linkedSession]
-    const worktreeEntry = `/${dirSlug}/session`
+    const worktreeEntry = `/v1/${dirSlug}/session`
     await page.addInitScript(({ root, linked }) => {
       if (localStorage.getItem("draft-scope-seeded")) return
       localStorage.setItem("draft-scope-seeded", "true")
@@ -242,7 +246,7 @@ test("a browser project menu only offers actions available in the browser", asyn
     }))
   }, fixture.directory)
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.goto("/")
+  await page.goto("/v1")
   await page.locator('[data-action="home-project-row"]').first().click({ button: "right" })
   await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible()
   await expect(page.locator('[data-action="home-project-reveal"]')).toHaveCount(0)
@@ -312,7 +316,7 @@ test("Code archive retries an outage and reaches older tasks by search or pagina
       })
     },
   )
-  await page.goto("/")
+  await page.goto("/v1")
   await page.locator('[data-action="home-toggle-archived"]').click()
   const board = page.locator('[data-component="home-board-section"]')
   const retry = board.getByRole("button", { name: "Retry" })
@@ -342,7 +346,7 @@ test("workspaces can be searched and collapsed without leaving Code", async ({ p
     localStorage.setItem("redcode-home-projects-expanded", "0")
   }, { root: fixture.directory, worktree })
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.goto("/")
+  await page.goto("/v1")
   const toggle = page.locator('[data-action="home-projects-toggle"]')
   const filter = page.locator('[data-action="home-projects-search"]')
   await expect(toggle).toHaveAccessibleName("Browse workspaces 2")
@@ -355,7 +359,7 @@ test("workspaces can be searched and collapsed without leaving Code", async ({ p
   await expect(result).toContainText("ExtraWorkspace")
   await result.click()
   await expect(result).toHaveAttribute("aria-current", "page")
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/v1\/?$/)
   await filter.press("Escape")
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(toggle).toBeFocused()

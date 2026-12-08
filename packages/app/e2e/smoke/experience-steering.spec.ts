@@ -3,6 +3,10 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
 
+// V1 已退役：本用例用 `/v1/<目录>/session/<id>` 深链打开会话，该入口不再解析。
+// 待按 V2 的 `#code/<projectID>/<sessionID>` 与 V2 选择器重写后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 test("user guidance preserves drafts, retries the same request, and never restarts an ended task", async ({ page }) => {
   const failures: string[] = []
   const network: string[] = []
@@ -87,7 +91,7 @@ test("user guidance preserves drafts, retries the same request, and never restar
     return route.fallback()
   })
   const open = async (id: string) => {
-    await page.goto(`/${base64Encode(directory)}/session/${id}`)
+    await page.goto(`/v1/${base64Encode(directory)}/session/${id}`)
     await page.locator('[data-action="subagent-guidance"]').click({ timeout: 30000 })
   }
   const composer = page.locator('[data-component="task-steering"]')
