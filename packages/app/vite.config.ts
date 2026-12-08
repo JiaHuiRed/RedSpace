@@ -31,7 +31,7 @@ export default defineConfig({
     target: "esnext",
     sourcemap: true,
     rollupOptions: {
-      // The default SPA starts V2, with an explicit /v1 fallback; /v2.html remains a valid entry.
+      // V2 is the only SPA entry now; /v2.html stays a valid published entry.
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         v2: fileURLToPath(new URL("./v2.html", import.meta.url)),

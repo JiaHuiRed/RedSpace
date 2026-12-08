@@ -9,9 +9,7 @@
     "./desktop-pet": "./src/pet/pet-layer.tsx",
     "./music-files": "./src/gui-v2/music-files.ts",
     "./gui-v2": "./src/gui-v2/index.tsx",
-    "./vite": "./vite.js",
-    "./pages/chat": "./src/pages/chat.tsx",
-    "./index.css": "./src/index.css"
+    "./vite": "./vite.js"
   },
   "scripts": {
     "typecheck": "tsc -b",

@@ -10,7 +10,7 @@ import { createSdkForServer } from "@/utils/server"
 import { legacySessionPath } from "@/utils/web-paths"
 
 // 连接解析只发生一次：URL 里的 auth_token 在这里被移除，之后的重试复用同一份内存凭据。
-// 服务器地址、默认服务器和跨 origin 凭据规则由 utils/browser-server 与 V1 入口共用。
+// 服务器地址、默认服务器和跨 origin 凭据规则由 utils/browser-server 提供。
 const { target } = resolveBrowserConnection()
 
 function connect(): Promise<OpencodeClient> {

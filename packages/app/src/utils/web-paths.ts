@@ -1,16 +1,6 @@
 import { base64Encode } from "@redcode-ai/core/util/encode"
 import { decode64 } from "./base64"
 
-export const WEB_V1_BASE = "/v1"
-
-export function isWebV1(pathname: string) {
-  return pathname === WEB_V1_BASE || pathname.startsWith(`${WEB_V1_BASE}/`)
-}
-
-export function stripWebV1Base(pathname: string) {
-  return isWebV1(pathname) ? pathname.slice(WEB_V1_BASE.length) || "/" : pathname
-}
-
 export function legacySessionPath(pathname: string) {
   const match = /^\/([^/]+)\/session\/([^/]+)\/?$/.exec(pathname)
   if (!match) return
