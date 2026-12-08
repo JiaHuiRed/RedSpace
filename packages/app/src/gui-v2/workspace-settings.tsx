@@ -32,7 +32,7 @@ import "./workspace-settings.css"
 import "./workspace-settings-catalog.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "partners" | "files" | "reminders" | "advanced" | "servers"
+  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "partners" | "files" | "reminders" | "servers"
 
 const SETTINGS_GROUPS = [
   {
@@ -62,7 +62,6 @@ const SETTINGS_GROUPS = [
       { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
       { value: "reminders", label: "settings.reminders", icon: "bell" },
-      { value: "advanced", label: "settings.advanced.title", icon: "selector" },
     ],
   },
 ] as const
@@ -83,8 +82,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "appearance" ||
     value === "general" ||
     value === "servers" ||
-    value === "reminders" ||
-    value === "advanced"
+    value === "reminders"
   )
     return value
   return "general"
@@ -108,7 +106,6 @@ export function WorkspaceSettings(
     closeRail: () => void
     // 侧栏当前是否展开；收起时设置入口只剩图标，需要气泡补名称。
     railExpanded?: boolean
-    onReturnToLegacy?: () => void
   },
 ) {
   setWorkspaceKeybinds("loading")
@@ -119,7 +116,7 @@ export function WorkspaceSettings(
   const open = (target: WorkspaceSettingsSection, connect = false) => {
     props.closeRail()
     setConnectIntent(connect)
-    setSection(target === "advanced" && !props.onReturnToLegacy ? "general" : target)
+    setSection(target)
   }
 
   onMount(() => {
@@ -154,7 +151,6 @@ export function WorkspaceSettings(
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
-                onReturnToLegacy={props.onReturnToLegacy}
                 onClose={() => setSection(undefined)}
               />
             )}
@@ -358,7 +354,6 @@ function SettingsDialog(
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
-    onReturnToLegacy?: () => void
     onClose: () => void
   },
 ) {
@@ -373,7 +368,7 @@ function SettingsDialog(
   })
   const groups = () => SETTINGS_GROUPS.map((group) => ({
     title: group.title,
-    items: group.items.filter((item) => (item.value !== "advanced" || props.onReturnToLegacy) && (item.value !== "servers" || !!props.servers)),
+    items: group.items.filter((item) => item.value !== "servers" || !!props.servers),
   }))
   const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
     const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
@@ -413,7 +408,6 @@ function SettingsDialog(
     row("keys", t("settings.keys.send"), "发送键 回车 enter send keyboard")
     for (const shortcut of workspaceShortcuts) row("keys", t(shortcut.label))
     row("keys", t("settings.keys.commands"), "斜杠 slash")
-    row("advanced", t("settings.advanced.interface"), "V1 返回 回退 legacy")
     return panes
   }
   const searching = () => query().trim().length > 0
@@ -601,23 +595,6 @@ function SettingsDialog(
               </Match>
               <Match when={props.section === "models"}>
                 <ModelsSection client={props.client} />
-              </Match>
-              <Match when={props.section === "advanced" && props.onReturnToLegacy}>
-                <SettingsPanel title={t("settings.advanced.title")} slot="settings-advanced">
-                  <SettingsGroup>
-                    <SettingsRow label={t("settings.advanced.interface")} hint={t("settings.advanced.interfaceDescription")}>
-                      <SettingsButton
-                        action="return-v1"
-                        onClick={() => {
-                          dialog.close()
-                          props.onReturnToLegacy?.()
-                        }}
-                      >
-                        {t("return")}
-                      </SettingsButton>
-                    </SettingsRow>
-                  </SettingsGroup>
-                </SettingsPanel>
               </Match>
             </Switch>
           </Show>

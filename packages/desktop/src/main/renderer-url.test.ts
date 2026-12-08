@@ -2,19 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { isTrustedRendererUrl, rendererEntry, rendererPage } from "./renderer-url"
 
 describe("renderer entry selection", () => {
-  test("defaults to V2", () => {
-    expect(rendererEntry([])).toBe("v2.html")
-    expect(rendererEntry(["electron", "."])).toBe("v2.html")
+  test("always uses V2", () => {
+    expect(rendererEntry()).toBe("v2.html")
   })
 
-  test("falls back to V1 only for the explicit --gui-v1 flag", () => {
-    expect(rendererEntry(["electron", ".", "--gui-v1"])).toBe("index.html")
-    expect(rendererEntry(["--gui-v1=false"])).toBe("v2.html")
-  })
-
-  test("resolves the selected entry under the renderer protocol", () => {
-    expect(rendererPage(rendererEntry([]), "")).toBe("oc://renderer/v2.html")
-    expect(rendererPage(rendererEntry(["--gui-v1"]), "")).toBe("oc://renderer/index.html")
+  test("resolves the entry under the renderer protocol", () => {
+    expect(rendererPage(rendererEntry(), "")).toBe("oc://renderer/v2.html")
   })
 })
 

@@ -3,7 +3,6 @@ import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { GuiV2Shell } from "./index"
-import { newDraftKey, newDraftTextKey } from "./session-draft"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 
 // 导航定向测试；标题回归从本例的 SDK 流送入事件，不替换其他测试共用的 feed 模块。
@@ -105,7 +104,7 @@ async function waitFor(check: () => boolean, pending?: () => string) {
 
 function renderShell(client: ReturnType<typeof clientFor>, key = serverKey) {
   cleanups.push(
-    render(() => <GuiV2Shell connect={async () => client} serverKey={key} onReturn={() => {}} />, document.body),
+    render(() => <GuiV2Shell connect={async () => client} serverKey={key} />, document.body),
   )
 }
 
@@ -527,7 +526,6 @@ test("desktop recovery replaces the transport without replacing the reader or re
         <GuiV2Shell
           connect={async () => client}
           serverKey={serverKey}
-          onReturn={() => {}}
           networkGeneration={generation()}
           sidecarFailure={
             failed()
@@ -872,68 +870,6 @@ test("the home drafts in the project it shows, keeps each project's text, and cr
   expect(prompts[0]!.body.parts[0]).toMatchObject({ type: "text", text: "alpha draft" })
   await waitFor(() => location.hash === `#code/${alpha.id}/${created.id}`)
   expect(mainMode()).toBe("code")
-})
-
-test("returning to V1 from an immediate home draft records only its locator and never creates", async () => {
-  const creates: string[] = []
-  const client = clientFor((url, request) => {
-    if (url.pathname === "/global/event") return openStream(url)
-    if (url.pathname === "/project") return Response.json([project])
-    if (url.pathname === "/session" && request.method === "POST") creates.push(url.pathname)
-    return emptyFallback(url)
-  })
-  let returns = 0
-  resetHash("#code")
-  cleanups.push(
-    render(
-      () => (
-        <GuiV2Shell
-          connect={async () => client}
-          serverKey={serverKey}
-          onReturn={() => {
-            returns++
-          }}
-        />
-      ),
-      document.body,
-    ),
-  )
-  await waitFor(() => (homeProject()?.textContent ?? "").includes("Nav project"))
-  const editor = () => document.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"]')
-  await waitFor(() => !!editor())
-  const openFallback = () => {
-    document.querySelector<HTMLButtonElement>('[data-action="open-settings"]')!.click()
-    document.querySelector<HTMLButtonElement>('[data-section="advanced"]')!.click()
-  }
-  openFallback()
-  const draft = "immediate home draft"
-  editor()!.value = draft
-  editor()!.dispatchEvent(new Event("input", { bubbles: true }))
-
-  // 不等 200ms 防抖：返回 V1 前 reader 必须自己把内存里的即时草稿落盘。
-  document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
-  await waitFor(() => !!document.querySelector('[data-slot="v2-handoff"]'))
-  expect(returns).toBe(0)
-  expect(document.body.textContent).toContain("Your unsent draft stays in V2.")
-  expect(document.querySelector('[data-action="handoff-stay"]') !== null).toBe(true)
-
-  document.querySelector<HTMLButtonElement>('[data-action="handoff-stay"]')!.click()
-  await waitFor(() => !document.querySelector('[data-slot="v2-handoff"]'))
-  expect(editor()!.value).toBe(draft)
-  expect(returns).toBe(0)
-
-  openFallback()
-  document.querySelector<HTMLButtonElement>('[data-action="return-v1"]')!.click()
-  await waitFor(() => !!document.querySelector('[data-action="handoff-return"]'))
-  document.querySelector<HTMLButtonElement>('[data-action="handoff-return"]')!.click()
-  await waitFor(() => returns === 1)
-  const raw = sessionStorage.getItem("RedCode.gui-v2.handoff.v1")!
-  // 凭条只记可复原的首页草稿目标：项目 + new，不复制正文，也不带没有创建过的会话。
-  expect(JSON.parse(raw)).toEqual({ serverKey, mode: "code", ownerID: project.id, routeSessionID: "new" })
-  expect(raw).not.toContain(draft)
-  // V2 仍是原稿的唯一所有者；即时输入已经落在该项目的草稿桶里。
-  expect(localStorage.getItem(newDraftTextKey(newDraftKey(serverKey, "code", project.id, project.worktree)))).toBe(draft)
-  expect(creates).toHaveLength(0)
 })
 
 test("a malformed deep link falls back to the Code home and keeps the stored place untouched", async () => {

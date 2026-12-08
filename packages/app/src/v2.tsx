@@ -7,7 +7,7 @@ import { responseStatus, workspaceHref } from "@/gui-v2/workspace-sessions"
 import { resolveBrowserConnection } from "@/utils/browser-server"
 import { pathKey } from "@/utils/path-key"
 import { createSdkForServer } from "@/utils/server"
-import { legacySessionPath, WEB_V1_BASE } from "@/utils/web-paths"
+import { legacySessionPath } from "@/utils/web-paths"
 
 // 连接解析只发生一次：URL 里的 auth_token 在这里被移除，之后的重试复用同一份内存凭据。
 // 服务器地址、默认服务器和跨 origin 凭据规则由 utils/browser-server 与 V1 入口共用。
@@ -65,12 +65,6 @@ function signIn(accept: (client: OpencodeClient) => void) {
   )
 }
 
-function returnToV1() {
-  // 不把已从地址栏移除的 token 重新拼进 URL，也不写入 session/localStorage。
-  // 边界：若服务端只通过一次性 auth_token 认证，V1 会在这次整页导航后要求重新认证。
-  location.assign(WEB_V1_BASE)
-}
-
 function replaceLegacyPath(href: string) {
   history.replaceState(history.state, "", `/${location.search}${href}`)
 }
@@ -88,7 +82,6 @@ function WebWorkspace(props: { connect: () => Promise<OpencodeClient> }) {
       connect={props.connect}
       signIn={signIn}
       browseServer
-      onReturn={returnToV1}
     />
   )
 }
@@ -101,7 +94,6 @@ function directoryKey(value: string) {
 function LegacySession(props: { link: NonNullable<ReturnType<typeof legacySessionPath>> }) {
   const [state, setState] = createSignal<"loading" | "unauthorized" | "missing" | "error">("loading")
   const [connected, setConnected] = createSignal<OpencodeClient>()
-  const fallback = `${WEB_V1_BASE}${location.pathname}${location.search}`
   let current = createSdkForServer({ server: target })
   let request: AbortController | undefined
   onCleanup(() => request?.abort())
@@ -152,7 +144,6 @@ function LegacySession(props: { link: NonNullable<ReturnType<typeof legacySessio
                   {t("retry")}
                 </button>
               )}
-              <a class="gui-v2-button" href={fallback}>{t("return")}</a>
               <a class="gui-v2-button" href="/">{t("mode.code")}</a>
             </Match>
           </Switch>

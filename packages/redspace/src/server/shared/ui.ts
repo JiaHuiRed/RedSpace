@@ -143,7 +143,7 @@ export function serveUIEffect(
     // so the upstream doesn't need SPA path rewrites or the local query parameters.
     const navigation =
       (request.method === "GET" || request.method === "HEAD") &&
-      (/^\/(?:v1(?:\/|$)|chat\/?$)/.test(reqPath) || /^\/[^/]+\/session(?:\/[^/]+)?\/?$/.test(reqPath))
+      (/^\/chat\/?$/.test(reqPath) || /^\/[^/]+\/session(?:\/[^/]+)?\/?$/.test(reqPath))
     const response = yield* services.client.execute(
       HttpClientRequest.make(request.method)(upstreamURL(navigation ? "/" : reqPath), {
         headers: upstreamHeaders(request.headers),
