@@ -4,6 +4,11 @@ import { fixture, pageMessages } from "./session-timeline.fixture"
 import { trackPageErrors, expectNoSmokeErrors } from "../utils/errors"
 import { mockRedCodeServer } from "../utils/mock-server"
 
+// V1 已退役：本文件的 helper 走 `/v1`、`home-project-row`、`#session-chat-panel` 与
+// `data-timeline-part-id`，都是已删除的 V1 入口与属性。待按 V2 选择器重写后，
+// 再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 const forbiddenText = ["Load details", "Show earlier steps"]
 
 type SmokeState = {

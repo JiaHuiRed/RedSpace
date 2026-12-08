@@ -1,13 +1,7 @@
 import type { Page } from "@playwright/test"
 
-export async function openAdvancedSettings(page: Page) {
+/** 打开工作区设置。V1 退役后设置里没有「高级」回退段，只剩常规分组。 */
+export async function openSettings(page: Page) {
   await page.locator('[data-action="open-settings"]').click()
-  const settings = page.locator(".gui-v2-settings")
-  await settings.locator('[data-section="advanced"]').click()
-  return settings
-}
-
-export async function returnToV1FromSettings(page: Page) {
-  const settings = await openAdvancedSettings(page)
-  await settings.locator('[data-action="return-v1"]').click()
+  return page.locator(".gui-v2-settings")
 }

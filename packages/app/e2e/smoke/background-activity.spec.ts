@@ -3,6 +3,10 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+// V1 已退役：本文件仍用 `/v1/<目录>/session/<id>` 深链，该入口不再解析。
+// 待按 V2 的 `#code/<projectID>/<sessionID>` 与 V2 选择器重写后删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 test("moves background activity into the composer when the left gutter is too narrow", async ({ page }) => {
   const session = fixture.sessions[0]!
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })

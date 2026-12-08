@@ -3,6 +3,10 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+// V1 已退役：本文件测的是已删除的 V1 首页与编辑器（home-compose-section、prompt-input 等）
+// 以及 `/v1/...` 入口。待按 V2 对应组件重写或确认删除后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 组件重写")
+
 const homeEntry = `/v1/${base64Encode(fixture.directory)}/session`
 const newSession = { ...fixture.sessions[0]!, id: "ses_home_first", title: "First from the workspace" }
 

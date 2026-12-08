@@ -5,6 +5,10 @@ import { trackPageErrors } from "../utils/errors"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
+// V1 已退役：openSession() 走 `/v1` 与 `home-project-row`，该入口和组件已删除。
+// 待按 V2 的 `#code/<projectID>/<sessionID>` 与 V2 选择器重写后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 // 261126 Red Flight Recorder 浏览器验收：现有 Context 入口懒加载、steps/requests
 // 切换、32.1% 低点详情的前缀证据、旧账翻页。全部走离线 mock，不碰真实库或模型。
 

@@ -3,6 +3,11 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
 
+// V1 已退役：本文件测的是已删除的 V1 首页与编辑器（home-dashboard、home-compose-section、
+// prompt-input、product-mode-switch 等），整套断言没有对象。待按 V2 对应组件重写、
+// 或确认这些行为在 V2 下另有覆盖后再决定删除；在那之前先跳过，避免 CI 出现无意义失败。
+test.skip(true, "V1 已退役，待按 V2 组件重写")
+
 test("imported companion retries a deleted first-chat session and resumes the replacement", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))

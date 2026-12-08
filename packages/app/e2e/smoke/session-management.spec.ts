@@ -3,6 +3,10 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+// V1 已退役：两个用例都用 `/v1/chat?companion=...` 打开 Chat，该入口不再解析。
+// 待按 V2 的 `#chat/<companionID>` 与 V2 选择器重写后，再删掉这行跳过。
+test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+
 const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 
 test("Chat renames, archives and restores conversations, and switches partner from an open conversation", async ({

@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
-import { returnToV1FromSettings } from "./gui-v2-settings.fixture"
 
 test.use({ trace: "off" })
 
@@ -10,22 +9,18 @@ const api = (path: string) => (url: URL) =>
 const shell = '[data-component="gui-v2"]'
 const encoded = (directory: string) => Buffer.from(directory).toString("base64url")
 
-test("the Web root opens V2 and explicit V1 keeps its own links on reload", async ({ page }) => {
+test("the Web root opens the only V2 entry and a reload keeps it", async ({ page }) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.goto("/")
   await expect(page.locator(shell)).toBeVisible()
-  await returnToV1FromSettings(page)
-  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible({ timeout: 30_000 })
-  await expect(page).toHaveURL(/\/v1\/?$/)
-  await page.locator('header [data-mode="chat"]').click()
-  await expect(page.locator('header [data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  await expect(page).toHaveURL(/\/v1\/chat$/)
+  // V1 已退役：根路径不再有任何旧壳入口，刷新也不会回退。
+  await expect(page.locator('[data-component="home-dashboard"]')).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
 
-  await page.goto(`/v1/${encoded(fixture.directory)}/session/${fixture.sourceID}`)
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 30_000 })
   await page.reload()
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
-  await expect(page.locator(shell)).toHaveCount(0)
+  await expect(page.locator(shell)).toBeVisible()
+  await expect(page.locator('[data-component="home-dashboard"]')).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
 })
 
 test("an old session URL resolves server ownership and consumes its token only once", async ({ page }) => {
