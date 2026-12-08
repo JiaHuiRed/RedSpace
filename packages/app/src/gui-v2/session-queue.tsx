@@ -233,7 +233,7 @@ function QueueItem(props: {
                 data-action="queue-edit"
                 disabled={!editable()}
                 aria-disabled={locked() || undefined}
-                title={editable() ? undefined : t("reader.queue.textOnly")}
+                data-v2-tooltip={editable() ? undefined : t("reader.queue.textOnly")}
                 onClick={() => !locked() && editable() && props.onStartEdit(editable()!.text)}
               >
                 {t("reader.queue.edit")}

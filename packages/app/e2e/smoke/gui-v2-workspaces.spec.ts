@@ -260,3 +260,48 @@ test("the sidebar keeps the five most recently opened projects after collapsing 
   await expect(rows.nth(0)).toHaveAttribute("data-rail-owner", list[5]!.id)
   await expect(rows.nth(1)).toHaveAttribute("data-rail-owner", list[6]!.id)
 })
+
+test("workspace hover uses the themed tooltip and keeps the picker usable", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 760 })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(
+    (url) => url.pathname === "/project",
+    (route) => route.fulfill({ json: projects.slice(0, 4) }),
+  )
+  await page.goto("/v2.html")
+  const workspace = page.locator("[data-home-project]")
+  const tree = page.locator("[data-home-tree]")
+  const tooltip = page.locator('[data-component="v2-tooltip"]')
+  await expect(workspace).toContainText("Studio 1")
+  await expect(page.locator("[data-home-project][title], [data-home-tree][title]")).toHaveCount(0)
+
+  await workspace.hover()
+  await expect(tooltip).toBeVisible()
+  await expect(tooltip).toHaveText(projects[0]!.worktree)
+  await expect(tooltip).toHaveCSS("pointer-events", "none")
+  await tree.hover()
+  await expect(tooltip).toHaveText(projects[0]!.worktree)
+  await page.keyboard.press("Escape")
+  await expect(tooltip).toHaveCount(0)
+
+  await workspace.click()
+  const other = page.locator(`[data-home-project-id="${projects[1]!.id}"]`)
+  await expect(page.locator(".workbench-home-menu [title]")).toHaveCount(0)
+  await other.hover()
+  await expect(tooltip).toHaveText(projects[1]!.worktree)
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
+  await page.screenshot({ path: info.outputPath("workspace-tooltip.png") })
+  await other.click()
+  await expect(workspace).toContainText("Studio 2")
+  await expect(tooltip).toHaveCount(0)
+
+  await workspace.press("Tab")
+  await expect(tree).toBeFocused()
+  await expect(tooltip).toHaveText(projects[1]!.worktree)
+  const description = await tooltip.getAttribute("id")
+  expect(description).toBeTruthy()
+  await expect(tree).toHaveAttribute("aria-describedby", description!)
+  await page.keyboard.press("Escape")
+  await expect(tooltip).toHaveCount(0)
+  await expect(tree).not.toHaveAttribute("aria-describedby", description!)
+})

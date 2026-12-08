@@ -382,7 +382,7 @@ export function ServerDirectoryPicker(props: {
             {copy.home}
           </button>
         </Show>
-        <p class="gui-v2-directory-location" data-slot="directory-current" title={directory()}>
+        <p class="gui-v2-directory-location" data-slot="directory-current" data-v2-tooltip={directory()}>
           <Show when={directory()} fallback={copy.loading}>
             {directory()}
           </Show>

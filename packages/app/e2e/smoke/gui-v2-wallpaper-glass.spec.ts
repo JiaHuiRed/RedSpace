@@ -54,7 +54,9 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
   await expect(usage).not.toHaveAttribute("aria-busy", "true")
   await expect(island).toHaveCSS("background-image", /radial-gradient/)
   if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-首页.png"), animations: "disabled" })
+  const wallpaperBlur = () => page.locator("main[data-wallpaper]").evaluate((el) => getComputedStyle(el, "::before").backdropFilter)
   if (!baseline) {
+    await expect.poll(wallpaperBlur).toBe("blur(4px)")
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toContain("blur")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", /blur/)
     const toggle = page.locator('[data-action="island-toggle"]')
@@ -63,6 +65,7 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await page.keyboard.press("Escape")
     await setTransparency("reduce")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", "none")
+    await expect.poll(wallpaperBlur).toBe("none")
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toBe("none")
     await setTransparency("no-preference")
   }
@@ -83,6 +86,13 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-设置.png"), animations: "disabled" })
   }
   await page.keyboard.press("Escape")
+  if (!baseline) {
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
+    await expect.poll(wallpaperBlur).toBe("blur(4px)")
+    await expect(page.locator("main[data-wallpaper]")).toHaveCSS("filter", "none")
+    if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-Code-会话.png"), animations: "disabled" })
+  }
   await page.goto("/v2.html#chat/cabin")
   const cards = page.locator(".gui-v2-companion-recents-cards .gui-v2-row-link")
   await expect(cards).toHaveCount(10)

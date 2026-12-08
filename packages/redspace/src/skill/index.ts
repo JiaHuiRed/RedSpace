@@ -1,3 +1,4 @@
+import { bundledResources } from "@redcode-ai/core/profile"
 import path from "path"
 import { Effect, Layer, Context, Schema } from "effect"
 import { NamedError } from "@redcode-ai/core/util/error"
@@ -174,8 +175,11 @@ const discoverSkills = Effect.fnUntraced(function* (
 ) {
   const state: ScanState = { matches: new Set(), dirs: new Set() }
 
+  const resources = bundledResources()
+  if (resources) yield* scan(state, path.join(resources, "skill"), "*/SKILL.md")
+
   const externalDirs: string[] = []
-  if (!disableExternalSkills) {
+  if (!resources && !disableExternalSkills) {
     if (!disableClaudeCodeSkills) externalDirs.push(CLAUDE_EXTERNAL_DIR)
     externalDirs.push(AGENTS_EXTERNAL_DIR)
 
@@ -297,9 +301,13 @@ export const layer = Layer.effect(
         // skill with the same name can override it.
         s.skills[CUSTOMIZE_REDCODE_SKILL_NAME] = {
           name: CUSTOMIZE_REDCODE_SKILL_NAME,
-          description: CUSTOMIZE_REDCODE_SKILL_DESCRIPTION,
+          description: bundledResources()
+            ? "Use when editing RedSpace settings, agents, skills, plugins, MCP servers or permissions in .redspace or redspace.json(c)."
+            : CUSTOMIZE_REDCODE_SKILL_DESCRIPTION,
           location: "<built-in>",
-          content: CUSTOMIZE_REDCODE_SKILL_BODY,
+          content: bundledResources()
+            ? CUSTOMIZE_REDCODE_SKILL_BODY.replaceAll(".redcode/", ".redspace/").replaceAll("redcode.json", "redspace.json").replace(/^\| External skills .*$/m, "")
+            : CUSTOMIZE_REDCODE_SKILL_BODY,
         }
         yield* loadSkills(s, yield* InstanceState.get(discovered), bus)
         return s

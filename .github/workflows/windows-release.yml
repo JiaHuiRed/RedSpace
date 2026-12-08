@@ -1,0 +1,69 @@
+name: Windows desktop release
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/windows-standalone']
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/setup-bun
+        with:
+          save-cache: 'false'
+      - name: Check release tag against the application version
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $version = (Get-Content packages/desktop/package.json -Raw | ConvertFrom-Json).version
+          if ($env:TAG -ne "v$version") { throw "Tag must match desktop package version $version" }
+      - name: Build installer
+        working-directory: packages/desktop
+        run: bun run release:win
+      - name: Install on a clean Windows profile and exercise the installed executable
+        shell: pwsh
+        run: |
+          $installer = Get-Item packages/desktop/dist/RedSpace-Setup-*-win-x64.exe
+          $installed = Join-Path $env:RUNNER_TEMP 'RedSpaceInstalled'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installed" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+          node packages/app/e2e/standalone-windows.mjs "$installed/RedSpace.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
+          Set-Content packages/desktop/dist/SHA256SUMS "$hash  $($installer.Name)" -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: RedSpace-Windows-x64
+          if-no-files-found: error
+          path: |
+            packages/desktop/dist/RedSpace-Setup-*-win-x64.exe
+            packages/desktop/dist/RedSpace-Setup-*-win-x64.exe.blockmap
+            packages/desktop/dist/latest.yml
+            packages/desktop/dist/SHA256SUMS
+  attach:
+    if: github.event_name == 'release'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RedSpace-Windows-x64
+          path: dist
+      - name: Attach the verified installer and updater metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --repo "$REPO"

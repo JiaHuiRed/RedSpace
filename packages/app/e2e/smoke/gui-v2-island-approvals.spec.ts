@@ -1,0 +1,78 @@
+import { expect, test } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+test("a fresh cross-workspace approval opens the island without moving editor focus", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.addInitScript(() => {
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    const fetchOriginal = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (url.pathname !== "/global/event") return fetchOriginal(input, init)
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          Object.assign(window, {
+            emitApprovalTestEvent: (event: unknown) =>
+              controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)),
+          })
+        },
+      })
+      return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }))
+    }
+  })
+  const other = { ...fixture.project, id: "proj_atlas", name: "Atlas", worktree: "D:/Examples/Atlas" }
+  const session = { ...fixture.sessions[1]!, projectID: other.id, directory: other.worktree, title: "检查 Atlas 的文档" }
+  await mockRedCodeServer(page, { ...fixture, sessions: [fixture.sessions[0]!, session], pageMessages })
+  await page.route((url) => url.port === "4096" && url.pathname === "/project", (route) =>
+    route.fulfill({ json: [fixture.project, other] }),
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.waitForFunction(() => Object.hasOwn(window, "emitApprovalTestEvent"))
+  const emit = async (directory: string, type: string, properties: unknown) =>
+    page.evaluate(({ directory, type, properties }) => {
+      const target = window as unknown as { emitApprovalTestEvent: (event: unknown) => void }
+      target.emitApprovalTestEvent({ directory, payload: { type, properties } })
+    }, { directory, type, properties })
+  const ask = (id: string, row = session) =>
+    emit(row.directory, "permission.asked", { id, sessionID: row.id, permission: "edit", patterns: ["docs/*"], metadata: {}, always: [] })
+  const reply = (id: string, row = session) =>
+    emit(row.directory, "permission.replied", { requestID: id, sessionID: row.id, reply: "once" })
+
+  const draft = page.locator('textarea[data-slot="draft"]')
+  const alertTab = page.locator('[data-island-tab="approvals"]')
+  const panel = page.getByRole("region", { name: "待授权", exact: true })
+  await draft.fill("手上的草稿不丢。")
+  await expect(draft).toBeFocused()
+  await ask("approval_other")
+  await expect(panel.getByRole("link", { name: /检查 Atlas/ })).toBeVisible()
+  await expect(alertTab).toHaveAttribute("aria-expanded", "true")
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue("手上的草稿不丢。")
+  if (process.env.REDCODE_E2E_CAPTURE_APPROVALS === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-灵动岛待授权.png"), animations: "disabled" })
+  }
+
+  await page.keyboard.press("Escape")
+  await expect(panel).toHaveCount(0)
+  await ask("approval_other") // a replay must not reopen a dismissed panel
+  await ask("approval_same", fixture.sessions[0]!)
+  await reply("approval_same", fixture.sessions[0]!)
+  await expect(alertTab).toHaveAttribute("aria-expanded", "false")
+  await alertTab.click()
+  await expect(panel.getByRole("link")).toHaveCount(1)
+  await panel.getByRole("link").click()
+  await expect(page).toHaveURL(new RegExp(`#code/${other.id}/${session.id}$`))
+  await expect(panel).toHaveCount(0)
+  await reply("approval_other")
+  await expect(alertTab).toHaveCount(0)
+
+  // Background requests remain discoverable without opening the in-app panel.
+  await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }))
+  await ask("approval_background", fixture.sessions[0]!)
+  await expect(alertTab).toHaveAttribute("aria-expanded", "false")
+  await alertTab.click()
+  await expect(panel.getByRole("link")).toHaveCount(1)
+  await reply("approval_background", fixture.sessions[0]!)
+  await expect(panel).toHaveCount(0)
+})

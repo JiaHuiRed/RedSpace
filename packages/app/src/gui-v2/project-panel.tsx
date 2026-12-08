@@ -201,7 +201,7 @@ function FileView(props: {
     <>
       <Show when={props.file.path}>
         <div class="gui-v2-project-subhead" data-slot="file-head">
-          <code title={props.file.path}>{props.file.path}</code>
+          <code data-v2-tooltip={props.file.path}>{props.file.path}</code>
         </div>
       </Show>
       <Switch>
@@ -446,7 +446,7 @@ function ChangesView(
                     aria-current={props.changes.selected === item.file ? "true" : undefined}
                     onClick={() => props.onSelect(item.file)}
                   >
-                    <span class="gui-v2-project-change-path" title={item.file}>
+                    <span class="gui-v2-project-change-path" data-v2-tooltip={item.file}>
                       {item.file}
                     </span>
                     <span class="gui-v2-project-counts" aria-hidden="true">
@@ -470,7 +470,7 @@ function ChangesView(
               {(item) => (
                 <>
                   <div class="gui-v2-project-diffhead">
-                    <code title={item.file}>{item.file}</code>
+                    <code data-v2-tooltip={item.file}>{item.file}</code>
                     <Show when={item.status}>
                       {(status) => (
                         <span class="gui-v2-project-status" data-status={status()}>
@@ -863,7 +863,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
         >
           <header class="gui-v2-project-head">
             <h2 class="gui-v2-project-title">{projectT("panel.title")}</h2>
-            <span class="gui-v2-project-dir" title={props.directory}>
+            <span class="gui-v2-project-dir" data-v2-tooltip={props.directory}>
               {props.directory}
             </span>
             <button

@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { Config } from "@/config/config"
 import { serviceUse } from "@/effect/service-use"
 import { Provider } from "@/provider/provider"
@@ -150,7 +151,7 @@ export const layer = Layer.effect(
           path.join(Global.Path.tmp, "*"),
           // 260803 Red workspace temp: keep the global C-drive temp whitelisted
           // for internal files, but also allow the workspace-local temp dir
-          path.join(ctx.directory, ".redcode", "temp", "*"),
+          path.join(ctx.directory, profileDirectory(), "temp", "*"),
           ...skillDirs.map((dir) => path.join(dir, "*")),
         ]
         const readonlyExternalDirectory = {
@@ -269,7 +270,7 @@ export const layer = Layer.effect(
               },
               edit: {
                 "*": "deny",
-                [path.join(".redcode", "plans", "*.md")]: "allow",
+                [path.join(profileDirectory(), "plans", "*.md")]: "allow",
                 [path.relative(ctx.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
               },
             },

@@ -1,5 +1,6 @@
 import { MainLogger } from "electron-log"
 import log from "electron-log/main.js"
+import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
 import { app, crashReporter, netLog, shell } from "electron"
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { ZipWriter, BlobWriter, BlobReader } from "@zip.js/zip.js"
@@ -298,6 +299,7 @@ function manifest() {
 }
 
 function getServerLogRoots() {
+  if (bundledResources()) return [join(homedir(), profileDirectory(), "data", "log")]
   return serverLogRoots(
     // 261015 Red 对齐 core/global.ts 的路径协议；不跨 rootDir 加载带初始化副作用的核心模块。
     join(process.env.REDCODE_TEST_HOME ?? homedir(), ".redcode", "data", "log"),

@@ -40,7 +40,7 @@ export function ChatCompanionTools(props: ChatCompanionToolsProps) {
         class="gui-v2-chat-tools-trigger"
         data-action="chat-companion-tools"
         aria-label={t("menu.label")}
-        title={t("menu.label")}
+        data-v2-tooltip={t("menu.label")}
         aria-haspopup="menu"
         aria-expanded={open()}
         onClick={() => setOpen((value) => !value)}

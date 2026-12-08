@@ -183,8 +183,6 @@ function hasDraft(storage: Storage, textKey: string, filesKey: string) {
   return (storage.getItem(textKey) ?? "").trim().length > 0 || hasFiles(storage, filesKey)
 }
 
-type V1DraftCandidate = { key: string; raw: string | null; media: string | null }
-
 /**
  * 候选 = 本工作区的 prompt 键 + 只写成媒体键的草稿。
  * V1 正文与图片分开落盘，正常情况下两边都有；配额满等情况下可能只落成媒体键，
@@ -194,7 +192,7 @@ async function draftCandidates(
   store: RawStore,
   source: string,
   mediaKeys: string[],
-): Promise<V1DraftCandidate[]> {
+): Promise<Set<string>> {
   const keys = new Set<string>()
   for (const key of await store.keys(source)) {
     if (key.endsWith(":prompt")) keys.add(key)
@@ -204,13 +202,7 @@ async function draftCandidates(
     if (!key.startsWith(mediaPrefix) || !key.endsWith(MEDIA_SUFFIX)) continue
     keys.add(key.slice(mediaPrefix.length, -MEDIA_SUFFIX.length))
   }
-  return Promise.all(
-    [...keys].map(async (key) => ({
-      key,
-      raw: await store.get(source, key),
-      media: await store.get(MEDIA_STORE, `${mediaPrefix}${key}${MEDIA_SUFFIX}`),
-    })),
-  )
+  return keys
 }
 
 /**
@@ -232,15 +224,18 @@ export async function importV1Drafts(options: {
   for (const directory of directories) {
     const source = PersistTesting.workspaceStorage(pathKey(base64Encode(directory)))
     let projectID: string | undefined
-    for (const candidate of await draftCandidates(options.store, source, mediaKeys)) {
-      const key = candidate.key
-      if (!candidate.raw && !candidate.media) continue
+    for (const key of await draftCandidates(options.store, source, mediaKeys)) {
       const mark = doneKey(source, key)
       if (storage.getItem(mark)) continue
+      const [raw, media] = await Promise.all([
+        options.store.get(source, key),
+        options.store.get(MEDIA_STORE, `${MEDIA_PREFIX}${source}:${key}${MEDIA_SUFFIX}`),
+      ])
+      if (!raw && !media) continue
       let parsed: unknown
-      if (candidate.raw) {
+      if (raw) {
         try {
-          parsed = JSON.parse(candidate.raw)
+          parsed = JSON.parse(raw)
         } catch {
           result.skipped++
           continue
@@ -248,9 +243,9 @@ export async function importV1Drafts(options: {
       }
       const text = promptText(parsed)
       let files: ComposerFile[] = []
-      if (candidate.media) {
+      if (media) {
         try {
-          files = composerFiles(JSON.parse(candidate.media))
+          files = composerFiles(JSON.parse(media))
         } catch {
           files = []
         }

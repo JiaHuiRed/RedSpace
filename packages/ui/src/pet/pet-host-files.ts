@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -10,7 +11,7 @@ export const PET_HOST_FILE = "pet-host.json"
 export const PET_HOST_INSTALL_FILE = "pet-host-install.json"
 
 export function petStateDir() {
-  return join(homedir(), ".redcode", "state")
+  return join(homedir(), profileDirectory(), "state")
 }
 
 function petStatePath(name: string) {

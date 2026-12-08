@@ -1,7 +1,7 @@
 export const deepLinkEvent = "redcode:deep-link"
 
 const parseUrl = (input: string) => {
-  if (!/^redcode:\/\//i.test(input)) return
+  if (!/^red(?:code|space):\/\//i.test(input)) return
   if (typeof URL.canParse === "function" && !URL.canParse(input)) return
   try {
     return new URL(input)

@@ -356,7 +356,7 @@ export function SessionSoul(props: SessionSoulProps) {
         aria-expanded={state.open}
         aria-controls={state.open ? popupID : undefined}
         aria-label={`${copy.title}: ${displayName()}`}
-        title={locked() ? copy.locked : copy.title}
+        data-v2-tooltip={locked() ? copy.locked : copy.title}
         onClick={toggle}
         onKeyDown={(event) => {
           if (event.key === "Escape" && state.open) {

@@ -237,7 +237,7 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />
@@ -252,7 +252,7 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />
@@ -267,7 +267,7 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />

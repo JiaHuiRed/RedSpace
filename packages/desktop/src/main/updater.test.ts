@@ -34,6 +34,7 @@ mock.module("electron-updater", () => ({
   default: { autoUpdater },
 }))
 mock.module("./constants", () => ({
+  CHANNEL: "prod",
   get UPDATER_ENABLED() {
     return constants.enabled
   },
@@ -67,6 +68,7 @@ describe("desktop updater", () => {
 
   test("reports the available version without downloading it", async () => {
     setupAutoUpdater()
+    expect(autoUpdater.allowDowngrade).toBe(false)
 
     await expect(checkUpdate()).resolves.toEqual({ updateAvailable: true, status: "available", version: "0.12.0" })
     expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()

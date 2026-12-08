@@ -1,3 +1,4 @@
+import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
 import path from "path"
 import { serviceUse } from "@/effect/service-use"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -295,6 +296,12 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
 
       const filepath = yield* Effect.cached(
         Effect.gen(function* () {
+          const resources = bundledResources()
+          if (resources && process.platform === "win32") {
+            const bundled = path.join(resources, "bin", "rg.exe")
+            if (yield* fs.isFile(bundled).pipe(Effect.orDie)) return bundled
+            return yield* Effect.fail(new Error(`Missing bundled ripgrep: ${bundled}`))
+          }
           const system = yield* Effect.sync(() => which(process.platform === "win32" ? "rg.exe" : "rg"))
           if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
 
@@ -462,7 +469,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
 
         const root: Node = { name: "", children: new Map() }
         for (const file of list) {
-          if (file.includes(".redcode")) continue
+          if (file.includes(profileDirectory()) || file.includes(".redcode")) continue
           const parts = file.split(path.sep)
           if (parts.length < 2) continue
           let node = root

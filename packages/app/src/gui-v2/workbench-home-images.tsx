@@ -145,7 +145,7 @@ export function WorkbenchHomeImages(props: {
         data-action="home-images-toggle"
         aria-expanded={open()}
         aria-controls={open() ? panelID : undefined}
-        title={open() ? imagesCopy("close") : imagesCopy("open")}
+        data-v2-tooltip={open() ? imagesCopy("close") : imagesCopy("open")}
         onClick={toggle}
       >
         <Icon name="photo" />
@@ -239,7 +239,7 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
       type="button"
       class="workbench-home-image-tile"
       data-slot="home-image-tile"
-      title={props.image.path}
+      data-v2-tooltip={props.image.path}
       aria-label={label()}
       onClick={reveal}
     >

@@ -125,7 +125,7 @@ export function ReviewCode(props: {
         data-line={line}
         data-side={side}
         aria-label={label}
-        title={label + " · " + projectT("review.rangeHint")}
+        data-v2-tooltip={label + " · " + projectT("review.rangeHint")}
         onClick={(event) => pick(row, side, event.shiftKey)}
       >
         {line}

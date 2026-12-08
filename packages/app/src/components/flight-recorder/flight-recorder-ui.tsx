@@ -731,7 +731,7 @@ export function FlightRecorderPanel(props: {
           data-testid="flight-recorder-refresh"
           class="rounded-md px-1.5 py-1 text-text-weak"
           aria-label={props.t("context.flightRecorder.refresh")}
-          title={props.t("context.flightRecorder.refresh")}
+          data-v2-tooltip={props.t("context.flightRecorder.refresh")}
           disabled={state.state.loading || state.state.loadingMore}
           onClick={state.refresh}
         >

@@ -66,7 +66,7 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
         class="gui-v2-turn-deliverable-compact-open"
         data-action="open-deliverable"
         aria-label={`${openLabel()} ${props.file.path}`}
-        title={props.file.path}
+        data-v2-tooltip={props.file.path}
         onClick={props.onOpen}
       >
         <span class="gui-v2-turn-deliverable-compact-name">{filename(props.file.path)}</span>
@@ -76,7 +76,7 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
         <Show when={directory()}>
           {(dir) => (
             <>
-              <span class="gui-v2-turn-deliverable-compact-dir" dir="auto" title={props.file.path}>
+              <span class="gui-v2-turn-deliverable-compact-dir" dir="auto">
                 {dir()}
               </span>
               <span aria-hidden="true">·</span>
@@ -89,7 +89,7 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
           class="gui-v2-turn-deliverable-compact-source"
           data-action="deliverable-source"
           aria-label={`${turnDeliverablesT("source")} ${props.file.path}`}
-          title={props.file.path}
+          data-v2-tooltip={props.file.path}
           onClick={props.onSource}
         >
           {turnDeliverablesT("source")}
@@ -159,7 +159,7 @@ export function TurnDeliverablesPanel(props: {
                     class="gui-v2-turn-deliverable-open"
                     data-action="open-deliverable"
                     aria-label={`${openLabel()} ${entry.path}`}
-                    title={entry.path}
+                    data-v2-tooltip={entry.path}
                     onClick={() => void open(entry)}
                   >
                     <span class="gui-v2-turn-deliverable-kind">{turnDeliverablesT(`kind.${entry.kind}`)}</span>

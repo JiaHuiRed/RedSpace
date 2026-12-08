@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { BusEvent } from "@/bus/bus-event"
 import { Bus } from "@/bus"
@@ -146,7 +147,7 @@ Rules:
 - If the conversation already contains a prior checkpoint summary, merge it instead of copying it forward: keep facts that are still true, drop stale ones, and fold newer information into one consolidated summary.
 - Completed work is a handoff, not a changelog: record outcomes and commit hashes only. Do not restate diffs, line counts, or per-file edits.
 - Relevant Files lists only files a successor must open to continue.
-- Standing instructions (system prompt, AGENTS.md, .redcode/MEMORY.md, soul) accompany every request. Never restate them in any section and never list them under Relevant Files; record only what this session adds, tightens, or overrides.`
+- Standing instructions (system prompt, AGENTS.md, ${profileDirectory()}/MEMORY.md, soul) accompany every request. Never restate them in any section and never list them under Relevant Files; record only what this session adds, tightens, or overrides.`
 type Turn = {
   start: number
   end: number
@@ -160,10 +161,10 @@ const WRITE_TOOLS = new Set(["edit", "write", "apply_patch"])
 // 261104 Red 只过滤能确认每轮注入的文件：`.redcode/MEMORY.md`。AGENTS.md 只有项目根/全局根那份
 //   进固定前缀，包级 `packages/foo/AGENTS.md` 是 read 时附带、可能与当前任务直接相关；
 //   `MEMORY-archive.md` 同样不是每轮注入。宁可留一条根级路径，也不吞掉真正有用的线索。
-const ALWAYS_ON_CONTEXT = /(^|[\\/])\.redcode[\\/]MEMORY\.md$/i
+const ALWAYS_ON_CONTEXT = /(?:^|[\\/])(\.[^\\/]+)[\\/]MEMORY\.md$/i
 
 export function isAlwaysOnContext(filePath: string) {
-  return ALWAYS_ON_CONTEXT.test(filePath)
+  return ALWAYS_ON_CONTEXT.exec(filePath)?.[1]?.toLowerCase() === profileDirectory()
 }
 
 export function filePathsFrom(part: MessageV2.ToolPart): string[] {

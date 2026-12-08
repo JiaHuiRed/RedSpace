@@ -38,6 +38,7 @@ import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
 import { ProjectPanel } from "./project-panel"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit } from "./workspace-split"
+import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
@@ -59,6 +60,7 @@ import {
   type AttachmentWriter,
   type WorkspaceEntry,
 } from "./workspace-sessions"
+import { V2TooltipLayer } from "./v2-tooltip"
 import "./gui-v2.css"
 import "./wallpaper-glass.css"
 
@@ -80,7 +82,9 @@ const GuiV2DebugBar = lazy(() =>
 )
 
 export type GuiV2ShellProps = DesktopLifecycle & {
+  standalone?: boolean
   connect: () => Promise<OpencodeClient>
+  onInitialViewReady?: () => void
   serverKey: string
   serverUrl?: string
   subscribeDeepLinks?: (receive: (urls: string[]) => void) => () => void
@@ -236,7 +240,7 @@ function WorkspaceDirectory(props: {
           <For each={matches()}>
             {(item) => (
               <li data-entry-id={item.id}>
-                <a class="gui-v2-catalog-entry" href={open(item)} title={item.directory}>
+                <a class="gui-v2-catalog-entry" href={open(item)} data-v2-tooltip={item.directory}>
                   <span class="gui-v2-folder-mark" aria-hidden="true">
                     <Icon name={item.id === "global" ? "folder" : "file-tree"} />
                   </span>
@@ -551,6 +555,23 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const loaded = () => "items" in list()
   const status = createMemo(() => list().status)
   const codeHome = () => mode() === "code" && !route().sessionID && (!route().ownerID || !!owner())
+  // The desktop keeps its welcome screen over the first view only.
+  // Code home signals from inside its lazy boundary, not from catalog readiness alone.
+  let initialViewReady = false
+  const revealInitialView = () => {
+    if (initialViewReady) return
+    initialViewReady = true
+    props.onInitialViewReady?.()
+  }
+  createEffect(() => {
+    if (
+      props.sidecarFailure ||
+      connection().status === "error" ||
+      status() === "error" ||
+      status() === "unauthorized" ||
+      (!codeHome() && loaded())
+    ) revealInitialView()
+  })
   const wallpaper = createMemo(() =>
     mode() === "chat" || (route().sessionID && !isNewSessionRoute(route().sessionID))
       ? workspaceAppearance().chatBackground
@@ -689,7 +710,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // V2 同位置已有稿时旧稿另存 imported 键，两份都还在。
   createEffect(
     on(client, (sdk) => {
-      if (!sdk) return
+      if (!sdk || props.standalone) return
       void importV1Drafts({
         store: desktopV1Store() ?? webV1Store(),
         serverKey: props.serverKey,
@@ -759,15 +780,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const sdk = client()
     if (sdk) return createEventSource(sdk, () => props.networkGeneration)
   })
+  const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
-      if (!sdk || !source || !props.notifyTask) return
+      if (!sdk || !source) return
       onCleanup(
         subscribeTaskNotifications(
           sdk,
           source,
           (kind) =>
-            workspaceSettingsActions.notificationEnabled(
+            !!props.notifyTask && workspaceSettingsActions.notificationEnabled(
               kind === "approval" ? "permissions" : kind === "error" ? "errors" : "agent",
             ),
           (kind, session) => {
@@ -779,6 +801,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                 if (!disposed && client() === sdk) location.hash = href
               })
               .catch(() => undefined)
+          },
+          {
+            asked: (id, session) => {
+              const owner = session.companionID ?? session.projectID
+              if (!owner || route().sessionID === session.id) return
+              const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
+              setIslandApprovals((rows) => [
+                { id, href, sessionID: session.id, title: session.title },
+                ...rows.filter((row) => row.id !== id).slice(0, 39),
+              ])
+            },
+            replied: (id) => setIslandApprovals((rows) => rows.filter((row) => row.id !== id)),
+            deleted: (sessionID) => setIslandApprovals((rows) => rows.filter((row) => row.sessionID !== sessionID)),
+            reset: () => setIslandApprovals([]),
+            sounds: () => !!props.notifyTask,
           },
         ),
       )
@@ -962,7 +999,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         void pick()
           .then((directory) => {
             if (!directory || disposed) return
-            const link = "redcode://open-project?" + new URLSearchParams({ directory })
+            const link = (props.standalone ? "redspace://open-project?" : "redcode://open-project?") + new URLSearchParams({ directory })
             setPendingDeepLinks((pending) => [...pending, link].slice(-32))
           })
           .catch(() => setLinkError(true))
@@ -1005,6 +1042,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             : undefined
         }
       >
+        <V2TooltipLayer />
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a
@@ -1012,7 +1050,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               data-nav="home"
               href={workspaceHref(mode())}
               aria-label={t("nav.home")}
-              title={t("nav.home")}
+              data-v2-tooltip={t("nav.home")}
             >
               <img width="25" height="25" alt="" src="./favicon-96x96-redspace.png" />
               <span>RedSpace</span>
@@ -1020,6 +1058,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             <span class="gui-v2-header-context">{title()}</span>
           </div>
           <WorkbenchSessionIsland
+            approvals={islandApprovals()}
             {...islandScope()}
             eventSource={eventSource()}
             mode={mode()}
@@ -1280,6 +1319,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                             >
                               <Suspense fallback={<Loading />}>
                                 <WorkbenchHome
+                                  onReady={revealInitialView}
                                   client={client()!}
                                   serverKey={props.serverKey}
                                   eventSource={eventSource()}

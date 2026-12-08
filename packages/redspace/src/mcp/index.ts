@@ -1,3 +1,4 @@
+import { bundledResources, profileName } from "@redcode-ai/core/profile"
 import * as WebQaPreview from "@/session/webqa-preview"
 import { dynamicTool, type Tool, jsonSchema, type JSONSchema7 } from "ai"
 import { serviceUse } from "@/effect/service-use"
@@ -167,7 +168,7 @@ function isRedcodeRootDir(dir: string): boolean {
     // （260806 实测：typegraph/sqlite-query/su-prememory/process-mgmt/vision/web-search 全挂）。
     // 补 MEMORY.md 判定也拦不住，因为家目录的 .redcode/MEMORY.md 本来就存在。
     // 标记只认安装根独有的东西：源码根的 redcode.jsonc、种子目录 seed/（原 .opencode）。
-    (fs.existsSync(path.join(dir, "redcode.jsonc")) ||
+    (fs.existsSync(path.join(dir, `${profileName()}.jsonc`)) ||
       fs.existsSync(path.join(dir, "seed", "redcode.home.jsonc")) ||
       fs.existsSync(path.join(dir, ".opencode")))
   )
@@ -189,6 +190,8 @@ function walkUpForRedcodeRoot(start: string): string {
   return ""
 }
 function findRedcodeRoot(): string {
+  const resources = bundledResources()
+  if (resources) return resources
   if (redcodeRoot) return redcodeRoot
   // 编译产物：从 exe 路径向上找安装根
   let found = walkUpForRedcodeRoot(path.dirname(process.execPath))
@@ -881,13 +884,13 @@ export const layer = Layer.effect(
       const rawCwd = yield* InstanceState.directory
       let cwd = resolveMcpCwd(mcp.cwd, rawCwd)
       if (!mcp.cwd) {
-        if (!fs.existsSync(path.join(cwd, "redcode.jsonc")) && !fs.existsSync(path.join(cwd, ".git"))) {
+        if (!fs.existsSync(path.join(cwd, `${profileName()}.jsonc`)) && !fs.existsSync(path.join(cwd, ".git"))) {
           let dir = cwd
           while (true) {
             const parent = path.dirname(dir)
             if (parent === dir) break
             dir = parent
-            if (fs.existsSync(path.join(dir, "redcode.jsonc")) || fs.existsSync(path.join(dir, ".git"))) {
+            if (fs.existsSync(path.join(dir, `${profileName()}.jsonc`)) || fs.existsSync(path.join(dir, ".git"))) {
               cwd = dir
               break
             }
@@ -1211,7 +1214,7 @@ export const layer = Layer.effect(
 
         // 260603 Red 配置热重载：watch redcode.jsonc 自动触发 MCP 重连
         const mcpDir = yield* InstanceState.directory
-        const cfgPath = path.join(mcpDir, "redcode.jsonc")
+        const cfgPath = path.join(mcpDir, `${profileName()}.jsonc`)
         if (fs.existsSync(cfgPath)) {
           let timer: ReturnType<typeof setTimeout> | null = null
           const reconcile = Effect.fnUntraced(function* () {

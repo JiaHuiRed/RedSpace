@@ -413,7 +413,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
               <div class="reader-weather-main">
                 <span>{readerText(props.feed?.newer ? "context.lastKnownUsage" : "context.currentUsage")}</span>
                 <strong data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}
-                  title={contextValue(context(), catalogState() === "error")}>
+                  data-v2-tooltip={contextValue(context(), catalogState() === "error")}>
                   {weatherTokens(context().window)}
                 </strong>
                 <small>{limit() ? readerText("context.upperLimit", { limit: weatherTokens(context().limit) }) : readerText("context.limitUnavailable")}
@@ -434,7 +434,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                     <For each={trend()}>{(sample) =>
                       <div role="listitem" class="reader-weather-bar" data-compacted={sample.compacted ? "" : undefined}
                         aria-label={numbers.format(sample.tokens) + (sample.compacted ? " · " + readerText("context.afterCompaction") : "")}
-                        title={numbers.format(sample.tokens)}
+                        data-v2-tooltip={numbers.format(sample.tokens)}
                         style={{ "--reader-weather-bar": Math.max(2, sample.tokens / trendMax() * 70) + "%" }}>
                         <span>{weatherTokens(sample.tokens)}</span>
                       </div>
@@ -1357,7 +1357,7 @@ export function ReaderTurnStats(props: {
       )}
       <Show when={cost()}>
         {(buckets) => (
-          <span data-slot="turn-cost" classList={{ "reader-turn-cost--primary": !!props.primary }} title={readerText("turn.cost")}>
+          <span data-slot="turn-cost" classList={{ "reader-turn-cost--primary": !!props.primary }} data-v2-tooltip={readerText("turn.cost")}>
             <Show when={props.primary}><span>{readerText("turn.costHeadline")}</span></Show>
             <strong>{formatter.costBuckets(buckets())}</strong>
           </span>

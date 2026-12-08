@@ -1,3 +1,4 @@
+import { profileDirectory, profileName, setBundledResources } from "@redcode-ai/core/profile"
 import { randomUUID } from "node:crypto"
 import { execFile } from "node:child_process"
 import { EventEmitter } from "node:events"
@@ -85,6 +86,14 @@ const TEST_ONBOARDING = process.env.REDCODE_TEST_ONBOARDING === "1"
 //   契约。桌面主进程里所有会落到真实用户目录或系统集成的写入（sidecar 进程登记、
 //   桌宠登记、redcode:// 协议、开始菜单通知快捷方式）都跟着它关掉，避免开发窗口
 //   或本地打包 exe 覆盖正在使用的桌面实例。显式 home 必须真实可用，见下方 chdir。
+const standalone = app.isPackaged && CHANNEL === "prod"
+setBundledResources(standalone ? join(process.resourcesPath, "redspace") : undefined)
+if (standalone) {
+  // A shell used for source development may still export its config, database and test profile.
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("REDCODE_")) delete process.env[key]
+  }
+}
 const TEST_HOME = process.env.REDCODE_TEST_HOME
 // A trial exe reads the usual projects/providers, but must not become the installed
 // handler for deep links, Windows notifications or the shared desktop pet.
@@ -594,7 +603,7 @@ const main = Effect.gen(function* () {
     onboardingTestRoot
       ? join(onboardingTestRoot, "desktop")
       : TEST_HOME
-        ? join(TEST_HOME, ".redcode", "desktop-profile", appId)
+        ? join(TEST_HOME, profileDirectory(), "desktop-profile", appId)
         : join(app.getPath("appData"), appId),
   )
   if (onboardingTestRoot) app.setPath("sessionData", join(onboardingTestRoot, "session"))
@@ -670,7 +679,7 @@ const main = Effect.gen(function* () {
   preferAppEnv(app.getPath("userData"))
 
   app.on("second-instance", (_event: Event, argv: string[]) => {
-    const urls = argv.filter((arg: string) => arg.startsWith("redcode://"))
+    const urls = argv.filter((arg: string) => arg.startsWith(`${profileName()}://`))
     if (urls.length) {
       logger.log("deep link received via second-instance", { urls })
       emitDeepLinks(urls)
@@ -824,7 +833,7 @@ const main = Effect.gen(function* () {
   //   开发要测深链就带 REDCODE_REGISTER_PROTOCOL=1，此时按 Electron 文档补齐两个参数。
   if (registerDesktop) {
     if (app.isPackaged) {
-      app.setAsDefaultProtocolClient("redcode")
+      app.setAsDefaultProtocolClient(profileName())
     } else if (process.env.REDCODE_REGISTER_PROTOCOL === "1" && process.argv.length >= 2) {
       app.setAsDefaultProtocolClient("redcode", process.execPath, [resolve(process.argv[1]!)])
     }
@@ -862,9 +871,8 @@ const main = Effect.gen(function* () {
   const needsMigration = ((): boolean => {
     if (process.env.REDCODE_DB === ":memory:") return false
 
-    const xdg = process.env.XDG_DATA_HOME
-    const base = xdg && xdg.length > 0 ? xdg : join(homedir(), ".local", "share")
-    return !existsSync(join(base, "redcode", "redcode.db"))
+    const data = join(TEST_HOME ?? homedir(), profileDirectory(), "data")
+    return !existsSync(resolve(data, process.env.REDCODE_DB || `${profileName()}.db`))
   })()
   const port = yield* Effect.gen(function* () {
     const fromEnv = process.env.REDCODE_PORT

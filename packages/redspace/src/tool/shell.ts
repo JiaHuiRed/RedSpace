@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { Effect, Fiber, Stream } from "effect"
 import os from "os"
 import { createWriteStream, mkdirSync, mkdtempSync, openSync, closeSync, renameSync, writeFileSync } from "node:fs"
@@ -976,7 +977,7 @@ export const ShellTool = Tool.define(
         // 260803 Red workspace temp: point ${tmp} at the workspace's own
         // .redcode/temp instead of the global C-drive temp dir
         const instanceCtx = yield* InstanceState.context
-        const tmpDir = path.join(instanceCtx.directory, ".redcode", "temp")
+        const tmpDir = path.join(instanceCtx.directory, profileDirectory(), "temp")
         mkdirSync(tmpDir, { recursive: true })
         const prompt = ShellPrompt.render(name, process.platform, limits, tmpDir)
         log.info("shell tool using shell", { shell })

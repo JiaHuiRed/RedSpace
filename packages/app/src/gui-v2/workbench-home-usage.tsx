@@ -297,7 +297,7 @@ export function WorkbenchUsage(props: {
                   class="workbench-home-icon-button"
                   data-action="home-usage-collapse"
                   aria-label={labels().collapseUsage}
-                  title={labels().collapseUsage}
+                  data-v2-tooltip={labels().collapseUsage}
                   onClick={() => collapse(true)}
                 >
                   −
@@ -361,7 +361,7 @@ export function WorkbenchUsage(props: {
                               <For each={week}>
                                 {(day) => (
                                   <i
-                                    title={`${day.day} · ${number(day.output)} ${labels().tokensOut} · ${day.messages}`}
+                                    data-v2-tooltip={`${day.day} · ${number(day.output)} ${labels().tokensOut} · ${day.messages}`}
                                     data-level={day.level}
                                   />
                                 )}
@@ -413,7 +413,7 @@ export function WorkbenchUsage(props: {
                           {(bar) => (
                             <div
                               class="workbench-home-bar"
-                              title={`${bar.day} · ${compact(bar.total)} ${labels().tokensOut}`}
+                              data-v2-tooltip={`${bar.day} · ${compact(bar.total)} ${labels().tokensOut}`}
                             >
                               <For each={bar.segments.filter((segment) => segment.output > 0)}>
                                 {(segment, index) => {
