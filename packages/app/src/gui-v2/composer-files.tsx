@@ -20,7 +20,9 @@ export type ComposerFile = {
   id: string
   filename: string
   mime: string
-  path: string
+  // 桌面记录指向本会话 .attachments 下的文件；Web 记录没有 path，正文以 dataUrl 随记录走。
+  path?: string
+  dataUrl?: string
   size: number
   source?: "workspace"
 }
@@ -34,7 +36,7 @@ export type ComposerFilesOptions = {
   client?: OpencodeClient
 }
 
-type FailureReason = "size" | "inline" | "unsupported" | "desktop" | "read"
+type FailureReason = "size" | "inline" | "unsupported" | "read"
 
 const partID = /^prt_[0-9A-Za-z]+$/
 
@@ -62,6 +64,45 @@ const PICKER_ACCEPT = ACCEPTED_FILE_TYPES.filter((type) =>
 // 该常量没有跨包导出到 app，镜像同一算式；core 不动。
 const CORE_INLINE_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4)
 
+// Web 没有落盘通道，附件正文只能以 data URL 随记录进出 localStorage。浏览器配额按
+// UTF-16 计（常见 5 MiB），base64 还会放大 4/3，所以整份草稿只保存 1 MiB 原始字节；
+// 超出部分当窗可用、刷新或切换会话不恢复，由界面明确提示，绝不虚报已保存。
+export const MAX_WEB_PERSIST_BYTES = 1 * 1024 * 1024
+
+/** 只留下总量在上限内的 Web 正文；桌面/工作区记录原样保留。 */
+export function boundComposerFiles(files: readonly ComposerFile[]) {
+  let bytes = 0
+  const kept: ComposerFile[] = []
+  let dropped = 0
+  for (const file of files) {
+    if (file.dataUrl === undefined) {
+      kept.push(file)
+      continue
+    }
+    if (bytes + file.size > MAX_WEB_PERSIST_BYTES) {
+      dropped++
+      continue
+    }
+    bytes += file.size
+    kept.push(file)
+  }
+  return { files: kept, dropped }
+}
+
+// data URL 头的 base64 部分只允许标准字母表；size 与解码字节严格对齐，
+// 防止手改存储放大配额或把声明 mime 与正文脱节。
+function validDataUrl(value: unknown, mime: string, size: number) {
+  if (typeof value !== "string") return
+  const comma = value.indexOf(",")
+  if (comma < 0) return
+  if (value.slice(0, comma) !== `data:${mime};base64`) return
+  const payload = value.slice(comma + 1)
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) return
+  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0
+  if (Math.floor((payload.length * 3) / 4) - padding !== size) return
+  return value
+}
+
 const text = {
   en: {
     attach: "Attach files",
@@ -74,8 +115,9 @@ const text = {
     tooLarge: `Each attachment must be ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB or smaller.`,
     inline: `JPEG, GIF, WebP, and PDF files over ${CORE_INLINE_BYTES / (1024 * 1024)} MiB are not inlined. Use PNG or a smaller file.`,
     unsupported: "Only images, text, and PDF files can be attached.",
-    desktop: "Attaching files is available in the desktop app only.",
     unreadable: "Couldn't read or save this file.",
+    windowOnly: (count: number) =>
+      `${count} attached file${count === 1 ? "" : "s"} can't be saved in this browser; reloading or switching sessions will lose ${count === 1 ? "it" : "them"}. You can still send ${count === 1 ? "it" : "them"} from this window.`,
     partial: (failed: number, total: number) => `${failed} of ${total} files were not attached.`,
   },
   zh: {
@@ -89,8 +131,9 @@ const text = {
     tooLarge: `单个附件不能超过 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB。`,
     inline: `超过 ${CORE_INLINE_BYTES / (1024 * 1024)} MiB 的非 PNG 图片或 PDF 不会内联，请改用 PNG 或更小的文件。`,
     unsupported: "仅支持图片、文本和 PDF 附件。",
-    desktop: "仅桌面版支持添加附件。",
     unreadable: "无法读取或保存这个文件。",
+    windowOnly: (count: number) =>
+      `${count} 个附件无法保存在浏览器本地，刷新或切换会话后会丢失；本次仍可从当前窗口发送。`,
     partial: (failed: number, total: number) => `${total} 个文件中有 ${failed} 个未能添加。`,
   },
   ja: {
@@ -104,8 +147,9 @@ const text = {
     tooLarge: `添付は 1 件 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB までです。`,
     inline: `${CORE_INLINE_BYTES / (1024 * 1024)} MiB を超える PNG 以外の画像や PDF はインライン化されません。PNG か小さいファイルを使ってください。`,
     unsupported: "画像・テキスト・PDF のみ添付できます。",
-    desktop: "ファイルの添付はデスクトップ版でのみ利用できます。",
     unreadable: "このファイルを読み込むか保存できませんでした。",
+    windowOnly: (count: number) =>
+      `${count} 件の添付はブラウザに保存できず、再読み込みやセッション切り替えで失われます。このウィンドウからは送信できます。`,
     partial: (failed: number, total: number) => `${total} 件中 ${failed} 件を添付できませんでした。`,
   },
 }[guiV2Locale]
@@ -134,8 +178,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * 恢复校验：持久化里只允许本会话 .attachments 下的小记录（id/文件名/mime/路径/大小），
- * 绝不恢复 data URL。调用方传 JSON 原文或已解析值都可以；非法项逐条丢弃而不是整份作废。
+ * 恢复校验：桌面记录只允许本会话 .attachments 下的小记录（id/文件名/mime/路径/大小），
+ * 即使记录里夹带 dataUrl 也剥掉；Web 记录的正文必须是与声明 mime/大小严格对齐的
+ * data URL。调用方传 JSON 原文或已解析值都可以；非法项逐条丢弃而不是整份作废。
  */
 function workspacePathInside(path: string, directory: string) {
   const root = comparablePath(directory)
@@ -163,19 +208,36 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
   for (const item of input) {
     if (files.length >= MAX_PROMPT_ATTACHMENTS) break
     if (!isRecord(item)) continue
-    const { id, filename, mime, path, size, source } = item
+    const { id, filename, mime, path, size, source, dataUrl } = item
     if (typeof id !== "string" || !partID.test(id) || ids.has(id)) continue
     if (typeof filename !== "string" || !filename.trim()) continue
     if (typeof mime !== "string" || !SUPPORTED_MIMES.has(mime)) continue
-    if (typeof path !== "string") continue
-    if (source === "workspace") {
-      if (size !== 0 || mime !== "text/plain" || !workspacePathInside(path, directory)) continue
-    } else if (source !== undefined || !attachmentPathInside(path, directory)) continue
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) continue
+    if (source === "workspace") {
+      if (size !== 0 || mime !== "text/plain" || typeof path !== "string" || !workspacePathInside(path, directory))
+        continue
+      if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
+      ids.add(id)
+      bytes += size
+      files.push({ id, filename, mime, path, size, source })
+      continue
+    }
+    if (source !== undefined) continue
+    if (typeof path === "string" && attachmentPathInside(path, directory)) {
+      // 桌面记录以磁盘文件为准；历史或手改记录里的 dataUrl 不予恢复。
+      if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
+      ids.add(id)
+      bytes += size
+      files.push({ id, filename, mime, path, size })
+      continue
+    }
+    // Web 记录没有落盘路径，正文就是记录里的 data URL；mime 与字节数必须对得上。
+    const body = validDataUrl(dataUrl, mime, size)
+    if (!body) continue
     if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
     ids.add(id)
     bytes += size
-    files.push({ id, filename, mime, path, size, ...(source === "workspace" ? { source } : {}) })
+    files.push({ id, filename, mime, dataUrl: body, size })
   }
   return files
 }
@@ -184,8 +246,11 @@ function restore(options: ComposerFilesOptions) {
   return readComposerFiles(readDraftValue(options.storageKey), options.directory)
 }
 
+// 只把总量在上限内的 Web 正文写进存储；其余记录当窗可用，返回无法恢复的件数。
 function persist(storageKey: string, files: readonly ComposerFile[]) {
-  writeDraftValue(storageKey, files.length ? JSON.stringify(files) : "", true)
+  const { files: kept, dropped } = boundComposerFiles(files)
+  const saved = writeDraftValue(storageKey, kept.length ? JSON.stringify(kept) : "", true)
+  return dropped + (saved ? 0 : kept.length)
 }
 
 function fileExtension(file: File, mime: string) {
@@ -198,21 +263,28 @@ function diskName(id: string, file: File, mime: string) {
   return `${id}.${fileExtension(file, mime)}`
 }
 
+// Web 附件正文以 data URL 随记录走；重写前缀，避免 FileReader 用浏览器嗅探出的 mime
+// 与这里校验过的 mime 不一致。
+function readDataUrl(file: File, mime: string) {
+  return new Promise<string>((resolve) => {
+    const reader = new FileReader()
+    reader.addEventListener("error", () => resolve(""))
+    reader.addEventListener("load", () => {
+      const value = typeof reader.result === "string" ? reader.result : ""
+      const comma = value.indexOf(",")
+      resolve(comma < 0 ? "" : `data:${mime};base64,${value.slice(comma + 1)}`)
+    })
+    reader.readAsDataURL(file)
+  })
+}
+
 function failureMessage(reason: FailureReason, failed: number, total: number) {
   const detail =
-    reason === "size"
-      ? text.tooLarge
-      : reason === "inline"
-        ? text.inline
-        : reason === "desktop"
-          ? text.desktop
-          : reason === "unsupported"
-            ? text.unsupported
-            : text.unreadable
+    reason === "size" ? text.tooLarge : reason === "inline" ? text.inline : reason === "unsupported" ? text.unsupported : text.unreadable
   return failed < total ? `${text.partial(failed, total)} ${detail}` : detail
 }
 
-const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "desktop", "unsupported", "read"]
+const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "unsupported", "read"]
 
 function pickFailure(current: FailureReason | undefined, next: FailureReason) {
   if (!current) return next
@@ -223,6 +295,8 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   const [files, setFiles] = createSignal<readonly ComposerFile[]>(restore(options))
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  // 无法持久化的附件件数：只在界面提示刷新会丢，不阻止当窗发送，也不虚报已保存。
+  const [unsaved, setUnsaved] = createSignal(0)
   const localImages = new Map<string, Blob>()
   // replace/remove 是显式的新稿边界；旧 add 的迟到结果不得混进新稿。
   let generation = 0
@@ -253,9 +327,13 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     }
   }
 
+  // 列表与存储一起落地：persist 返回无法恢复的件数，界面据此报刷新会丢的部分。
+  function commit(next: readonly ComposerFile[]) {
+    setFiles(next)
+    setUnsaved(persist(options.storageKey, next))
+  }
+
   async function attach(file: File, forGeneration: number): Promise<FailureReason | undefined> {
-    const writeAttachment = options.writeAttachment
-    if (!writeAttachment) return "desktop"
     if (isArchiveFile(file)) return "unsupported"
     if (!reserve(file.size)) return "size"
 
@@ -263,24 +341,34 @@ export function createComposerFiles(options: ComposerFilesOptions) {
       const mime = await attachmentMime(file)
       if (forGeneration !== generation) return
       if (!mime || !SUPPORTED_MIMES.has(mime)) return "unsupported"
+      const writeAttachment = options.writeAttachment
       // 与 core 的 oversizedNonPng / 二进制读盘闸门一致：PNG 与文本不受这条线影响。
-      if (file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain") return "inline"
+      // Web 走 data URL 直传，core 没有对应读盘闸门，因此这条只约束桌面落盘分支。
+      if (writeAttachment && file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain")
+        return "inline"
 
       const id = Identifier.ascending("part")
       // 截图/部分拖入的 File 可能没有名字；记录需要一个可展示、可持久化的名字。
       const filename = file.name.trim() || `attachment.${fileExtension(file, mime)}`
-      const data = new Uint8Array(await file.arrayBuffer())
-      if (forGeneration !== generation) return
 
-      const path = await writeAttachment(options.directory, diskName(id, file, mime), data)
-      if (forGeneration !== generation) return
-      // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
-      if (!attachmentPathInside(path, options.directory)) return "read"
+      if (writeAttachment) {
+        const data = new Uint8Array(await file.arrayBuffer())
+        if (forGeneration !== generation) return
+        const path = await writeAttachment(options.directory, diskName(id, file, mime), data)
+        if (forGeneration !== generation) return
+        // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
+        if (!attachmentPathInside(path, options.directory)) return "read"
+        if (mime.startsWith("image/")) localImages.set(id, file.slice(0, file.size, mime))
+        commit([...files(), { id, filename, mime, path, size: file.size }])
+        return
+      }
 
+      // Web：没有落盘通道，正文只能作为 data URL 进请求；空间不足时仍留在内存里可发送。
+      const dataUrl = await readDataUrl(file, mime)
+      if (forGeneration !== generation) return
+      if (!dataUrl) return "read"
       if (mime.startsWith("image/")) localImages.set(id, file.slice(0, file.size, mime))
-      const next = [...files(), { id, filename, mime, path, size: file.size }]
-      setFiles(next)
-      persist(options.storageKey, next)
+      commit([...files(), { id, filename, mime, dataUrl, size: file.size }])
     } catch {
       return "read"
     } finally {
@@ -294,12 +382,10 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     if (disposed || !workspacePathInside(entry.path, options.directory) || entry.mime !== "text/plain") return
     const existing = files()
     if (existing.some((file) => file.path === entry.path) || existing.length >= MAX_PROMPT_ATTACHMENTS) return
-    const next = [
+    commit([
       ...existing,
       { id: Identifier.ascending("part"), filename: entry.filename, mime: entry.mime, path: entry.path, size: 0, source: "workspace" as const },
-    ]
-    setFiles(next)
-    persist(options.storageKey, next)
+    ])
   }
 
   async function add(selection: File[]): Promise<void> {
@@ -329,7 +415,17 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   async function readImage(file: ComposerFile, signal: AbortSignal) {
     const local = localImages.get(file.id)
     if (local) return local
-    if (!options.client || !attachmentPathInside(file.path, options.directory)) return
+    if (file.dataUrl) {
+      // Web 记录自带正文；与落盘读取同一条 10 MiB 上限，解码前先看 base64 长度。
+      if (file.dataUrl.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 128) return
+      const comma = file.dataUrl.indexOf(",")
+      if (comma < 0) return
+      const decoded = atob(file.dataUrl.slice(comma + 1))
+      const bytes = new Uint8Array(decoded.length)
+      for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i)
+      return new Blob([bytes], { type: file.mime })
+    }
+    if (!options.client || !file.path || !attachmentPathInside(file.path, options.directory)) return
     const path = `.attachments/${file.path.split(/[\\/]/).at(-1)}`
     const { data } = await options.client.file.read(
       { directory: options.directory, path },
@@ -348,8 +444,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     const next = current.filter((file) => file.id !== id)
     if (next.length === current.length) return
     localImages.delete(id)
-    setFiles(next)
-    persist(options.storageKey, next)
+    commit(next)
   }
 
   function replace(next: readonly ComposerFile[]) {
@@ -358,8 +453,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     for (const id of localImages.keys()) {
       if (!next.some((file) => file.id === id)) localImages.delete(id)
     }
-    setFiles([...next])
-    persist(options.storageKey, next)
+    commit(next)
     setError(undefined)
   }
 
@@ -375,7 +469,18 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // 组件卸载即失效旧 generation；无 owner 的场景（测试/缓存实例）由调用方显式 dispose()。
   if (getOwner()) onCleanup(dispose)
 
-  return { files, busy, error, add, attachPath, remove, replace, readImage, dispose }
+  return {
+    files,
+    busy,
+    error,
+    warning: () => (unsaved() > 0 ? text.windowOnly(unsaved()) : undefined),
+    add,
+    attachPath,
+    remove,
+    replace,
+    readImage,
+    dispose,
+  }
 }
 
 function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof createComposerFiles>["readImage"] }) {
@@ -520,6 +625,13 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
       <Show when={props.files.error()}>
         {(message) => (
           <p class="composer-files-error" data-slot="attachment-error" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+      <Show when={props.files.warning()}>
+        {(message) => (
+          <p class="composer-files-warning" data-slot="attachment-warning" role="status">
             {message()}
           </p>
         )}

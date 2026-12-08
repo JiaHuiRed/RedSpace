@@ -5,10 +5,12 @@ import { render } from "solid-js/web"
 import {
   ComposerFilesButton,
   createComposerFiles,
+  MAX_WEB_PERSIST_BYTES,
   readComposerFiles,
   type ComposerFile,
   type WriteAttachment,
 } from "./composer-files"
+import { readDraftValue } from "./draft-storage"
 
 const directory = "D:/gui-v2-composer-test"
 const storageKey = "RedCode.gui-v2.test.composer-files"
@@ -378,4 +380,127 @@ test("pending work and selection errors are visible in the panel", async () => {
   await store.add([file("blob.bin", "", 16, 0)])
   await waitFor(() => !!document.querySelector('[data-slot="attachment-error"]'))
   expect(document.querySelector('[data-slot="attachment-error"]')!.textContent).toBeTruthy()
+})
+
+function webPng(size = 4) {
+  return new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4].slice(0, size))], "screen.png", {
+    type: "image/png",
+  })
+}
+
+// Web 没有 writer：附件正文应以 data URL 记录，不是 .attachments 路径。
+test("web attachments carry a validated data URL and survive a fresh store", async () => {
+  const store = createComposerFiles({ directory, storageKey })
+  await store.add([webPng(), file("note.txt", "text/plain"), file("doc.pdf", "application/pdf")])
+
+  expect(store.error()).toBeUndefined()
+  const [png, txt, pdf] = store.files()
+  expect(png.path).toBeUndefined()
+  expect(png.dataUrl).toStartWith("data:image/png;base64,")
+  expect(txt.dataUrl).toStartWith("data:text/plain;base64,")
+  expect(pdf.dataUrl).toStartWith("data:application/pdf;base64,")
+  expect([png.size, txt.size, pdf.size]).toEqual([4, 8, 8])
+  expect(store.warning()).toBeUndefined()
+
+  const raw = localStorage.getItem(storageKey)!
+  expect(raw).toContain("data:image/png;base64,")
+  expect(raw).not.toContain(".attachments")
+
+  const reopened = createComposerFiles({ directory, storageKey })
+  expect(reopened.files()).toEqual(store.files())
+
+  // 声明 mime 与 data URL 头不一致、或 size 与解码字节对不上的记录不能借存储注入。
+  expect(
+    readComposerFiles(
+      [{ id: "prt_web1", filename: "screen.png", mime: "image/png", size: 8, dataUrl: "data:image/jpeg;base64,iVBORw0KGgo=" }],
+      directory,
+    ),
+  ).toEqual([])
+  expect(
+    readComposerFiles(
+      [{ id: "prt_web2", filename: "screen.png", mime: "image/png", size: 4, dataUrl: "data:image/png;base64,iVBORw0KGgo=" }],
+      directory,
+    ),
+  ).toEqual([])
+  expect(
+    readComposerFiles([{ id: "prt_web3", filename: "screen.png", mime: "image/png", size: 4 }], directory),
+  ).toEqual([])
+})
+
+test("web archives stay rejected without a writer", async () => {
+  const store = createComposerFiles({ directory, storageKey })
+  await store.add([file("bundle.zip", "application/zip")])
+  expect(store.files()).toHaveLength(0)
+  expect(store.error()).toBeTruthy()
+
+  await store.add([file("renamed.txt", "text/plain", 8)])
+  expect(store.files()).toHaveLength(1)
+})
+
+test("web attachments over the save budget stay usable with a session-switch warning", async () => {
+  const store = createComposerFiles({ directory, storageKey })
+  await store.add([webPng(), file("huge.png", "image/png", MAX_WEB_PERSIST_BYTES + 1)])
+
+  // 小附件可恢复，大附件只在当前窗口；不能只留缺失列表，也不能虚报已保存。
+  expect(store.files()).toHaveLength(2)
+  expect(store.warning()).toBeTruthy()
+  expect(store.warning()).toContain("1")
+  const persisted = JSON.parse(localStorage.getItem(storageKey)!) as ComposerFile[]
+  expect(persisted.map((item) => item.filename)).toEqual(["screen.png"])
+  expect(persisted[0]?.dataUrl).toBe(store.files()[0]?.dataUrl)
+
+  cleanups.push(render(() => <ComposerFilesButton files={store} />, document.body))
+  await waitFor(() => !!document.querySelector('[data-slot="attachment-warning"]'))
+  expect(document.querySelector('[data-slot="attachment-warning"]')!.textContent).toContain("switch")
+
+  // 大附件仍在内存里可发送；移除后提示随列表一起消失。
+  const huge = store.files()[1]!
+  expect(huge.dataUrl).toStartWith("data:image/png;base64,")
+  store.remove(huge.id)
+  expect(store.warning()).toBeUndefined()
+  await waitFor(() => !document.querySelector('[data-slot="attachment-warning"]'))
+})
+
+test("a blocked localStorage keeps the web attachment for this window and says so", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!
+  const storage = localStorage
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: () => {
+        throw new DOMException("storage full", "QuotaExceededError")
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+      key: (index: number) => storage.key(index),
+      get length() {
+        return storage.length
+      },
+    },
+  })
+  try {
+    const store = createComposerFiles({ directory, storageKey })
+    await store.add([webPng()])
+    expect(store.files()).toHaveLength(1)
+    expect(store.files()[0]?.dataUrl).toStartWith("data:image/png;base64,")
+    expect(store.warning()).toBeTruthy()
+    // 当窗可从 volatile 草稿恢复，但这不是持久保存。
+    expect(readComposerFiles(readDraftValue(storageKey), directory)).toHaveLength(1)
+    expect(storage.getItem(storageKey)).toBeNull()
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", original)
+  }
+})
+
+test("a restored web image builds its thumbnail from the stored data URL", async () => {
+  const store = createComposerFiles({ directory, storageKey })
+  await store.add([webPng(8)])
+  const saved = [...store.files()]
+  store.dispose()
+
+  const reopened = createComposerFiles({ directory, storageKey })
+  expect(reopened.files()).toEqual(saved)
+  cleanups.push(reopened.dispose, render(() => <ComposerFilesButton files={reopened} />, document.body))
+  await waitFor(() => !!document.querySelector(".composer-files-thumbnail img"))
+  expect(document.querySelector(".composer-files-thumbnail img")!.getAttribute("src")).toStartWith("blob:")
 })

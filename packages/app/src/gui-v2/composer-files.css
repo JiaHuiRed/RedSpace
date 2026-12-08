@@ -160,3 +160,13 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+/* 附件已加入但当窗不可持久：刷新会丢，用警示色与错误区分开。 */
+.composer-files-warning {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--v2-state-fg-warning);
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

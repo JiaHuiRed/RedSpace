@@ -3691,3 +3691,62 @@ test("a failed fork reports it and stays in the current session", async () => {
     view.dispose()
   }
 })
+
+// Web 没有 writeAttachment：粘贴的图片/PDF 以 data URL 记录，小附件可换实例恢复并原样进请求。
+test("web paste restores small image and PDF attachments and sends them as data URLs", async () => {
+  resetReaderStorage()
+  const { client, prompts } = sendClient({})
+  const filesKey = `${readerDraftKey(serverKey, directory, sessionID)}:files`
+  const pasted = [
+    new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "screen.png", { type: "image/png" }),
+    new File([new Uint8Array([37, 80, 68, 70])], "doc.pdf", { type: "application/pdf" }),
+  ]
+  const paste = (field: HTMLTextAreaElement) => {
+    const event = new Event("paste", { bubbles: true, cancelable: true })
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        files: pasted,
+        items: pasted.map((file) => ({ kind: "file", getAsFile: () => file })),
+        getData: () => "",
+      },
+    })
+    field.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  const first = await mount(fakeFeed({ rows }), client)
+  try {
+    expect(paste(draftField(first.root))).toBe(true)
+    await waitFor(() => first.root.querySelectorAll('[data-slot="attachment"]').length === 2, "web attachments")
+    expect(localStorage.getItem(filesKey)).toContain("data:image/png;base64,")
+    expect(localStorage.getItem(filesKey)).toContain("data:application/pdf;base64,")
+    expect(first.root.querySelector('[data-slot="attachment-warning"]')).toBeNull()
+  } finally {
+    first.dispose()
+  }
+
+  const second = await mount(fakeFeed({ rows }), client)
+  try {
+    // 小附件刷新后恢复；缩略图从 data URL 直接解码。
+    expect(second.root.textContent).toContain("screen.png")
+    expect(second.root.textContent).toContain("doc.pdf")
+    await waitFor(
+      () => !!second.root.querySelector('[data-action="preview-attachment"] img[src^="blob:"]'),
+      "web image thumbnail",
+    )
+    typeDraft(second.root, "see attachments")
+    sendButton(second.root).click()
+    await waitFor(() => prompts.length === 1, "web files sent")
+    const parts = prompts[0]!.parts
+    expect(parts.find((part) => part.type === "text")?.text).toBe("see attachments")
+    const files = parts.filter((part) => part.type === "file")
+    expect(files.map((part) => part.filename)).toEqual(["screen.png", "doc.pdf"])
+    expect(files[0]!.url).toStartWith("data:image/png;base64,")
+    expect(files[1]!.url).toStartWith("data:application/pdf;base64,")
+    // 发送即清附件槽，未确认槽由 service 契约另行覆盖。
+    expect(localStorage.getItem(filesKey)).toBeNull()
+  } finally {
+    second.dispose()
+    resetReaderStorage()
+  }
+})

@@ -79,7 +79,13 @@ import {
   type StoredSend,
 } from "./session-draft"
 import { readPersistedDraftValue } from "./draft-storage"
-import { ComposerFilesButton, createComposerFiles, readComposerFiles, type WriteAttachment } from "./composer-files"
+import {
+  boundComposerFiles,
+  ComposerFilesButton,
+  createComposerFiles,
+  readComposerFiles,
+  type WriteAttachment,
+} from "./composer-files"
 import { setSessionArchived } from "./session-archive"
 import {
   isTypingKey,
@@ -279,13 +285,13 @@ function sendParts(attempt: SendAttempt, directory: string) {
   return [
     ...(attempt.text.trim() ? [{ id: attempt.partID, type: "text" as const, text: attempt.text }] : []),
     ...buildContextParts((attempt.comments ?? []).map(commentContext), directory),
-    ...(attempt.files ?? []).map((file) => ({
-      id: file.id,
-      type: "file" as const,
-      mime: file.mime,
-      filename: file.filename,
-      url: `file://${encodeFilePath(file.path)}`,
-    })),
+    // 桌面附件有 .attachments 路径，服务端按 file:// 读；Web 附件带着 data URL，
+    // 服务端 prompt 已有 data: 分支（text/plain 解码成合成文本，其余交给 provider）。
+    ...(attempt.files ?? []).flatMap((file) => {
+      const url = file.path ? `file://${encodeFilePath(file.path)}` : file.dataUrl
+      if (!url) return []
+      return [{ id: file.id, type: "file" as const, mime: file.mime, filename: file.filename, url }]
+    }),
   ]
 }
 
@@ -957,10 +963,13 @@ export function SessionReader(props: SessionReaderProps) {
     return ++draftVersion
   }
 
+  function draftCleared() {
+    return !!draftElement && !draftElement.value && !attachments.files().length && !attachments.busy() && !hasNotes()
+  }
+
   function restoreIntoDraft(attempt: SendAttempt) {
-    if (!draftElement || draftElement.value || attachments.files().length || attachments.busy() || hasNotes())
-      return false
-    draftElement.value = attempt.text
+    if (!draftCleared()) return false
+    draftElement!.value = attempt.text
     draftVersion++
     setHasText(!!attempt.text.trim())
     if (attempt.files?.length) attachments.replace(attempt.files)
@@ -980,12 +989,18 @@ export function SessionReader(props: SessionReaderProps) {
     )
   }
 
+  // 先清未确认槽再写回草稿槽：Web data URL 在两槽各留一份会翻倍占 localStorage。
+  function recoverAttempt(attempt: SendAttempt) {
+    if (!draftCleared()) return false
+    clearUnconfirmed(attempt)
+    return restoreIntoDraft(attempt)
+  }
+
   function recoverUnconfirmed() {
     const stored = unconfirmed()
     if (!stored || sending()) return
     // 取回不得覆盖已经写下的下一稿；按钮禁用之外再守一次。
-    if (!restoreIntoDraft(stored)) return
-    clearUnconfirmed(stored)
+    if (!recoverAttempt(stored)) return
     setSendError(null)
   }
 
@@ -1391,15 +1406,21 @@ export function SessionReader(props: SessionReaderProps) {
     const targetFilesKey = `${targetDraftKey}:files`
     const moveText = next.trim().length > 0 && !readDraft(targetDraftKey)
     const nextFiles = attachments.files()
-    const moveFiles = nextFiles.length > 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
+    const restorable = boundComposerFiles(nextFiles)
+    const moveFiles =
+      nextFiles.length > 0 && restorable.dropped === 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
     if (moveText && writeDraft(targetDraftKey, next, false)) {
       writeDraft(draftKey, "")
       draft = ""
       draftDirty = false
       clearDraftTimer()
     }
-    if (moveFiles && writeDraftFiles(targetFilesKey, nextFiles, false)) {
-      attachments.replace([])
+    if (moveFiles) {
+      // 源槽和目标槽存的是同一份 data URL；先撤源槽再写目标，避免两份同时占配额。
+      // 目标写失败时把可恢复的那部分写回源槽，绝不把附件列表搬成缺件的半份。
+      writeDraftFiles(attachmentsKey, [], false)
+      if (writeDraftFiles(targetFilesKey, restorable.files, false)) attachments.replace([])
+      else writeDraftFiles(attachmentsKey, restorable.files, true)
     }
     props.draft?.onCreated(target)
   }
@@ -1573,9 +1594,7 @@ export function SessionReader(props: SessionReaderProps) {
           setUnconfirmed(failed)
         }
         if (disposed) return
-        if (draftVersion === input.version && restoreIntoDraft(input.attempt)) {
-          clearUnconfirmed(input.attempt)
-        }
+        if (draftVersion === input.version) recoverAttempt(input.attempt)
         setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
         return
       }
@@ -1652,9 +1671,7 @@ export function SessionReader(props: SessionReaderProps) {
         }
         // 后台旧 reader 的失败不写回新草稿；只有本实例、没有新稿时才取回。
         if (disposed) return
-        if (draftVersion === input.version && restoreIntoDraft(input.attempt)) {
-          clearUnconfirmed(input.attempt)
-        }
+        if (draftVersion === input.version) recoverAttempt(input.attempt)
         setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
         return
       }
@@ -1952,12 +1969,14 @@ export function SessionReader(props: SessionReaderProps) {
     }
     // Soul 与模型/代理一样在点击这一刻冻结；create 往返期间改选择不能改写本次首发。
     const soulAtSend = props.draft ? soul() : undefined
+    const wasReverted = !!revertPoint()
+    // 先清附件槽再写未确认槽：Web 附件的 data URL 同源复制两份会翻倍占 localStorage，
+    // 而 attempt 已在内存里握着正文，清空附件槽不影响本次发送。
+    const version = takeDraft()
     const pending: UnconfirmedSend = { ...attempt, status: "pending" }
     const persisted = writeUnconfirmed(unconfirmedKey, pending)
     setUnconfirmed(pending)
     if (bucket && persisted) notifyDraftChange(bucket)
-    const wasReverted = !!revertPoint()
-    const version = takeDraft()
 
     inFlight = true
     setSending(true)
@@ -2506,10 +2525,11 @@ export function SessionReader(props: SessionReaderProps) {
         <div
           class="session-reader-composer"
           onDragOver={(e) => {
-            if (props.writeAttachment && e.dataTransfer?.types.includes("Files")) e.preventDefault()
+            // 桌面与 Web 都接收文件：桌面落盘、Web 读成 data URL；归档文件在选择时仍拒绝。
+            if (e.dataTransfer?.types.includes("Files")) e.preventDefault()
           }}
           onDrop={(e) => {
-            if (!props.writeAttachment || !e.dataTransfer?.files.length) return
+            if (!e.dataTransfer?.files.length) return
             e.preventDefault()
             void attachments.add(Array.from(e.dataTransfer.files))
           }}
@@ -2557,7 +2577,7 @@ export function SessionReader(props: SessionReaderProps) {
             rows={3}
             value={draft}
             onPaste={(e) => {
-              if (!props.writeAttachment || !e.clipboardData) return
+              if (!e.clipboardData) return
               const { files, text } = classifyClipboard(e.clipboardData)
               if (!files.length) return
               e.preventDefault()
@@ -2610,9 +2630,8 @@ export function SessionReader(props: SessionReaderProps) {
             />
           </Show>
           <div class="session-reader-compose-actions">
-            <Show when={props.writeAttachment || attachments.files().length || attachments.error()}>
-              <ComposerFilesButton files={attachments} canPick={!!props.writeAttachment} />
-            </Show>
+            {/* 桌面走落盘 .attachments，Web 走内存 data URL；两种通道都由 composer-files 自己判断。 */}
+            <ComposerFilesButton files={attachments} />
             <Show when={props.mode === "code" && !props.homeContext && !liveSessionID && !prepared()}>{soulPicker()}</Show>
             <SessionModelPicker
               client={props.client}

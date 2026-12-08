@@ -1,7 +1,7 @@
 import { readReviewComments, type ReviewComment } from "./review-comments"
 import { pathKey } from "@/utils/path-key"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
-import { readComposerFiles, type ComposerFile } from "./composer-files"
+import { boundComposerFiles, readComposerFiles, type ComposerFile } from "./composer-files"
 
 // V2 新建会话在真实首发前只是本地草稿：
 // - 路由用 `new` 占位，不建服务端会话；
@@ -67,8 +67,12 @@ export function readDraftFiles(key: string, directory: string): ComposerFile[] {
   return readComposerFiles(readDraftValue(key), directory)
 }
 
+// 换桶搬运是原子的：只要有一件 Web 正文超过有界保存上限，就整份不写、返回 false，
+// 让调用方保留原稿；绝不把附件列表搬成缺件的半份。
 export function writeDraftFiles(key: string, files: readonly ComposerFile[], fallback = true) {
-  return writeDraftValue(key, files.length ? JSON.stringify(files) : "", fallback)
+  const { files: kept, dropped } = boundComposerFiles(files)
+  if (dropped > 0) return false
+  return writeDraftValue(key, kept.length ? JSON.stringify(kept) : "", fallback)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,8 +106,12 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
 export function writeStoredSend(key: string, value: StoredSend | undefined) {
   try {
     if (typeof localStorage === "undefined") return false
-    if (value) localStorage.setItem(key, JSON.stringify(value))
-    else localStorage.removeItem(key)
+    if (value) {
+      // 未确认槽也是 localStorage：超过有界保存上限的 data URL 一律不写，
+      // 保持内存副本用于当窗发送，返回 false 让调用方按“未持久化”处理。
+      if (boundComposerFiles(value.files ?? []).dropped > 0) return false
+      localStorage.setItem(key, JSON.stringify(value))
+    } else localStorage.removeItem(key)
     return true
   } catch {
     // 存储失败只影响刷新取回，不影响本次发送。
