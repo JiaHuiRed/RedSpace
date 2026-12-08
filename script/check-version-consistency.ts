@@ -46,7 +46,13 @@ const VERSIONED_PACKAGES = [
 const readmeZH = read("README.md")
 const readmeEN = read("README.en.md")
 const changelog = read("CHANGELOG.md")
-const html = read("packages/desktop/src/renderer/index.html")
+
+// GUI 入口不是固定文件名（V1 的 index.html 已退役，现由 rendererEntry() 决定）。
+// 从 desktop 源码取入口名而不是 import 桌面包：script/ 的类型检查不该把 electron 侧代码拖进来。
+// 取不到入口名时下面会明确报错，不会像写死路径那样静默失败。
+const guiEntry = /return\s+"([^"]+\.html)"/.exec(read("packages/desktop/src/main/renderer-url.ts"))?.[1]
+const guiHtml = guiEntry ? read(`packages/desktop/src/renderer/${guiEntry}`) : ""
+const guiBadgeOk = guiHtml.includes("__RC_VERSION__") || guiHtml.includes(`v${version}`)
 
 const mismatched = VERSIONED_PACKAGES.map((file) => ({ file, v: extractPkgVersion(file) })).filter(
   (p) => p.v !== version,
@@ -76,8 +82,14 @@ const checks = [
   {
     // __RC_VERSION__ 占位符 = 构建时自动注入，永远跟随 package.json，视为一致
     name: "GUI 标题栏徽章",
-    ok: html.includes("__RC_VERSION__") || html.includes(`v${version}`),
-    detail: version,
+    ok: guiBadgeOk,
+    detail: !guiEntry
+      ? "renderer-url.ts 里找不到入口 html"
+      : guiHtml
+        ? guiBadgeOk
+          ? version
+          : `${guiEntry} 无 __RC_VERSION__`
+        : `缺 packages/desktop/src/renderer/${guiEntry}`,
   },
 ]
 
