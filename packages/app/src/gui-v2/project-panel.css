@@ -703,3 +703,26 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.gui-v2-project-close {
+  display: grid;
+  flex: none;
+  align-self: center;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+}
+
+.gui-v2-project-close:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-project-close:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}

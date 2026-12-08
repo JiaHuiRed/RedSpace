@@ -8,6 +8,7 @@ import type {
   ToolPart,
 } from "@redcode-ai/sdk/v2/client"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { Icon } from "@redcode-ai/ui/icon"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js"
 import {
@@ -80,6 +81,7 @@ export type ReaderCapsulesProps = {
   busy?: boolean
   /** 打开已有文件审查面板；没有会话摘要或回调时按钮禁用。 */
   onReview?: () => void
+  reviewOpen?: boolean
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
   /** 轮次页的全会话搜索：传入后「轮次」标签顶部出现搜索面板，命中交给 reader 定位。 */
@@ -561,7 +563,10 @@ function InsightRow(props: {
       }
     >
       <details class="reader-insight" classList={{ "reader-insight--primary": !!props.primary }}>
-        <summary>{summary()}</summary>
+        <summary>
+          <span class="reader-insight-chevron" aria-hidden="true"><Icon name="chevron-right" size="small" /></span>
+          {summary()}
+        </summary>
         <div class="reader-insight-details">{props.details}</div>
       </details>
     </Show>
@@ -674,6 +679,11 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const [plugins, setPlugins] = createSignal<readonly string[]>()
   const [statusState, setStatusState] = createSignal<"idle" | "loading" | "ready">("idle")
   let root: HTMLElement | undefined
+  let entryButton: HTMLButtonElement | undefined
+  function collapse() {
+    setOpen(false)
+    entryButton?.focus({ preventScroll: true })
+  }
   let disposed = false
   let childrenLoading = false
   let childrenAt = 0
@@ -1016,9 +1026,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
           class="reader-capsule-action"
           data-action="review-changes"
           disabled={!props.onReview}
+          aria-expanded={!!props.reviewOpen}
           onClick={() => props.onReview?.()}
         >
-          {readerText("review.open")}
+          {readerText(props.reviewOpen ? "review.close" : "review.open")}
         </button>
       </Show>
     </div>
@@ -1249,11 +1260,19 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       data-open={open() ? "true" : "false"}
       aria-label={readerText("capsules.label")}
       ref={root}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !open()) return
+        event.preventDefault()
+        event.stopPropagation()
+        collapse()
+      }}
     >
       <button
         type="button"
+        ref={entryButton}
         class="reader-capsules-entry"
         data-action="open-capsules"
+        aria-expanded={open()}
         aria-label={readerText("capsules.open")}
         {...entryTip.trigger}
         onClick={() => setOpen(true)}
@@ -1262,10 +1281,11 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
           ▤
         </span>
         <span>{readerText("capsules.label")}</span>
+        <Icon name="chevron-down" size="small" />
       </button>
       {entryTip.tooltip()}
       <Show when={open()}>
-        <section class="reader-capsules-panel" data-slot="capsules-panel">
+        <section class="reader-capsules-panel" data-slot="capsules-panel" data-view={tab()}>
           <header class="reader-capsules-bar">
             <div class="reader-capsules-tabs" role="tablist" aria-label={readerText("capsules.label")} onKeyDown={onTabKeyDown}>
               <For each={CAPSULE_TABS}>
@@ -1293,9 +1313,9 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
               data-action="collapse-capsules"
               aria-label={readerText("capsules.close")}
               {...collapseTip.trigger}
-              onClick={() => setOpen(false)}
+              onClick={collapse}
             >
-              ×
+              <Icon name="chevron-down" size="small" />
             </button>
             {collapseTip.tooltip()}
           </header>

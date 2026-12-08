@@ -1,4 +1,5 @@
 import type { FileContent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
+import { Icon } from "@redcode-ai/ui/icon"
 import { ReviewCode, type ReadingPosition } from "./review-code"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import {
@@ -16,6 +17,7 @@ import {
 import { createStore, reconcile } from "solid-js/store"
 import { isHtmlPreviewFile, type HtmlPreviewTarget } from "./html-preview-path"
 import { projectT, type ProjectPanelKey } from "./project-panel.strings"
+import { createV2Tooltip } from "./v2-tooltip"
 import "./project-panel.css"
 
 export type ProjectPanelProps = {
@@ -25,6 +27,8 @@ export type ProjectPanelProps = {
   onPreview?: (target: HtmlPreviewTarget) => void
   review?: ReviewDraft
   registerReview?: (open: (note?: ReviewComment) => void) => void
+  registerReviewToggle?: (toggle: () => void) => void
+  onReviewOpenChange?: (open: boolean) => void
   // 受控开合：外壳把侧栏按钮与面板接到同一个状态；不传时组件自己管。
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -736,13 +740,23 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (state.changes.status === "idle") loadChanges()
   }
 
+  function toggleReview() {
+    if (state.open && state.tab === "changes") closePanel()
+    else openReview()
+  }
+  const closeTip = createV2Tooltip({ label: () => projectT("panel.close") })
+  const reviewOpen = createMemo(() => state.open && state.tab === "changes")
+  createEffect(() => props.onReviewOpenChange?.(reviewOpen()))
   createEffect(() => {
     props.registerReview?.(openReview)
+    props.registerReviewToggle?.(toggleReview)
   })
 
   onCleanup(() => {
     // 面板在同一会话里先销毁时，把 reader 手里的旧入口换成空函数，迟到调用不再碰已释放状态。
     props.registerReview?.(() => {})
+    props.registerReviewToggle?.(() => {})
+    props.onReviewOpenChange?.(false)
   })
 
   function toggleDir(path: string) {
@@ -846,6 +860,17 @@ export function ProjectPanel(props: ProjectPanelProps) {
             <span class="gui-v2-project-dir" title={props.directory}>
               {props.directory}
             </span>
+            <button
+              type="button"
+              class="gui-v2-project-close"
+              data-action="project-panel-close"
+              aria-label={projectT("panel.close")}
+              {...closeTip.trigger}
+              onClick={() => closePanel(true)}
+            >
+              <Icon name="close-small" size="small" />
+            </button>
+            {closeTip.tooltip()}
           </header>
           <div class="gui-v2-project-tabs" role="tablist" aria-label={projectT("panel.tabs")} onKeyDown={onTabKey}>
             <For each={TABS}>

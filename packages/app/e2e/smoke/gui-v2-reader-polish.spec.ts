@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
-import { fixture } from "./session-timeline.fixture"
+import { fixture, pageMessages } from "./session-timeline.fixture"
 
 test("a busy turn has quiet tool groups, one plan panel and a separate stats strip", async ({ page }, info) => {
   await page.setViewportSize({ width: 1400, height: 850 })
@@ -269,4 +269,55 @@ test("collapsing reasoning at the tail keeps following the running reply", async
   await expect(viewport.getByText("The live tail follows again after returning. 8")).toBeInViewport()
   await expect.poll(gap).toBeLessThan(2)
   await expect(latest).toBeHidden()
+})
+
+test("capsule metrics disclose their detail and change review can close from either entry", async ({ page }, info) => {
+  const original = fixture.sessions.find((row) => row.id === fixture.sourceID)!
+  const session = { ...original, summary: { files: 3, additions: 18, deletions: 4 } }
+  await page.setViewportSize({ width: 1440, height: 860 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await mockRedCodeServer(page, {
+    ...fixture,
+    sessions: fixture.sessions.map((row) => row.id === session.id ? session : row),
+    pageMessages,
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
+  const capsule = page.locator('[data-component="reader-capsules"]')
+  const panel = capsule.locator('[data-slot="capsules-panel"]')
+  const open = capsule.locator('[data-action="open-capsules"]')
+  await expect(capsule).toBeVisible()
+  if (!(await panel.isVisible())) await open.click()
+  const summary = panel.locator("summary").filter({ has: page.locator('[data-slot="cumulative-total"]') })
+  const metric = summary.locator("..")
+  await expect(summary.locator(".reader-insight-chevron")).toBeVisible()
+  await expect(metric).not.toHaveAttribute("open", "")
+  const collapsedHeight = (await panel.boundingBox())!.height
+  await panel.screenshot({ path: info.outputPath("capsule-collapsed.png") })
+  await summary.click()
+  await expect.poll(async () => (await panel.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
+  await expect(metric).toHaveAttribute("open", "")
+  await expect(metric.locator(".reader-insight-details")).toBeVisible()
+  await panel.screenshot({ path: info.outputPath("capsule-metrics.png") })
+  await summary.press("Enter")
+  await expect(metric).not.toHaveAttribute("open", "")
+  await expect(metric.locator(".reader-insight-details")).toBeHidden()
+  await summary.press("Escape")
+  await expect(open).toBeFocused()
+  await expect(panel).toBeHidden()
+  await open.click()
+  await capsule.locator('[data-tab="review"]').click()
+  const review = capsule.locator('[data-action="review-changes"]')
+  const project = page.locator('main [data-component="project-panel"]')
+  await expect(review).toHaveAttribute("aria-expanded", "false")
+  await review.click()
+  await expect(project).toHaveAttribute("data-tab", "changes")
+  await expect(review).toHaveAttribute("aria-expanded", "true")
+  await review.click()
+  await expect(project).toBeHidden()
+  await expect(review).toHaveAttribute("aria-expanded", "false")
+  await review.click()
+  await expect(project).toBeVisible()
+  await project.locator('[data-action="project-panel-close"]').click()
+  await expect(project).toBeHidden()
+  await expect(review).toHaveAttribute("aria-expanded", "false")
 })

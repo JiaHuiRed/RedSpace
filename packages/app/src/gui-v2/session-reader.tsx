@@ -346,6 +346,8 @@ export function SessionReader(props: SessionReaderProps) {
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
   let review: ((note?: ReviewComment) => void) | undefined
+  let toggleReview: (() => void) | undefined
+  const [reviewOpen, setReviewOpen] = createSignal(false)
   const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
   createEffect(() => {
     const id = props.soul
@@ -2211,6 +2213,8 @@ export function SessionReader(props: SessionReaderProps) {
           sessionID={liveSessionID!}
           onPreview={inspector && ((target) => inspector.html(props.directory, target))}
           review={notes}
+          onReviewOpenChange={setReviewOpen}
+          registerReviewToggle={(toggle) => { toggleReview = toggle }}
           registerReview={(open) => {
             review = open
           }}
@@ -2399,7 +2403,8 @@ export function SessionReader(props: SessionReaderProps) {
             onJump={jumpToRow}
             onSearchHit={locateSearchHit}
             onClearSearch={clearSearchMark}
-            onReview={() => review?.()}
+            onReview={() => toggleReview?.()}
+            reviewOpen={reviewOpen()}
           />
         </Show>
       </div>
