@@ -18,7 +18,7 @@ import {
   type FlightRecorderGlobalRequestSummary,
   type FlightRecorderGlobalRowsInput,
 } from "./flight-recorder-global"
-import type { FlightRecorderTranslate } from "@/components/session/session-flight-recorder"
+import type { FlightRecorderTranslate } from "@/components/flight-recorder/flight-recorder-ui"
 import * as flightRecorderGlobalModule from "./flight-recorder-global"
 
 // 261126 Red FR-04 全局面板的离线覆盖：懒加载一次、双账本独立、时间/会话筛选、
