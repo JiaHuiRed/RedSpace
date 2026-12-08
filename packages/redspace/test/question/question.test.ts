@@ -134,7 +134,7 @@ it.instance(
       }).pipe(Effect.forkScoped)
       const [{ id: requestID }] = yield* waitForPending(1)
       const dismissed = yield* Queue.unbounded<void>()
-      const onRejected = (event: { payload: { type: string; properties?: { sessionID?: string; requestID?: string } } }) => {
+      const onRejected = (event: { payload: { type: string; properties?: { sessionID?: SessionID; requestID?: QuestionID } } }) => {
         const payload = event.payload
         if (
           payload.type === Question.Event.Rejected.type &&

@@ -1808,8 +1808,12 @@ for (const [scenario, stepModel] of [
           const hint = "50 generated lines"
           expect(JSON.stringify(requests[0].messages)).not.toContain(hint)
           if (stepModel && scenario === "truncated tool") {
-            expect(requests[1].messages.slice(0, -1)).toEqual(requests[0].messages)
-            expect(requests[1].messages.at(-1)).toMatchObject({
+            const firstMessages = requests[0].messages
+            const retryMessages = requests[1].messages
+            if (!Array.isArray(firstMessages) || !Array.isArray(retryMessages))
+              throw new Error("Expected message arrays in both requests")
+            expect(retryMessages.slice(0, -1)).toEqual(firstMessages)
+            expect(retryMessages.at(-1)).toMatchObject({
               role: "system",
               content: expect.stringContaining(hint),
             })
