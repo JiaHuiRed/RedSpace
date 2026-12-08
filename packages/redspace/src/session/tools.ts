@@ -180,6 +180,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     agent: input.agent,
     sessionID: input.session.id,
   })) {
+    // Raw programs cannot be constrained by the normal file/shell dispatch.
+    // Keep session-level read-only and no-shell restrictions effective, too.
+    if (
+      item.id === "run_code" &&
+      ["edit", "bash"].some(
+        (key) =>
+          Permission.evaluate(key, "*", Permission.merge(input.agent.permission, input.session.permission ?? []))
+            .action === "deny",
+      )
+    )
+      continue
     const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
     // 260902 cc GPT-5 系走 Responses custom tool：入参是裸字符串而不是对象，见 tool/freeform.ts。
     const freeform = Freeform.spec(input.model, item.id)
@@ -494,9 +505,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               parsed.server,
               parsed.uri,
               content,
-             (_mime, size) =>
-               size <= ImageTokens.MAX_ATTACHMENT_BASE64_BYTES &&
-               attachments.length < ImageTokens.MAX_ATTACHMENTS,
+              (_mime, size) =>
+                size <= ImageTokens.MAX_ATTACHMENT_BASE64_BYTES && attachments.length < ImageTokens.MAX_ATTACHMENTS,
               attachments,
             )
             const fitted = yield* truncate.result(

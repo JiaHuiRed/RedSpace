@@ -35,6 +35,11 @@ DeepSeek Harness 的 PTC（prompt tool calling）形态给了另一条路：模�
 做任何 bash 能做的事。因此默认关闭，且由用户显式开启。编译版 RedCode 不是 Bun，子进程需要
 PATH 上有 `bun`；找不到时工具返回明确错误而不是静默失败。
 
+## 本地开发试用
+
+- 从仓库根目录或 `packages/redspace` 执行 `bun run dev`，以及 `packages/desktop` 的 Electron Vite 开发模式，会显式开启 `run_code`。设 `REDCODE_EXPERIMENTAL_RUN_CODE=false` 可关闭。发布版和非开发启动默认仍不注册。
+- 外层程序在启动前有独立的 `run_code` 审批，嵌套工具继续走原有审批。在禁用编辑或 shell 的角色/会话中不暴露该工具。批准程序并不意味着它在沙箱中运行。
+
 ## 已知限制
 
 - 工具描述要求通过 `tools` 调用，不把“No imports”当成安全隔离：Bun 子进程仍可直接访问运行时能力。

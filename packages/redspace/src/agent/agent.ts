@@ -161,6 +161,7 @@ export const layer = Layer.effect(
         const defaults = Permission.fromConfig({
           "*": "allow",
           destructive: "ask",
+          run_code: "ask",
           doom_loop: "ask",
           external_directory: {
             "*": "ask",
@@ -297,7 +298,7 @@ export const layer = Layer.effect(
           // 那个 autoAccept 开关对整个会话血缘无差别放行），但它不在这根轴上，用户看不见，
           // 于是 RedCode 显得比实际更克制。
           //
-          // 只放开 defaults 里剩下的四个 ask，**不碰 deny**：repo_clone / repo_overview / plan_exit
+          // 只放开原来的四个 ask（任意程序 run_code 仍需单独授权），**不碰 deny**：repo_clone / repo_overview / plan_exit
           // 是功能性关闭不是安全性询问，把它们一起打开是另一件事，别混进来。
           //
           // 内部名用 auto 而不是起个花名：这个名字同时是配置键（`agent.auto` 可覆写）、CLI 的
@@ -316,7 +317,7 @@ export const layer = Layer.effect(
             permission: {
               question: "allow",
               plan_enter: "allow",
-              // 下面四条就是 defaults 里仅存的 ask，逐条放开
+              // 逐条放开常规工具的四个 ask；run_code 仍单独询问
               destructive: "allow",
               doom_loop: "allow",
               external_directory: { "*": "allow" },
