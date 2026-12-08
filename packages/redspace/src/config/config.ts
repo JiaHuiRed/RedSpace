@@ -526,6 +526,8 @@ export interface Interface {
   readonly update: (config: Info) => Effect.Effect<void>
   readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly removeGlobalMCP: (name: string) => Effect.Effect<{ files: string[] }>
+  // 261208 A07：UI 恢复权限继承要真正删掉覆盖键；REST 传不了 undefined，逐文件处理。
+  readonly removeGlobalPermission: (key: string) => Effect.Effect<{ files: string[] }>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly waitForDependencies: () => Effect.Effect<void>
@@ -1248,6 +1250,32 @@ export const layer = Layer.effect(
       return { files }
     })
 
+    // 261208 A07：权限覆盖可能写在同步层或本地覆盖层；只删除确实定义了该键的文件。
+    // 字符串形态的 permission 是整层覆盖（"*"），没有单键可删，保持原样。
+    const removeGlobalPermission = Effect.fn("Config.removeGlobalPermission")(function* (key: string) {
+      const files: string[] = []
+      for (const file of [
+        "redcode.jsonc",
+        "redcode.json",
+        "config.json",
+        "redcode.local.jsonc",
+        "redcode.local.json",
+      ].map((file) => path.join(Global.Path.config, file))) {
+        if (!existsSync(file)) continue
+        const before = yield* readConfigFile(file)
+        if (!before) continue
+        const parsed = ConfigParse.jsonc(before, file)
+        if (!isRecord(parsed) || !isRecord(parsed.permission)) continue
+        if (!(key in parsed.permission)) continue
+        const updated = patchJsonc(before, { permission: { [key]: undefined } })
+        if (updated === before) continue
+        yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
+        files.push(file)
+      }
+      if (files.length > 0) yield* invalidate()
+      return { files }
+    })
+
     return Service.of({
       get,
       getGlobal,
@@ -1256,6 +1284,7 @@ export const layer = Layer.effect(
       update,
       updateGlobal,
       removeGlobalMCP,
+      removeGlobalPermission,
       invalidate,
       directories,
       waitForDependencies,

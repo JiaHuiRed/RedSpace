@@ -1069,3 +1069,31 @@ test("keeps default-branch review comments separate from working tree comments",
   )
   expect(document.querySelectorAll('[data-slot="diff"] .gui-v2-project-diff-line[data-selected]').length).toBe(2)
 })
+
+
+test("the files tab refreshes loaded folders without collapsing them", async () => {
+ const calls: string[] = []
+ const client = clientFor((r) => {
+   const url = new URL(r.url)
+   if (url.pathname === "/file") {
+     const path = url.searchParams.get("path") ?? ""
+     calls.push(path)
+     if (path === "src") return Response.json([node("a.txt", "src/a.txt", "file")])
+     return Response.json([node("src", "src", "directory")])
+   }
+   return Response.json([])
+ })
+ cleanups.push(render(() => <ProjectPanel client={client} directory={directory} sessionID="ses_one" />, document.body))
+
+ toggle().click()
+ await waitFor(() => !!row("project-panel-dir", "src"))
+ row("project-panel-dir", "src")!.click()
+ await waitFor(() => !!row("project-panel-file", "src/a.txt"))
+ const before = calls.length
+
+ document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-files"]')!.click()
+ await waitFor(() => calls.length >= before + 2)
+ expect([...new Set(calls.slice(before))].sort()).toEqual(["", "src"])
+ expect(row("project-panel-file", "src/a.txt")).not.toBeUndefined()
+ expect(row("project-panel-dir", "src")!.getAttribute("aria-expanded")).toBe("true")
+})

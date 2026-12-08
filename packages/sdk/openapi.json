@@ -397,6 +397,53 @@
         ]
       }
     },
+    "/global/config/permission/{key}": {
+      "delete": {
+        "tags": ["global"],
+        "operationId": "global.config.permissionRemove",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permission override removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean",
+                  "description": "Permission override removed"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Delete a single permission override from the global config files (including the local override layer) so the inherited rule applies again.",
+        "summary": "Remove permission override",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.global.config.permissionRemove({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/reminder": {
       "get": {
         "tags": ["global"],

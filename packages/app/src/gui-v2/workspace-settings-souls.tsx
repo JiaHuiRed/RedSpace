@@ -9,33 +9,64 @@ import { t } from "./strings"
 import type { WorkspaceEntry } from "./workspace-sessions"
 
 export function SettingsSouls(props: { client: OpencodeClient }) {
-  const [list] = createResource(() => props.client.companion.list({ throwOnError: true }))
+  const [list, { refetch }] = createResource(
+    () => props.client,
+    async (client) => {
+      try {
+        const result = await client.companion.list({ throwOnError: true })
+        if (!result.data) return { status: "error" } as const
+        const entries = result.data.flatMap((companion: CompanionInfo) => {
+          if (!companion?.id || !companion.directory) return []
+          return [
+            {
+              id: companion.id,
+              title: companion.name?.trim() || companion.id,
+              directory: companion.directory,
+              detail: companion.soulID,
+            },
+          ]
+        })
+        return { status: "ready", entries } as const
+      } catch {
+        return { status: "error" } as const
+      }
+    },
+  )
 
-  const entries = (): WorkspaceEntry[] =>
-    (list()?.data ?? []).flatMap((companion: CompanionInfo) => {
-      if (!companion?.id || !companion.directory) return []
-      return [
-        {
-          id: companion.id,
-          title: companion.name?.trim() || companion.id,
-          directory: companion.directory,
-          detail: companion.soulID,
-        },
-      ]
-    })
+  const entries = () => {
+    const result = list()
+    return result?.status === "ready" ? result.entries : undefined
+  }
 
   return (
     <SettingsPanel slot="settings-souls" title={t("settings.souls.title")} description={t("settings.souls.hint")}>
-      <Show when={entries().length > 0} fallback={<p class="gui-v2-settings-empty">{t("settings.souls.empty")}</p>}>
-        <ul class="gui-v2-companion-grid" data-slot="companion-grid">
-          <For each={entries()}>
-            {(entry) => (
-              <li data-entry-id={entry.id}>
-                <CompanionCard client={props.client} entry={entry} />
-              </li>
-            )}
-          </For>
-        </ul>
+      <Show when={!list.loading} fallback={<p role="status">{t("loading")}</p>}>
+        <Show when={list()?.status === "error"}>
+          <p class="gui-v2-settings-note" role="alert">{t("settings.souls.failed")}</p>
+          <button
+            type="button"
+            class="gui-v2-settings-button"
+            data-action="settings-souls-retry"
+            onClick={() => void refetch()}
+          >
+            {t("retry")}
+          </button>
+        </Show>
+        <Show when={entries()} keyed>
+          {(items) => (
+            <Show when={items.length > 0} fallback={<p class="gui-v2-settings-empty">{t("settings.souls.empty")}</p>}>
+              <ul class="gui-v2-companion-grid" data-slot="companion-grid">
+                <For each={items}>
+                  {(entry) => (
+                    <li data-entry-id={entry.id}>
+                      <CompanionCard client={props.client} entry={entry} />
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          )}
+        </Show>
       </Show>
     </SettingsPanel>
   )

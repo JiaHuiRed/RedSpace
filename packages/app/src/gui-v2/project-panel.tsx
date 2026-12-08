@@ -759,6 +759,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
     props.onReviewOpenChange?.(false)
   })
 
+  // 刷新已加载的分支：根目录和所有已展开且加载过的目录重新取，未展开的不动。
+  function refreshTree() {
+    for (const path of Object.keys(state.tree)) loadDir(path)
+    if (!state.tree[""]) loadDir("")
+  }
+
   function toggleDir(path: string) {
     const next = !state.expanded[path]
     setState("expanded", path, next)
@@ -903,6 +909,17 @@ export function ProjectPanel(props: ProjectPanelProps) {
           >
             <div class="gui-v2-project-files">
               <nav class="gui-v2-project-tree" aria-label={projectT("files.label")}>
+                <div class="gui-v2-project-subhead" data-slot="files-head">
+                  <button
+                    type="button"
+                    class="gui-v2-project-refresh"
+                    data-action="project-panel-refresh-files"
+                    disabled={state.tree[""]?.status === "loading"}
+                    onClick={() => refreshTree()}
+                  >
+                    {projectT("files.refresh")}
+                  </button>
+                </div>
                 <Folder
                   path=""
                   tree={state.tree}

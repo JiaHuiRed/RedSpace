@@ -94,6 +94,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return result.info
     })
 
+    const configPermissionRemove = Effect.fn("GlobalHttpApi.configPermissionRemove")(
+      function* (ctx: { params: { key: string } }) {
+        const result = yield* config.removeGlobalPermission(ctx.params.key)
+        if (result.files.length > 0) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
+        return result.files.length > 0
+      },
+    )
+
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
       yield* disposeAllInstancesAndEmitGlobalDisposed()
       return true
@@ -155,6 +163,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
+      .handle("configPermissionRemove", configPermissionRemove)
       .handle("reminderList", () => Effect.sync(() => ({ reminders: Reminder.list(), history: Reminder.history() })))
       .handle("reminderCreate", ({ payload }) =>
         Effect.gen(function* () {

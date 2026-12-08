@@ -31,16 +31,32 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
     }
   }
 
+  // 261208 A07：恢复继承 = 删除这一层的覆盖键，不能写一个假的 "inherit" 值。
+  async function removePermission(key: "edit" | "bash" | "webfetch") {
+    if (busy()) return
+    setBusy("permission")
+    setError(undefined)
+    try {
+      await props.client.global.config.permissionRemove({ key }, { throwOnError: true })
+      await refetch()
+    } catch {
+      setError(t("settings.code.failed"))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
   const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
   const permission = (key: "edit" | "bash" | "webfetch") => {
     const value = (config() as Config | undefined)?.permission
-    const entry = typeof value === "object" ? value[key] : undefined
+    // 单键未写时回退 "*" 兜底规则；"*" 也没有才是真正的继承默认。
+    const entry = typeof value === "object" ? (value[key] ?? value["*"]) : value
     if (entry && typeof entry === "object") return "custom"
     return entry ?? "inherit"
   }
   const mcpEntries = () => Object.entries((config() as Config | undefined)?.mcp ?? {})
   const actions = [
-    { value: "inherit", label: t("settings.code.permissions.inherit"), disabled: true },
+    { value: "inherit", label: t("settings.code.permissions.inherit") },
     { value: "custom", label: t("settings.code.permissions.custom"), disabled: true },
     { value: "allow", label: t("settings.code.permissions.allow") },
     { value: "ask", label: t("settings.code.permissions.ask") },
@@ -91,9 +107,10 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
                 value={permission(key)}
                 options={actions}
                 disabled={!!busy()}
-                onChange={(action) =>
+                onChange={(action) => {
+                  if (action === "inherit") return void removePermission(key)
                   void write("permission", { permission: { [key]: action } as Config["permission"] })
-                }
+                }}
               />
             </SettingsRow>
           )}

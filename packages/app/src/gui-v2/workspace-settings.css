@@ -897,6 +897,17 @@
   font-size: var(--v2-type-meta);
 }
 
+.gui-v2-companion-card-retry {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gui-v2-companion-card,
   .gui-v2-companion-card-chat {
