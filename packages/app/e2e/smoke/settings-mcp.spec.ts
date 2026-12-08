@@ -32,7 +32,7 @@ test("MCP delete confirms inside Settings and only removes on confirm", async ({
     return route.fallback()
   })
 
-  await page.goto("/")
+  await page.goto("/v1")
   await page.getByRole("button", { name: "Settings", exact: true }).click()
   await page.getByRole("button", { name: "MCP", exact: true }).click()
 

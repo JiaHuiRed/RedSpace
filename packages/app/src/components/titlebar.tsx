@@ -13,7 +13,8 @@ import {
 } from "solid-js"
 import { DropdownMenu } from "@redcode-ai/ui/dropdown-menu"
 import { createStore, produce } from "solid-js/store"
-import { useLocation, useMatch, useNavigate, useParams } from "@solidjs/router"
+import { useLocation, useMatch, useNavigate, useParams, useResolvedPath } from "@solidjs/router"
+import { stripWebV1Base } from "@/utils/web-paths"
 import { IconButton } from "@redcode-ai/ui/icon-button"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Button } from "@redcode-ai/ui/button"
@@ -104,14 +105,14 @@ export function Titlebar(props: { update?: TitlebarUpdate }) {
     const next = backPath(history)
     if (!next) return
     setHistory(next.state)
-    navigate(next.to)
+    navigate(next.to, { resolve: false })
   }
 
   const forward = () => {
     const next = forwardPath(history)
     if (!next) return
     setHistory(next.state)
-    navigate(next.to)
+    navigate(next.to, { resolve: false })
   }
 
   command.register(() => [
@@ -171,6 +172,8 @@ function V2TitlebarContent(props: { update?: TitlebarUpdate }) {
   const navigate = useNavigate()
   const mode = useProductMode()
   const productSession = useProductSession()
+  const codeHref = useResolvedPath(() => "/")
+  const chatHref = useResolvedPath(() => "/chat")
 
   const newSessionHref = () => {
     if (!mode()) return
@@ -218,7 +221,7 @@ function V2TitlebarContent(props: { update?: TitlebarUpdate }) {
           // 261114 Red UX-09：关闭后台标签保持当前会话——只有关掉活动标签才导航到邻居。
           const index = store.findIndex((t) => t.href === href)
           if (index === -1) return
-          const closingActive = store[index]!.href === location.pathname
+          const closingActive = store[index]!.href === stripWebV1Base(location.pathname)
           const remaining = store.filter((t) => t.href !== href)
           setStore(
             produce((tabs) => {
@@ -390,7 +393,7 @@ function V2TitlebarContent(props: { update?: TitlebarUpdate }) {
         class="flex shrink-0 items-center rounded-lg bg-v2-background-bg-deep p-0.5"
       >
         <a
-          href="/chat"
+          href={chatHref()}
           data-mode="chat"
           aria-current={mode() === "chat" ? "page" : undefined}
           class="rounded-md px-3 py-1 text-12-medium text-text-weaker hover:text-text-strong aria-[current=page]:bg-v2-background-bg-layer-02 aria-[current=page]:text-text-strong focus-visible:outline-2 focus-visible:outline-border-focus"
@@ -398,7 +401,7 @@ function V2TitlebarContent(props: { update?: TitlebarUpdate }) {
           Chat
         </a>
         <a
-          href="/"
+          href={codeHref()}
           data-mode="code"
           aria-current={mode() === "code" ? "page" : undefined}
           class="rounded-md px-3 py-1 text-12-medium text-text-weaker hover:text-text-strong aria-[current=page]:bg-v2-background-bg-layer-02 aria-[current=page]:text-text-strong focus-visible:outline-2 focus-visible:outline-border-focus"
@@ -518,7 +521,8 @@ function TabNavItem(props: {
   hideClose?: boolean
   onClose: () => void
 }) {
-  const match = useMatch(() => props.href)
+  const href = useResolvedPath(() => props.href)
+  const match = useMatch(() => href() ?? props.href)
   const language = useLanguage()
   const isActive = () => !!match()
   return (
@@ -527,7 +531,7 @@ function TabNavItem(props: {
       data-active={isActive()}
     >
       <a
-        href={props.href}
+        href={href() ?? props.href}
         class="flex h-full min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden text-[13px] font-medium text-v2-text-text-faint group-data-[active='true']:text-v2-text-text-base"
       >
         <ProjectTabAvatar project={props.project} directory={props.directory} />

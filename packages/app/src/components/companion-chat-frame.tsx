@@ -1,5 +1,5 @@
 import { Popover } from "@kobalte/core/popover"
-import { useNavigate } from "@solidjs/router"
+import { useNavigate, useResolvedPath } from "@solidjs/router"
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { For, Show, createEffect, createMemo, onCleanup, onMount, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -148,6 +148,7 @@ export function CompanionChatFrame(props: {
   const language = useLanguage()
   const dialog = useDialog()
   const navigate = useNavigate()
+  const routeRoot = useResolvedPath(() => "/")
   const cache = useQueryClient()
   const sync = useServerSync()
   const platform = usePlatform()
@@ -163,6 +164,7 @@ export function CompanionChatFrame(props: {
   })
   let searchBox: HTMLInputElement | undefined
   const home = () => newConversationHref("chat", undefined, props.profile?.id ?? props.session?.companionID)
+  const homeHref = useResolvedPath(home)
   const owner = () => {
     const id = props.profile?.id ?? props.session?.companionID
     const directory = props.profile?.directory ?? props.session?.directory
@@ -322,7 +324,7 @@ export function CompanionChatFrame(props: {
       />
       <aside class="companion-rail" aria-label={language.t("chat.recent")}>
         <div class="companion-brand">
-          <a href={home()}>
+        <a href={homeHref()}>
             <Mark aria-hidden="true" />
             RedSpace
           </a>
@@ -335,7 +337,7 @@ export function CompanionChatFrame(props: {
             <Icon name="layout-left" />
           </button>
         </div>
-        <a class="companion-new" href={home()} onClick={closeDrawer}>
+          <a class="companion-new" href={homeHref()} onClick={closeDrawer}>
           <Icon name="new-session" />
           {language.t("chat.ui.new")}
           <kbd>Alt N</kbd>
@@ -400,7 +402,7 @@ export function CompanionChatFrame(props: {
                 </Show>
                 <div class="companion-history-row">
                   <a
-                    href={`/${base64Encode(s.directory)}/session/${s.id}`}
+                    href={`${(routeRoot() ?? "").replace(/\/$/, "")}/${base64Encode(s.directory)}/session/${s.id}`}
                     aria-current={props.session?.id === s.id ? "page" : undefined}
                     onClick={closeDrawer}
                     title={s.title}
@@ -495,7 +497,7 @@ export function CompanionChatFrame(props: {
           >
             <Icon name="layout-left" />
           </button>
-          <a href={home()}>Chat</a>
+        <a href={homeHref()}>Chat</a>
           <span aria-hidden="true">/</span>
           <span class="companion-page-title">{props.session?.title || language.t("chat.ui.new")}</span>
           <button

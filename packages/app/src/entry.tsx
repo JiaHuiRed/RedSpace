@@ -1,6 +1,7 @@
 // @refresh reload
 
 import * as Sentry from "@sentry/solid"
+import { Router, type BaseRouterProps } from "@solidjs/router"
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "@/app"
 import { type Platform, PlatformProvider } from "@/context/platform"
@@ -8,6 +9,7 @@ import { dict as en } from "@/i18n/en"
 import { dict as zh } from "@/i18n/zh"
 import { handleNotificationClick } from "@/utils/notification-click"
 import { readDefaultServerUrl, resolveBrowserConnection, writeDefaultServerUrl } from "@/utils/browser-server"
+import { WEB_V1_BASE } from "@/utils/web-paths"
 import pkg from "../package.json"
 import { ServerConnection } from "./context/server"
 
@@ -75,6 +77,8 @@ if (!(root instanceof HTMLElement) && import.meta.env.DEV) {
   throw new Error(getRootNotFoundError())
 }
 
+const WebV1Router = (props: BaseRouterProps) => <Router {...props} base={WEB_V1_BASE} />
+
 const platform: Platform = {
   platform: "web",
   mobileCompanion: navigator.userAgent.includes("RedCodeMobileCompanion/"),
@@ -118,6 +122,7 @@ if (root instanceof HTMLElement) {
           <AppInterface
             defaultServer={ServerConnection.Key.make(defaultUrl)}
             servers={[page]}
+            router={WebV1Router}
             disableHealthCheck
           />
         </AppBaseProviders>

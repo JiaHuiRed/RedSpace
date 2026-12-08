@@ -16,7 +16,7 @@ test("moves background activity into the composer when the left gutter is too na
   )
 
   await page.setViewportSize({ width: 1500, height: 900 })
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${session.id}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${session.id}`)
   const action = page.locator('[data-action="prompt-background"]')
   const composer = page.locator('[data-component="session-composer"]')
   const bounds = page.locator('[data-component="session-prompt-dock"]')

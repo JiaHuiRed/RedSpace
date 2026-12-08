@@ -153,12 +153,12 @@ async function configureSmokePage(page: Page, directory: string) {
 }
 
 async function openSession(page: Page) {
-  await page.goto("/")
+  await page.goto("/v1")
   await page
     .locator('[data-component="home-project-row"]')
     .filter({ hasText: new RegExp(fixture.project.name, "i") })
     .click()
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
   await page.locator('[data-system-tab="context"]').click()
   await expect(page.getByTestId("flight-recorder-toggle")).toBeVisible()
 }

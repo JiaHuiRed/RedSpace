@@ -135,7 +135,7 @@ test.describe("smoke: global flight recorder", () => {
       },
     })
     await configureSmokePage(page, fixture.directory)
-    await page.goto("/")
+    await page.goto("/v1")
     const entry = page.getByTestId("home-flight-recorder-open")
     await expect(entry).toBeVisible()
 
@@ -223,7 +223,7 @@ test.describe("smoke: global flight recorder", () => {
       },
     })
     await configureSmokePage(page, fixture.directory)
-    await page.goto("/")
+    await page.goto("/v1")
     await page.getByTestId("home-flight-recorder-open").click()
     await expect(page.getByTestId("flight-recorder-global-rows-empty-page")).toBeVisible()
     const loadMore = page.getByTestId("flight-recorder-global-load-more")
@@ -260,7 +260,7 @@ test.describe("smoke: global flight recorder", () => {
       },
     })
     await configureSmokePage(page, fixture.directory)
-    await page.goto("/")
+    await page.goto("/v1")
     await page.getByTestId("home-flight-recorder-open").click()
     await page.locator('[data-row-id="global-step-1"] button').first().click()
     await page.getByTestId("flight-recorder-open-request").click()

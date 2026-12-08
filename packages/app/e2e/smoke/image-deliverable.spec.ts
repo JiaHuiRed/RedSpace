@@ -119,7 +119,7 @@ test("completed image generation becomes a deliverable that opens the original o
       body: JSON.stringify({ type: "text", content: png, mimeType: "image/png", encoding: "base64" }),
     })
   })
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
   const panel = page.locator('[data-component="turn-deliverables"]')
   await expect(panel).toBeVisible()
   // Failed and external images are not deliverables; only the completed workspace image is.

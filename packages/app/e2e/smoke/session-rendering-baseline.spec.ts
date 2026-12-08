@@ -207,7 +207,7 @@ async function configurePage(page: Page, directory: string) {
 }
 
 async function openSession(page: Page, directory: string, sessionID: string) {
-  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(directory)}/session/${sessionID}`)
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible({ timeout: 60_000 })
   await expect(page.locator('[data-timeline-row]:not([data-timeline-row="bottom-spacer"])').first()).toBeVisible({
     timeout: 60_000,

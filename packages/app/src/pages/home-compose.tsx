@@ -47,7 +47,12 @@ function HomeComposer(props: Parameters<typeof HomeCompose>[0]) {
     untrack(() => {
       const draft = appendReference(prompt.current(), handoff.reference)
       prompt.set(draft.prompt, draft.cursor)
-      navigate(location.pathname + location.search + location.hash, { replace: true, scroll: false, state: {} })
+      navigate(location.pathname + location.search + location.hash, {
+        resolve: false,
+        replace: true,
+        scroll: false,
+        state: {},
+      })
     })
   })
   const [searchParams, setSearchParams] = useSearchParams<{ soul?: string; prompt?: string }>()

@@ -3,6 +3,7 @@ import { useLocation, useParams } from "@solidjs/router"
 import { useServerSync } from "./server-sync"
 import { decodeDirectory } from "@/utils/project-dir"
 import { productMode } from "@/utils/product-mode"
+import { stripWebV1Base } from "@/utils/web-paths"
 
 export function useProductSession() {
   const params = useParams()
@@ -19,5 +20,5 @@ export function useProductMode() {
   const location = useLocation()
   const params = useParams()
   const session = useProductSession()
-  return createMemo(() => (params.id && !session() ? undefined : productMode(location.pathname, session())))
+  return createMemo(() => (params.id && !session() ? undefined : productMode(stripWebV1Base(location.pathname), session())))
 }

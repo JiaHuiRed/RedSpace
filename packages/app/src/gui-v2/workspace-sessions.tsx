@@ -192,14 +192,14 @@ export function WorkspaceSessions(props: {
 
   const belongsToOwner = (session: Session) =>
     !!session.directory &&
-    !session.parentID &&
     (props.mode === "code"
       ? session.mode !== "chat" && session.projectID === props.owner.id
       : session.mode === "chat" &&
         session.companionID === props.owner.id &&
         pathKey(session.directory) === pathKey(props.owner.directory))
 
-  const isRecent = (session: Session) => session.time?.archived == null && belongsToOwner(session)
+  // An explicit link may open a child; it still doesn't belong in the root-session list.
+  const isRecent = (session: Session) => !session.parentID && session.time?.archived == null && belongsToOwner(session)
 
   async function loadChatPage(signal: AbortSignal, cursor?: string) {
     const result = await props.client.experimental.session.list(

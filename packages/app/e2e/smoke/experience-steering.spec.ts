@@ -87,7 +87,7 @@ test("user guidance preserves drafts, retries the same request, and never restar
     return route.fallback()
   })
   const open = async (id: string) => {
-    await page.goto(`/${base64Encode(directory)}/session/${id}`)
+    await page.goto(`/v1/${base64Encode(directory)}/session/${id}`)
     await page.locator('[data-action="subagent-guidance"]').click({ timeout: 30000 })
   }
   const composer = page.locator('[data-component="task-steering"]')

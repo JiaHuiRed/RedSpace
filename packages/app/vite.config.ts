@@ -31,7 +31,7 @@ export default defineConfig({
     target: "esnext",
     sourcemap: true,
     rollupOptions: {
-      // V2 使用独立多页入口；V1 的 index.html 仍是默认产物。
+      // The default SPA starts V2, with an explicit /v1 fallback; /v2.html remains a valid entry.
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         v2: fileURLToPath(new URL("./v2.html", import.meta.url)),

@@ -83,8 +83,8 @@ test("imported companion retries a deleted first-chat session and resumes the re
     return route.fallback()
   })
 
-  await page.goto("/chat")
-  await expect(page.locator('[data-component="chat-home"] h1')).toBeVisible()
+  await page.goto("/v1/chat")
+  await expect(page.locator('[data-component="chat-home"] h1')).toBeVisible({ timeout: 30_000 })
   const mode = page.locator('[data-component="product-mode-switch"]')
   await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
   await page.locator(".companion-settings").click()
@@ -122,7 +122,7 @@ test("imported companion retries a deleted first-chat session and resumes the re
   await failure.getByRole("button", { name: "Retry" }).click()
   await expect.poll(() => acknowledged?.parts).toEqual([{ type: "text", text: "Hello, friend" }])
   expect(errors).toEqual([])
-  await expect(page).toHaveURL(new RegExp(`/session/${boundSession.id}$`))
+  await expect(page).toHaveURL(new RegExp(`/session/${boundSession.id}$`), { timeout: 30_000 })
   const binding = { mode: "chat", companionID: profile.id, directory: profile.directory }
   expect(creates).toEqual([binding, binding])
   expect(promptSessions).toEqual([deletedSession.id, boundSession.id])
@@ -214,7 +214,7 @@ test("cold-opened bound Chat session keeps the new-session keybind off the Code 
     await route.fallback().catch(() => undefined)
   })
 
-  const sessionUrl = `/${base64Encode(fixture.directory)}/session/${coldChatSessionID}`
+  const sessionUrl = `/v1/${base64Encode(fixture.directory)}/session/${coldChatSessionID}`
   const mode = page.locator('[data-component="product-mode-switch"]')
   const listSeen = page.waitForRequest(
     (request) => request.method() === "GET" && backendPath(request.url()) === "/session",
@@ -270,7 +270,7 @@ test("read a companion's latest diary and switch to an earlier date", async ({ p
     }
     return route.fallback()
   })
-  await page.goto("/chat")
+  await page.goto("/v1/chat")
   await page.locator(".companion-settings").click()
   await page.locator("section").filter({ has: page.getByRole("heading", { name: "Memory", exact: true }) })
     .getByRole("button", { name: "View details" }).click()
@@ -317,7 +317,7 @@ test("read imported dreams on demand, retry a failed read and switch companions"
     if (owner) return json(route, { profile: owner, paths: { directory: owner.directory }, dream: { phase: "off" } })
     return route.fallback()
   })
-  await page.goto("/chat?companion=dreamer")
+  await page.goto("/v1/chat?companion=dreamer")
   const open = page.getByRole("button", { name: "Dream diary", exact: true })
   await page.getByRole("button", { name: "Conversation options" }).click()
   await expect(open).toBeVisible()
@@ -359,7 +359,7 @@ test("first-chat attachments follow the selected companion and the outgoing requ
     if (url.pathname.endsWith("/prompt_async")) return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
     return route.fallback()
   })
-  await page.goto("/chat?companion=friend-a")
+  await page.goto("/v1/chat?companion=friend-a")
   const home = page.locator('[data-component="chat-home"]')
   const pick = home.locator('input[type="file"]')
   const choose = home.locator("select").first()
@@ -417,7 +417,7 @@ test("mixed paste keeps both the screenshot and the typed note", async ({ browse
       return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
     return route.fallback()
   })
-  await page.goto(`/chat?companion=${profile.id}`)
+  await page.goto(`/v1/chat?companion=${profile.id}`)
   const home = page.locator('[data-component="chat-home"]')
   const input = home.locator('[data-action="chat-first-message"]')
   await input.fill("请看这里的错误")
@@ -505,7 +505,7 @@ test("session composer keeps the note when pasting a screenshot with text", asyn
       return reply({ info: { id: acknowledged.messageID, role: "user" }, parts: acknowledged.parts })
     return route.fallback()
   })
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${session.id}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${session.id}`)
   const editor = page.locator('[data-component="prompt-input"]')
   await editor.click()
   await page.evaluate(() =>
@@ -608,7 +608,7 @@ test("Chat remembers each conversation's model, filters the catalogue and uses b
     if (url.pathname === "/config/providers") return json(route, { providers: [provider], default: { studio: "beta" } })
     return route.fallback()
   })
-  await page.goto("/chat?companion=friend")
+  await page.goto("/v1/chat?companion=friend")
   const homeModel = page.locator('[data-action="chat-choose-model"]')
   await homeModel.click()
   const menu = page.locator('[data-component="chat-model-popover"]')
@@ -660,7 +660,7 @@ test.describe("companion arrival", () => {
       if (url.pathname === "/config/providers") return json(route, { providers: fixture.provider.all })
       return route.fallback()
     })
-    await page.goto(`/${base64Encode(fixture.directory)}/session/${session.id}`)
+    await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${session.id}`)
     await expect(page.getByText("你的阿蓝正在赶来", { exact: true })).toBeVisible()
     replied = true
     await page.reload()
@@ -671,7 +671,7 @@ test.describe("companion arrival", () => {
 
 test("Code uses the paper-plane send icon in its existing composer", async ({ page }) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
   await expect(page.locator('[data-action="prompt-submit"] use')).toHaveAttribute("href", "#redcode-icon-paper-plane")
   await expect(page.locator(".companion-frame")).toHaveCount(0)
 })
@@ -713,7 +713,7 @@ test.describe("model picker on narrow windows", () => {
       if (url.pathname === "/config/providers") return json(route, { providers, default: { studio: "alpha" } })
       return route.fallback()
     })
-    await page.goto("/chat?companion=friend")
+    await page.goto("/v1/chat?companion=friend")
     const homeModel = page.locator('[data-action="chat-choose-model"]')
     await homeModel.click()
     const menu = page.locator('[data-component="chat-model-popover"]')
@@ -793,7 +793,7 @@ test("chat home loads companion directory providers on first entry", async ({ pa
     if (url.pathname === "/companion") return json(route, [profile])
     return route.fallback()
   })
-  await page.goto("/chat?companion=friend-fp")
+  await page.goto("/v1/chat?companion=friend-fp")
   const homeModel = page.locator('[data-action="chat-choose-model"]')
   await homeModel.click()
   const menu = page.locator('[data-component="chat-model-popover"]')
@@ -843,11 +843,11 @@ test("a Chat selection appends once to the selected project's existing Code draf
     if (request.method() === "POST" && /\/(?:session|prompt_async)$/.test(new URL(request.url()).pathname))
       submissions.push(request.url())
   })
-  await page.goto(`/${slug}/session`)
+  await page.goto(`/v1/${slug}/session`)
   const editor = page.locator('[data-component="prompt-input"]')
   await editor.fill("Check the current layout.")
   await page.locator('a[data-mode="chat"]').click()
-  await page.goto(`/${base64Encode(profile.directory)}/session/${chat.id}`)
+  await page.goto(`/v1/${base64Encode(profile.directory)}/session/${chat.id}`)
   const source = page.getByText(text, { exact: true }).first()
   await expect(source).toBeVisible()
   await source.evaluate((element) => {
@@ -968,7 +968,7 @@ test("the top-bar Chat switch renders and unlocks the companion home on a cold a
     return { label, ...summary }
   }
 
-  await page.goto("/")
+  await page.goto("/v1")
   await expect(page.locator(selectors.code.input)).toBeVisible()
   let documents = 0
   page.on("request", (request) => {

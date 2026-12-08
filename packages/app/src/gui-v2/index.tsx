@@ -87,6 +87,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
+  browseServer?: boolean
   pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
   onReturn: () => void
@@ -274,8 +275,8 @@ async function loadCompanions(client: OpencodeClient, signal: AbortSignal): Prom
 // A native choice can be a subfolder, linked worktree, or a non-Git directory.
 // A pasted hash is not a directory grant: resolve its opaque handle only in the
 // picker’s own server/project bucket. Re-selecting a folder reopens its draft.
-function folderKey(server: string, project: string, handle: string) {
-  return `RedCode.gui-v2.folder-draft:${JSON.stringify([server, project, handle])}`
+function folderPrefix(server: string, project: string) {
+  return `RedCode.gui-v2.folder-draft:${JSON.stringify([server, project]).slice(0, -1)},"`
 }
 
 function folderIdentity(path: string) {
@@ -284,36 +285,51 @@ function folderIdentity(path: string) {
 }
 
 function readFolder(server: string, project: string, handle: string) {
+  if (!/^new:[0-9a-f]+$/.test(handle)) return
   try {
-    return localStorage.getItem(folderKey(server, project, handle)) || undefined
+    return localStorage.getItem(`${folderPrefix(server, project)}${handle}"]`) || undefined
   } catch {
     return undefined
   }
 }
 
 async function rememberFolder(server: string, project: string, directory: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(folderIdentity(directory)))
-  const handle = `new:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}`
-  localStorage.setItem(folderKey(server, project, handle), directory)
+  const prefix = folderPrefix(server, project)
+  const identity = folderIdentity(directory)
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (!key?.startsWith(prefix)) continue
+    const handle = key.slice(prefix.length, -2)
+    const saved = localStorage.getItem(key)
+    if (saved && /^new:[0-9a-f]+$/.test(handle) && folderIdentity(saved) === identity) return handle
+  }
+  // Plain HTTP on a LAN has getRandomValues but not SubtleCrypto. Keep old handles readable.
+  const handle = `new:${Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("")}`
+  localStorage.setItem(`${prefix}${handle}"]`, directory)
   return handle
 }
+
+const ServerDirectoryPicker = lazy(() =>
+  import("./server-directory-picker").then(({ ServerDirectoryPicker: view }) => ({ default: view })),
+)
 
 function OpenFolder(props: {
   client: OpencodeClient
   serverKey: string
-  choose: () => Promise<string | undefined>
+  choose?: () => Promise<string | undefined>
   label?: string
   opened: (projectID: string, draft: string) => void
   unauthorized: () => void
 }) {
   const controller = new AbortController()
   const [state, setState] = createSignal<"ready" | "busy" | "error">("ready")
+  const [browsing, setBrowsing] = createSignal(false)
   onCleanup(() => controller.abort())
-  async function open() {
+  async function open(selected?: string) {
     if (state() === "busy") return
     setState("busy")
     try {
-      const directory = await props.choose()
+      const directory = selected ?? (await props.choose?.())
       if (controller.signal.aborted) return
       if (!directory) return void setState("ready")
       const { data } = await props.client.project.current(
@@ -340,13 +356,29 @@ function OpenFolder(props: {
         class="gui-v2-button"
         data-action="new-folder-session"
         disabled={state() === "busy"}
-        onClick={() => void open()}
+        onClick={() => (props.choose ? void open() : setBrowsing(true))}
       >
         <Icon name="folder-add-left" />
         {state() === "busy" ? t("catalog.opening") : props.label ?? t("sessions.inFolder")}
       </button>
       <Show when={state() === "error"}>
         <span role="alert">{t("catalog.openError")}</span>
+      </Show>
+      <Show when={browsing()}>
+        <Suspense fallback={<Loading />}>
+          <ServerDirectoryPicker
+            client={props.client}
+            onSelect={(directory) => {
+              setBrowsing(false)
+              void open(directory)
+            }}
+            onCancel={() => setBrowsing(false)}
+            onUnauthorized={() => {
+              setBrowsing(false)
+              props.unauthorized()
+            }}
+          />
+        </Suspense>
       </Show>
     </div>
   )
@@ -485,6 +517,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })
   const folderHandle = () =>
     route().mode === "code" && route().sessionID?.startsWith("new:") ? route().sessionID : undefined
+  const canOpenFolder = () => !!props.chooseDirectory || !!props.browseServer
   const draftDirectory = createMemo(() => {
     const handle = folderHandle()
     const id = route().ownerID
@@ -492,7 +525,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const directory = readFolder(props.serverKey, id, handle)
     if (
       directory &&
-      (props.chooseDirectory ||
+      (canOpenFolder() ||
         items()
           .find((item) => item.id === id)
           ?.sandboxes?.includes(directory))
@@ -843,12 +876,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
 
   function folderButton(label?: string) {
-    const choose = props.chooseDirectory
     const sdk = client()
-    if (!choose || !sdk) return
+    if (!canOpenFolder() || !sdk) return
     return (
       <OpenFolder
-        choose={choose}
+        choose={props.chooseDirectory}
         label={label}
         client={sdk}
         serverKey={props.serverKey}
@@ -1217,7 +1249,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   projectID={route().ownerID}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
-                                  folderButton={props.chooseDirectory ? folderButton : undefined}
+                                  folderButton={canOpenFolder() ? folderButton : undefined}
                                   resumeAction={resumeControl}
                                   onRefresh={() => startLoad(client()!)}
                                   readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}

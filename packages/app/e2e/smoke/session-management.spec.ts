@@ -65,7 +65,7 @@ test("Chat renames, archives and restores conversations, and switches partner fr
       return route.fallback()
     },
   )
-  await page.goto("/chat?companion=Luna")
+  await page.goto("/v1/chat?companion=Luna")
   const rail = page.locator(".companion-rail")
   const nav = rail.getByRole("navigation")
   const more = page.getByRole("button", { name: "Conversation options" })
@@ -138,7 +138,7 @@ test("Chat history finds a conversation beyond the first page, including by mess
       return route.fallback()
     },
   )
-  await page.goto("/chat?companion=Luna")
+  await page.goto("/v1/chat?companion=Luna")
   const rail = page.locator(".companion-rail")
   await expect(rail.getByRole("link", { name: "Recent conversation" })).toBeVisible()
   await expect(rail.getByText("Spring notebook")).toHaveCount(0)

@@ -52,7 +52,7 @@ export const useSessionHashScroll = (input: {
     if (input.pendingMessage()) input.setPendingMessage(undefined)
     if (!location.hash) return
     clearing = true
-    navigate(location.pathname + location.search, { replace: true })
+    navigate(location.pathname + location.search, { resolve: false, replace: true })
   }
 
   const updateHash = (id: string) => {
@@ -60,6 +60,7 @@ export const useSessionHashScroll = (input: {
     if (location.hash === hash) return
     clearing = false
     navigate(location.pathname + location.search + hash, {
+      resolve: false,
       replace: true,
     })
   }

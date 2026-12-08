@@ -239,6 +239,27 @@ describe("HttpApi UI fallback", () => {
     }),
   )
 
+  it.live("loads upstream shell for legacy navigation without forwarding its URL ticket", () =>
+    Effect.gen(function* () {
+      const urls: string[] = []
+      for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/v1/d29ya3NwYWNl/session/ses_old"]) {
+        const server = uiApp({
+          password: "secret",
+          username: "redcode",
+          disableEmbeddedWebUi: true,
+          client: httpClient(
+            new Response("<html>redcode</html>", { headers: { "content-type": "text/html" } }),
+            (req) => urls.push(req.url),
+          ),
+        })
+        const res = yield* server.request(`${path}?auth_token=${btoa("redcode:secret")}`)
+        expect(res.status).toBe(200)
+        expect(res.headers.get("location")).toBeNull()
+      }
+      expect(urls).toEqual(Array(3).fill("https://app.redcode.dev/"))
+    }),
+  )
+
   it.live("strips upstream transfer encoding headers from proxied assets", () =>
     Effect.gen(function* () {
       let proxiedUrl: string | undefined
@@ -386,6 +407,8 @@ describe("HttpApi UI fallback", () => {
       expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'")
       expect(csp).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`)
       expect(csp).toContain("connect-src * data:")
+      expect(csp.match(/img-src [^;]+/)?.[0]).toContain("blob:")
+      expect(csp.match(/media-src [^;]+/)?.[0]).toContain("blob:")
     }),
   )
 

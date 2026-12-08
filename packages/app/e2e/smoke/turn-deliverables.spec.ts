@@ -121,7 +121,7 @@ test("turn outputs open a document and retain the producing tool as the return t
       }),
     }),
   )
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
   const panel = page.locator('[data-component="turn-deliverables"]')
   await expect(panel).toBeVisible()
   await expect(panel.locator("article")).toHaveCount(4)
@@ -307,7 +307,7 @@ test("chat deliverable opens a standalone reading dialog with the document body"
       }),
     }),
   )
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
   const opener = page.getByRole("button", { name: /^(Read document|阅读文档|文書を読む) memory\/2026-11-21\.md$/ })
   await opener.click()
   const dialog = page.getByRole("dialog", { name: /memory\/2026-11-21\.md/ })
@@ -446,7 +446,7 @@ test("reading dialog survives background refreshes without losing the reading sp
     })
   })
 
-  await page.goto(`/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
   const opener = page.getByRole("button", { name: /^(Read document|阅读文档|文書を読む) memory\/2026-11-21\.md$/ })
   await opener.click()
   const dialog = page.getByRole("dialog", { name: /memory\/2026-11-21\.md/ })
