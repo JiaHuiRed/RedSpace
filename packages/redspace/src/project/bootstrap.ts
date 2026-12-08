@@ -17,10 +17,13 @@ import { Service } from "./bootstrap-service"
 import { Reference } from "@/reference/reference"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { writeFile } from "node:fs/promises"
 import path from "path"
 import { projectRoot } from "./root"
 import TEMPLATE_KARINA from "./template/souls/karina.md" with { type: "text" }
 import TEMPLATE_YUQI from "./template/souls/yuqi.md" with { type: "text" }
+import TEMPLATE_AGENTS from "./template/AGENTS.md" with { type: "text" }
 import TEMPLATE_MEMORY from "./template/MEMORY.md" with { type: "text" }
 import { writeSoulIfAbsent } from "@/soul/migration"
 
@@ -46,6 +49,7 @@ export const layer = Layer.effect(
     const snapshot = yield* Snapshot.Service
     const vcs = yield* Vcs.Service
     const fs = yield* AppFileSystem.Service
+    const flags = yield* RuntimeFlags.Service
 
     const run = Effect.gen(function* () {
       const ctx = yield* InstanceState.context
@@ -57,6 +61,22 @@ export const layer = Layer.effect(
       const redcodeHome = path.join(Global.Path.home, ".redcode")
       yield* fs.ensureDir(path.join(redcodeHome, "memory")).pipe(Effect.catchCause(Effect.logWarning))
       yield* fs.ensureDir(path.join(redcodeHome, "souls")).pipe(Effect.catchCause(Effect.logWarning))
+      // Keep the same global config path and legacy fallback as the instruction loader.
+      yield* Effect.gen(function* () {
+        const global = Global.make()
+        const dest = path.join(global.config, "AGENTS.md")
+        if (yield* fs.existsSafe(dest)) return
+        if (!flags.disableClaudeCodePrompt && (yield* fs.existsSafe(path.join(global.home, ".claude", "CLAUDE.md"))))
+          return
+
+        yield* fs.ensureDir(global.config)
+        yield* Effect.tryPromise(() =>
+          writeFile(dest, TEMPLATE_AGENTS, { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
+            // Another instance or the user may create the file after the existence check.
+            if (error.code !== "EEXIST") throw error
+          }),
+        )
+      }).pipe(Effect.catchCause(Effect.logWarning))
       const soulDir = path.join(redcodeHome, "souls")
       const templates: Array<[content: string, dest: string]> = [
         // 260730 Karina 不再播种 USER.md：用户画像基本被 souls/*.md 覆盖，
@@ -200,6 +220,7 @@ export const defaultLayer: Layer.Layer<Service> = layer.pipe(
     Snapshot.defaultLayer,
     Vcs.defaultLayer,
     AppFileSystem.defaultLayer,
+    RuntimeFlags.defaultLayer,
   ]),
 )
 

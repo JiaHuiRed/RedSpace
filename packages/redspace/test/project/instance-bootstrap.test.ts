@@ -1,7 +1,10 @@
 import { afterEach, expect } from "bun:test"
 import { existsSync } from "node:fs"
+import { rm } from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { Global } from "@redcode-ai/core/global"
+import TEMPLATE_AGENTS from "../../src/project/template/AGENTS.md" with { type: "text" }
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { bootstrap as cliBootstrap } from "../../src/cli/bootstrap"
@@ -98,6 +101,46 @@ it.live("CLI bootstrap disposes the instance when the callback rejects", () =>
     expect(Exit.isFailure(exit)).toBe(true)
     if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toMatchObject({ message: "boom" })
     yield* Fiber.join(disposed)
+  }),
+)
+
+it.live("bootstrap seeds global engineering rules into the configured home without replacing local edits", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped({ git: true })
+    const home = yield* tmpdirScoped({ bare: true })
+    const legacy = path.join(home, ".claude", "CLAUDE.md")
+    const config = path.join(home, ".custom-config")
+    const dest = path.join(config, "AGENTS.md")
+    const originalHome = process.env.REDCODE_TEST_HOME
+    const originalConfig = Global.Path.config
+    const store = yield* InstanceStore.Service
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        process.env.REDCODE_TEST_HOME = home
+        Global.Path.config = config
+      }),
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.promise(() => Bun.write(legacy, "# Existing global rules\n"))
+          yield* store.load({ directory: dir })
+          expect(existsSync(dest)).toBe(false)
+
+          yield* Effect.promise(() => rm(legacy))
+          yield* store.reload({ directory: dir })
+          expect(yield* Effect.promise(() => Bun.file(dest).text())).toBe(TEMPLATE_AGENTS)
+          expect(existsSync(path.join(home, ".redcode", "AGENTS.md"))).toBe(false)
+
+          yield* Effect.promise(() => Bun.write(dest, "# Local engineering rules\n"))
+          yield* store.reload({ directory: dir })
+          expect(yield* Effect.promise(() => Bun.file(dest).text())).toBe("# Local engineering rules\n")
+        }),
+      () =>
+        Effect.sync(() => {
+          if (originalHome === undefined) delete process.env.REDCODE_TEST_HOME
+          else process.env.REDCODE_TEST_HOME = originalHome
+          Global.Path.config = originalConfig
+        }),
+    )
   }),
 )
 
