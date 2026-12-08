@@ -199,9 +199,11 @@ test("context usage shows the real window/limit, first token and decode rate, th
 
     trigger.click()
     const windowValue = view.root.querySelector('[data-slot="context-window-value"]')!
-    expect(windowValue.textContent).toContain("100,000")
-    expect(windowValue.textContent).toContain("200,000")
-    expect(windowValue.textContent).toContain("50%")
+    expect(windowValue.getAttribute("title")).toContain("100,000")
+    expect(windowValue.getAttribute("title")).toContain("200,000")
+    expect(windowValue.getAttribute("title")).toContain("50%")
+    expect(windowValue.textContent).toBe("100k")
+    expect(view.root.querySelector(".reader-weather-bar")?.textContent).toBe("100k")
     expect(view.root.querySelector('[data-slot="context-first-token"]')?.textContent).toBe("500ms")
     expect(view.root.querySelector('[data-slot="context-decode-rate"]')?.textContent).toBe("50 tok/s")
 
@@ -248,7 +250,7 @@ test("a rejected provider catalog reports an unknown limit instead of inventing 
     const trigger = view.root.querySelector<HTMLButtonElement>('[data-slot="reader-context-trigger"]')!
     await waitFor(() => trigger.getAttribute("data-limit-unknown") === "true", "unknown limit")
     trigger.click()
-    expect(view.root.querySelector('[data-slot="context-window-value"]')?.textContent).toContain("Limit unknown")
+    expect(view.root.querySelector('[data-slot="context-window-value"]')?.getAttribute("title")).toContain("Limit unknown")
   } finally {
     view.dispose()
     view.root.remove()
