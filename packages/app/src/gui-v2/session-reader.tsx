@@ -569,8 +569,8 @@ export function SessionReader(props: SessionReaderProps) {
   const primaryStop = () => running() && !sending() && !hasPayload()
   const latestVisible = () => !stuck() && hasRows() && !latestFailed()
 
-  function atBottom(element: HTMLDivElement) {
-    return element.scrollHeight - element.scrollTop - element.clientHeight <= AT_BOTTOM_PX
+  function atBottom(element: HTMLDivElement, tolerance = AT_BOTTOM_PX) {
+    return element.scrollHeight - element.scrollTop - element.clientHeight <= tolerance
   }
 
   function followNow() {
@@ -613,8 +613,12 @@ export function SessionReader(props: SessionReaderProps) {
     const top = element.scrollTop
     if (Math.abs(top - lastTop) > 1) settledAnchor = undefined
     if (!locating) {
-      if (top < lastTop - 2) setFollowing(false)
-      else if (!stick && !feed.newer && atBottom(element)) {
+      if (top < lastTop - 2) {
+        // A shorter fold or a larger viewport can clamp scrollTop to a lower
+        // maximum. That is still the tail, not a user scrolling into history.
+        // Use only a rounding pixel here so a small intentional upward scroll still detaches.
+        if (stick && !atBottom(element, 1)) setFollowing(false)
+      } else if (!stick && !feed.newer && atBottom(element)) {
         setFollowing(true)
         // A natural scroll that re-enters the tail tolerance must settle at the actual bottom.
         scheduleFollow()

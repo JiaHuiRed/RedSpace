@@ -11,6 +11,7 @@ import {
   Show,
   Suspense,
   Switch,
+  untrack,
   type JSX,
 } from "solid-js"
 import { pathKey } from "@/utils/path-key"
@@ -117,6 +118,8 @@ export function WorkspaceSessions(props: {
   writeAttachment?: AttachmentWriter
   onUnauthorized: () => void
   onSessionMissing?: (sessionID: string) => void
+  tabRename?: { ownerID: string; id: string; title: string }
+  onSessionOpened?: (session: Session, title: string) => void
   // 已有会话的标题投影；左栏复用同一个 SSE 结果，不另开第二条流。
   onSessionTitle?: (id: string, title: string) => void
 }) {
@@ -373,6 +376,10 @@ export function WorkspaceSessions(props: {
     if (changed) props.onSessionTitle?.(id, value)
   }
 
+  createEffect(on(() => props.tabRename, (change) => {
+    if (change?.ownerID === props.owner.id && change.id === props.sessionID) applyTitle(change.id, change.title)
+  }, { defer: true }))
+
   const list = () => {
     const state = view()
     return state.kind === "list" ? state.rows : undefined
@@ -391,6 +398,11 @@ export function WorkspaceSessions(props: {
     if (!row) return undefined
     return sessionDisplayTitle(titles()[row.id] || row.title)
   }
+  createEffect(() => {
+    const row = session()
+    const title = titleValue()
+    if (row && title && row.id === props.sessionID) untrack(() => props.onSessionOpened?.(row, title))
+  })
   createEffect(() => props.onDirectory?.(props.sessionID && !draftMode() ? session()?.directory : draftDirectory()))
   onCleanup(() => props.onDirectory?.(undefined))
   return (
@@ -419,6 +431,7 @@ export function WorkspaceSessions(props: {
                   onDeleted={() => {
                     recent = undefined
                     if (!mounted || location.hash !== workspaceHref(props.mode, props.owner.id, row.id)) return
+                    props.onSessionMissing?.(row.id)
                     location.hash = workspaceHref(props.mode, props.owner.id)
                   }}
                 />

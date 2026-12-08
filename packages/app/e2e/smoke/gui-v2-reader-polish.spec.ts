@@ -186,3 +186,87 @@ test("Return to latest keeps the near-tail stats clear of the composer toolbar",
     await expect(draft).toHaveValue("这是还没发送的下一句。")
   }
 })
+
+test("collapsing reasoning at the tail keeps following the running reply", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 780 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const [request, response] = fixture.messages[fixture.sourceID]!
+  const sessionID = fixture.sourceID
+  const messageID = response!.info.id
+  const partID = "prt_follow_reply"
+  const paragraphs = (label: string, count: number) =>
+    Array.from({ length: count }, (_, i) => `${label} ${i + 1}`).join("\n\n")
+  const lines = paragraphs("The reply can continue streaming after a fold closes.", 5)
+  const rows = [
+    { ...request!, parts: [{ ...request!.parts[0]!, text: paragraphs("Earlier request content.", 24) }] },
+    { ...response!, parts: [
+      { type: "reasoning", id: "prt_follow_reasoning", sessionID, messageID, text: paragraphs("Reasoning detail.", 6), time: { start: 1, end: 2 } },
+      { type: "text", id: partID, sessionID, messageID, text: lines },
+    ] },
+  ]
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (url.pathname !== "/global/event") return fetchOriginal(input, init)
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          Object.assign(window, {
+            emitReaderEvent: (event: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)),
+          })
+        },
+      })
+      return Promise.resolve(new Response(stream, { headers: { "content-type": "text/event-stream" } }))
+    }
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+
+  const viewport = page.locator('[data-slot="viewport"]')
+  const latest = page.locator('[data-slot="latest"]')
+  const reasoning = viewport.locator('[data-slot="reasoning"] .session-reader-toggle')
+  const gap = () => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  const top = () => viewport.evaluate((el) => el.scrollTop)
+  const sendDelta = async (delta: string) => {
+    await page.waitForFunction(() => Object.hasOwn(window, "emitReaderEvent"))
+    await page.evaluate((event) => {
+      const target = window as unknown as { emitReaderEvent: (event: unknown) => void }
+      target.emitReaderEvent(event)
+    }, {
+      directory: fixture.directory,
+      payload: { type: "message.part.delta", properties: { sessionID, messageID, partID, field: "text", delta } },
+    })
+  }
+
+  await expect.poll(gap).toBeLessThan(2)
+  await reasoning.evaluate((el) => (el as HTMLButtonElement).click())
+  await expect(reasoning).toHaveAttribute("aria-expanded", "true")
+  await expect.poll(gap).toBeLessThan(2)
+  const expandedTop = await top()
+  // Invoke the same button without Playwright scrolling its newly moved header into view.
+  await reasoning.evaluate((el) => (el as HTMLButtonElement).click())
+  await expect(reasoning).toHaveAttribute("aria-expanded", "false")
+  await expect.poll(top).toBeLessThan(expandedTop - 40)
+
+  await sendDelta("\n\n" + paragraphs("Live reply delta after the layout shrank.", 8))
+  await expect(viewport.getByText("Live reply delta after the layout shrank. 8")).toBeInViewport()
+  await expect.poll(gap).toBeLessThan(2)
+  await expect(latest).toBeHidden()
+
+  await viewport.hover()
+  await page.mouse.wheel(0, -210)
+  await expect(latest).toBeVisible()
+  const readingTop = await top()
+  await sendDelta("\n\n" + paragraphs("More live text while reading history.", 8))
+  await expect(viewport.getByText("More live text while reading history. 8")).toHaveCount(1)
+  await expect.poll(top).toBe(readingTop)
+  await expect(latest).toBeVisible()
+
+  await latest.click()
+  await expect(latest).toBeHidden()
+  await expect.poll(gap).toBeLessThan(2)
+  await sendDelta("\n\n" + paragraphs("The live tail follows again after returning.", 8))
+  await expect(viewport.getByText("The live tail follows again after returning. 8")).toBeInViewport()
+  await expect.poll(gap).toBeLessThan(2)
+  await expect(latest).toBeHidden()
+})

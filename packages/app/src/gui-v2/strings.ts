@@ -18,6 +18,9 @@ const en = {
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "Home",
   "nav.resume": "Continue last",
+  "sessionTabs.label": "Open conversations",
+  "sessionTabs.more": "More",
+  "sessionTabs.close": "Close tab",
   "catalog.workbench": "Workspaces",
   "catalog.people": "Companions",
   "companion.home.plaque": "AT HOME",
@@ -358,6 +361,9 @@ const zh: Record<GuiV2Key, string> = {
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "首页",
   "nav.resume": "继续上次",
+  "sessionTabs.label": "已打开的会话",
+  "sessionTabs.more": "更多",
+  "sessionTabs.close": "关闭标签",
   "catalog.workbench": "工作区",
   "catalog.people": "伙伴",
   "companion.home.plaque": "回家了",
@@ -691,6 +697,9 @@ const ja: Record<GuiV2Key, string> = {
   // 导航：当前模式首页与「继续上次」恢复入口（本次导航改动专用词条）。
   "nav.home": "ホーム",
   "nav.resume": "前回の続き",
+  "sessionTabs.label": "開いている会話",
+  "sessionTabs.more": "その他",
+  "sessionTabs.close": "タブを閉じる",
   "catalog.workbench": "ワークスペース",
   "catalog.people": "パートナー",
   "companion.home.plaque": "おかえり",

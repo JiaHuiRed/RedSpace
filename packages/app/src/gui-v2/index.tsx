@@ -1,4 +1,4 @@
-import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { pollReminderNotifications } from "@/pages/layout/reminder-notifications"
 import { collectNewSessionDeepLinks, collectOpenProjectDeepLinks } from "@/pages/layout/deep-links"
 import {
@@ -44,6 +44,7 @@ import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcut
 import { createMusicPlayer } from "./music-player"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
+import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
@@ -400,6 +401,65 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
   if (bootPlace) writeLastPlace(props.serverKey, bootPlace)
   const [route, setRoute] = createSignal(initial)
+  // A quick switch list belongs to this window/server; sessionStorage also survives a reload.
+  const [tabList, setTabList] = createSignal({
+    server: props.serverKey,
+    items: readSessionTabs(props.serverKey),
+  })
+  const tabs = () => {
+    const state = tabList()
+    return state.server === props.serverKey ? state.items : []
+  }
+  createEffect(on(() => props.serverKey, (server) => {
+    setTabList({ server, items: readSessionTabs(server) })
+    setTabRename(undefined)
+  }, { defer: true }))
+  const currentTab = () => {
+    const { mode, ownerID, sessionID } = route()
+    return mode === "code" && ownerID && sessionID && !isNewSessionRoute(sessionID)
+      ? sessionTabKey(ownerID, sessionID)
+      : undefined
+  }
+  function updateTabs(items: readonly SessionTab[]) {
+    if (items === tabs()) return
+    setTabList({ server: props.serverKey, items })
+    writeSessionTabs(props.serverKey, items)
+  }
+  function rememberTab(owner: WorkspaceEntry, session: Session, title: string) {
+    if (currentTab() !== sessionTabKey(owner.id, session.id)) return
+    const workspace = owner.id === "global"
+      ? session.directory.split(/[\\/]+/).filter(Boolean).at(-1) || owner.title
+      : owner.title
+    updateTabs(rememberSessionTab(tabs(), { ownerID: owner.id, sessionID: session.id, workspace, directory: session.directory, title }))
+  }
+  const [tabRename, setTabRename] = createSignal<{ ownerID: string; id: string; title: string }>()
+  async function renameTab(tab: SessionTab, title: string) {
+    const sdk = client()
+    if (!sdk) throw new Error("Missing session client")
+    const server = props.serverKey
+    const { data } = await sdk.session.update(
+      { directory: tab.directory, sessionID: tab.sessionID, title },
+      { throwOnError: true },
+    )
+    if (props.serverKey !== server) return
+    const next = data.title
+    updateTabs(tabs().map((item) =>
+      item.ownerID === tab.ownerID && item.sessionID === tab.sessionID ? { ...item, title: next } : item,
+    ))
+    setTabRename({ ownerID: tab.ownerID, id: tab.sessionID, title: next })
+    setRetitled({ id: tab.sessionID, title: next })
+  }
+  function closeTab(tab: SessionTab) {
+    const id = sessionTabKey(tab.ownerID, tab.sessionID)
+    const before = tabs()
+    const index = before.findIndex((item) => sessionTabKey(item.ownerID, item.sessionID) === id)
+    if (index < 0) return
+    const next = before.filter((_, i) => i !== index)
+    updateTabs(next)
+    if (id !== currentTab()) return
+    const target = next[index] ?? next[index - 1]
+    location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
+  }
   const mode = () => route().mode
   const [places, setPlace] = createStore({ code: "#code", chat: "#chat" })
   if (entry.explicit) setPlace(initial.mode, location.hash)
@@ -591,6 +651,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   function forgetSession(sessionID: string) {
     const current = route()
     if (current.sessionID !== sessionID) return
+    if (current.mode === "code") {
+      updateTabs(tabs().filter((tab) => tab.ownerID !== current.ownerID || tab.sessionID !== sessionID))
+    }
     const place = storedPlace(current.mode, current.ownerID, undefined)
     if (place) writeLastPlace(props.serverKey, place)
   }
@@ -1055,6 +1118,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           projectOpen={projectOpen()}
           onToggleProject={() => setProjectOpen((open) => !open)}
         />
+        <Show when={currentTab() && tabs().length > 1}>
+          <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
+        </Show>
         <WorkspaceSplit
           pathForSelectedFile={props.pathForSelectedFile}
           client={client()}
@@ -1249,6 +1315,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                           writeAttachment={props.writeAttachment}
                           onUnauthorized={() => setList({ status: "unauthorized" })}
                           onSessionMissing={forgetSession}
+                          onSessionOpened={readerMode === "code" ? (row, title) => rememberTab(readerOwner(), row, title) : undefined}
+                          tabRename={readerMode === "code" ? tabRename() : undefined}
                           onSessionTitle={(id, title) => setRetitled({ id, title })}
                           registerHandoff={registerHandoff}
                           onDirectory={setReaderDirectory}

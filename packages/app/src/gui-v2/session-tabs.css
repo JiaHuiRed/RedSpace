@@ -1,0 +1,148 @@
+[data-component="gui-v2"]:has(> .gui-v2-session-tabs) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "header header" "rail sessions" "rail main";
+}
+
+.gui-v2-session-tabs {
+  grid-area: sessions;
+  position: relative;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px clamp(8px, 2vw, 24px);
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-base);
+}
+
+.gui-v2-session-tabs-strip {
+  display: flex;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.gui-v2-session-tab {
+  display: flex;
+  align-items: center;
+  width: clamp(120px, 20vw, 230px);
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-session-tab:has([aria-current="page"]) {
+  border-color: var(--v2-border-border-base);
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: inset 2px 0 var(--v2-workbench-brand);
+}
+
+.gui-v2-session-tab a {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+  min-height: 30px;
+  padding-inline: 8px 3px;
+  color: var(--v2-text-text-base);
+  text-decoration: none;
+  font-size: var(--v2-type-meta);
+}
+
+.gui-v2-session-tab a:hover,
+.gui-v2-session-tab-close:hover,
+.gui-v2-session-tabs-toggle:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-session-tab-title,
+.gui-v2-session-tab-workspace {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-session-tab-workspace {
+  flex: none;
+  max-width: 47%;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-session-tab-workspace::after {
+  content: " ·";
+}
+
+.gui-v2-session-tab-close,
+.gui-v2-session-tabs-toggle {
+  flex: none;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.gui-v2-session-tab-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: 2px;
+}
+
+.gui-v2-session-tabs-toggle {
+  height: 30px;
+  padding-inline: 8px;
+  white-space: nowrap;
+  font-size: var(--v2-type-meta);
+}
+
+.gui-v2-session-tabs-more {
+  flex: none;
+}
+
+.gui-v2-session-tabs-popover {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: auto;
+  inset-inline-end: clamp(8px, 2vw, 24px);
+  display: grid;
+  gap: 4px;
+  width: min(310px, calc(100% - 16px));
+  max-height: min(320px, 45vh);
+  padding: 6px;
+  overflow: auto;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+.gui-v2-session-tabs-popover .gui-v2-session-tab {
+  width: 100%;
+}
+
+.gui-v2-session-tabs :is(a, button):focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.gui-v2-session-tabs .gui-v2-session-tab-context {
+  position: fixed;
+  inset: auto;
+  min-width: min(190px, calc(100vw - 16px));
+}
+
+.gui-v2-session-tab-context:has(form) {
+  width: min(300px, calc(100vw - 16px));
+}
+
+.gui-v2-session-tab-context :is(button, input):focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
