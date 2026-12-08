@@ -24,7 +24,7 @@ import {
   type FlightRecorderFormat,
   type FlightRecorderSource,
   type FlightRecorderTranslate,
-} from "@/components/session/session-flight-recorder"
+} from "./flight-recorder-ui"
 
 // 261126 Red FR-04 全局执行历史：独立于当前会话，按当前服务器 + 当前项目（可再按工作区）
 // 聚合两本账。数据只来自服务端有界聚合/分页，客户端不遍历会话，也不读其他服务器。
