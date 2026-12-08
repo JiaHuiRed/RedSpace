@@ -5729,6 +5729,35 @@ export type GlobalConfigUpdateResponses = {
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
 
+export type GlobalConfigPermissionRemoveData = {
+  body?: never
+  path: {
+    key: string
+  }
+  query?: never
+  url: "/global/config/permission/{key}"
+}
+
+export type GlobalConfigPermissionRemoveErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalConfigPermissionRemoveError =
+  GlobalConfigPermissionRemoveErrors[keyof GlobalConfigPermissionRemoveErrors]
+
+export type GlobalConfigPermissionRemoveResponses = {
+  /**
+   * Permission override removed
+   */
+  200: boolean
+}
+
+export type GlobalConfigPermissionRemoveResponse =
+  GlobalConfigPermissionRemoveResponses[keyof GlobalConfigPermissionRemoveResponses]
+
 export type GlobalReminderListData = {
   body?: never
   path?: never

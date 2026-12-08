@@ -195,6 +195,32 @@ const scenarios: Scenario[] = [
         }),
       "status",
     ),
+  // 261208 A07：恢复权限继承要真正删键，而不是写一个 "inherit" 伪值。
+  http.protected
+    .delete("/global/config/permission/{key}", "global.config.permissionRemove")
+    .global()
+    .seeded(() =>
+      Effect.promise(() =>
+        Bun.write(
+          path.join(exerciseConfigDirectory, "redcode.jsonc"),
+          JSON.stringify({ permission: { edit: "deny", bash: "ask" } }, null, 2),
+        ),
+      ),
+    )
+    .at(() => ({ path: "/global/config/permission/edit" }))
+    .jsonEffect(
+      200,
+      (body) =>
+        Effect.gen(function* () {
+          check(body === true, "permission removal should report a change")
+          const text = yield* Effect.promise(() =>
+            Bun.file(path.join(exerciseConfigDirectory, "redcode.jsonc")).text(),
+          )
+          check(!text.includes('"edit"'), "permission removal should delete the edit override")
+          check(text.includes('"bash"'), "permission removal should keep other overrides")
+        }),
+      "status",
+    ),
   http.protected
     .post("/global/dispose", "global.dispose")
     .global()
