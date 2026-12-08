@@ -11,6 +11,23 @@
     <meta name="theme-color" content="#f1efea" />
     <script id="oc-theme-preload-script" src="./oc-theme-preload.js"></script>
     <style>
+      #startup-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: grid;
+        place-items: center;
+        background: var(--background-base, light-dark(#f1efea, #17151a));
+      }
+      #startup-splash img {
+        width: min(208px, 60vw, 60vh);
+        height: auto;
+      }
+      @media (prefers-color-scheme: dark) {
+        #startup-splash {
+          color-scheme: dark;
+        }
+      }
       /* Window chrome owned by the V2 renderer. The shell decides where the
          slot goes; these buttons keep the same Windows look as V1.
          261205 Red GUI V2 审计 F16：视觉保留 12px 圆点，命中区扩大到 30px；
@@ -72,7 +89,10 @@
   </head>
   <body class="antialiased overscroll-none text-12-regular overflow-hidden">
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root" class="flex flex-col h-dvh"></div>
+    <div id="startup-splash" aria-label="RedSpace" role="status">
+      <img src="./redspace-startup.webp" alt="" width="208" height="208" fetchpriority="high" />
+    </div>
+    <div id="root" class="flex flex-col h-dvh" inert></div>
     <script src="./v2.tsx" type="module"></script>
   </body>
 </html>

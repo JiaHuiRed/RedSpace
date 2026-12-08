@@ -1123,7 +1123,7 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
             data-testid="flight-recorder-global-refresh"
             class="ml-auto rounded-md px-1.5 py-0.5 text-text-weak"
             aria-label={t("flightRecorder.global.refresh")}
-            title={t("flightRecorder.global.refresh")}
+            data-v2-tooltip={t("flightRecorder.global.refresh")}
             disabled={state.summary.loading || state.rows.loading || state.rows.loadingMore}
             onClick={refresh}
           >

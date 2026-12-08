@@ -658,7 +658,7 @@ export default function OfficePreview(props: Props) {
                   <b>{labels[entry.state]}</b>
                   <span class="office-session-label">
                     <span data-slot="office-session-title">{entry.row.title}</span>
-                    <small title={entry.row.directory}>{taskLabel(entry.owner)}</small>
+                    <small data-v2-tooltip={entry.row.directory}>{taskLabel(entry.owner)}</small>
                   </span>
                   <Show when={sharesDirectory(entry)}><span class="office-directory-warning">同目录并行</span></Show>
                 </a>

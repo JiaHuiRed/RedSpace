@@ -334,7 +334,7 @@ function AttachmentReference(props: {
   }
 
   return (
-    <span class="session-content-attachment" data-slot="file" title={mime() ? `${label()} · ${mime()}` : label()}>
+    <span class="session-content-attachment" data-slot="file" data-v2-tooltip={mime() ? `${label()} · ${mime()}` : label()}>
       <span class="session-reader-file">
         <span class="session-reader-file-name">{label()}</span>
         <Show when={mime()}>
@@ -510,7 +510,7 @@ function ToolFold(props: {
                 type="button"
                 class="gui-v2-tool-open"
                 data-action="open-html-preview"
-                title={target.path}
+                data-v2-tooltip={target.path}
                 onClick={() => inspector!.html(props.directory, target)}
               >
                 {text("openHtml")} · {target.path.split("/").at(-1)}

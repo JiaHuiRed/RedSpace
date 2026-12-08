@@ -37,14 +37,16 @@ export type IslandSessions = {
   onToggle: (session: Session, archived: boolean) => Promise<void>
 }
 
-type Tab = Collection | "music"
-export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; mode?: "code" | "chat" }) {
+export type IslandApproval = { id: string; href: string; sessionID: string; title: string }
+type Tab = Collection | "music" | "approvals"
+export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; mode?: "code" | "chat"; approvals?: readonly IslandApproval[] }) {
   const sessions = () => props.sessions!
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
   let modeButton: HTMLButtonElement | undefined
   const labels = workbenchLabels(guiV2Locale)
   const panelID = createUniqueId()
+  const approvalLabel = { zh: "待授权", en: "Awaiting approval", ja: "承認待ち" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
@@ -63,11 +65,19 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   })
 
   const label = (group: Tab) =>
-    group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+    group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+  const approvalSessions = createMemo(() => {
+    const seen = new Set<string>()
+    return (props.approvals ?? []).filter((row) => {
+      if (seen.has(row.href)) return false
+      seen.add(row.href)
+      return true
+    })
+  })
   const needsInput = createMemo(() => props.sessions?.rowsFor("working").some((row) => sessions().waitingLabel(row.id)))
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
-    return !group || group === "music" || !props.sessions ? [] : needle() ? collections : [group]
+    return !group || group === "music" || group === "approvals" || !props.sessions ? [] : needle() ? collections : [group]
   })
   const matches = createMemo(() => {
     const result: Partial<Record<Collection, readonly Session[]>> = {}
@@ -123,6 +133,18 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     target?.focus({ preventScroll: true })
     returningFocus = false
   }
+  createEffect(on(
+    () => props.approvals,
+    (rows, previous) => {
+      if (!rows?.length) {
+        if (open() === "approvals") close(root?.contains(document.activeElement))
+        return
+      }
+      if (!document.hasFocus() || !rows.some((row) => !previous?.some((prior) => prior.id === row.id))) return
+      show("approvals")
+      pinned = "approvals"
+    },
+  ))
   const firstResult = () => panel?.querySelector<HTMLAnchorElement>(".workbench-island-row a")
   const firstPageAction = () => panel?.querySelector<HTMLButtonElement>('[data-action="island-load-more"]')
   function PageAction(props: { group: Collection }) {
@@ -172,6 +194,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       if (props.sessions && props.music?.state.view === "sessions") sessions().onBrowse()
       return
     }
+    if (group === "approvals") return
     if (group === "music") {
       void props.music?.load()
       return
@@ -224,7 +247,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       const active = document.activeElement
       if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
       if (musicMode()) props.music?.setView("sessions")
-      show(open() === "music" ? "working" : (open() ?? "working"))
+      show(open() === "music" || open() === "approvals" ? "working" : (open() ?? "working"))
       search?.focus({ preventScroll: true })
       search?.select()
     }
@@ -255,7 +278,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     on(
       musicMode,
       (showMusic) => {
-        if (open() && (open() === "music") !== showMusic) close()
+        if (open() && open() !== "approvals" && (open() === "music") !== showMusic) close()
       },
       { defer: true },
     ),
@@ -285,13 +308,38 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
           aria-expanded={!!open()}
           onClick={() => {
             if (open()) return close()
-            const first = musicMode() ? "music" : "working"
+            const first = props.approvals?.length ? "approvals" : musicMode() ? "music" : "working"
             show(first)
             pinned = first
           }}
         >
           <SealIcon aria-hidden="true" />
         </button>
+        <Show when={props.approvals?.length}>
+          <button
+            type="button"
+            data-island-tab="approvals"
+            data-pending=""
+            ref={(node) => triggers.set("approvals", node)}
+            aria-expanded={open() === "approvals"}
+            aria-controls={open() === "approvals" ? panelID : undefined}
+            onClick={() => {
+              if (open() === "approvals") return close()
+              show("approvals")
+              pinned = "approvals"
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowDown") return
+              event.preventDefault()
+              show("approvals")
+              pinned = "approvals"
+              firstResult()?.focus()
+            }}
+          >
+            <span>{approvalLabel}</span>
+            <b>{props.approvals?.length}</b>
+          </button>
+        </Show>
         <Show when={musicMode() && props.music}>
           {(player) => (
             <button
@@ -403,18 +451,41 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             data-pane={selected() === "music" ? "music" : "sessions"}
             aria-label={needle() ? labels.search : label(selected())}
           >
+            <Show when={selected() === "approvals"}>
+              <div class="workbench-island-results">
+                <div class="workbench-island-list" data-collection="working">
+                  <For each={approvalSessions()}>
+                    {(approval) => (
+                      <div class="workbench-island-row" data-session-id={approval.sessionID}>
+                        <a href={approval.href} data-waiting="" onClick={() => close()}>
+                          <i aria-hidden="true" />
+                          <span class="workbench-island-entry">
+                            <strong>{sessionDisplayTitle(approval.title)}</strong>
+                            <small>
+                              <span data-slot="island-row-status">{t("desktop.notify.approval")}</span>
+                            </small>
+                          </span>
+                        </a>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </div>
+            </Show>
             <Show
-              when={selected() !== "music" && props.sessions}
+              when={selected() !== "music" && selected() !== "approvals" && props.sessions}
               fallback={
-                <Show
-                  when={selected() === "music" && props.music}
-                  fallback={
-                    <p class="workbench-island-message" role="status">
-                      {t(props.mode === "chat" ? "empty.chat" : "empty.code")}
-                    </p>
-                  }
-                >
-                  {(p) => <MusicPanel player={p()} />}
+                <Show when={selected() !== "approvals"}>
+                  <Show
+                    when={selected() === "music" && props.music}
+                    fallback={
+                      <p class="workbench-island-message" role="status">
+                        {t(props.mode === "chat" ? "empty.chat" : "empty.code")}
+                      </p>
+                    }
+                  >
+                    {(p) => <MusicPanel player={p()} />}
+                  </Show>
                 </Show>
               }
             >

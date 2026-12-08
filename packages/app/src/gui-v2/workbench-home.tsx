@@ -1,7 +1,7 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { RegisterHandoff } from "./session-draft"
 import type { WorkspaceEventSource } from "./session-event-source"
@@ -27,6 +27,7 @@ export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTa
 
 export function WorkbenchHome(props: {
   client: OpencodeClient
+  onReady?: () => void
   serverKey: string
   eventSource?: WorkspaceEventSource
   projectID?: string
@@ -41,6 +42,7 @@ export function WorkbenchHome(props: {
   onSelection: (selection: WorkbenchSelection | undefined) => void
   onUnauthorized: () => void
 }) {
+  onMount(() => props.onReady?.())
   const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
   const [menu, setMenu] = createSignal<"projects" | "trees">()
   const [query, setQuery] = createSignal("")
@@ -184,7 +186,7 @@ export function WorkbenchHome(props: {
         aria-expanded={menu() === "projects"}
         aria-controls={menu() === "projects" ? projectMenuID : undefined}
         aria-label={starter ? t("sessions.new") : `${copy.project}: ${projectLabel()}`}
-        title={project()?.directory || copy.project}
+        data-v2-tooltip={project()?.directory || copy.project}
         onClick={(e) => toggle("projects", e.currentTarget)}
       >
         <Icon name="folder" />
@@ -199,7 +201,7 @@ export function WorkbenchHome(props: {
           aria-expanded={menu() === "trees"}
           aria-controls={menu() === "trees" ? treeMenuID : undefined}
           aria-label={`${copy.worktree}: ${treeLabel()}`}
-          title={target()?.directory || copy.worktree}
+          data-v2-tooltip={target()?.directory || copy.worktree}
           onClick={(e) => toggle("trees", e.currentTarget)}
         >
           <Icon name="branch" />
@@ -229,7 +231,7 @@ export function WorkbenchHome(props: {
                     type="button"
                     data-home-project-id={item.id}
                     aria-pressed={item.id === project()?.id}
-                    title={item.directory}
+                    data-v2-tooltip={item.directory}
                     onClick={() => void choose(item)}
                   >
                     <strong>{item.title}</strong>
@@ -237,7 +239,7 @@ export function WorkbenchHome(props: {
                   </button>
                   <a
                     href={workspaceHref("code", item.id)}
-                    title={copy.openProject}
+                    data-v2-tooltip={copy.openProject}
                     aria-label={`${copy.openProject}: ${item.title}`}
                   >
                     <Icon name="arrow-right" />

@@ -31,6 +31,16 @@ import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarF
 
 const root = document.getElementById("root")
 
+function revealWorkbench() {
+  const splash = document.getElementById("startup-splash")
+  if (!splash || !root) return
+  root.inert = false
+  splash.remove()
+  if (document.activeElement === document.body) {
+    root.querySelector<HTMLTextAreaElement>('.workbench-home textarea[data-slot="draft"]')?.focus({ preventScroll: true })
+  }
+}
+
 // 当前连的是哪台服务器：V1 的连接列表存在 global.dat 的 server 键，这里只读同一份
 // 并复用同一套键与归一化；选中的连接只存本机窗口设置，切换时整页重载。
 const ACTIVE_SERVER_KEY = "RedCode.gui-v2.server-key"
@@ -96,19 +106,19 @@ function WindowControls(props: { maximized: boolean }) {
       <button
         class="rc-tl rc-tc"
         aria-label="关闭"
-        title="关闭"
+        data-v2-tooltip="关闭"
         onClick={() => window.api.runDesktopMenuAction("window.close")}
       />
       <button
         class="rc-tl rc-tm"
         aria-label="最小化"
-        title="最小化"
+        data-v2-tooltip="最小化"
         onClick={() => window.api.runDesktopMenuAction("window.minimize")}
       />
       <button
         class="rc-tl rc-tx"
         aria-label={maximizeLabel()}
-        title={maximizeLabel()}
+        data-v2-tooltip={maximizeLabel()}
         onClick={() => window.api.runDesktopMenuAction("window.toggleMaximize")}
       />
     </div>
@@ -258,6 +268,7 @@ function App() {
           serverKey={activeKey()}
           serverUrl={serverUrl()}
           connect={() => connectActive(active(), setServerUrl)}
+          onInitialViewReady={revealWorkbench}
           servers={servers()}
           subscribeDeepLinks={(receive) => subscribeDeepLinks(window.api, receive)}
           notifyReminder={notify}
@@ -284,6 +295,7 @@ function FatalV2Renderer(props: { error: unknown }) {
   const [exported, setExported] = createSignal<"busy" | "failed" | "done">()
   const zh = navigator.language.startsWith("zh")
   onMount(() => {
+    revealWorkbench()
     const error = props.error instanceof Error ? props.error : undefined
     void window.api
       .recordFatalRendererError?.({

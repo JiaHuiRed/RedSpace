@@ -211,7 +211,7 @@ function Cell(props: { bad?: boolean; dim?: boolean; metric: string; label: stri
       }}
       data-slot="gui-v2-debug-bar-cell"
       data-metric={props.metric}
-      title={props.tip}
+      data-v2-tooltip={props.tip}
     >
       <div class="gui-v2-debug-bar-label">{props.label}</div>
       <div class="gui-v2-debug-bar-value">{props.value}</div>
@@ -469,7 +469,7 @@ export function GuiV2DebugBar() {
         event.currentTarget.querySelector("summary")?.focus()
       }}
     >
-      <summary class="gui-v2-debug-bar-toggle" aria-label={debugBarT("ariaLabel")} title={debugBarT("ariaLabel")}>
+      <summary class="gui-v2-debug-bar-toggle" aria-label={debugBarT("ariaLabel")} data-v2-tooltip={debugBarT("ariaLabel")}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
           <path d="M1.5 8h3l2-4.5 3 9 2-4.5h3" stroke-linecap="round" stroke-linejoin="round" />
         </svg>

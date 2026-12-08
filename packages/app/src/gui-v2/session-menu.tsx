@@ -114,7 +114,7 @@ export function SessionMenu(props: {
         class="gui-v2-session-menu-trigger"
         data-action="session-menu"
         aria-label={t("session.menu")}
-        title={t("session.menu")}
+        data-v2-tooltip={t("session.menu")}
         aria-expanded={open()}
         onClick={() => (open() ? close() : setOpen(true))}
       >

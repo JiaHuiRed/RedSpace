@@ -954,7 +954,7 @@ function QuestionCard(props: {
                 data-state={skipped(index()) ? "skipped" : answered(index()) ? "answered" : "unanswered"}
                 aria-selected={ui.tab === index()}
                 aria-label={`${item.header || String(index() + 1)} — ${statusLabel(index())}`}
-                title={statusLabel(index())}
+                data-v2-tooltip={statusLabel(index())}
                 onClick={() => setUi("tab", index())}
               >
                 {item.header || String(index() + 1)}

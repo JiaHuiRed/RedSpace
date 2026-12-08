@@ -338,7 +338,7 @@ export function WeixinRelayDialog(props: {
             class="gui-v2-chat-tool-close"
             data-action="weixin-relay-close"
             aria-label={t("close")}
-            title={t("close")}
+            data-v2-tooltip={t("close")}
             onClick={close}
           >
             ×

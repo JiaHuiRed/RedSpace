@@ -49,6 +49,13 @@ export function subscribeTaskNotifications(
   source: WorkspaceEventSource,
   enabled: (kind: Kind) => boolean,
   present: (kind: Kind, session: Session) => void,
+  inApp?: {
+    asked: (key: string, session: Session) => void
+    replied: (key: string) => void
+    deleted: (sessionID: string) => void
+    reset: () => void
+    sounds: () => boolean
+  },
 ) {
   const lifetime = new AbortController()
   const seen = new Set<string>()
@@ -56,6 +63,10 @@ export function subscribeTaskNotifications(
   const release = source.listenGlobal(
     (event, directory) => {
       if (!directory || directory === "global") return
+      if (event.type === "session.deleted") {
+        inApp?.deleted(event.properties.sessionID)
+        return
+      }
       if (
         event.type === "permission.replied" ||
         event.type === "question.replied" ||
@@ -64,16 +75,17 @@ export function subscribeTaskNotifications(
         const key = directory + "\n" + event.properties.requestID
         pending.get(key)?.abort()
         pending.delete(key)
+        if (event.type === "permission.replied") inApp?.replied(key)
         return
       }
       const kind = notificationKind(event)
-      const channel = soundKind(event)
+      const channel = !inApp || inApp.sounds() ? soundKind(event) : undefined
       if (!kind && !channel) return
-      // Sound and OS notifications are separate switches in settings.v3, so an
-      // event is worth a session lookup when either one wants to fire.
+      // Desktop sound, OS notifications and the in-app approval are independent.
       const notify = !!kind && enabled(kind)
       const sound = !!channel && !!workspaceSettingsActions.soundFor(channel)
-      if (!notify && !sound) return
+      const inAppApproval = event.type === "permission.asked" ? inApp : undefined
+      if (!notify && !sound && !inAppApproval) return
       const properties = event.properties
       if (!properties || typeof properties !== "object" || !("sessionID" in properties)) return
       const sessionID = properties.sessionID
@@ -103,17 +115,19 @@ export function subscribeTaskNotifications(
           }
           if (data.parentID && !question) return
           playChannel(channel)
+          inAppApproval?.asked(key, data)
           if (!kind || !enabled(kind)) return
           present(kind, data)
         })
         .catch(() => undefined)
         .finally(() => pending.delete(key))
     },
-    () => undefined,
+    () => inApp?.reset(),
   )
   return () => {
     lifetime.abort()
     pending.clear()
+    inApp?.reset()
     release()
   }
 }

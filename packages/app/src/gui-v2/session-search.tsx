@@ -445,7 +445,7 @@ export function SessionSearch(props: SessionSearchProps) {
             {(data) => (
               <>
                 <Show when={input().trim() !== data().q}>
-                  <small class="session-search-query" title={data().q}>
+                  <small class="session-search-query" data-v2-tooltip={data().q}>
                     {searchText("resultsFor", { query: data().q })}
                   </small>
                 </Show>

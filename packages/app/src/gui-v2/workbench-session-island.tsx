@@ -10,7 +10,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } 
 import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { MusicPlayer } from "./music-player"
-import { ActivityIsland, type IslandSessions } from "./workbench-activity-island"
+import { ActivityIsland, type IslandApproval, type IslandSessions } from "./workbench-activity-island"
 import {
   ISLAND_PAGE_SIZE,
   compareSessions,
@@ -46,7 +46,7 @@ type IslandProps = {
   onUnauthorized?: () => void
 }
 
-export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProps & { music?: MusicPlayer }) {
+export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProps & { music?: MusicPlayer; approvals?: readonly IslandApproval[] }) {
   const [sessions, setSessions] = createSignal<IslandSessions>()
   const scope = createMemo(() => {
     const { client, directory, projectID } = props
@@ -68,7 +68,7 @@ export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProp
           />
         )}
       </Show>
-      <ActivityIsland mode={props.mode} music={props.music} sessions={sessions()} />
+      <ActivityIsland mode={props.mode} music={props.music} sessions={sessions()} approvals={props.approvals} />
     </>
   )
 }
