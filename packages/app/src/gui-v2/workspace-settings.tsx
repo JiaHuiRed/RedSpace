@@ -573,7 +573,9 @@ function SettingsDialog(
                 />
               </Match>
               <Match when={props.section === "souls"}>
-                <SettingsSouls client={props.client!} />
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsSouls client={client} />}
+                </Show>
               </Match>
               <Match when={props.section === "partners"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>

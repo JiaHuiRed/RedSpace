@@ -271,6 +271,10 @@
   line-height: 1.5;
 }
 
+.gui-v2-project-tree > .gui-v2-project-subhead {
+  justify-content: flex-end;
+}
+
 .gui-v2-project-subhead code,
 .gui-v2-project-diffhead code {
   min-width: 0;

@@ -195,3 +195,29 @@ test("multiple files show 4 cards, then 8 more per step", () => {
   root.querySelector<HTMLButtonElement>('[data-action="deliverable-less"]')!.click()
   expect(cards()).toBe(4)
 })
+
+
+test("a failed system open is reported instead of silently swallowed", async () => {
+ stubOpenPath(async () => {
+   throw new Error("no handler")
+ })
+ const root = mount({ files: [file("docs/brief.md", "document")], directory: "D:\\work", onSource: () => {} })
+
+ root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+ await waitFor(
+   () => root.querySelector('[role="alert"]')?.textContent?.includes("Could not open") === true,
+   "open failure",
+ )
+})
+
+test("without a desktop host the action copies the path and reports success", async () => {
+ const writeText = vi.fn(async () => {})
+ Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+ const root = mount({ files: [file("docs/brief.md", "document")], directory: "/work", onSource: () => {} })
+
+  expect(root.textContent).toContain("Copy path")
+  root.querySelector<HTMLButtonElement>('[data-action="open-deliverable"]')!.click()
+  await waitFor(() => !!root.querySelector('[data-kind="copied"]'), "copied feedback")
+  expect(writeText.mock.calls.length).toBe(1)
+  expect(root.querySelector('[data-kind="copied"]')?.textContent).toContain("Path copied")
+})
