@@ -56,6 +56,7 @@
       backdrop-filter: blur(18px);
     }
 
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer,
     .gui-v2-main[data-wallpaper] :is(
       .workbench-home-compose .session-reader-composer,
       .workbench-home-usage-panel,
