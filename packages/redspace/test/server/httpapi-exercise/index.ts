@@ -271,6 +271,32 @@ const scenarios: Scenario[] = [
     check(typeof body.budget.maxTotalBytes === "number", "budget should include total cap")
   }),
   http.protected.get("/lsp", "lsp.status").json(200, array),
+ // 261209 dev 合入的定义/引用导航端点：coverage 门禁要求每个路由都有场景。空项目里
+ // 没有 LSP 客户端，navigate 会返回 unsupported；这里只钉路由解码与响应形状，
+ // 具体定位行为由 packages/redspace/test/lsp/navigation.test.ts 覆盖。
+ http.protected
+   .post("/lsp/navigation", "lsp.navigate")
+   .seeded((ctx) => ctx.file("hello.ts", "export const hello = 1\n"))
+   .at((ctx) => ({
+     path: "/lsp/navigation",
+     headers: ctx.headers(),
+     body: {
+       operation: "definition",
+       path: "hello.ts",
+       line: 1,
+       column: 1,
+       lineText: "export const hello = 1",
+     },
+   }))
+   .json(200, (body) => {
+     object(body)
+     check(
+       ["ok", "unsupported", "stale", "unavailable"].includes(body.status as string),
+       "lsp navigation should return a known status",
+     )
+     array(body.locations)
+     boolean(body.limited)
+   }),
   http.protected.get("/formatter", "formatter.status").json(200, array),
   http.protected.get("/config", "config.get").json(200, undefined, "status"),
   http.protected
