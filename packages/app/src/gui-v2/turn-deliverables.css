@@ -62,6 +62,11 @@
   transition: border-color 120ms ease;
 }
 
+/* 浅色文件卡用主题本身的亮底，不把灰色层叠在外层毛玻璃上。 */
+:root[data-color-scheme="light"] :is(.gui-v2-turn-deliverable, .gui-v2-turn-deliverable-compact) {
+  background: var(--background-strong, var(--v2-background-bg-layer-01));
+}
+
 /* document 是最常见的交付物类型：沿用基础中性强调色，不再用蓝色链接色。
    （--v2-text-text-link 在 V2 主题里没有定义，旧值只是硬编码的 #7aa2f7。） */
 .gui-v2-turn-deliverable[data-kind="document"],
@@ -281,4 +286,19 @@
   .gui-v2-turn-deliverable-compact {
     transition: none;
   }
+}
+
+/* 文件卡由外层描边，文件按钮不叠加原生凸边或灰色渐变。 */
+:root[data-color-scheme="light"] :is(
+  .gui-v2-turn-deliverable-open,
+  .gui-v2-turn-deliverable-compact-open
+) {
+  border: 0;
+}
+
+:root[data-color-scheme="light"] :is([data-kind="document"], [data-kind="file"]) > :is(
+  .gui-v2-turn-deliverable-open,
+  .gui-v2-turn-deliverable-compact-open
+) {
+  background: transparent;
 }
