@@ -39,13 +39,27 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   const reply = (id: string, row = session) =>
     emit(row.directory, "permission.replied", { requestID: id, sessionID: row.id, reply: "once" })
 
+  // Keep two workspace conversations open while an approval arrives.
+  const active = `#code/${fixture.project.id}/${fixture.sourceID}`
+  await page.evaluate((hash) => { location.hash = hash }, `#code/${other.id}/${session.id}`)
+  await expect(page.locator("main h1")).toHaveText(session.title)
+  await page.evaluate((hash) => { location.hash = hash }, active)
+  await expect(page).toHaveURL(new RegExp(`${active}$`))
+  await expect(page.locator("main h1")).toHaveText(fixture.sessions[0]!.title)
+  await expect(page.locator(".gui-v2-session-tabs-toggle")).toHaveAttribute("aria-expanded", "false")
   const draft = page.locator('textarea[data-slot="draft"]')
   const alertTab = page.locator('[data-island-tab="approvals"]')
   const panel = page.getByRole("region", { name: "待授权", exact: true })
   await draft.fill("手上的草稿不丢。")
   await expect(draft).toBeFocused()
   await ask("approval_other")
-  await expect(panel.getByRole("link", { name: /检查 Atlas/ })).toBeVisible()
+  const approvalLink = panel.getByRole("link", { name: /检查 Atlas/ })
+  await expect(approvalLink).toBeVisible()
+  await expect.poll(() => approvalLink.evaluate((link) => {
+    const r = link.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return !!hit && link.contains(hit)
+  })).toBe(true)
   await expect(alertTab).toHaveAttribute("aria-expanded", "true")
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue("手上的草稿不丢。")

@@ -1,4 +1,5 @@
 import { createHighlighter, bundledLanguages, type BundledLanguage, type Highlighter } from "shiki"
+import type { SyntaxLine } from "./highlight-pool"
 import { redcodeShikiTheme } from "./shiki-theme"
 
 // 260907 Red markdown 代码块高亮 worker。主线程此前用 getSharedHighlighter 同步
@@ -7,8 +8,8 @@ import { redcodeShikiTheme } from "./shiki-theme"
 // （同一份 shiki-theme.ts），输出逐字节相同，markdown.tsx 的块缓存两边通用。
 // 语言按需懒加载，加载过的语言常驻本 worker。
 
-type HighlightRequest = { id: number; code: string; lang: string }
-type HighlightResponse = { id: number; html?: string; error?: string }
+type HighlightRequest = { id: number; lang: string } & ({ code: string } | { chunks: string[] })
+type HighlightResponse = { id: number; html?: string; chunks?: SyntaxLine[][]; error?: string }
 
 // DOM lib 下 self 的类型不齐，最小化声明而不是整文件切 webworker lib（会与 DOM 冲突）
 const ctx = self as unknown as {
@@ -19,7 +20,7 @@ const ctx = self as unknown as {
 let highlighter: Promise<Highlighter> | undefined
 
 ctx.addEventListener("message", (event) => {
-  const { id, code, lang } = event.data
+  const { id, lang } = event.data
   void (async () => {
     try {
       highlighter ??= createHighlighter({ themes: [redcodeShikiTheme()], langs: [] })
@@ -28,10 +29,17 @@ ctx.addEventListener("message", (event) => {
       if (language !== "text" && !highlighter_.getLoadedLanguages().includes(language)) {
         await highlighter_.loadLanguage(language)
       }
-      ctx.postMessage({
-        id,
-        html: highlighter_.codeToHtml(code, { lang: language, theme: "RedCode", tabindex: false }),
-      })
+      const options = { lang: language, theme: "RedCode" } as const
+      if ("chunks" in event.data) {
+        const chunks = event.data.chunks.map((code) =>
+          highlighter_.codeToTokens(code, options).tokens.map((line) =>
+            line.map(({ content, color }) => ({ content, color })),
+          ),
+        )
+        ctx.postMessage({ id, chunks })
+      } else {
+        ctx.postMessage({ id, html: highlighter_.codeToHtml(event.data.code, { ...options, tabindex: false }) })
+      }
     } catch (error) {
       ctx.postMessage({ id, error: error instanceof Error ? error.message : String(error) })
     }

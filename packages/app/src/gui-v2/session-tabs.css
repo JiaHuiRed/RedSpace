@@ -1,61 +1,184 @@
-[data-component="gui-v2"]:has(> .gui-v2-session-tabs) {
-  grid-template-rows: auto auto minmax(0, 1fr);
-  grid-template-areas: "header header" "rail sessions" "rail main";
+/* This control belongs to the title bar, not to a row over the workspace. */
+.gui-v2-header:has(.gui-v2-session-tabs [aria-expanded="true"]) {
+  position: relative;
+  z-index: 9;
 }
 
 .gui-v2-session-tabs {
-  grid-area: sessions;
-  position: relative;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 5px clamp(8px, 2vw, 24px);
-  border-bottom: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-base);
+  z-index: 2;
+  flex: none;
+  -webkit-app-region: no-drag;
 }
 
-.gui-v2-session-tabs-strip {
+.gui-v2-session-tabs-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 7px;
+  white-space: nowrap;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-glass-panel, var(--v2-background-bg-layer-01));
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gui-v2-session-tabs-toggle:hover,
+.gui-v2-session-tabs-toggle[aria-expanded="true"] {
+  border-color: var(--v2-border-border-base);
+  background: var(--v2-glass-highlight, var(--v2-background-bg-layer-02));
+}
+
+.gui-v2-session-tabs-count {
+  min-width: 17px;
+  padding: 1px 4px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.gui-v2-session-tabs-toggle[aria-expanded="true"] .gui-v2-session-tabs-chevron {
+  rotate: 180deg;
+}
+
+.gui-v2-session-tabs-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 5px);
+  inset-inline-start: calc(var(--rail-size, 54px) + 8px);
   display: flex;
-  gap: 6px;
-  flex: 0 1 auto;
+  flex-direction: column;
+  inline-size: min(234px, calc(100vw - var(--rail-size, 54px) - 20px));
+  aspect-ratio: 3 / 4;
+  max-block-size: calc(100dvh - 120px);
+  padding: 8px;
+  gap: 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 21px;
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-floating);
+  white-space: normal;
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  [data-wallpaper] .gui-v2-session-tabs-popover {
+    background: var(--v2-glass-panel, var(--v2-background-bg-base));
+    backdrop-filter: blur(18px);
+  }
+}
+
+.gui-v2-session-tabs-hero {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
+  min-height: 66px;
+  padding: 9px 11px;
+  overflow: hidden;
+  border: 1px solid light-dark(#719bc14f, #adc5eb33);
+  border-radius: 14px;
+  background:
+    radial-gradient(180px 100px at 92% -10%, light-dark(#a6c6efbe, #739ac062), transparent),
+    linear-gradient(120deg, light-dark(#eaf2fd, #283648), light-dark(#dce5fa, #263249));
+  color: light-dark(#223957, #eaf3ff);
+}
+
+:root:is([data-color-scheme="dark"], [data-color-scheme="deepblue"]) .gui-v2-session-tabs-hero {
+  color-scheme: dark;
+}
+
+.gui-v2-session-tabs-hero-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gui-v2-session-tabs-hero-copy span {
+  font-size: var(--v2-type-meta);
+  opacity: 0.8;
+}
+
+.gui-v2-session-tabs-hero-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+
+.gui-v2-session-tabs-emblem,
+.gui-v2-session-tab-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #87b8e4 20%, transparent);
+}
+
+.gui-v2-session-tabs-emblem {
+  width: 34px;
+  height: 34px;
+  border: 1px solid light-dark(#375c8b22, #e0edff33);
+  border-radius: 11px;
+}
+
+.gui-v2-session-tabs-list {
+  flex: 1 1 auto;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .gui-v2-session-tab {
   display: flex;
   align-items: center;
-  width: clamp(120px, 20vw, 230px);
   min-width: 0;
-  border: 1px solid transparent;
-  border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 80%, transparent);
 }
 
 .gui-v2-session-tab:has([aria-current="page"]) {
-  border-color: var(--v2-border-border-base);
-  background: var(--v2-background-bg-layer-02);
-  box-shadow: inset 2px 0 var(--v2-workbench-brand);
+  border-color: color-mix(in srgb, var(--v2-border-border-focus) 45%, var(--v2-border-border-muted));
+  background: var(--v2-workbench-action-wash);
 }
 
 .gui-v2-session-tab a {
   display: flex;
   align-items: center;
   flex: 1 1 auto;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  min-height: 30px;
-  padding-inline: 8px 3px;
+  min-height: 44px;
+  padding: 5px 7px;
+  border-radius: 10px;
   color: var(--v2-text-text-base);
   text-decoration: none;
-  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-session-tab a:hover,
-.gui-v2-session-tab-close:hover,
-.gui-v2-session-tabs-toggle:hover {
+.gui-v2-session-tab-close:hover {
   background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-session-tab-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .gui-v2-session-tab-title,
@@ -65,75 +188,44 @@
   white-space: nowrap;
 }
 
+.gui-v2-session-tab-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+}
+
 .gui-v2-session-tab-workspace {
-  flex: none;
-  max-width: 47%;
   color: var(--v2-text-text-muted);
-}
-
-.gui-v2-session-tab-workspace::after {
-  content: " ·";
-}
-
-.gui-v2-session-tab-close,
-.gui-v2-session-tabs-toggle {
-  flex: none;
-  border: 0;
-  border-radius: var(--v2-radius-control);
-  background: transparent;
-  color: var(--v2-text-text-muted);
-  font: inherit;
-  cursor: pointer;
+  font-size: var(--v2-type-meta);
 }
 
 .gui-v2-session-tab-close {
   display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-inline-end: 2px;
-}
-
-.gui-v2-session-tabs-toggle {
-  height: 30px;
-  padding-inline: 8px;
-  white-space: nowrap;
-  font-size: var(--v2-type-meta);
-}
-
-.gui-v2-session-tabs-more {
   flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-inline-end: 5px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
 }
 
-.gui-v2-session-tabs-popover {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: calc(100% + 4px);
-  inset-inline-start: auto;
-  inset-inline-end: clamp(8px, 2vw, 24px);
-  display: grid;
-  gap: 4px;
-  width: min(310px, calc(100% - 16px));
-  max-height: min(320px, 45vh);
-  padding: 6px;
-  overflow: auto;
-  border: 1px solid var(--v2-border-border-base);
-  border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
-  box-shadow: var(--v2-elevation-floating);
-}
-
-.gui-v2-session-tabs-popover .gui-v2-session-tab {
-  width: 100%;
-}
-
-.gui-v2-session-tabs :is(a, button):focus-visible {
+.gui-v2-session-tabs :is(a, button):focus-visible,
+.gui-v2-session-tab-context :is(button, input):focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
   outline-offset: -2px;
 }
 
-.gui-v2-session-tabs .gui-v2-session-tab-context {
+.gui-v2-session-menu-panel.gui-v2-session-tab-context {
   position: fixed;
+  z-index: 60;
   inset: auto;
   min-width: min(190px, calc(100vw - 16px));
 }
@@ -142,7 +234,19 @@
   width: min(300px, calc(100vw - 16px));
 }
 
-.gui-v2-session-tab-context :is(button, input):focus-visible {
-  outline: 2px solid var(--v2-border-border-focus);
-  outline-offset: -2px;
+@media (max-width: 900px) {
+  .gui-v2-session-tabs-trigger-label,
+  .gui-v2-session-tabs-chevron {
+    display: none;
+  }
+  .gui-v2-header-start:has(.gui-v2-session-tabs) > .gui-v2-header-context {
+    display: none;
+  }
+}
+
+@media (max-width: 590px) {
+  .gui-v2-session-tabs-popover {
+    inset-inline-start: calc(var(--rail-closed, 46px) + 8px);
+    inline-size: min(234px, calc(100vw - var(--rail-closed, 46px) - 20px));
+  }
 }

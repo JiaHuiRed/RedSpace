@@ -97,4 +97,7 @@ test("typed server paths must exist, and cancel or Escape leaves the workspace a
   const reopened = await openPicker(page)
   await page.keyboard.press("Escape")
   await expect(reopened).toHaveCount(0)
+  await expect(page.locator(".workbench-project-picker")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator(".workbench-project-picker")).toHaveCount(0)
 })

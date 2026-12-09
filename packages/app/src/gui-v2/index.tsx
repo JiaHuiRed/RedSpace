@@ -49,6 +49,7 @@ import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
+import { createWorkspaceHistory } from "./workspace-history"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
@@ -406,6 +407,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
   if (bootPlace) writeLastPlace(props.serverKey, bootPlace)
   const [route, setRoute] = createSignal(initial)
+  const workspaceHistory = createWorkspaceHistory(() => props.serverKey)
   // A quick switch list belongs to this window/server; sessionStorage also survives a reload.
   const [tabList, setTabList] = createSignal({
     server: props.serverKey,
@@ -1083,6 +1085,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               <span>RedSpace</span>
             </a>
             <span class="gui-v2-header-context">{title()}</span>
+            <Show when={mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))}>
+              <SessionTabs
+                tabs={tabs()}
+                active={currentTab()}
+                onOpen={() => {
+                  if (railOpen() && window.matchMedia("(max-width: 820px)").matches) resizeRail(false)
+                }}
+                onClose={closeTab}
+                onRename={renameTab}
+              />
+            </Show>
           </div>
           <WorkbenchSessionIsland
             approvals={islandApprovals()}
@@ -1174,6 +1187,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           serverKey={props.serverKey}
+          workspaceHistory={workspaceHistory}
           expanded={railOpen()}
           activeInspector={railInspector()}
           setExpanded={resizeRail}
@@ -1193,9 +1207,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           projectOpen={projectOpen() && !!projectDirectory()}
           onToggleProject={projectDirectory() ? toggleProject : undefined}
         />
-        <Show when={currentTab() && tabs().length > 1}>
-          <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
-        </Show>
         <div class="gui-v2-workspace-stack">
         <WorkspaceFileReview.Provider value={fileReview}>
         <WorkspaceSplit
@@ -1354,6 +1365,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   client={client()!}
                                   serverKey={props.serverKey}
                                   eventSource={eventSource()}
+                                  workspaceHistory={workspaceHistory}
                                   projectID={route().ownerID}
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}

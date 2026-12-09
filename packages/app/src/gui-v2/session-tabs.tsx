@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js"
 import { Icon } from "@redcode-ai/ui/icon"
+import { Portal } from "solid-js/web"
 import { t } from "./strings"
 import { workspaceHref } from "./workspace-sessions"
 import { createV2Tooltip } from "./v2-tooltip"
@@ -56,10 +57,11 @@ export function rememberSessionTab(tabs: readonly SessionTab[], tab: SessionTab)
 export function SessionTabs(props: {
   tabs: readonly SessionTab[]
   active: string | undefined
+  onOpen?: () => void
   onClose: (tab: SessionTab) => void
   onRename: (tab: SessionTab, title: string) => Promise<void>
 }) {
-  const [width, setWidth] = createSignal(680)
+  const listID = createUniqueId()
   const [open, setOpen] = createSignal(false)
   const [context, setContext] = createSignal<{ tab: SessionTab; anchor: HTMLElement; x: number; y: number }>()
   const [editing, setEditing] = createSignal(false)
@@ -69,18 +71,18 @@ export function SessionTabs(props: {
   let panel: HTMLDivElement | undefined
   let renameAction: HTMLButtonElement | undefined
   let renameInput: HTMLInputElement | undefined
-  let more: HTMLDivElement | undefined
+  let capsule: HTMLElement | undefined
   let toggle: HTMLButtonElement | undefined
-  const capacity = () => (width() < 440 ? 2 : width() < 680 ? 3 : 4)
-  const visible = createMemo(() => {
-    const tabs = props.tabs.slice(0, capacity())
-    if (props.tabs.length <= capacity() || tabs.some((tab) => key(tab) === props.active)) return tabs
-    const active = props.tabs.find((tab) => key(tab) === props.active)
-    return active ? [...tabs.slice(0, -1), active] : tabs
-  })
-  const hidden = createMemo(() => {
-    const ids = new Set(visible().map(key))
-    return props.tabs.filter((tab) => !ids.has(key(tab)))
+  const active = createMemo(() => props.tabs.find((tab) => key(tab) === props.active))
+
+  createEffect(() => {
+    if (!open()) return
+    const outside = (event: PointerEvent) => {
+      if (!(event.target instanceof Node) || capsule?.contains(event.target) || panel?.contains(event.target)) return
+      if (!busy()) setOpen(false)
+    }
+    document.addEventListener("pointerdown", outside, true)
+    onCleanup(() => document.removeEventListener("pointerdown", outside, true))
   })
 
   function openContext(tab: SessionTab, anchor: HTMLElement, x: number, y: number) {
@@ -148,8 +150,9 @@ export function SessionTabs(props: {
     }
   }
 
-  function Escape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !open()) return
+  function dismissOnEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !open() || context()) return
+    event.preventDefault()
     event.stopPropagation()
     setOpen(false)
     toggle?.focus()
@@ -185,15 +188,24 @@ export function SessionTabs(props: {
           }}
           onClick={() => setOpen(false)}
         >
-          <span class="gui-v2-session-tab-workspace">{tab().workspace}</span>
-          <span class="gui-v2-session-tab-title">{tab().title}</span>
+          <span class="gui-v2-session-tab-mark" aria-hidden="true"><Icon name="speech-bubble" size="small" /></span>
+          <span class="gui-v2-session-tab-copy">
+            <strong class="gui-v2-session-tab-title">{tab().title}</strong>
+            <small class="gui-v2-session-tab-workspace">{tab().workspace}</small>
+          </span>
         </a>
         {tip.tooltip()}
         <button
           type="button"
           class="gui-v2-session-tab-close"
           aria-label={`${t("sessionTabs.close")}: ${label()}`}
-          onClick={() => props.onClose(tab())}
+          onClick={() => {
+            const next = link.closest(".gui-v2-session-tab")?.nextElementSibling?.querySelector("a")
+              ?? link.closest(".gui-v2-session-tab")?.previousElementSibling?.querySelector("a")
+            props.onClose(tab())
+            if (next?.isConnected) next.focus({ preventScroll: true })
+            else toggle?.focus({ preventScroll: true })
+          }}
         >
           <Icon name="close-small" size="small" />
         </button>
@@ -204,86 +216,89 @@ export function SessionTabs(props: {
   return (
     <nav
       class="gui-v2-session-tabs"
+      ref={capsule}
       aria-label={t("sessionTabs.label")}
-      ref={(node) => {
-        if (typeof ResizeObserver === "undefined") return
-        const observer = new ResizeObserver(([entry]) => {
-          if (entry) setWidth(entry.contentRect.width)
-        })
-        observer.observe(node)
-        onCleanup(() => observer.disconnect())
+      onKeyDown={dismissOnEscape}
+      onFocusOut={(event) => {
+        const next = event.relatedTarget
+        if (next instanceof Node && !capsule?.contains(next) && !panel?.contains(next) && !context()) setOpen(false)
       }}
     >
-      <div class="gui-v2-session-tabs-strip">
-        <For each={visible()}>{(tab) => <Entry tab={tab} />}</For>
-      </div>
-      <Show when={hidden().length}>
-        <div
-          ref={more}
-          class="gui-v2-session-tabs-more"
-          onKeyDown={Escape}
-          onFocusOut={(event) => {
-            if (!(event.relatedTarget instanceof Node) || (!more?.contains(event.relatedTarget) && !panel?.contains(event.relatedTarget))) setOpen(false)
-          }}
-        >
-          <button
-            ref={toggle}
-            class="gui-v2-session-tabs-toggle"
-            type="button"
-            aria-expanded={open()}
-            onClick={() => setOpen((value) => !value)}
-          >
-            {t("sessionTabs.more")} <span>{hidden().length}</span>
-          </button>
-          <Show when={open()}>
-            <div class="gui-v2-session-tabs-popover">
-              <For each={hidden()}>{(tab) => <Entry tab={tab} />}</For>
+      <button
+        ref={toggle}
+        class="gui-v2-session-tabs-toggle"
+        type="button"
+        aria-label={t("sessionTabs.label")}
+        aria-controls={listID}
+        aria-expanded={open()}
+        onClick={() => {
+          if (!open()) props.onOpen?.()
+          setOpen((value) => !value)
+        }}
+      >
+        <Icon name="speech-bubble" size="small" />
+        <span class="gui-v2-session-tabs-trigger-label">{t("sessionTabs.trigger")}</span>
+        <span class="gui-v2-session-tabs-count">{props.tabs.length}</span>
+        <Icon name="chevron-down" size="small" class="gui-v2-session-tabs-chevron" />
+      </button>
+      <Show when={open()}>
+        <section class="gui-v2-session-tabs-popover" id={listID} aria-label={t("sessionTabs.label")}>
+          <header class="gui-v2-session-tabs-hero">
+            <div class="gui-v2-session-tabs-hero-copy">
+              <span>{t("sessionTabs.label")}</span>
+              <strong>{active()?.workspace ?? t("sessionTabs.trigger")}</strong>
             </div>
-          </Show>
-        </div>
+            <span class="gui-v2-session-tabs-emblem" aria-hidden="true"><Icon name="speech-bubble" /></span>
+          </header>
+          <div class="gui-v2-session-tabs-list">
+            <For each={props.tabs}>{(tab) => <Entry tab={tab} />}</For>
+          </div>
+        </section>
       </Show>
       <Show when={context()}>
-        <div
-          ref={panel}
-          class="gui-v2-session-menu-panel gui-v2-session-tab-context"
-          role={editing() ? "group" : "menu"}
-          aria-label={t("session.rename")}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return
-            event.preventDefault()
-            event.stopPropagation()
-            closeContext(true)
-          }}
-          onFocusOut={(event) => {
-            if (event.relatedTarget instanceof Node && !panel?.contains(event.relatedTarget)) closeContext()
-          }}
-        >
-          <Show
-            when={editing()}
-            fallback={
-              <button ref={renameAction} type="button" role="menuitem" onClick={() => setEditing(true)}>
-                {t("session.rename")}
-              </button>
-            }
+        <Portal>
+          <div
+            ref={panel}
+            class="gui-v2-session-menu-panel gui-v2-session-tab-context"
+            role={editing() ? "group" : "menu"}
+            aria-label={t("session.rename")}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return
+              event.preventDefault()
+              event.stopPropagation()
+              closeContext(true)
+            }}
+            onFocusOut={(event) => {
+              if (event.relatedTarget instanceof Node && !panel?.contains(event.relatedTarget)) closeContext()
+            }}
           >
-            <form class="gui-v2-session-menu-form" onSubmit={saveRename}>
-              <input
-                ref={renameInput}
-                type="text"
-                aria-label={t("session.rename")}
-                value={draft()}
-                onInput={(event) => setDraft(event.currentTarget.value)}
-                readOnly={busy()}
-              />
-              <button type="submit" disabled={busy() || !draft().trim()}>
-                {t(busy() ? "session.rename.busy" : "session.rename.save")}
-              </button>
-            </form>
-            <Show when={failed()}>
-              <p class="gui-v2-session-menu-error" role="alert">{t("session.rename.failed")}</p>
+            <Show
+              when={editing()}
+              fallback={
+                <button ref={renameAction} type="button" role="menuitem" onClick={() => setEditing(true)}>
+                  {t("session.rename")}
+                </button>
+              }
+            >
+              <form class="gui-v2-session-menu-form" onSubmit={saveRename}>
+                <input
+                  ref={renameInput}
+                  type="text"
+                  aria-label={t("session.rename")}
+                  value={draft()}
+                  onInput={(event) => setDraft(event.currentTarget.value)}
+                  readOnly={busy()}
+                />
+                <button type="submit" disabled={busy() || !draft().trim()}>
+                  {t(busy() ? "session.rename.busy" : "session.rename.save")}
+                </button>
+              </form>
+              <Show when={failed()}>
+                <p class="gui-v2-session-menu-error" role="alert">{t("session.rename.failed")}</p>
+              </Show>
             </Show>
-          </Show>
-        </div>
+          </div>
+        </Portal>
       </Show>
     </nav>
   )

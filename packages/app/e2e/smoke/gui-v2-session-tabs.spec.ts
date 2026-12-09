@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 const redspace = { ...fixture.project, name: "RedSpace" }
@@ -11,8 +11,8 @@ const to = (row: typeof a) => `#code/${row.projectID}/${row.id}`
 const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 
-test("open conversations switch across workspaces, keep drafts, and fit narrow windows", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1320, height: 840 })
+test("the session capsule switches across workspaces, keeps drafts, and fits narrow windows", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
   await mockRedCodeServer(page, { ...fixture, project: redspace, sessions: [a, b, c], pageMessages })
   await page.route(api("/project"), (route) => route.fulfill({ json: [redspace, sprm] }))
   const destructive: string[] = []
@@ -33,40 +33,68 @@ test("open conversations switch across workspaces, keep drafts, and fit narrow w
     location.hash = hash
   }, to(b))
   await expect(heading).toHaveText(b.title)
-  await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveAttribute("aria-current", "page")
+  const toggle = tabs.getByRole("button", { name: "Open conversations" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await draft.fill("Draft for SPRM")
+  const rightCapsule = page.locator('[data-component="reader-capsules"] button:visible').first()
+  const hitTest = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return !!hit && el.contains(hit)
+  }
+  await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
+  await page.locator('[data-island-tab="idle"]').hover()
+  const islandSearch = page.locator('[data-slot="island-search"]')
+  await expect(islandSearch).toBeVisible()
+  await expect.poll(() => islandSearch.evaluate(hitTest)).toBe(true)
+  await page.screenshot({ path: info.outputPath("session-capsule-island-clear.png"), animations: "disabled" })
 
+  await toggle.click()
+  await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveAttribute("aria-current", "page")
+  await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
   await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
   await expect(heading).toHaveText(a.title)
   await expect(draft).toHaveValue("Draft for RedSpace")
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await toggle.click()
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(draft).toHaveValue("Draft for SPRM")
-  await page.evaluate(() => {
-    document.documentElement.dataset.colorScheme = "dark"
-  })
-  await page.screenshot({ path: info.outputPath("session-tabs.png") })
+  await toggle.click()
+  const rail = page.locator("#gui-v2-rail")
+  const railToggle = rail.locator('[data-action="toggle-sidebar"]')
+  if ((await railToggle.getAttribute("aria-expanded")) === "false") await railToggle.click()
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
+  const wideCard = tabs.getByRole("region", { name: "Open conversations" })
+  await expect.poll(async () => {
+    const [card, sidebar] = await Promise.all([wideCard.boundingBox(), rail.boundingBox()])
+    return !!card && !!sidebar && card.x >= sidebar.x + sidebar.width && Math.abs(card.width / card.height - 0.75) < 0.04
+  }).toBe(true)
+  await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
+  await page.screenshot({ path: info.outputPath("session-capsule-portrait-1080p.png"), animations: "disabled" })
+  await toggle.press("Escape")
 
   await page.evaluate((hash) => {
     location.hash = hash
   }, to(c))
   await expect(heading).toHaveText(c.title)
-  await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toBeVisible()
-
   await page.setViewportSize({ width: 420, height: 760 })
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
+  const card = tabs.getByRole("region", { name: "Open conversations" })
+  await expect(card).toBeInViewport({ ratio: 0.95 })
   await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toHaveAttribute("aria-current", "page")
-  const more = tabs.getByRole("button", { name: /More/ })
-  await expect(more).toBeVisible()
-  await more.click()
+  await page.screenshot({ path: info.outputPath("session-capsule-compact.png"), animations: "disabled" })
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(b.title)
   await expect(draft).toHaveValue("Draft for SPRM")
-  await expect(more).toHaveAttribute("aria-expanded", "false")
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
 
   await page.reload()
   await expect(heading).toHaveText(b.title)
-  await expect(tabs).toBeVisible()
+  await toggle.click()
   await tabs.getByRole("button", { name: `Close tab: SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(c.title)
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveCount(0)
 
   await page.evaluate((hash) => {
@@ -74,6 +102,67 @@ test("open conversations switch across workspaces, keep drafts, and fit narrow w
   }, to(b))
   await expect(draft).toHaveValue("Draft for SPRM")
   expect(destructive).toEqual([])
+})
+
+test("first send from a second project's home opens its conversation tab", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1320, height: 840 })
+  const created = { ...b, id: "ses_new_in_sprm", title: "A new SPRM conversation" }
+  const sessions = [a]
+  let message: { info: { id: string; sessionID: string; role: string; time: { created: number } }; parts: unknown[] } | undefined
+  const requests: string[] = []
+  await mockRedCodeServer(page, {
+    ...fixture,
+    project: redspace,
+    sessions,
+    pageMessages: (id, limit, before) =>
+      id === created.id ? { items: message ? [message] : [] } : pageMessages(id, limit, before),
+  })
+  await page.route(api("/project"), (route) => json(route, [redspace, sprm]))
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    requests.push("create")
+    expect(new URL(route.request().url()).searchParams.get("directory")).toBe(sprm.worktree)
+    sessions.push(created)
+    return json(route, created)
+  })
+  await page.route(api(`/session/${created.id}/prompt_async`), async (route) => {
+    requests.push("send")
+    const { messageID, parts } = route.request().postDataJSON()
+    message = {
+      info: { id: messageID, sessionID: created.id, role: "user", time: { created: 1 } },
+      parts: parts.map((part: object) => ({ ...part, sessionID: created.id, messageID })),
+    }
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+  })
+  await page.route(
+    (url) => url.pathname.startsWith(`/session/${created.id}/message/`),
+    (route) => {
+      if (route.request().method() === "GET" && message?.info.id === new URL(route.request().url()).pathname.split("/").at(-1)) {
+        if (!requests.includes("receipt")) requests.push("receipt")
+        return json(route, message)
+      }
+      return json(route, null, 404)
+    },
+  )
+
+  await page.goto(`/v2.html${to(a)}`)
+  await expect(page.locator("main h1")).toHaveText(a.title)
+  const rail = page.locator("#gui-v2-rail")
+  const toggle = rail.locator('[data-action="toggle-sidebar"]')
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click()
+  await rail.locator(`[data-rail-owner="${sprm.id}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`#code/${sprm.id}$`))
+  await page.locator('textarea[data-slot="draft"]').fill("Check the Bamboo Pavilion lighting")
+  await page.locator('[data-action="send-message"]').click()
+  await expect.poll(() => requests).toEqual(["create", "send", "receipt"])
+  await expect(page).toHaveURL(new RegExp(`${to(created)}$`))
+  const tabs = page.getByRole("navigation", { name: "Open conversations" })
+  await tabs.getByRole("button", { name: "Open conversations" }).click()
+  await expect(tabs.getByRole("link", { name: `SPRM · ${created.title}` })).toHaveAttribute("aria-current", "page")
+  await expect(page.locator("main h1")).toHaveText(created.title)
+  await page.screenshot({ path: info.outputPath("workspace-first-send.png") })
+  await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
+  await expect(page.locator("main h1")).toHaveText(a.title)
 })
 
 test("tab context menu renames the correct worktree without navigating", async ({ page }, info) => {
@@ -103,6 +192,7 @@ test("tab context menu renames the correct worktree without navigating", async (
   await expect(heading).toHaveText(a.title)
   await goto(b)
   await expect(heading).toHaveText(b.title)
+  await tabs.getByRole("button", { name: "Open conversations" }).click()
   await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
   await page.evaluate(() => {
     window.addEventListener("contextmenu", (event) => {
@@ -111,10 +201,10 @@ test("tab context menu renames the correct worktree without navigating", async (
   })
   await other.click({ button: "right" })
   await expect(page.locator("body")).toHaveAttribute("data-tab-context-prevented", "true")
-  await expect(tabs.getByRole("menuitem", { name: "Rename" })).toBeFocused()
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused()
   await page.screenshot({ path: info.outputPath("session-tab-rename.png") })
-  await tabs.getByRole("menuitem", { name: "Rename" }).click()
-  const input = tabs.getByRole("textbox", { name: "Rename" })
+  await page.getByRole("menuitem", { name: "Rename" }).click()
+  const input = page.getByRole("textbox", { name: "Rename" })
   await expect(input).toBeFocused()
   await expect(input).toHaveValue(a.title)
   await input.fill("  RedSpace UI checks  ")
@@ -126,7 +216,7 @@ test("tab context menu renames the correct worktree without navigating", async (
 
   await active.focus()
   await active.press("Shift+F10")
-  await tabs.getByRole("menuitem", { name: "Rename" }).press("Enter")
+  await page.getByRole("menuitem", { name: "Rename" }).press("Enter")
   await input.fill("Discard this")
   await input.press("Escape")
   await expect(input).toHaveCount(0)
@@ -134,7 +224,7 @@ test("tab context menu renames the correct worktree without navigating", async (
   expect(updates).toHaveLength(1)
 
   await active.click({ button: "right" })
-  await tabs.getByRole("menuitem", { name: "Rename" }).click()
+  await page.getByRole("menuitem", { name: "Rename" }).click()
   await input.fill("Bamboo Pavilion final")
   await input.press("Enter")
   await expect(heading).toHaveText("Bamboo Pavilion final")

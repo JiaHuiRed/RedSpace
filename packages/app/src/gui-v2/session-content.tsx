@@ -22,7 +22,9 @@ import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
 import { TurnUsage } from "./turn-usage"
 import { workspaceProfile } from "./workspace-settings-profile"
+import { SyntaxPre } from "./syntax-code"
 import "./session-content.css"
+import "./markdown-prose.css"
 
 // 只补这个组件新增的文案；已有 reader.* 键继续走 strings.ts。
 const local = {
@@ -163,7 +165,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
 
   return (
     <div
-      class="session-reader-text"
+      class="session-reader-text gui-v2-markdown-prose"
       data-slot="text"
       data-part-id={props.partID}
       data-markdown=""
@@ -439,16 +441,42 @@ function ToolFold(props: {
     return current.status === "completed" ? (current.attachments ?? []) : []
   })
   // 只有展开后才会调用，折叠状态不构造工具输入/输出正文。
+  const command = () => {
+    const current = state()
+    if (current.status === "pending" || !["bash", "shell"].includes(props.part.tool)) return
+    const value = current.input.command
+    return typeof value === "string" ? value : undefined
+  }
   const input = () => {
     const current = state()
     if (current.status === "pending") return current.raw.trim()
-    return Object.keys(current.input).length ? JSON.stringify(current.input, null, 2) : ""
+    const values = command() === undefined
+      ? current.input
+      : Object.fromEntries(Object.entries(current.input).filter(([name]) => name !== "command"))
+    return Object.keys(values).length ? JSON.stringify(values, null, 2) : ""
   }
   const output = () => {
     const current = state()
     if (current.status === "completed") return current.output
     if (current.status === "error") return current.error
     return ""
+  }
+
+  const outputSyntax = (value: string) => {
+    const current = state()
+    if (current.status !== "completed" || value.length > 96 * 1024) return
+    const path = current.input.filePath ?? current.metadata?.readPath
+    if (props.part.tool === "read" && typeof path === "string" && value.includes("<type>file</type>\n"))
+      return { path }
+    if (/^(?:diff --git |--- [^\n]+\n\+\+\+ )/.test(value)) return { language: "diff" }
+    if (/^[{\[]/.test(value.trimStart())) {
+      try {
+        JSON.parse(value)
+        return { language: "json" }
+      } catch {
+        // Shell output and snippets that merely start with a bracket stay plain.
+      }
+    }
   }
 
   const isMarkdownOutput = () => {
@@ -521,13 +549,14 @@ function ToolFold(props: {
       </Show>
       <Show when={open()}>
         <div class="session-reader-fold-body">
-          <Show when={input()}>
-            {(value) => (
-              <>
-                <h4 class="session-reader-fold-title">{t("reader.tool.input")}</h4>
-                <pre class="session-reader-pre">{value()}</pre>
-              </>
-            )}
+          <Show when={command() || input()}>
+            <h4 class="session-reader-fold-title">{t("reader.tool.input")}</h4>
+            <Show when={command()}>
+              {(value) => <SyntaxPre text={value()} target={{ language: "bash" }} />}
+            </Show>
+            <Show when={input()}>
+              {(value) => <SyntaxPre text={value()} target={status() === "pending" ? undefined : { language: "json" }} />}
+            </Show>
           </Show>
           <Show when={output()}>
             {(value) => (
@@ -536,9 +565,12 @@ function ToolFold(props: {
                 <Show
                   when={isMarkdownOutput()}
                   fallback={
-                    <pre class="session-reader-pre" data-slot="tool-output">
-                      {value()}
-                    </pre>
+                    <SyntaxPre
+                      text={value()}
+                      target={outputSyntax(value())}
+                      numberedRead={props.part.tool === "read" && value().includes("<type>file</type>\n")}
+                      output
+                    />
                   }
                 >
                   <div data-slot="tool-output">

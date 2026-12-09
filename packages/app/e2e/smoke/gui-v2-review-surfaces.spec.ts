@@ -56,7 +56,12 @@ test("files fill the drawer while the review capsule stacks files above the diff
   const review = capsule.locator('[data-component="project-panel"][data-tab="changes"]')
   await expect(review.locator('[data-action="project-panel-change"][data-path="module-03.ts"]')).toBeVisible()
   await review.locator('[data-action="project-panel-change"][data-path="module-03.ts"]').click()
-  await expect(review.locator('[data-slot="diff"]')).toContainText("Workspace")
+  const diff = review.locator('[data-slot="diff"]')
+  await expect(diff).toContainText("Workspace")
+  for (const kind of ["add", "del"]) {
+    await expect(diff.locator(`[data-kind="${kind}"] [data-syntax-token]`).filter({ hasText: "const" }).first()).toBeVisible({ timeout: 20_000 })
+  }
+  await expect(diff.locator('[data-kind="add"] code').first()).toHaveText("+export const title = 'Workspace'")
   const listBox = (await review.locator(".gui-v2-project-changelist").boundingBox())!
   const diffBox = (await review.locator(".gui-v2-project-diffpane").boundingBox())!
   expect(diffBox.y).toBeGreaterThanOrEqual(listBox.y + listBox.height - 1)

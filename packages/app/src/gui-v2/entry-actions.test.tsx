@@ -44,13 +44,17 @@ test("cancelling the folder picker does not resolve; a confirmed folder opens it
     return Response.json([])
   })
   let picked: string | undefined
+  let pickerCalls = 0
   cleanups.push(
     render(
       () => (
         <GuiV2Shell
           connect={async () => client}
           serverKey="test"
-          chooseDirectory={async () => picked}
+          chooseDirectory={async () => {
+            pickerCalls++
+            return picked
+          }}
         />
       ),
       document.body,
@@ -64,12 +68,14 @@ test("cancelling the folder picker does not resolve; a confirmed folder opens it
   picker()!.click()
   await waitFor(() => !picker()!.disabled)
   expect(reads).toEqual([])
+  expect(pickerCalls).toBe(1)
   picked = directory
   picker()!.click()
   picker()!.click()
   await waitFor(() => location.hash === "#code/proj_chosen/new")
   await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]'))
   expect(reads).toEqual([directory])
+  expect(pickerCalls).toBe(2)
 })
 
 test("leaving Code before the native folder chooser returns cannot open a draft", async () => {

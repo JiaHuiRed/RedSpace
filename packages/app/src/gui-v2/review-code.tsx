@@ -5,6 +5,7 @@ import { projectT, projectWindow } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
 import type { ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
+import { createSyntax, SyntaxText, type SyntaxGroup } from "./syntax-code"
 
 export type ReadingPosition = { top: number; page: number }
 type Range = { anchor: CodeLine; last: CodeLine; side: ReviewSide }
@@ -22,6 +23,27 @@ export function ReviewCode(props: {
   const [requestedPage, setPage] = createSignal(props.position.page)
   const page = () => Math.min(requestedPage(), shape().pages - 1)
   const rows = createMemo(() => shape().rows(page()))
+  const syntax = createSyntax(() => {
+    const path = props.path
+    const current = rows()
+    if (!diff()) {
+      const context = page() > 0 ? shape().rows(page() - 1).slice(-40).map((row) => row.text) : undefined
+      return { groups: [{ rows: current, context }], target: { path } }
+    }
+    const groups = new Map<string, SyntaxGroup>()
+    for (const row of current) {
+      if (row.kind !== "add" && row.kind !== "del" && row.kind !== "context") continue
+      for (const side of ["additions", "deletions"] as const) {
+        if (row[side] === undefined) continue
+        const key = `${row.hunk}:${side}`
+        let group = groups.get(key)
+        if (!group) groups.set(key, (group = { rows: [] }))
+        // Color context rows from the new side; carry them through the old-side grammar too.
+        group.rows.push({ index: row.kind === "context" && side === "deletions" ? -1 : row.index, text: row.text.slice(1) })
+      }
+    }
+    return { groups: [...groups.values()], target: { path } }
+  })
   const [selection, setSelection] = createSignal<Range>()
   const [body, setBody] = createSignal("")
   const [missing, setMissing] = createSignal(false)
@@ -193,7 +215,7 @@ export function ReviewCode(props: {
         </div>
       </Show>
       <div
-        class="gui-v2-project-pre gui-v2-project-diff"
+        class="gui-v2-project-pre gui-v2-project-diff gui-v2-syntax"
         data-slot={diff() ? "diff" : "file-text"}
         ref={(el) => {
           surface = el
@@ -227,7 +249,7 @@ export function ReviewCode(props: {
                     <Show when={diff()}>{gutter(row, "deletions")}</Show>
                     {gutter(row, "additions")}
                   </Show>
-                  <code>{row.text || " "}</code>
+                  <code><SyntaxText text={row.text || " "} prefix={diff() ? row.text[0] : undefined} tokens={syntax()?.get(row.index)} /></code>
                 </div>
                 <Show when={notes().length}>
                   <ReviewCommentList notes={notes()} review={props.review} />

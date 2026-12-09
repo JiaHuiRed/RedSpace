@@ -238,8 +238,11 @@ export function registerIpcHandlers(deps: Deps) {
 
   ipcMain.handle(
     "open-directory-picker",
-    async (_event: IpcMainInvokeEvent, opts?: { multiple?: boolean; title?: string; defaultPath?: string }) => {
-      const result = await dialog.showOpenDialog({
+    async (event: IpcMainInvokeEvent, opts?: { multiple?: boolean; title?: string; defaultPath?: string }) => {
+      // Anchor the native dialog to its requesting window so it cannot open behind it.
+      const owner = BrowserWindow.fromWebContents(event.sender)
+      if (!owner || owner.isDestroyed()) return null
+      const result = await dialog.showOpenDialog(owner, {
         properties: ["openDirectory", ...(opts?.multiple ? ["multiSelections" as const] : []), "createDirectory"],
         title: opts?.title ?? "Choose a folder",
         defaultPath: opts?.defaultPath,

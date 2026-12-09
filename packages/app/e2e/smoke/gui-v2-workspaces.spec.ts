@@ -24,6 +24,11 @@ test("all workspaces are reachable by scrolling the home picker, not just by pro
   await expect(trigger).toContainText("Studio 1")
   await trigger.click()
   const options = page.locator("[data-home-project-id]")
+  await expect(options).toHaveCount(5)
+  const more = page.locator(".workbench-project-picker-more")
+  await expect(more).toHaveAttribute("aria-expanded", "false")
+  await more.click()
+  await expect(more).toHaveAttribute("aria-expanded", "true")
   await expect(options).toHaveCount(projects.length)
   await expect(page.locator(`[data-home-project-id="${projects[35]!.id}"]`)).toContainText("Night Studio")
   await page.screenshot({ path: info.outputPath("directory.png") })
@@ -32,6 +37,8 @@ test("all workspaces are reachable by scrolling the home picker, not just by pro
   await expect
     .poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight))
     .toBe(true)
+  await expect(list).toHaveCSS("scrollbar-width", "auto")
+  expect(await list.evaluate((el) => getComputedStyle(el, "::-webkit-scrollbar-button").display)).toBe("none")
   await list.hover()
   await page.mouse.wheel(0, 8000)
   await expect
@@ -43,6 +50,8 @@ test("all workspaces are reachable by scrolling the home picker, not just by pro
       }),
     )
     .toBe(true)
+  await more.click()
+  await expect(options).toHaveCount(5)
 })
 
 test("workspace search finds a display name or checkout path and switches the home target in place", async ({
@@ -79,8 +88,11 @@ test("workspace search finds a display name or checkout path and switches the ho
   await expect(page).toHaveURL(/\/v2\.html$/)
   expect(creates).toBe(0)
 
-  // 项目链接将选中的工作台固定到可直接打开的地址。
+  // 全量搜索选中的项目立即进入最近五个，无需再搜索。
   await trigger.click()
+  await expect(results).toHaveCount(5)
+  await expect(results.first()).toHaveAttribute("data-home-project-id", projects[35]!.id)
+  // 项目链接将选中的工作台固定到可直接打开的地址。
   await page
     .locator(`[data-home-project-id="${projects[35]!.id}"]`)
     .locator("xpath=..")
@@ -119,7 +131,7 @@ test("the draft and its controls fit both desktop and narrow windows without scr
   const trigger = page.locator("[data-home-project]")
   await expect(trigger).toContainText("Aurora Studio")
   await trigger.click()
-  await expect(page.locator("[data-home-project-id]")).toHaveCount(projects.length + 1)
+  await expect(page.locator("[data-home-project-id]")).toHaveCount(5)
   await page.keyboard.press("Escape")
   await expect(page.locator("[data-home-project-id]")).toHaveCount(0)
   const editor = page.locator('textarea[data-slot="draft"]')
@@ -259,6 +271,17 @@ test("the sidebar keeps the five most recently opened projects after collapsing 
   await expect(rows).toHaveCount(5)
   await expect(rows.nth(0)).toHaveAttribute("data-rail-owner", list[5]!.id)
   await expect(rows.nth(1)).toHaveAttribute("data-rail-owner", list[6]!.id)
+
+  const trigger = page.locator("[data-home-project]")
+  await trigger.click()
+  const pickerRows = page.locator("[data-home-project-id]")
+  await expect(pickerRows).toHaveCount(5)
+  await expect(pickerRows.nth(0)).toHaveAttribute("data-home-project-id", list[5]!.id)
+  await expect(pickerRows.nth(1)).toHaveAttribute("data-home-project-id", list[6]!.id)
+  await page.locator(".workbench-project-picker-more").click()
+  await pickerRows.filter({ hasText: "Studio 5" }).click()
+  await expect(rows.first()).toHaveAttribute("data-rail-owner", list[4]!.id)
+  await expect(trigger).toContainText("Studio 5")
 })
 
 test("workspace hover uses the themed tooltip and keeps the picker usable", async ({ page }, info) => {

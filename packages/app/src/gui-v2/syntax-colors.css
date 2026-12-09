@@ -1,0 +1,22 @@
+.gui-v2-syntax,
+.gui-v2-markdown-prose {
+  --syntax-keyword: light-dark(#8043a0, #d7adeb);
+  --syntax-string: var(--v2-state-fg-success);
+  --syntax-comment: var(--v2-text-text-muted);
+  --syntax-constant: var(--v2-state-fg-warning);
+  --syntax-type: var(--v2-state-fg-info);
+  --syntax-operator: var(--syntax-keyword);
+  --syntax-property: var(--syntax-type);
+  --syntax-variable: var(--v2-text-text-base);
+  --syntax-object: var(--syntax-type);
+  --syntax-primitive: var(--syntax-constant);
+  --syntax-regexp: var(--syntax-string);
+  --syntax-punctuation: var(--v2-text-text-muted);
+  --syntax-info: var(--syntax-type);
+  --syntax-warning: var(--v2-state-fg-warning);
+  --syntax-critical: var(--v2-state-fg-danger);
+  --syntax-diff-add: var(--syntax-string);
+  --syntax-diff-delete: var(--syntax-critical);
+  --syntax-unknown: var(--v2-text-text-base);
+  --text-base: var(--v2-text-text-base);
+}

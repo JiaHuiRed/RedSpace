@@ -9,7 +9,10 @@
 // 失败直接熔断本池（terminate + 本会话内不再重建），全部走主线程——最坏退化
 // 等于改动前，不会更糟。
 
-type HighlightResponse = { id: number; html?: string; error?: string }
+export type SyntaxToken = { content: string; color?: string }
+export type SyntaxLine = SyntaxToken[]
+type HighlightResponse = { id: number; html?: string; chunks?: SyntaxLine[][]; error?: string }
+type HighlightRequest = { lang: string } & ({ code: string } | { chunks: string[] })
 
 const POOL_SIZE = 2
 const CALL_TIMEOUT_MS = 10_000
@@ -20,7 +23,7 @@ let disabled = false
 let nextId = 1
 let cursor = 0
 let consecutiveFailures = 0
-const pending = new Map<number, { resolve: (html: string) => void; reject: (error: Error) => void }>()
+const pending = new Map<number, { resolve: (result: HighlightResponse) => void; reject: (error: Error) => void }>()
 
 function failPool(reason: string) {
   disabled = true
@@ -45,7 +48,7 @@ function ensurePool(): Worker[] | undefined {
           entry.reject(new Error(event.data.error))
         } else {
           consecutiveFailures = 0
-          entry.resolve(event.data.html ?? "")
+          entry.resolve(event.data)
         }
       })
       // 脚本加载失败/worker 内未捕获错误：整池不可信，熔断
@@ -69,12 +72,22 @@ export function highlightPoolAvailable(): boolean {
 }
 
 /** 单块高亮。拒绝（超时/错误/不可用）时调用方负责主线程兜底。 */
-export function highlightViaWorker(code: string, lang: string): Promise<string> {
+export async function highlightViaWorker(code: string, lang: string): Promise<string> {
+  return (await requestHighlight({ code, lang })).html ?? ""
+}
+
+export async function tokenizeViaWorker(chunks: string[], lang: string): Promise<SyntaxLine[][]> {
+  const reply = await requestHighlight({ chunks, lang })
+  if (!reply.chunks) throw new Error("highlight worker returned no tokens")
+  return reply.chunks
+}
+
+function requestHighlight(request: HighlightRequest): Promise<HighlightResponse> {
   const pool = ensurePool()
   const worker = pool?.[cursor++ % pool.length]
   if (!worker) return Promise.reject(new Error("highlight pool unavailable"))
   const id = nextId++
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<HighlightResponse>((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id)
       noteFailure()
@@ -90,6 +103,12 @@ export function highlightViaWorker(code: string, lang: string): Promise<string> 
         reject(error)
       },
     })
-    worker.postMessage({ id, code, lang })
+    try {
+      worker.postMessage({ id, ...request })
+    } catch (error) {
+      clearTimeout(timer)
+      pending.delete(id)
+      reject(error)
+    }
   })
 }

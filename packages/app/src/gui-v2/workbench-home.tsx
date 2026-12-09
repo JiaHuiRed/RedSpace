@@ -7,6 +7,7 @@ import type { RegisterHandoff } from "./session-draft"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
 import { filterWorkspaceCatalog } from "./workspace-catalog"
+import { recentWorkspaceEntries, RECENT_PROJECTS, type WorkspaceHistory } from "./workspace-history"
 import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
 import { WorkbenchHomeImages } from "./workbench-home-images"
 import { WorkbenchUsage } from "./workbench-home-usage"
@@ -34,6 +35,7 @@ export function WorkbenchHome(props: {
   client: OpencodeClient
   onReady?: () => void
   serverKey: string
+  workspaceHistory: WorkspaceHistory
   eventSource?: WorkspaceEventSource
   projectID?: string
   projects: WorkspaceEntry[]
@@ -51,6 +53,7 @@ export function WorkbenchHome(props: {
   const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
   const [menu, setMenu] = createSignal<"projects" | "trees">()
   const [query, setQuery] = createSignal("")
+  const [allProjects, setAllProjects] = createSignal(false)
   const [pickerRoom, setPickerRoom] = createSignal(440)
   const [branch, setBranch] = createSignal("")
   const [folderError, setFolderError] = createSignal(false)
@@ -101,7 +104,14 @@ export function WorkbenchHome(props: {
     const value = target()
     return value && JSON.stringify([value.ownerID, pathKey(value.directory)])
   })
-  const matches = createMemo(() => filterWorkspaceCatalog(props.projects, query()))
+  const searching = () => !!query().trim()
+  const matches = createMemo(() =>
+    searching()
+      ? filterWorkspaceCatalog(props.projects, query())
+      : allProjects()
+        ? props.projects
+        : recentWorkspaceEntries(props.projects, props.workspaceHistory.ids(), props.projectID),
+  )
   const canDraft = () => props.projects.some((item) => item.id !== "global" && usableDirectory(item.directory))
   const trees = createMemo(() => {
     const owner = project()
@@ -141,6 +151,7 @@ export function WorkbenchHome(props: {
   function toggle(next: "projects" | "trees", button: HTMLButtonElement) {
     trigger = button
     setQuery("")
+    setAllProjects(false)
     setMenu(menu() === next ? undefined : next)
   }
   createEffect(() => {
@@ -155,11 +166,11 @@ export function WorkbenchHome(props: {
       const anchor = region?.getBoundingClientRect()
       const bottom = Math.min(window.innerHeight, bounds.bottom)
       const available = bottom - Math.max(0, bounds.top)
-      const preferred = window.innerWidth < 640 ? 326 : 388
+      const preferred = window.innerWidth < 640 ? 326 : available < 730 ? 388 : 510
       // Keep the lower opening, but only scroll the page when the card's
       // header, search and a usable part of the list cannot fit underneath.
       const below = bottom - (anchor?.bottom ?? bottom) - 17
-      setPickerRoom(Math.min(480, Math.max(preferred, below), Math.max(165, available - (anchor?.height ?? 32) - 24)))
+      setPickerRoom(Math.min(510, Math.max(preferred, below), Math.max(165, available - (anchor?.height ?? 32) - 24)))
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (!picker?.isConnected) return
@@ -184,7 +195,7 @@ export function WorkbenchHome(props: {
       if (e.target instanceof Node && !region?.contains(e.target)) close()
     }
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close(true)
+      if (e.key === "Escape" && !region?.querySelector("dialog[open]")) close(true)
     }
     document.addEventListener("pointerdown", outside)
     document.addEventListener("keydown", escape)
@@ -217,6 +228,7 @@ export function WorkbenchHome(props: {
     const next = { projectID: owner.id, directory, sessionID, createWorktree: false }
     writeHomePlace(props.serverKey, next)
     setChoice(next)
+    props.workspaceHistory.record(owner.id)
     if (props.projectID && owner.id !== props.projectID) location.hash = workspaceHref("code", owner.id)
   }
   const projectControls = (starter = false) => (
@@ -285,11 +297,11 @@ export function WorkbenchHome(props: {
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.isComposing && matches().length === 1) void choose(matches()[0]!)
+                if (e.key === "Enter" && !e.isComposing && searching() && matches().length === 1) void choose(matches()[0]!)
               }}
             />
           </label>
-          <div class="workbench-home-options">
+          <div class="workbench-home-options" id={`${projectMenuID}-options`}>
             <For each={matches()} fallback={<p data-state="no-matches">{t("catalog.noMatches")}</p>}>
               {(item) => (
                 <div data-entry-id={item.id}>
@@ -317,8 +329,25 @@ export function WorkbenchHome(props: {
               )}
             </For>
           </div>
-          <Show when={props.folderButton}>
-            <footer class="workbench-project-picker-foot">{props.folderButton?.()}</footer>
+          <Show when={props.folderButton || (!searching() && props.projects.length > RECENT_PROJECTS)}>
+            <footer class="workbench-project-picker-foot">
+              <Show when={!searching() && props.projects.length > RECENT_PROJECTS}>
+                <button
+                  type="button"
+                  class="workbench-project-picker-more"
+                  aria-controls={`${projectMenuID}-options`}
+                  aria-expanded={allProjects()}
+                  onClick={() => {
+                    setAllProjects((value) => !value)
+                    picker?.querySelector(".workbench-home-options")?.scrollTo(0, 0)
+                  }}
+                >
+                  <Icon name="chevron-down" size="small" />
+                  {t(allProjects() ? "rail.fewerProjects" : "rail.moreProjects")}
+                </button>
+              </Show>
+              {props.folderButton?.()}
+            </footer>
           </Show>
         </section>
       </Show>

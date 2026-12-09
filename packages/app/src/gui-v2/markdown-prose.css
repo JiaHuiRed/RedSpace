@@ -1,0 +1,245 @@
+@import "./syntax-colors.css";
+
+/* One V2 typography surface for Markdown in transcripts and file previews. */
+.gui-v2-markdown-prose {
+  white-space: normal;
+  --text-strong: var(--v2-text-text-base);
+  --color-background-stronger: var(--v2-background-bg-layer-01);
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-reading);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] p {
+  margin: 0 0 10px;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] h1,
+.gui-v2-markdown-prose [data-component="markdown"] h2,
+.gui-v2-markdown-prose [data-component="markdown"] h3,
+.gui-v2-markdown-prose [data-component="markdown"] h4,
+.gui-v2-markdown-prose [data-component="markdown"] h5,
+.gui-v2-markdown-prose [data-component="markdown"] h6 {
+  margin: 16px 0 8px;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] h1 { font-size: 1.42em; }
+.gui-v2-markdown-prose [data-component="markdown"] h2 { font-size: 1.24em; }
+.gui-v2-markdown-prose [data-component="markdown"] h3 { font-size: 1.1em; }
+
+.gui-v2-markdown-prose
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:first-child
+  > :first-child {
+  margin-top: 0;
+}
+
+.gui-v2-markdown-prose
+  [data-component="markdown"]
+  > [data-slot="markdown-block"]:last-child
+  > :last-child {
+  margin-bottom: 0;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] strong {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] a {
+  color: var(--v2-state-fg-info);
+  text-decoration: none;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] ul,
+.gui-v2-markdown-prose [data-component="markdown"] ol {
+  margin: 8px 0 10px;
+  padding-left: 24px;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] li {
+  margin-bottom: 4px;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] li::marker {
+  color: var(--v2-text-text-faint);
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] li > p {
+  margin: 0;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] blockquote {
+  margin: 8px 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--v2-workbench-brand);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] table {
+  display: block;
+  max-width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  overflow-x: auto;
+  font-size: var(--v2-type-ui);
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] th,
+.gui-v2-markdown-prose [data-component="markdown"] td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--v2-border-border-muted);
+  text-align: left;
+  vertical-align: top;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] th {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+/* 行内代码 */
+.gui-v2-markdown-prose [data-component="markdown"] :not(pre) > code {
+  padding: 1px 4px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-badge);
+  color: var(--inline-fg, var(--syntax-keyword));
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
+}
+
+.session-reader-text [data-inline-kind="command"] { --inline-fg: var(--syntax-keyword); }
+.session-reader-text [data-inline-kind="file"] { --inline-fg: var(--v2-state-fg-info); }
+.session-reader-text [data-inline-kind="success"] { --inline-fg: var(--v2-state-fg-success); }
+.session-reader-text [data-inline-kind="error"] { --inline-fg: var(--v2-state-fg-danger); }
+.session-reader-text [data-inline-kind="warning"] { --inline-fg: var(--v2-state-fg-warning); }
+
+
+/* 围栏代码：shiki 自带内联配色，这里只补容器与滚动。 */
+.gui-v2-markdown-prose [data-component="markdown"] pre {
+  max-width: 100%;
+  margin: 10px 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-01);
+  overflow-x: auto;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] pre code {
+  display: block;
+  padding: 10px 12px;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.55;
+}
+
+.gui-v2-markdown-prose [data-component="markdown-code"] {
+  position: relative;
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.gui-v2-markdown-prose [data-component="markdown-code"]:hover [data-slot="markdown-copy-button"],
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"]:focus-visible {
+  opacity: 1;
+}
+
+/* 触屏没有 hover：复制按钮常显，否则手机上永久不可见。 */
+@media (hover: none) {
+  .gui-v2-markdown-prose [data-slot="markdown-copy-button"] {
+    opacity: 1;
+  }
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"] [data-component="icon"] {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"] [data-component="icon"] svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"] [data-slot="check-icon"] {
+  display: none;
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"][data-copied="true"] [data-slot="copy-icon"] {
+  display: none;
+}
+
+.gui-v2-markdown-prose [data-slot="markdown-copy-button"][data-copied="true"] [data-slot="check-icon"] {
+  display: inline-flex;
+}
+
+
+/* Documents benefit from stronger table structure than inline answers. Keep numeric
+   GFM column alignments as supplied by the parser and scroll wide tables in the preview. */
+.gui-v2-file-preview-body [data-component="markdown"] table {
+  width: max-content;
+  margin-block: 14px 20px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+}
+
+.gui-v2-file-preview-body [data-component="markdown"] :is(th, td) {
+  min-width: 6.5em;
+  padding: 8px 11px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.gui-v2-file-preview-body [data-component="markdown"] [align="right"] { text-align: right; }
+.gui-v2-file-preview-body [data-component="markdown"] [align="center"] { text-align: center; }
+
+.gui-v2-file-preview-body [data-component="markdown"] thead {
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-file-preview-body [data-component="markdown"] tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--v2-background-bg-layer-02) 55%, transparent);
+}
+
+.gui-v2-file-preview-body [data-component="markdown"] tbody tr:last-child td {
+  border-bottom: 0;
+}

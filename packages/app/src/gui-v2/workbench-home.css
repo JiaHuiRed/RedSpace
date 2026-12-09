@@ -358,7 +358,13 @@
   min-height: 0;
   max-height: none;
   padding: 2px 5px 2px 2px;
-  scrollbar-width: thin;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .workbench-project-picker .workbench-home-options {
+    scrollbar-width: thin;
+    scrollbar-color: var(--v2-border-border-base) transparent;
+  }
 }
 
 .workbench-project-picker .workbench-home-options > div {
@@ -403,10 +409,16 @@
 }
 
 .workbench-project-picker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   padding: 5px 2px 0;
   border-top: 1px solid var(--v2-border-border-muted);
 }
 
+.workbench-project-picker-more,
 .workbench-project-picker-foot .gui-v2-folder .gui-v2-button {
   min-height: 32px;
   border: 1px solid transparent;
@@ -416,6 +428,19 @@
   box-shadow: none;
 }
 
+.workbench-project-picker-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--v2-text-text-weak);
+}
+
+.workbench-project-picker-more[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.workbench-project-picker-more:hover,
 .workbench-project-picker-foot .gui-v2-folder .gui-v2-button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }

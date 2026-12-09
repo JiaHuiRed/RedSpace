@@ -8,6 +8,7 @@ import { projectT } from "./project-panel.strings"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import { ReviewCode, type ReadingPosition } from "./review-code"
 import "./project-panel.css"
+import "./markdown-prose.css"
 
 export type FileState = { status: "idle" | "loading" | "ready" | "error"; path?: string; content?: FileContent }
 
@@ -154,12 +155,12 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
             <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
           </Show>
           <div class="gui-v2-file-preview-controls">
-            <button type="button" class="gui-v2-button" aria-pressed={showSource()} onClick={() => setShowSource(!showSource())}>
-              {projectT("file.markdownSource")}
+            <button type="button" class="gui-v2-button" onClick={() => setShowSource(!showSource())}>
+              {projectT(showSource() ? "file.markdownPreview" : "file.markdownSource")}
             </button>
           </div>
           <Show when={!showSource()} fallback={<FileView file={file()} position={position} onRetry={() => setAttempt((n) => n + 1)} />}>
-            <div class="gui-v2-file-preview-body" data-slot="file-markdown">
+            <div class="gui-v2-file-preview-body gui-v2-markdown-prose" data-slot="file-markdown">
               <MarkedProvider deferMedia><Markdown text={markdown()!} /></MarkedProvider>
             </div>
           </Show>

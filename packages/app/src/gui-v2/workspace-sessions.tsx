@@ -168,7 +168,8 @@ export function WorkspaceSessions(props: {
       mounted &&
       current.mode === props.mode &&
       (props.homeContext
-        ? !current.ownerID
+        // Code 首页既可能是 #code，也可能是侧栏进入的 #code/<project>。
+        ? !current.sessionID && (!current.ownerID || current.ownerID === props.owner.id)
         : current.ownerID === props.owner.id && isNewSessionRoute(current.sessionID)) &&
       pathKey(draftDirectory() ?? "") === pathKey(directory)
     )
