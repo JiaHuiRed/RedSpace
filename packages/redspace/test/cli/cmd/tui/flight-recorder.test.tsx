@@ -234,8 +234,8 @@ test("entry dialog keeps row hit rates visible on a narrow terminal", async () =
   })
   try {
     modal.keymap().dispatchCommand("sidebar.flight_recorder.open")
-    const frame = await modal.until(() => modal.app.captureCharFrame().includes("32.1%"))
-    expect(frame).toContain("12.5%")
+    const frame = await modal.until(() => modal.app.captureCharFrame().includes("32.10%"))
+    expect(frame).toContain("12.50%")
   } finally {
     modal.app.renderer.destroy()
   }
@@ -293,7 +293,7 @@ test("row detail shows recorded tokens, cost currency, same-model prefix and sum
     modal.keymap().dispatchCommand("sidebar.flight_recorder.source")
     const listFrame = await modal.until(() => modal.app.captureCharFrame().includes("deepseek-v4"))
     // 列表就能直接看到命中率，不必逐行点开
-    expect(listFrame).toContain("40%")
+    expect(listFrame).toContain("40.00%")
     modal.keymap().dispatchCommand("dialog.select.submit")
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("执行记录详情"))
 
@@ -305,8 +305,8 @@ test("row detail shows recorded tokens, cost currency, same-model prefix and sum
     expect(frame).toContain("缓存命中 400")
     expect(frame).toContain("缓存未命中（含写入） 500")
     expect(frame).toContain("缓存写入 100")
-    expect(frame).toContain("实报命中率 40%")
-    expect(frame).toContain("费用 US$0.02")
+    expect(frame).toContain("实报命中率 40.00%")
+    expect(frame).toContain("Cost US$0.02")
     expect(frame).toContain("耗时 4.2s")
     expect(frame).toContain("首事件 800ms")
     expect(frame).toContain("tools 追加")
@@ -361,7 +361,7 @@ test("request diagnostics are reachable by scrolling a terminal detail", async (
     await modal.until(() => modal.app.captureCharFrame().includes("low-model"))
     modal.keymap().dispatchCommand("dialog.select.submit")
     const top = await modal.until(() => modal.app.captureCharFrame().includes("基准命中率"))
-    expect(top).toContain("基准命中率 98%")
+    expect(top).toContain("基准命中率 98.00%")
     modal.app.mockInput.pressKey("\u001b[6~")
     const bottom = await modal.until(() => modal.app.captureCharFrame().includes("未归因的未读缓存输入"))
     expect(bottom).toContain("未归因的未读缓存输入 38")
@@ -387,11 +387,11 @@ test("booked ledger rows expose the ledger hit rate including a recorded zero", 
   const modal = await mount(() => <DialogFlightRecorder sessionID="ses_test" load={load} />)
   try {
     const list = await modal.until(() => modal.app.captureCharFrame().includes("ledger-model"))
-    expect(list).toContain("0%")
+    expect(list).toContain("0.00%")
     modal.keymap().dispatchCommand("dialog.select.submit")
     const detail = await modal.until(() => modal.app.captureCharFrame().includes("执行记录详情"))
-    expect(detail).toContain("结果 账单")
-    expect(detail).toContain("账面命中率 0%")
+    expect(detail).toContain("结果 Cost")
+    expect(detail).toContain("账面命中率 0.00%")
     // 步骤账没有服务端投影的 requestID 时明确写未关联，不按位置猜。
     expect(detail).toContain("请求关联 未关联")
     // steps 的 miss 是 adjustedInput（不含写入），和 requests 的含写入口径分开标
@@ -414,9 +414,37 @@ test("narrow dialogs keep the per-row cache rate visible", async () => {
     ])
   const modal = await mount(() => <DialogFlightRecorder sessionID="ses_test" load={load} />, { width: 50, height: 24 })
   try {
-    const frame = await modal.until(() => modal.app.captureCharFrame().includes("32.1%"))
-    expect(frame).toContain("12.5%")
+    const frame = await modal.until(() => modal.app.captureCharFrame().includes("32.10%"))
+    expect(frame).toContain("12.50%")
     expect(frame).toContain("deepseek")
+  } finally {
+    modal.app.renderer.destroy()
+  }
+})
+
+test("compact ledger keeps cache, date, model and cost aligned and fits more rows", async () => {
+  const load: FlightRecorderLoad = async () =>
+    page(Array.from({ length: 30 }, (_, i) => stepRow({
+      id: `sample-${i}`,
+      time: new Date(2026, 11, 9, 8, 23).getTime() - i * 60_000,
+      modelID: "deepseek-v4.1-flash",
+      input: i === 2 ? undefined : 100_000,
+      cacheRead: i === 0 ? 99_149 : i === 1 ? 100_000 : 98_011 + (i * 67 % 984),
+      cost: i === 2 ? undefined : i === 0 ? 0.01 : i % 4 / 100,
+      currency: "CNY",
+    })))
+  const modal = await mount((api) => <SidebarFlightRecorder api={api} sessionID="ses_test" load={load} />, {
+    width: 75, height: 38,
+  })
+  try {
+    modal.keymap().dispatchCommand("sidebar.flight_recorder.open")
+    const frame = await modal.until(() => modal.app.captureCharFrame().includes("99.15%"))
+    const lines = frame.split("\n").filter((line) => line.includes("deepseek-v4.1-flash"))
+    expect(lines.length).toBeGreaterThanOrEqual(18)
+    expect(lines[0]).toMatch(/99\.15% {3}\d{2}\/\d{2} \d{2}:\d{2} {3}deepseek-v4\.1-flash {3,}Cost {2,}¥0\.01/)
+    expect(lines[1]).toContain("100.00%")
+    expect(lines[2]).toContain("—")
+    expect(new Set(lines.map((line) => line.indexOf("deepseek-v4.1-flash"))).size).toBe(1)
   } finally {
     modal.app.renderer.destroy()
   }
@@ -869,7 +897,7 @@ test("step detail shows the projected request id and links only to an already lo
         modal.app.captureCharFrame().includes("执行记录详情"),
     )
     expect(requestDetail).toContain("结果 完成")
-    expect(requestDetail).toContain("实报命中率 40%")
+    expect(requestDetail).toContain("实报命中率 40.00%")
     expect(requestDetail).not.toContain("请求关联")
   } finally {
     modal.app.renderer.destroy()
@@ -885,7 +913,7 @@ test("unknown values stay unknown and 0 stays 0; no hit rate for estimates, book
   expect(formatRecordedCost(2, undefined)).toContain("币种未采集")
   expect(formatRecordedDuration(undefined)).toBe("未采集")
   expect(formatRecordedDuration(0)).toBe("0ms")
-  expect(outcomeLabel("booked")).toBe("账单")
+  expect(outcomeLabel("booked")).toBe("Cost")
   expect(outcomeLabel("unknown")).toBe("未知")
 
   expect(cacheHitPercent({ outcome: "completed", input: 100, cacheRead: 20 })).toBe(20)

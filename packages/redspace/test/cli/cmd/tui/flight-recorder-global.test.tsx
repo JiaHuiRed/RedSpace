@@ -466,13 +466,13 @@ test("global dialog shows both ledgers, valid samples, currencies and truncation
   try {
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("账面命中率"))
     expect(frame).toContain("账本 A · 账单步骤")
-    expect(frame).toContain("65%")
+    expect(frame).toContain("65.00%")
     expect(frame).toContain("有效样本 1")
     expect(frame).toContain("无效 1")
     expect(frame).toContain("缺报 1")
     expect(frame).toContain("US$0.25 已记账")
     expect(frame).toContain("实报命中率")
-    expect(frame).toContain("40%")
+    expect(frame).toContain("40.00%")
     expect(frame).toContain("扫描预算已满")
     expect(frame).toContain("不推断重试")
     expect(frame).toContain("双账本")
@@ -621,7 +621,7 @@ test("changing filters clears the previous summary until the new one succeeds", 
   }
   const modal = await mountDialog(load)
   try {
-    const initial = await modal.until(() => modal.app.captureCharFrame().includes("65%"))
+    const initial = await modal.until(() => modal.app.captureCharFrame().includes("65.00%"))
     expect(initial).toContain("账本 A · 账单步骤")
 
     // 时间筛选变化后，新摘要还在途中：旧摘要不能继续挂在新条件下。
@@ -630,13 +630,13 @@ test("changing filters clears the previous summary until the new one succeeds", 
     await modal.paint()
     const loading = modal.app.captureCharFrame()
     expect(loading).toContain("摘要加载中…")
-    expect(loading).not.toContain("65%")
+    expect(loading).not.toContain("65.00%")
     expect(loading).not.toContain("账本 A · 账单步骤")
 
     // 新摘要失败后也只能显示失败，不得回退成旧摘要。
     pending.at(-1)!({})
     const failed = await modal.until(() => modal.app.captureCharFrame().includes("摘要加载失败"))
-    expect(failed).not.toContain("65%")
+    expect(failed).not.toContain("65.00%")
     expect(failed).not.toContain("账本 A · 账单步骤")
   } finally {
     modal.app.renderer.destroy()
@@ -656,17 +656,17 @@ test("refreshing clears the previous summary until the new one succeeds", async 
   }
   const modal = await mountDialog(load)
   try {
-    await modal.until(() => modal.app.captureCharFrame().includes("65%"))
+    await modal.until(() => modal.app.captureCharFrame().includes("65.00%"))
     modal.app.mockInput.pressKey("r", { ctrl: true })
     await modal.until(() => summaries === 2)
     await modal.paint()
     const loading = modal.app.captureCharFrame()
     expect(loading).toContain("摘要加载中…")
-    expect(loading).not.toContain("65%")
+    expect(loading).not.toContain("65.00%")
 
     pending.at(-1)!({})
     const failed = await modal.until(() => modal.app.captureCharFrame().includes("摘要加载失败"))
-    expect(failed).not.toContain("65%")
+    expect(failed).not.toContain("65.00%")
     expect(failed).not.toContain("账本 A · 账单步骤")
   } finally {
     modal.app.renderer.destroy()

@@ -4,7 +4,8 @@ import type { FlightRecorderDiagnostics, FlightRecorderPage, FlightRecorderRow }
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { useBindings } from "@tui/keymap"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
-import { useTheme } from "@tui/context/theme"
+import { selectedForeground, useTheme } from "@tui/context/theme"
+import { useDialog } from "@tui/ui/dialog"
 import { errorMessage } from "@/util/error"
 import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js"
 
@@ -31,7 +32,7 @@ export const FLIGHT_RECORDER_MAX_ROWS: Record<FlightRecorderSource, number> = {
 }
 
 const OUTCOME_LABEL: Record<FlightRecorderRow["outcome"], string> = {
-  booked: "账单",
+  booked: "Cost",
   estimated: "估算",
   completed: "完成",
   failed: "失败",
@@ -110,7 +111,11 @@ export function cacheHitPercent(row: Pick<FlightRecorderRow, "input" | "cacheRea
   if (row.input === undefined || row.cacheRead === undefined) return undefined
   if (!Number.isFinite(row.input) || !Number.isFinite(row.cacheRead)) return undefined
   if (row.input <= 0 || row.cacheRead < 0 || row.cacheRead > row.input) return undefined
-  return Math.round((row.cacheRead / row.input) * 1000) / 10
+  return (row.cacheRead / row.input) * 100
+}
+
+export function formatCacheHitPercent(percent: number): string {
+  return `${percent.toFixed(2)}%`
 }
 
 // 261126 Red FR-06：步骤账的可选 requestID 由服务端投影后原样显示。缺失即未关联，
@@ -200,6 +205,7 @@ export function DialogFlightRecorder(props: {
   maxRows?: number
 }) {
   const { theme } = useTheme()
+  const dialog = useDialog()
   const [source, setSource] = createSignal<FlightRecorderSource>("steps")
   const [rows, setRows] = createSignal<FlightRecorderRow[]>([])
   const [next, setNext] = createSignal<string | undefined>()
@@ -318,6 +324,7 @@ export function DialogFlightRecorder(props: {
   }
 
   onMount(() => {
+    dialog.setSize("large")
     void loadFirst()
   })
 
@@ -343,18 +350,22 @@ export function DialogFlightRecorder(props: {
     const list: DialogSelectOption<string>[] = rows().map((row) => {
       const rate = cacheHitPercent(row)
       return {
-        title: `${formatRecordedTime(row.time)}  ${row.modelID}`,
+        title: `${formatRecordedTime(row.time)}   ${row.modelID}`,
         value: row.id,
-        description: [outcomeLabel(row.outcome), row.summary ? "摘要" : undefined].filter(Boolean).join(" · "),
-        // 命中率放行首 gutter（不参与标题截断）：窄终端下模型和结果可能被裁，
-        // 但低点数字必须仍然一眼可见。没有可算的命中率就不占位。
-        gutter: rate === undefined ? undefined : () => <text fg={theme.textMuted}>{`${rate}%`}</text>,
-        footer:
-          row.cost !== undefined
-            ? formatRecordedCost(row.cost, row.currency)
-            : row.durationMs !== undefined
-              ? formatRecordedDuration(row.durationMs)
-              : undefined,
+        description: [row.outcome !== "booked" ? outcomeLabel(row.outcome) : undefined, row.summary ? "摘要" : undefined]
+          .filter(Boolean)
+          .join(" · "),
+        // Reserve seven cells so dates line up even for 0.00%, 100.00% and missing samples.
+        gutter: (active) => (
+          <text fg={active ? selectedForeground(theme) : theme.accent}>
+            {(rate === undefined ? "—" : formatCacheHitPercent(rate)).padStart(7)}
+          </text>
+        ),
+        footer: row.outcome === "booked" || row.cost !== undefined
+          ? `Cost  ${(row.cost === undefined ? "—" : formatRecordedCost(row.cost, row.currency)).padStart(7)}`
+          : row.durationMs !== undefined
+            ? formatRecordedDuration(row.durationMs)
+            : undefined,
         onSelect: () => {
           setSelected(row)
         },
@@ -445,6 +456,7 @@ export function DialogFlightRecorder(props: {
       when={selected()}
       fallback={
         <DialogSelect
+          compact
           title={`执行历史 · ${flightRecorderSourceLabel(source())}`}
           placeholder="按模型或结果过滤"
           options={options()}
@@ -637,7 +649,7 @@ export function FlightRecorderDetail(props: {
             </For>
             <Show when={hitRate() !== undefined}>
               <text fg={theme.textMuted}>
-                {cacheHitLabel(row())} <span style={{ fg: theme.text }}>{hitRate()}%</span>
+                {cacheHitLabel(row())} <span style={{ fg: theme.text }}>{formatCacheHitPercent(hitRate()!)}</span>
               </text>
             </Show>
           </Show>
@@ -645,7 +657,7 @@ export function FlightRecorderDetail(props: {
             <text fg={theme.textMuted}>记账 0 可能来自缺报归零（旧账归一化，不代表供应商显式报告）</text>
           </Show>
           <text fg={theme.textMuted}>
-            费用 <span style={{ fg: theme.text }}>{formatRecordedCost(row().cost, row().currency)}</span>
+            Cost <span style={{ fg: theme.text }}>{formatRecordedCost(row().cost, row().currency)}</span>
           </text>
          <Show when={props.source === "steps" && row().cost !== undefined}>
            <text fg={theme.textMuted}>费用口径 步骤总费用；不拆分到单次请求，关联以服务端投影为准</text>
@@ -719,7 +731,7 @@ function RequestDiagnostics(props: { data: FlightRecorderDiagnostics; previous?:
       lines.push(`同桶基准 ${capture.previousRequestID ?? "首次采集"}`)
       if (capture.previousRequestID) {
         const rate = props.previous && cacheHitPercent(props.previous)
-        lines.push(`基准命中率 ${rate === undefined ? "未加载或未采集" : `${rate}%`}`)
+        lines.push(`基准命中率 ${rate === undefined ? "未加载或未采集" : formatCacheHitPercent(rate)}`)
       }
       lines.push(
         `system ${section(capture.system)}`,
