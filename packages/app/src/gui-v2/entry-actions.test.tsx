@@ -327,3 +327,36 @@ test("agent selection is scoped to this project and does not expose hidden agent
   expect(selected).toEqual(["plan"])
   expect(details.open).toBe(false)
 })
+
+test("the project row opens the existing local directory rather than navigating or invoking the picker", async () => {
+  history.replaceState(null, "", "#code/proj_local")
+  const project = { id: "proj_local", worktree: directory, sandboxes: [], time: { created: 1, updated: 1 } }
+  const client = clientFor((r) => new URL(r.url).pathname === "/project" ? Response.json([project]) : Response.json([]))
+  const opened: string[] = []
+  let picks = 0
+  let fail = false
+  cleanups.push(render(() => (
+    <GuiV2Shell
+      connect={async () => client}
+      serverKey="test-directory-row"
+      chooseDirectory={async () => { picks++; return undefined }}
+      openProjectDirectory={async (path) => {
+        opened.push(path)
+        if (fail) throw Error("Missing folder")
+      }}
+    />
+  ), document.body))
+  await waitFor(() => !!document.querySelector("[data-home-project]"))
+  document.querySelector<HTMLButtonElement>("[data-home-project]")!.click()
+  const arrow = () => document.querySelector<HTMLButtonElement>('[data-action="open-project-directory"]')
+  await waitFor(() => !!arrow())
+  arrow()!.click()
+  await waitFor(() => opened.length === 1 && !arrow()!.disabled)
+  expect(opened).toEqual([directory])
+  expect(location.hash).toBe("#code/proj_local")
+  expect(picks).toBe(0)
+  fail = true
+  arrow()!.click()
+  await waitFor(() => !!document.querySelector(".workbench-project-open-error"))
+  expect(opened).toEqual([directory, directory])
+})

@@ -92,15 +92,9 @@ test("workspace search finds a display name or checkout path and switches the ho
   await trigger.click()
   await expect(results).toHaveCount(5)
   await expect(results.first()).toHaveAttribute("data-home-project-id", projects[35]!.id)
-  // 项目链接将选中的工作台固定到可直接打开的地址。
-  await page
-    .locator(`[data-home-project-id="${projects[35]!.id}"]`)
-    .locator("xpath=..")
-    .locator("a")
-    .click()
-  await expect(page).toHaveURL(new RegExp(`#code/${projects[35]!.id}$`))
-  await expect(trigger).toContainText("Night Studio")
-  await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
+  // 浏览器没有本地桌面桥，不显示一个看似能打开磁盘的箭头。
+  await expect(page.locator('[data-action="open-project-directory"]')).toHaveCount(0)
+  await expect(page).toHaveURL(/\/v2\.html$/)
   expect(creates).toBe(0)
 })
 

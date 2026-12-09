@@ -213,11 +213,6 @@
   font-size: var(--v2-type-meta);
   color: var(--v2-text-text-muted);
 }
-.workbench-home-options a {
-  padding: 8px;
-  border-radius: var(--v2-radius-control);
-  color: var(--v2-text-text-muted);
-}
 .workbench-home-menu.workbench-project-picker {
   width: min(452px, 100%);
   max-height: var(--project-picker-room, 440px);
@@ -390,6 +385,22 @@
 
 .workbench-project-picker .workbench-home-options button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.workbench-project-picker .workbench-home-options .workbench-project-row-open {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  min-height: 36px;
+  grid-template-columns: 1fr;
+  place-items: center;
+  color: var(--v2-text-text-muted);
+}
+
+.workbench-project-open-error {
+  margin: 0;
+  font-size: var(--v2-type-meta);
+  color: var(--v2-state-fg-error);
 }
 
 .workbench-project-row-icon {

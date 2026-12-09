@@ -94,6 +94,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   chooseDirectory?: () => Promise<string | undefined>
+  openProjectDirectory?: (directory: string) => Promise<void>
   browseServer?: boolean
   pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
@@ -1370,6 +1371,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
                                   projects={items()}
                                   writeAttachment={props.writeAttachment}
                                   folderButton={canOpenFolder() ? folderButton : undefined}
+                                  openProjectDirectory={props.openProjectDirectory}
                                   resumeAction={resumeControl}
                                   onRefresh={() => startLoad(client()!)}
                                   readFolder={(id, handle) => readFolder(props.serverKey, id, handle)}

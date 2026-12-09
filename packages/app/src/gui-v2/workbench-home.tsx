@@ -40,6 +40,7 @@ export function WorkbenchHome(props: {
   projectID?: string
   projects: WorkspaceEntry[]
   folderButton?: (label?: string) => JSX.Element
+  openProjectDirectory?: (directory: string) => Promise<void>
   resumeAction?: () => JSX.Element
   onRefresh: () => void
   readFolder: (ownerID: string, handle: string) => string | undefined
@@ -57,6 +58,21 @@ export function WorkbenchHome(props: {
   const [pickerRoom, setPickerRoom] = createSignal(440)
   const [branch, setBranch] = createSignal("")
   const [folderError, setFolderError] = createSignal(false)
+  const [openingDirectory, setOpeningDirectory] = createSignal<string>()
+  const [directoryOpenError, setDirectoryOpenError] = createSignal<string>()
+  async function openLocalDirectory(project: WorkspaceEntry) {
+    const open = props.openProjectDirectory
+    if (!open || openingDirectory()) return
+    setDirectoryOpenError(undefined)
+    setOpeningDirectory(project.id)
+    try {
+      await open(project.directory)
+    } catch {
+      setDirectoryOpenError(project.title)
+    } finally {
+      setOpeningDirectory(undefined)
+    }
+  }
   const projectMenuID = createUniqueId()
   const treeMenuID = createUniqueId()
   const [greeting] = createSignal(greetingFor(guiV2Locale, new Date().getHours()))
@@ -318,17 +334,26 @@ export function WorkbenchHome(props: {
                       <small>{item.directory}</small>
                     </span>
                   </button>
-                  <a
-                    href={workspaceHref("code", item.id)}
-                    data-v2-tooltip={copy.openProject}
-                    aria-label={`${copy.openProject}: ${item.title}`}
-                  >
-                    <Icon name="arrow-right" />
-                  </a>
+                  <Show when={props.openProjectDirectory && item.id !== "global" && usableDirectory(item.directory)}>
+                    <button
+                      type="button"
+                      class="workbench-project-row-open"
+                      data-action="open-project-directory"
+                      data-v2-tooltip={copy.openProject}
+                      aria-label={`${copy.openProject}: ${item.title}`}
+                      disabled={!!openingDirectory()}
+                      onClick={() => void openLocalDirectory(item)}
+                    >
+                      <Icon name="arrow-right" />
+                    </button>
+                  </Show>
                 </div>
               )}
             </For>
           </div>
+          <Show when={directoryOpenError()}>
+            {(name) => <p class="workbench-project-open-error" role="alert">{copy.projectDirectoryError}: {name()}</p>}
+          </Show>
           <Show when={props.folderButton || (!searching() && props.projects.length > RECENT_PROJECTS)}>
             <footer class="workbench-project-picker-foot">
               <Show when={!searching() && props.projects.length > RECENT_PROJECTS}>
