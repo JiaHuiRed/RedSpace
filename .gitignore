@@ -98,7 +98,9 @@ packages/desktop/日间壁纸.png
 packages/desktop/夜间壁纸.png
 packages/desktop/知微.png
 
-# 261012 Red WorkBuddy AI 助手的工作目录（审计临时脚本 / 会话记忆 / 产出，非源码）
+# WorkBuddy AI 助手的工作目录（审计临时脚本 / 会话记忆 / 产出，非源码）
+# 261012 起 .workbuddy-ai/，261209 新增 .workbuddy/
+.workbuddy/
 .workbuddy-ai/
 
 # 261105 Red ZCode 的工作目录（plans 等会话产物，非源码）
