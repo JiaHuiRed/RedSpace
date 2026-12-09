@@ -3,6 +3,7 @@ model: opencode/gpt-5.4
 ---
 
 Create `UPCOMING_CHANGELOG.md` from the structured changelog input below.
+This is a generated release draft, not the repository's ongoing change record. Do not write to `CHANGELOG.md` from this command; normal commits maintain its `[Unreleased]` section under the repository policy.
 If `UPCOMING_CHANGELOG.md` already exists, ignore its current contents completely.
 Do not preserve, merge, or reuse text from the existing file.
 

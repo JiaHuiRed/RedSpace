@@ -556,7 +556,7 @@ token、缓存读写与命中率、花费。
 | `/recall <关键词>` | 按关键词从本机的工程记忆库（`supermemory.db`）查找历史教训                                          |
 | `/subtask <任务>`  | 在隔离子会话中执行子任务，上下文隔离不污染当前会话（父流程等待结果）                                |
 | `/commit`          | 按 conventional commit 格式提交代码                                                                 |
-| `/changelog`       | 生成 CHANGELOG.md 条目                                                                              |
+| `/changelog`       | 根据指定提交范围生成 `UPCOMING_CHANGELOG.md` 发行草稿，不改仓库更新日志 |
 | `/issues`          | 查看或创建 GitHub issues                                                                            |
 | `/learn`           | 从当前会话提取非显而易见的教训写入 AGENTS.md                                                        |
 | `/translate`       | 把改动的英文文档/UI 文案翻译成其他语言                                                              |

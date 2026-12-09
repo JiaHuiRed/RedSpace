@@ -67,7 +67,9 @@
 # Git、版本与决策记录
 
 - **Commit scope**：按改动所属包或领域取值，常用 `core` `redcode` `tui` `app` `desktop` `ui` `sdk` `plugin` `seed` `notes` `agent` `skill` `mcp` `config` `prompt` `session` `tool` `provider` `script` `ci` `changelog` `version`。
-- **版本与文档**：维持单一版本线，按 bump-version skill 或 CHANGELOG 顶部说明与 `script/check-version-consistency.ts` 升版；收编 `[Unreleased]`，用 `git log <上一版 bump>..HEAD` 逐条核对，并打本地 annotated tag `v<版本号>`。版本号、徽章、CHANGELOG、README 可直接修改。
+- **随提交记账**：每个实质提交收尾时，先核对本次 diff，再把值得用户知道的功能、修复、性能或兼容变化写入 [CHANGELOG.md](CHANGELOG.md) 顶部的 `### [Unreleased]`；缺这一段就建在最新编号版本上方。能随实现提交就同提；实现已提交则补一个 changelog 提交，推送前一起完成，不改写提交历史。一个变化多次修正时更新原条；仅测试、纯内部整理或 changelog 本身不另开条目。
+- **版本归属**：编号版本段落按该版发布提交的范围封存。后续提交只写 `[Unreleased]`，即使包版本还没变、也没有创建下一版 tag。同步分支遇到冲突时，按发布提交核对哪些变化已经收编，仅保留仍未发布的条目；不把新条目挪进旧版本。
+- **正式升版**：沿用单一版本线与 bump-version skill，把本次实际随包发布的 `[Unreleased]` 条目移入新版本；未纳入的留在顶部。用 `git log <上一版 bump>..HEAD` 查漏和去重，不从零重写。按发布流程同步版本号、README 徽章、运行 `script/check-version-consistency.ts`，并打本地 annotated tag `v<版本号>`。 版本号、徽章、CHANGELOG、README 可随对应任务直接修改。
 - **决策记录 `docs/notes/`**：按目录 README 维护关键架构、取舍和行为边界；先查现有主题，优先更新现行记录，普通局部修复写进提交说明。沿用代码或 CHANGELOG 回链。
 
 # 代码约定

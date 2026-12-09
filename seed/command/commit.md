@@ -24,6 +24,8 @@ about what user facing changes were made
 
 if there are conflicts DO NOT FIX THEM. notify me and I will fix them
 
+Follow the repository's changelog policy before pushing. In RedSpace, check each substantive commit and record notable changes in the top `### [Unreleased]` section of `CHANGELOG.md`. Create the section above the newest numbered version if missing. Include the entry in the implementation commit when possible; if already committed, make a follow-up changelog commit rather than rewriting it. Update the existing bullet for the same change, do not backfill numbered release sections, and do not log the changelog edit itself.
+
 ## GIT DIFF
 
 !`git diff`
