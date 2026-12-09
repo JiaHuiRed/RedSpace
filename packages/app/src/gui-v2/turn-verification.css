@@ -1,0 +1,86 @@
+.gui-v2-turn-verification {
+  min-width: 0;
+  padding: 5px 6px;
+  display: grid;
+  gap: 7px;
+  text-align: start;
+}
+
+.gui-v2-turn-verification h3 {
+  font-size: var(--v2-type-ui);
+  color: var(--v2-text-text-strong);
+  font-weight: 650;
+  margin: 0 0 3px;
+}
+
+.gui-v2-turn-verification article {
+  padding: 8px 10px;
+  min-width: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-02);
+  font-size: var(--v2-type-meta);
+}
+
+.gui-v2-verification-head,
+.gui-v2-verification-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gui-v2-verification-counts {
+  flex: 1;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-verification-result {
+  padding: 2px 6px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-muted);
+}
+
+[data-result="passed"] .gui-v2-verification-result {
+  background: var(--v2-state-bg-success);
+  color: var(--v2-state-fg-success);
+}
+
+[data-result="failed"] .gui-v2-verification-result {
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-verification-command {
+  display: block;
+  margin-top: 4px;
+  color: var(--v2-text-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-turn-verification ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+
+.gui-v2-turn-verification li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  padding-block: 5px;
+  border-top: 1px solid var(--v2-border-border-muted);
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-verification-location {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--v2-state-fg-info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font: inherit;
+}

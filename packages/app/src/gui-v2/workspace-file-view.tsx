@@ -15,6 +15,7 @@ export type FileState = { status: "idle" | "loading" | "ready" | "error"; path?:
 export function FileView(props: {
   file: FileState
   position: ReadingPosition
+  line?: number
   review?: ReviewDraft
   focus?: ReviewComment
   onRetry: (path: string) => void
@@ -92,6 +93,7 @@ export function FileView(props: {
                 content={value.content}
                 source="file"
                 position={props.position}
+                line={props.line}
                 review={props.review}
                 focus={props.focus}
               />
@@ -105,7 +107,7 @@ export function FileView(props: {
 
 // Render source as text with the same bounded reader as the project drawer;
 // do not run scripts or ask the OS for a file association on read failure.
-export function WorkspaceFilePreview(props: { client: OpencodeClient; directory: string; path: string }) {
+export function WorkspaceFilePreview(props: { client: OpencodeClient; directory: string; path: string; line?: number }) {
   const [file, setFile] = createSignal<FileState>({ status: "loading", path: props.path })
   const [attempt, setAttempt] = createSignal(0)
   const [showSource, setShowSource] = createSignal(false)
@@ -141,7 +143,7 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
   ))
   return (
     <div class="gui-v2-project-file gui-v2-side-file" data-component="workspace-file-preview">
-      <Switch fallback={<FileView file={file()} position={position} onRetry={() => setAttempt((n) => n + 1)} />}>
+      <Switch fallback={<FileView file={file()} position={position} line={props.line} onRetry={() => setAttempt((n) => n + 1)} />}>
         <Match when={file().status === "ready" && previewImage.test(props.path)}>
           <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
           <Show when={picture()} fallback={<p class="gui-v2-project-state" role="alert">{projectT("file.imageUnavailable")}</p>}>
@@ -159,7 +161,7 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
               {projectT(showSource() ? "file.markdownPreview" : "file.markdownSource")}
             </button>
           </div>
-          <Show when={!showSource()} fallback={<FileView file={file()} position={position} onRetry={() => setAttempt((n) => n + 1)} />}>
+          <Show when={!showSource()} fallback={<FileView file={file()} position={position} line={props.line} onRetry={() => setAttempt((n) => n + 1)} />}>
             <div class="gui-v2-file-preview-body gui-v2-markdown-prose" data-slot="file-markdown">
               <MarkedProvider deferMedia><Markdown text={markdown()!} /></MarkedProvider>
             </div>

@@ -41,6 +41,8 @@ import { ComposerCompletion, type CompletionItem } from "./composer-completion"
 import { activeTrigger, replaceTrigger, type Trigger } from "./composer-triggers"
 import { insertSkillText, SkillDeck, type SkillCommand } from "./skill-deck"
 import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
+import { TurnVerificationPanel } from "./turn-verification-panel"
+import { collectTurnChecks } from "./turn-verification"
 import { collectTurnDeliverables, type TurnDeliverable } from "./turn-deliverables"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { SessionQueue } from "./session-queue"
@@ -2345,6 +2347,16 @@ export function SessionReader(props: SessionReaderProps) {
                             parts: (messageID) => feedParts().get(messageID) ?? [],
                           })
                         })
+                        const checks = createMemo(() => {
+                          const turn = ending()
+                          if (!turn || props.mode !== "code") return []
+                          return collectTurnChecks({
+                            userMessageID: turn.user.id,
+                            directory: props.directory,
+                            messages: turn.assistants,
+                            parts: (messageID) => feedParts().get(messageID) ?? [],
+                          })
+                        })
                         return (
                           <div class="session-reader-window-item" ref={(el) => rowWindow.bind(el, row.info.id)}>
                             <SessionMessageContent
@@ -2363,6 +2375,15 @@ export function SessionReader(props: SessionReaderProps) {
                             <Show when={ending()}>
                               <TurnDeliverablesPanel
                                 files={outputs()}
+                                verification={checks().length ? (
+                                  <TurnVerificationPanel
+                                    checks={checks()}
+                                    onEvidence={jumpToRow}
+                                    canPrepare={() => starterReady() && !running() && !archived()}
+                                    onPrepare={(prompt) => pickStarter(prompt)}
+                                    onLocation={inspector?.file && ((path, line) => inspector.file?.(props.directory, path, line))}
+                                  />
+                                ) : undefined}
                                 directory={props.directory}
                                 onOpenHtml={openHtml}
                                 onViewFile={inspector?.file && ((path) => inspector.file?.(props.directory, path))}

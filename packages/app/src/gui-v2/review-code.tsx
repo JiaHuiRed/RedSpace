@@ -15,6 +15,7 @@ export function ReviewCode(props: {
   path: string
   source: ReviewSource
   position: ReadingPosition
+  line?: number
   review?: ReviewDraft
   focus?: ReviewComment
 }) {
@@ -126,6 +127,18 @@ export function ReviewCode(props: {
       },
     ),
   )
+
+  createEffect(on([() => props.line, shape], ([line, index]) => {
+    if (!line || diff()) return
+    const target = index.find(line, "additions")
+    if (target < 0) return
+    goToPage(target)
+    queueMicrotask(() => {
+      const row = surface?.querySelector<HTMLElement>(`[data-source-line="${line}"]`)
+      if (!row?.isConnected) return
+      row.scrollIntoView({ block: "center", inline: "nearest" })
+    })
+  }))
 
   async function copy() {
     const copied = await copyText(props.content).catch(() => false)
@@ -244,7 +257,13 @@ export function ReviewCode(props: {
             }
             return (
               <>
-                <div class="gui-v2-project-diff-line" data-kind={row.kind} data-selected={selected() || undefined}>
+                <div
+                  class="gui-v2-project-diff-line"
+                  data-kind={row.kind}
+                  data-selected={selected() || undefined}
+                  data-source-line={diff() ? undefined : row.additions}
+                  data-source-target={!diff() && props.line === row.additions || undefined}
+                >
                   <Show when={props.review}>
                     <Show when={diff()}>{gutter(row, "deletions")}</Show>
                     {gutter(row, "additions")}

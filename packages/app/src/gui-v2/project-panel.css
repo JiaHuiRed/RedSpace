@@ -801,3 +801,8 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
 .gui-v2-project-close:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
 }
+
+.gui-v2-project-diff-line[data-source-target="true"] {
+  background: var(--v2-workbench-action-wash);
+  box-shadow: inset 2px 0 var(--v2-border-border-focus);
+}

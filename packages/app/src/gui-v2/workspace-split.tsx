@@ -35,13 +35,13 @@ export type RailInspector = "browser" | "flight"
 type Pane =
   | ({ kind: "child" } & ChildTarget)
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
-  | { kind: "file"; directory: string; path: string }
+  | { kind: "file"; directory: string; path: string; line?: number }
   | { kind: "webqa" }
   | { kind: "flight" }
   | { kind: "background" }
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
-  file?(directory: string, path: string): void
+  file?(directory: string, path: string, line?: number): void
   child(target: ChildTarget): void
   isOpen?: () => boolean
   flight?: () => void
@@ -208,7 +208,7 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
-        file: (directory, path) => show({ kind: "file", directory, path }),
+        file: (directory, path, line) => show({ kind: "file", directory, path, line }),
         child: (target) => show({ kind: "child", ...target }),
         isOpen: () => !!pane(),
         flight: () => show({ kind: "flight" }),
@@ -293,7 +293,7 @@ export function WorkspaceSplit(props: {
                       <Icon name="close-small" />
                     </button>
                   </header>
-                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} />
+                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} line={target.line} />
                 </>
               )}
             </Show>

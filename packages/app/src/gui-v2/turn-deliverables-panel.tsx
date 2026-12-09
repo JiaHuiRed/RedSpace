@@ -1,3 +1,4 @@
+import { children, type JSX } from "solid-js"
 import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { HtmlPreviewTarget } from "./html-preview-path"
@@ -106,6 +107,7 @@ function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOp
  */
 export function TurnDeliverablesPanel(props: {
   files: readonly TurnDeliverable[]
+  verification?: JSX.Element
   directory: string
   onOpenHtml?: (target: HtmlPreviewTarget) => void
   onViewFile?: (path: string) => void
@@ -115,6 +117,7 @@ export function TurnDeliverablesPanel(props: {
     limit: INITIAL_LIMIT,
     feedback: undefined as { kind: "copied" | "failed"; path: string } | undefined,
   })
+  const verification = children(() => props.verification)
   const visible = createMemo(() => props.files.slice(0, state.limit))
   const remaining = () => Math.max(0, props.files.length - state.limit)
   const single = () => props.files.length === 1
@@ -140,82 +143,85 @@ export function TurnDeliverablesPanel(props: {
   }
 
   return (
-    <Show when={props.files.length > 0}>
+    <Show when={props.files.length > 0 || verification()}>
       <section
         class="gui-v2-turn-deliverables"
         data-component="turn-deliverables"
         data-single={single() ? "" : undefined}
         aria-label={turnDeliverablesT("title")}
       >
-        <Show
-          when={!single()}
-          fallback={
-            <CompactDeliverable file={file()} action={action(file())} onOpen={() => void open(file())} onSource={() => props.onSource(file())} />
-          }
-        >
-          <header class="gui-v2-turn-deliverables-header">
-            <h3>
-              {turnDeliverablesT("title")}
-              <span class="gui-v2-turn-deliverables-count" data-slot="deliverable-count">
-                {props.files.length}
-              </span>
-            </h3>
-            <p>{turnDeliverablesT("subtitle")}</p>
-          </header>
-          <div class="gui-v2-turn-deliverables-grid" data-slot="deliverable-grid">
-            <For each={visible()}>
-              {(entry) => (
-                <article class="gui-v2-turn-deliverable" data-kind={entry.kind}>
-                  <button
-                    type="button"
-                    class="gui-v2-turn-deliverable-open"
-                    data-action="open-deliverable"
-                    aria-label={`${action(entry)} ${entry.path}`}
-                    data-v2-tooltip={entry.path}
-                    onClick={() => void open(entry)}
-                  >
-                    <span class="gui-v2-turn-deliverable-kind">{turnDeliverablesT(`kind.${entry.kind}`)}</span>
-                    <strong>{filename(entry.path)}</strong>
-                    <span class="gui-v2-turn-deliverable-path" dir="auto">
-                      {entry.path}
-                    </span>
-                    <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
-                  </button>
-                  <footer class="gui-v2-turn-deliverable-footer">
-                    <span>{turnDeliverablesT(`change.${entry.change}`)}</span>
+        <Show when={props.files.length > 0}>
+          <Show
+            when={!single()}
+            fallback={
+              <CompactDeliverable file={file()} action={action(file())} onOpen={() => void open(file())} onSource={() => props.onSource(file())} />
+            }
+          >
+            <header class="gui-v2-turn-deliverables-header">
+              <h3>
+                {turnDeliverablesT("title")}
+                <span class="gui-v2-turn-deliverables-count" data-slot="deliverable-count">
+                  {props.files.length}
+                </span>
+              </h3>
+              <p>{turnDeliverablesT("subtitle")}</p>
+            </header>
+            <div class="gui-v2-turn-deliverables-grid" data-slot="deliverable-grid">
+              <For each={visible()}>
+                {(entry) => (
+                  <article class="gui-v2-turn-deliverable" data-kind={entry.kind}>
                     <button
                       type="button"
-                      data-action="deliverable-source"
-                      aria-label={`${turnDeliverablesT("source")} ${entry.path}`}
-                      onClick={() => props.onSource(entry)}
+                      class="gui-v2-turn-deliverable-open"
+                      data-action="open-deliverable"
+                      aria-label={`${action(entry)} ${entry.path}`}
+                      data-v2-tooltip={entry.path}
+                      onClick={() => void open(entry)}
                     >
-                      {turnDeliverablesT("source")}
+                      <span class="gui-v2-turn-deliverable-kind">{turnDeliverablesT(`kind.${entry.kind}`)}</span>
+                      <strong>{filename(entry.path)}</strong>
+                      <span class="gui-v2-turn-deliverable-path" dir="auto">
+                        {entry.path}
+                      </span>
+                      <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
                     </button>
-                  </footer>
-                </article>
-              )}
-            </For>
-          </div>
-          <div class="gui-v2-turn-deliverables-footer">
-            <span>{turnDeliverablesT("currentVersion")}</span>
-            <div class="gui-v2-turn-deliverables-pagination">
-              <Show when={state.limit > INITIAL_LIMIT}>
-                <button type="button" data-action="deliverable-less" onClick={() => setState("limit", INITIAL_LIMIT)}>
-                  {turnDeliverablesT("less")}
-                </button>
-              </Show>
-              <Show when={remaining() > 0}>
-                <button
-                  type="button"
-                  data-action="deliverable-more"
-                  onClick={() => setState("limit", state.limit + PAGE_STEP)}
-                >
-                  {turnDeliverablesT("more", { count: Math.min(PAGE_STEP, remaining()) })}
-                </button>
-              </Show>
+                    <footer class="gui-v2-turn-deliverable-footer">
+                      <span>{turnDeliverablesT(`change.${entry.change}`)}</span>
+                      <button
+                        type="button"
+                        data-action="deliverable-source"
+                        aria-label={`${turnDeliverablesT("source")} ${entry.path}`}
+                        onClick={() => props.onSource(entry)}
+                      >
+                        {turnDeliverablesT("source")}
+                      </button>
+                    </footer>
+                  </article>
+                )}
+              </For>
             </div>
-          </div>
+            <div class="gui-v2-turn-deliverables-footer">
+              <span>{turnDeliverablesT("currentVersion")}</span>
+              <div class="gui-v2-turn-deliverables-pagination">
+                <Show when={state.limit > INITIAL_LIMIT}>
+                  <button type="button" data-action="deliverable-less" onClick={() => setState("limit", INITIAL_LIMIT)}>
+                    {turnDeliverablesT("less")}
+                  </button>
+                </Show>
+                <Show when={remaining() > 0}>
+                  <button
+                    type="button"
+                    data-action="deliverable-more"
+                    onClick={() => setState("limit", state.limit + PAGE_STEP)}
+                  >
+                    {turnDeliverablesT("more", { count: Math.min(PAGE_STEP, remaining()) })}
+                  </button>
+                </Show>
+              </div>
+            </div>
+          </Show>
         </Show>
+        {verification()}
         <Show when={state.feedback}>
           {(feedback) => (
             <p
