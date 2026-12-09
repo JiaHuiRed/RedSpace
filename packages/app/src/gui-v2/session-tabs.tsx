@@ -288,19 +288,6 @@ export function SessionTabs(props: {
               <Icon name="speech-bubble" size="small" />
               {t("sessionTabs.label")}
             </span>
-            <Show when={fan().front}>
-              {(tab) => (
-                <button
-                  type="button"
-                  class="gui-v2-session-fan-control"
-                  aria-label={`${t("sessionTabs.close")}: ${tab().workspace} · ${tab().title}`}
-                  onClick={() => {
-                    props.onClose(tab())
-                    featured?.focus({ preventScroll: true })
-                  }}
-                ><Icon name="close-small" size="small" /></button>
-              )}
-            </Show>
           </header>
           <div class="gui-v2-session-fan">
             <div class="gui-v2-session-fan-stage">
@@ -330,6 +317,23 @@ export function SessionTabs(props: {
                     <strong>{tab().title}</strong>
                   </a>
                 )}
+              </Show>
+              <Show when={fan().front}>
+                {(tab) => {
+                  const label = () => `${t("sessionTabs.close")}: ${tab().workspace} · ${tab().title}`
+                  return (
+                    <button
+                      type="button"
+                      class="gui-v2-session-fan-close"
+                      aria-label={label()}
+                      data-v2-tooltip={label()}
+                      onClick={() => {
+                        props.onClose(tab())
+                        featured?.focus({ preventScroll: true })
+                      }}
+                    ><Icon name="close-small" size="small" /></button>
+                  )
+                }}
               </Show>
               <Show when={fan().right}>{(tab) => <FanWing tab={tab()} side="right" />}</Show>
             </div>

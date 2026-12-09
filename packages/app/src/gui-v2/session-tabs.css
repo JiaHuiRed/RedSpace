@@ -96,6 +96,27 @@
   text-decoration: none;
 }
 
+.gui-v2-session-fan-close {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 4px;
+  inset-inline-end: calc(var(--fan-wing-width) + 4px);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid light-dark(#3a64a335, #c1dbff45);
+  border-radius: 7px;
+  background: light-dark(#f2f7ff, #253f62);
+  color: light-dark(#304f7c, #e0edff);
+  cursor: pointer;
+}
+
+.gui-v2-session-fan-close:hover {
+  background: light-dark(#d8e8ff, #395988);
+}
+
 .gui-v2-session-fan-emblem {
   display: grid;
   flex: none;
