@@ -5,13 +5,12 @@
  */
 
 /* markdown 容器不能继承 .session-reader-text 的 pre-wrap：软换行会变成可见断行。 */
-/* 头像从 60px 收到 22px：每个 assistant step 都会重复一次，大头像会稀释正文焦点。 */
 .gui-v2-byline-avatar {
   display: inline-grid;
   flex: none;
   box-sizing: border-box;
-  width: 22px;
-  height: 22px;
+  width: 65px;
+  height: 65px;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
