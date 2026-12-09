@@ -1169,19 +1169,18 @@ describe("createSessionFeed", () => {
 
     const fresh = message("ses_feed", "msg_new", "assistant", 900)
     harness.stream()!.push("/gui-v2/session-feed", messageUpdated(fresh))
-    await flushTick()
+    await waitFor(() => harness.feed.newer)
 
     expect(harness.feed.rows).toHaveLength(400)
     expect(harness.feed.rows[0]!.info.id).toBe(first)
     expect(harness.feed.rows.some((row) => row.info.id === "msg_new")).toBe(false)
-    expect(harness.feed.newer).toBe(true)
 
     // 已有消息/工具仍可继续更新，窗口不是被冻结。
     harness.stream()!.push(
       "/gui-v2/session-feed",
       partUpdated(textPart("ses_feed", first, "prt_live", "LIVE_UPDATE")),
     )
-    await flushTick()
+    await waitFor(() => harness.feed.rows[0]?.parts[0]?.id === "prt_live")
     expect(harness.feed.rows[0]!.parts[0]).toMatchObject({ text: "LIVE_UPDATE" })
 
     latest = [...history.slice(1), { info: fresh, parts: [] }]

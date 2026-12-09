@@ -165,17 +165,17 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
 
     const path = url.pathname
     if (path === "/global/event" || path === "/event") return sse(route)
-    if (emptyObject.has(path)) return json(route, {})
-    if (emptyList.has(path)) return json(route, [])
-    if (path in staticRoutes) return json(route, staticRoutes[path])
+    if (emptyObject.has(path)) return serverJson(route, {})
+    if (emptyList.has(path)) return serverJson(route, [])
+    if (path in staticRoutes) return serverJson(route, staticRoutes[path])
 
     const sessionMatch = path.match(/^\/session\/([^/]+)$/)
     if (sessionMatch) {
       const session = config.sessions.find((s) => s.id === sessionMatch[1])
-      return json(route, session ?? {})
+      return serverJson(route, session ?? {})
     }
 
-    if (/^\/session\/[^/]+\/(children|todo|diff)$/.test(path)) return json(route, [])
+    if (/^\/session\/[^/]+\/(children|todo|diff)$/.test(path)) return serverJson(route, [])
 
     // 261116 Red 计划胶囊补拉空闲会话 goal（4f3e9901）后，smoke 打开历史会话也会打这个
     // 路由。兜底的 {} 会被 sync 层写成缺 text 的 goal，session-plan-tab 的 text.trim()
@@ -184,21 +184,21 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
     // 浏览器会把任何 404 记成资源加载错误——mock 回 200 + cleared goal，UI 对 cleared
     // 一律按无目标隐藏，与 404 写回 undefined 的最终渲染一致。
     if (/^\/session\/[^/]+\/goal$/.test(path)) {
-      return json(route, { status: "cleared", text: "", tokens_used: 0, turn_count: 0 })
+      return serverJson(route, { status: "cleared", text: "", tokens_used: 0, turn_count: 0 })
     }
 
     // 261115 Red 消息树 Phase 3 的 version 列举：页面加载即请求，兜底 {} 会让
     // versionGroups 对对象取 find（TypeError）崩掉整树，顶栏动作槽位的按钮随之不渲染。
-    if (/^\/session\/[^/]+\/message-versions$/.test(path)) return json(route, [])
+    if (/^\/session\/[^/]+\/message-versions$/.test(path)) return serverJson(route, [])
 
     // 261013 Red changes 页有严格形状校验（validatePage：latest/cursor 必须为安全整数），
     // 兜底的 {} 会触发 "invalid session changes page" console.error 挂掉冒烟断言。
     if (/^\/session\/[^/]+\/changes$/.test(path)) {
-      return json(route, { latest: -1, cursor: -1, oldest: null, changes: [] })
+      return serverJson(route, { latest: -1, cursor: -1, oldest: null, changes: [] })
     }
 
     if (/^\/session\/[^/]+\/context-inspect$/.test(path)) {
-      return json(route, {
+      return serverJson(route, {
         providerID: "",
         modelID: "",
         time: 0,
@@ -210,14 +210,14 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
     }
 
     if (path === "/session/flight-recorder/summary") {
-      return json(route, config.flightRecorderSummary?.(url.searchParams) ?? emptyGlobalSummary)
+      return serverJson(route, config.flightRecorderSummary?.(url.searchParams) ?? emptyGlobalSummary)
     }
 
     if (path === "/session/flight-recorder/rows") {
       // FR-04 回归需要模拟分页请求失败：回调抛错时回 500，让真实 client 走错误分支，
       // 而不是把异常留在 route handler 里变成挂起请求。
       try {
-        return json(route, config.flightRecorderRows?.(url.searchParams) ?? { items: [], scanned: 0, truncated: false })
+        return serverJson(route, config.flightRecorderRows?.(url.searchParams) ?? { items: [], scanned: 0, truncated: false })
       } catch (error) {
         return route.fulfill({
           status: 500,
@@ -236,7 +236,7 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
           url.searchParams.get("source") ?? "steps",
           url.searchParams.get("before") ?? undefined,
         ) ?? { items: [] }
-      return json(route, page)
+      return serverJson(route, page)
     }
 
     const messagesMatch = path.match(/^\/session\/([^/]+)\/message$/)
@@ -244,22 +244,22 @@ export async function mockRedCodeServer(page: Page, config: MockServerConfig) {
       const limit = Number(url.searchParams.get("limit") ?? 80)
       const before = url.searchParams.get("before") ?? undefined
       const pageData = config.pageMessages(messagesMatch[1], limit, before)
-      return json(route, pageData.items, pageData.cursor ? { "x-next-cursor": pageData.cursor } : undefined)
+      return serverJson(route, pageData.items, pageData.cursor ? { "x-next-cursor": pageData.cursor } : undefined)
     }
 
-    return json(route, {})
+    return serverJson(route, {})
   })
 }
 
-function json(route: Route, body: unknown, headers?: Record<string, string>) {
+function serverJson(route: Route, body: unknown, headers?: Record<string, string>) {
+  return json(route, body, 200, { "access-control-expose-headers": "x-next-cursor", ...headers })
+}
+
+export function json(route: Route, body: unknown, status = 200, headers?: Record<string, string>) {
   return route.fulfill({
-    status: 200,
+    status,
     contentType: "application/json",
-    headers: {
-      "access-control-allow-origin": "*",
-      "access-control-expose-headers": "x-next-cursor",
-      ...headers,
-    },
+    headers: { "access-control-allow-origin": "*", ...headers },
     body: JSON.stringify(body ?? null),
   })
 }

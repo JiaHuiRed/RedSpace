@@ -259,12 +259,12 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   const tools = rail.locator(".gui-v2-rail-tools")
   const settings = rail.locator('[data-action="open-settings"]')
   const shortcuts = rail.getByRole("group", { name: "工具" })
-  await expect(rail.locator("a:visible, button:visible")).toHaveCount(10)
+  const actions = ["terminal", "browser", "music", "flight", "background"]
   await expect(rail.locator('[data-action="rail-project"]')).toBeInViewport()
   await expect(settings).toBeInViewport()
   await expect(tools).toHaveCount(0)
-  await expect(shortcuts.getByRole("button")).toHaveCount(4)
-  for (const action of ["terminal", "browser", "music", "flight"]) {
+  await expect(shortcuts.getByRole("button")).toHaveCount(actions.length)
+  for (const action of actions) {
     await expect(shortcuts.locator(`[data-action="rail-${action}"]`)).toBeInViewport()
     await expect(rail.locator(`[data-action="rail-${action}"]`)).toHaveCount(1)
   }
@@ -291,7 +291,7 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
 
   await toggle(page).click()
   await expect(shortcuts).toHaveCount(0)
-  await expect(tools.getByRole("button")).toHaveCount(4)
+  await expect(tools.getByRole("button")).toHaveCount(actions.length)
   await expect(tools.locator('[data-action="rail-flight"]')).toBeVisible()
   await expect(tools.getByRole("button", { name: "终端" })).toBeVisible()
   await expect(tools.getByRole("button", { name: "网页预览" })).toBeVisible()

@@ -1,6 +1,6 @@
 // 会话级动作：重命名、分享、删除都按真实方法、路径和请求体断言。
-import { expect, test, type Page, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test, type Page } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -16,15 +16,6 @@ type Row = { info: { id: string; role: "user" | "assistant"; time: { created: nu
 const loaded = ((fixture.messages[id] ?? []).slice(0, 4) as unknown as Row[]).slice()
 
 type Call = { method: string; path: string; body?: unknown }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 async function open(page: Page, options: { calls: Call[]; fail?: "update" | "share" | "delete" }) {
   await mockRedCodeServer(page, {

@@ -1,6 +1,6 @@
 // 设置的供应商页：连接从供应商目录进入 OAuth 流程，行尾按来源断开。
-import { expect, test, type Route } from "@playwright/test"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { expect, test } from "@playwright/test"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
 test.use({ trace: "off" })
@@ -9,15 +9,6 @@ const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 const api = (path: string) => (url: URL) => url.port === PORT && url.pathname === path
 
 type Call = { method: string; path: string; body?: unknown }
-
-function json(route: Route, body: unknown, status = 200) {
-  return route.fulfill({
-    status,
-    contentType: "application/json",
-    headers: { "access-control-allow-origin": "*" },
-    body: JSON.stringify(body ?? null),
-  })
-}
 
 test("connecting a provider walks the OAuth flow once and disconnecting follows the row's source", async ({
   page,

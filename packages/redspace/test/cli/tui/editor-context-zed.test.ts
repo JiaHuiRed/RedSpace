@@ -177,14 +177,20 @@ test("resolveZedSelection returns all active editor selections sorted by offset"
   })
 })
 
-test("resolveZedSelection converts Zed UTF-8 byte offsets to string offsets", async () => {
+test.each([
+  { scenario: "Cyrillic before the range", contents: "a\nЖЖЖЖЖЖЖЖЖЖ\nb\nTARGET\nz", text: "TARGET", line: 4, end: 7, reversed: false },
+  { scenario: "Cyrillic inside the range", contents: "a\npre\nвыбор\nz", text: "выбор", line: 3, end: 6, reversed: false },
+  { scenario: "emoji before the range", contents: "😀\nTARGET\nz", text: "TARGET", line: 2, end: 7, reversed: false },
+  { scenario: "reversed byte offsets", contents: "a\nЖЖЖ\nTARGET\nz", text: "TARGET", line: 3, end: 7, reversed: true },
+])("resolveZedSelection maps UTF-8 offsets with $scenario", async ({ contents, text, line, end, reversed }) => {
   await using tmp = await tmpdir()
-  const contents = "a\nЖЖЖЖЖЖЖЖЖЖ\nb\nTARGET\nz"
-  const start = contents.indexOf("TARGET")
+  const index = contents.indexOf(text)
+  const first = utf8ByteOffset(contents, index)
+  const last = utf8ByteOffset(contents, index + text.length)
   const fixture = await writeZedFixture(tmp.path, {
     contents,
-    selectionStart: utf8ByteOffset(contents, start),
-    selectionEnd: utf8ByteOffset(contents, start + "TARGET".length),
+    selectionStart: reversed ? last : first,
+    selectionEnd: reversed ? first : last,
   })
 
   expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
@@ -192,99 +198,7 @@ test("resolveZedSelection converts Zed UTF-8 byte offsets to string offsets", as
     selection: {
       filePath: fixture.filePath,
       source: "zed",
-      ranges: [
-        {
-          text: "TARGET",
-          selection: {
-            start: { line: 4, character: 1 },
-            end: { line: 4, character: 7 },
-          },
-        },
-      ],
-    },
-  })
-})
-
-test("resolveZedSelection handles non-ASCII text inside the selected range", async () => {
-  await using tmp = await tmpdir()
-  const contents = "a\npre\nвыбор\nz"
-  const start = contents.indexOf("выбор")
-  const fixture = await writeZedFixture(tmp.path, {
-    contents,
-    selectionStart: utf8ByteOffset(contents, start),
-    selectionEnd: utf8ByteOffset(contents, start + "выбор".length),
-  })
-
-  expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
-    type: "selection",
-    selection: {
-      filePath: fixture.filePath,
-      source: "zed",
-      ranges: [
-        {
-          text: "выбор",
-          selection: {
-            start: { line: 3, character: 1 },
-            end: { line: 3, character: 6 },
-          },
-        },
-      ],
-    },
-  })
-})
-
-test("resolveZedSelection handles emoji before the selected range", async () => {
-  await using tmp = await tmpdir()
-  const contents = "😀\nTARGET\nz"
-  const start = contents.indexOf("TARGET")
-  const fixture = await writeZedFixture(tmp.path, {
-    contents,
-    selectionStart: utf8ByteOffset(contents, start),
-    selectionEnd: utf8ByteOffset(contents, start + "TARGET".length),
-  })
-
-  expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
-    type: "selection",
-    selection: {
-      filePath: fixture.filePath,
-      source: "zed",
-      ranges: [
-        {
-          text: "TARGET",
-          selection: {
-            start: { line: 2, character: 1 },
-            end: { line: 2, character: 7 },
-          },
-        },
-      ],
-    },
-  })
-})
-
-test("resolveZedSelection handles reversed Zed byte offsets", async () => {
-  await using tmp = await tmpdir()
-  const contents = "a\nЖЖЖ\nTARGET\nz"
-  const start = contents.indexOf("TARGET")
-  const fixture = await writeZedFixture(tmp.path, {
-    contents,
-    selectionStart: utf8ByteOffset(contents, start + "TARGET".length),
-    selectionEnd: utf8ByteOffset(contents, start),
-  })
-
-  expect(await resolveZedSelection(fixture.dbPath, tmp.path)).toEqual({
-    type: "selection",
-    selection: {
-      filePath: fixture.filePath,
-      source: "zed",
-      ranges: [
-        {
-          text: "TARGET",
-          selection: {
-            start: { line: 3, character: 1 },
-            end: { line: 3, character: 7 },
-          },
-        },
-      ],
+      ranges: [{ text, selection: { start: { line, character: 1 }, end: { line, character: end } } }],
     },
   })
 })

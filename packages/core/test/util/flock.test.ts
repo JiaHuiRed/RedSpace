@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
-import { spawn, type ChildProcess } from "child_process"
+import { spawn } from "child_process"
+import { stopWorker } from "../fixture/stop-worker"
 import path from "path"
 import os from "os"
 import { Cause, Effect, Exit } from "effect"
@@ -87,47 +88,6 @@ function spawnWorker(msg: Msg) {
     cwd: root,
     stdio: ["ignore", "pipe", "pipe"],
   })
-}
-
-function waitClose(proc: ChildProcess) {
-  proc.stdout?.resume()
-  proc.stderr?.resume()
-  if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve()
-  return new Promise<void>((resolve, reject) => {
-    const onClose = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    const timer = setTimeout(() => {
-      proc.off("close", onClose)
-      reject(new Error("Worker did not close within 5000ms"))
-    }, 5_000)
-    proc.once("close", onClose)
-  })
-}
-
-function stopWorker(proc: ReturnType<typeof spawnWorker>) {
-  // 261013 Red close 不重放：监听必须早于 kill，stopWorker 返回后不能再补挂。
-  const closed = waitClose(proc)
-  if (proc.exitCode !== null || proc.signalCode !== null) return closed
-
-  if (process.platform !== "win32" || !proc.pid) {
-    proc.kill()
-    return closed
-  }
-
-  const killed = new Promise<void>((resolve, reject) => {
-    const killProc = spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], {
-      timeout: 5_000,
-      stdio: "ignore",
-    })
-    killProc.once("error", reject)
-    killProc.once("close", () => {
-      proc.kill()
-      resolve()
-    })
-  })
-  return Promise.all([closed, killed]).then(() => undefined)
 }
 
 async function readJson<T>(p: string): Promise<T> {

@@ -21,76 +21,34 @@ describe("LSPClient interop", () => {
     await Log.init({ print: true })
   })
 
-  test("handles workspace/workspaceFolders request", async () => {
-    const handle = spawnFakeServer() as any
-
-    const client = await withTestInstance({
-      directory: process.cwd(),
-      fn: (ctx) =>
-        LSPClient.create({
+  test("answers workspace folders and accepts dynamic diagnostic registration and removal", async () => {
+    const directory = process.cwd()
+    await withTestInstance({
+      directory,
+      fn: async (instance) => {
+        const client = await LSPClient.create({
           serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: process.cwd(),
-          directory: process.cwd(),
-          instance: ctx,
-        }),
+          server: spawnFakeServer() as LSPServer.Handle,
+          root: directory,
+          directory,
+          instance,
+        })
+        const ask = (method: string, params: object) =>
+          client.connection.sendRequest("test/request-client", { method, params })
+        try {
+          expect(await ask("workspace/workspaceFolders", {})).toEqual([
+            { name: "workspace", uri: pathToFileURL(directory).href },
+          ])
+          const registration = { id: "test-diagnostic-registration", method: "textDocument/diagnostic" }
+          expect(await ask("client/registerCapability", {
+            registrations: [{ ...registration, registerOptions: { identifier: "syntax" } }],
+          })).toBeNull()
+          expect(await ask("client/unregisterCapability", { unregisterations: [registration] })).toBeNull()
+        } finally {
+          await client.shutdown()
+        }
+      },
     })
-
-    await client.connection.sendNotification("test/trigger", {
-      method: "workspace/workspaceFolders",
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(client.connection).toBeDefined()
-    await client.shutdown()
-  })
-
-  test("handles client/registerCapability request", async () => {
-    const handle = spawnFakeServer() as any
-
-    const client = await withTestInstance({
-      directory: process.cwd(),
-      fn: (ctx) =>
-        LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: process.cwd(),
-          directory: process.cwd(),
-          instance: ctx,
-        }),
-    })
-
-    await client.connection.sendNotification("test/trigger", {
-      method: "client/registerCapability",
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(client.connection).toBeDefined()
-    await client.shutdown()
-  })
-
-  test("handles client/unregisterCapability request", async () => {
-    const handle = spawnFakeServer() as any
-
-    const client = await withTestInstance({
-      directory: process.cwd(),
-      fn: (ctx) =>
-        LSPClient.create({
-          serverID: "fake",
-          server: handle as unknown as LSPServer.Handle,
-          root: process.cwd(),
-          directory: process.cwd(),
-          instance: ctx,
-        }),
-    })
-
-    await client.connection.sendNotification("test/trigger", {
-      method: "client/unregisterCapability",
-    })
-
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(client.connection).toBeDefined()
-    await client.shutdown()
   })
 
   test("initialize does not overclaim unsupported diagnostics capabilities", async () => {
@@ -139,8 +97,9 @@ describe("LSPClient interop", () => {
         }),
     })
 
-    const response = await client.connection.sendRequest<any[]>("test/request-configuration", {
-      items: [{ section: "alpha" }, { section: "alpha.beta" }, { section: "missing" }, {}],
+    const response = await client.connection.sendRequest("test/request-client", {
+      method: "workspace/configuration",
+      params: { items: [{ section: "alpha" }, { section: "alpha.beta" }, { section: "missing" }, {}] },
     })
 
     expect(response).toEqual([{ beta: 1 }, 1, null, initialization])

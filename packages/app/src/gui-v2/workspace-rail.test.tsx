@@ -60,12 +60,15 @@ function mountRail(initial = false, titles: string[] = []) {
 test("both rail layouts offer one set of tools, with shortcuts above settings when collapsed", () => {
   mountRail(false)
   const rail = document.querySelector("#gui-v2-rail")!
+  const tools = ["rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background"]
   expect([...rail.querySelectorAll("button, a")].map((el) => el.getAttribute("data-action") ?? el.getAttribute("data-mode")))
-    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", "rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background", "open-settings"])
+    .toEqual(["toggle-sidebar", "code", "chat", "rail-project", "rail-new", ...tools, "open-settings"])
   expect(rail.querySelector(".gui-v2-rail-quick-tools")?.getAttribute("aria-label")).toBeTruthy()
+  expect(rail.querySelector('.gui-v2-rail-foot [data-action="open-settings"]')).not.toBeNull()
+  expect(rail.querySelector(".gui-v2-scheme-strip")).toBeNull()
   rail.querySelector<HTMLButtonElement>('[data-action="toggle-sidebar"]')!.click()
   expect([...rail.querySelectorAll(".gui-v2-rail-tools button")].map((button) => button.getAttribute("data-action")))
-    .toEqual(["rail-terminal", "rail-browser", "rail-music", "rail-flight", "rail-background"])
+    .toEqual(tools)
   expect(rail.querySelector(".gui-v2-rail-quick-tools")).toBeNull()
   expect(rail.querySelector('nav [data-action="rail-recent"]')).toBeNull()
   expect(rail.querySelector('[data-action="rail-providers"], [data-action="rail-scheme"]')).toBeNull()
@@ -93,12 +96,6 @@ test("a narrow expanded rail closes before opening the browser pane", async () =
   document.querySelector<HTMLButtonElement>('[data-action="rail-browser"]')!.click()
   await opened
   expect(states).toEqual([false])
-})
-
-test("the settings entry stays in the rail foot when collapsed", () => {
-  mountRail(false)
-  expect(document.querySelector('[data-action="open-settings"]')).not.toBeNull()
-  expect(document.querySelector(".gui-v2-scheme-strip")).toBeNull()
 })
 
 test("the project directory shows five recent entries until expanded", () => {
