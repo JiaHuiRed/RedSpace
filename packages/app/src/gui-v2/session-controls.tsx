@@ -864,6 +864,10 @@ function QuestionCard(props: {
   const customValue = () => ui.custom[ui.tab] ?? ""
   const skipped = (index: number) => ui.skipped[index] === true
   const isLast = () => ui.tab >= questions().length - 1
+  let questionBody: HTMLDivElement | undefined
+  createEffect(on([() => ui.tab, fingerprint], () => {
+    if (questionBody) questionBody.scrollTop = 0
+  }, { defer: true }))
 
   function choose(label: string) {
     if (props.busy) return
@@ -945,135 +949,146 @@ function QuestionCard(props: {
           </span>
         </Show>
       </header>
-      <Show when={questions().length > 1}>
-        <div class="session-controls-tabs" role="tablist">
-          <For each={questions()}>
-            {(item, index) => (
-              <button
-                type="button"
-                role="tab"
-                class="session-controls-tab"
-                data-slot="question-tab"
-                data-active={ui.tab === index()}
-                data-state={skipped(index()) ? "skipped" : answered(index()) ? "answered" : "unanswered"}
-                aria-selected={ui.tab === index()}
-                aria-label={`${item.header || String(index() + 1)} — ${statusLabel(index())}`}
-                data-v2-tooltip={statusLabel(index())}
-                onClick={() => setUi("tab", index())}
-              >
-                {item.header || String(index() + 1)}
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-      <Show when={question()}>
-        {(item) => (
-          <>
-            <p class="session-controls-question">{item().question}</p>
-            <Show when={item().multiple === true}>
-              <p class="session-controls-hint">{sessionControlsT("question.multiple")}</p>
-            </Show>
-            <div class="session-controls-options" role="group">
-              <For each={item().options}>
-                {(option) => (
-                  <button
-                    type="button"
-                    class="session-controls-option"
-                    data-slot="question-option"
-                    data-picked={picked(option.label)}
-                    role={item().multiple ? "checkbox" : "radio"}
-                    aria-checked={picked(option.label)}
+      <div
+        class="session-controls-question-body"
+        data-slot="question-body"
+        role="region"
+        aria-label={question()?.header || sessionControlsT("question.title")}
+        tabIndex={0}
+        ref={questionBody}
+      >
+        <Show when={questions().length > 1}>
+          <div class="session-controls-tabs" role="tablist">
+            <For each={questions()}>
+              {(item, index) => (
+                <button
+                  type="button"
+                  role="tab"
+                  class="session-controls-tab"
+                  data-slot="question-tab"
+                  data-active={ui.tab === index()}
+                  data-state={skipped(index()) ? "skipped" : answered(index()) ? "answered" : "unanswered"}
+                  aria-selected={ui.tab === index()}
+                  aria-label={`${item.header || String(index() + 1)} — ${statusLabel(index())}`}
+                  data-v2-tooltip={statusLabel(index())}
+                  onClick={() => setUi("tab", index())}
+                >
+                  {item.header || String(index() + 1)}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={question()}>
+          {(item) => (
+            <>
+              <p class="session-controls-question">{item().question}</p>
+              <Show when={item().multiple === true}>
+                <p class="session-controls-hint">{sessionControlsT("question.multiple")}</p>
+              </Show>
+              <div class="session-controls-options" role="group">
+                <For each={item().options}>
+                  {(option) => (
+                    <button
+                      type="button"
+                      class="session-controls-option"
+                      data-slot="question-option"
+                      data-picked={picked(option.label)}
+                      role={item().multiple ? "checkbox" : "radio"}
+                      aria-checked={picked(option.label)}
+                      disabled={props.busy}
+                      onClick={() => choose(option.label)}
+                    >
+                      <span class="session-controls-option-label">{option.label}</span>
+                      <Show when={option.description}>
+                        <span class="session-controls-option-detail">{option.description}</span>
+                      </Show>
+                    </button>
+                  )}
+                </For>
+              </div>
+              <Show when={item().custom !== false}>
+                <label class="session-controls-custom">
+                  <span class="session-controls-custom-label">{sessionControlsT("question.custom")}</span>
+                  <textarea
+                    class="session-controls-custom-input"
+                    data-slot="question-custom"
+                    rows={2}
+                    placeholder={sessionControlsT("question.customPlaceholder")}
                     disabled={props.busy}
-                    onClick={() => choose(option.label)}
-                  >
-                    <span class="session-controls-option-label">{option.label}</span>
-                    <Show when={option.description}>
-                      <span class="session-controls-option-detail">{option.description}</span>
-                    </Show>
-                  </button>
-                )}
-              </For>
-            </div>
-            <Show when={item().custom !== false}>
-              <label class="session-controls-custom">
-                <span class="session-controls-custom-label">{sessionControlsT("question.custom")}</span>
-                <textarea
-                  class="session-controls-custom-input"
-                  data-slot="question-custom"
-                  rows={2}
-                  placeholder={sessionControlsT("question.customPlaceholder")}
-                  disabled={props.busy}
-                  value={customValue()}
-                  onInput={(event) => editCustom(event.currentTarget.value)}
-                />
-              </label>
-            </Show>
-          </>
-        )}
-      </Show>
-      <Show when={skipped(ui.tab)}>
-        <p class="session-controls-hint" data-slot="question-skip-note">
-          {sessionControlsT("question.skipHint")}
-        </p>
-      </Show>
-      <Show when={questions().length > 1 && unanswered() > 0}>
-        <p class="session-controls-hint" data-slot="question-pending">
-          {sessionControlsT("question.pending", { count: unanswered() })}
-        </p>
-      </Show>
-      <Show when={props.error}>
-        {(message) => (
-          <p class="session-controls-error" data-slot="request-error" role="alert">
-            {message()}
+                    value={customValue()}
+                    onInput={(event) => editCustom(event.currentTarget.value)}
+                  />
+                </label>
+              </Show>
+            </>
+          )}
+        </Show>
+        <Show when={skipped(ui.tab)}>
+          <p class="session-controls-hint" data-slot="question-skip-note">
+            {sessionControlsT("question.skipHint")}
           </p>
-        )}
-      </Show>
-      <div class="session-controls-actions">
-        <button
-          type="button"
-          class="session-controls-button"
-          data-action="question-reject"
-          disabled={props.busy}
-          onClick={() => props.onReject()}
-        >
-          {sessionControlsT("question.reject")}
-        </button>
-        <button
-          type="button"
-          class="session-controls-button"
-          data-action="question-skip"
-          disabled={props.busy}
-          onClick={() => toggleSkip()}
-        >
-          {skipped(ui.tab) ? sessionControlsT("question.unskip") : sessionControlsT("question.skip")}
-        </button>
-        <Show
-          when={isLast()}
-          fallback={
-            <button
-              type="button"
-              class="session-controls-button"
-              data-action="question-next"
-              disabled={props.busy}
-              onClick={() => setUi("tab", Math.min(ui.tab + 1, questions().length - 1))}
-            >
-              {sessionControlsT("question.next")}
-            </button>
-          }
-        >
+        </Show>
+        <Show when={props.error}>
+          {(message) => (
+            <p class="session-controls-error" data-slot="request-error" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+      </div>
+      <footer class="session-controls-question-footer" data-slot="question-footer">
+        <Show when={questions().length > 1 && unanswered() > 0}>
+          <p class="session-controls-hint" data-slot="question-pending">
+            {sessionControlsT("question.pending", { count: unanswered() })}
+          </p>
+        </Show>
+        <div class="session-controls-actions">
           <button
             type="button"
             class="session-controls-button"
-            data-action="question-reply"
-            data-tone="primary"
-            disabled={props.busy || unanswered() > 0}
-            onClick={() => submit()}
+            data-action="question-reject"
+            disabled={props.busy}
+            onClick={() => props.onReject()}
           >
-            {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}
+            {sessionControlsT("question.reject")}
           </button>
-        </Show>
-      </div>
+          <button
+            type="button"
+            class="session-controls-button"
+            data-action="question-skip"
+            disabled={props.busy}
+            onClick={() => toggleSkip()}
+          >
+            {skipped(ui.tab) ? sessionControlsT("question.unskip") : sessionControlsT("question.skip")}
+          </button>
+          <Show
+            when={isLast()}
+            fallback={
+              <button
+                type="button"
+                class="session-controls-button"
+                data-action="question-next"
+                disabled={props.busy}
+                onClick={() => setUi("tab", Math.min(ui.tab + 1, questions().length - 1))}
+              >
+                {sessionControlsT("question.next")}
+              </button>
+            }
+          >
+            <button
+              type="button"
+              class="session-controls-button"
+              data-action="question-reply"
+              data-tone="primary"
+              disabled={props.busy || unanswered() > 0}
+              onClick={() => submit()}
+            >
+              {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}
+            </button>
+          </Show>
+        </div>
+      </footer>
     </article>
   )
 }

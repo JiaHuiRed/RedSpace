@@ -341,3 +341,51 @@
   font-size: var(--v2-type-secondary);
   line-height: 1.5;
 }
+
+/* A long question scrolls independently. Navigation and submission never move
+   below its options, while short questions keep their natural height. */
+.session-controls-card[data-slot="question"] {
+  flex: none;
+  min-block-size: 0;
+  max-block-size: min(52dvh, 580px);
+}
+
+.session-controls-card[data-slot="question"] > .session-controls-head,
+.session-controls-question-footer {
+  flex: none;
+}
+
+.session-controls-question-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-block-size: 0;
+  overscroll-behavior-block: contain;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 3px 4px;
+}
+
+.session-controls-question-body > * {
+  flex: none;
+}
+
+.session-controls-question-body:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+  border-radius: var(--v2-radius-control);
+}
+
+.session-controls-question-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--v2-border-border-muted);
+}
+
+.session-controls-question-footer > .session-controls-hint {
+  margin-inline-end: auto;
+}

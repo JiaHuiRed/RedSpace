@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 }]) {
+  test(`long questions keep Next and Submit visible at ${viewport.width}×${viewport.height}`, async ({ page }, info) => {
+    await page.setViewportSize(viewport)
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+    await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    const api = (path: string) => (url: URL) =>
+      url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
+    const question = (header: string, question: string, prefix: string) => ({
+      header, question, custom: true,
+      options: Array.from({ length: 12 }, (_, i) => ({
+        label: `${prefix} ${i + 1}`, description: "保留现有工程设置，先在当前工作区验证这一项，再继续下一步。",
+      })),
+    })
+    const replies: unknown[] = []
+    await page.route(api("/question"), (route) => route.fulfill({ json: replies.length ? [] : [{
+      id: "que_layout", sessionID: fixture.sourceID, questions: [
+        question("导出", "这轮预览希望用哪种格式？", "格式"),
+        question("验收", "下一步按哪个用例验收？", "用例"),
+      ],
+    }] }))
+    await page.route(api("/question/que_layout/reply"), (route) => {
+      replies.push(route.request().postDataJSON())
+      return route.fulfill({ json: true })
+    })
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    const controls = page.locator('[data-component="session-controls"]')
+    const card = controls.locator('[data-slot="question"]')
+    const body = card.locator('[data-slot="question-body"]')
+    const next = card.locator('[data-action="question-next"]')
+    const reply = card.locator('[data-action="question-reply"]')
+    const input = page.locator('textarea[data-slot="draft"]')
+    await expect(card).toBeVisible()
+    if (viewport.width === 1366) await page.screenshot({ path: info.outputPath("RedSpace-长提问.png"), animations: "disabled" })
+    await expect(next).toBeInViewport({ ratio: 1 })
+    await expect(input).toBeInViewport({ ratio: 1 })
+    await input.fill("保留这一份会话草稿")
+    await expect.poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(160)
+
+    await card.getByRole("radio", { name: /^格式 12/ }).click()
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await controls.evaluate((el) => el.scrollTop)).toBe(0)
+    await expect(next).toBeInViewport({ ratio: 1 })
+    await next.click()
+    await expect(card).toContainText("下一步按哪个用例验收？")
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0)
+    await expect(reply).toBeInViewport({ ratio: 1 })
+    await expect(reply).toBeDisabled()
+    await card.getByRole("radio", { name: /^用例 1 / }).click()
+    await expect(reply).toBeEnabled()
+    await expect(reply).toBeInViewport({ ratio: 1 })
+    await reply.click()
+    await expect(card).toHaveCount(0)
+    expect(replies).toEqual([{ answers: [["格式 12"], ["用例 1"]] }])
+    await expect(input).toHaveValue("保留这一份会话草稿")
+  })
+}

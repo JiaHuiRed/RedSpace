@@ -28,6 +28,12 @@
   scrollbar-gutter: stable;
 }
 
+/* Question cards get more room than the generic permission/status stack, but
+   the composer and transcript still retain their existing layout. */
+[data-component="session-reader"] > [data-component="session-controls"]:has(> [data-slot="question"]) {
+  max-height: min(62dvh, 660px);
+}
+
 .session-reader-viewport {
   display: flex;
   flex: 1 1 auto;
