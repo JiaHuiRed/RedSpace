@@ -1,72 +1,47 @@
-/* This control belongs to the title bar, not to a row over the workspace. */
-.gui-v2-header:has(.gui-v2-session-tabs [aria-expanded="true"]) {
-  position: relative;
-  z-index: 9;
-}
-
+/* The dock participates in layout, so opening an editor or the island never covers it. */
 .gui-v2-session-tabs {
-  z-index: 2;
-  flex: none;
-  -webkit-app-region: no-drag;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  inline-size: var(--session-tabs-inline-size, min(234px, 100%));
+  min-inline-size: 0;
+  margin: 8px 8px 0 0;
 }
 
-.gui-v2-session-tabs-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 3px 7px;
-  white-space: nowrap;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: var(--v2-radius-pill);
-  background: var(--v2-glass-panel, var(--v2-background-bg-layer-01));
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: var(--v2-type-meta);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.gui-v2-session-tabs-toggle:hover,
-.gui-v2-session-tabs-toggle[aria-expanded="true"] {
-  border-color: var(--v2-border-border-base);
-  background: var(--v2-glass-highlight, var(--v2-background-bg-layer-02));
-}
-
-.gui-v2-session-tabs-count {
-  min-width: 17px;
-  padding: 1px 4px;
-  border-radius: var(--v2-radius-pill);
-  background: var(--v2-overlay-simple-overlay-hover);
-  color: var(--v2-text-text-muted);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.gui-v2-session-tabs-toggle[aria-expanded="true"] .gui-v2-session-tabs-chevron {
-  rotate: 180deg;
-}
-
-.gui-v2-session-tabs-popover {
-  position: absolute;
-  inset-block-start: calc(100% + 5px);
-  inset-inline-start: calc(var(--rail-size, 54px) + 8px);
+.gui-v2-session-tabs-panel {
   display: flex;
   flex-direction: column;
-  inline-size: min(234px, calc(100vw - var(--rail-size, 54px) - 20px));
   aspect-ratio: 3 / 4;
-  max-block-size: calc(100dvh - 120px);
+  max-block-size: min(312px, 55dvh);
   padding: 8px;
   gap: 8px;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: 21px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: 22px;
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
-  white-space: normal;
+}
+
+.session-reader-stage:has(> .gui-v2-session-tabs) > .session-reader-viewport {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.gui-v2-session-fan-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+}
+
+.gui-v2-session-fan-heading > svg {
+  padding: 3px;
+  inline-size: 23px;
+  block-size: 23px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #87b8e4 23%, transparent);
 }
 
 @media (prefers-reduced-transparency: no-preference) {
-  [data-wallpaper] .gui-v2-session-tabs-popover {
+  [data-wallpaper] .gui-v2-session-tabs-panel {
     background: var(--v2-glass-panel, var(--v2-background-bg-base));
     backdrop-filter: blur(18px);
   }
@@ -280,8 +255,12 @@
 
 .gui-v2-session-fan-bar {
   justify-content: space-between;
-  min-height: 28px;
-  padding-inline: 7px 3px;
+  min-height: 34px;
+  padding: 3px 4px 3px 7px;
+  border-radius: 12px;
+  color: var(--reader-weather-ink, var(--v2-text-text-base));
+  background: var(--reader-weather-wash, var(--v2-background-bg-layer-02));
+  box-shadow: var(--reader-weather-edge, none);
 }
 
 .gui-v2-session-fan-control,
@@ -302,6 +281,9 @@
 
 .gui-v2-session-fan-control {
   width: 27px;
+  color: inherit;
+  background: #ffffff12;
+  border-color: #ffffff24;
 }
 
 .gui-v2-session-fan-all {
@@ -444,19 +426,53 @@
   width: min(300px, calc(100vw - 16px));
 }
 
-@media (max-width: 900px) {
-  .gui-v2-session-tabs-trigger-label,
-  .gui-v2-session-tabs-chevron {
-    display: none;
+/* On small windows or with an inspector open, keep the same cards in a short
+   row above the transcript. The right capsule starts on the transcript row. */
+@container gui-v2-split (width < 1200px) {
+  .session-reader-stage:has(> .gui-v2-session-tabs) {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   }
-  .gui-v2-header-start:has(.gui-v2-session-tabs) > .gui-v2-header-context {
-    display: none;
+  .session-reader-stage > .gui-v2-session-tabs { grid-area: 1 / 1; }
+  .session-reader-stage:has(> .gui-v2-session-tabs) > :is(.session-reader-viewport, [data-component="reader-capsules"]) {
+    grid-area: 2 / 1;
   }
+  .gui-v2-session-tabs {
+    inline-size: min(360px, 100%);
+    margin: 0 0 4px;
+  }
+  .gui-v2-session-tabs-panel {
+    aspect-ratio: auto;
+    max-block-size: 176px;
+    gap: 3px;
+    padding: 4px 7px;
+    border-radius: 16px;
+  }
+  .gui-v2-session-tabs-panel:has(.gui-v2-session-tabs-list) { block-size: 156px; }
+  .gui-v2-session-fan { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+  .gui-v2-session-fan-stage { flex: 0 0 auto; width: min(168px, 74%); height: 85px; }
+  .gui-v2-session-fan-emblem { display: none; }
+  .gui-v2-session-fan-wing { inset-block: 6px 10px; gap: 2px; padding-block: 1px; }
+  .gui-v2-session-fan-wing-copy strong { -webkit-line-clamp: 2; font-size: 11px; }
+  .gui-v2-session-fan-status { min-width: 0; }
+  .gui-v2-session-fan-all { margin-block-end: 0; }
 }
 
-@media (max-width: 590px) {
-  .gui-v2-session-tabs-popover {
-    inset-inline-start: calc(var(--rail-closed, 46px) + 8px);
-    inline-size: min(234px, calc(100vw - var(--rail-closed, 46px) - 20px));
+@container gui-v2-split (width >= 1200px) {
+  [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) {
+    --session-tabs-inline-size: min(234px, 28%);
+  }
+  [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) >
+    :is(.session-reader-compose-shell, [data-component="session-controls"]) {
+    margin-inline-start: calc(var(--session-tabs-inline-size) + 8px);
+  }
+  /* The inspector reduces the reader width, even on large monitors. */
+  .gui-v2-split[data-pane]:not([data-stacked]) [data-component="session-reader"] {
+    --session-tabs-inline-size: min(192px, 32%);
+  }
+  .gui-v2-split[data-pane]:not([data-stacked]) .gui-v2-session-tabs-panel {
+    aspect-ratio: auto;
+    max-block-size: 260px;
+    min-block-size: 210px;
   }
 }

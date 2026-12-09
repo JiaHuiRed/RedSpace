@@ -1,5 +1,5 @@
 /* Share the weather-card accent without forcing its palette on the rest of the reader. */
-:is(.reader-weather-brief, .reader-capsules-bar) {
+:is(.reader-weather-brief, .reader-capsules-bar, .gui-v2-session-fan-bar) {
   --reader-weather-ink: #f6f9ff;
   --reader-weather-wash: linear-gradient(154deg, #364353, #44576e 59%, #546a84);
   --reader-weather-edge: inset 0 1px 0 #ffffff22, 0 10px 22px -13px #3049619c;

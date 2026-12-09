@@ -46,6 +46,7 @@ import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcut
 import { createMusicPlayer } from "./music-player"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
+import { SessionTabDock } from "./session-tab-dock"
 import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
@@ -469,6 +470,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
   }
   const mode = () => route().mode
+  const sessionTabDock = () => (
+    <Show when={mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))}>
+      <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
+    </Show>
+  )
   const [places, setPlace] = createStore({ code: "#code", chat: "#chat" })
   if (entry.explicit) setPlace(initial.mode, location.hash)
   const [resume, setResume] = createSignal<StoredPlace | undefined>(
@@ -1086,17 +1092,6 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               <span>RedSpace</span>
             </a>
             <span class="gui-v2-header-context">{title()}</span>
-            <Show when={mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))}>
-              <SessionTabs
-                tabs={tabs()}
-                active={currentTab()}
-                onOpen={() => {
-                  if (railOpen() && window.matchMedia("(max-width: 820px)").matches) resizeRail(false)
-                }}
-                onClose={closeTab}
-                onRename={renameTab}
-              />
-            </Show>
           </div>
           <WorkbenchSessionIsland
             approvals={islandApprovals()}
@@ -1210,6 +1205,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <div class="gui-v2-workspace-stack">
         <WorkspaceFileReview.Provider value={fileReview}>
+        <SessionTabDock.Provider value={sessionTabDock}>
         <WorkspaceSplit
           pathForSelectedFile={props.pathForSelectedFile}
           client={client()}
@@ -1265,6 +1261,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             class="gui-v2-main"
           >
             <div class="gui-v2-content">
+              <Show when={!route().sessionID}>{sessionTabDock()}</Show>
               <Show when={props.sidecarFailure} keyed>
                 {(failure) => <SidecarNotice failure={failure} />}
               </Show>
@@ -1423,6 +1420,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </div>
           </main>
         </WorkspaceSplit>
+        </SessionTabDock.Provider>
         </WorkspaceFileReview.Provider>
         <Show when={terminal()} keyed>
           {(target) => (

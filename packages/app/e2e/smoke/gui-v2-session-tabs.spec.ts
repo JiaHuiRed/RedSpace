@@ -40,8 +40,6 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
     location.hash = hash
   }, to(b))
   await expect(heading).toHaveText(b.title)
-  const toggle = tabs.getByRole("button", { name: "Open conversations" })
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await draft.fill("Draft for SPRM")
   const rightCapsule = page.locator('[data-component="reader-capsules"] button:visible').first()
   const hitTest = (el: HTMLElement) => {
@@ -57,54 +55,55 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   await expect.poll(() => islandSearch.evaluate(hitTest)).toBe(true)
   await page.screenshot({ path: info.outputPath("session-capsule-island-clear.png"), animations: "disabled" })
 
-  await toggle.click()
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveAttribute("aria-current", "page")
+  expect(await tabs.locator(".gui-v2-session-tabs-toggle").count()).toBe(0)
   await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
   await preview(tabs, a)
   await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
   await expect(heading).toHaveText(a.title)
   await expect(draft).toHaveValue("Draft for RedSpace")
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await toggle.click()
   await preview(tabs, b)
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(draft).toHaveValue("Draft for SPRM")
-  await toggle.click()
   const rail = page.locator("#gui-v2-rail")
   const railToggle = rail.locator('[data-action="toggle-sidebar"]')
   if ((await railToggle.getAttribute("aria-expanded")) === "false") await railToggle.click()
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
   const wideCard = tabs.getByRole("region", { name: "Open conversations" })
   await expect.poll(async () => {
-    const [card, sidebar] = await Promise.all([wideCard.boundingBox(), rail.boundingBox()])
-    return !!card && !!sidebar && card.x >= sidebar.x + sidebar.width && Math.abs(card.width / card.height - 0.75) < 0.04
+    const [card, sidebar, transcript, right] = await Promise.all([
+      wideCard.boundingBox(), rail.boundingBox(), page.locator(".session-reader-viewport").boundingBox(),
+      page.locator('[data-component="reader-capsules"]').boundingBox(),
+    ])
+    return !!card && !!sidebar && !!transcript && !!right && card.x >= sidebar.x + sidebar.width &&
+      card.x + card.width <= transcript.x && Math.abs(card.y - right.y) < 2
+
   }).toBe(true)
   await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
   await page.screenshot({ path: info.outputPath("session-capsule-portrait-1080p.png"), animations: "disabled" })
-  await toggle.press("Escape")
 
   await page.evaluate((hash) => {
     location.hash = hash
   }, to(c))
   await expect(heading).toHaveText(c.title)
   await page.setViewportSize({ width: 420, height: 760 })
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
+  if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   const card = tabs.getByRole("region", { name: "Open conversations" })
   await expect(card).toBeInViewport({ ratio: 0.95 })
+  const compact = (await card.boundingBox())!
+  const viewport = (await page.locator(".session-reader-viewport").boundingBox())!
+  expect(compact.y + compact.height).toBeLessThanOrEqual(viewport.y)
+  expect(compact.height).toBeLessThan(150)
   await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toHaveAttribute("aria-current", "page")
   await page.screenshot({ path: info.outputPath("session-capsule-compact.png"), animations: "disabled" })
   await preview(tabs, b)
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(b.title)
   await expect(draft).toHaveValue("Draft for SPRM")
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
 
   await page.reload()
   await expect(heading).toHaveText(b.title)
-  await toggle.click()
   await tabs.getByRole("button", { name: `Close tab: SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(c.title)
-  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveCount(0)
 
   await page.evaluate((hash) => {
@@ -167,7 +166,6 @@ test("first send from a second project's home opens its conversation tab", async
   await expect.poll(() => requests).toEqual(["create", "send", "receipt"])
   await expect(page).toHaveURL(new RegExp(`${to(created)}$`))
   const tabs = page.getByRole("navigation", { name: "Open conversations" })
-  await tabs.getByRole("button", { name: "Open conversations" }).click()
   await expect(tabs.getByRole("link", { name: `SPRM · ${created.title}` })).toHaveAttribute("aria-current", "page")
   await expect(page.locator("main h1")).toHaveText(created.title)
   await page.screenshot({ path: info.outputPath("workspace-first-send.png") })
@@ -203,7 +201,6 @@ test("tab context menu renames the correct worktree without navigating", async (
   await expect(heading).toHaveText(a.title)
   await goto(b)
   await expect(heading).toHaveText(b.title)
-  await tabs.getByRole("button", { name: "Open conversations" }).click()
   await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
   await page.evaluate(() => {
     window.addEventListener("contextmenu", (event) => {

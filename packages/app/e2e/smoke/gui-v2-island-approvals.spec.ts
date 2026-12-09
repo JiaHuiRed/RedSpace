@@ -46,7 +46,7 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await page.evaluate((hash) => { location.hash = hash }, active)
   await expect(page).toHaveURL(new RegExp(`${active}$`))
   await expect(page.locator("main h1")).toHaveText(fixture.sessions[0]!.title)
-  await expect(page.locator(".gui-v2-session-tabs-toggle")).toHaveAttribute("aria-expanded", "false")
+  await expect(page.locator(".gui-v2-session-tabs [data-fan-tab][aria-current=page]")).toBeVisible()
   const draft = page.locator('textarea[data-slot="draft"]')
   const alertTab = page.locator('[data-island-tab="approvals"]')
   const panel = page.getByRole("region", { name: "待授权", exact: true })

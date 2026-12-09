@@ -16,7 +16,7 @@ const rows = [
 ].map((row, i) => ({ ...row, projectID: projects[i]!.id, directory: projects[i]!.worktree }))
 const hash = (index: number) => `#code/${rows[index]!.projectID}/${rows[index]!.id}`
 
-test("fan cards switch to neighbor conversations while the full list stays reachable", async ({ page }, info) => {
+test("the left dock is always visible; fan cards switch to neighbor conversations while the full list stays reachable", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
@@ -35,15 +35,13 @@ test("fan cards switch to neighbor conversations while the full list stays reach
   const rail = page.locator("#gui-v2-rail")
   const railToggle = rail.locator('[data-action="toggle-sidebar"]')
   if (await railToggle.getAttribute("aria-expanded") === "false") await railToggle.click()
-  const toggle = page.locator(".gui-v2-session-tabs-toggle")
-  const card = page.locator(".gui-v2-session-tabs-popover")
-  await toggle.click()
+  const card = page.locator(".gui-v2-session-tabs-panel")
   const front = card.locator("[data-fan-tab]")
   const left = card.locator('[data-fan-side="left"]')
   const right = card.locator('[data-fan-side="right"]')
   const capture = async (name: string) => {
     if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
-      await card.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" })
+      await page.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" })
     }
   }
   await expect(front).toHaveText(/碧溪镇/)
@@ -80,14 +78,11 @@ test("fan cards switch to neighbor conversations while the full list stays reach
   await expect(front).toHaveText(/场景校验/)
   await front.press("Enter")
   await expect(page.locator("main h1")).toHaveText(rows[2]!.title)
-  await expect(card).toHaveCount(0)
-  await toggle.click()
+  await expect(card).toBeVisible()
   await expect(front).toHaveAttribute("aria-current", "page")
   await capture("03-切换已完成")
 
-  await toggle.press("Escape")
   await go(3)
-  await toggle.click()
   await expect(front).toHaveText(/下一章/)
   await expect(card.locator("[data-fan-side]")).toHaveCount(2)
   await expect(card.getByText("4 / 4")).toBeVisible()
@@ -101,7 +96,11 @@ test("fan cards switch to neighbor conversations while the full list stays reach
   await card.getByRole("button", { name: "返回叠卡" }).click()
   await expect(front).toHaveText(/下一章/)
   await page.setViewportSize({ width: 420, height: 760 })
+  if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   await expect(card).toBeInViewport({ ratio: 1 })
+  const collapseRight = page.locator('[data-action="collapse-capsules"]')
+  if (await collapseRight.isVisible()) await collapseRight.click()
+  await capture("06-窄窗常驻")
   await card.getByRole("button", { name: "全部会话" }).click()
   await card.locator(`[data-session-tab="${rows[0]!.id}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(rows[0]!.title)

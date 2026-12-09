@@ -1,3 +1,4 @@
+import { SessionTabDock } from "./session-tab-dock"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, SoulListResponse, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
@@ -351,6 +352,7 @@ export function SessionReader(props: SessionReaderProps) {
   let searchMark: ReturnType<typeof markSearchPart>
   // 桌面侧栏显式开合时，由 rail 持有回调；没有 Provider 时不注册任何观察。
   const reflow = useContext(ReaderReflow)
+  const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
   const fileReview = useContext(WorkspaceFileReview)
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
@@ -2299,6 +2301,7 @@ export function SessionReader(props: SessionReaderProps) {
         )}
       </Show>
       <div class="session-reader-stage">
+        <Show when={props.mode === "code" && !props.homeContext}>{sessionTabDock?.()}</Show>
         <Show when={liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
