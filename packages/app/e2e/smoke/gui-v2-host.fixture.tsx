@@ -1,11 +1,12 @@
 import { render } from "solid-js/web"
-import { createSdkForServer, GuiV2Shell } from "../../src/gui-v2"
+import { createSdkForServer, GuiV2Shell, LocalDocumentReferenceContext } from "../../src/gui-v2"
 import { resolveBrowserConnection } from "../../src/utils/browser-server"
 
 const host = window as Window & { firstDeepLink?: string }
 const { target } = resolveBrowserConnection()
 render(
   () => (
+    <LocalDocumentReferenceContext.Provider value={() => new URLSearchParams(location.search).has("local-docs")}>
     <GuiV2Shell
       serverKey="desktop:test"
       serverUrl={target.url}
@@ -20,6 +21,7 @@ render(
         return () => host.removeEventListener("fixture:deep-link", listener)
       }}
     />
+    </LocalDocumentReferenceContext.Provider>
   ),
   document.getElementById("root")!,
 )

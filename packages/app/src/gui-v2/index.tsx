@@ -1450,3 +1450,5 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     </ReaderReflow.Provider>
   )
 }
+
+export { LocalDocumentReferenceContext } from "./desktop-bridge"

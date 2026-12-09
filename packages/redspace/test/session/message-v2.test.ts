@@ -1,3 +1,6 @@
+import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
+import { pathToFileURL } from "node:url"
+import path from "node:path"
 import { describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { APICallError, type ModelMessage } from "ai"
@@ -2904,4 +2907,27 @@ describe("media eviction (keepRecentMedia)", () => {
    expect(recent).not.toContain("file-data")
    expect(recent).not.toContain("[historical image attachment removed]")
  })
+})
+
+test("document references render as short text on a text-only model and skip malformed links", async () => {
+  const files = ["Quarter #1.xlsx", "spec.md", "bad.md"]
+  const messageID = "u-documents"
+  const input: MessageV2.WithParts[] = [{
+    info: userInfo(messageID),
+    parts: files.map((filename, index) => ({
+      ...basePart(messageID, `p${index}`),
+      type: "file",
+      mime: DOCUMENT_REFERENCE_MIME,
+      filename,
+      url: index === 2 ? "file:///broken%" : pathToFileURL(path.resolve(filename)).href,
+    })),
+  }]
+  const output = await MessageV2.toModelMessages(input, model)
+  expect(output).toHaveLength(1)
+  const [user] = output
+  expect(user?.role).toBe("user")
+  expect(user?.content).toEqual([
+    { type: "text", text: `[Document reference: ${JSON.stringify({ name: files[0], path: path.resolve(files[0]!) })}. Use the available spreadsheet tool (for example MarkItDown) if needed.]` },
+    { type: "text", text: `[Document reference: ${JSON.stringify({ name: files[1], path: path.resolve(files[1]!) })}. Use Read if needed.]` },
+  ])
 })

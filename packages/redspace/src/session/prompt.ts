@@ -1,3 +1,10 @@
+import { realpath } from "node:fs/promises"
+import {
+  DOCUMENT_REFERENCE_MIME,
+  DOCUMENT_REFERENCE_NAME_BYTES,
+  DOCUMENT_REFERENCE_PATH_BYTES,
+  documentReferenceKind,
+} from "@redcode-ai/core/util/document-reference"
 import { projectRoot } from "@/project/root"
 import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
@@ -1013,6 +1020,29 @@ export const layer = Layer.effect(
         "SessionPrompt.resolveUserPart",
       )(function* (part) {
         if (part.type === "file") {
+          if (part.mime === DOCUMENT_REFERENCE_MIME) {
+            const invalid = () => [syntheticText("Document reference unavailable: use an existing XLSX or Markdown file in the workspace.")]
+            const kind = documentReferenceKind(part.filename ?? "")
+            if (!kind || !part.filename || Buffer.byteLength(part.filename) > DOCUMENT_REFERENCE_NAME_BYTES ||
+                part.url.length > DOCUMENT_REFERENCE_PATH_BYTES * 3 + 16) return invalid()
+            const ctx = yield* InstanceState.context
+            const filepath = yield* Effect.tryPromise(async () => {
+              const url = new URL(part.url)
+              if (url.protocol !== "file:" || url.search || url.hash) return
+              const target = await realpath(fileURLToPath(url))
+              if (Buffer.byteLength(target) > DOCUMENT_REFERENCE_PATH_BYTES || documentReferenceKind(target) !== kind) return
+              // A new linked worktree can receive a reference selected in the same project's main checkout.
+              // Never treat a non-Git global root as permission to reference anything on the machine.
+              for (const root of new Set([ctx.directory, ctx.worktree])) {
+                if (root === path.parse(root).root) continue
+                const actualRoot = await realpath(root)
+                if (AppFileSystem.contains(actualRoot, target)) return target
+              }
+            }).pipe(Effect.orElseSucceed(() => undefined))
+            if (!filepath || !(yield* fsys.stat(filepath).pipe(Effect.map((value) => value.type === "File"), Effect.orElseSucceed(() => false))))
+              return invalid()
+            return [{ ...part, url: pathToFileURL(filepath).href, source: undefined, messageID: info.id, sessionID: input.sessionID }]
+          }
           if (part.source?.type === "resource") {
             const { clientName, uri } = part.source
             log.info("mcp resource", { clientName, uri, mime: part.mime })

@@ -170,3 +170,11 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+.composer-files-reference {
+  flex: none;
+  padding-inline: 4px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-muted);
+}

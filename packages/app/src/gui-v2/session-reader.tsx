@@ -1,3 +1,4 @@
+import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, SoulListResponse, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
@@ -468,6 +469,7 @@ export function SessionReader(props: SessionReaderProps) {
     directory: props.directory,
     storageKey: attachmentsKey,
     writeAttachment: props.writeAttachment,
+    localDocumentReferences: useContext(LocalDocumentReferenceContext),
     client: props.client,
   })
 
@@ -1817,8 +1819,7 @@ export function SessionReader(props: SessionReaderProps) {
     const trigger = completion()
     if (!trigger || !draftElement) return
     const next = replaceTrigger(draftElement.value, trigger, trigger.kind === "command" ? item.id : `@${item.id}`)
-    // 引用文件时正文留 @path 供阅读，同时挂一条 file part：服务端按 file:// 读内容，
-    // 与 V1 的 buildRequestParts 一致（mime 统一 text/plain，二进制请走附件按钮）。
+    // 正文保留 @path；输入框附件层决定按工作区路径引用，还是沿用文本附件展开。
     if (trigger.kind === "mention") {
       const absolute = /^([A-Za-z]:[\\/]|\/\/|\/)/.test(item.id)
         ? item.id

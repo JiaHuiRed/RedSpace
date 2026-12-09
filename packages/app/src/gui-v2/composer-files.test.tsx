@@ -486,3 +486,43 @@ test("a blocked localStorage keeps the web attachment for this window and says s
     Object.defineProperty(globalThis, "localStorage", original)
   }
 })
+
+test("local document imports preserve workbook and Markdown bytes but store references only", async () => {
+  const fake = fakeWriter()
+  const key = `${storageKey}.local-documents`
+  const options = { directory, storageKey: key, writeAttachment: fake.writeAttachment, localDocumentReferences: () => true }
+  const store = createComposerFiles(options)
+  const signature = new Uint8Array([0x50, 0x4b, 3, 4])
+  await store.add([
+    new File([signature], "季度表.XLSX", { type: "application/x-zip-compressed" }),
+    new File(["# Release notes"], "notes.md", { type: "text/markdown" }),
+  ])
+  expect(store.error()).toBeUndefined()
+  expect(fake.calls.map((call) => call.filename.split(".").at(-1))).toEqual(["xlsx", "md"])
+  expect(fake.calls[0]?.data).toEqual(signature)
+  expect(new TextDecoder().decode(fake.calls[1]?.data)).toBe("# Release notes")
+  const saved = localStorage.getItem(key)!
+  expect(saved).not.toContain("Release notes")
+  expect(saved).not.toContain("base64")
+  expect(store.files().map((part) => part.mime)).toEqual(Array(2).fill("application/x-redspace-document-reference"))
+  expect(createComposerFiles(options).files()).toEqual(store.files())
+  await store.add([new File(["not a workbook"], "bad.xlsx")])
+  expect(fake.calls).toHaveLength(2)
+  expect(store.error()).toBeTruthy()
+})
+
+test("remote local-file imports explain the limitation; workspace @ references still work without a writer", async () => {
+  const fake = fakeWriter()
+  const store = createComposerFiles({ directory, storageKey: `${storageKey}.remote-documents`, writeAttachment: fake.writeAttachment })
+  await store.add([new File(["# Note"], "notes.md", { type: "text/markdown" })])
+  expect(fake.calls).toHaveLength(0)
+  expect(store.error()).toContain("@")
+  for (const name of ["report.xlsx", "notes.md"]) {
+    store.attachPath({ filename: name, path: `${directory}/${name}`, mime: "text/plain" })
+  }
+  expect(store.error()).toBeUndefined()
+  expect(store.files().map(({ mime, size, source }) => [mime, size, source])).toEqual(
+    Array(2).fill(["application/x-redspace-document-reference", 0, "workspace"]),
+  )
+  expect(readComposerFiles([{ ...store.files()[0], path: undefined, dataUrl: "data:text/plain;base64,AAAA" }], directory)).toEqual([])
+})

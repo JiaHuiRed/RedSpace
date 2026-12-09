@@ -1,3 +1,4 @@
+import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { readCommentPart } from "@/utils/comment-note"
 import { reviewLocation } from "./review-comment-list"
 import type {
@@ -277,7 +278,9 @@ function AttachmentReference(props: {
   tool?: ToolAttachment
 }) {
   const label = () => props.file.filename?.trim() || t("reader.file")
-  const mime = () => props.file.mime?.trim() || ""
+  const mime = () => props.file.mime === DOCUMENT_REFERENCE_MIME
+    ? documentReferenceKind(props.file.filename ?? "") === "xlsx" ? "XLSX" : "Markdown"
+    : props.file.mime?.trim() || ""
   const source = () => attachmentSource(props.file)
   const available = () => (props.tool ? source() === "tool" : source() === "data")
   const [state, setState] = createSignal<"idle" | "loading" | "ready" | "failed">("idle")

@@ -239,3 +239,50 @@ test("a tall composer image can be closed over the desktop title bar", async ({ 
   await expect(thumbnail).toBeFocused()
   await expect(editor).toHaveValue("keep this draft")
 })
+
+test("XLSX and Markdown references persist and send only file URLs", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
+    await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  await page.route((url) => url.pathname === "/verify-v2-host.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  await page.route((url) => url.pathname === "/find/file", (route) =>
+    json(route, ["docs/Release Plan.md"]),
+  )
+  await page.goto(`/verify-v2-host.html?local-docs=1#code/${fixture.project.id}/${id}`)
+  const editor = page.locator('textarea[data-slot="draft"]')
+  const picker = page.locator('[data-slot="attachment-picker"]')
+  const references = page.locator('[data-slot="attachment"]').filter({ has: page.locator('[data-slot="document-reference"]') })
+  await expect(picker).toHaveAttribute("accept", /\.xlsx/)
+  const fixturePath = process.env.REDCODE_E2E_WORKBOOK
+  await picker.setInputFiles(fixturePath ?? {
+    name: "redspace-plan.xlsx",
+    mimeType: "application/x-zip-compressed",
+    buffer: Buffer.from([0x50, 0x4b, 3, 4]),
+  })
+  await expect(references.first()).toContainText("redspace-plan.xlsx")
+
+  // The other document uses the workspace picker and does not need a native copy.
+  await editor.fill("@release")
+  await page.locator('[data-item-id="docs/Release Plan.md"]').click()
+  await editor.fill("对照这两份文件，核对发版清单。")
+  await expect(references.nth(1)).toContainText("Release Plan.md")
+  await page.reload()
+  await expect(references).toHaveCount(2)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) {
+    await page.screenshot({ path: info.outputPath("document-references.png") })
+  }
+  const request = page.waitForRequest((request) => request.url().includes(`/session/${id}/prompt_async`))
+  await page.locator('[data-action="send-message"]').click()
+  const payload = (await request).postDataJSON() as { parts: Array<{ type: string; mime?: string; url?: string }> }
+  const files = payload.parts.filter((part) => part.type === "file")
+  expect(files).toHaveLength(2)
+  expect(files.every((file) => file.mime === "application/x-redspace-document-reference")).toBe(true)
+  expect(files[0]?.url).toMatch(/^file:\/\/\/C:\/RedCode\/SmokeProject\/\.attachments\/prt_.*\.xlsx$/)
+  expect(files[1]?.url).toBe("file:///C:/RedCode/SmokeProject/docs/Release%20Plan.md")
+  expect(JSON.stringify(payload)).not.toContain("base64")
+})

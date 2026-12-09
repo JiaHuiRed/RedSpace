@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url"
+import { DOCUMENT_REFERENCE_MIME, DOCUMENT_REFERENCE_NAME_BYTES, DOCUMENT_REFERENCE_PATH_BYTES, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { BusEvent } from "@/bus/bus-event"
 import { SessionID, MessageID, PartID } from "./schema"
@@ -45,6 +47,24 @@ interface FetchDecompressionError extends Error {
   code: "ZlibError"
   errno: number
   path: string
+}
+
+function documentReferenceText(part: FilePart) {
+  try {
+    const name = part.filename ?? ""
+    const kind = documentReferenceKind(name)
+    if (!kind || Buffer.byteLength(name) > DOCUMENT_REFERENCE_NAME_BYTES ||
+        part.url.length > DOCUMENT_REFERENCE_PATH_BYTES * 3 + 16) return
+    const url = new URL(part.url)
+    if (url.protocol !== "file:" || url.search || url.hash) return
+    const path = fileURLToPath(url)
+    if (Buffer.byteLength(path) > DOCUMENT_REFERENCE_PATH_BYTES || documentReferenceKind(path) !== kind) return
+    const hint = kind === "xlsx" ? "Use the available spreadsheet tool (for example MarkItDown) if needed." : "Use Read if needed."
+    return `[Document reference: ${JSON.stringify({ name, path })}. ${hint}]`
+  } catch {
+    // A malformed imported history part must not prevent the whole session from opening.
+    return
+  }
 }
 
 export const SYNTHETIC_ATTACHMENT_PROMPT = "Attached media from tool result:"
@@ -979,8 +999,11 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           })
         // text/plain and directory files are converted into text parts, ignore them
         if (part.type === "file" && part.mime !== "text/plain" && part.mime !== "application/x-directory") {
-          // 261024 Red 历史图片驱逐：超出保留窗口的用户附件换占位符，保留文件名供反查
-          if (evictedMedia.has(part.id)) {
+          // Provider-facing output is a short path hint, never a fetchable file part.
+          if (part.mime === DOCUMENT_REFERENCE_MIME) {
+            const text = documentReferenceText(part)
+            if (text) userMessage.parts.push({ type: "text", text })
+          } else if (evictedMedia.has(part.id)) {
             userMessage.parts.push({
               type: "text",
               text: `[Historical image removed: ${part.filename ?? part.mime}]`,

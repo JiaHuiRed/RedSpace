@@ -1,3 +1,9 @@
+import {
+  DOCUMENT_REFERENCE_MIME,
+  DOCUMENT_REFERENCE_NAME_BYTES,
+  DOCUMENT_REFERENCE_PATH_BYTES,
+  documentReferenceKind,
+} from "@redcode-ai/core/util/document-reference"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
 import {
   MAX_ATTACHMENT_BYTES,
@@ -34,15 +40,17 @@ export type ComposerFilesOptions = {
   storageKey: string
   writeAttachment?: WriteAttachment
   client?: OpencodeClient
+  localDocumentReferences?: () => boolean
 }
 
-type FailureReason = "size" | "inline" | "unsupported" | "read"
+type FailureReason = "size" | "inline" | "reference" | "unsupported" | "read"
 
 const partID = /^prt_[0-9A-Za-z]+$/
 
-// 261205 Red V2 附件只收图片、纯文本与 PDF：压缩包在 V2 没有消费链路，
-// 二进制嗅探失败的文件同样拒绝，避免把打不开的 part 写进会话。
-const SUPPORTED_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"])
+// 图片、普通文本、PDF 保持旧链路；两类文档仅持久化引用，不走 data URL。
+const SUPPORTED_MIMES = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", DOCUMENT_REFERENCE_MIME,
+])
 
 const MIME_EXTENSION: Record<string, string> = {
   "image/png": "png",
@@ -57,6 +65,15 @@ const MIME_EXTENSION: Record<string, string> = {
 const PICKER_ACCEPT = ACCEPTED_FILE_TYPES.filter((type) =>
   type.startsWith(".") ? !isArchiveFile({ name: `file${type}`, type: "" }) : !isArchiveFile({ name: "file", type }),
 ).join(",")
+const DOCUMENT_PICKER_ACCEPT = `${PICKER_ACCEPT},.markdown,.xlsx`
+
+const encoder = new TextEncoder()
+function validDocumentReference(filename: string, path: string) {
+  const kind = documentReferenceKind(filename)
+  return !!kind && kind === documentReferenceKind(path) &&
+    encoder.encode(path).length <= DOCUMENT_REFERENCE_PATH_BYTES &&
+    encoder.encode(filename).length <= DOCUMENT_REFERENCE_NAME_BYTES
+}
 
 // core（packages/redspace/src/session/image-tokens.ts）按 MAX_ATTACHMENT_BASE64_BYTES = 5 MiB
 // 反算读盘闸门：floor(5 MiB × 3 / 4) = 3.75 MiB。非 PNG 图片与 PDF 等二进制超过它就不再内联，
@@ -107,6 +124,9 @@ const text = {
   en: {
     attach: "Attach files",
     picker: "Images, text, and PDF",
+    documentPicker: "Images, text, PDF, and XLSX / Markdown references",
+    reference: "Use @ to reference a Markdown or XLSX file already in the workspace. Importing local files as references requires the local desktop server.",
+    referenceBadge: "Reference",
     remove: "Remove",
     preview: "Preview",
     close: "Close preview",
@@ -123,6 +143,9 @@ const text = {
   zh: {
     attach: "添加附件",
     picker: "图片、文本或 PDF",
+    documentPicker: "图片、文本、PDF 或 XLSX / Markdown 引用",
+    reference: "请用 @ 引用工作区里已有的 Markdown 或 XLSX。直接添加本机文件需要桌面本地服务。",
+    referenceBadge: "引用",
     remove: "移除",
     preview: "预览",
     close: "关闭预览",
@@ -139,6 +162,9 @@ const text = {
   ja: {
     attach: "ファイルを添付",
     picker: "画像・テキスト・PDF",
+    documentPicker: "画像・テキスト・PDF・XLSX / Markdown の参照",
+    reference: "ワークスペース内の Markdown / XLSX は @ で参照できます。ローカルファイルの追加にはデスクトップのローカルサーバーが必要です。",
+    referenceBadge: "参照",
     remove: "削除",
     preview: "プレビュー",
     close: "プレビューを閉じる",
@@ -213,8 +239,10 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
     if (typeof filename !== "string" || !filename.trim()) continue
     if (typeof mime !== "string" || !SUPPORTED_MIMES.has(mime)) continue
     if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) continue
+    const reference = mime === DOCUMENT_REFERENCE_MIME
+    if (reference && (typeof path !== "string" || !validDocumentReference(filename, path))) continue
     if (source === "workspace") {
-      if (size !== 0 || mime !== "text/plain" || typeof path !== "string" || !workspacePathInside(path, directory))
+      if (size !== 0 || (mime !== "text/plain" && !reference) || typeof path !== "string" || !workspacePathInside(path, directory))
         continue
       if (bytes + size > MAX_PROMPT_ATTACHMENT_BYTES) continue
       ids.add(id)
@@ -231,6 +259,7 @@ export function readComposerFiles(value: unknown, directory: string): ComposerFi
       files.push({ id, filename, mime, path, size })
       continue
     }
+    if (reference) continue
     // Web 记录没有落盘路径，正文就是记录里的 data URL；mime 与字节数必须对得上。
     const body = validDataUrl(dataUrl, mime, size)
     if (!body) continue
@@ -280,11 +309,11 @@ function readDataUrl(file: File, mime: string) {
 
 function failureMessage(reason: FailureReason, failed: number, total: number) {
   const detail =
-    reason === "size" ? text.tooLarge : reason === "inline" ? text.inline : reason === "unsupported" ? text.unsupported : text.unreadable
+    reason === "size" ? text.tooLarge : reason === "inline" ? text.inline : reason === "reference" ? text.reference : reason === "unsupported" ? text.unsupported : text.unreadable
   return failed < total ? `${text.partial(failed, total)} ${detail}` : detail
 }
 
-const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "unsupported", "read"]
+const FAILURE_PRIORITY: FailureReason[] = ["size", "inline", "reference", "unsupported", "read"]
 
 function pickFailure(current: FailureReason | undefined, next: FailureReason) {
   if (!current) return next
@@ -333,18 +362,22 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     setUnsaved(persist(options.storageKey, next))
   }
 
+  const localDocuments = () => !!options.writeAttachment && !!options.localDocumentReferences?.()
+
   async function attach(file: File, forGeneration: number): Promise<FailureReason | undefined> {
-    if (isArchiveFile(file)) return "unsupported"
+    const document = documentReferenceKind(file.name.trim())
+    if (document && !localDocuments()) return "reference"
+    if (!document && isArchiveFile(file)) return "unsupported"
     if (!reserve(file.size)) return "size"
 
     try {
-      const mime = await attachmentMime(file)
+      const mime = document ? DOCUMENT_REFERENCE_MIME : await attachmentMime(file)
       if (forGeneration !== generation) return
       if (!mime || !SUPPORTED_MIMES.has(mime)) return "unsupported"
       const writeAttachment = options.writeAttachment
       // 与 core 的 oversizedNonPng / 二进制读盘闸门一致：PNG 与文本不受这条线影响。
       // Web 走 data URL 直传，core 没有对应读盘闸门，因此这条只约束桌面落盘分支。
-      if (writeAttachment && file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain")
+      if (!document && writeAttachment && file.size > CORE_INLINE_BYTES && mime !== "image/png" && mime !== "text/plain")
         return "inline"
 
       const id = Identifier.ascending("part")
@@ -352,12 +385,16 @@ export function createComposerFiles(options: ComposerFilesOptions) {
       const filename = file.name.trim() || `attachment.${fileExtension(file, mime)}`
 
       if (writeAttachment) {
+        const disk = document ? `${id}.${extName(filename)}` : diskName(id, file, mime)
+        if (document && !validDocumentReference(filename, `${options.directory}/.attachments/${disk}`)) return "read"
         const data = new Uint8Array(await file.arrayBuffer())
         if (forGeneration !== generation) return
-        const path = await writeAttachment(options.directory, diskName(id, file, mime), data)
+        // XLSX is an OOXML ZIP container. Preserve it verbatim; no unzip or parse at attachment time.
+        if (document === "xlsx" && !(data[0] === 0x50 && data[1] === 0x4b && data[2] === 3 && data[3] === 4)) return "unsupported"
+        const path = await writeAttachment(options.directory, disk, data)
         if (forGeneration !== generation) return
         // 宿主返回的路径也必须落回本会话 .attachments，避免把记录指到别处。
-        if (!attachmentPathInside(path, options.directory)) return "read"
+        if (!attachmentPathInside(path, options.directory) || (document && !validDocumentReference(filename, path))) return "read"
         if (mime.startsWith("image/")) localImages.set(id, file.slice(0, file.size, mime))
         commit([...files(), { id, filename, mime, path, size: file.size }])
         return
@@ -380,11 +417,17 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // 同一路径重复选只保留一条，避免同一份文件被读两遍。
   function attachPath(entry: { filename: string; mime: string; path: string }) {
     if (disposed || !workspacePathInside(entry.path, options.directory) || entry.mime !== "text/plain") return
+    const document = documentReferenceKind(entry.filename)
+    if (document && !validDocumentReference(entry.filename, entry.path)) {
+      setError(text.unreadable)
+      return
+    }
     const existing = files()
-    if (existing.some((file) => file.path === entry.path) || existing.length >= MAX_PROMPT_ATTACHMENTS) return
+    if (existing.some((file) => file.path && comparablePath(file.path) === comparablePath(entry.path)) || existing.length >= MAX_PROMPT_ATTACHMENTS) return
+    setError(undefined)
     commit([
       ...existing,
-      { id: Identifier.ascending("part"), filename: entry.filename, mime: entry.mime, path: entry.path, size: 0, source: "workspace" as const },
+      { id: Identifier.ascending("part"), filename: entry.filename, mime: document ? DOCUMENT_REFERENCE_MIME : entry.mime, path: entry.path, size: 0, source: "workspace" as const },
     ])
   }
 
@@ -473,6 +516,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     files,
     busy,
     error,
+    localDocuments,
     warning: () => (unsaved() > 0 ? text.windowOnly(unsaved()) : undefined),
     add,
     attachPath,
@@ -546,7 +590,8 @@ function ComposerImageDialog(props: { src: string; filename: string; onClose: ()
  */
 export function ComposerFilesButton(props: { files: ReturnType<typeof createComposerFiles>; canPick?: boolean }) {
   let picker: HTMLInputElement | undefined
-  const pickerTip = createV2Tooltip({ label: () => text.picker })
+  const pickerLabel = () => props.files.localDocuments() ? text.documentPicker : text.picker
+  const pickerTip = createV2Tooltip({ label: pickerLabel })
   onMount(() => {
     const keydown = (event: KeyboardEvent) => {
       if (!picker?.isConnected || props.canPick === false || props.files.busy() || !(event.target instanceof Node)) return
@@ -582,8 +627,8 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
           data-slot="attachment-picker"
           type="file"
           multiple
-          accept={PICKER_ACCEPT}
-          aria-label={text.picker}
+          accept={props.files.localDocuments() ? DOCUMENT_PICKER_ACCEPT : PICKER_ACCEPT}
+          aria-label={pickerLabel()}
           tabIndex={-1}
           onChange={(event) => {
             const selected = Array.from(event.currentTarget.files ?? [])
@@ -607,6 +652,9 @@ export function ComposerFilesButton(props: { files: ReturnType<typeof createComp
                   <ComposerImage file={file} read={props.files.readImage} />
                 </Show>
                 <span class="composer-files-name">{file.filename}</span>
+                <Show when={file.mime === DOCUMENT_REFERENCE_MIME}>
+                  <span class="composer-files-reference" data-slot="document-reference">{text.referenceBadge}</span>
+                </Show>
                 <button
                   type="button"
                   class="composer-files-remove"

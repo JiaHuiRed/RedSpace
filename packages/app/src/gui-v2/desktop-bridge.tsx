@@ -6,3 +6,6 @@ import type { WeixinChatBridge } from "@/weixin-chat"
 export type { WeixinChatBridge } from "@/weixin-chat"
 
 export const WeixinChatContext = createContext<WeixinChatBridge>()
+
+// Imports from the desktop file picker are references only when the sidecar shares its disk.
+export const LocalDocumentReferenceContext = createContext<() => boolean>()

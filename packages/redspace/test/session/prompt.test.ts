@@ -1,3 +1,4 @@
+import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
 import { expect } from "bun:test"
@@ -5923,6 +5924,45 @@ noLLMServer.instance(
           (part) => part.type === "text" && part.synthetic && part.text.toLowerCase().includes("not inlined"),
         ),
       ).toBe(false)
+      yield* sessions.remove(session.id)
+    }),
+  { config: cfg },
+)
+
+noLLMServer.instance(
+  "keeps XLSX and Markdown as document references and rejects non-local references",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const workbook = path.join(directory, "Quarter #1.xlsx")
+      const markdown = path.join(directory, "spec.md")
+      const invalidPath = path.join(directory, "does-not-exist.md")
+      yield* Effect.promise(() => Promise.all([
+        Bun.write(workbook, Buffer.alloc(4 * 1024 * 1024)),
+        Bun.write(markdown, "# The whole document must not be inlined"),
+      ]))
+      const prompts = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({})
+      const file = (filename: string, url: string) => ({
+        type: "file" as const, mime: DOCUMENT_REFERENCE_MIME, filename, url,
+      })
+      const message = yield* prompts.prompt({
+        sessionID: session.id, agent: "build", noReply: true,
+        parts: [
+          file("Quarter #1.xlsx", pathToFileURL(workbook).href),
+          file("spec.md", pathToFileURL(markdown).href),
+          file("bad.md", "data:text/plain;base64,c2VjcmV0"),
+          file("missing.md", pathToFileURL(invalidPath).href),
+        ],
+      })
+      const stored = yield* MessageV2.get({ sessionID: session.id, messageID: message.info.id })
+      const files = stored.parts.filter((part) => part.type === "file")
+      expect(files.map((file) => file.filename)).toEqual(["Quarter #1.xlsx", "spec.md"])
+      expect(files.every((file) => file.url.startsWith("file:"))).toBe(true)
+      expect(JSON.stringify(stored.parts)).not.toContain("inlined")
+      expect(JSON.stringify(stored.parts)).not.toContain("base64")
+      expect(stored.parts.filter((part) => part.type === "text" && part.text.startsWith("Document reference unavailable"))).toHaveLength(2)
       yield* sessions.remove(session.id)
     }),
   { config: cfg },

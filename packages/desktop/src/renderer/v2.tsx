@@ -15,6 +15,7 @@ import {
   GuiV2Shell,
   resolveServerList,
   WeixinChatContext,
+  LocalDocumentReferenceContext,
   type ServerConnectionEntry,
   type SettingsServersProps,
 } from "@redcode-ai/app/gui-v2"
@@ -264,6 +265,7 @@ function App() {
     // 微信接力只在桌面可用；旧 preload 没有这个桥时值为 undefined，Chat 入口自然不出现。
     <Show when={booted()}>
       <WeixinChatContext.Provider value={window.api.weixinChat}>
+        <LocalDocumentReferenceContext.Provider value={() => active()?.type !== "http"}>
         <GuiV2Shell
           standalone={import.meta.env.REDCODE_CHANNEL === "prod"}
           serverKey={activeKey()}
@@ -288,6 +290,7 @@ function App() {
           sidecarFailure={failure()}
           appVersion={window.api.appVersion}
         />
+        </LocalDocumentReferenceContext.Provider>
       </WeixinChatContext.Provider>
     </Show>
   )
