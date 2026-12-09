@@ -217,3 +217,85 @@ test("V2 virtual reader keeps a reading anchor across capped prepend and reveals
   await frames()
   await expect(tail).toBeInViewport()
 })
+
+test("turn rail anchors uneven virtual rows through measurement and releases them to wheel scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  const fixture = createRenderingBaseline("manyTurns")
+  const { messages, sessionID } = fixture.sample
+  for (let i = 9; i < messages.length; i += 10) {
+    const part = messages[i]!.parts[0]!
+    part.text += Array.from({ length: 18 }, (_, n) =>
+      `\n\n### Section ${n}\n\nNotes with a code sample.\n\n\`\`\`ts\nconst trial = "${n}"\n\`\`\``,
+    ).join("")
+  }
+  const recent = messages.at(-18)!.info.id
+  const old = messages[20]!.info.id
+  const markers = [recent, old]
+  await mockRedCodeServer(page, fixture)
+  const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
+  const api = (name: string) => (url: URL) => url.port === port && url.pathname === `/session/${sessionID}/${name}`
+  await page.route(api("outline"), (route) => route.fulfill({
+    json: { sessionID, entries: markers.map((messageID, i) => ({ messageID, turn: i + 1, prompt: `Marker ${i + 1}` })) },
+    headers: { "access-control-allow-origin": "*" },
+  }))
+  let aroundReads = 0
+  await page.route(api("message"), (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const limit = Number(params.get("limit"))
+    const before = params.get("before")
+    const after = params.get("after")
+    if (before || after) aroundReads++
+    const end = before ? messages.findIndex((entry) => entry.info.id === before) : messages.length
+    const start = after ? messages.findIndex((entry) => entry.info.id === after) + 1 : Math.max(0, end - limit)
+    const stop = after ? Math.min(start + limit, messages.length) : end
+    const cursor = after ? (stop < messages.length ? messages[stop - 1]?.info.id : undefined)
+      : start > 0 ? messages[start]?.info.id : undefined
+    return route.fulfill({
+      json: messages.slice(start, stop),
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-expose-headers": "x-next-cursor",
+        ...(cursor ? { "x-next-cursor": cursor } : {}),
+      },
+    })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+  const viewport = page.locator(viewportSelector)
+  const rail = page.locator('[data-component="session-turn-rail"]')
+  const firstVisible = () => viewport.evaluate((node) => {
+    const top = node.getBoundingClientRect().top
+    return [...node.querySelectorAll<HTMLElement>("[data-row-id]")].find((item) =>
+      item.getBoundingClientRect().bottom > top + 1,
+    )?.dataset.rowId
+  })
+  const paint = () => page.evaluate(() => new Promise<void>((resolve) => {
+    let left = 8
+    const frame = () => { if (--left > 0) requestAnimationFrame(frame); else resolve() }
+    requestAnimationFrame(frame)
+  }))
+  const wheelAbove = async (delta: number) => {
+    const area = (await viewport.boundingBox())!
+    await page.mouse.move(area.x + area.width * 0.38, area.y + area.height * 0.45)
+    await page.mouse.wheel(0, delta)
+    await paint()
+  }
+  await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
+  // Leave the tail but keep the target offscreen; don't let the initial font/Markdown paint hide the race.
+  for (let i = 0; i < 5; i++) await wheelAbove(-275)
+  for (const messageID of markers) {
+    const marker = rail.locator(`[data-message-id="${messageID}"]`)
+    await marker.click()
+    await expect(marker).toHaveAttribute("aria-current", "true")
+    await paint()
+    expect(await firstVisible()).toBe(messageID)
+    expect(await viewport.locator(row).count()).toBeLessThan(24)
+  }
+  expect(aroundReads).toBe(2)
+  // A real scroll gesture releases the explicit jump, even if a row above is remeasured.
+  await wheelAbove(-420)
+  await expect.poll(firstVisible).not.toBe(old)
+  await paint()
+  expect(await firstVisible()).not.toBe(old)
+  await page.locator('[data-component="session-reader"] [data-slot="latest"]').click()
+  await expect(viewport.locator(`[data-row-id="${fixture.sample.expected.lastAssistantID}"]`)).toBeInViewport()
+})
