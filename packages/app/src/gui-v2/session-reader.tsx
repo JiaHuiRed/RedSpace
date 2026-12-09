@@ -501,11 +501,31 @@ export function SessionReader(props: SessionReaderProps) {
   )
   let windowFrame: number | undefined
   let rowListWidth = 0
+  // A turn jump owns a row ID, not a provisional scrollTop clamped by estimated spacers.
+  let turnAnchor: string | undefined
+
+  function alignTurnAnchor() {
+    const element = viewport
+    const top = turnAnchor ? rowWindow.top(turnAnchor) : undefined
+    if (!element?.clientHeight || !turnAnchor || top === undefined) return false
+    // Materialize around the target first, independent of where the browser clamped the viewport.
+    rowWindow.refresh(top, element.clientHeight)
+    const row = findRow(turnAnchor)
+    if (!row) return false
+    const offset = row.getBoundingClientRect().top - element.getBoundingClientRect().top
+    if (Math.abs(offset) > 1) element.scrollTop += offset
+    lastTop = element.scrollTop
+    return true
+  }
 
   function refreshWindow(preserve = true) {
     const element = viewport
     const list = rowList
     if (!element?.clientHeight || !list || props.desktop?.displayActive === false) return
+    if (turnAnchor && preserve) {
+      if (alignTurnAnchor()) return
+      turnAnchor = undefined
+    }
     const base = element.getBoundingClientRect().top
     const anchor = !stick && preserve ? visibleAnchor() : undefined
     const previousTop = element.scrollTop
@@ -640,6 +660,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   // 跟随意图的唯一写入口：视口变量、按钮状态与组件外的视图状态一起更新。
   function setFollowing(next: boolean) {
+    if (next) turnAnchor = undefined
     stick = next
     if (view) view.follow = next
     if (stuck() !== next) setStuck(next)
@@ -655,6 +676,11 @@ export function SessionReader(props: SessionReaderProps) {
   function onScroll() {
     const element = viewport
     if (!element || props.desktop?.displayActive === false) return
+    if (turnAnchor) {
+      // Resize/clamp events after a jump are not an intent to resume following the tail.
+      scheduleWindow()
+      return
+    }
     const top = element.scrollTop
     if (Math.abs(top - lastTop) > 1) settledAnchor = undefined
     if (!locating) {
@@ -709,7 +735,16 @@ export function SessionReader(props: SessionReaderProps) {
     locating = undefined
   }
 
+  function onReaderInput() {
+    if (turnAnchor) {
+      turnAnchor = undefined
+      settledAnchor = undefined
+    }
+    cancelLocate()
+  }
+
   function beginNavigation() {
+    turnAnchor = undefined
     cancelLocate()
     clearSearchMark()
     restoreTarget = undefined
@@ -800,11 +835,16 @@ export function SessionReader(props: SessionReaderProps) {
     beginNavigation()
     const run = (locating = new AbortController())
     try {
-      const row = await readRow(messageID, run.signal)
-      if (run.signal.aborted) return
-      if (!row) return false
+      const found = await feed.loadAround(messageID, run.signal)
+      if (run.signal.aborted || disposed) return
+      if (!found) return false
       setFollowing(false)
-      scrollToRow(row)
+      turnAnchor = messageID
+      if (!alignTurnAnchor()) {
+        turnAnchor = undefined
+        return false
+      }
+      scheduleWindow()
       return true
     } catch {
       return run.signal.aborted ? undefined : false
@@ -834,6 +874,10 @@ export function SessionReader(props: SessionReaderProps) {
   function rememberAnchor() {
     const element = viewport
     if (!element?.isConnected || !element.clientHeight || stick || locating) return
+    if (turnAnchor) {
+      if (view) view.anchor = { id: turnAnchor, offset: 0 }
+      return
+    }
     const anchor = visibleAnchor()
     if (!anchor) return
     const offset = anchor.contentTop - element.scrollTop
@@ -2143,6 +2187,11 @@ export function SessionReader(props: SessionReaderProps) {
           scheduleFollow()
           return
         }
+        if (turnAnchor) {
+          change()
+          refreshWindow()
+          return
+        }
         // 用户上翻阅读时，以第一个可见真实 row 的视口偏移为锚，change() 后一次性补偿，
         // 不用观察器、定时器或 per-token 工作。
         const anchor = visibleAnchor()
@@ -2179,6 +2228,7 @@ export function SessionReader(props: SessionReaderProps) {
               scheduleWindow()
             }
             if (stick) return scheduleFollow()
+            if (turnAnchor) return scheduleWindow()
             // The browser's scroll anchor is disabled. Preserve the settled reading row
             // when an image/font/stream expands above it, not when only the tail grows.
             const anchor = settledAnchor
@@ -2321,9 +2371,9 @@ export function SessionReader(props: SessionReaderProps) {
           tabIndex={0}
           aria-label={t("reader.viewport")}
           onScroll={onScroll}
-          onWheel={cancelLocate}
-          onPointerDown={cancelLocate}
-          onKeyDown={cancelLocate}
+          onWheel={onReaderInput}
+          onPointerDown={onReaderInput}
+          onKeyDown={onReaderInput}
         >
           {/* 常驻包装层让尺寸观察在加载态也能订阅；状态切换不会把已读行无条件卸掉。 */}
           <div class="session-reader-stream" ref={(el) => {
