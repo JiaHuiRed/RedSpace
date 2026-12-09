@@ -45,7 +45,7 @@ bun install
 桌面默认打开 V2 工作台：首页直接开始第一句话，能看用量和需要处理的会话；网页产物、子任务和上下文在对话右侧打开，可以并排看文件树和改动。V1 界面已在 1.1.2 退役。
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" width="760" alt="桌面工作台的文件树、输入区与上下文看板">
+  <img src="docs/assets/screenshot.png" width="760" alt="V2 工作台：左侧导航与项目目录、中间输入区、右侧用量看板">
 </p>
 
 更多用法见[用户手册](MANUAL.md)，版本变化见[更新日志](CHANGELOG.md)。

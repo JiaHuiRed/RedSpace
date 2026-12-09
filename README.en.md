@@ -45,7 +45,7 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" width="760" alt="Desktop workbench with the file tree, message input, and context dashboard">
+  <img src="docs/assets/screenshot.png" width="760" alt="V2 workbench with navigation and project folders, the composer, and the usage dashboard">
 </p>
 
 See the [user manual](MANUAL.md) for more ways to use RedSpace, and the [changelog](CHANGELOG.md) for release notes. Both are in Chinese.
