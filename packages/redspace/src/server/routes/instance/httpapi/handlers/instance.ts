@@ -6,6 +6,7 @@ import { Format } from "@/format"
 import { Global } from "@redcode-ai/core/global"
 import { Instruction } from "@/session/instruction"
 import { LSP } from "@/lsp/lsp"
+import { navigate } from "@/lsp/navigation"
 import { Vcs } from "@/project/vcs"
 import { Skill } from "@/skill"
 import { Effect } from "effect"
@@ -123,6 +124,9 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       .handle("skill", getSkill)
       .handle("instructions", getInstructions)
       .handle("lsp", getLsp)
+      .handle("lspNavigate", ({ payload }) =>
+        InstanceState.context.pipe(Effect.flatMap(({ directory }) => navigate(lsp, directory, payload))),
+      )
       .handle("formatter", getFormatter)
   }),
 )

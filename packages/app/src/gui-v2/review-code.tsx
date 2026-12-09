@@ -1,10 +1,12 @@
 import { copyText } from "@redcode-ai/ui/clipboard"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { Identifier } from "@/utils/id"
 import { projectT, projectWindow } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
 import type { ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
+import { WorkspaceInspector } from "./workspace-inspector"
+import { codeOffset, createSourceNavigation, navT, targetAt, type NavigationAccess } from "./source-navigation"
 import { createSyntax, SyntaxText, type SyntaxGroup } from "./syntax-code"
 
 export type ReadingPosition = { top: number; page: number }
@@ -18,7 +20,26 @@ export function ReviewCode(props: {
   line?: number
   review?: ReviewDraft
   focus?: ReviewComment
+  navigation?: NavigationAccess
 }) {
+  const inspector = useContext(WorkspaceInspector)
+  const navigation = createSourceNavigation({
+    access: () => inspector?.navigate ? props.navigation : undefined,
+    path: () => props.path,
+    content: () => props.content,
+    open: (directory, next, origin) => inspector?.navigate?.(directory, next, origin),
+  })
+  function pickSymbol(event: MouseEvent, row: CodeLine, jump: boolean) {
+    if (!props.navigation || !inspector?.navigate || !row.additions) return
+    if (jump && (event.button !== 0 || !(event.ctrlKey || event.metaKey))) return
+    const offset = codeOffset(event, event.currentTarget as HTMLElement)
+    const target = offset === undefined ? undefined : targetAt(props.path, row, diff(), offset)
+    if (!target) return
+    event.preventDefault()
+    event.stopPropagation()
+    navigation.select(target)
+    if (jump) void navigation.run("definition")
+  }
   const diff = () => props.source !== "file"
   const shape = createMemo(() => indexReviewLines(props.content, diff()))
   const [requestedPage, setPage] = createSignal(props.position.page)
@@ -227,9 +248,42 @@ export function ReviewCode(props: {
           <Show when={props.focus?.preview}>{(value) => <pre class="gui-v2-review-excerpt">{value()}</pre>}</Show>
         </div>
       </Show>
+      <Show when={navigation.state()}>
+        {(state) => (
+          <div class="gui-v2-source-navigation" data-slot="source-navigation" onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation()
+              navigation.clear()
+            }
+          }}>
+            <div class="gui-v2-source-navigation-head">
+              <code>{state().target.symbol}</code>
+              <button type="button" class="gui-v2-button" onClick={() => void navigation.run("definition")}>{navT("definition")}</button>
+              <button type="button" class="gui-v2-button" onClick={() => void navigation.run("references")}>{navT("references")}</button>
+              <button type="button" class="gui-v2-button" aria-label={navT("close")} onClick={navigation.clear}>×</button>
+            </div>
+            <Show when={state().status !== "ready" && (state().status !== "ok" || !state().locations?.length)}>
+              <div role="status">
+                {state().status === "ok" ? navT("empty") : navT(state().status as "loading" | "unsupported" | "stale" | "unavailable")}
+              </div>
+            </Show>
+            <Show when={state().locations?.length}>
+              <ul aria-label={navT("references")}>
+                <For each={state().locations}>
+                  {(target) => <li><button type="button" class="gui-v2-button" onClick={() => navigation.open(target)}>
+                    <code>{target.path}:{target.line}:{target.column}</code>
+                  </button></li>}
+                </For>
+              </ul>
+              <Show when={state().limited}>{navT("limited")}</Show>
+            </Show>
+          </div>
+        )}
+      </Show>
       <div
         class="gui-v2-project-pre gui-v2-project-diff gui-v2-syntax"
         data-slot={diff() ? "diff" : "file-text"}
+        aria-description={props.navigation && inspector?.navigate ? navT("hint") : undefined}
         ref={(el) => {
           surface = el
           queueMicrotask(() => {
@@ -268,7 +322,10 @@ export function ReviewCode(props: {
                     <Show when={diff()}>{gutter(row, "deletions")}</Show>
                     {gutter(row, "additions")}
                   </Show>
-                  <code><SyntaxText text={row.text || " "} prefix={diff() ? row.text[0] : undefined} tokens={syntax()?.get(row.index)} /></code>
+                  <code
+                    onClick={(event) => pickSymbol(event, row, true)}
+                    onContextMenu={(event) => pickSymbol(event, row, false)}
+                  ><SyntaxText text={row.text || " "} prefix={diff() ? row.text[0] : undefined} tokens={syntax()?.get(row.index)} /></code>
                 </div>
                 <Show when={notes().length}>
                   <ReviewCommentList notes={notes()} review={props.review} />

@@ -250,6 +250,7 @@ function SessionPatch(
             content={data.content}
             path={props.path}
             source="session"
+            navigation={{ client: props.client, directory: props.directory }}
             position={props.position}
             review={props.review}
             focus={props.focus}
@@ -423,6 +424,7 @@ function ChangesView(
                     <ReviewCode
                       content={item.patch ?? ""}
                       source={props.scope === "branch" ? "branch" : "worktree"}
+                      navigation={{ client: props.client, directory: props.directory }}
                       path={item.file}
                       position={props.position}
                       review={props.review}
@@ -782,6 +784,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                   </button>
                   <FileView
                     file={state.file}
+                    navigation={{ client: props.client, directory: props.directory }}
                     position={filePosition}
                     onRetry={readFile}
                     review={props.review}

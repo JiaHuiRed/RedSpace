@@ -7,6 +7,7 @@ import { createEffect, createSignal, Match, on, onCleanup, Show, Switch } from "
 import { projectT } from "./project-panel.strings"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import { ReviewCode, type ReadingPosition } from "./review-code"
+import type { NavigationAccess } from "./source-navigation"
 import "./project-panel.css"
 import "./markdown-prose.css"
 
@@ -18,6 +19,7 @@ export function FileView(props: {
   line?: number
   review?: ReviewDraft
   focus?: ReviewComment
+  navigation?: NavigationAccess
   onRetry: (path: string) => void
 }) {
   const content = () => (props.file.status === "ready" ? props.file.content : undefined)
@@ -96,6 +98,7 @@ export function FileView(props: {
                 line={props.line}
                 review={props.review}
                 focus={props.focus}
+                navigation={props.navigation}
               />
             </Show>
           </Show>
@@ -143,7 +146,7 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
   ))
   return (
     <div class="gui-v2-project-file gui-v2-side-file" data-component="workspace-file-preview">
-      <Switch fallback={<FileView file={file()} position={position} line={props.line} onRetry={() => setAttempt((n) => n + 1)} />}>
+      <Switch fallback={<FileView file={file()} position={position} line={props.line} navigation={{ client: props.client, directory: props.directory }} onRetry={() => setAttempt((n) => n + 1)} />}>
         <Match when={file().status === "ready" && previewImage.test(props.path)}>
           <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
           <Show when={picture()} fallback={<p class="gui-v2-project-state" role="alert">{projectT("file.imageUnavailable")}</p>}>

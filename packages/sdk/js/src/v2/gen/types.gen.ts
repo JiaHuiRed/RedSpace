@@ -7013,6 +7013,48 @@ export type LspStatusResponses = {
 
 export type LspStatusResponse = LspStatusResponses[keyof LspStatusResponses]
 
+export type LspNavigateData = {
+  body?: {
+    operation: "definition" | "references"
+    path: string
+    line: number
+    column: number
+    lineText: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/lsp/navigation"
+}
+
+export type LspNavigateErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type LspNavigateError = LspNavigateErrors[keyof LspNavigateErrors]
+
+export type LspNavigateResponses = {
+  /**
+   * Success
+   */
+  200: {
+    status: "ok" | "unsupported" | "stale" | "unavailable"
+    locations: Array<{
+      path: string
+      line: number
+      column: number
+    }>
+    limited: boolean
+  }
+}
+
+export type LspNavigateResponse = LspNavigateResponses[keyof LspNavigateResponses]
+
 export type FormatterStatusData = {
   body?: never
   path?: never

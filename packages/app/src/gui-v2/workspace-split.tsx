@@ -2,7 +2,6 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ResizeHandle } from "@redcode-ai/ui/resize-handle"
 import {
-  createContext,
   createEffect,
   createSignal,
   lazy,
@@ -18,7 +17,11 @@ import type { HtmlPreviewTarget } from "./html-preview-path"
 import { guiV2Locale, t } from "./strings"
 import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
+import { WorkspaceInspector, type ChildTarget, type SourceLocation } from "./workspace-inspector"
+import { navT } from "./source-navigation"
 import "./workspace-split.css"
+
+export { WorkspaceInspector } from "./workspace-inspector"
 
 const HtmlPreview = lazy(() => import("./html-preview").then((m) => ({ default: m.HtmlPreviewPane })))
 const ChildSession = lazy(() => import("./child-session").then((m) => ({ default: m.ChildSessionPane })))
@@ -29,23 +32,16 @@ const GlobalBackgroundPane = lazy(() =>
   import("./global-background-pane").then((m) => ({ default: m.GlobalBackgroundPane })),
 )
 
-type ChildTarget = { directory: string; parentID: string; childID: string; source: SessionEventSource; title?: string }
 export type RailInspector = "browser" | "flight"
 
 type Pane =
   | ({ kind: "child" } & ChildTarget)
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
-  | { kind: "file"; directory: string; path: string; line?: number }
+  | FilePane
   | { kind: "webqa" }
   | { kind: "flight" }
   | { kind: "background" }
-export const WorkspaceInspector = createContext<{
-  html(directory: string, target: HtmlPreviewTarget): void
-  file?(directory: string, path: string, line?: number): void
-  child(target: ChildTarget): void
-  isOpen?: () => boolean
-  flight?: () => void
-}>()
+type FilePane = { kind: "file"; directory: string; path: string; line?: number; column?: number }
 
 const labels = {
   en: {
@@ -105,6 +101,7 @@ export function WorkspaceSplit(props: {
   preserve(change: () => void): void
 }) {
   const [pane, setPane] = createSignal<Pane>()
+  const [back, setBack] = createSignal<FilePane[]>([])
   const [share, setShare] = createSignal(0.48)
   const [size, setSize] = createSignal({ width: 1000, height: 700 })
   const stacked = () => size().width <= 740
@@ -131,11 +128,14 @@ export function WorkspaceSplit(props: {
   const dismissalKey = () => JSON.stringify([props.serverKey, props.scope])
   const activeFlight = () => pane()?.kind === "flight"
   const activeBackground = () => pane()?.kind === "background"
-  const show = (value: Pane) => {
+  const show = (value: Pane, history: FilePane[] = []) => {
     if (!props.client) return
     const focused = document.activeElement
     if (focused instanceof HTMLElement && !aside?.contains(focused)) opener = focused
-    props.preserve(() => setPane(value))
+    props.preserve(() => {
+      setBack(history)
+      setPane(value)
+    })
   }
   createEffect(on(live.snapshot, (next) => {
     if (!next || (!next.active && !next.jpeg) || dismissed.get(dismissalKey()) === next.run) return
@@ -146,6 +146,7 @@ export function WorkspaceSplit(props: {
       dismissed.set(dismissalKey(), live.snapshot()!.run)
       if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
     }
+    setBack([])
     props.preserve(() => setPane(undefined))
     if (opener?.isConnected) opener.focus({ preventScroll: true })
     opener = undefined
@@ -196,6 +197,7 @@ export function WorkspaceSplit(props: {
       [() => props.scope, () => props.client],
       () => {
         opener = undefined
+        setBack([])
         // 子会话与 HTML 预览属于旧上下文，切 scope 就关；飞行记录仪按当前目录
         // 自己重取，首页目标从空加载成具体值时不该把刚打开的面板关掉。
         setPane((value) => (value?.kind === "flight" || value?.kind === "background" ? value : undefined))
@@ -209,6 +211,12 @@ export function WorkspaceSplit(props: {
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
         file: (directory, path, line) => show({ kind: "file", directory, path, line }),
+        navigate: (directory, target: SourceLocation, origin: SourceLocation) => {
+          const current = activeFile()
+          const from = { kind: "file" as const, directory, ...origin }
+          const history = current?.directory === directory && current.path === origin.path ? back() : []
+          show({ kind: "file", directory, ...target }, [...history.slice(-31), from])
+        },
         child: (target) => show({ kind: "child", ...target }),
         isOpen: () => !!pane(),
         flight: () => show({ kind: "flight" }),
@@ -282,6 +290,13 @@ export function WorkspaceSplit(props: {
                 <>
                   <header class="gui-v2-side-title">
                     <h2>{labels.file}</h2>
+                    <Show when={target.column}>
+                      <small class="gui-v2-source-coordinate">{target.line}:{target.column}</small>
+                    </Show>
+                    <Show when={back().length}>
+                      <button type="button" class="gui-v2-button gui-v2-source-back" aria-label={navT("back")} data-v2-tooltip={navT("back")}
+                        onClick={() => show(back().at(-1)!, back().slice(0, -1))}>←</button>
+                    </Show>
                     <button
                       type="button"
                       class="gui-v2-button"

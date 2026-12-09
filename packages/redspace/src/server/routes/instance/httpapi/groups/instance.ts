@@ -3,6 +3,7 @@ import { Command } from "@/command"
 import { Format } from "@/format"
 import { Instruction } from "@/session/instruction"
 import { LSP } from "@/lsp/lsp"
+import { NavigationInput, NavigationResult } from "@/lsp/navigation"
 import { Vcs } from "@/project/vcs"
 import { Skill } from "@/skill"
 import { Schema } from "effect"
@@ -53,6 +54,7 @@ export const InstancePaths = {
   skill: "/skill",
   instructions: "/instructions",
   lsp: "/lsp",
+  lspNavigate: "/lsp/navigation",
   formatter: "/formatter",
 } as const
 
@@ -187,6 +189,16 @@ export const InstanceApi = HttpApi.make("instance")
             identifier: "lsp.status",
             summary: "Get LSP status",
             description: "Get LSP server status",
+          }),
+        ),
+        HttpApiEndpoint.post("lspNavigate", InstancePaths.lspNavigate, {
+          query: WorkspaceRoutingQuery,
+          payload: NavigationInput,
+          success: NavigationResult,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "lsp.navigate",
+            summary: "Find workspace definitions or references at a source position",
           }),
         ),
         HttpApiEndpoint.get("formatter", InstancePaths.formatter, {

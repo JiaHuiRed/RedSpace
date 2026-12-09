@@ -122,6 +122,8 @@ import type {
   GlobalUpgradeResponses,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
+  LspNavigateErrors,
+  LspNavigateResponses,
   LspStatusErrors,
   LspStatusResponses,
   McpAddErrors,
@@ -2217,6 +2219,49 @@ export class Lsp extends HeyApiClient {
       url: "/lsp",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Find workspace definitions or references at a source position
+   */
+  public navigate<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      operation?: "definition" | "references"
+      path?: string
+      line?: number
+      column?: number
+      lineText?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "operation" },
+            { in: "body", key: "path" },
+            { in: "body", key: "line" },
+            { in: "body", key: "column" },
+            { in: "body", key: "lineText" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<LspNavigateResponses, LspNavigateErrors, ThrowOnError>({
+      url: "/lsp/navigation",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 }
