@@ -6,7 +6,7 @@ const MAX_FRAME = 240_000
 const MAX_SESSIONS = 8
 
 type Owner = { directory: string; sessionID: string; run: string; call: string }
-type Snapshot = { run: string; revision: number; active: boolean; jpeg?: string }
+type Snapshot = { run: string; revision: number; active: boolean; jpeg?: string; location?: string }
 type Entry = Snapshot & { time: number; call: string }
 const scope = new AsyncLocalStorage<Owner>()
 const entries = new Map<string, Entry>()
@@ -45,6 +45,7 @@ export function accept(owner: Owner, message: string) {
       revision: ++revision,
       active: true,
       jpeg: existing?.run === owner.run && now - existing.time < TTL ? existing.jpeg : undefined,
+      location: existing?.run === owner.run && now - existing.time < TTL ? existing.location : undefined,
       time: now,
     })
     while (entries.size > MAX_SESSIONS) entries.delete(entries.keys().next().value!)
@@ -53,10 +54,34 @@ export function accept(owner: Owner, message: string) {
   if (!existing?.active || existing.call !== owner.call) return
   if (item === "clear") {
     delete existing.jpeg
+    delete existing.location
   } else {
-    if (item.length > MAX_FRAME || !item.startsWith("/9j/") || !/^[A-Za-z0-9+/]+={0,2}$/.test(item)) return
-    if (existing.jpeg === item) return
-    existing.jpeg = item
+    let jpeg: unknown = item
+    let location: string | undefined
+    if (item.startsWith("{")) {
+      if (item.length > MAX_FRAME + 4096) return
+      try {
+        const payload = JSON.parse(item)
+        jpeg = payload.jpeg
+        if (typeof payload.location !== "string" || payload.location.length > 2048) return
+        const url = new URL(payload.location)
+        if (!["http:", "https:"].includes(url.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+          return
+        location = url.origin + url.pathname
+      } catch {
+        return
+      }
+    }
+    if (
+      typeof jpeg !== "string" ||
+      jpeg.length > MAX_FRAME ||
+      !jpeg.startsWith("/9j/") ||
+      !/^[A-Za-z0-9+/=]+$/.test(jpeg)
+    )
+      return
+    if (existing.jpeg === jpeg && existing.location === location) return
+    existing.jpeg = jpeg
+    existing.location = location
   }
   existing.revision = ++revision
   existing.time = now
@@ -75,5 +100,6 @@ export function read(directory: string, sessionID: string, after?: number): Snap
     active: entry.active,
     revision: entry.revision,
     jpeg: after === entry.revision ? undefined : entry.jpeg,
+    ...(entry.location && { location: entry.location }),
   }
 }

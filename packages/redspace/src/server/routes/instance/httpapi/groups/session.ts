@@ -321,17 +321,22 @@ export const SessionApi = HttpApi.make("session")
           params: { sessionID: SessionID },
           query: Schema.Struct({ ...WorkspaceRoutingQueryFields, after: Schema.optional(Schema.NumberFromString) }),
           success: Schema.Struct({
-            snapshot: Schema.optional(Schema.Struct({
-              run: Schema.String,
-              revision: Schema.Int,
-              active: Schema.Boolean,
-              jpeg: Schema.optional(Schema.String),
-            })),
+            snapshot: Schema.optional(
+              Schema.Struct({
+                run: Schema.String,
+                revision: Schema.Int,
+                active: Schema.Boolean,
+                jpeg: Schema.optional(Schema.String),
+                location: Schema.optional(Schema.String),
+              }),
+            ),
           }),
-        }).annotateMerge(OpenApi.annotations({
-          identifier: "session.webQaPreview",
-          summary: "Read the latest ephemeral WebQA frame for this workspace and session",
-        })),
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.webQaPreview",
+            summary: "Read the latest ephemeral WebQA frame for this workspace and session",
+          }),
+        ),
         HttpApiEndpoint.get("children", SessionPaths.children, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,

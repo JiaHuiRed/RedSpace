@@ -17,6 +17,8 @@ import type { HtmlPreviewTarget } from "./html-preview-path"
 import { guiV2Locale, t } from "./strings"
 import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
+import { WebQaAnnotation, type WebQaNote } from "./webqa-annotation"
+import "./visual-delivery.css"
 import { WorkspaceInspector, type ChildTarget, type SourceLocation } from "./workspace-inspector"
 import { navT } from "./source-navigation"
 import "./workspace-split.css"
@@ -123,6 +125,14 @@ export function WorkspaceSplit(props: {
     return value?.kind === "file" ? value : undefined
   }
   const activeWebQa = () => pane()?.kind === "webqa"
+  const [visualDraft, setVisualDraft] = createSignal<{
+    directory: string; sessionID: string; add: (note: WebQaNote) => boolean
+  }>()
+  const eligibleVisualDraft = () => {
+    const draft = visualDraft()
+    const scope = props.webQaTarget
+    if (draft && scope?.sessionID === draft.sessionID && scope.directory === draft.directory) return draft
+  }
   const live = createWebQaLive(() => props.client, () => props.eventSource, () => props.webQaTarget)
   // Only the visible Code session can open its preview. A dismissal lasts for that turn.
   const dismissed = new Map<string, string>()
@@ -151,7 +161,7 @@ export function WorkspaceSplit(props: {
   const backLabel = () => navT(back().at(-1)?.kind === "review" ? "backReview" : "back")
   createEffect(on(live.snapshot, (next) => {
     if (!next || (!next.active && !next.jpeg) || dismissed.get(dismissalKey()) === next.run) return
-    if (!pane() || activePage()) show({ kind: "webqa" })
+    if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "webqa" })
   }))
   const close = () => {
     if (activeWebQa() && live.snapshot()) {
@@ -222,6 +232,14 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
+        visualHtml: (directory, target) => {
+          if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "html", directory, target })
+        },
+        registerVisualDraft: (scope, add) => {
+          const draft = { ...scope, add }
+          setVisualDraft(draft)
+          return () => setVisualDraft((current) => current === draft ? undefined : current)
+        },
         file: (directory, path, line) => show({ kind: "file", directory, path, line }),
         openReviewSource: (directory, { path, line, lineText }, restore) =>
           show({ kind: "file", directory, path, line, expectedLine: lineText }, [{ kind: "review", restore, previous: pane() }]),
@@ -357,10 +375,11 @@ export function WorkspaceSplit(props: {
                   <Icon name="close-small" />
                 </button>
               </header>
-              <div class="gui-v2-webqa-stage">
-                <Show when={live.snapshot()?.jpeg} fallback={<p role="status">{labels.webqaWaiting}</p>}>
-                  <img alt={labels.webqa} src={`data:image/jpeg;base64,${live.snapshot()!.jpeg}`} />
-                </Show>
+            </Show>
+            <Show when={props.webQaTarget?.sessionID} keyed>
+              <div hidden={!activeWebQa()} class="gui-v2-webqa-stage-host">
+                <WebQaAnnotation frame={activeWebQa() ? live.snapshot() : undefined}
+                  alt={labels.webqa} waiting={labels.webqaWaiting} add={eligibleVisualDraft()?.add} />
               </div>
             </Show>
             <Suspense fallback={<p role="status">{t("loading")}</p>}>

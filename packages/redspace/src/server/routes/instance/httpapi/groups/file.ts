@@ -17,6 +17,11 @@ export const FileQuery = Schema.Struct({
   path: Schema.String,
 })
 
+export const FileContentQuery = Schema.Struct({
+  ...FileQuery.fields,
+  variant: Schema.optional(Schema.Literal("thumbnail")),
+})
+
 export const FindTextQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
   pattern: Schema.String,
@@ -91,7 +96,7 @@ export const FileApi = HttpApi.make("file")
           }),
         ),
         HttpApiEndpoint.get("content", FilePaths.content, {
-          query: FileQuery,
+          query: FileContentQuery,
           success: described(File.Content, "File content"),
         }).annotateMerge(
           OpenApi.annotations({

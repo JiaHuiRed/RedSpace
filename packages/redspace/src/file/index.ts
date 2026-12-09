@@ -4,6 +4,8 @@ import { InstanceState } from "@/effect/instance-state"
 
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Git } from "@/git"
+import { thumbnail } from "@/image/thumbnail"
+import { sniffAttachmentMime } from "@/util/media"
 import { Effect, Layer, Context, Schema, Scope, Cause, Duration } from "effect"
 import * as Stream from "effect/Stream"
 import { formatPatch, structuredPatch } from "diff"
@@ -331,7 +333,7 @@ const sortHiddenLast = (items: string[], prefer: boolean) => {
 export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Info[]>
-  readonly read: (file: string) => Effect.Effect<Content>
+  readonly read: (file: string, variant?: "thumbnail") => Effect.Effect<Content>
   readonly list: (dir?: string) => Effect.Effect<Node[]>
   readonly search: (input: {
     query: string
@@ -522,13 +524,42 @@ export const layer = Layer.effect(
         Effect.catch(() => Effect.succeed(Buffer.alloc(0))),
       )
 
-    const read: Interface["read"] = Effect.fn("File.read")(function* (file: string) {
+    const read: Interface["read"] = Effect.fn("File.read")(function* (file: string, variant?: "thumbnail") {
       using _ = log.time("read", { file })
       const ctx = yield* InstanceState.context
       const full = path.join(ctx.directory, file)
 
       if (!containsPath(full, ctx)) {
         throw new Error("Access denied: path escapes project directory")
+      }
+
+      if (variant === "thumbnail") {
+        const empty = { type: "binary" as const, content: "" }
+        if (!/\.(?:png|jpe?g|webp)$/i.test(file)) return empty
+        const real = yield* Effect.try(() => AppFileSystem.resolve(full)).pipe(Effect.orElseSucceed(() => ""))
+        const root = yield* Effect.try(() => AppFileSystem.resolve(ctx.directory)).pipe(Effect.orElseSucceed(() => ""))
+        if (
+          !real ||
+          !root ||
+          path.relative(root, real).split(path.sep)[0] === ".." ||
+          path.isAbsolute(path.relative(root, real))
+        )
+          return empty
+        const limit = 8 * 1024 * 1024
+        const bytes = yield* readBounded(real, limit)
+        if (!bytes.length || bytes.length > limit) return empty
+        const detected = sniffAttachmentMime(bytes, "")
+        const image = yield* Effect.tryPromise(() => thumbnail(bytes, detected)).pipe(
+          Effect.orElseSucceed(() => undefined),
+        )
+        return image
+          ? {
+              type: "binary" as const,
+              content: Buffer.from(image.bytes).toString("base64"),
+              encoding: "base64" as const,
+              mimeType: image.mime,
+            }
+          : empty
       }
 
       if (isImageByExtension(file)) {

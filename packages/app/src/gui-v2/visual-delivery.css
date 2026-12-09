@@ -1,0 +1,95 @@
+.gui-v2-visual-deliveries,
+.gui-v2-visual-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.gui-v2-visual-deliveries {
+  margin-block: 10px;
+  max-width: 680px;
+}
+.gui-v2-visual-delivery {
+  display: grid;
+  gap: 6px;
+  text-align: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border-weak-base);
+  background: var(--surface-raised-base);
+  color: inherit;
+  padding: 6px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.gui-v2-visual-delivery:hover,
+.gui-v2-visual-delivery:focus-visible {
+  border-color: var(--border-interactive-base);
+}
+.gui-v2-visual-thumbnail {
+  display: block;
+  aspect-ratio: 4 / 3;
+  min-width: 0;
+}
+.gui-v2-visual-delivery img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.gui-v2-webqa-stage-host {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.gui-v2-visual-stage {
+  justify-items: stretch;
+  overflow: visible;
+  padding: 10px 12px;
+}
+.gui-v2-visual-stage .gui-v2-visual-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+}
+.gui-v2-visual-canvas {
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.gui-v2-visual-stage .gui-v2-visual-canvas img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+}
+.gui-v2-visual-box {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: 2px solid #feb954;
+  background: #feb95425;
+  color: white;
+  font-weight: bold;
+  text-shadow: 0 1px 3px black;
+}
+.gui-v2-visual-note {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+}
+.gui-v2-visual-note textarea {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-weak-base);
+  color: inherit;
+  background: var(--surface-raised-base);
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.gui-v2-visual-pair figure {
+  margin: 0;
+}

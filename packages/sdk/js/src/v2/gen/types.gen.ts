@@ -6612,6 +6612,7 @@ export type FileReadData = {
     directory?: string
     workspace?: string
     path: string
+    variant?: "thumbnail"
   }
   url: "/file/content"
 }
@@ -8482,6 +8483,7 @@ export type SessionWebQaPreviewResponses = {
       revision: number
       active: boolean
       jpeg?: string
+      location?: string
     }
   }
 }

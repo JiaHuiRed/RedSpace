@@ -68,6 +68,22 @@ const setupSearchableRepo = Effect.fn("FileTest.setupSearchableRepo")(function* 
 })
 
 describe("file/index Filesystem patterns", () => {
+  it.instance("serves bounded raster thumbnails without treating other files as images", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const service = yield* File.Service
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6X8C5sAAAAASUVORK5CYII="
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "preview.png"), Buffer.from(png, "base64")))
+      expect(yield* service.read("preview.png", "thumbnail")).toEqual({
+        type: "binary", encoding: "base64", mimeType: "image/png", content: png,
+      })
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "spoof.png"), "<svg></svg>"))
+      expect(yield* service.read("spoof.png", "thumbnail")).toEqual({ type: "binary", content: "" })
+      yield* Effect.promise(() => fs.truncate(path.join(directory, "preview.png"), 8 * 1024 * 1024 + 1))
+      expect(yield* service.read("preview.png", "thumbnail")).toEqual({ type: "binary", content: "" })
+    }),
+  )
+
   describe("read() - text content", () => {
     it.instance("reads text file via Filesystem.readText()", () =>
       Effect.gen(function* () {

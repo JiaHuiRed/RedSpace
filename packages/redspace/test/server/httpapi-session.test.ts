@@ -312,7 +312,10 @@ describe("session HttpApi", () => {
         const url = (sessionID: string) => pathFor(SessionPaths.webQaPreview, { sessionID })
         yield* Effect.promise(() => WebQaPreview.withPreview(owner, async () => {
           WebQaPreview.accept(owner, WebQaPreview.PREFIX + "start")
-          WebQaPreview.accept(owner, WebQaPreview.PREFIX + "/9j/AAAA")
+          WebQaPreview.accept(owner, WebQaPreview.PREFIX + JSON.stringify({
+            jpeg: "/9j/AAAA",
+            location: "http://localhost:5173/workspaces?token=private#state",
+          }))
         }))
         const response = yield* request(url(session.id), { headers })
         expect(response.status).toBe(200)
@@ -320,9 +323,9 @@ describe("session HttpApi", () => {
         const body = (yield* responseJson(response)) as {
           snapshot: { run: string; active: boolean; revision: number; jpeg: string }
         }
-        expect(body.snapshot).toMatchObject({ run: "test", active: false, jpeg: "/9j/AAAA" })
+        expect(body.snapshot).toMatchObject({ run: "test", active: false, jpeg: "/9j/AAAA", location: "http://localhost:5173/workspaces" })
         expect(yield* requestJson(`${url(session.id)}?after=${body.snapshot.revision}`, { headers })).toEqual({
-          snapshot: { run: "test", active: false, revision: body.snapshot.revision },
+          snapshot: { run: "test", active: false, revision: body.snapshot.revision, location: "http://localhost:5173/workspaces" },
         })
         expect(yield* requestJson(url(other.id), { headers })).toEqual({})
         expect(yield* requestJson(url(session.id), { headers: { "x-redcode-directory": path.dirname(instance.directory) } }))

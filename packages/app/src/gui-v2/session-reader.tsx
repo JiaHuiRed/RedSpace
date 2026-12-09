@@ -22,6 +22,8 @@ import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { compareTime, Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { ReaderReflow } from "./workspace-rail"
+import { VisualDeliveries, visualDeliveries } from "./visual-deliveries"
+import { VISUAL_PROTOTYPE_REQUEST } from "./webqa-annotation"
 import { previewTargetFromLink } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-split"
 import { workspaceAssistant } from "./workspace-settings-profile"
@@ -44,7 +46,7 @@ import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
 import { TurnVerificationPanel } from "./turn-verification-panel"
 import { collectTurnChecks } from "./turn-verification"
 import { collectTurnDeliverables, type TurnDeliverable } from "./turn-deliverables"
-import type { HtmlPreviewTarget } from "./html-preview-path"
+import { projectHtmlPreviewTarget, type HtmlPreviewTarget } from "./html-preview-path"
 import { SessionQueue } from "./session-queue"
 import { SessionBackground } from "./session-background"
 import { SessionRevert, type RevertItem } from "./session-revert"
@@ -467,6 +469,23 @@ export function SessionReader(props: SessionReaderProps) {
     storageKey: attachmentsKey,
     writeAttachment: props.writeAttachment,
     client: props.client,
+  })
+
+  const [visualPrototypeTurn, setVisualPrototypeTurn] = createSignal<string>()
+  createEffect(() => {
+    if (!liveSessionID || props.mode !== "code" || archived() || !inspector?.registerVisualDraft) return
+    onCleanup(inspector.registerVisualDraft({ directory: props.directory, sessionID: liveSessionID }, (note) => {
+      if (!draftElement || attachments.busy() || pendingRoute()) return false
+      const next = [draftElement.value.trimEnd(), note.text].filter(Boolean).join("\n\n")
+      draftElement.value = next
+      draftElement.setSelectionRange(next.length, next.length)
+      draftVersion++
+      setHasText(true)
+      scheduleDraft(next)
+      void attachments.add([note.file])
+      draftElement.focus({ preventScroll: true })
+      return true
+    }))
   })
 
   let viewport: HTMLDivElement | undefined
@@ -1984,6 +2003,8 @@ export function SessionReader(props: SessionReaderProps) {
       ...(liveSessionID && running() && !interrupt ? { delivery: "steer" as const } : {}),
     }
     // Soul 与模型/代理一样在点击这一刻冻结；create 往返期间改选择不能改写本次首发。
+    if (text.includes(VISUAL_PROTOTYPE_REQUEST) && files.some((file) => file.filename === "webqa-before.jpg"))
+      setVisualPrototypeTurn(attempt.messageID)
     const soulAtSend = props.draft ? soul() : undefined
     const wasReverted = !!revertPoint()
     // 先清附件槽再写未确认槽：Web 附件的 data URL 同源复制两份会翻倍占 localStorage，
@@ -2204,6 +2225,21 @@ export function SessionReader(props: SessionReaderProps) {
   const openHtml = inspector
     ? (target: HtmlPreviewTarget) => inspector.html(props.directory, target)
     : undefined
+  createEffect(() => {
+    const pending = visualPrototypeTurn()
+    if (!pending) return
+    const turn = [...endings().values()].find((turn) => turn.user.id === pending)
+    if (!turn) return
+    setVisualPrototypeTurn(undefined)
+    if (!inspector?.visualHtml) return
+    const paths = collectTurnDeliverables({
+      userMessageID: pending, directory: props.directory, messages: turn.assistants,
+      parts: (id) => feedParts().get(id) ?? [],
+    }).filter((file) => file.kind === "page" && /^(?:docs\/)?Visual\//.test(file.path))
+    if (paths.length !== 1) return
+    const target = projectHtmlPreviewTarget(props.directory, paths[0]!.path)
+    if (target) inspector.visualHtml(props.directory, target)
+  })
   const openBodyFile = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     if (!(event.target instanceof Element)) return
@@ -2360,6 +2396,11 @@ export function SessionReader(props: SessionReaderProps) {
                             parts: (messageID) => feedParts().get(messageID) ?? [],
                           })
                         })
+                        const images = createMemo(() => {
+                          if (!ending() || !inspector?.file) return []
+                          const text = (feedParts().get(row.info.id) ?? []).flatMap((part) => part.type === "text" ? [part.text] : [])
+                          return visualDeliveries(props.directory, text.join("\n"))
+                        })
                         const checks = createMemo(() => {
                           const turn = ending()
                           if (!turn || props.mode !== "code") return []
@@ -2385,6 +2426,10 @@ export function SessionReader(props: SessionReaderProps) {
                             />
                             <Show when={ending()}>
                               {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />}
+                            </Show>
+                            <Show when={images().length}>
+                              <VisualDeliveries client={props.client} directory={props.directory}
+                                turn={row.info.id} images={images()} open={(path) => inspector?.file?.(props.directory, path)} />
                             </Show>
                             <Show when={ending()}>
                               <TurnDeliverablesPanel

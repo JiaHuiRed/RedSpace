@@ -44,9 +44,14 @@ export function livePreview(extra, target) {
       // Drop stale frames on tab switch/redirect and never send external-page pixels.
       if (stopped || current !== page || page.url() !== url || !localPreviewUrl(page.url())) return
       const encoded = image.toString("base64")
-      if (encoded.length > 240_000 || encoded === last) return
-      last = encoded
-      await send(encoded)
+      // Keep only origin + path; search and fragment can contain local credentials.
+      const at = new URL(url)
+      const location = at.origin + at.pathname
+      if (location.length > 2048 || encoded.length > 240_000) return
+      const sample = JSON.stringify({ jpeg: encoded, location })
+      if (sample === last) return
+      last = sample
+      await send(sample)
     })()
       .catch(() => {})
       .finally(() => {
@@ -58,12 +63,19 @@ export function livePreview(extra, target) {
   timer.unref?.()
   return {
     show(page) {
+      if (current === page) return
       current = page
+      if (last) {
+        last = undefined
+        void send("clear")
+      }
     },
     async finish() {
       clearInterval(timer)
-      if (!pending) await sample()
-      else await pending
+      // An in-flight sample can predate the last click/scroll. Wait for it,
+      // then sample the finished page once before releasing the tool call.
+      if (pending) await pending
+      await sample()
       stopped = true
     },
   }

@@ -2611,6 +2611,15 @@
               "type": "string"
             },
             "required": true
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["thumbnail"]
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -6975,6 +6984,9 @@
                           "type": "boolean"
                         },
                         "jpeg": {
+                          "type": "string"
+                        },
+                        "location": {
                           "type": "string"
                         }
                       },

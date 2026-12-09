@@ -175,6 +175,10 @@ test("right pane follows a real WebQA page and can be reopened without interrupt
     await expect(pane).toBeHidden()
     await page.locator('[data-action="rail-browser"]').click()
     await expect(view).toHaveAttribute("src", lastFrame!)
+    expect(read(first.directory, first.id)?.location).toBe(url)
+    await pane.getByRole("button", { name: "Freeze and annotate" }).click()
+    await expect(pane.locator('[data-component="visual-selection"] img')).toHaveAttribute("src", lastFrame!)
+    await pane.getByRole("button", { name: "Back to live" }).click()
     await page.waitForTimeout(recordDir ? 750 : 0)
     recording = false
     await recorder
