@@ -63,6 +63,8 @@ export function SessionTabs(props: {
 }) {
   const listID = createUniqueId()
   const [open, setOpen] = createSignal(false)
+  const [preview, setPreview] = createSignal<string>()
+  const [all, setAll] = createSignal(false)
   const [context, setContext] = createSignal<{ tab: SessionTab; anchor: HTMLElement; x: number; y: number }>()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
@@ -73,7 +75,18 @@ export function SessionTabs(props: {
   let renameInput: HTMLInputElement | undefined
   let capsule: HTMLElement | undefined
   let toggle: HTMLButtonElement | undefined
-  const active = createMemo(() => props.tabs.find((tab) => key(tab) === props.active))
+  let featured: HTMLAnchorElement | undefined
+  const fan = createMemo(() => {
+    const tabs = props.tabs
+    const selected = tabs.findIndex((tab) => key(tab) === preview())
+    const index = selected < 0 ? Math.max(0, tabs.findIndex((tab) => key(tab) === props.active)) : selected
+    return {
+      index,
+      front: tabs[index],
+      left: tabs.length > 2 ? tabs[(index + tabs.length - 1) % tabs.length] : index === 1 ? tabs[0] : undefined,
+      right: tabs.length > 2 ? tabs[(index + 1) % tabs.length] : index === 0 ? tabs[1] : undefined,
+    }
+  })
 
   createEffect(() => {
     if (!open()) return
@@ -150,12 +163,56 @@ export function SessionTabs(props: {
     }
   }
 
-  function dismissOnEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || !open() || context()) return
+  function previewTab(tab: SessionTab) {
+    setPreview(key(tab))
+    featured?.focus({ preventScroll: true })
+  }
+
+  function navigateCapsule(event: KeyboardEvent) {
+    if (!open() || context()) return
+    if (event.key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      if (all()) {
+        setAll(false)
+        featured?.focus({ preventScroll: true })
+      } else {
+        setOpen(false)
+        toggle?.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (all() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0
+    if (!offset || props.tabs.length < 2) return
     event.preventDefault()
     event.stopPropagation()
-    setOpen(false)
-    toggle?.focus()
+    const tab = props.tabs[(fan().index + offset + props.tabs.length) % props.tabs.length]
+    if (tab) previewTab(tab)
+  }
+
+  function FanWing(p: { tab: SessionTab; side: "left" | "right" }) {
+    const label = () => `${p.tab.workspace}: ${p.tab.title}`
+    const tip = createV2Tooltip({ label, placement: "bottom" })
+    return (
+      <>
+        <button
+          type="button"
+          class="gui-v2-session-fan-wing"
+          data-fan-side={p.side}
+          aria-label={label()}
+          {...tip.trigger}
+          onClick={() => previewTab(p.tab)}
+        >
+          <span class="gui-v2-session-fan-wing-copy">
+            <small>{p.tab.workspace}</small>
+            <strong>{p.tab.title}</strong>
+          </span>
+          <Icon class="gui-v2-session-fan-arrow" name={p.side === "left" ? "chevron-left" : "chevron-right"} size="small" aria-hidden="true" />
+        </button>
+        {tip.tooltip()}
+      </>
+    )
   }
 
   function Entry(entry: { tab: SessionTab }) {
@@ -218,7 +275,7 @@ export function SessionTabs(props: {
       class="gui-v2-session-tabs"
       ref={capsule}
       aria-label={t("sessionTabs.label")}
-      onKeyDown={dismissOnEscape}
+      onKeyDown={navigateCapsule}
       onFocusOut={(event) => {
         const next = event.relatedTarget
         if (next instanceof Node && !capsule?.contains(next) && !panel?.contains(next) && !context()) setOpen(false)
@@ -232,7 +289,11 @@ export function SessionTabs(props: {
         aria-controls={listID}
         aria-expanded={open()}
         onClick={() => {
-          if (!open()) props.onOpen?.()
+          if (!open()) {
+            setPreview(props.active)
+            setAll(false)
+            props.onOpen?.()
+          }
           setOpen((value) => !value)
         }}
       >
@@ -243,16 +304,93 @@ export function SessionTabs(props: {
       </button>
       <Show when={open()}>
         <section class="gui-v2-session-tabs-popover" id={listID} aria-label={t("sessionTabs.label")}>
-          <header class="gui-v2-session-tabs-hero">
-            <div class="gui-v2-session-tabs-hero-copy">
+          <Show when={!all()} fallback={
+            <>
+              <header class="gui-v2-session-fan-bar">
+                <button
+                  type="button"
+                  class="gui-v2-session-fan-control"
+                  onClick={() => {
+                    setAll(false)
+                    featured?.focus({ preventScroll: true })
+                  }}
+                  aria-label={t("sessionTabs.back")}
+                ><Icon name="arrow-left" size="small" /></button>
+                <span>{t("sessionTabs.all")}</span>
+              </header>
+              <div class="gui-v2-session-tabs-list" data-slot="session-fan-list">
+                <For each={props.tabs}>{(tab) => <Entry tab={tab} />}</For>
+              </div>
+            </>
+          }>
+            <header class="gui-v2-session-fan-bar">
               <span>{t("sessionTabs.label")}</span>
-              <strong>{active()?.workspace ?? t("sessionTabs.trigger")}</strong>
+              <Show when={fan().front}>
+                {(tab) => (
+                  <button
+                    type="button"
+                    class="gui-v2-session-fan-control"
+                    aria-label={`${t("sessionTabs.close")}: ${tab().workspace} · ${tab().title}`}
+                    onClick={() => {
+                      props.onClose(tab())
+                      featured?.focus({ preventScroll: true })
+                    }}
+                  ><Icon name="close-small" size="small" /></button>
+                )}
+              </Show>
+            </header>
+            <div class="gui-v2-session-fan">
+              <div class="gui-v2-session-fan-stage">
+                <Show when={fan().left}>{(tab) => <FanWing tab={tab()} side="left" />}</Show>
+                <Show when={fan().front}>
+                  {(tab) => (
+                    <a
+                      ref={featured}
+                      class="gui-v2-session-fan-front"
+                      data-fan-tab={tab().sessionID}
+                      href={workspaceHref("code", tab().ownerID, tab().sessionID)}
+                      aria-label={`${tab().workspace} · ${tab().title}`}
+                      aria-current={key(tab()) === props.active ? "page" : undefined}
+                      onClick={() => setOpen(false)}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        openContext(tab(), event.currentTarget, event.clientX, event.clientY)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return
+                        event.preventDefault()
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        openContext(tab(), event.currentTarget, rect.left, rect.bottom)
+                      }}
+                    >
+                      <span class="gui-v2-session-fan-emblem"><Icon name="speech-bubble" /></span>
+                      <small>{tab().workspace}</small>
+                      <strong>{tab().title}</strong>
+                    </a>
+                  )}
+                </Show>
+                <Show when={fan().right}>{(tab) => <FanWing tab={tab()} side="right" />}</Show>
+              </div>
+              <div class="gui-v2-session-fan-status" aria-live="polite">
+                <span class="gui-v2-session-fan-position">{fan().index + 1} / {props.tabs.length}</span>
+                <span>
+                  {fan().front && key(fan().front!) === props.active
+                    ? t("sessionTabs.current")
+                    : t("sessionTabs.enter")}
+                </span>
+              </div>
             </div>
-            <span class="gui-v2-session-tabs-emblem" aria-hidden="true"><Icon name="speech-bubble" /></span>
-          </header>
-          <div class="gui-v2-session-tabs-list">
-            <For each={props.tabs}>{(tab) => <Entry tab={tab} />}</For>
-          </div>
+            <Show when={props.tabs.length > 3}>
+              <button
+                type="button"
+                class="gui-v2-session-fan-all"
+                onClick={() => {
+                  setAll(true)
+                  capsule?.querySelector<HTMLElement>("[data-slot=session-fan-list] a")?.focus({ preventScroll: true })
+                }}
+              >{t("sessionTabs.all")} <Icon name="chevron-right" size="small" /></button>
+            </Show>
+          </Show>
         </section>
       </Show>
       <Show when={context()}>

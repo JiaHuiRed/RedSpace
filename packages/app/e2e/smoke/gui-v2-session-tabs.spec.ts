@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "@playwright/test"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -8,6 +8,13 @@ const a = { ...fixture.sessions[0]!, title: "Review the V2 conversation layout" 
 const b = { ...fixture.sessions[1]!, title: "Polish the Bamboo Pavilion", projectID: sprm.id, directory: sprm.worktree }
 const c = { ...a, id: "ses_smoke_third", title: "Compare the conversation draft", slug: "third" }
 const to = (row: typeof a) => `#code/${row.projectID}/${row.id}`
+async function preview(tabs: Locator, row: typeof a) {
+  const front = tabs.locator("[data-fan-tab]")
+  if (await front.getAttribute("data-fan-tab") === row.id) return
+  await tabs.getByRole("button", { name: new RegExp(`: ${row.title}$`) }).first().click()
+  await expect(front).toHaveAttribute("data-fan-tab", row.id)
+}
+
 const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 
@@ -53,11 +60,13 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   await toggle.click()
   await expect(tabs.getByRole("link", { name: `SPRM · ${b.title}` })).toHaveAttribute("aria-current", "page")
   await expect.poll(() => rightCapsule.evaluate(hitTest)).toBe(true)
+  await preview(tabs, a)
   await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
   await expect(heading).toHaveText(a.title)
   await expect(draft).toHaveValue("Draft for RedSpace")
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await toggle.click()
+  await preview(tabs, b)
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(draft).toHaveValue("Draft for SPRM")
   await toggle.click()
@@ -84,6 +93,7 @@ test("the session capsule switches across workspaces, keeps drafts, and fits nar
   await expect(card).toBeInViewport({ ratio: 0.95 })
   await expect(tabs.getByRole("link", { name: `RedSpace · ${c.title}` })).toHaveAttribute("aria-current", "page")
   await page.screenshot({ path: info.outputPath("session-capsule-compact.png"), animations: "disabled" })
+  await preview(tabs, b)
   await tabs.getByRole("link", { name: `SPRM · ${b.title}` }).click()
   await expect(heading).toHaveText(b.title)
   await expect(draft).toHaveValue("Draft for SPRM")
@@ -161,6 +171,7 @@ test("first send from a second project's home opens its conversation tab", async
   await expect(tabs.getByRole("link", { name: `SPRM · ${created.title}` })).toHaveAttribute("aria-current", "page")
   await expect(page.locator("main h1")).toHaveText(created.title)
   await page.screenshot({ path: info.outputPath("workspace-first-send.png") })
+  await preview(tabs, a)
   await tabs.getByRole("link", { name: `RedSpace · ${a.title}` }).click()
   await expect(page.locator("main h1")).toHaveText(a.title)
 })
@@ -199,6 +210,7 @@ test("tab context menu renames the correct worktree without navigating", async (
       document.body.dataset.tabContextPrevented = String(event.defaultPrevented)
     })
   })
+  await preview(tabs, a)
   await other.click({ button: "right" })
   await expect(page.locator("body")).toHaveAttribute("data-tab-context-prevented", "true")
   await expect(page.getByRole("menuitem", { name: "Rename" })).toBeFocused()
@@ -214,6 +226,7 @@ test("tab context menu renames the correct worktree without navigating", async (
   await expect(heading).toHaveText(b.title)
   expect(updates).toEqual([{ id: a.id, directory: a.directory, title: "RedSpace UI checks" }])
 
+  await preview(tabs, b)
   await active.focus()
   await active.press("Shift+F10")
   await page.getByRole("menuitem", { name: "Rename" }).press("Enter")
@@ -229,6 +242,7 @@ test("tab context menu renames the correct worktree without navigating", async (
   await input.press("Enter")
   await expect(heading).toHaveText("Bamboo Pavilion final")
   await expect(tabs.getByRole("link", { name: "SPRM · Bamboo Pavilion final" })).toBeVisible()
+  await preview(tabs, { ...a, title: "RedSpace UI checks" })
   await renamed.click()
   await expect(heading).toHaveText("RedSpace UI checks")
   await page.reload()

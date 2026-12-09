@@ -1,0 +1,108 @@
+import { expect, test } from "@playwright/test"
+import { mockRedCodeServer } from "../utils/mock-server"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+const projects = [
+  { ...fixture.project, name: "RedSpace" },
+  { ...fixture.project, id: "proj_cedar", name: "SuperRedMon", worktree: "D:/Games/SuperRedMon" },
+  { ...fixture.project, id: "proj_godot", name: "RedGD", worktree: "D:/Dev/RedGD" },
+  { ...fixture.project, id: "proj_studio", name: "RedStudio", worktree: "D:/Dev/RedStudio" },
+]
+const rows = [
+  { ...fixture.sessions[0]!, title: "工作台布局验收" },
+  { ...fixture.sessions[1]!, title: "碧溪镇 · 暮色巡查" },
+  { ...fixture.sessions[0]!, id: "ses_godot_demo", title: "场景校验与截图" },
+  { ...fixture.sessions[0]!, id: "ses_studio_demo", title: "整理下一章分镜" },
+].map((row, i) => ({ ...row, projectID: projects[i]!.id, directory: projects[i]!.worktree }))
+const hash = (index: number) => `#code/${rows[index]!.projectID}/${rows[index]!.id}`
+
+test("fan cards switch to neighbor conversations while the full list stays reachable", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, project: projects[0]!, sessions: rows, pageMessages })
+  await page.route((url) => url.pathname === "/project", (route) => route.fulfill({ json: projects }))
+  const go = async (i: number) => {
+    await page.evaluate((value) => { location.hash = value }, hash(i))
+    await expect(page.locator("main h1")).toHaveText(rows[i]!.title)
+  }
+  await page.goto(`/v2.html${hash(0)}`)
+  await expect(page.locator("main h1")).toHaveText(rows[0]!.title)
+  await go(1)
+  await go(2)
+  await go(1)
+  await page.evaluate(() => { document.documentElement.dataset.colorScheme = "dark" })
+  const rail = page.locator("#gui-v2-rail")
+  const railToggle = rail.locator('[data-action="toggle-sidebar"]')
+  if (await railToggle.getAttribute("aria-expanded") === "false") await railToggle.click()
+  const toggle = page.locator(".gui-v2-session-tabs-toggle")
+  const card = page.locator(".gui-v2-session-tabs-popover")
+  await toggle.click()
+  const front = card.locator("[data-fan-tab]")
+  const left = card.locator('[data-fan-side="left"]')
+  const right = card.locator('[data-fan-side="right"]')
+  const capture = async (name: string) => {
+    if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
+      await card.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" })
+    }
+  }
+  await expect(front).toHaveText(/碧溪镇/)
+  await expect(front).toHaveAttribute("aria-current", "page")
+  await expect(card.locator(".gui-v2-session-tab")).toHaveCount(0)
+  await expect(card.getByRole("button", { name: "全部会话" })).toHaveCount(0)
+  await expect(left.getByText(rows[0]!.title)).toBeVisible()
+  await expect(left.getByText(projects[0]!.name)).toBeVisible()
+  await expect(right.getByText(rows[2]!.title)).toBeVisible()
+  await expect(right.getByText(projects[2]!.name)).toBeVisible()
+  // The visible text belongs to the wings, not under the front card or in a tooltip.
+  const [frontBox, leftCopy, rightCopy] = await Promise.all([
+    front.boundingBox(),
+    left.locator(".gui-v2-session-fan-wing-copy").boundingBox(),
+    right.locator(".gui-v2-session-fan-wing-copy").boundingBox(),
+  ])
+  expect(Math.abs(frontBox!.width - frontBox!.height)).toBeLessThan(1)
+  expect(leftCopy!.x + leftCopy!.width).toBeLessThan(frontBox!.x)
+  expect(rightCopy!.x).toBeGreaterThan(frontBox!.x + frontBox!.width)
+  await page.mouse.move(650, 75)
+  await capture("01-当前会话")
+  await right.click()
+  await expect(front).toHaveText(/场景校验/)
+  await expect(left.getByText(rows[1]!.title)).toBeVisible()
+  await expect(right.getByText(rows[0]!.title)).toBeVisible()
+  await expect(page.locator("main h1")).toHaveText(rows[1]!.title)
+  await expect(front).toBeFocused()
+  await expect(card.getByText("点击卡片进入")).toBeVisible()
+  await page.mouse.move(650, 75)
+  await capture("02-预览另一条")
+  await left.click()
+  await expect(front).toHaveText(/碧溪镇/)
+  await front.press("ArrowRight")
+  await expect(front).toHaveText(/场景校验/)
+  await front.press("Enter")
+  await expect(page.locator("main h1")).toHaveText(rows[2]!.title)
+  await expect(card).toHaveCount(0)
+  await toggle.click()
+  await expect(front).toHaveAttribute("aria-current", "page")
+  await capture("03-切换已完成")
+
+  await toggle.press("Escape")
+  await go(3)
+  await toggle.click()
+  await expect(front).toHaveText(/下一章/)
+  await expect(card.locator("[data-fan-side]")).toHaveCount(2)
+  await expect(card.getByText("4 / 4")).toBeVisible()
+  await expect(card.locator("[data-slot=session-fan-list]")).toHaveCount(0)
+  await page.mouse.move(650, 75)
+  await capture("04-四条会话-叠卡")
+  await card.getByRole("button", { name: "全部会话" }).click()
+  await expect(card.locator(".gui-v2-session-tab")).toHaveCount(4)
+  await page.mouse.move(650, 75)
+  await capture("05-四条会话-全部列表")
+  await card.getByRole("button", { name: "返回叠卡" }).click()
+  await expect(front).toHaveText(/下一章/)
+  await page.setViewportSize({ width: 420, height: 760 })
+  await expect(card).toBeInViewport({ ratio: 1 })
+  await card.getByRole("button", { name: "全部会话" }).click()
+  await card.locator(`[data-session-tab="${rows[0]!.id}"] a`).click()
+  await expect(page.locator("main h1")).toHaveText(rows[0]!.title)
+})
