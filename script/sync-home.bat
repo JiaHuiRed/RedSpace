@@ -16,24 +16,32 @@ rem hub injector: merge template into ~/.redcode/redcode.jsonc (user keys preser
 call bun run script/merge-home-config.ts
 if errorlevel 1 exit /b 1
 
-rem global skill: home/.redcode/skill is the WORKING SOURCE OF TRUTH (personas write skills there,
-rem tracked by the private repo). Repo staging only SEEDS skills MISSING in home - never wipe,
-rem never overwrite - so local/private edits are never clobbered by an older repo copy on rebuild.
+rem global skills: 261208 authority splits by name. The 13 built-in skills moved to this
+rem repo's seed (the private repo no longer tracks them), so for those names home is a build
+rem artifact: mirror every seed skill directory over its home counterpart, including files
+rem deleted from seed. Skills that live only in home (bump-version, config-edit, new-project,
+rem officecli, redgd, run-redcode, technical-documentation) are untouched. Edit a built-in
+rem skill in seed and run this script; editing the home copy loses on the next build.
 if not exist "%USERPROFILE%\.redcode\skill" mkdir "%USERPROFILE%\.redcode\skill" >nul 2>&1
 if errorlevel 1 exit /b 1
-if exist "seed\skill" for /d %%S in (seed\skill\*) do if not exist "%USERPROFILE%\.redcode\skill\%%~nxS" (
-  xcopy /e /i /q /y "%%S" "%USERPROFILE%\.redcode\skill\%%~nxS\" >nul
-  if errorlevel 1 exit /b 1
+if exist "seed\skill" (
+  for /d %%S in (seed\skill\*) do (
+    robocopy "%%S" "%USERPROFILE%\.redcode\skill\%%~nxS" /MIR /NFL /NDL /NJH /NJS /NP >nul
+    rem robocopy exit codes 0-7 are success, 8+ is failure.
+    if errorlevel 8 exit /b 1
+  )
 )
 
-rem global commands: repo staging -> ~/.redcode/command (engine scans .redcode only)
-rem Seed-only: copy each file only if it does NOT already exist in home.
-rem Private-repo edits (persona commands etc.) are never overwritten.
+rem global commands: seed\command is the source of truth for the 12 built-in commands
+rem (261208, same split as skills). Copy each seed file over its home copy on every run.
+rem Files that exist only in home (private commands) are kept, never deleted.
 if not exist "%USERPROFILE%\.redcode\command" mkdir "%USERPROFILE%\.redcode\command" >nul 2>&1
 if errorlevel 1 exit /b 1
-if exist "seed\command" for %%F in (seed\command\*) do if not exist "%USERPROFILE%\.redcode\command\%%~nxF" (
-  copy /y "%%F" "%USERPROFILE%\.redcode\command\%%~nxF" >nul
-  if errorlevel 1 exit /b 1
+if exist "seed\command" (
+  for %%F in (seed\command\*) do (
+    copy /y "%%F" "%USERPROFILE%\.redcode\command\%%~nxF" >nul
+    if errorlevel 1 exit /b 1
+  )
 )
 
 rem global native tools: repo staging -> ~/.redcode/tool (engine scans {tool,tools}/*.{js,ts}).
