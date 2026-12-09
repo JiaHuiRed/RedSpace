@@ -295,11 +295,6 @@
   width: auto;
   min-width: 0;
 }
-.gui-v2-settings-sounds {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .gui-v2-settings-hint {
   margin: 0;
   color: var(--v2-text-text-muted);
@@ -318,18 +313,26 @@
 .gui-v2-settings-note[data-tone="ok"] {
   color: var(--v2-state-fg-success);
 }
+/* 行内操作：与图标按钮同一档中性色，悬停才提亮并加下划线。
+   不用 --v2-workbench-action（= state-fg-info 蓝），蓝字与这套 UI 的红品牌色相冲。 */
 .gui-v2-settings-link {
   padding: 2px 4px;
   border: none;
   border-radius: var(--v2-radius-badge);
   background: none;
-  color: var(--v2-workbench-action);
+  color: var(--v2-text-text-muted);
   font: inherit;
   font-size: var(--v2-type-secondary);
   cursor: pointer;
 }
-.gui-v2-settings-link:hover {
+.gui-v2-settings-link:hover:not(:disabled) {
+  color: var(--v2-text-text-base);
   text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.gui-v2-settings-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .gui-v2-settings-icon-button {
   display: inline-grid;
@@ -540,6 +543,12 @@
   overflow: hidden;
 }
 
+/* 执行模式有十几个：限高内滚，别把权限、Shell、MCP 挤出首屏。 */
+.gui-v2-settings-group[data-group="agents"] .gui-v2-settings-rows {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
 .gui-v2-settings-row {
   display: flex;
   align-items: center;
@@ -604,6 +613,95 @@
   font-size: var(--v2-type-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 只读清单：摘要行与设置行同高同重，展开后是次级文本，不与可操作行抢层级。 */
+.gui-v2-settings-inventory > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 15px;
+  background: var(--v2-background-bg-layer-01);
+  cursor: pointer;
+  list-style: none;
+}
+
+/* 数量靠右，箭头紧跟其后：能一眼看出这行可展开。 */
+.gui-v2-settings-inventory > summary .gui-v2-settings-row-value {
+  margin-inline-start: auto;
+}
+
+.gui-v2-settings-inventory > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--v2-text-text-muted);
+  border-bottom: 1.5px solid var(--v2-text-text-muted);
+  rotate: -45deg;
+  transition: rotate 120ms ease;
+}
+
+.gui-v2-settings-inventory[open] > summary::after {
+  rotate: 45deg;
+}
+
+.gui-v2-settings-inventory > summary::-webkit-details-marker {
+  display: none;
+}
+
+.gui-v2-settings-inventory + .gui-v2-settings-inventory {
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-settings-inventory > summary:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.gui-v2-settings-inventory[data-state="failed"] > summary .gui-v2-settings-row-value {
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-settings-inventory-total,
+.gui-v2-settings-inventory-empty {
+  margin: 0;
+  padding: 0 15px 8px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  line-height: 1.5;
+}
+
+.gui-v2-settings-inventory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  margin: 0;
+  padding: 2px 15px 12px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.gui-v2-settings-inventory-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gui-v2-settings-inventory-name {
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.gui-v2-settings-inventory-note {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .gui-v2-settings-button {

@@ -19,6 +19,8 @@ import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
+import { SettingsService } from "./workspace-settings-service"
+import { settingsServiceT } from "./workspace-settings-service.strings"
 import { SettingsKeys } from "./workspace-settings-keys"
 import { SettingsCodePartners, SettingsSouls } from "./workspace-settings-souls"
 import { SettingsFiles } from "./workspace-settings-files"
@@ -32,7 +34,18 @@ import "./workspace-settings.css"
 import "./workspace-settings-catalog.css"
 
 export type WorkspaceSettingsSection =
-  "general" | "appearance" | "providers" | "models" | "code" | "keys" | "souls" | "partners" | "files" | "reminders" | "servers"
+  | "general"
+  | "appearance"
+  | "providers"
+  | "models"
+  | "code"
+  | "keys"
+  | "souls"
+  | "partners"
+  | "files"
+  | "reminders"
+  | "servers"
+  | "service"
 
 const SETTINGS_GROUPS = [
   {
@@ -59,6 +72,7 @@ const SETTINGS_GROUPS = [
     title: "settings.advanced.title",
     items: [
       { value: "code", label: "settings.code.title", icon: "terminal" },
+      { value: "service", label: "settings.service.title", icon: "server" },
       { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
       { value: "reminders", label: "settings.reminders", icon: "bell" },
@@ -82,6 +96,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "appearance" ||
     value === "general" ||
     value === "servers" ||
+    value === "service" ||
     value === "reminders"
   )
     return value
@@ -405,6 +420,10 @@ function SettingsDialog(
     row("code", t("settings.code.permissions"))
     for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
     row("code", t("settings.code.mcp"), "MCP")
+    row("service", settingsServiceT("status.version"), "版本 version")
+    row("service", settingsServiceT("upgrade.label"), "升级 update upgrade")
+    row("service", settingsServiceT("restart.label"), "重启 restart")
+    row("service", settingsServiceT("diagnostics.title"), "诊断 diagnostics lsp formatter")
     row("keys", t("settings.keys.send"), "发送键 回车 enter send keyboard")
     for (const shortcut of workspaceShortcuts) row("keys", t(shortcut.label))
     row("keys", t("settings.keys.commands"), "斜杠 slash")
@@ -593,6 +612,11 @@ function SettingsDialog(
               <Match when={props.section === "code"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
                   {(client) => <SettingsCode client={client} directory={props.directory} />}
+                </Show>
+              </Match>
+              <Match when={props.section === "service"}>
+                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(client) => <SettingsService client={client} directory={props.directory} />}
                 </Show>
               </Match>
               <Match when={props.section === "models"}>
@@ -920,8 +944,7 @@ function SoundsSection() {
   const { sounds } = useSettings()
   const preview = (id: string) => workspaceSettingsActions.playSound(id)
   return (
-    <div class="gui-v2-settings-sounds">
-      <h3>{language.t("settings.general.section.sounds")}</h3>
+    <SettingsGroup title={language.t("settings.general.section.sounds")}>
       <SoundField
         action="settings-sounds-agent"
         title={language.t("settings.general.sounds.agent.title")}
@@ -961,7 +984,7 @@ function SoundsSection() {
         }}
         onNone={() => sounds.setErrorsEnabled(false)}
       />
-    </div>
+    </SettingsGroup>
   )
 }
 
@@ -979,11 +1002,11 @@ function SoundField(props: {
   // a blank select so the row still reflects a valid state.
   const current = () => (props.enabled && SOUND_OPTIONS.some((option) => option.id === props.id) ? props.id : "none")
   return (
-    <label class="gui-v2-settings-field">
-      <span>{props.title}</span>
+    <SettingsRow label={props.title} hint={props.description}>
       <select
         class="gui-v2-settings-select"
         data-action={props.action}
+        aria-label={props.title}
         value={current()}
         onChange={(event) => {
           const id = event.currentTarget.value
@@ -994,8 +1017,7 @@ function SoundField(props: {
         <option value="none">{language.t("sound.option.none")}</option>
         <For each={SOUND_OPTIONS}>{(option) => <option value={option.id}>{language.t(option.label)}</option>}</For>
       </select>
-      <small>{props.description}</small>
-    </label>
+    </SettingsRow>
   )
 }
 

@@ -22,9 +22,15 @@ export function SettingsPanel(props: {
   )
 }
 
-export function SettingsGroup(props: { title?: string; description?: string; children: JSX.Element }) {
+export function SettingsGroup(props: {
+  title?: string
+  description?: string
+  /** 组级 data-* 标记，供样式定位，例如 data-group="agents"。 */
+  item?: Record<string, string>
+  children: JSX.Element
+}) {
   return (
-    <section class="gui-v2-settings-group">
+    <section class="gui-v2-settings-group" {...props.item}>
       <Show when={props.title}>
         {(title) => (
           <header class="gui-v2-settings-group-head">
