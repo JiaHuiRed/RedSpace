@@ -4,6 +4,7 @@ import { createResource, For, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { CompanionCard, CodeSoulCard } from "./companion-cards"
 import { codeSoulRoster } from "./code-soul-roster"
+import { soulRoster } from "./soul-roster"
 import { SettingsPanel } from "./workspace-settings-ui"
 import { t } from "./strings"
 import type { WorkspaceEntry } from "./workspace-sessions"
@@ -75,16 +76,14 @@ export function SettingsSouls(props: { client: OpencodeClient }) {
 // A failed companion lookup can't establish which Souls are Code-eligible.
 export function SettingsCodePartners(props: { client: OpencodeClient }) {
   const [roster, { refetch }] = createResource(
-    () => props.client,
-    async (client) => {
+    () => {
+      const roster = soulRoster(props.client)
+      return { roster, revision: roster.revision() }
+    },
+    async ({ roster }) => {
       try {
-        const options = { throwOnError: true } as const
-        const [souls, companions] = await Promise.all([client.soul.list(options), client.companion.list(options)])
-        if (!souls.data || !companions.data) return { status: "error" } as const
-        return {
-          status: "ready",
-          entries: codeSoulRoster(souls.data, new Set(companions.data.map((companion) => companion.soulID))),
-        } as const
+        const [souls, bound] = await Promise.all([roster.souls.read(), roster.companions.read()])
+        return { status: "ready", entries: codeSoulRoster(souls, bound) } as const
       } catch {
         return { status: "error" } as const
       }

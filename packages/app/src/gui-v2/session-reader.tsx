@@ -56,6 +56,7 @@ import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
+import { soulRoster } from "./soul-roster"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
   newDraftAttemptKey,
@@ -354,18 +355,17 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(() => {
     const id = props.soul
     const client = props.client
-    setBoundSoul(undefined)
-    if (!id || props.mode !== "code" || props.draft) return
-    const request = new AbortController()
-    onCleanup(() => request.abort())
-    void (async () => {
-      try {
-        const { data } = await client.soul.list({ signal: request.signal, throwOnError: true })
-        if (!request.signal.aborted) setBoundSoul(data.find((soul) => soul.id === id))
-      } catch {
-        // An unavailable roster must not prevent reading the session.
-      }
-    })()
+    if (!id || props.mode !== "code" || props.draft) return setBoundSoul(undefined)
+    const roster = soulRoster(client)
+    roster.revision()
+    setBoundSoul(roster.souls.peek()?.find((soul) => soul.id === id))
+    let active = true
+    onCleanup(() => { active = false })
+    void roster.souls.read().then((souls) => {
+      if (active) setBoundSoul(souls.find((soul) => soul.id === id))
+    }, () => {
+      // An unavailable roster must not prevent reading the session.
+    })
   })
   const assistant = createMemo(() => {
     const identity = workspaceAssistant(props.soul, boundSoul())

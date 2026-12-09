@@ -2,6 +2,7 @@
 import { createEffect, createResource, createSignal, createUniqueId, onCleanup, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { workspaceAssistant } from "./workspace-settings-profile"
+import { soulRoster } from "./soul-roster"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
 import { composeCompanionUser, splitCompanionUser } from "@/utils/companion-profile"
 import { introductionState, type IntroductionState } from "@/utils/companion-workspace"
@@ -32,12 +33,14 @@ export function CompanionCreate(props: {
     if (busy()) return
     setBusy(true)
     try {
-      const { data } = await props.client.companion.create(
+      const client = props.client
+      const { data } = await client.companion.create(
         { companionCreateInput: { requestID: requestID() } },
         { throwOnError: true },
       )
       const profile = data?.profile
       if (!profile?.id || !profile.directory) throw new Error(t("companion.create.failed"))
+      soulRoster(client).invalidate()
       if (active) props.onCreated(profile)
     } catch {
       if (active) props.onError(t("companion.create.failed"))

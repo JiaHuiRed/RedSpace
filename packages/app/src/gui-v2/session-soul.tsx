@@ -1,9 +1,9 @@
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, For, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import { codeSoulRoster } from "./code-soul-roster"
+import { soulRoster, type SoulRosterClient } from "./soul-roster"
 import "./session-soul.css"
 
 /**
@@ -39,7 +39,7 @@ export type SessionSoulSummary = {
   description?: string
 }
 
-export type SessionSoulClient = Pick<OpencodeClient, "soul" | "companion">
+export type SessionSoulClient = SoulRosterClient
 
 export type SessionSoulProps = {
   client: SessionSoulClient
@@ -137,20 +137,25 @@ let popupCounter = 0
 export function SessionSoul(props: SessionSoulProps) {
   const copy = COPY[guiV2Locale]
   const popupID = `gui-v2-soul-${++popupCounter}`
+  const locked = () => props.sessionID !== undefined
+  const roster = () => soulRoster(props.client)
+  const cached = (): LoadState | undefined => {
+    const souls = roster().souls.peek()
+    const bound = roster().companions.peek()
+    if (souls && (bound || locked())) return { status: "ready", souls, bound }
+  }
   const [state, setState] = createStore<{
     open: boolean
     load: LoadState
     changeError?: string
-  }>({ open: false, load: { status: "idle" } })
+  }>({ open: false, load: cached() ?? { status: "idle" } })
 
   let root: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
   let popup: HTMLDivElement | undefined
-  let controller: AbortController | undefined
   let loadGeneration = 0
+  let pending = false
   let disposed = false
-
-  const locked = () => props.sessionID !== undefined
 
   function ready() {
     const load = state.load
@@ -190,35 +195,25 @@ export function SessionSoul(props: SessionSoulProps) {
   }
 
   async function load() {
-    if (state.load.status === "loading" || state.load.status === "ready") return
-    controller?.abort()
-    const run = new AbortController()
-    controller = run
+    if (pending) return
+    const scope = roster()
+    if (ready() && scope.souls.fresh() && (locked() || scope.companions.fresh())) return
     const generation = ++loadGeneration
-    setState("load", { status: "loading" })
-    const options = { throwOnError: true as const, signal: run.signal }
+    pending = true
+    if (!ready()) setState("load", { status: "loading" })
 
     try {
-      const [souls, companions] = await Promise.allSettled([
-        props.client.soul.list(options),
-        props.client.companion.list(options),
+      const [souls, bound] = await Promise.all([
+        scope.souls.read(),
+        locked() ? undefined : scope.companions.read(),
       ])
-      if (disposed || run.signal.aborted || generation !== loadGeneration) return
-      if (souls.status === "rejected") return setState("load", { status: "error" })
-      // A locked session only needs summaries. A draft cannot safely filter bound Souls
-      // without the companion list, so that failure is surfaced instead of showing an
-      // identity the server would reject at creation.
-      if (companions.status === "rejected") {
-        return setState("load", locked() ? { status: "ready", souls: souls.value.data } : { status: "error" })
-      }
-      setState("load", {
-        status: "ready",
-        souls: souls.value.data,
-        bound: new Set(companions.value.data.map((profile) => profile.soulID)),
-      })
+      if (disposed || generation !== loadGeneration) return
+      setState("load", { status: "ready", souls, bound })
     } catch {
-      if (disposed || run.signal.aborted || generation !== loadGeneration) return
+      if (disposed || generation !== loadGeneration) return
       setState("load", { status: "error" })
+    } finally {
+      if (generation === loadGeneration) pending = false
     }
   }
 
@@ -230,7 +225,7 @@ export function SessionSoul(props: SessionSoulProps) {
   function toggle() {
     if (state.open) return close(true)
     setState("open", true)
-    if (state.load.status !== "ready") void load()
+    void load()
   }
 
   function optionElements() {
@@ -289,18 +284,14 @@ export function SessionSoul(props: SessionSoulProps) {
 
   createEffect(
     on(
-      () => props.sessionID,
+      [() => props.client, () => props.sessionID, () => roster().revision()],
       () => {
-        controller?.abort()
-        controller = undefined
+        // Cancel this view's interest, not the shared request another picker may need.
         loadGeneration++
-        setState({ open: false, changeError: undefined })
-        if (state.load.status === "loading" || state.load.status === "idle") {
-          setState("load", { status: "idle" })
-          void load()
-        }
+        pending = false
+        setState({ open: false, changeError: undefined, load: cached() ?? { status: "idle" } })
+        void load()
       },
-      { defer: true },
     ),
   )
 
@@ -328,13 +319,8 @@ export function SessionSoul(props: SessionSoulProps) {
     })
   })
 
-  onMount(() => {
-    if (state.load.status === "idle") void load()
-  })
-
   onCleanup(() => {
     disposed = true
-    controller?.abort()
     loadGeneration++
   })
 

@@ -3,6 +3,7 @@ import { createSignal, type JSX } from "solid-js"
 import { render } from "solid-js/web"
 import { SessionSoul, type SessionSoulClient, type SessionSoulSummary } from "./session-soul"
 
+import { soulRoster } from "./soul-roster"
 const souls: SessionSoulSummary[] = [
   { id: "karina", name: "Karina", displayName: "柳智敏", commitPrefix: "Karina", description: "precise and calm" },
   { id: "yuqi", name: "Yuqi", displayName: "宋雨琦", commitPrefix: "Yuqi" },
@@ -378,6 +379,53 @@ test("an unavailable current Soul is called out instead of silently replaced", a
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-unavailable"]'), "unavailable warning")
     expect(view.root.querySelector('[data-soul-id="bound"]')).toBeNull()
     expect(soulRoot(view.root).getAttribute("data-soul-current")).toBe("bound")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("switching away mid-load shares the same request, and a new connection has its own roster", async () => {
+  let finish!: (value: SessionSoulSummary[]) => void
+  const client = fakeClient({ souls: () => new Promise((resolve) => { finish = resolve }) })
+  const first = mount(() => <SessionSoul client={client} current="karina" />)
+  await waitFor(() => client.calls.souls === 1, "first request")
+  first.dispose()
+
+  const second = mount(() => <SessionSoul client={client} current="yuqi" />)
+  const other = fakeClient({ souls: [{ ...souls[1]!, displayName: "Other connection" }] })
+  const isolated = mount(() => <SessionSoul client={other} current="yuqi" />)
+  try {
+    finish(souls)
+    await waitFor(() => trigger(second.root).textContent?.includes("宋雨琦") === true, "shared roster")
+    await waitFor(() => trigger(isolated.root).textContent?.includes("Other connection") === true, "isolated roster")
+    expect(client.calls).toEqual({ souls: 1, companions: 1 })
+    expect(other.calls).toEqual({ souls: 1, companions: 1 })
+  } finally {
+    second.dispose()
+    isolated.dispose()
+  }
+})
+
+test("registry invalidation refreshes companion eligibility without accepting an older response", async () => {
+  let finish!: (value: { soulID: string }[]) => void
+  let first = true
+  const client = fakeClient({
+    companions: () => {
+      if (!first) return Promise.resolve([{ soulID: "karina" }])
+      first = false
+      return new Promise((resolve) => { finish = resolve })
+    },
+  })
+  const view = mount(() => <SessionSoul client={client} current="yuqi" />)
+  try {
+    await waitFor(() => client.calls.companions === 1, "first binding request")
+    soulRoster(client).invalidate()
+    await open(view.root)
+    await waitFor(() => !!option(view.root, "yuqi"), "updated options")
+    expect(option(view.root, "karina")).toBeNull()
+    finish([])
+    await expect(soulRoster(client).companions.read()).resolves.toEqual(new Set(["karina"]))
+    expect(option(view.root, "karina")).toBeNull()
   } finally {
     view.dispose()
   }
