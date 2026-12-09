@@ -26,13 +26,17 @@
 ### 前置要求
 
 - Windows 10/11（其他平台未经测试）
-- Git、Node.js 24 和 [Bun](https://bun.sh) 1.3.14
+- 安装版不需要开发环境；从源码运行需要 Git、Node.js 24 和 [Bun](https://bun.sh) 1.3.14
+
+### 安装版
+
+到 [Releases](https://github.com/JiaHuiRed/RedSpace/releases) 下载 `RedSpace-Setup-<版本>-win-x64.exe` 安装。安装版从安装目录加载公开技能，用户数据与源码构建相互隔离。
 
 ### 克隆并运行
 
 ```bash
-git clone https://github.com/JiaHuiRed/RedCode.git
-cd RedCode
+git clone https://github.com/JiaHuiRed/RedSpace.git
+cd RedSpace
 bun install
 ```
 
@@ -49,7 +53,7 @@ bun install
 
 需要独立的终端程序或桌面安装包时，从仓库根目录选择下面对应的一组命令。
 
-Windows 也可以双击 [TUI 构建脚本](packages/redspace/build.bat)或[桌面打包脚本](packages/desktop/build-and-package.bat)。两者都会先把 `seed/` 中的共享资源同步到 `~/.redcode/`；TUI 脚本还会跳过内嵌 Web UI。如果不希望同步本机配置，使用下面的命令。
+Windows 也可以双击 [TUI 构建脚本](packages/redspace/build.bat)或[桌面打包脚本](packages/desktop/build-and-package.bat)。两者都会先把 `seed/` 中的共享资源同步到 `~/.redcode/`（技能与命令按 seed 镜像覆盖同名文件，见 [9.1](#91-内置-skill)）；TUI 脚本还会跳过内嵌 Web UI。如果不希望同步本机配置，使用下面的命令。
 
 ```bash
 # TUI：单文件 exe（Windows x64），可在没有 Bun 环境的机器上运行
@@ -77,7 +81,7 @@ TUI 的编译产物名为 `redcode.exe`。只复制这个文件时，后面的 C
 4. 加载配置、MCP 服务器与 skill 技能
 5. 启动 TUI/GUI 界面
 
-`seed/command/` 里的 slash 命令不会在启动时自动装载。全新 home 从源码启动后，要用的命令需要手动复制到 `~/.redcode/command/`，见[第 8 节](#8-内置命令)。不要直接运行 `script/sync-home.bat` 来补命令——它还会合并和改写本机配置与其他共享资源。
+`seed/command/` 里的 slash 命令不会在启动时自动装载。要从 seed 同步内置技能与命令，跑 `script/sync-home.bat`：它把 13 个内置技能目录和 12 个命令镜像覆盖到 `~/.redcode/`（seed 是唯一权威），同时合并配置模板并同步脚本；自建技能与私有命令不受影响。它也会覆盖你对同名内置技能或命令的本地修改，改它们请去 `seed/` 改。
 
 界面打开后，如果还没有可用模型，按 [2.1 添加 AI 模型](#21-添加-ai-模型) 配好再发第一条消息。
 
@@ -551,16 +555,7 @@ token、缓存读写与命中率、花费。
 
 命令文件位于 `seed/command/` 和 `~/.redcode/command/`，纯文本，可以自己添加或修改；`/soul`、`/chat`、`/code`、`/new`、`/busy-enter`、`/compact`、`/pending` 是内置入口，不在命令文件里。
 
-全新 home 从源码启动时，`seed/command/` 不会自动生效。按需把要用的文件复制到 `~/.redcode/command/`，重启 RedSpace 后可用（命令配置随实例缓存，同进程新开会话不保证重新读盘）；已有同名命令不要覆盖：
-
-```powershell
-New-Item -ItemType Directory -Force "$HOME\.redcode\command" | Out-Null
-if (-not (Test-Path "$HOME\.redcode\command\goal.md")) {
-  Copy-Item seed\command\goal.md "$HOME\.redcode\command\goal.md"
-}
-```
-
-不要用 `script/sync-home.bat` 来补命令：它还会合并和改写本机配置与其他共享资源。
+内置 12 个命令以 `seed/command/` 为唯一权威。`script/sync-home.bat` 会把它们镜像覆盖到 `~/.redcode/command/`，重启 RedSpace 后可用（命令配置随实例缓存，同进程新开会话不保证重新读盘）。私有命令可以放在同一目录，同步不会删除或覆盖它们；要改内置命令，改 `seed/` 下的文件再同步。
 
 ### 8.1 钉住的目标：钉了之后在哪看
 
@@ -608,16 +603,19 @@ Skill 是扩展 AI 行为的机制——本质上是注入给 AI 的指令文件
 | **security-audit**           | 面向代码库、API、CLI 与服务的安全审查和漏洞排查，按请求强度分级执行      | "安全审计""漏洞审查""渗透测试" |
 | **visual-prototype**         | 先做可编辑的 HTML 视觉原型，再按稿实现                                   | "做个 HTML""开个网页""照这份 HTML 做" |
 
-上表中的技能随仓库分发，完整文件在 [seed/skill/](seed/skill/)。首次启动找到种子目录时，程序会把缺少的技能复制到 `~/.redcode/skill/`，不会覆盖已有的同名技能。
+上表中的技能随仓库分发，完整文件在 [seed/skill/](seed/skill/)，seed 是唯一权威。首次启动找到种子目录时，程序会把缺少的技能复制到 `~/.redcode/skill/`；`script/sync-home.bat` 会进一步按 seed 镜像覆盖同名技能目录（包括删除 seed 里已删的文件）。要改这些内置技能，改 `seed/` 下的文件再同步，不要直接改 home 副本。
 
 下面这些只存在于维护者本机的 `~/.redcode/skill/`，**不在仓库里**，克隆的人不会有——举例说明个人库可以怎么扩展（**不是全量清单**，个人库随维护者习惯持续增删）：
 
-| Skill                   | 作用                  | 触发词              |
-| ----------------------- | --------------------- | ------------------- |
-| new-project             | 新项目脚手架          | "新项目""搭个项目"  |
-| bump-version            | 一键升版              | "升版""bump""放版"  |
-| config-edit             | 安全修改 RedCode 配置 | "改配置""加 MCP"    |
-| technical-documentation | 构建与检查技术文档    | "写 README""审文档" |
+| Skill                   | 作用                   | 触发词                |
+| ----------------------- | ---------------------- | --------------------- |
+| new-project             | 新项目脚手架           | "新项目""搭个项目"    |
+| bump-version            | 一键升版               | "升版""bump""放版"    |
+| config-edit             | 安全修改 RedSpace 配置 | "改配置""加 MCP"      |
+| technical-documentation | 构建与检查技术文档     | "写 README""审文档"   |
+| officecli               | Office 文档读写与核验  | "改 Excel""审 PPT"    |
+| redgd                   | 操作 Godot 项目        | "RedGD""Godot 场景"   |
+| run-redcode             | 自举启动与验证         | "跑一下看看"          |
 
 ### 9.2 添加自定义 Skill
 
@@ -659,7 +657,7 @@ seed/                          ~/.redcode/
 ├── scripts/         ← 种子     ├── skill/ command/ agent/
 └── redcode.home.jsonc ← 配置模板 └── data/           ← 会话 DB / 日志 / 快照
 
-（seed/ 是播种源，不是项目配置目录；技能首启播种见第 1 节，其余共享资源由 script/sync-home.bat 同步。
+（seed/ 是播种源，不是项目配置目录；技能首启播种见第 1 节，内置技能与命令随后由 script/sync-home.bat 镜像同步。
 　人格与 MEMORY 模板已内嵌进二进制，见 packages/redspace/src/project/template/）
 ```
 
@@ -690,6 +688,8 @@ temp/
 redcode.local.json
 redcode.local.jsonc
 ```
+
+内置技能与命令以源码仓库 `seed/` 为唯一权威，不要放进个人私仓：`script/sync-home.bat` 会用 seed 镜像覆盖本机副本。自建技能放在 `~/.redcode/skill/` 下，可以按需跟踪。
 
 **第一台电脑**：如果 `~/.redcode/` 还不是 Git 仓库，可以这样开始。下面只选一个你愿意共享的 Soul 作为示例：
 
