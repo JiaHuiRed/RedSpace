@@ -1,7 +1,7 @@
 import type { FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ReviewCode, type ReadingPosition } from "./review-code"
-import type { ReviewComment, ReviewDraft } from "./review-comments"
+import type { ReviewAnchor, ReviewComment, ReviewDraft } from "./review-comments"
 import {
   createContext,
   createEffect,
@@ -42,7 +42,8 @@ export type ProjectPanelProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   embedded?: boolean
-  focusChange?: ReviewComment
+  focusChange?: ReviewAnchor
+  onRestoreReview?: (anchor: ReviewAnchor) => void
   focusFile?: ReviewComment
   restoreFocus?: () => void
 }
@@ -195,7 +196,8 @@ function SessionPatch(
   props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
     path: string
     position: ReadingPosition
-    focus?: ReviewComment
+    focus?: ReviewAnchor
+    restoreReview?: (anchor: ReviewAnchor) => void
   },
 ) {
   const [attempt, setAttempt] = createSignal(0)
@@ -254,6 +256,7 @@ function SessionPatch(
             position={props.position}
             review={props.review}
             focus={props.focus}
+            restoreReview={props.restoreReview}
           />
         )}
       </Match>
@@ -263,7 +266,8 @@ function SessionPatch(
 
 function ChangesView(
   props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
-    focus?: ReviewComment
+    focus?: ReviewAnchor
+    restoreReview?: (anchor: ReviewAnchor) => void
     changes: ChangesState
     position: ReadingPosition
     scope: ChangeScope
@@ -418,6 +422,7 @@ function ChangesView(
                         position={props.position}
                         review={props.review}
                         focus={props.focus}
+                        restoreReview={props.restoreReview}
                       />
                     }
                   >
@@ -429,6 +434,7 @@ function ChangesView(
                       position={props.position}
                       review={props.review}
                       focus={props.focus}
+                      restoreReview={props.restoreReview}
                     />
                   </Show>
                 </>
@@ -461,7 +467,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   let fileSeq = 0
   let changesSeq = 0
   let vcsSeq = 0
-  const [focus, setFocus] = createSignal<ReviewComment>()
+  const [focus, setFocus] = createSignal<ReviewAnchor>()
   const filePosition = { top: 0, page: 0 }
   const diffPosition: ReadingPosition = { top: 0, page: 0 }
 
@@ -626,7 +632,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (state.file.path !== note.path || state.file.status === "idle" || state.file.status === "error") readFile(note.path)
   }))
 
-  function openReview(note?: ReviewComment) {
+  function openReview(note?: ReviewAnchor) {
     if (disposed || files() || note?.source === "file") return
     if (note) {
       setFocus({ ...note })
@@ -802,6 +808,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 sessionID={props.sessionID}
                 review={props.review}
                 focus={focus()}
+                restoreReview={(anchor) => props.onRestoreReview ? props.onRestoreReview(anchor) : openReview(anchor)}
                 changes={state.changes}
                 position={diffPosition}
                 scope={state.scope}

@@ -8,6 +8,7 @@ export type SourceLocation = { path: string; line: number; column: number }
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
   file?(directory: string, path: string, line?: number): void
+  openReviewSource?(directory: string, target: SourceLocation & { lineText: string }, restore: () => void): void
   navigate?(directory: string, target: SourceLocation, origin: SourceLocation): void
   child(target: ChildTarget): void
   isOpen?: () => boolean

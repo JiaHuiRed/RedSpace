@@ -1,5 +1,5 @@
 import type { ReviewRevision } from "@/utils/comment-note"
-import { PREVIEW_LIMIT, type ReviewComment } from "./review-comments"
+import { PREVIEW_LIMIT, type ReviewAnchor } from "./review-comments"
 
 export const PAGE_LINES = 400
 export type ReviewSide = ReviewRevision["side"]
@@ -99,7 +99,7 @@ export function indexReviewLines(content: string, diff: boolean) {
     }
     return text
   }
-  function locate(note: Pick<ReviewComment, "side" | "start" | "end" | "preview">) {
+  function locate(note: Pick<ReviewAnchor, "side" | "start" | "end" | "preview">) {
     const firstPage = find(note.start, note.side)
     if (firstPage < 0) return -1
     const lastPage = note.start === note.end ? firstPage : find(note.end, note.side)

@@ -41,7 +41,8 @@ type Pane =
   | { kind: "webqa" }
   | { kind: "flight" }
   | { kind: "background" }
-type FilePane = { kind: "file"; directory: string; path: string; line?: number; column?: number }
+type FilePane = { kind: "file"; directory: string; path: string; line?: number; column?: number; expectedLine?: string }
+type BackTarget = FilePane | { kind: "review"; restore: () => void; previous?: Pane }
 
 const labels = {
   en: {
@@ -101,7 +102,7 @@ export function WorkspaceSplit(props: {
   preserve(change: () => void): void
 }) {
   const [pane, setPane] = createSignal<Pane>()
-  const [back, setBack] = createSignal<FilePane[]>([])
+  const [back, setBack] = createSignal<BackTarget[]>([])
   const [share, setShare] = createSignal(0.48)
   const [size, setSize] = createSignal({ width: 1000, height: 700 })
   const stacked = () => size().width <= 740
@@ -128,7 +129,7 @@ export function WorkspaceSplit(props: {
   const dismissalKey = () => JSON.stringify([props.serverKey, props.scope])
   const activeFlight = () => pane()?.kind === "flight"
   const activeBackground = () => pane()?.kind === "background"
-  const show = (value: Pane, history: FilePane[] = []) => {
+  const show = (value: Pane | undefined, history: BackTarget[] = []) => {
     if (!props.client) return
     const focused = document.activeElement
     if (focused instanceof HTMLElement && !aside?.contains(focused)) opener = focused
@@ -137,6 +138,17 @@ export function WorkspaceSplit(props: {
       setPane(value)
     })
   }
+  function goBack() {
+    const target = back().at(-1)
+    if (!target) return
+    if (target.kind === "review") {
+      show(target.previous)
+      target.restore()
+      return
+    }
+    show(target, back().slice(0, -1))
+  }
+  const backLabel = () => navT(back().at(-1)?.kind === "review" ? "backReview" : "back")
   createEffect(on(live.snapshot, (next) => {
     if (!next || (!next.active && !next.jpeg) || dismissed.get(dismissalKey()) === next.run) return
     if (!pane() || activePage()) show({ kind: "webqa" })
@@ -211,6 +223,8 @@ export function WorkspaceSplit(props: {
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
         file: (directory, path, line) => show({ kind: "file", directory, path, line }),
+        openReviewSource: (directory, { path, line, lineText }, restore) =>
+          show({ kind: "file", directory, path, line, expectedLine: lineText }, [{ kind: "review", restore, previous: pane() }]),
         navigate: (directory, target: SourceLocation, origin: SourceLocation) => {
           const current = activeFile()
           const from = { kind: "file" as const, directory, ...origin }
@@ -294,8 +308,8 @@ export function WorkspaceSplit(props: {
                       <small class="gui-v2-source-coordinate">{target.line}:{target.column}</small>
                     </Show>
                     <Show when={back().length}>
-                      <button type="button" class="gui-v2-button gui-v2-source-back" aria-label={navT("back")} data-v2-tooltip={navT("back")}
-                        onClick={() => show(back().at(-1)!, back().slice(0, -1))}>←</button>
+                      <button type="button" class="gui-v2-button gui-v2-source-back" aria-label={backLabel()} data-v2-tooltip={backLabel()}
+                        onClick={goBack}>←</button>
                     </Show>
                     <button
                       type="button"
@@ -308,7 +322,7 @@ export function WorkspaceSplit(props: {
                       <Icon name="close-small" />
                     </button>
                   </header>
-                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} line={target.line} />
+                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
                 </>
               )}
             </Show>

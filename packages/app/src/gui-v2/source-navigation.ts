@@ -13,7 +13,11 @@ type NavigationState = { target: NavigationTarget; status: Status; locations?: r
 const labels = {
   zh: {
     definition: "跳到定义", references: "查找引用", close: "关闭代码导航", back: "返回跳转前",
-    hint: "Ctrl / ⌘ + 点击跳定义；右键可查引用", loading: "语言服务正在查找…",
+    hint: "Ctrl / ⌘ + 点击跳定义；右键可查引用",
+    reviewHint: "从差异打开当前源码，再跳定义或查引用",
+    openSource: "打开当前源码",
+    changedLine: "该差异行已变动，未定位到旧行号。",
+    backReview: "返回原差异", loading: "语言服务正在查找…",
     empty: "当前工作区内没有找到结果", unsupported: "此文件没有可用的语言服务",
     stale: "这行和当前文件不一致。请刷新差异，或在当前文件中查找。",
     unavailable: "暂时无法查询。请确认文件仍在工作区，服务端支持代码导航。",
@@ -21,7 +25,11 @@ const labels = {
   },
   en: {
     definition: "Go to definition", references: "Find references", close: "Close code navigation", back: "Go back",
-    hint: "Ctrl / ⌘ + click for definition; right-click for references", loading: "Looking up symbol…",
+    hint: "Ctrl / ⌘ + click for definition; right-click for references",
+    reviewHint: "Open the current source from a diff before looking up a symbol",
+    openSource: "Open current source",
+    changedLine: "This diff line has changed. The old line number was not used.",
+    backReview: "Back to original diff", loading: "Looking up symbol…",
     empty: "No results in this workspace", unsupported: "No language server available for this file",
     stale: "This line differs from the working copy. Refresh the diff or look it up in the current file.",
     unavailable: "Could not look up this symbol. Check the file and server support.",
@@ -29,7 +37,11 @@ const labels = {
   },
   ja: {
     definition: "定義へ移動", references: "参照を検索", close: "コードナビゲーションを閉じる", back: "移動前に戻る",
-    hint: "Ctrl / ⌘ + クリックで定義へ。右クリックで参照を検索", loading: "シンボルを検索中…",
+    hint: "Ctrl / ⌘ + クリックで定義へ。右クリックで参照を検索",
+    reviewHint: "差分から現在のソースを開いてシンボルを検索",
+    openSource: "現在のソースを開く",
+    changedLine: "差分の行が変更されたため、古い行番号には移動しません。",
+    backReview: "元の差分に戻る", loading: "シンボルを検索中…",
     empty: "このワークスペース内に結果はありません", unsupported: "利用可能な言語サーバーがありません",
     stale: "作業ツリーと行が一致しません。差分を更新するか、現在のファイルから検索してください。",
     unavailable: "検索できませんでした。ファイルとサーバーの対応状況を確認してください。",

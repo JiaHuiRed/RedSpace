@@ -3,13 +3,14 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useCo
 import { Identifier } from "@/utils/id"
 import { projectT, projectWindow } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
-import type { ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
+import type { ReviewAnchor, ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
 import { WorkspaceInspector } from "./workspace-inspector"
-import { codeOffset, createSourceNavigation, navT, targetAt, type NavigationAccess } from "./source-navigation"
+import { codeOffset, createSourceNavigation, navT, targetAt, type NavigationAccess, type NavigationTarget } from "./source-navigation"
 import { createSyntax, SyntaxText, type SyntaxGroup } from "./syntax-code"
 
 export type ReadingPosition = { top: number; page: number }
+type ReviewSelection = { target: NavigationTarget; anchor: ReviewAnchor }
 type Range = { anchor: CodeLine; last: CodeLine; side: ReviewSide }
 
 export function ReviewCode(props: {
@@ -19,28 +20,53 @@ export function ReviewCode(props: {
   position: ReadingPosition
   line?: number
   review?: ReviewDraft
-  focus?: ReviewComment
+  focus?: ReviewAnchor
+  restoreReview?: (anchor: ReviewAnchor) => void
   navigation?: NavigationAccess
 }) {
   const inspector = useContext(WorkspaceInspector)
+  const [reviewSource, setReviewSource] = createSignal<ReviewSelection>()
+  const diff = () => props.source !== "file"
+  const enabled = () => !!props.navigation && (diff()
+    ? !!(inspector?.openReviewSource && props.restoreReview)
+    : !!inspector?.navigate)
   const navigation = createSourceNavigation({
-    access: () => inspector?.navigate ? props.navigation : undefined,
+    access: () => !diff() && enabled() ? props.navigation : undefined,
     path: () => props.path,
     content: () => props.content,
     open: (directory, next, origin) => inspector?.navigate?.(directory, next, origin),
   })
+  function openReviewSource({ target, anchor }: ReviewSelection) {
+    const access = props.navigation
+    const restore = props.restoreReview
+    if (!access || !restore || !inspector?.openReviewSource) return
+    setReviewSource(undefined)
+    inspector.openReviewSource(access.directory, target, () => restore(anchor))
+  }
   function pickSymbol(event: MouseEvent, row: CodeLine, jump: boolean) {
-    if (!props.navigation || !inspector?.navigate || !row.additions) return
+    if (!enabled() || !row.additions) return
     if (jump && (event.button !== 0 || !(event.ctrlKey || event.metaKey))) return
     const offset = codeOffset(event, event.currentTarget as HTMLElement)
     const target = offset === undefined ? undefined : targetAt(props.path, row, diff(), offset)
     if (!target) return
     event.preventDefault()
     event.stopPropagation()
+    // Even a byte-identical line may resolve differently after an import or
+    // declaration elsewhere changes. Never feed snapshot coordinates to LSP.
+    if (diff()) {
+      const selected: ReviewSelection = {
+        target,
+        anchor: { path: target.path, source: props.source, side: "additions", start: target.line, end: target.line,
+          preview: shape().preview(row, row, "additions") },
+      }
+      if (jump) openReviewSource(selected)
+      else setReviewSource(selected)
+      return
+    }
     navigation.select(target)
     if (jump) void navigation.run("definition")
   }
-  const diff = () => props.source !== "file"
+  createEffect(on([() => props.path, () => props.source, () => props.content], () => setReviewSource(undefined), { defer: true }))
   const shape = createMemo(() => indexReviewLines(props.content, diff()))
   const [requestedPage, setPage] = createSignal(props.position.page)
   const page = () => Math.min(requestedPage(), shape().pages - 1)
@@ -89,6 +115,7 @@ export function ReviewCode(props: {
   function goToPage(target: number) {
     const next = Math.min(Math.max(target, 0), shape().pages - 1)
     if (next === page()) return
+    setReviewSource(undefined)
     props.position.page = next
     props.position.top = 0
     setPage(next)
@@ -248,6 +275,23 @@ export function ReviewCode(props: {
           <Show when={props.focus?.preview}>{(value) => <pre class="gui-v2-review-excerpt">{value()}</pre>}</Show>
         </div>
       </Show>
+      <Show when={reviewSource()}>
+        {(target) => (
+          <div class="gui-v2-source-navigation" data-slot="review-source-navigation"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return
+              event.stopPropagation()
+              setReviewSource(undefined)
+            }}>
+            <div class="gui-v2-source-navigation-head">
+              <code>{target().target.symbol}</code>
+              <button type="button" class="gui-v2-button" onClick={() => openReviewSource(target())}>{navT("openSource")}</button>
+              <button type="button" class="gui-v2-button" aria-label={navT("close")} onClick={() => setReviewSource(undefined)}>×</button>
+            </div>
+            <small>{navT("reviewHint")}</small>
+          </div>
+        )}
+      </Show>
       <Show when={navigation.state()}>
         {(state) => (
           <div class="gui-v2-source-navigation" data-slot="source-navigation" onKeyDown={(event) => {
@@ -283,7 +327,7 @@ export function ReviewCode(props: {
       <div
         class="gui-v2-project-pre gui-v2-project-diff gui-v2-syntax"
         data-slot={diff() ? "diff" : "file-text"}
-        aria-description={props.navigation && inspector?.navigate ? navT("hint") : undefined}
+        aria-description={enabled() ? navT(diff() ? "reviewHint" : "hint") : undefined}
         ref={(el) => {
           surface = el
           queueMicrotask(() => {
@@ -315,6 +359,8 @@ export function ReviewCode(props: {
                   class="gui-v2-project-diff-line"
                   data-kind={row.kind}
                   data-selected={selected() || undefined}
+                  data-review-target={diff() && props.focus?.start !== undefined && !missing() &&
+                    row[props.focus.side] === props.focus.start || undefined}
                   data-source-line={diff() ? undefined : row.additions}
                   data-source-target={!diff() && props.line === row.additions || undefined}
                 >

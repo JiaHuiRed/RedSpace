@@ -15,6 +15,8 @@ export type ReviewComment = {
   comment: string
 }
 
+export type ReviewAnchor = Pick<ReviewComment, "path" | "source" | "side" | "start" | "end" | "preview">
+
 export const PREVIEW_LIMIT = 4096
 
 export function readReviewComments(value: unknown): ReviewComment[] {

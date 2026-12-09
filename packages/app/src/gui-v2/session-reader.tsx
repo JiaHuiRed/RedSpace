@@ -34,7 +34,7 @@ import { rewindSuccessor } from "./rewind-window"
 import { RewindConfirm } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
-import { commentContext, createReviewDraft, type ReviewComment } from "./review-comments"
+import { commentContext, createReviewDraft, type ReviewAnchor, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent, type SessionMessageActions } from "./session-content"
 import { ComposerCompletion, type CompletionItem } from "./composer-completion"
@@ -349,7 +349,7 @@ export function SessionReader(props: SessionReaderProps) {
   const reflow = useContext(ReaderReflow)
   const inspector = useContext(WorkspaceInspector)
   const fileReview = useContext(WorkspaceFileReview)
-  const [reviewFocus, setReviewFocus] = createSignal<ReviewComment>()
+  const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
   const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
   createEffect(() => {
     const id = props.soul
@@ -2454,6 +2454,7 @@ export function SessionReader(props: SessionReaderProps) {
                 sessionID={liveSessionID!}
                 review={notes}
                 focusChange={reviewFocus()}
+                onRestoreReview={(anchor) => setReviewFocus({ ...anchor })}
               />
             )}
           />
