@@ -838,7 +838,13 @@ body {
 
 .gui-v2-session-menu-note a {
   display: block;
-  color: var(--v2-state-fg-info);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-session-menu-note a:hover {
+  color: var(--v2-text-text-base);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .gui-v2-session-menu-error {

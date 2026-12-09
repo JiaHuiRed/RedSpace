@@ -246,11 +246,16 @@
   padding: 3px 7px;
   border: none;
   background: transparent;
-  color: var(--v2-state-fg-info);
+  color: var(--v2-text-text-muted);
   font: inherit;
   font-size: var(--v2-type-secondary);
   text-decoration: none;
   cursor: pointer;
+}
+.gui-v2-rail-section-head > a:hover,
+.gui-v2-rail-retry:hover:not(:disabled) {
+  color: var(--v2-text-text-base);
+  text-decoration: underline;
 }
 .gui-v2-rail-projects-more {
   display: flex;

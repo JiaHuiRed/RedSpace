@@ -79,8 +79,12 @@
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: var(--v2-state-fg-info);
+  color: var(--v2-text-text-muted);
+  font: inherit;
+}
+
+.gui-v2-verification-location:hover {
+  color: var(--v2-text-text-base);
   text-decoration: underline;
   text-underline-offset: 2px;
-  font: inherit;
 }

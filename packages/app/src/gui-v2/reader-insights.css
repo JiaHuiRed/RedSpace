@@ -1015,10 +1015,27 @@
   font-weight: 700;
 }
 
+/* 轮末工具数：随整行 summary 走中性色，可展开的提示改由末尾箭头承担，
+   不再用蓝色下划线（与品牌红相冲，且和同行的耗时、费用不在一个层级）。 */
 details[data-component="reader-turn-stats"] [data-slot="turn-tools"] {
-  color: var(--v2-state-fg-info);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: inherit;
+}
+
+details[data-component="reader-turn-stats"] > summary::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 2px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  rotate: -45deg;
+  transition: rotate 120ms ease;
+}
+
+details[data-component="reader-turn-stats"][open] > summary::after {
+  rotate: 45deg;
 }
 
 .reader-turn-tools {

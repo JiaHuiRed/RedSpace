@@ -62,9 +62,11 @@
   transition: border-color 120ms ease;
 }
 
+/* document 是最常见的交付物类型：沿用基础中性强调色，不再用蓝色链接色。
+   （--v2-text-text-link 在 V2 主题里没有定义，旧值只是硬编码的 #7aa2f7。） */
 .gui-v2-turn-deliverable[data-kind="document"],
 .gui-v2-turn-deliverable-compact[data-kind="document"] {
-  --gui-v2-deliverable-accent: var(--v2-text-text-link, #7aa2f7);
+  --gui-v2-deliverable-accent: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverable[data-kind="page"],

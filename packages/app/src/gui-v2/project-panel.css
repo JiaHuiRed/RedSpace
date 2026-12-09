@@ -736,9 +736,13 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--v2-workbench-action);
+  color: var(--v2-text-text-muted);
   text-align: start;
   overflow-wrap: anywhere;
+}
+.gui-v2-review-location:hover {
+  color: var(--v2-text-text-base);
+  text-decoration: underline;
 }
 .gui-v2-review-editor {
   flex: 1 1 100%;

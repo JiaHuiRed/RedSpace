@@ -56,14 +56,16 @@
   font-weight: 600;
 }
 
+/* 正文链接：靠下划线而不是蓝色区分，避免和品牌红抢视觉。 */
 .gui-v2-markdown-prose [data-component="markdown"] a {
-  color: var(--v2-state-fg-info);
-  text-decoration: none;
+  color: var(--v2-text-text-base);
+  text-decoration: underline;
+  text-decoration-color: var(--v2-border-border-base);
+  text-underline-offset: 2px;
 }
 
 .gui-v2-markdown-prose [data-component="markdown"] a:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: currentColor;
 }
 
 .gui-v2-markdown-prose [data-component="markdown"] ul,
@@ -130,8 +132,9 @@
   font-size: var(--v2-type-secondary);
 }
 
+/* 语义色只留给状态：文件路径用中性正文色，避免行内 chip 变成第二种蓝色文字。 */
 .session-reader-text [data-inline-kind="command"] { --inline-fg: var(--syntax-keyword); }
-.session-reader-text [data-inline-kind="file"] { --inline-fg: var(--v2-state-fg-info); }
+.session-reader-text [data-inline-kind="file"] { --inline-fg: var(--v2-text-text-base); }
 .session-reader-text [data-inline-kind="success"] { --inline-fg: var(--v2-state-fg-success); }
 .session-reader-text [data-inline-kind="error"] { --inline-fg: var(--v2-state-fg-danger); }
 .session-reader-text [data-inline-kind="warning"] { --inline-fg: var(--v2-state-fg-warning); }

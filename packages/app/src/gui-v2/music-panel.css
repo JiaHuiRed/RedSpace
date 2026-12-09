@@ -174,7 +174,10 @@
 .music-panel .music-add {
   min-height: 29px;
   padding: 4px 6px;
-  color: var(--v2-workbench-action);
+  color: var(--v2-text-text-muted);
+}
+.music-panel .music-add:hover:not(:disabled) {
+  color: var(--v2-text-text-base);
 }
 .music-queue {
   max-height: min(23vh, 188px);
