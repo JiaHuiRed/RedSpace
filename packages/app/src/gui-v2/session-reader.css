@@ -188,8 +188,30 @@
 .session-reader-row-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+}
+
+/*
+ * 过程块（思考、工具组、单工具）走左侧时间线轨：只给 assistant 行画轨，
+ * 正文保留自己的阅读宽度。Chat 工作区的 assistant 正文本身就是气泡，
+ * 气泡自带内边距，再套一层轨会错位，所以只在非 Chat 下启用。
+ * 轨用伪元素画，不插入 DOM：搜索定位依赖 row-body 的直接子级路径。
+ */
+.gui-v2-main:not([data-workspace="chat"]) .session-reader-row[data-role="assistant"] > .session-reader-row-body {
+  position: relative;
+  padding-inline-start: 18px;
+}
+
+.gui-v2-main:not([data-workspace="chat"])
+  .session-reader-row[data-role="assistant"]
+  > .session-reader-row-body::before {
+  content: "";
+  position: absolute;
+  inset-block: 10px;
+  inset-inline-start: 3px;
+  width: 1px;
+  background: var(--v2-border-border-muted);
 }
 
 /* Role colors are independent of the theme accent and the wallpaper. */
@@ -206,7 +228,13 @@
   max-width: 88%;
 }
 
+/*
+ * Chat 气泡宽度跟随内容：短句缩到文字宽度，长段落仍撑到上限。
+ * max-width 保证 fit-content 不会让多行段落塌成极窄的一列。
+ */
 .gui-v2-main[data-workspace="chat"] .session-reader-row[data-role="assistant"] > .session-reader-row-body {
+  width: fit-content;
+  max-width: 100%;
   padding: 11px 15px;
   border: 1px solid light-dark(#f4c9df, #65435e);
   border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge);
@@ -221,20 +249,31 @@
   white-space: pre-wrap;
 }
 
+/*
+ * 过程块不再是卡片：折叠时只是一行贴着内容宽度的过程行，背景只在 hover 时出现。
+ * 宽度跟随内容（fit-content），短句不再撑满整行；展开后恢复满宽，
+ * 因为展开的正文需要正常的阅读行宽。
+ */
 .session-reader-fold {
-  overflow: hidden;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--v2-radius-control);
+}
+
+.session-reader-fold:has(> .session-reader-fold-body) {
+  width: auto;
 }
 
 .session-reader-toggle {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 7px;
+  min-height: 26px;
+  padding: 3px 8px;
   border: 0;
+  border-radius: var(--v2-radius-control);
   background: none;
   color: inherit;
   font: inherit;
@@ -242,15 +281,28 @@
   cursor: pointer;
 }
 
+/* 时间线节点：折叠态的圆点，展开后由引线接手。 */
+.session-reader-fold::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -15px;
+  inset-block-start: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-text-text-faint);
+}
+
 .session-reader-fold[data-slot="reasoning"] {
   overflow: clip;
 }
 
+/* 展开后标题保持贴顶，滚动正文时仍能看出自己在读哪一块。 */
 .session-reader-fold[data-slot="reasoning"] > button[aria-expanded="true"] {
   position: sticky;
   z-index: 1;
   inset-block-start: 0;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-background-bg-base);
 }
 
 .session-reader-reasoning-preview {
@@ -261,17 +313,33 @@
   white-space: nowrap;
 }
 
-.session-reader-tool-group[data-grouped] {
-  overflow: hidden;
-  border: 1px solid var(--v2-border-border-muted);
-  border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+.session-reader-tool-group {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.session-reader-tool-group:has(.session-reader-fold-body) {
+  width: auto;
+}
+
+.session-reader-tool-group::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -15px;
+  inset-block-start: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v2-text-text-faint);
 }
 
 .session-reader-tool-summary {
   flex-wrap: wrap;
   column-gap: 6px;
   row-gap: 2px;
+  min-height: 26px;
+  padding: 3px 8px;
   color: var(--v2-text-text-muted);
   font-size: var(--v2-type-secondary);
   font-variant-numeric: tabular-nums;
@@ -288,11 +356,24 @@
   font-weight: 600;
 }
 
+/* 组内工具不再各占一个框，靠左轨串起来；只有失败项保留底色。 */
 .session-reader-tool-group[data-grouped] .session-reader-fold {
-  border: 0;
-  border-block-start: 1px solid var(--v2-border-border-muted);
-  border-radius: unset;
-  background: none;
+  width: auto;
+  max-width: none;
+}
+
+.session-reader-tool-group[data-grouped] .session-reader-fold::before {
+  display: none;
+}
+
+.session-reader-tool-items {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.session-reader-fold[data-status="error"] > .gui-v2-tool-head > .session-reader-toggle {
+  background: var(--v2-state-bg-danger);
 }
 
 .session-reader-toggle:hover {
@@ -365,11 +446,53 @@
   transform: rotate(90deg);
 }
 
+/*
+ * 展开态是「过程的细节」，不是结论：无背景、靠左引线挂在轨上、限高后内部滚动，
+ * 展开不再把正文顶出屏幕。
+ */
 .session-reader-fold-body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 0 10px 10px;
+  max-height: min(40vh, 320px);
+  margin-block-start: 2px;
+  padding: 2px 4px 4px 12px;
+  border-inline-start: 2px solid var(--v2-border-border-muted);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 思考正文比结论低一级：更小、更淡、更松。 */
+.session-reader-fold[data-slot="reasoning"] .session-reader-fold-body .session-reader-text {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.7;
+}
+
+.session-reader-fold[data-slot="reasoning"]
+  .session-reader-fold-body
+  .gui-v2-markdown-prose
+  [data-component="markdown"] {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.7;
+}
+
+.session-reader-fold[data-slot="reasoning"]
+  .session-reader-fold-body
+  .gui-v2-markdown-prose
+  [data-component="markdown"]
+  :is(h1, h2, h3, h4, h5, h6, strong) {
+  color: var(--v2-text-text-base);
+  font-size: inherit;
+}
+
+.session-reader-fold[data-slot="reasoning"]
+  .session-reader-fold-body
+  .gui-v2-markdown-prose
+  [data-component="markdown"]
+  p {
+  margin: 0 0 6px;
 }
 
 .session-reader-fold-title {
@@ -587,16 +710,9 @@
   outline-offset: 1px;
 }
 
+/* 过程块已无卡片底色，玻璃态只留给输入区。 */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) {
-    .gui-v2-main[data-reader][data-wallpaper] :is(
-      .session-reader-tool-group[data-grouped],
-      .session-reader-fold:not(.session-reader-tool-group[data-grouped] .session-reader-fold)
-    ) {
-      background: color-mix(in srgb, var(--v2-background-bg-layer-01) 72%, transparent);
-      backdrop-filter: blur(12px) saturate(125%);
-    }
-
     .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer {
       background: color-mix(in srgb, var(--v2-background-bg-layer-02) 78%, transparent);
       backdrop-filter: blur(18px) saturate(120%);
@@ -1218,9 +1334,11 @@
   opacity: 0.55;
 }
 
+/* 队列里的主操作与设置页主按钮一致：靠字重和中性色区分，不用蓝色文字。 */
 .session-reader-queue-actions .gui-v2-button[data-tone="primary"]:not(:disabled) {
-  border-color: var(--v2-workbench-action);
-  color: var(--v2-workbench-action);
+  border-color: var(--v2-border-border-base);
+  color: var(--v2-text-text-base);
+  font-weight: 600;
 }
 
 .session-reader-queue-editor {

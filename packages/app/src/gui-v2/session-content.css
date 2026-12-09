@@ -5,19 +5,20 @@
  */
 
 /* markdown 容器不能继承 .session-reader-text 的 pre-wrap：软换行会变成可见断行。 */
+/* 头像从 60px 收到 22px：每个 assistant step 都会重复一次，大头像会稀释正文焦点。 */
 .gui-v2-byline-avatar {
   display: inline-grid;
   flex: none;
   box-sizing: border-box;
-  width: 60px;
-  height: 60px;
+  width: 22px;
+  height: 22px;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 50%;
   background: var(--v2-workbench-brand-wash, var(--v2-background-bg-layer-02));
   color: var(--v2-workbench-brand, var(--v2-text-text-base));
-  font-size: var(--v2-type-ui);
+  font-size: var(--v2-type-meta);
   font-weight: 600;
   line-height: 1;
 }
@@ -45,7 +46,7 @@ button.gui-v2-byline-avatar {
   margin-inline-end: 5px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-pill);
-  color: var(--v2-state-fg-info);
+  color: var(--v2-text-text-muted);
   background: var(--v2-background-bg-base);
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -53,6 +54,7 @@ button.gui-v2-byline-avatar {
 }
 .gui-v2-tool-open:hover {
   background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
 }
 .gui-v2-tool-open:focus-visible {
   outline: 2px solid var(--v2-border-border-focus);
@@ -66,7 +68,7 @@ button.gui-v2-byline-avatar {
   place-items: center;
   width: 100%;
   height: 100%;
-  font-size: 22px;
+  font-size: var(--v2-type-meta);
 }
 .gui-v2-byline-avatar img {
   width: 100%;
@@ -158,13 +160,17 @@ button.gui-v2-byline-avatar {
   padding: 0 2px;
   border: 0;
   background: none;
-  color: var(--v2-state-fg-info);
+  color: var(--v2-text-text-muted);
   font: inherit;
   font-size: var(--v2-type-meta);
   line-height: 1.5;
+  cursor: pointer;
+}
+
+.session-content-attachment-toggle:hover:not(:disabled) {
+  color: var(--v2-text-text-base);
   text-decoration: underline;
   text-underline-offset: 2px;
-  cursor: pointer;
 }
 
 .session-content-attachment-toggle:disabled {
