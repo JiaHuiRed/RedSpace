@@ -1,0 +1,93 @@
+/*
+ * 工程页新增部分的独立文案：Shell 选择与只读能力清单。
+ * 单独一份是为了支持 {count} 这类参数，全局 strings.ts 的 t() 不接受参数。
+ * 语言取自 strings.ts 导出的 guiV2Locale。
+ */
+import type { GuiV2Locale } from "./strings"
+import { guiV2Locale } from "./strings"
+
+const en = {
+  "shell.title": "Shell",
+  "shell.hint": "The default shell for terminals and the agent's bash tool. Shells are read from this machine.",
+  "shell.system": "System default",
+  "shell.routing": "Agent bash routing",
+  "shell.routing.hint": "Windows only: which shell the agent's bash tool runs in. Your own commands and terminals are unaffected.",
+  "shell.routing.legacy": "Follow the default shell",
+  "shell.routing.git-bash": "Git Bash",
+  "shell.routing.powershell": "PowerShell",
+  "inventory.title": "Available capabilities",
+  "inventory.hint": "Read-only view of what this server currently exposes. Changes are made in the config files.",
+  "inventory.skills": "Skills",
+  "inventory.commands": "Commands",
+  "inventory.tools": "Tools",
+  "inventory.instructions": "Injected instructions",
+  "inventory.count": "{count} items",
+  "inventory.empty": "Nothing here yet.",
+  "inventory.loading": "Loading…",
+  "inventory.failed": "Couldn't read this list.",
+  "inventory.instructions.total": "{bytes} of {budget} used",
+} as const
+
+export type SettingsCodeKey = keyof typeof en
+
+const zh: Record<SettingsCodeKey, string> = {
+  "shell.title": "Shell",
+  "shell.hint": "终端和 agent 的 bash 工具默认使用的 Shell，候选项来自本机。",
+  "shell.system": "跟随系统默认",
+  "shell.routing": "Agent bash 路由",
+  "shell.routing.hint": "仅 Windows：agent 的 bash 工具用哪个 Shell。你自己的命令和终端不受影响。",
+  "shell.routing.legacy": "跟随默认 Shell",
+  "shell.routing.git-bash": "Git Bash",
+  "shell.routing.powershell": "PowerShell",
+  "inventory.title": "当前可用能力",
+  "inventory.hint": "只读展示服务端当前暴露的内容；增删改仍在配置文件里做。",
+  "inventory.skills": "技能",
+  "inventory.commands": "命令",
+  "inventory.tools": "工具",
+  "inventory.instructions": "注入的指令",
+  "inventory.count": "{count} 项",
+  "inventory.empty": "这里还没有内容。",
+  "inventory.loading": "加载中…",
+  "inventory.failed": "没能读取这份清单。",
+  "inventory.instructions.total": "已用 {bytes} / {budget}",
+}
+
+const ja: Record<SettingsCodeKey, string> = {
+  "shell.title": "シェル",
+  "shell.hint": "ターミナルと agent の bash ツールが既定で使うシェル。候補はこのマシンから取得します。",
+  "shell.system": "システムの既定",
+  "shell.routing": "Agent bash のルーティング",
+  "shell.routing.hint": "Windows のみ: agent の bash ツールが使うシェル。ユーザー自身のコマンドとターミナルには影響しません。",
+  "shell.routing.legacy": "既定のシェルに従う",
+  "shell.routing.git-bash": "Git Bash",
+  "shell.routing.powershell": "PowerShell",
+  "inventory.title": "現在使える機能",
+  "inventory.hint": "サーバーが現在公開している内容の読み取り専用表示。変更は設定ファイルで行います。",
+  "inventory.skills": "スキル",
+  "inventory.commands": "コマンド",
+  "inventory.tools": "ツール",
+  "inventory.instructions": "注入される指示",
+  "inventory.count": "{count} 件",
+  "inventory.empty": "まだ何もありません。",
+  "inventory.loading": "読み込み中…",
+  "inventory.failed": "この一覧を読み取れませんでした。",
+  "inventory.instructions.total": "{bytes} / {budget} を使用",
+}
+
+const dictionaries: Record<GuiV2Locale, Record<SettingsCodeKey, string>> = { en, zh, ja }
+
+export function settingsCodeT(key: SettingsCodeKey, params?: Record<string, string | number>) {
+  const template = dictionaries[guiV2Locale][key]
+  if (!params) return template
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`))
+}
+
+// 指令清单的字节数可能是 "Infinity" 等字符串，这里统一成人读得懂的写法。
+export function formatInstructionBytes(value: number | string | undefined) {
+  if (value === undefined) return "—"
+  if (typeof value === "string") return value
+  if (!Number.isFinite(value)) return String(value)
+  if (value < 1024) return `${value} B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`
+}

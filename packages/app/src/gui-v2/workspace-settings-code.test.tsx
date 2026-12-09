@@ -90,3 +90,107 @@ test("a missing key falls back to the star rule", async () => {
   await waitFor(() => select("bash")?.value === "ask")
   expect(select("bash").value).toBe("ask")
 })
+
+// ---- Shell 与只读清单 ----
+
+function fullClient(input: {
+  config?: Record<string, unknown>
+  updates?: unknown[]
+  shells?: Array<{ path: string; name: string; acceptable: boolean }>
+  skills?: Array<{ name: string; description?: string; location: string; content: string }>
+  commands?: Array<{ name: string; template: string; hints: string[] }>
+  tools?: string[]
+  instructions?: unknown
+}) {
+  return {
+    client: {
+      global: {
+        config: {
+          get: async () => ({ data: input.config ?? {} }),
+          update: async (payload: unknown) => {
+            input.updates?.push(payload)
+            return { data: {} }
+          },
+          permissionRemove: async () => ({ data: true }),
+        },
+      },
+      app: {
+        agents: async () => ({ data: [] }),
+        skills: async () => ({ data: input.skills ?? [] }),
+        instructions: async () => ({ data: input.instructions }),
+      },
+      command: { list: async () => ({ data: input.commands ?? [] }) },
+      tool: { ids: async () => ({ data: input.tools ?? [] }) },
+      pty: { shells: async () => ({ data: input.shells ?? [] }) },
+      mcp: { status: async () => ({ data: {} }) },
+    } as unknown as OpencodeClient,
+  }
+}
+
+test("choosing a shell writes only the shell key and keeps unusable shells out", async () => {
+  const updates: unknown[] = []
+  const { client } = fullClient({
+    config: { shell: "" },
+    updates,
+    shells: [
+      { path: "C://Program Files//Git//bin//bash.exe", name: "Git Bash", acceptable: true },
+      { path: "C://broken.exe", name: "Broken", acceptable: false },
+    ],
+  })
+  mount(client)
+
+  await waitFor(() => document.querySelectorAll('[data-shell="default"] option').length === 2)
+  const options = [...document.querySelectorAll<HTMLOptionElement>('[data-shell="default"] option')].map((o) => o.value)
+  expect(options).toEqual(["", "C://Program Files//Git//bin//bash.exe"])
+
+  const select = document.querySelector<HTMLSelectElement>('[data-shell="default"] select')!
+  select.value = "C://Program Files//Git//bin//bash.exe"
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+  await waitFor(() => updates.length === 1)
+  expect(updates[0]).toEqual({ config: { shell: "C://Program Files//Git//bin//bash.exe" } })
+})
+
+test("the capability inventory shows counts and stays collapsed", async () => {
+  const { client } = fullClient({
+    skills: [{ name: "review", description: "Review code", location: "/x", content: "" }],
+    commands: [{ name: "commit", template: "", hints: [] }],
+    tools: ["bash", "read"],
+    instructions: {
+      sources: [{ path: "AGENTS.md", kind: "agents", bytes: 2048, status: "injected" }],
+      totalBytes: 2048,
+      budget: { maxSourceBytes: 1024, maxTotalBytes: 4096 },
+    },
+  })
+  mount(client)
+
+  await waitFor(() => document.querySelectorAll('[data-slot="inventory"][data-state="ready"]').length === 4)
+  const summary = (kind: string) =>
+    document.querySelector(`[data-slot="inventory"][data-kind="${kind}"] > summary`)?.textContent ?? ""
+  expect(summary("skills")).toContain("1")
+  expect(summary("commands")).toContain("1")
+  expect(summary("tools")).toContain("2")
+  expect(summary("instructions")).toContain("1")
+  for (const kind of ["skills", "commands", "tools", "instructions"]) {
+    expect(document.querySelector(`[data-slot="inventory"][data-kind="${kind}"]`)?.hasAttribute("open")).toBe(false)
+  }
+})
+
+test("a server without the inventory endpoints still renders the page", async () => {
+  const client = {
+    global: {
+      config: {
+        get: async () => ({ data: { permission: { edit: "allow" } } }),
+        update: async () => ({ data: {} }),
+        permissionRemove: async () => ({ data: true }),
+      },
+    },
+    app: { agents: async () => ({ data: [] }) },
+    mcp: { status: async () => ({ data: {} }) },
+  } as unknown as OpencodeClient
+
+  mount(client)
+  await waitFor(() => select("edit")?.value === "allow")
+  const failed = [...document.querySelectorAll('[data-slot="inventory"][data-state="failed"]')]
+  expect(failed.length).toBe(4)
+  expect(document.querySelector('[data-shell="default"] select')?.hasAttribute("disabled")).toBe(true)
+})
