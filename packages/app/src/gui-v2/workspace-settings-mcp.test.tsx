@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import type { McpStatus, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { render } from "solid-js/web"
 import type { McpConfigEntry } from "./workspace-settings-mcp"
-import { SettingsMcpGroup } from "./workspace-settings-mcp"
+import { parseMcpCommand, SettingsMcpGroup } from "./workspace-settings-mcp"
 import type { SettingsMcpKey } from "./workspace-settings-mcp.strings"
 import { settingsMcpT } from "./workspace-settings-mcp.strings"
 
@@ -61,6 +61,7 @@ function mount(props: {
   entries?: Array<[string, McpConfigEntry]>
   busy?: boolean
   onToggleConfig?: (name: string, enabled: boolean) => void
+  onConfigChanged?: () => void
 }) {
   cleanups.push(
     render(
@@ -71,6 +72,7 @@ function mount(props: {
           entries={props.entries ?? []}
           busy={props.busy}
           onToggleConfig={props.onToggleConfig ?? (() => {})}
+          onConfigChanged={props.onConfigChanged}
         />
       ),
       document.body,
@@ -247,4 +249,145 @@ test("the config toggle stays separate from the runtime connection", async () =>
   document.querySelector<HTMLButtonElement>('[data-mcp="saved"] [data-action="toggle-mcp"]')!.click()
   expect(toggles).toEqual([["saved", true]])
   expect(fake.calls.some((call) => call.method === "connect" || call.method === "disconnect")).toBe(false)
+})
+
+// ---- 新增 / 删除 / 授权：走独立端点，写的是全局配置 ----
+
+type ManageCall = { method: string; params: unknown }
+
+function manageClient(input: {
+  status: () => Record<string, McpStatus>
+  add?: (params: unknown) => Promise<unknown>
+  remove?: (params: unknown) => Promise<unknown>
+  authenticate?: (params: unknown) => Promise<unknown>
+  clearAuth?: (params: unknown) => Promise<unknown>
+}) {
+  const calls: ManageCall[] = []
+  const client = {
+    mcp: {
+      status: async () => ({ data: input.status() }),
+      connect: async () => ({ data: true }),
+      disconnect: async () => ({ data: true }),
+      add: async (params: unknown) => {
+        calls.push({ method: "add", params })
+        return input.add ? input.add(params) : { data: {} }
+      },
+      remove: async (params: unknown) => {
+        calls.push({ method: "remove", params })
+        return input.remove ? input.remove(params) : { data: true }
+      },
+      auth: {
+        authenticate: async (params: unknown) => {
+          calls.push({ method: "authenticate", params })
+          return input.authenticate ? input.authenticate(params) : { data: { status: "connected" } }
+        },
+        remove: async (params: unknown) => {
+          calls.push({ method: "clearAuth", params })
+          return input.clearAuth ? input.clearAuth(params) : { data: { success: true } }
+        },
+      },
+    },
+  } as unknown as OpencodeClient
+  return { client, calls }
+}
+
+function setInput(action: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(`[data-action="${action}"]`)!
+  input.value = value
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+}
+
+function selectType(value: string) {
+  const select = document.querySelector<HTMLSelectElement>('[data-action="mcp-type"]')!
+  select.value = value
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+}
+
+test("adding a local server posts the parsed command and asks the parent to reread config", async () => {
+  let refreshed = 0
+  const fake = manageClient({ status: () => ({}) })
+  mount({ client: fake.client, onConfigChanged: () => refreshed++ })
+
+  document.querySelector<HTMLButtonElement>('[data-action="add-mcp"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="mcp-form"]'))
+  setInput("mcp-name", "files")
+  setInput("mcp-command", 'npx -y @scope/server-filesystem "C:\\my repo"')
+  document.querySelector<HTMLFormElement>('[data-slot="mcp-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }))
+
+  await waitFor(() => fake.calls.some((call) => call.method === "add"))
+  expect(fake.calls.find((call) => call.method === "add")?.params).toEqual({
+    name: "files",
+    config: { type: "local", command: ["npx", "-y", "@scope/server-filesystem", "C:\\my repo"], enabled: true },
+  })
+  await waitFor(() => refreshed > 0)
+  await waitFor(() => !document.querySelector('[data-slot="mcp-form"]'))
+})
+
+test("a remote server rejects a non-http url before calling add", async () => {
+  const fake = manageClient({ status: () => ({}) })
+  mount({ client: fake.client })
+
+  document.querySelector<HTMLButtonElement>('[data-action="add-mcp"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="mcp-form"]'))
+  setInput("mcp-name", "remote")
+  selectType("remote")
+  setInput("mcp-url", "ftp://example.com")
+  document.querySelector<HTMLFormElement>('[data-slot="mcp-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }))
+
+  await waitFor(() => !!document.querySelector('[data-slot="mcp-form-error"]'))
+  expect(document.querySelector('[data-slot="mcp-form-error"]')?.textContent).toBe(settingsMcpT("form.urlInvalid"))
+  expect(fake.calls.some((call) => call.method === "add")).toBe(false)
+})
+
+test("a duplicate name is refused without calling add", async () => {
+  const fake = manageClient({ status: () => ({ taken: { status: "disabled" } }) })
+  mount({ client: fake.client })
+
+  await waitFor(() => !!row("taken"))
+  document.querySelector<HTMLButtonElement>('[data-action="add-mcp"]')!.click()
+  await waitFor(() => !!document.querySelector('[data-slot="mcp-form"]'))
+  setInput("mcp-name", "taken")
+  setInput("mcp-command", "mcp")
+  document.querySelector<HTMLFormElement>('[data-slot="mcp-form"]')!.dispatchEvent(new Event("submit", { cancelable: true }))
+
+  await waitFor(() => !!document.querySelector('[data-slot="mcp-form-error"]'))
+  expect(document.querySelector('[data-slot="mcp-form-error"]')?.textContent).toBe(settingsMcpT("form.nameTaken"))
+  expect(fake.calls.some((call) => call.method === "add")).toBe(false)
+})
+
+test("deleting a server needs a second click and then calls remove", async () => {
+  let refreshed = 0
+  const fake = manageClient({ status: () => ({ gone: { status: "connected" } }) })
+  mount({ client: fake.client, directory: "C:\\repo", onConfigChanged: () => refreshed++ })
+
+  await waitFor(() => !!row("gone"))
+  document.querySelector<HTMLButtonElement>('[data-mcp="gone"] [data-action="remove-mcp"]')!.click()
+  expect(fake.calls.some((call) => call.method === "remove")).toBe(false)
+
+  document.querySelector<HTMLButtonElement>('[data-mcp="gone"] [data-action="confirm-remove-mcp"]')!.click()
+  await waitFor(() => fake.calls.some((call) => call.method === "remove"))
+  expect(fake.calls.find((call) => call.method === "remove")?.params).toEqual({ name: "gone", directory: "C:\\repo" })
+  await waitFor(() => refreshed > 0)
+})
+
+test("needs_auth offers authorize and a remote server can clear its authorization", async () => {
+  const fake = manageClient({ status: () => ({ locked: { status: "needs_auth" } }) })
+  mount({ client: fake.client, entries: [["locked", { type: "remote", url: "https://example.com/mcp" }]] })
+
+  await waitFor(() => !!document.querySelector('[data-mcp="locked"] [data-action="authenticate-mcp"]'))
+  document.querySelector<HTMLButtonElement>('[data-mcp="locked"] [data-action="authenticate-mcp"]')!.click()
+  await waitFor(() => fake.calls.some((call) => call.method === "authenticate"))
+  expect(fake.calls.find((call) => call.method === "authenticate")?.params).toEqual({ name: "locked" })
+
+  // 授权还在收尾时按钮是禁用的；等它结束再走清除授权的二次确认。
+  await waitFor(() => document.querySelectorAll('[data-action="clear-mcp-auth"]:disabled').length === 0)
+  document.querySelector<HTMLButtonElement>('[data-mcp="locked"] [data-action="clear-mcp-auth"]')!.click()
+  expect(fake.calls.some((call) => call.method === "clearAuth")).toBe(false)
+  document.querySelector<HTMLButtonElement>('[data-mcp="locked"] [data-action="confirm-clear-mcp-auth"]')!.click()
+  await waitFor(() => fake.calls.some((call) => call.method === "clearAuth"))
+})
+
+test("quoted arguments stay one token and empty quotes are dropped", () => {
+  expect(parseMcpCommand('npx -y "my server" \'a b\' ""')).toEqual(["npx", "-y", "my server", "a b"])
+  expect(parseMcpCommand("   ")).toEqual([])
 })

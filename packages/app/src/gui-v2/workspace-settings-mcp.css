@@ -16,3 +16,53 @@
 .gui-v2-settings-row[data-mcp-status="needs_client_registration"] .gui-v2-settings-row-value {
   color: var(--v2-state-fg-danger);
 }
+
+/* 新增表单：与服务器页的表单同一套外框，不另起卡片层级。 */
+.gui-v2-settings-mcp-add {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.gui-v2-settings-mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-settings-mcp-form h3 {
+  margin: 0;
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+}
+
+.gui-v2-settings-mcp-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gui-v2-settings-mcp-wide {
+  grid-column: 1 / -1;
+}
+
+.gui-v2-settings-mcp-form [data-action="mcp-command"],
+.gui-v2-settings-mcp-form [data-action="mcp-url"] {
+  font-family: var(--v2-workbench-font-mono, ui-monospace, monospace);
+}
+
+.gui-v2-settings-mcp-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-settings-mcp-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
