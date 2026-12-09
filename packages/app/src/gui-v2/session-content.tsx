@@ -37,6 +37,7 @@ const local = {
     previewFailed: "Preview unavailable.",
     previewClose: "Close preview",
     profile: "Edit your profile",
+    elapsed: "Elapsed",
     openChild: "Open subagent",
     openHtml: "Preview HTML",
     tools: (n: number) => n === 1 ? "1 tool" : `${n} tools`,
@@ -53,6 +54,7 @@ const local = {
     previewFailed: "无法加载预览。",
     previewClose: "关闭预览",
     profile: "编辑我的头像和显示名",
+    elapsed: "耗时",
     openChild: "查看子代理",
     openHtml: "预览网页",
     tools: (n: number) => `${n} 个工具`,
@@ -69,6 +71,7 @@ const local = {
     previewFailed: "プレビューを読み込めませんでした。",
     previewClose: "プレビューを閉じる",
     profile: "プロフィールを編集",
+    elapsed: "経過時間",
     openChild: "サブエージェントを表示",
     openHtml: "HTML をプレビュー",
     tools: (n: number) => `ツール ${n} 件`,
@@ -202,9 +205,23 @@ function PlainText(props: { text: string; partID?: string }) {
   )
 }
 
-function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: SessionViewState }) {
+function elapsed(start: number | undefined, end: number | undefined) {
+  if (start === undefined || end === undefined) return
+  const ms = end - start
+  if (!Number.isFinite(ms) || ms < 0) return
+  if (ms < 1_000) return `${ms}ms`
+  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 60) return `${minutes}m ${Math.floor(ms / 1_000) % 60}s`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; timingNow?: () => number; view?: SessionViewState }) {
   const { open, toggle } = foldState(props.view, props.part.id, false)
-  const streaming = () => props.streaming && props.part.time.end === undefined
+  const streaming = () => props.streaming && props.part.time?.end === undefined
+  const duration = createMemo(() =>
+    elapsed(props.part.time?.start, props.part.time?.end ?? (streaming() ? props.timingNow?.() : undefined)),
+  )
   const preview = createMemo(() => {
     if (open()) return
     const text = props.part.text.trim()
@@ -217,6 +234,9 @@ function ReasoningFold(props: { part: ReasoningPart; streaming: boolean; view?: 
     <div class="session-reader-fold" data-slot="reasoning">
       <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
         <span class="session-reader-fold-label">{t("reader.reasoning")}</span>
+        <Show when={duration()}>
+          {(value) => <span class="session-reader-elapsed" data-slot="reasoning-elapsed">{value()}</span>}
+        </Show>
         <span class="session-reader-chevron" aria-hidden="true">
           ▸
         </span>
@@ -611,6 +631,7 @@ function ToolFold(props: {
 function PartBlock(props: {
   part: Part
   info: Message
+  timingNow?: () => number
   client: OpencodeClient
   directory: string
   sessionID: string
@@ -661,7 +682,7 @@ function PartBlock(props: {
       )
     }
     case "reasoning":
-      return <ReasoningFold part={part} streaming={streaming(props.info)} view={props.view} />
+      return <ReasoningFold part={part} streaming={streaming(props.info)} timingNow={props.timingNow} view={props.view} />
     case "tool":
       return (
         <ToolFold
@@ -776,6 +797,7 @@ export type SessionMessageActions = {
 
 export type SessionMessageContentProps = {
   row: SessionFeedRow
+  timingNow?: () => number
   client: OpencodeClient
   directory: string
   sessionID: string
@@ -788,6 +810,11 @@ export type SessionMessageContentProps = {
 
 export function SessionMessageContent(props: SessionMessageContentProps) {
   const user = () => props.row.info.role === "user"
+  const duration = createMemo(() => {
+    const message = props.row.info
+    if (message.role !== "assistant") return
+    return elapsed(message.time.created, message.time.completed ?? props.timingNow?.())
+  })
   const name = () =>
     user() ? workspaceProfile.displayName() || t("reader.user") : props.assistant?.name || t("reader.assistant")
   const image = () => (user() ? workspaceProfile.avatar() : props.assistant?.src)
@@ -802,6 +829,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
     <PartBlock
       part={part}
       info={props.row.info}
+      timingNow={props.timingNow}
       client={props.client}
       directory={props.directory}
       sessionID={props.sessionID}
@@ -850,6 +878,11 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             </span>
           </Show>
           <span class="session-reader-role">{name()}</span>
+          <Show when={duration()}>
+            {(value) => (
+              <span class="session-reader-elapsed" data-slot="message-elapsed">{text("elapsed")} {value()}</span>
+            )}
+          </Show>
           <Show when={user()}>
             <button
               type="button"

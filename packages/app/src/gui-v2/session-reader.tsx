@@ -560,6 +560,19 @@ export function SessionReader(props: SessionReaderProps) {
   // 首条消息已确认但下一稿还在上传：等上传落盘再搬进目标会话，避免转路由时丢文件。
   const [pendingRoute, setPendingRoute] = createSignal<PendingDraftRoute | undefined>()
   const [running, setRunning] = createSignal(false)
+  // One clock for the visible live message and its thinking blocks; history uses recorded timestamps.
+  const liveTimedMessage = createMemo(() => {
+    if (!running() || feed.newer) return
+    const message = feed.rows.findLast((row) => row.info.role === "assistant")?.info
+    if (message?.role === "assistant" && message.time.completed === undefined) return message.id
+  })
+  const [timingNow, setTimingNow] = createSignal(Date.now())
+  createEffect(on(liveTimedMessage, (id) => {
+    if (!id) return
+    setTimingNow(Date.now())
+    const timer = setInterval(() => setTimingNow(Date.now()), 1_000)
+    onCleanup(() => clearInterval(timer))
+  }))
   const [stopTarget, setStopTarget] = createSignal<HTMLDivElement>()
   const [interrupting, setInterrupting] = createSignal(false)
   const [stopping, setStopping] = createSignal(false)
@@ -2368,6 +2381,7 @@ export function SessionReader(props: SessionReaderProps) {
                               assistant={assistant()}
                               source={feed.source}
                               actions={messageActions}
+                              timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>
                               {(turn) => <ReaderTurnStats turn={turn()} providers={turnProviders()} primary={latestEnding() === row.info.id} view={view} onTool={jumpToRow} />}

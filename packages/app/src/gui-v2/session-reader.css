@@ -157,6 +157,14 @@
   gap: 8px;
 }
 
+.session-reader-elapsed {
+  flex: none;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .session-reader-usage {
   min-width: 0;
   margin-inline-start: auto;
