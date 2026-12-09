@@ -13,6 +13,7 @@ export const WorkspaceInspector = createContext<{
   file?(directory: string, path: string, line?: number): void
   openReviewSource?(directory: string, target: SourceLocation & { lineText: string }, restore: () => void): void
   navigate?(directory: string, target: SourceLocation, origin: SourceLocation): void
+  construction?(directory: string, sessionID: string): void
   child(target: ChildTarget): void
   isOpen?: () => boolean
   flight?: () => void

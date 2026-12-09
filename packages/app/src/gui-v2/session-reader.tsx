@@ -2503,6 +2503,7 @@ export function SessionReader(props: SessionReaderProps) {
             onSearchHit={locateSearchHit}
             onClearSearch={clearSearchMark}
             reviewRequest={reviewFocus()}
+            onConstruction={inspector?.construction && (() => inspector.construction?.(props.directory, liveSessionID!))}
             renderReview={() => (
               <ProjectPanel
                 kind="changes"

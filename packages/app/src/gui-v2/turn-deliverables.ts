@@ -26,7 +26,7 @@ function kind(path: string): TurnDeliverable["kind"] {
 
 // 只认工作区内的路径：外部文件打不开也不该混进这一轮的成果。保留文件名里的 # % ? 和
 // POSIX 反斜杠，只把 Windows 分隔符规范化后再做目录包含与 .. 越界判定。
-function relativePath(input: unknown, directory: string) {
+export function workspaceRelativePath(input: unknown, directory: string) {
   if (typeof input !== "string" || !input || !directory) return
   const windows = isWindowsRoot(directory)
   const path = windows ? input.replaceAll("\\", "/") : input
@@ -54,11 +54,11 @@ export function collectTurnDeliverables(input: {
   const files = new Map<string, TurnDeliverable>()
   const key = (path: string) => (isWindowsRoot(input.directory) ? path.toLowerCase() : path)
   const remove = (path: unknown) => {
-    const relative = relativePath(path, input.directory)
+    const relative = workspaceRelativePath(path, input.directory)
     if (relative) files.delete(key(relative))
   }
   const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart) => {
-    const relative = relativePath(path, input.directory)
+    const relative = workspaceRelativePath(path, input.directory)
     if (!relative) return
     const previous = files.get(key(relative))
     files.set(key(relative), {

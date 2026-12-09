@@ -1,3 +1,4 @@
+import { constructionLabel } from "./construction-site"
 import type {
   Goal,
   OpencodeClient,
@@ -79,6 +80,7 @@ export type ReaderCapsulesProps = {
   feed?: ReaderFeed
   session?: Session
   busy?: boolean
+  onConstruction?: () => void
   renderReview?: () => JSX.Element
   reviewRequest?: object
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
@@ -1011,6 +1013,12 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 
   const reviewTab = () => (
     <div class="reader-capsule-section reader-capsule-review" data-slot="review-panel">
+      <Show when={props.onConstruction}>
+        <button type="button" class="gui-v2-button" data-action="open-construction" onClick={() => {
+          collapse()
+          props.onConstruction?.()
+        }}>{constructionLabel}</button>
+      </Show>
       <Show
         when={props.renderReview}
         fallback={

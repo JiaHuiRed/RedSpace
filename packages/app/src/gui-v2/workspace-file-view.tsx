@@ -110,7 +110,7 @@ export function FileView(props: {
 
 // Render source as text with the same bounded reader as the project drawer;
 // do not run scripts or ask the OS for a file association on read failure.
-export function WorkspaceFilePreview(props: { client: OpencodeClient; directory: string; path: string; line?: number; expectedLine?: string }) {
+export function WorkspaceFilePreview(props: { client: OpencodeClient; directory: string; path: string; line?: number; expectedLine?: string; forceSource?: boolean }) {
   const [file, setFile] = createSignal<FileState>({ status: "loading", path: props.path })
   const [attempt, setAttempt] = createSignal(0)
   const [showSource, setShowSource] = createSignal(false)
@@ -158,7 +158,7 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
         <p class="gui-v2-project-notice" role="status">{navT("changedLine")}</p>
       </Show>
       <Switch fallback={<FileView file={file()} position={position} line={targetLine()} navigation={{ client: props.client, directory: props.directory }} onRetry={() => setAttempt((n) => n + 1)} />}>
-        <Match when={file().status === "ready" && previewImage.test(props.path)}>
+        <Match when={!props.forceSource && file().status === "ready" && previewImage.test(props.path)}>
           <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
           <Show when={picture()} fallback={<p class="gui-v2-project-state" role="alert">{projectT("file.imageUnavailable")}</p>}>
             {(src) => <div class="gui-v2-file-preview-body" data-slot="file-image">
@@ -166,7 +166,7 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
             </div>}
           </Show>
         </Match>
-        <Match when={markdown() !== undefined}>
+        <Match when={!props.forceSource && markdown() !== undefined}>
           <Show when={!showSource()}>
             <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
           </Show>

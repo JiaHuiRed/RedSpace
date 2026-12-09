@@ -20,6 +20,7 @@ import { createWebQaLive } from "./webqa-live"
 import { WebQaAnnotation, type WebQaNote } from "./webqa-annotation"
 import "./visual-delivery.css"
 import { WorkspaceInspector, type ChildTarget, type SourceLocation } from "./workspace-inspector"
+import { ConstructionSite, constructionLabel } from "./construction-site"
 import { navT } from "./source-navigation"
 import "./workspace-split.css"
 
@@ -41,6 +42,7 @@ type Pane =
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
   | FilePane
   | { kind: "webqa" }
+  | { kind: "construction"; directory: string; sessionID: string }
   | { kind: "flight" }
   | { kind: "background" }
 type FilePane = { kind: "file"; directory: string; path: string; line?: number; column?: number; expectedLine?: string }
@@ -123,6 +125,12 @@ export function WorkspaceSplit(props: {
   const activeFile = () => {
     const value = pane()
     return value?.kind === "file" ? value : undefined
+  }
+  const activeConstruction = () => {
+    const value = pane()
+    const target = props.webQaTarget
+    if (value?.kind === "construction" && value.directory === target?.directory && value.sessionID === target.sessionID)
+      return value
   }
   const activeWebQa = () => pane()?.kind === "webqa"
   const [visualDraft, setVisualDraft] = createSignal<{
@@ -249,6 +257,12 @@ export function WorkspaceSplit(props: {
           const history = current?.directory === directory && current.path === origin.path ? back() : []
           show({ kind: "file", directory, ...target }, [...history.slice(-31), from])
         },
+        construction: (directory, sessionID) => {
+          const target = props.webQaTarget
+          if (!props.eventSource || target?.directory !== directory || target.sessionID !== sessionID) return
+          if (activeConstruction()) close()
+          else show({ kind: "construction", directory, sessionID })
+        },
         child: (target) => show({ kind: "child", ...target }),
         isOpen: () => !!pane(),
         flight: () => show({ kind: "flight" }),
@@ -273,7 +287,7 @@ export function WorkspaceSplit(props: {
                   ? labels.flight
                   : activeBackground()
                     ? labels.background
-                    : activeWebQa() ? labels.webqa : activeFile() ? labels.file : labels.browser
+                    : activeWebQa() ? labels.webqa : activeConstruction() ? constructionLabel : activeFile() ? labels.file : labels.browser
             }
           >
             <ResizeHandle
@@ -342,6 +356,13 @@ export function WorkspaceSplit(props: {
                   </header>
                   <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
                 </>
+              )}
+            </Show>
+            <Show when={props.eventSource} keyed>
+              {(source) => (
+                <Show when={activeConstruction()} keyed>
+                  {(target) => <ConstructionSite source={source} target={target} client={props.client!} close={close} closeLabel={labels.close} />}
+                </Show>
               )}
             </Show>
             <Show when={activeBackground()}>
