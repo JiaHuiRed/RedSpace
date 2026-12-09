@@ -224,7 +224,7 @@ export function V2Terminal(props: {
         <span data-slot="terminal-state" data-phase={phase()}>
           {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
         </span>
-        <span data-slot="terminal-directory" title={directory}>
+        <span data-slot="terminal-directory" data-v2-tooltip={directory}>
           {directory}
         </span>
         <button type="button" data-action="close-terminal" onClick={() => props.onClose()}>

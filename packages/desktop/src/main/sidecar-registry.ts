@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { execFile } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -13,7 +14,7 @@ import { promisify } from "node:util"
 // 261205 Red REDCODE_TEST_HOME 与 core Global / logging 用同一份测试契约：隔离验证
 //   实例的登记文件必须落在专属 home，否则会和正在使用的桌面实例互相覆盖/清理。
 export function sidecarTreeFile() {
-  return path.join(process.env.REDCODE_TEST_HOME ?? os.homedir(), ".redcode", "data", "sidecar-tree.json")
+  return path.join(process.env.REDCODE_TEST_HOME ?? os.homedir(), profileDirectory(), "data", "sidecar-tree.json")
 }
 
 interface Tree {

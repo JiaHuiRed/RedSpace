@@ -133,6 +133,96 @@ export function createV2Tooltip(options: V2TooltipOptions): {
   return { trigger, tooltip }
 }
 
+/**
+ * One tooltip for simple labelled elements in the V2 shell (including portalled
+ * menus). Explicit data attributes keep native titles out of the DOM and avoid
+ * allocating one tooltip controller per item in long lists.
+ */
+export function V2TooltipLayer() {
+  const id = `v2-tooltip-${createUniqueId()}`
+  const [anchor, setAnchor] = createSignal<{ target: HTMLElement; label: string }>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const trigger = (value: EventTarget | null) =>
+    value instanceof Element ? value.closest<HTMLElement>("[data-v2-tooltip]") : null
+
+  const hide = () => {
+    clearTimeout(timer)
+    setAnchor(undefined)
+  }
+
+  const show = (target: HTMLElement, immediate: boolean) => {
+    hide()
+    const open = () => {
+      const label = target.dataset.v2Tooltip?.trim()
+      if (label && target.isConnected) setAnchor({ target, label })
+    }
+    if (immediate) open()
+    else timer = setTimeout(open, 350)
+  }
+
+  onMount(() => {
+    const over = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return
+      const target = trigger(event.target)
+      if (target && target !== trigger(event.relatedTarget)) show(target, false)
+    }
+    const out = (event: PointerEvent) => {
+      const target = trigger(event.target)
+      if (target && target !== trigger(event.relatedTarget)) hide()
+    }
+    const focus = (event: FocusEvent) => {
+      const target = trigger(event.target)
+      if (target && target.matches(":focus-visible")) show(target, true)
+    }
+    const blur = (event: FocusEvent) => {
+      if (trigger(event.target)) hide()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hide()
+    }
+    const listeners = new AbortController()
+    const options = { capture: true, signal: listeners.signal }
+    document.addEventListener("pointerover", over, options)
+    document.addEventListener("pointerout", out, options)
+    document.addEventListener("pointerdown", hide, options)
+    document.addEventListener("focusin", focus, options)
+    document.addEventListener("focusout", blur, options)
+    document.addEventListener("keydown", escape, options)
+    window.addEventListener("blur", hide, { signal: listeners.signal })
+    onCleanup(() => {
+      listeners.abort()
+      hide()
+    })
+  })
+
+  createEffect(() => {
+    const current = anchor()?.target
+    if (!current) return
+    const ids = () => (current.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)
+    current.setAttribute("aria-describedby", [...ids().filter((value) => value !== id), id].join(" "))
+    // Filters and menu dismissal can remove an anchor without a pointerout.
+    const check = setInterval(() => {
+      if (!current.isConnected || current.dataset.v2Tooltip?.trim() !== anchor()?.label) hide()
+    }, 200)
+    onCleanup(() => {
+      clearInterval(check)
+      const remaining = ids().filter((value) => value !== id)
+      if (remaining.length) current.setAttribute("aria-describedby", remaining.join(" "))
+      else current.removeAttribute("aria-describedby")
+    })
+  })
+
+  return (
+    <Show when={anchor()} keyed>
+      {(current) => (
+        <Portal>
+          <V2TooltipBubble id={id} anchor={current.target} placement="top" label={() => current.label} />
+        </Portal>
+      )}
+    </Show>
+  )
+}
+
 function V2TooltipBubble(props: {
   id: string
   anchor: HTMLElement
@@ -144,9 +234,10 @@ function V2TooltipBubble(props: {
   const update = () => {
     if (!bubble || !props.anchor.isConnected) return
     const rect = props.anchor.getBoundingClientRect()
-    const width = bubble.getBoundingClientRect().width
+    const { width, height } = bubble.getBoundingClientRect()
     // 左栏这类贴边触发器只能往右弹，否则气泡会盖住下面一整列。
-    if (props.placement === "right") {
+    if (props.placement === "right" && rect.right + width + 8 <= window.innerWidth) {
+      bubble.dataset.placement = "right"
       bubble.style.left = `${rect.right + 8}px`
       bubble.style.top = `${rect.top + rect.height / 2}px`
       bubble.style.visibility = "visible"
@@ -157,7 +248,9 @@ function V2TooltipBubble(props: {
     // 先按视口夹住横向位置；测试环境拿不到布局宽度时保持原始中心点。
     const x = width ? Math.max(half + 8, Math.min(center, (window.innerWidth || 0) - half - 8)) : center
     bubble.style.left = `${x}px`
-    bubble.style.top = `${props.placement === "top" ? rect.top - 8 : rect.bottom + 8}px`
+    const top = rect.top >= height + 8 && (props.placement !== "bottom" || rect.bottom + height + 8 > window.innerHeight)
+    bubble.dataset.placement = top ? "top" : "bottom"
+    bubble.style.top = `${top ? rect.top - 8 : rect.bottom + 8}px`
     bubble.style.visibility = "visible"
   }
 

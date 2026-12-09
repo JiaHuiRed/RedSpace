@@ -454,7 +454,7 @@ export function WorkspaceSessions(props: {
         </div>
         <Show when={props.mode === "code" ? (session()?.directory ?? draftDirectory()) : undefined} keyed>
           {(directory) => (
-            <p class="gui-v2-subtitle" data-slot="session-directory" title={directory}>
+            <p class="gui-v2-subtitle" data-slot="session-directory" data-v2-tooltip={directory}>
               {directory}
             </p>
           )}

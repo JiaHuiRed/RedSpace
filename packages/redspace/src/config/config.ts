@@ -1,3 +1,5 @@
+import { projectRoot } from "@/project/root"
+import { bundledResources, profileDirectory, profileName } from "@redcode-ai/core/profile"
 import * as Log from "@redcode-ai/core/util/log"
 import { serviceUse } from "@/effect/service-use"
 import path from "path"
@@ -524,6 +526,8 @@ export interface Interface {
   readonly update: (config: Info) => Effect.Effect<void>
   readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly removeGlobalMCP: (name: string) => Effect.Effect<{ files: string[] }>
+  // 261208 A07：UI 恢复权限继承要真正删掉覆盖键；REST 传不了 undefined，逐文件处理。
+  readonly removeGlobalPermission: (key: string) => Effect.Effect<{ files: string[] }>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly waitForDependencies: () => Effect.Effect<void>
@@ -534,7 +538,7 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/Con
 export const use = serviceUse(Service)
 
 function globalConfigFile() {
-  const candidates = ["redcode.jsonc", "redcode.json", "config.json"].map((file) => path.join(Global.Path.config, file))
+  const candidates = [`${profileName()}.jsonc`, `${profileName()}.json`, "config.json"].map((file) => path.join(Global.Path.config, file))
   for (const file of candidates) {
     if (existsSync(file)) return file
   }
@@ -753,15 +757,15 @@ export const layer = Layer.effect(
         }
       }
       result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "config.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "redcode.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "redcode.jsonc"), env))
+      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, `${profileName()}.json`), env))
+      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, `${profileName()}.jsonc`), env))
       // 260805 Red 机器本地覆盖层。~/.redcode 整体在多台机器间同步（私有仓），但绝对路径、
       // 按显存挑的模型档位这类值天生因机而异，写进同步文件就会两边来回改：这台机改完推上去，
       // 另一台拉下来即报错，改回去又轮到这台报错。本层最后加载 → 优先级最高，且**不**进
       // globalConfigFile() 的候选列表，所以引擎写配置仍落在同步的主文件上，这里只由人手写、
       // 由私仓 gitignore 掉，永不上传。
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "redcode.local.json"), env))
-      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, "redcode.local.jsonc"), env))
+      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, `${profileName()}.local.json`), env))
+      result = mergeConfig(result, yield* loadFile(path.join(Global.Path.config, `${profileName()}.local.jsonc`), env))
 
       const legacy = path.join(Global.Path.config, "config")
       if (existsSync(legacy)) {
@@ -926,12 +930,14 @@ export const layer = Layer.effect(
         }
 
         if (!Flag.REDCODE_DISABLE_PROJECT_CONFIG) {
-          for (const file of yield* ConfigPaths.files("redcode", ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
+          for (const file of yield* ConfigPaths.files(profileName(), ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
             yield* merge(file, yield* loadFile(file, authEnv), "local")
           }
           // Also load from opencode.jsonc / opencode.json for MCP config compatibility
-          for (const file of yield* ConfigPaths.files("opencode", ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
-            yield* merge(file, yield* loadFile(file, authEnv), "local")
+          if (!bundledResources()) {
+            for (const file of yield* ConfigPaths.files("opencode", ctx.directory, ctx.worktree).pipe(Effect.orDie)) {
+              yield* merge(file, yield* loadFile(file, authEnv), "local")
+            }
           }
         }
 
@@ -948,12 +954,12 @@ export const layer = Layer.effect(
         const deps: Fiber.Fiber<void>[] = []
 
         for (const dir of directories) {
-          if (dir.endsWith(".redcode") || dir === Flag.REDCODE_CONFIG_DIR) {
+          if (path.basename(dir) === profileDirectory() || dir === Flag.REDCODE_CONFIG_DIR) {
             // 260805 Red 本地覆盖层必须也列在这里：这个循环对每个 .redcode 目录（含家目录
             // 自身）会把 redcode.json(c) 再读一遍，时序在 loadGlobal 之后。只在 loadGlobal
             // 里加 redcode.local.* 的话，同步层会在这里把本地层重新盖回去（实测：本地层
             // 独有的键生效、同名键失效）。顺序保持"本地在后"，项目级 .redcode 同样适用。
-            for (const file of ["redcode.json", "redcode.jsonc", "redcode.local.json", "redcode.local.jsonc"]) {
+            for (const file of [`${profileName()}.json`, `${profileName()}.jsonc`, `${profileName()}.local.json`, `${profileName()}.local.jsonc`]) {
               const source = path.join(dir, file)
               log.debug(`loading config from ${source}`)
               yield* merge(source, yield* loadFile(source, authEnv))
@@ -1066,7 +1072,7 @@ export const layer = Layer.effect(
 
         const managedDir = ConfigManaged.managedConfigDir()
         if (existsSync(managedDir)) {
-          for (const file of ["redcode.json", "redcode.jsonc"]) {
+          for (const file of [`${profileName()}.json`, `${profileName()}.jsonc`]) {
             const source = path.join(managedDir, file)
             yield* merge(source, yield* loadFile(source), "global")
           }
@@ -1166,8 +1172,10 @@ export const layer = Layer.effect(
     })
 
     const update = Effect.fn("Config.update")(function* (config: Info) {
-      const dir = yield* InstanceState.directory
-      const file = path.join(dir, "config.json")
+      const ctx = yield* InstanceState.context
+      const file = bundledResources()
+        ? path.join(projectRoot(ctx), profileDirectory(), `${profileName()}.json`)
+        : path.join(ctx.directory, "config.json")
       const existing = yield* loadFile(file)
       yield* fs
         .writeFileStringAtomic(file, JSON.stringify(mergeDeep(writable(existing), writable(config)), null, 2))
@@ -1222,6 +1230,31 @@ export const layer = Layer.effect(
     const removeGlobalMCP = Effect.fn("Config.removeGlobalMCP")(function* (name: string) {
       const files: string[] = []
       for (const file of [
+        `${profileName()}.jsonc`,
+        `${profileName()}.json`,
+        "config.json",
+        `${profileName()}.local.jsonc`,
+        `${profileName()}.local.json`,
+      ].map((file) => path.join(Global.Path.config, file))) {
+        if (!existsSync(file)) continue
+        const before = yield* readConfigFile(file)
+        if (!before) continue
+        const parsed = ConfigParse.jsonc(before, file)
+        if (!isRecord(parsed) || !isRecord(parsed.mcp) || !(name in parsed.mcp)) continue
+        const updated = patchJsonc(before, { mcp: { [name]: undefined } })
+        if (updated === before) continue
+        yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
+        files.push(file)
+      }
+      if (files.length > 0) yield* invalidate()
+      return { files }
+    })
+
+    // 261208 A07：权限覆盖可能写在同步层或本地覆盖层；只删除确实定义了该键的文件。
+    // 字符串形态的 permission 是整层覆盖（"*"），没有单键可删，保持原样。
+    const removeGlobalPermission = Effect.fn("Config.removeGlobalPermission")(function* (key: string) {
+      const files: string[] = []
+      for (const file of [
         "redcode.jsonc",
         "redcode.json",
         "config.json",
@@ -1232,8 +1265,9 @@ export const layer = Layer.effect(
         const before = yield* readConfigFile(file)
         if (!before) continue
         const parsed = ConfigParse.jsonc(before, file)
-        if (!isRecord(parsed) || !isRecord(parsed.mcp) || !(name in parsed.mcp)) continue
-        const updated = patchJsonc(before, { mcp: { [name]: undefined } })
+        if (!isRecord(parsed) || !isRecord(parsed.permission)) continue
+        if (!(key in parsed.permission)) continue
+        const updated = patchJsonc(before, { permission: { [key]: undefined } })
         if (updated === before) continue
         yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
         files.push(file)
@@ -1250,6 +1284,7 @@ export const layer = Layer.effect(
       update,
       updateGlobal,
       removeGlobalMCP,
+      removeGlobalPermission,
       invalidate,
       directories,
       waitForDependencies,

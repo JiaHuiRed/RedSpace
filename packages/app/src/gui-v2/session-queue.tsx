@@ -29,7 +29,7 @@ function preview(row: SessionFeedRow) {
   )
 }
 
-type Action = "send" | "edit" | "withdraw"
+type Action = "edit" | "withdraw"
 
 type QueueState = {
   // 服务端已确认不再等待的消息：事件回流前先摘掉，避免同一条被重复操作。
@@ -93,12 +93,9 @@ export function SessionQueue(props: {
     const params = { sessionID: props.sessionID, messageID: id, directory: props.directory }
     setState({ pending: { id, action }, error: undefined, notice: undefined })
     try {
-      const result =
-        action === "send"
-          ? await props.client.session.deliverQueuedMessage(params, { throwOnError: false })
-          : action === "withdraw"
-            ? await props.client.session.cancelQueuedMessage(params, { throwOnError: false })
-            : await props.client.session.editQueuedMessage({ ...params, text: text ?? "" }, { throwOnError: false })
+      const result = action === "withdraw"
+        ? await props.client.session.cancelQueuedMessage(params, { throwOnError: false })
+        : await props.client.session.editQueuedMessage({ ...params, text: text ?? "" }, { throwOnError: false })
       if (disposed) return
       const status = result.response.status
       if (status === 404) {
@@ -149,7 +146,6 @@ export function SessionQueue(props: {
                 row={row}
                 state={state}
                 handoff={handoff}
-                onSend={() => void run(row.info.id, "send")}
                 onWithdraw={() => void run(row.info.id, "withdraw")}
                 onSave={(text) => void run(row.info.id, "edit", text)}
                 onStartEdit={(text) =>
@@ -177,7 +173,6 @@ function QueueItem(props: {
   row: SessionFeedRow
   state: QueueState
   handoff: (item: HTMLLIElement) => void
-  onSend: () => void
   onWithdraw: () => void
   onStartEdit: (text: string) => void
   onEditInput: (text: string) => void
@@ -221,19 +216,10 @@ function QueueItem(props: {
               <button
                 type="button"
                 class="gui-v2-button"
-                data-action="queue-send"
-                aria-disabled={locked() || undefined}
-                onClick={props.onSend}
-              >
-                {t("reader.queue.sendNow")}
-              </button>
-              <button
-                type="button"
-                class="gui-v2-button"
                 data-action="queue-edit"
                 disabled={!editable()}
                 aria-disabled={locked() || undefined}
-                title={editable() ? undefined : t("reader.queue.textOnly")}
+                data-v2-tooltip={editable() ? undefined : t("reader.queue.textOnly")}
                 onClick={() => !locked() && editable() && props.onStartEdit(editable()!.text)}
               >
                 {t("reader.queue.edit")}

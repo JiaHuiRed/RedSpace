@@ -18,7 +18,7 @@ const channel = (() => {
   return "dev"
 })()
 
-const nodePtyPkg = `@lydell/node-pty-${process.platform}-${process.arch}`
+const nodePtyPkg = `@lydell/node-pty-${process.env.REDSPACE_TARGET_PLATFORM ?? process.platform}-${process.arch}`
 
 // 单一版本来源：标题栏徽章在构建/dev 时由 package.json 自动注入，杜绝 index.html 写死漂移
 const appVersion = require("./package.json").version
@@ -144,6 +144,7 @@ export default defineConfig({
     },
   },
   renderer: {
+    define: { "import.meta.env.REDCODE_CHANNEL": JSON.stringify(channel) },
     plugins: [
       {
         name: "redcode:inject-version",
@@ -157,7 +158,7 @@ export default defineConfig({
     publicDir: "../../../app/public",
     root: "src/renderer",
     build: {
-      sourcemap: true,
+      sourcemap: channel !== "prod" ? true : sentry || process.env.REDSPACE_RENDERER_SOURCEMAPS === "1" ? "hidden" : false,
       rollupOptions: {
         input: {
           v2: "src/renderer/v2.html",

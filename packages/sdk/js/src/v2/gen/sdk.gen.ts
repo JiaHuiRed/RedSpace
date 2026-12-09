@@ -100,6 +100,8 @@ import type {
   GeneratePayload,
   GlobalConfigGetErrors,
   GlobalConfigGetResponses,
+  GlobalConfigPermissionRemoveErrors,
+  GlobalConfigPermissionRemoveResponses,
   GlobalConfigUpdateErrors,
   GlobalConfigUpdateResponses,
   GlobalDisposeErrors,
@@ -651,6 +653,29 @@ export class Config extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Remove permission override
+   *
+   * Delete a single permission override from the global config files (including the local override layer) so the inherited rule applies again.
+   */
+  public permissionRemove<ThrowOnError extends boolean = false>(
+    parameters: {
+      key: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "key" }] }])
+    return (options?.client ?? this.client).delete<
+      GlobalConfigPermissionRemoveResponses,
+      GlobalConfigPermissionRemoveErrors,
+      ThrowOnError
+    >({
+      url: "/global/config/permission/{key}",
+      ...options,
+      ...params,
     })
   }
 }

@@ -105,6 +105,7 @@
   width: 19px;
   height: 19px;
 }
+.gui-v2-rail-control:is([data-action="rail-browser"], [data-action="rail-flight"], [data-action="rail-terminal"])[aria-pressed="true"],
 .gui-v2-rail-control:hover,
 .gui-v2-rail-owner:hover,
 .gui-v2-rail-recents > a:hover {

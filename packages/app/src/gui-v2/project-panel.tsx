@@ -1,8 +1,9 @@
-import type { FileContent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
+import type { FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ReviewCode, type ReadingPosition } from "./review-code"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import {
+  createContext,
   createEffect,
   createMemo,
   createSignal,
@@ -13,37 +14,44 @@ import {
   onCleanup,
   Show,
   Switch,
+  useContext,
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { isHtmlPreviewFile, type HtmlPreviewTarget } from "./html-preview-path"
 import { projectT, type ProjectPanelKey } from "./project-panel.strings"
+import { FileView, type FileState } from "./workspace-file-view"
+import { WorkspaceInspector } from "./workspace-split"
 import { createV2Tooltip } from "./v2-tooltip"
 import "./project-panel.css"
 
+// Sidebar files and the live reader share one draft, keyed to the current session.
+export const WorkspaceFileReview = createContext<{
+  register(sessionID: string, draft: ReviewDraft): () => void
+  locate(sessionID: string, note: ReviewComment): void
+}>()
+
 export type ProjectPanelProps = {
+  kind: "files" | "changes"
   client: OpencodeClient
   directory: string
   sessionID: string
   onPreview?: (target: HtmlPreviewTarget) => void
   review?: ReviewDraft
   registerReview?: (open: (note?: ReviewComment) => void) => void
-  registerReviewToggle?: (toggle: () => void) => void
-  onReviewOpenChange?: (open: boolean) => void
   // 受控开合：外壳把侧栏按钮与面板接到同一个状态；不传时组件自己管。
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  // 外壳把入口放在侧栏时关掉组件自带的开关按钮。
-  showToggle?: boolean
+  embedded?: boolean
+  focusChange?: ReviewComment
+  focusFile?: ReviewComment
+  restoreFocus?: () => void
 }
 
-type Tab = "files" | "changes"
 type ChangeScope = "worktree" | "session" | "branch"
 type FolderState = { status: "loading" | "ready" | "error"; entries: FileNode[] }
-type FileState = { status: "idle" | "loading" | "ready" | "error"; path?: string; content?: FileContent }
 type ChangesState = { status: "idle" | "loading" | "ready" | "error"; items: VcsFileDiff[]; selected?: string }
 type PanelState = {
   open: boolean
-  tab: Tab
   scope: ChangeScope
   expanded: Partial<Record<string, boolean>>
   tree: Partial<Record<string, FolderState>>
@@ -51,8 +59,6 @@ type PanelState = {
   changes: ChangesState
   vcs: VcsInfo | undefined
 }
-
-const TABS: Tab[] = ["files", "changes"]
 
 const STATUS_LABEL: Record<NonNullable<VcsFileDiff["status"]>, ProjectPanelKey> = {
   added: "changes.added",
@@ -185,97 +191,6 @@ function Folder(props: FolderProps) {
   )
 }
 
-function FileView(props: {
-  file: FileState
-  position: ReadingPosition
-  review?: ReviewDraft
-  focus?: ReviewComment
-  onRetry: (path: string) => void
-}) {
-  const content = () => (props.file.status === "ready" ? props.file.content : undefined)
-  const encoded = () => {
-    const value = content()
-    return !!value && (value.type === "binary" || value.encoding === "base64")
-  }
-  return (
-    <>
-      <Show when={props.file.path}>
-        <div class="gui-v2-project-subhead" data-slot="file-head">
-          <code title={props.file.path}>{props.file.path}</code>
-        </div>
-      </Show>
-      <Switch>
-        <Match when={props.file.status === "idle"}>
-          <p class="gui-v2-project-state" data-state="idle">
-            {projectT("file.none")}
-          </p>
-        </Match>
-        <Match when={props.file.status === "loading"}>
-          <p class="gui-v2-project-state" role="status">
-            {projectT("file.loading")}
-          </p>
-        </Match>
-        <Match when={props.file.status === "error"}>
-          <div class="gui-v2-project-state" data-state="error" role="alert">
-            <p>{projectT("file.error")}</p>
-            <button
-              type="button"
-              class="gui-v2-button"
-              data-action="project-panel-retry-file"
-              data-path={props.file.path}
-              onClick={() => props.file.path && props.onRetry(props.file.path)}
-            >
-              {projectT("file.retry")}
-            </button>
-          </div>
-        </Match>
-      </Switch>
-      <Show when={content()} keyed>
-        {(value) => (
-          <Show
-            when={!encoded()}
-            fallback={
-              <p
-                class="gui-v2-project-state"
-                data-slot="file-state"
-                data-state={value.type === "binary" ? "binary" : "encoded"}
-              >
-                {value.type === "binary" ? projectT("file.binary") : projectT("file.encoded")}
-                <Show when={value.mimeType}>
-                  <span class="gui-v2-project-mime">{value.mimeType}</span>
-                </Show>
-              </p>
-            }
-          >
-            <Show when={value.truncated}>
-              <p class="gui-v2-project-notice" data-slot="truncated" role="status">
-                {projectT("file.truncated")}
-              </p>
-            </Show>
-            <Show
-              when={value.content.length > 0}
-              fallback={
-                <p class="gui-v2-project-state" data-slot="file-state" data-state="empty">
-                  {projectT("file.empty")}
-                </p>
-              }
-            >
-              <ReviewCode
-                path={props.file.path!}
-                content={value.content}
-                source="file"
-                position={props.position}
-                review={props.review}
-                focus={props.focus}
-              />
-            </Show>
-          </Show>
-        )}
-      </Show>
-    </>
-  )
-}
-
 function SessionPatch(
   props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
     path: string
@@ -357,6 +272,9 @@ function ChangesView(
     onSelect: (path: string) => void
   },
 ) {
+  const scopeName = `project-change-scope-${createUniqueId()}`
+  const scopes = (): ChangeScope[] => props.hasBranch ? ["worktree", "branch", "session"] : ["worktree", "session"]
+  const activeScope = () => props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
   // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
   const initialLoad = () =>
@@ -364,21 +282,27 @@ function ChangesView(
   return (
     <>
       <div class="gui-v2-project-subhead" data-slot="changes-head">
-        <select
-          aria-label={projectT("changes.source")}
-          data-slot="change-scope"
-          value={props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope}
-          onChange={(event) => {
-            const value = event.currentTarget.value
-            props.onScope(value === "session" ? "session" : value === "branch" ? "branch" : "worktree")
-          }}
-        >
-          <option value="worktree">{projectT("changes.label")}</option>
-          <Show when={props.hasBranch}>
-            <option value="branch">{projectT("changes.branch")}</option>
-          </Show>
-          <option value="session">{projectT("changes.session")}</option>
-        </select>
+        <div class="gui-v2-project-scope" data-slot="change-scope" role="radiogroup" aria-label={projectT("changes.source")}>
+          <For each={scopes()}>
+            {(scope) => (
+              <label data-change-scope={scope}>
+                <input
+                  type="radio"
+                  name={scopeName}
+                  value={scope}
+                  checked={activeScope() === scope}
+                  onChange={(event) => {
+                    if (event.currentTarget.checked && scope !== activeScope()) props.onScope(scope)
+                  }}
+                />
+                <span>
+                  <Icon name={scope === "session" ? "speech-bubble" : scope === "branch" ? "branch" : "folder"} />
+                  {projectT(scope === "session" ? "changes.session" : scope === "branch" ? "changes.branch" : "changes.label")}
+                </span>
+              </label>
+            )}
+          </For>
+        </div>
         <button
           type="button"
           class="gui-v2-project-refresh"
@@ -446,7 +370,7 @@ function ChangesView(
                     aria-current={props.changes.selected === item.file ? "true" : undefined}
                     onClick={() => props.onSelect(item.file)}
                   >
-                    <span class="gui-v2-project-change-path" title={item.file}>
+                    <span class="gui-v2-project-change-path" data-v2-tooltip={item.file}>
                       {item.file}
                     </span>
                     <span class="gui-v2-project-counts" aria-hidden="true">
@@ -470,7 +394,7 @@ function ChangesView(
               {(item) => (
                 <>
                   <div class="gui-v2-project-diffhead">
-                    <code title={item.file}>{item.file}</code>
+                    <code data-v2-tooltip={item.file}>{item.file}</code>
                     <Show when={item.status}>
                       {(status) => (
                         <span class="gui-v2-project-status" data-status={status()}>
@@ -516,10 +440,10 @@ function ChangesView(
 }
 
 export function ProjectPanel(props: ProjectPanelProps) {
-  const bodyID = createUniqueId()
+  const inspector = useContext(WorkspaceInspector)
+  const files = () => props.kind === "files"
   const [state, setState] = createStore<PanelState>({
     open: false,
-    tab: "files",
     scope: "worktree",
     expanded: {},
     tree: {},
@@ -528,8 +452,6 @@ export function ProjectPanel(props: ProjectPanelProps) {
     vcs: undefined,
   })
 
-  let toggleRef: HTMLButtonElement | undefined
-  const tabRefs: Partial<Record<Tab, HTMLButtonElement>> = {}
   // 面板自己拥有全部请求：关闭、切换会话/目录、卸载都 abort；迟到响应再按目标与序号丢弃。
   let controller = new AbortController()
   let disposed = false
@@ -641,7 +563,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("scope", "worktree")
     setState("changes", { status: "idle", items: [], selected: undefined })
     diffPosition.top = diffPosition.page = 0
-    if (state.open && state.tab === "changes") loadChanges()
+    if (state.open && !files()) loadChanges()
   }
 
   // 面板打开时按当前目录取一次 branch/default_branch，决定是否提供分支来源。
@@ -661,8 +583,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
     )
   }
 
-  function loadTab() {
-    if (state.tab === "changes") {
+  function loadPanel() {
+    if (!files()) {
       if (state.changes.status === "idle") loadChanges()
     } else if (!state.tree[""]) {
       loadDir("")
@@ -673,8 +595,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function openPanel() {
     if (state.open) return
     setState("open", true)
-    loadTab()
-    loadVcs()
+    loadPanel()
+    if (!files()) loadVcs()
     props.onOpenChange?.(true)
   }
 
@@ -685,79 +607,51 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setFocus(undefined)
     setState("open", false)
     releaseContent()
-    if (refocus) toggleRef?.focus()
+    if (refocus) props.restoreFocus?.()
     props.onOpenChange?.(false)
   }
 
-  function togglePanel() {
-    if (state.open) closePanel()
-    else openPanel()
-  }
-
-  // 外壳的侧栏按钮改 open 时直接落到这里；组件自己的开关也回写同一份状态，
-  // 两个入口不会各存一份开合。
-  createEffect(() => {
-    const open = props.open
+  createEffect(on(() => props.open, (open) => {
     if (open === undefined || open === state.open) return
     if (open) openPanel()
     else closePanel()
-  })
+  }))
 
-  function selectTab(tab: Tab) {
-    if (state.tab === tab) return
-    setState("tab", tab)
-    if (state.open) loadTab()
-  }
+  createEffect(on(() => props.focusFile, (note) => {
+    if (!files() || !note || note.source !== "file") return
+    setFocus({ ...note })
+    if (!state.open) openPanel()
+    if (state.file.path !== note.path || state.file.status === "idle" || state.file.status === "error") readFile(note.path)
+  }))
 
-  // reader 的 review 胶囊只拿这一个入口：关闭时先开再落到变更页，已开则复用页签切换。
   function openReview(note?: ReviewComment) {
-    if (disposed) return
+    if (disposed || files() || note?.source === "file") return
     if (note) {
       setFocus({ ...note })
-      if (note.source === "file") {
-        if (state.file.path !== note.path) {
-          filePosition.top = filePosition.page = 0
-          setState("file", { path: note.path, status: "idle", content: undefined })
-        }
-        setState("tab", "files")
-        if (!state.open) openPanel()
-        else loadTab()
-        if (state.file.status === "idle" || state.file.status === "error") readFile(note.path)
-        return
-      }
       if (state.scope !== note.source) {
         setState("scope", note.source)
         setState("changes", { status: "idle", items: [], selected: undefined })
       }
       selectChange(note.path)
     }
-    if (!state.open) {
-      setState("tab", "changes")
-      openPanel()
-      return
-    }
-    selectTab("changes")
-    if (state.changes.status === "idle") loadChanges()
+    if (!state.open) openPanel()
+    else if (state.changes.status === "idle") loadChanges()
   }
 
-  function toggleReview() {
-    if (state.open && state.tab === "changes") closePanel()
-    else openReview()
-  }
-  const closeTip = createV2Tooltip({ label: () => projectT("panel.close") })
-  const reviewOpen = createMemo(() => state.open && state.tab === "changes")
-  createEffect(() => props.onReviewOpenChange?.(reviewOpen()))
-  createEffect(() => {
-    props.registerReview?.(openReview)
-    props.registerReviewToggle?.(toggleReview)
-  })
+  createEffect(on(() => props.focusChange, (note) => {
+    if (note) openReview(note)
+  }))
+  const closeLabel = () => projectT(files() ? "panel.close" : "panel.closeReview")
+  const panelLabel = () => projectT(files() ? "panel.open" : "panel.review")
+  const closeTip = createV2Tooltip({ label: closeLabel })
+  createEffect(() => props.registerReview?.(openReview))
+  onCleanup(() => props.registerReview?.(() => {}))
 
-  onCleanup(() => {
-    // 面板在同一会话里先销毁时，把 reader 手里的旧入口换成空函数，迟到调用不再碰已释放状态。
-    props.registerReview?.(() => {})
-    props.registerReviewToggle?.(() => {})
-    props.onReviewOpenChange?.(false)
-  })
+  // 刷新已加载的分支：根目录和所有已展开且加载过的目录重新取，未展开的不动。
+  function refreshTree() {
+    for (const path of Object.keys(state.tree)) loadDir(path)
+    if (!state.tree[""]) loadDir("")
+  }
 
   function toggleDir(path: string) {
     const next = !state.expanded[path]
@@ -774,29 +668,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function onEscape(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !state.open) return
+    if (props.embedded || event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !state.open) return
     event.preventDefault()
     event.stopPropagation()
     closePanel(true)
-  }
-
-  function onTabKey(event: KeyboardEvent) {
-    const index = TABS.indexOf(state.tab)
-    const next =
-      event.key === "ArrowRight"
-        ? (index + 1) % TABS.length
-        : event.key === "ArrowLeft"
-          ? (index + TABS.length - 1) % TABS.length
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? TABS.length - 1
-              : undefined
-    if (next === undefined) return
-    event.preventDefault()
-    const tab = TABS[next]
-    selectTab(tab)
-    tabRefs[tab]?.focus()
   }
 
   createEffect(
@@ -814,8 +689,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
         filePosition.top = filePosition.page = diffPosition.top = 0
         diffPosition.page = 0
         if (state.open) {
-          loadTab()
-          loadVcs()
+          loadPanel()
+          if (!files()) loadVcs()
         }
       },
       { defer: true },
@@ -831,78 +706,50 @@ export function ProjectPanel(props: ProjectPanelProps) {
     <div
       data-component="project-panel-shell"
       data-open={state.open ? "" : undefined}
-      data-sidebar={props.showToggle === false ? "" : undefined}
+      data-sidebar={files() ? "" : undefined}
+      data-embedded={props.embedded ? "" : undefined}
       onKeyDown={onEscape}
     >
-      <Show when={props.showToggle !== false}>
-        <button
-          ref={toggleRef}
-          type="button"
-          class="gui-v2-button gui-v2-project-toggle"
-          data-action="project-panel"
-          aria-expanded={state.open}
-          aria-controls={bodyID}
-          onClick={togglePanel}
-        >
-          {state.open ? projectT("panel.close") : projectT("panel.open")}
-        </button>
-      </Show>
       <Show when={state.open}>
         <section
-          id={bodyID}
           data-component="project-panel"
-          data-tab={state.tab}
+          data-tab={props.kind}
           class="gui-v2-project"
-          aria-label={projectT("panel.label")}
+          aria-label={panelLabel()}
         >
-          <header class="gui-v2-project-head">
-            <h2 class="gui-v2-project-title">{projectT("panel.title")}</h2>
-            <span class="gui-v2-project-dir" title={props.directory}>
-              {props.directory}
-            </span>
-            <button
-              type="button"
-              class="gui-v2-project-close"
-              data-action="project-panel-close"
-              aria-label={projectT("panel.close")}
-              {...closeTip.trigger}
-              onClick={() => closePanel(true)}
-            >
-              <Icon name="close-small" size="small" />
-            </button>
-            {closeTip.tooltip()}
-          </header>
-          <div class="gui-v2-project-tabs" role="tablist" aria-label={projectT("panel.tabs")} onKeyDown={onTabKey}>
-            <For each={TABS}>
-              {(tab) => (
-                <button
-                  ref={(el) => {
-                    tabRefs[tab] = el
-                  }}
-                  type="button"
-                  role="tab"
-                  class="gui-v2-project-tab"
-                  data-action={`project-panel-tab-${tab}`}
-                  id={`${bodyID}-tab-${tab}`}
-                  aria-controls={`${bodyID}-${tab}`}
-                  aria-selected={state.tab === tab}
-                  tabIndex={state.tab === tab ? 0 : -1}
-                  onClick={() => selectTab(tab)}
-                >
-                  {projectT(tab === "files" ? "panel.tab.files" : "panel.tab.changes")}
-                </button>
-              )}
-            </For>
-          </div>
-          <div
-            id={`${bodyID}-files`}
-            role="tabpanel"
-            aria-labelledby={`${bodyID}-tab-files`}
-            hidden={state.tab !== "files"}
-            class="gui-v2-project-pane"
-          >
-            <div class="gui-v2-project-files">
+          <Show when={!props.embedded}>
+            <header class="gui-v2-project-head">
+              <h2 class="gui-v2-project-title">{panelLabel()}</h2>
+              <span class="gui-v2-project-dir" data-v2-tooltip={props.directory}>
+                {props.directory}
+              </span>
+              <button
+                type="button"
+                class="gui-v2-project-close"
+                data-action="project-panel-close"
+                aria-label={closeLabel()}
+                {...closeTip.trigger}
+                onClick={() => closePanel(true)}
+              >
+                <Icon name="close-small" size="small" />
+              </button>
+              {closeTip.tooltip()}
+            </header>
+          </Show>
+          <Show when={files()}>
+            <div class="gui-v2-project-files" data-has-file={state.file.path ? "" : undefined}>
               <nav class="gui-v2-project-tree" aria-label={projectT("files.label")}>
+                <div class="gui-v2-project-subhead" data-slot="files-head">
+                  <button
+                    type="button"
+                    class="gui-v2-project-refresh"
+                    data-action="project-panel-refresh-files"
+                    disabled={state.tree[""]?.status === "loading"}
+                    onClick={() => refreshTree()}
+                  >
+                    {projectT("files.refresh")}
+                  </button>
+                </div>
                 <Folder
                   path=""
                   tree={state.tree}
@@ -914,52 +761,64 @@ export function ProjectPanel(props: ProjectPanelProps) {
                     setFocus(undefined)
                     readFile(path)
                   }}
-                  onPreview={props.onPreview}
+                  onPreview={props.onPreview ?? (inspector && ((target) => inspector.html(props.directory, target)))}
                 />
               </nav>
-              <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>
-                <FileView
-                  file={state.file}
-                  position={filePosition}
-                  onRetry={readFile}
-                  review={props.review}
-                  focus={focus()}
-                />
-              </div>
+              <Show when={state.file.path}>
+                <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>
+                  <button
+                    type="button"
+                    class="gui-v2-project-close-file gui-v2-project-close"
+                    aria-label={projectT("file.close")}
+                    data-v2-tooltip={projectT("file.close")}
+                    data-action="project-panel-close-file"
+                    onClick={() => {
+                      fileSeq++
+                      setFocus(undefined)
+                      setState("file", { status: "idle", path: undefined, content: undefined })
+                    }}
+                  >
+                    <Icon name="close-small" size="small" />
+                  </button>
+                  <FileView
+                    file={state.file}
+                    position={filePosition}
+                    onRetry={readFile}
+                    review={props.review}
+                    focus={focus()}
+                  />
+                </div>
+              </Show>
             </div>
-          </div>
-          <div
-            id={`${bodyID}-changes`}
-            role="tabpanel"
-            aria-labelledby={`${bodyID}-tab-changes`}
-            hidden={state.tab !== "changes"}
-            class="gui-v2-project-pane"
-          >
-            <ChangesView
-              client={props.client}
-              directory={props.directory}
-              sessionID={props.sessionID}
-              review={props.review}
-              focus={focus()}
-              changes={state.changes}
-              position={diffPosition}
-              scope={state.scope}
-              hasBranch={branchAvailable()}
-              onScope={(scope) => {
-                setFocus(undefined)
-                setState("scope", scope)
-                setState("changes", { items: [], selected: undefined })
-                diffPosition.top = 0
-                diffPosition.page = 0
-                loadChanges()
-              }}
-              onRefresh={loadChanges}
-              onSelect={(path) => {
-                setFocus(undefined)
-                selectChange(path)
-              }}
-            />
-          </div>
+          </Show>
+          <Show when={!files()}>
+            <div class="gui-v2-project-pane">
+              <ChangesView
+                client={props.client}
+                directory={props.directory}
+                sessionID={props.sessionID}
+                review={props.review}
+                focus={focus()}
+                changes={state.changes}
+                position={diffPosition}
+                scope={state.scope}
+                hasBranch={branchAvailable()}
+                onScope={(scope) => {
+                  setFocus(undefined)
+                  setState("scope", scope)
+                  setState("changes", { items: [], selected: undefined })
+                  diffPosition.top = 0
+                  diffPosition.page = 0
+                  loadChanges()
+                }}
+                onRefresh={loadChanges}
+                onSelect={(path) => {
+                  setFocus(undefined)
+                  selectChange(path)
+                }}
+              />
+            </div>
+          </Show>
         </section>
       </Show>
     </div>

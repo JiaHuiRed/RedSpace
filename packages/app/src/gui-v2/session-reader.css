@@ -178,15 +178,25 @@
   min-width: 0;
 }
 
-.session-reader-row[data-role="user"] .session-reader-row-body {
+/* Role colors are independent of the theme accent and the wallpaper. */
+.session-reader-row[data-role="user"] > .session-reader-row-body {
   padding: 11px 15px;
-  border: 1px solid var(--v2-border-border-base);
+  border: 1px solid light-dark(#bfdcf2, #3b5572);
   border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge) var(--v2-radius-card);
-  background: var(--v2-background-bg-base);
+  background: light-dark(#e4f2ff, #243750);
 }
-.gui-v2-main[data-reader]:not([data-wallpaper]) .session-reader-row[data-role="user"] .session-reader-row-body {
-  border-color: color-mix(in srgb, var(--v2-workbench-brand) 20%, var(--v2-border-border-muted));
-  background: color-mix(in srgb, var(--v2-workbench-brand) 6%, var(--v2-background-bg-base));
+
+/* Only Chat gives the assistant a bubble. Code keeps the full-width text flow. */
+.gui-v2-main[data-workspace="chat"] .session-reader-window-item > .session-reader-row[data-role="assistant"] {
+  align-self: flex-start;
+  max-width: 88%;
+}
+
+.gui-v2-main[data-workspace="chat"] .session-reader-row[data-role="assistant"] > .session-reader-row-body {
+  padding: 11px 15px;
+  border: 1px solid light-dark(#f4c9df, #65435e);
+  border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge);
+  background: light-dark(#ffe9f3, #452b42);
 }
 
 .session-reader-text {
@@ -508,6 +518,17 @@
   flex-wrap: wrap;
   margin-block-end: 4px;
 }
+.session-reader-compose-tools .session-reader-interrupt {
+  min-height: 34px;
+  border-color: color-mix(in srgb, var(--v2-state-fg-danger) 35%, var(--v2-border-border-base));
+  color: var(--v2-state-fg-danger);
+  font-size: var(--v2-type-secondary);
+}
+
+.session-reader-compose-tools .session-reader-interrupt:not(:disabled):hover {
+  background: color-mix(in srgb, var(--v2-state-fg-danger) 10%, var(--v2-background-bg-base));
+}
+
 .session-reader-compose-tools:empty {
   display: none;
 }

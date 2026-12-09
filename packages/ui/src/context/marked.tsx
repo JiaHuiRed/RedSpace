@@ -173,7 +173,7 @@ export type MarkdownParseOptions = {
 
 export const { use: useMarked, provider: MarkedProvider } = createSimpleContext({
   name: "Marked",
-  init: (props: { deferMedia?: boolean }) => {
+  init: (props: { deferMedia?: boolean; workspaceImageLinks?: boolean }) => {
     const deferMedia = props.deferMedia === true
     // 260802 Red: marked → markdown-it（marked 对长文本 O(n²)，50KB 纯文本 587ms → 1.2ms）
     const md = new MarkdownIt({
@@ -202,7 +202,12 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
         const token = tokens[index]
         const src = token.attrGet("src") ?? ""
         const alt = md.utils.escapeHtml(self.renderInlineAsText(token.children ?? [], options, env))
-        if (!/^https?:\/\//i.test(src)) return alt
+        if (!/^https?:\/\//i.test(src)) {
+          if (props.workspaceImageLinks && /^(?![\\/])[^:#?]+\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(src)) {
+            return `<a href="${md.utils.escapeHtml(src)}" data-workspace-image="true">${alt || md.utils.escapeHtml(src)}</a>`
+          }
+          return alt
+        }
         const url = md.utils.escapeHtml(src)
         return `<a href="${url}" data-image-preview="true" data-image-alt="${alt}">${alt || url}</a>`
       }
@@ -231,6 +236,7 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
 
     return {
       deferMedia,
+      workspaceImageLinks: props.workspaceImageLinks === true,
       async parse(markdown: string, opts?: MarkdownParseOptions): Promise<string> {
         const html = md.render(stripNamespacedTags(markdown))
         const withMath = await renderMathExpressions(html)

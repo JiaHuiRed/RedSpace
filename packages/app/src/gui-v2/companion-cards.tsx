@@ -27,10 +27,24 @@ async function openFolder(directory: string) {
 }
 
 export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceEntry; onOpenChat?: () => void }) {
-  const [details] = createResource(() => props.client.companion.get({ id: props.entry.id }, { throwOnError: true }))
+  const [details, { refetch }] = createResource(
+    () => props.client,
+    async (client) => {
+      try {
+        const result = await client.companion.get({ id: props.entry.id }, { throwOnError: true })
+        return result.data ? ({ status: "ready", data: result.data } as const) : ({ status: "empty" } as const)
+      } catch {
+        return { status: "error" } as const
+      }
+    },
+  )
+  const ready = () => {
+    const result = details()
+    return result?.status === "ready" ? result.data : undefined
+  }
   // 介绍取人设文件的第一段正文；读不到就退回目录里的标识，不编造内容。
   const [soulText] = createResource(
-    () => details()?.data?.paths?.soul,
+    () => ready()?.paths?.soul,
     (path) =>
       props.client.file
         .read({ path }, { throwOnError: true })
@@ -51,8 +65,10 @@ export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceE
       id={props.entry.id}
       title={props.entry.title}
       intro={intro() || props.entry.detail}
-      soulID={details()?.data?.profile.soulID}
-      importedAvatar={details()?.data?.avatar}
+      soulID={ready()?.profile.soulID}
+      importedAvatar={ready()?.avatar}
+      loadFailed={details()?.status === "error"}
+      onRetry={() => void refetch()}
       onOpen={() => openFolder(props.entry.directory)}
       onOpenChat={props.onOpenChat}
     />
@@ -82,6 +98,8 @@ function SoulCard(props: {
   soulID?: string
   soul?: SessionSoulSummary
   importedAvatar?: string
+  loadFailed?: boolean
+  onRetry?: () => void
   onOpen: () => Promise<void>
   onOpenChat?: () => void
 }) {
@@ -155,7 +173,7 @@ function SoulCard(props: {
         data-action="companion-avatar"
         data-empty={resolved() ? undefined : ""}
         aria-label={t("companion.avatar")}
-        title={t("companion.avatar")}
+        data-v2-tooltip={t("companion.avatar")}
         disabled={busy() || !props.soulID}
         onClick={() => avatarInput?.click()}
       >
@@ -178,7 +196,7 @@ function SoulCard(props: {
           class="gui-v2-companion-card-remove"
           data-action="companion-avatar-remove"
           aria-label={companionActionsT("avatar.remove")}
-          title={companionActionsT("avatar.remove")}
+          data-v2-tooltip={companionActionsT("avatar.remove")}
           disabled={busy()}
           onClick={() => void removeAvatar()}
         >
@@ -190,7 +208,7 @@ function SoulCard(props: {
         type="button"
         class="gui-v2-companion-card-main"
         data-action="open-companion-folder"
-        title={t("companion.openFolder")}
+        data-v2-tooltip={t("companion.openFolder")}
         disabled={opening()}
         onClick={() => void open()}
       >
@@ -205,12 +223,26 @@ function SoulCard(props: {
             class="gui-v2-companion-card-chat"
             data-action="open-companion-chat"
             aria-label={t("companion.openChat")}
-            title={t("companion.openChat")}
+            data-v2-tooltip={t("companion.openChat")}
             onClick={() => open()()}
           >
             {t("companion.openChat")}
           </button>
         )}
+      </Show>
+
+      <Show when={props.loadFailed}>
+        <p class="gui-v2-companion-card-error" role="alert">
+          {t("settings.soulCard.detailsFailed")}
+          <button
+            type="button"
+            class="gui-v2-companion-card-retry"
+            data-action="companion-card-retry"
+            onClick={() => props.onRetry?.()}
+          >
+            {t("retry")}
+          </button>
+        </p>
       </Show>
 
       <Show when={error()}>

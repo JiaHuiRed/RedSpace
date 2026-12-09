@@ -88,6 +88,17 @@ export const GlobalApi = HttpApi.make("global").add(
           description: "Update global RedCode configuration settings and preferences.",
         }),
       ),
+      HttpApiEndpoint.delete("configPermissionRemove", `${GlobalPaths.config}/permission/:key`, {
+        params: { key: Schema.String },
+        success: described(Schema.Boolean, "Permission override removed"),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.config.permissionRemove",
+          summary: "Remove permission override",
+          description:
+            "Delete a single permission override from the global config files (including the local override layer) so the inherited rule applies again.",
+        }),
+      ),
       HttpApiEndpoint.get("reminderList", "/global/reminder", {
         success: Schema.Struct({ reminders: Schema.Array(Reminder.State), history: Schema.Array(Reminder.Run) }),
       }).annotate(OpenApi.Identifier, "global.reminder.list"),

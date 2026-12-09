@@ -348,6 +348,15 @@ describe("C 类：DCP turn-nudge 指令复述（260810 G:\Game 实测）", () =>
 })
 
 describe("组合与幂等", () => {
+  test("连续剥离多种标记时按新位置匹配，并保留代码里的示例", () => {
+    const text =
+      "🐟 `[history truncated]`\n<system-reminder>一</system-reminder>保留甲。<reasoning-language>二</reasoning-language>保留乙。[history truncated]收尾。"
+    expect(detect(text)).toEqual({
+      kinds: ["system-reminder", "reasoning-language", "history-truncated"],
+      stripped: "🐟 `[history truncated]`\n保留甲。保留乙。收尾。",
+    })
+  })
+
   test("A 类剥离后，旁边的英文规则清单原样保留", () => {
     const t =
       "<system-reminder>x</system-reminder>\nRules:\n- Do not invent IDs.\n- IDs must exist in the current visible context.\n- Pick startId and endId directly."

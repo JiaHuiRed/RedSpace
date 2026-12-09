@@ -1,3 +1,5 @@
+import { bundledResources } from "@redcode-ai/core/profile"
+import { Global } from "@redcode-ai/core/global"
 import crypto from "crypto"
 import { and, count, or } from "drizzle-orm"
 import { Database } from "@/storage/db"
@@ -296,8 +298,12 @@ export const layer: Layer.Layer<
 
     const scope = yield* Scope.Scope
 
+    const projectIdFile = (gitDir: string) => bundledResources()
+      ? pathSvc.join(Global.Path.cache, "project-ids", pathFallbackId(gitDir))
+      : pathSvc.join(gitDir, "redcode")
+
     const readCachedProjectId = Effect.fnUntraced(function* (dir: string) {
-      return yield* fs.readFileString(pathSvc.join(dir, "redcode")).pipe(
+      return yield* fs.readFileString(projectIdFile(dir)).pipe(
         Effect.map((x) => x.trim()),
         Effect.map((x) => ProjectID.make(x)),
         Effect.catch(() => Effect.void),
@@ -310,47 +316,34 @@ export const layer: Layer.Layer<
       // Phase 1: discover git info
       type DiscoveryResult = { id: ProjectID; worktree: string; sandbox: string; vcs: Info["vcs"] }
 
+      // A selected plain folder owns its sessions and memory. A broken or unavailable Git cannot promote an ancestor to its root.
+      const unidentified = (gitRoot?: string, cachedId?: ProjectID | void): DiscoveryResult => {
+        if (bundledResources() && pathSvc.resolve(directory) !== pathSvc.resolve(Global.Path.home)) {
+          return { id: pathFallbackId(directory), worktree: directory, sandbox: directory, vcs: fakeVcs }
+        }
+        if (gitRoot) return { id: cachedId ?? pathFallbackId(gitRoot), worktree: gitRoot, sandbox: gitRoot, vcs: fakeVcs }
+        return { id: ProjectID.global, worktree: "/", sandbox: "/", vcs: fakeVcs }
+      }
       const data: DiscoveryResult = yield* Effect.gen(function* () {
         const dotgitMatches = yield* fs.up({ targets: [".git"], start: directory }).pipe(Effect.orDie)
         const dotgit = dotgitMatches[0]
 
-        if (!dotgit) {
-          return {
-            id: ProjectID.global,
-            worktree: "/",
-            sandbox: "/",
-            vcs: fakeVcs,
-          }
-        }
+        if (!dotgit) return unidentified()
 
         let sandbox = pathSvc.dirname(dotgit)
         const gitBinary = yield* Effect.sync(() => which("git"))
         let id = yield* readCachedProjectId(dotgit)
 
-        if (!gitBinary) {
-          return {
-            id: id ?? pathFallbackId(sandbox),
-            worktree: sandbox,
-            sandbox,
-            vcs: fakeVcs,
-          }
-        }
+        if (!gitBinary) return unidentified(sandbox, id)
 
         const commonDir = yield* git(["rev-parse", "--git-common-dir"], { cwd: sandbox })
-        if (commonDir.code !== 0) {
-          return {
-            id: id ?? pathFallbackId(sandbox),
-            worktree: sandbox,
-            sandbox,
-            vcs: fakeVcs,
-          }
-        }
+        if (commonDir.code !== 0) return unidentified(sandbox, id)
         const common = resolveGitPath(sandbox, commonDir.text.trim())
         const bareCheck = yield* git(["config", "--bool", "core.bare"], { cwd: sandbox })
         const isBareRepo = bareCheck.code === 0 && bareCheck.text.trim() === "true"
         const worktree = common === sandbox ? sandbox : isBareRepo ? common : pathSvc.dirname(common)
 
-        if (id == null) {
+        if (id == null && common !== dotgit) {
           id = yield* readCachedProjectId(common)
         }
 
@@ -364,7 +357,9 @@ export const layer: Layer.Layer<
 
           id = roots[0] ? ProjectID.make(roots[0]) : undefined
           if (id) {
-            yield* fs.writeFileString(pathSvc.join(common, "redcode"), id).pipe(Effect.ignore)
+            yield* (bundledResources()
+              ? fs.writeWithDirs(projectIdFile(common), id)
+              : fs.writeFileString(projectIdFile(common), id)).pipe(Effect.ignore)
           }
         }
 

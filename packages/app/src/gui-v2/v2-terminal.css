@@ -1,13 +1,10 @@
-/* 工程终端：贴底覆盖，关闭即结束 pty；高度可用拖拽留给后续。 */
+/* The terminal takes a row in the workbench, never covers the composer or rail. */
 .gui-v2-terminal {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60;
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
-  height: 300px;
+  height: min(300px, 42%);
+  min-width: 0;
   border-top: 1px solid var(--v2-border-border-base);
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
@@ -17,12 +14,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex: none;
+  gap: 10px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--v2-border-border-base);
   font-size: var(--v2-type-secondary);
 }
 
+.gui-v2-terminal-head [data-slot="terminal-directory"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v2-text-text-muted);
+}
+
 .gui-v2-terminal-head button {
+  flex: none;
   padding: 3px 10px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);

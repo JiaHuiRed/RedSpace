@@ -22,7 +22,18 @@
       background: transparent;
     }
 
-    .gui-v2-main[data-workspace="chat"][data-reader][data-wallpaper]::before {
+    /* Match the Chat reader's soft wallpaper in Code without blurring the UI. */
+    .gui-v2-main[data-workspace="code"][data-wallpaper] {
+      position: relative;
+      isolation: isolate;
+    }
+
+    .gui-v2-main:is([data-workspace="code"], [data-workspace="chat"][data-reader])[data-wallpaper]::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
       background: none;
       filter: none;
       backdrop-filter: blur(4px);
@@ -51,6 +62,7 @@
       .workbench-home-image-tile,
       .gui-v2-resume,
       .reader-capsules-panel,
+      .reader-capsules-entry,
       .gui-v2-turn-deliverables,
       .gui-v2-recent-panel:not(.gui-v2-companion-recents)
     ) {
@@ -136,7 +148,6 @@
     .gui-v2-main[data-wallpaper] :is(
       .workbench-home-trigger:not([aria-expanded="true"]),
       .workbench-home-context .gui-v2-soul-trigger:not([aria-expanded="true"]),
-      .reader-capsules-bar,
       .session-reader-accessories .reader-context-trigger,
       .reader-accessory-button,
       .gui-v2-recent-tools .gui-v2-filter input,

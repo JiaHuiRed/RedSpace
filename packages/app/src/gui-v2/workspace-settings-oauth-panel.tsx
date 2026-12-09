@@ -628,7 +628,7 @@ export function ProviderConnectOverlay(props: {
           class="gui-v2-settings-icon-button"
           data-action="oauth-back"
           aria-label={oauthT("back")}
-          title={oauthT("back")}
+          data-v2-tooltip={oauthT("back")}
           onClick={back}
         >
           <Icon name="arrow-left" />
@@ -639,7 +639,7 @@ export function ProviderConnectOverlay(props: {
           class="gui-v2-settings-icon-button"
           data-action="oauth-close"
           aria-label={oauthT("close")}
-          title={oauthT("close")}
+          data-v2-tooltip={oauthT("close")}
           onClick={props.onClose}
         >
           <Icon name="close" />

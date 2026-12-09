@@ -1,3 +1,4 @@
+import { profileName, setBundledResources } from "@redcode-ai/core/profile"
 import { drizzle } from "drizzle-orm/node-sqlite/driver"
 import * as module from "node:module"
 import * as http from "node:http"
@@ -105,17 +106,19 @@ type DesktopDreams = {
   stop(): Promise<void>
 }
 
+setBundledResources(process.env.REDSPACE_RESOURCES_DIR)
+delete process.env.REDSPACE_RESOURCES_DIR
 const parentPort = getParentPort()
 
 process.on("uncaughtException", (error) => {
   const msg = `[sidecar-fatal] uncaughtException: ${error.stack ?? error.message}\n`
-  fs.appendFileSync(path.join(os.tmpdir(), "redcode-sidecar-crash.log"), msg)
+  fs.appendFileSync(path.join(os.tmpdir(), `${profileName()}-sidecar-crash.log`), msg)
   parentPort.postMessage({ type: "error", error: serializeError(error) })
   setImmediate(() => process.exit(1))
 })
 process.on("unhandledRejection", (reason) => {
   const msg = `[sidecar-fatal] unhandledRejection: ${reason instanceof Error ? reason.stack : String(reason)}\n`
-  fs.appendFileSync(path.join(os.tmpdir(), "redcode-sidecar-crash.log"), msg)
+  fs.appendFileSync(path.join(os.tmpdir(), `${profileName()}-sidecar-crash.log`), msg)
   parentPort.postMessage({
     type: "error",
     error: serializeError(reason instanceof Error ? reason : new Error(String(reason))),
@@ -134,7 +137,7 @@ process.on("beforeExit", (code) => {
     const msg =
       `[sidecar-fatal] event loop drained (beforeExit code=${code}) ` +
       `listener=${listener ? "alive" : "gone"} resources=${JSON.stringify(resources)}\n`
-    fs.appendFileSync(path.join(os.tmpdir(), "redcode-sidecar-crash.log"), msg)
+    fs.appendFileSync(path.join(os.tmpdir(), `${profileName()}-sidecar-crash.log`), msg)
     parentPort.postMessage({ type: "error", error: serializeError(new Error(msg.trim())) })
   } catch {
     // 261106 Red 吞掉遗言写入失败（crash log 不可写/parentPort 已关）：这是事件循环排空后的
@@ -227,7 +230,7 @@ async function start(command: StartCommand) {
     await new Promise<void>(() => {})
   } catch (error) {
     const msg = `[sidecar-caught] ${error instanceof Error ? error.stack : String(error)}\n`
-    fs.appendFileSync(path.join(os.tmpdir(), "redcode-sidecar-crash.log"), msg)
+    fs.appendFileSync(path.join(os.tmpdir(), `${profileName()}-sidecar-crash.log`), msg)
     parentPort.postMessage({ type: "error", error: serializeError(error) })
     setImmediate(() => process.exit(1))
   }

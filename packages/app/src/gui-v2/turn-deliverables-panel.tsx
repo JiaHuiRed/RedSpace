@@ -1,7 +1,7 @@
 import { createMemo, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { HtmlPreviewTarget } from "./html-preview-path"
-import { projectHtmlPreviewTarget } from "./html-preview-path"
+import { deliverablePreviewTarget } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
 import { turnDeliverablesT } from "./turn-deliverables.strings"
 import type { TurnDeliverable } from "./turn-deliverables"
@@ -21,23 +21,44 @@ function directoryOf(path: string) {
 }
 
 export function deliverableAbsolutePath(directory: string, path: string) {
-  const root = directory.replace(/[\\/]+$/, "")
-  const separator = isWindowsRoot(directory) ? "\\" : "/"
+  const windows = isWindowsRoot(directory)
+  const root = (windows ? directory.replaceAll("/", "\\") : directory).replace(/[\\/]+$/, "")
+  const separator = windows ? "\\" : "/"
   return `${root}${separator}${path.split("/").join(separator)}`
 }
 
+type OpenResult = "opened" | "copied" | "failed"
+
 // 与 workspace-settings-files.tsx 相同的系统打开入口：桌面交给 openPath，网页端回退为复制路径。
-// 该 helper 目前是那边未导出的本地函数，复用需要把入口上提到共享模块。
-function openWithSystem(path: string) {
+// 失败不再静默吞掉，由卡片反馈给用户。
+async function openWithSystem(path: string): Promise<OpenResult> {
   const api = (window as { api?: { openPath?: (path: string) => Promise<void> } }).api
   if (api?.openPath) {
-    void api.openPath(path).catch(() => undefined)
-    return
+    try {
+      await api.openPath(path)
+      return "opened"
+    } catch {
+      return "failed"
+    }
   }
-  void navigator.clipboard?.writeText(path).catch(() => undefined)
+  try {
+    if (!navigator.clipboard) return "failed"
+    await navigator.clipboard.writeText(path)
+    return "copied"
+  } catch {
+    return "failed"
+  }
 }
 
-function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; onSource: () => void }) {
+function hasSystemOpener() {
+  return typeof window !== "undefined" && !!(window as { api?: { openPath?: unknown } }).api?.openPath
+}
+
+function openLabel() {
+  return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
+}
+
+function CompactDeliverable(props: { file: TurnDeliverable; action: string; onOpen: () => void; onSource: () => void }) {
   const directory = () => directoryOf(props.file.path)
   return (
     <article class="gui-v2-turn-deliverable-compact" data-kind={props.file.kind}>
@@ -45,18 +66,18 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
         type="button"
         class="gui-v2-turn-deliverable-compact-open"
         data-action="open-deliverable"
-        aria-label={`${turnDeliverablesT("open")} ${props.file.path}`}
-        title={props.file.path}
+        aria-label={`${props.action} ${props.file.path}`}
+        data-v2-tooltip={props.file.path}
         onClick={props.onOpen}
       >
         <span class="gui-v2-turn-deliverable-compact-name">{filename(props.file.path)}</span>
-        <span class="gui-v2-turn-deliverable-compact-action">{turnDeliverablesT("open")}</span>
+        <span class="gui-v2-turn-deliverable-compact-action">{props.action}</span>
       </button>
       <div class="gui-v2-turn-deliverable-compact-meta">
         <Show when={directory()}>
           {(dir) => (
             <>
-              <span class="gui-v2-turn-deliverable-compact-dir" dir="auto" title={props.file.path}>
+              <span class="gui-v2-turn-deliverable-compact-dir" dir="auto">
                 {dir()}
               </span>
               <span aria-hidden="true">·</span>
@@ -69,7 +90,7 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
           class="gui-v2-turn-deliverable-compact-source"
           data-action="deliverable-source"
           aria-label={`${turnDeliverablesT("source")} ${props.file.path}`}
-          title={props.file.path}
+          data-v2-tooltip={props.file.path}
           onClick={props.onSource}
         >
           {turnDeliverablesT("source")}
@@ -81,26 +102,41 @@ function CompactDeliverable(props: { file: TurnDeliverable; onOpen: () => void; 
 
 /**
  * 每轮一张成果卡：0 项不渲染，1 项是紧凑横卡，多项网格初始 4 项、每次多 8 项。
- * 「打开」由父级决定 HTML 走右栏预览、其余交给系统；「来源」只发定位意图。
+ * HTML、文本与图片走右栏预览，其他格式保留系统打开；「来源」只发定位意图。
  */
 export function TurnDeliverablesPanel(props: {
   files: readonly TurnDeliverable[]
   directory: string
   onOpenHtml?: (target: HtmlPreviewTarget) => void
+  onViewFile?: (path: string) => void
   onSource: (file: TurnDeliverable) => void
 }) {
-  const [state, setState] = createStore({ limit: INITIAL_LIMIT })
+  const [state, setState] = createStore({
+    limit: INITIAL_LIMIT,
+    feedback: undefined as { kind: "copied" | "failed"; path: string } | undefined,
+  })
   const visible = createMemo(() => props.files.slice(0, state.limit))
   const remaining = () => Math.max(0, props.files.length - state.limit)
   const single = () => props.files.length === 1
   const file = () => props.files[0]!
 
-  function open(target: TurnDeliverable) {
-    if (target.kind === "page") {
-      const preview = projectHtmlPreviewTarget(props.directory, target.path)
-      if (preview && props.onOpenHtml) return props.onOpenHtml(preview)
-    }
-    openWithSystem(deliverableAbsolutePath(props.directory, target.path))
+  function preview(target: TurnDeliverable) {
+    const value = deliverablePreviewTarget(props.directory, target.path)
+    if (value?.kind === "html" && props.onOpenHtml) return value
+    if (value?.kind === "file" && props.onViewFile) return value
+  }
+
+  function action(target: TurnDeliverable) {
+    return preview(target) ? turnDeliverablesT("view") : openLabel()
+  }
+
+  async function open(target: TurnDeliverable) {
+    const value = preview(target)
+    setState("feedback", undefined)
+    if (value?.kind === "html") return props.onOpenHtml?.(value.target)
+    if (value?.kind === "file") return props.onViewFile?.(value.path)
+    const result = await openWithSystem(deliverableAbsolutePath(props.directory, target.path))
+    setState("feedback", result === "opened" ? undefined : { kind: result, path: target.path })
   }
 
   return (
@@ -114,7 +150,7 @@ export function TurnDeliverablesPanel(props: {
         <Show
           when={!single()}
           fallback={
-            <CompactDeliverable file={file()} onOpen={() => open(file())} onSource={() => props.onSource(file())} />
+            <CompactDeliverable file={file()} action={action(file())} onOpen={() => void open(file())} onSource={() => props.onSource(file())} />
           }
         >
           <header class="gui-v2-turn-deliverables-header">
@@ -134,16 +170,16 @@ export function TurnDeliverablesPanel(props: {
                     type="button"
                     class="gui-v2-turn-deliverable-open"
                     data-action="open-deliverable"
-                    aria-label={`${turnDeliverablesT("open")} ${entry.path}`}
-                    title={entry.path}
-                    onClick={() => open(entry)}
+                    aria-label={`${action(entry)} ${entry.path}`}
+                    data-v2-tooltip={entry.path}
+                    onClick={() => void open(entry)}
                   >
                     <span class="gui-v2-turn-deliverable-kind">{turnDeliverablesT(`kind.${entry.kind}`)}</span>
                     <strong>{filename(entry.path)}</strong>
                     <span class="gui-v2-turn-deliverable-path" dir="auto">
                       {entry.path}
                     </span>
-                    <span class="gui-v2-turn-deliverable-action">{turnDeliverablesT("open")}</span>
+                    <span class="gui-v2-turn-deliverable-action">{action(entry)}</span>
                   </button>
                   <footer class="gui-v2-turn-deliverable-footer">
                     <span>{turnDeliverablesT(`change.${entry.change}`)}</span>
@@ -179,6 +215,20 @@ export function TurnDeliverablesPanel(props: {
               </Show>
             </div>
           </div>
+        </Show>
+        <Show when={state.feedback}>
+          {(feedback) => (
+            <p
+              class="gui-v2-turn-deliverables-feedback"
+              role={feedback().kind === "failed" ? "alert" : "status"}
+              data-kind={feedback().kind}
+            >
+              {feedback().kind === "failed" ? turnDeliverablesT("failed") : turnDeliverablesT("copied")}
+              <span class="gui-v2-turn-deliverables-path" dir="auto">
+                {feedback().path}
+              </span>
+            </p>
+          )}
         </Show>
       </section>
     </Show>

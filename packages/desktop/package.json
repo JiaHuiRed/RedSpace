@@ -21,6 +21,7 @@
     "package:v2-preview": "node ./scripts/package-v2-preview.mjs",
     "package": "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ electron-builder --config electron-builder.config.ts",
     "package:mac": "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ electron-builder --mac --config electron-builder.config.ts",
+    "release:win": "REDCODE_CHANNEL=prod bun run build && REDCODE_CHANNEL=prod electron-builder --win nsis --x64 --publish never --config electron-builder.config.ts",
     "package:win": "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ electron-builder --win --config electron-builder.config.ts",
     "package:linux": "ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ electron-builder --linux --config electron-builder.config.ts",
     "native:build": "bun install --cwd native"
@@ -28,6 +29,7 @@
   "main": "./out/main/index.js",
   "dependencies": {
     "@electron/asar": "4.2.0",
+    "@lydell/node-pty": "catalog:",
     "@zip.js/zip.js": "2.7.62",
     "electron-context-menu": "4.1.2",
     "electron-log": "^5",
@@ -37,10 +39,10 @@
   },
   "devDependencies": {
     "@actions/artifact": "4.0.0",
-    "@lydell/node-pty": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "@redcode-ai/app": "workspace:*",
+    "@redcode-ai/core": "workspace:*",
     "@redcode-ai/ui": "workspace:*",
     "@sentry/solid": "catalog:",
     "@sentry/vite-plugin": "catalog:",

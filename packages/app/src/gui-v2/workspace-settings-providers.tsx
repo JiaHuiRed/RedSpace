@@ -263,7 +263,7 @@ export function ProvidersSection(props: {
                           <li data-provider-id={row.id}>
                             <ProviderIcon id={row.id} class="gui-v2-settings-provider-icon" />
                             <span class="gui-v2-settings-provider-name">{row.name}</span>
-                            <small title={language.t("dialog.model.section.models")}>{row.models.length}</small>
+                            <small data-v2-tooltip={language.t("dialog.model.section.models")}>{row.models.length}</small>
                             <Show when={row.editable}>
                               <button
                                 type="button"
@@ -507,7 +507,7 @@ function ProviderEditor(props: {
                 type="button"
                 class="gui-v2-settings-icon-button"
                 aria-label={language.t("provider.custom.models.remove")}
-                title={language.t("provider.custom.models.remove")}
+                data-v2-tooltip={language.t("provider.custom.models.remove")}
                 disabled={form.models.length <= 1}
                 onClick={() =>
                   setForm(
@@ -568,7 +568,7 @@ function ProviderEditor(props: {
                 type="button"
                 class="gui-v2-settings-icon-button"
                 aria-label={language.t("provider.custom.headers.remove")}
-                title={language.t("provider.custom.headers.remove")}
+                data-v2-tooltip={language.t("provider.custom.headers.remove")}
                 disabled={form.headers.length <= 1}
                 onClick={() =>
                   setForm(

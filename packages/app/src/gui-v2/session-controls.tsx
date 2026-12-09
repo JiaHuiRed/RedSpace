@@ -40,6 +40,8 @@ export type SessionControlsProps = {
   // 跟停止按钮共用同一个 session.status 事实：busy/retry=true，idle=false。
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
+  onStoppingChange?: (stopping: boolean) => void
+  interrupting?: boolean
   stopTarget?: HTMLElement
 }
 
@@ -525,7 +527,7 @@ export function SessionControls(props: SessionControlsProps) {
   async function stop() {
     const identity = capture()
     const currentStatus = status()
-    if (stopping() || (currentStatus?.type !== "busy" && currentStatus?.type !== "retry")) return
+    if (props.interrupting || stopping() || (currentStatus?.type !== "busy" && currentStatus?.type !== "retry")) return
     const generation = ++stopGeneration
     const controller = new AbortController()
     stopController?.abort()
@@ -582,6 +584,8 @@ export function SessionControls(props: SessionControlsProps) {
     props.onRunningChange?.(running)
   })
 
+  createEffect(on(stopping, (value) => props.onStoppingChange?.(value)))
+
   reset()
   onCleanup(() => {
     disposed = true
@@ -603,7 +607,7 @@ export function SessionControls(props: SessionControlsProps) {
       class="session-controls-button"
       data-action="stop-session"
       data-tone="danger"
-      disabled={stopping()}
+      disabled={stopping() || props.interrupting}
       aria-busy={stopping()}
       onClick={() => void stop()}
     >
@@ -954,7 +958,7 @@ function QuestionCard(props: {
                 data-state={skipped(index()) ? "skipped" : answered(index()) ? "answered" : "unanswered"}
                 aria-selected={ui.tab === index()}
                 aria-label={`${item.header || String(index() + 1)} — ${statusLabel(index())}`}
-                title={statusLabel(index())}
+                data-v2-tooltip={statusLabel(index())}
                 onClick={() => setUi("tab", index())}
               >
                 {item.header || String(index() + 1)}

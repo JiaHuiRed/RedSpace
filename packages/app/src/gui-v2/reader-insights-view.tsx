@@ -79,9 +79,8 @@ export type ReaderCapsulesProps = {
   feed?: ReaderFeed
   session?: Session
   busy?: boolean
-  /** 打开已有文件审查面板；没有会话摘要或回调时按钮禁用。 */
-  onReview?: () => void
-  reviewOpen?: boolean
+  renderReview?: () => JSX.Element
+  reviewRequest?: object
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
   /** 轮次页的全会话搜索：传入后「轮次」标签顶部出现搜索面板，命中交给 reader 定位。 */
@@ -413,7 +412,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
               <div class="reader-weather-main">
                 <span>{readerText(props.feed?.newer ? "context.lastKnownUsage" : "context.currentUsage")}</span>
                 <strong data-slot="context-window-value" data-empty={context().window === undefined ? "true" : undefined}
-                  title={contextValue(context(), catalogState() === "error")}>
+                  data-v2-tooltip={contextValue(context(), catalogState() === "error")}>
                   {weatherTokens(context().window)}
                 </strong>
                 <small>{limit() ? readerText("context.upperLimit", { limit: weatherTokens(context().limit) }) : readerText("context.limitUnavailable")}
@@ -434,7 +433,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                     <For each={trend()}>{(sample) =>
                       <div role="listitem" class="reader-weather-bar" data-compacted={sample.compacted ? "" : undefined}
                         aria-label={numbers.format(sample.tokens) + (sample.compacted ? " · " + readerText("context.afterCompaction") : "")}
-                        title={numbers.format(sample.tokens)}
+                        data-v2-tooltip={numbers.format(sample.tokens)}
                         style={{ "--reader-weather-bar": Math.max(2, sample.tokens / trendMax() * 70) + "%" }}>
                         <span>{weatherTokens(sample.tokens)}</span>
                       </div>
@@ -664,6 +663,11 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
   const [tab, setTab] = createSignal<CapsuleTab>("context")
   const [open, setOpen] = createSignal(wide())
+  createEffect(on(() => props.reviewRequest, (request) => {
+    if (!request) return
+    setTab("review")
+    setOpen(true)
+  }))
   createEffect(on(() => inspector?.isOpen?.(), (active) => {
     if (active) setOpen(false)
   }, { defer: true }))
@@ -1006,31 +1010,28 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${readerQuotaPercent(quotaPeak()!)}%`)
 
   const reviewTab = () => (
-    <div class="reader-capsule-section" data-slot="review-panel">
+    <div class="reader-capsule-section reader-capsule-review" data-slot="review-panel">
       <Show
-        when={reviewFiles() > 0}
-        fallback={<p class="reader-insight-empty">{readerText("review.empty")}</p>}
+        when={props.renderReview}
+        fallback={
+          <Show
+            when={reviewFiles() > 0}
+            fallback={<p class="reader-insight-empty">{readerText("review.empty")}</p>}
+          >
+            <div class="reader-review-summary">
+              <span>{readerText("review.files")}</span>
+              <strong>
+                {readerText("review.change", {
+                  files: reviewFiles(),
+                  added: reviewSummary()?.additions ?? 0,
+                  removed: reviewSummary()?.deletions ?? 0,
+                })}
+              </strong>
+            </div>
+          </Show>
+        }
       >
-        <div class="reader-review-summary">
-          <span>{readerText("review.files")}</span>
-          <strong>
-            {readerText("review.change", {
-              files: reviewFiles(),
-              added: reviewSummary()?.additions ?? 0,
-              removed: reviewSummary()?.deletions ?? 0,
-            })}
-          </strong>
-        </div>
-        <button
-          type="button"
-          class="reader-capsule-action"
-          data-action="review-changes"
-          disabled={!props.onReview}
-          aria-expanded={!!props.reviewOpen}
-          onClick={() => props.onReview?.()}
-        >
-          {readerText(props.reviewOpen ? "review.close" : "review.open")}
-        </button>
+        {(render) => render()()}
       </Show>
     </div>
   )
@@ -1258,6 +1259,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     <aside
       data-component="reader-capsules"
       data-open={open() ? "true" : "false"}
+      data-view={open() ? tab() : undefined}
       aria-label={readerText("capsules.label")}
       ref={root}
       onKeyDown={(event) => {
@@ -1278,7 +1280,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         onClick={() => setOpen(true)}
       >
         <span class="reader-capsules-entry-icon" aria-hidden="true">
-          ▤
+          <Icon name="layout-right" size="small" />
         </span>
         <span>{readerText("capsules.label")}</span>
         <Icon name="chevron-down" size="small" />
@@ -1287,6 +1289,23 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       <Show when={open()}>
         <section class="reader-capsules-panel" data-slot="capsules-panel" data-view={tab()}>
           <header class="reader-capsules-bar">
+            <div class="reader-capsules-heading">
+              <span class="reader-capsules-entry-icon" aria-hidden="true">
+                <Icon name="layout-right" size="small" />
+              </span>
+              <strong>{readerText("capsules.label")}</strong>
+              <button
+                type="button"
+                class="reader-capsules-collapse"
+                data-action="collapse-capsules"
+                aria-label={readerText("capsules.close")}
+                {...collapseTip.trigger}
+                onClick={collapse}
+              >
+                <Icon name="chevron-down" size="small" />
+              </button>
+              {collapseTip.tooltip()}
+            </div>
             <div class="reader-capsules-tabs" role="tablist" aria-label={readerText("capsules.label")} onKeyDown={onTabKeyDown}>
               <For each={CAPSULE_TABS}>
                 {(entry) => (
@@ -1307,17 +1326,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
                 )}
               </For>
             </div>
-            <button
-              type="button"
-              class="reader-capsules-collapse"
-              data-action="collapse-capsules"
-              aria-label={readerText("capsules.close")}
-              {...collapseTip.trigger}
-              onClick={collapse}
-            >
-              <Icon name="chevron-down" size="small" />
-            </button>
-            {collapseTip.tooltip()}
           </header>
           <div class="reader-capsules-page" role="tabpanel" tabIndex={0}>
             <Show when={tab() === "review"}>{reviewTab()}</Show>
@@ -1357,7 +1365,7 @@ export function ReaderTurnStats(props: {
       )}
       <Show when={cost()}>
         {(buckets) => (
-          <span data-slot="turn-cost" classList={{ "reader-turn-cost--primary": !!props.primary }} title={readerText("turn.cost")}>
+          <span data-slot="turn-cost" classList={{ "reader-turn-cost--primary": !!props.primary }} data-v2-tooltip={readerText("turn.cost")}>
             <Show when={props.primary}><span>{readerText("turn.costHeadline")}</span></Show>
             <strong>{formatter.costBuckets(buckets())}</strong>
           </span>

@@ -357,7 +357,7 @@ export function DreamDiary(props: {
             class="gui-v2-chat-tool-close"
             data-action="dream-diary-close"
             aria-label={t("close")}
-            title={t("close")}
+            data-v2-tooltip={t("close")}
             onClick={close}
           >
             ×

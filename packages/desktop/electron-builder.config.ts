@@ -55,6 +55,7 @@ const getBase = (): Configuration => ({
     buildResources: "resources",
   },
   afterAllArtifactBuild: async (context) => {
+    if (channel === "prod") return []
     const fs = await import("node:fs/promises")
     const src = path.join(context.outDir, "win-unpacked")
     const dst = path.join(context.outDir, "win")
@@ -138,10 +139,25 @@ function getConfig() {
     case "prod": {
       return {
         ...base,
-        appId: "ai.redcode.desktop",
+        appId: "ai.redspace.desktop",
+        extraMetadata: { name: "redspace" },
         productName: "RedSpace",
-        protocols: { name: "RedSpace", schemes: ["redcode"] },
-        publish: { provider: "github", owner: "JiaHuiRed", repo: "RedCode", channel: "latest" },
+        protocols: { name: "RedSpace", schemes: ["redspace"] },
+        files: ["out/**/*", "resources/**/*", "!out/renderer/**/*.map"],
+        extraResources: [
+          ...(base.extraResources as Array<string | import("electron-builder").FileSet>),
+          { from: "../../seed/skill/memory/SKILL.md", to: "redspace/skill/memory/SKILL.md" },
+          { from: "distribution/memory-reference.md", to: "redspace/skill/memory/references/redspace.md" },
+          { from: "../../seed/skill/frontend-design", to: "redspace/skill/frontend-design" },
+        ],
+        win: {
+          ...base.win,
+          target: [{ target: "nsis", arch: ["x64"] }],
+          artifactName: "RedSpace-Setup-${version}-win-${arch}.${ext}",
+          verifyUpdateCodeSignature: true,
+          extraResources: [{ from: "node_modules/.cache/redspace-release/bin", to: "redspace/bin" }],
+        },
+        publish: { provider: "github", owner: "JiaHuiRed", repo: "RedSpace", channel: "latest" },
         rpm: { packageName: "redcode" },
       }
     }

@@ -11,7 +11,7 @@ export const SETTINGS_STORE = "redcode.settings"
 const APP_IDS: Record<string, string> = {
   dev: "ai.redcode.desktop.dev",
   beta: "ai.redcode.desktop.beta",
-  prod: "ai.redcode.desktop",
+  prod: "ai.redspace.desktop",
 }
 
 export function desktopAppId() {

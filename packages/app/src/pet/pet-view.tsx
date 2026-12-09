@@ -494,7 +494,8 @@ export function PetView(props: PetViewProps) {
             type="button"
             class="pet-layer-body"
             aria-label="和赤互动"
-            title={props.native ? "移动抚摸；拖动移动" : "移动抚摸；拖动移动；方向键移动，Home 归位"}
+            title={props.native ? "移动抚摸；拖动移动" : undefined}
+            data-v2-tooltip={props.native ? undefined : "移动抚摸；拖动移动；方向键移动，Home 归位"}
             onClick={handleClick}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}

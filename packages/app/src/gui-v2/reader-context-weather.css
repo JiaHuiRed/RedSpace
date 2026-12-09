@@ -1,3 +1,10 @@
+/* Share the weather-card accent without forcing its palette on the rest of the reader. */
+:is(.reader-weather-brief, .reader-capsules-bar) {
+  --reader-weather-ink: #f6f9ff;
+  --reader-weather-wash: linear-gradient(154deg, #364353, #44576e 59%, #546a84);
+  --reader-weather-edge: inset 0 1px 0 #ffffff22, 0 10px 22px -13px #3049619c;
+}
+
 .session-reader-accessories .reader-context-popover.reader-context-weather {
   inset-inline-end: auto;
   width: min(365px, 100%);
@@ -20,9 +27,9 @@
   gap: 15px;
   padding: 17px;
   border-radius: 21px;
-  color: #f6f9ff;
-  background: linear-gradient(154deg, #364353, #44576e 59%, #546a84);
-  box-shadow: inset 0 1px 0 #ffffff22, 0 10px 22px -13px #3049619c;
+  color: var(--reader-weather-ink);
+  background: var(--reader-weather-wash);
+  box-shadow: var(--reader-weather-edge);
 }
 .reader-weather-brief[data-has-trend] {
   grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);

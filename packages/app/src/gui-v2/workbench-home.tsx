@@ -1,7 +1,7 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { WordmarkV2 } from "@redcode-ai/ui/v2/components/wordmark-v2.jsx"
-import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import type { RegisterHandoff } from "./session-draft"
 import type { WorkspaceEventSource } from "./session-event-source"
@@ -22,11 +22,17 @@ import {
 import "./workbench-home.css"
 
 const copy = workbenchLabels(guiV2Locale)
+const pickerCopy = {
+  zh: { title: "选择工作区", current: "当前工作区", count: (n: number) => `${n} 个项目` },
+  en: { title: "Choose a workspace", current: "Current workspace", count: (n: number) => `${n} ${n === 1 ? "project" : "projects"}` },
+  ja: { title: "ワークスペースを選択", current: "現在のワークスペース", count: (n: number) => `${n} 件のプロジェクト` },
+}[guiV2Locale]
 
 export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTarget }
 
 export function WorkbenchHome(props: {
   client: OpencodeClient
+  onReady?: () => void
   serverKey: string
   eventSource?: WorkspaceEventSource
   projectID?: string
@@ -41,14 +47,17 @@ export function WorkbenchHome(props: {
   onSelection: (selection: WorkbenchSelection | undefined) => void
   onUnauthorized: () => void
 }) {
+  onMount(() => props.onReady?.())
   const [choice, setChoice] = createSignal(readHomePlace(props.serverKey))
   const [menu, setMenu] = createSignal<"projects" | "trees">()
   const [query, setQuery] = createSignal("")
+  const [pickerRoom, setPickerRoom] = createSignal(440)
   const [branch, setBranch] = createSignal("")
   const [folderError, setFolderError] = createSignal(false)
   const projectMenuID = createUniqueId()
   const treeMenuID = createUniqueId()
   const [greeting] = createSignal(greetingFor(guiV2Locale, new Date().getHours()))
+  let picker: HTMLElement | undefined
   let region: HTMLDivElement | undefined
   let trigger: HTMLButtonElement | undefined
   let choiceGeneration = 0
@@ -135,6 +144,41 @@ export function WorkbenchHome(props: {
     setMenu(menu() === next ? undefined : next)
   }
   createEffect(() => {
+    if (menu() !== "projects") return
+    const pane = region?.closest<HTMLElement>(".gui-v2-main")
+    if (!pane) return
+    const previousScroll = pane.scrollTop
+    let shifted = false
+    let frame = 0
+    const fit = () => {
+      const bounds = pane.getBoundingClientRect()
+      const anchor = region?.getBoundingClientRect()
+      const bottom = Math.min(window.innerHeight, bounds.bottom)
+      const available = bottom - Math.max(0, bounds.top)
+      const preferred = window.innerWidth < 640 ? 326 : 388
+      // Keep the lower opening, but only scroll the page when the card's
+      // header, search and a usable part of the list cannot fit underneath.
+      const below = bottom - (anchor?.bottom ?? bottom) - 17
+      setPickerRoom(Math.min(480, Math.max(preferred, below), Math.max(165, available - (anchor?.height ?? 32) - 24)))
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (!picker?.isConnected) return
+        const spill = picker.getBoundingClientRect().bottom - Math.min(window.innerHeight, bounds.bottom) + 8
+        if (spill <= 0) return
+        const previous = pane.scrollTop
+        pane.scrollTop += spill
+        shifted ||= pane.scrollTop !== previous
+      })
+    }
+    fit()
+    window.addEventListener("resize", fit)
+    onCleanup(() => {
+      window.removeEventListener("resize", fit)
+      cancelAnimationFrame(frame)
+      if (shifted) pane.scrollTop = previousScroll
+    })
+  })
+  createEffect(() => {
     if (!menu()) return
     const outside = (e: PointerEvent) => {
       if (e.target instanceof Node && !region?.contains(e.target)) close()
@@ -184,7 +228,7 @@ export function WorkbenchHome(props: {
         aria-expanded={menu() === "projects"}
         aria-controls={menu() === "projects" ? projectMenuID : undefined}
         aria-label={starter ? t("sessions.new") : `${copy.project}: ${projectLabel()}`}
-        title={project()?.directory || copy.project}
+        data-v2-tooltip={project()?.directory || copy.project}
         onClick={(e) => toggle("projects", e.currentTarget)}
       >
         <Icon name="folder" />
@@ -199,7 +243,7 @@ export function WorkbenchHome(props: {
           aria-expanded={menu() === "trees"}
           aria-controls={menu() === "trees" ? treeMenuID : undefined}
           aria-label={`${copy.worktree}: ${treeLabel()}`}
-          title={target()?.directory || copy.worktree}
+          data-v2-tooltip={target()?.directory || copy.worktree}
           onClick={(e) => toggle("trees", e.currentTarget)}
         >
           <Icon name="branch" />
@@ -208,19 +252,43 @@ export function WorkbenchHome(props: {
         </button>
       </Show>
       <Show when={menu() === "projects"}>
-        <section id={projectMenuID} class="workbench-home-menu" aria-label={copy.projects}>
-          <input
-            type="search"
-            data-slot="workspace-search"
-            aria-label={t("catalog.search")}
-            placeholder={t("catalog.search")}
-            ref={(el) => queueMicrotask(() => el.isConnected && el.focus({ preventScroll: true }))}
-            value={query()}
-            onInput={(e) => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.isComposing && matches().length === 1) void choose(matches()[0]!)
-            }}
-          />
+        <section
+          id={projectMenuID}
+          class="workbench-home-menu workbench-project-picker"
+          ref={picker}
+          style={{ "--project-picker-room": `${pickerRoom()}px` }}
+          aria-label={pickerCopy.title}
+        >
+          <header class="workbench-project-picker-head">
+            <h2>{pickerCopy.title}</h2>
+            <span>{pickerCopy.count(props.projects.length)}</span>
+          </header>
+          <Show when={project()}>
+            {(active) => (
+              <div class="workbench-project-picker-current">
+                <span>{pickerCopy.current}</span>
+                <strong>{active().title}</strong>
+                <div class="workbench-project-picker-emblem" aria-hidden="true">
+                  <Icon name="folder" />
+                </div>
+              </div>
+            )}
+          </Show>
+          <label class="workbench-project-picker-search">
+            <Icon name="magnifying-glass" />
+            <input
+              type="search"
+              data-slot="workspace-search"
+              aria-label={t("catalog.search")}
+              placeholder={t("catalog.search")}
+              ref={(el) => queueMicrotask(() => el.isConnected && el.focus({ preventScroll: true }))}
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.isComposing && matches().length === 1) void choose(matches()[0]!)
+              }}
+            />
+          </label>
           <div class="workbench-home-options">
             <For each={matches()} fallback={<p data-state="no-matches">{t("catalog.noMatches")}</p>}>
               {(item) => (
@@ -229,15 +297,18 @@ export function WorkbenchHome(props: {
                     type="button"
                     data-home-project-id={item.id}
                     aria-pressed={item.id === project()?.id}
-                    title={item.directory}
+                    data-v2-tooltip={item.directory}
                     onClick={() => void choose(item)}
                   >
-                    <strong>{item.title}</strong>
-                    <small>{item.directory}</small>
+                    <span class="workbench-project-row-icon" aria-hidden="true"><Icon name="folder" /></span>
+                    <span class="workbench-project-row-label">
+                      <strong>{item.title}</strong>
+                      <small>{item.directory}</small>
+                    </span>
                   </button>
                   <a
                     href={workspaceHref("code", item.id)}
-                    title={copy.openProject}
+                    data-v2-tooltip={copy.openProject}
                     aria-label={`${copy.openProject}: ${item.title}`}
                   >
                     <Icon name="arrow-right" />
@@ -246,7 +317,9 @@ export function WorkbenchHome(props: {
               )}
             </For>
           </div>
-          {props.folderButton?.()}
+          <Show when={props.folderButton}>
+            <footer class="workbench-project-picker-foot">{props.folderButton?.()}</footer>
+          </Show>
         </section>
       </Show>
       <Show when={menu() === "trees"}>

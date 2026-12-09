@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Effect, Schema, Stream } from "effect"
 import type { PlatformError } from "effect/PlatformError"
@@ -27,7 +28,7 @@ export const Parameters = Schema.Struct({
   output_format: Schema.optional(Schema.Literals(["png", "jpeg", "webp"])).annotate({
     description: "Final image format. If output is set, its extension must match.",
   }),
-  output: Schema.optional(filePath).annotate({ description: "Optional new output file; defaults to .redcode/temp/." }),
+  output: Schema.optional(filePath).annotate({ description: `Optional new output file; defaults to ${profileDirectory()}/temp/.` }),
 })
 
 const extensions = { "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" } as const
@@ -59,7 +60,7 @@ export const ImageTool = Tool.define(
           const backend = yield* resolve(params.model)
           const directory = yield* resolveDirectory(
             fs,
-            requested ? path.dirname(requested) : path.join(instance.directory, ".redcode", "temp"),
+            requested ? path.dirname(requested) : path.join(instance.directory, profileDirectory(), "temp"),
           )
           const base = requested
             ? path.join(directory, path.basename(requested))

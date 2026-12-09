@@ -253,6 +253,27 @@
   color: var(--v2-text-text-strong);
 }
 
+.gui-v2-turn-deliverables-feedback {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 6px;
+ margin: 0;
+ padding: 0 10px 7px 10px;
+ color: var(--v2-text-text-muted);
+ font-size: var(--v2-type-meta);
+ line-height: 1.5;
+}
+
+.gui-v2-turn-deliverables-feedback[data-kind="failed"] {
+ color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-turn-deliverables-path {
+ min-width: 0;
+ overflow-wrap: anywhere;
+ color: var(--v2-text-text-base);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gui-v2-turn-deliverable,
   .gui-v2-turn-deliverable-compact {

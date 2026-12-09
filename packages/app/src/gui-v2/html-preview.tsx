@@ -291,16 +291,16 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
       <header class="gui-v2-htmlpreview-head">
         <div class="gui-v2-htmlpreview-tab">
           <Icon name="window-cursor" size="small" />
-          <h2 title={tabTitle()}>{tabTitle()}</h2>
+          <h2 data-v2-tooltip={tabTitle()}>{tabTitle()}</h2>
           <button type="button" class="gui-v2-htmlpreview-close" data-action="html-preview-close" onClick={close}
-            aria-label={htmlPreviewT("pane.close")} title={htmlPreviewT("pane.close")}>
+            aria-label={htmlPreviewT("pane.close")} data-v2-tooltip={htmlPreviewT("pane.close")}>
             <Icon name="close-small" size="small" />
           </button>
         </div>
       </header>
       <div class="gui-v2-htmlpreview-bar">
         <button type="button" class="gui-v2-htmlpreview-reload" data-action="html-preview-reload"
-          aria-label={htmlPreviewT("pane.reload")} title={htmlPreviewT("pane.reload")}
+          aria-label={htmlPreviewT("pane.reload")} data-v2-tooltip={htmlPreviewT("pane.reload")}
           disabled={state().status !== "ready"} onClick={reload}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M20 5v5h-5M20 10a8 8 0 1 0-.7 6" stroke-linecap="round" stroke-linejoin="round" />
@@ -309,7 +309,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
         <label class="gui-v2-htmlpreview-address">
           <Icon name="link" size="small" />
           <input type="text" readOnly aria-label={htmlPreviewT("pane.address")}
-            placeholder={htmlPreviewT("pane.address")} value={address()} title={address()} />
+            placeholder={htmlPreviewT("pane.address")} value={address()} data-v2-tooltip={address()} />
         </label>
         <button type="button" class="gui-v2-htmlpreview-open" data-action="html-preview-open-local" onClick={chooseLocal}>
           <Icon name="folder" size="small" />
@@ -340,7 +340,7 @@ export function HtmlPreviewPane(props: HtmlPreviewPaneProps) {
                     data-source={item.target.source}
                     data-path={item.target.source === "project" ? item.target.path : undefined}
                     data-name={item.name}
-                    title={item.name}
+                    data-v2-tooltip={item.name}
                     onClick={() => load(item.target)}
                   >
                     {item.name}

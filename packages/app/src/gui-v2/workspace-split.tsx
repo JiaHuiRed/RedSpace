@@ -16,6 +16,7 @@ import {
 import type { SessionEventSource } from "./session-feed"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { guiV2Locale, t } from "./strings"
+import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
 import "./workspace-split.css"
 
@@ -29,14 +30,18 @@ const GlobalBackgroundPane = lazy(() =>
 )
 
 type ChildTarget = { directory: string; parentID: string; childID: string; source: SessionEventSource; title?: string }
+export type RailInspector = "browser" | "flight"
+
 type Pane =
   | ({ kind: "child" } & ChildTarget)
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
+  | { kind: "file"; directory: string; path: string }
   | { kind: "webqa" }
   | { kind: "flight" }
   | { kind: "background" }
 export const WorkspaceInspector = createContext<{
   html(directory: string, target: HtmlPreviewTarget): void
+  file?(directory: string, path: string): void
   child(target: ChildTarget): void
   isOpen?: () => boolean
   flight?: () => void
@@ -45,6 +50,7 @@ export const WorkspaceInspector = createContext<{
 const labels = {
   en: {
     browser: "HTML preview",
+    file: "File preview",
     webqa: "Live browser",
     webqaActive: "WebQA working",
     webqaDone: "Last view",
@@ -57,6 +63,7 @@ const labels = {
   },
   zh: {
     browser: "网页预览",
+    file: "文件预览",
     webqa: "实况浏览器",
     webqaActive: "WebQA 正在操作",
     webqaDone: "最后画面",
@@ -69,6 +76,7 @@ const labels = {
   },
   ja: {
     browser: "HTML プレビュー",
+    file: "ファイルのプレビュー",
     webqa: "ライブブラウザー",
     webqaActive: "WebQA が操作中",
     webqaDone: "最後の画面",
@@ -93,6 +101,7 @@ export function WorkspaceSplit(props: {
   webQaTarget?: { directory: string; sessionID: string }
   // 飞行记录仪点记录后跳到真实目录里的会话；由外壳决定怎么导航。
   onOpenSession?: (directory: string, sessionID: string) => void
+  onRailInspectorChange?: (kind?: RailInspector) => void
   preserve(change: () => void): void
 }) {
   const [pane, setPane] = createSignal<Pane>()
@@ -110,6 +119,10 @@ export function WorkspaceSplit(props: {
   const activePage = () => {
     const value = pane()
     return value?.kind === "html" ? value : undefined
+  }
+  const activeFile = () => {
+    const value = pane()
+    return value?.kind === "file" ? value : undefined
   }
   const activeWebQa = () => pane()?.kind === "webqa"
   const live = createWebQaLive(() => props.client, () => props.eventSource, () => props.webQaTarget)
@@ -137,20 +150,24 @@ export function WorkspaceSplit(props: {
     if (opener?.isConnected) opener.focus({ preventScroll: true })
     opener = undefined
   }
+  createEffect(() => {
+    const kind = props.client ? pane()?.kind : undefined
+    props.onRailInspectorChange?.(kind === "html" || kind === "webqa" ? "browser" : kind === "flight" ? "flight" : undefined)
+  })
   const sidebar = () => {
+    if (activePage() || activeWebQa()) return close()
     if (live.snapshot()) {
       show({ kind: "webqa" })
       void live.refresh()
       return
     }
-    if (activePage()) return
     show({ kind: "html", directory: props.directory ?? "" })
     void live.refresh()
   }
   onMount(() => {
     window.addEventListener("gui-v2:open-browser", sidebar)
     // 飞行记录仪与后台任务是项目/服务器级的，入口在外壳别处（侧栏按钮），经事件落到右栏。
-    const flight = () => show({ kind: "flight" })
+    const flight = () => activeFlight() ? close() : show({ kind: "flight" })
     const background = () => show({ kind: "background" })
     window.addEventListener("gui-v2:open-flight-recorder", flight)
     window.addEventListener("gui-v2:open-global-background", background)
@@ -191,6 +208,7 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         html: (directory, target) => show({ kind: "html", directory, target }),
+        file: (directory, path) => show({ kind: "file", directory, path }),
         child: (target) => show({ kind: "child", ...target }),
         isOpen: () => !!pane(),
         flight: () => show({ kind: "flight" }),
@@ -215,7 +233,7 @@ export function WorkspaceSplit(props: {
                   ? labels.flight
                   : activeBackground()
                     ? labels.background
-                    : activeWebQa() ? labels.webqa : labels.browser
+                    : activeWebQa() ? labels.webqa : activeFile() ? labels.file : labels.browser
             }
           >
             <ResizeHandle
@@ -237,7 +255,7 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />
@@ -252,12 +270,32 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />
                 </button>
               </header>
+            </Show>
+            <Show when={activeFile()} keyed>
+              {(target) => (
+                <>
+                  <header class="gui-v2-side-title">
+                    <h2>{labels.file}</h2>
+                    <button
+                      type="button"
+                      class="gui-v2-button"
+                      data-action="close-side-pane"
+                      aria-label={labels.close}
+                      data-v2-tooltip={labels.close}
+                      onClick={close}
+                    >
+                      <Icon name="close-small" />
+                    </button>
+                  </header>
+                  <WorkspaceFilePreview client={props.client!} directory={target.directory} path={target.path} />
+                </>
+              )}
             </Show>
             <Show when={activeBackground()}>
               <header class="gui-v2-side-title">
@@ -267,7 +305,7 @@ export function WorkspaceSplit(props: {
                   class="gui-v2-button"
                   data-action="close-side-pane"
                   aria-label={labels.close}
-                  title={labels.close}
+                  data-v2-tooltip={labels.close}
                   onClick={close}
                 >
                   <Icon name="close-small" />

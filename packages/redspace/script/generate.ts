@@ -91,10 +91,10 @@ async function load(): Promise<string> {
       )
     }
 
-    if (process.env.CI) {
+    if (process.env.CI || process.env.REDCODE_CHANNEL === "prod") {
       throw new Error(
         `Failed to fetch ${modelsUrl}/api.json (${reason}). Refusing to fall back to a local ` +
-          `cache in CI — a release build must not silently bake in stale model data.`,
+          `cache in CI or a production build.`,
       )
     }
 

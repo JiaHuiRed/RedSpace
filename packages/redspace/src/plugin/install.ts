@@ -1,3 +1,4 @@
+import { profileDirectory } from "@redcode-ai/core/profile"
 import path from "path"
 import {
   type ParseError as JsoncParseError,
@@ -334,7 +335,7 @@ function patchDir(input: PatchInput) {
   if (input.global) return input.config ?? Global.Path.config
   const git = input.vcs === "git" && input.worktree !== "/"
   const root = git ? input.worktree : input.directory
-  return path.join(root, ".redcode")
+  return path.join(root, profileDirectory())
 }
 
 function patchName(kind: Kind): "redcode" | "tui" {

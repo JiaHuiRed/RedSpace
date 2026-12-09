@@ -114,7 +114,7 @@ test("opening the strip is what starts history reads: six sessions at most, dedu
   expect(calls.messages).toHaveLength(3)
   expect(calls.messages.length).toBeLessThanOrEqual(RECENT_IMAGE_SESSION_LIMIT)
   expect(calls.messages[0]).toMatchObject({ sessionID: "ses_0", directory, limit: 16 })
-  expect(Array.from(tiles(), (tile) => tile.getAttribute("title"))).toEqual(["img/a.png", "img/b.png", "img/c.png"])
+  expect(Array.from(tiles(), (tile) => tile.getAttribute("data-v2-tooltip"))).toEqual(["img/a.png", "img/b.png", "img/c.png"])
   await waitFor(() => calls.read.length === 3, "thumbnails for small images")
 })
 
@@ -129,13 +129,13 @@ test("large images are not fetched until the user clicks them", async () => {
   openStrip()
   await waitFor(() => tiles().length === 2, "two tiles")
   await waitFor(() => calls.read.length === 1, "only the small thumbnail loads")
-  expect(document.querySelector('[title="img/large.png"] img')).toBeNull()
-  expect(document.querySelector('[title="img/small.png"] img')).not.toBeNull()
+  expect(document.querySelector('[data-v2-tooltip="img/large.png"] img')).toBeNull()
+  expect(document.querySelector('[data-v2-tooltip="img/small.png"] img')).not.toBeNull()
 
-  document.querySelector<HTMLButtonElement>('[data-slot="home-image-tile"][title="img/large.png"]')!.click()
+  document.querySelector<HTMLButtonElement>('[data-slot="home-image-tile"][data-v2-tooltip="img/large.png"]')!.click()
   await waitFor(() => calls.read.length === 2, "click loads the large image")
   expect(calls.read[1]).toMatchObject({ directory, path: "img/large.png" })
-  await waitFor(() => !!document.querySelector('[title="img/large.png"] img'), "large image renders")
+  await waitFor(() => !!document.querySelector('[data-v2-tooltip="img/large.png"] img'), "large image renders")
 })
 
 test("history reads stop after six sessions even when they only repeat the same image", async () => {
