@@ -18,6 +18,7 @@ import { createMemo, createSignal, onMount, Show } from "solid-js"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import {
   cacheHitPercent,
+  formatCacheHitPercent,
   FlightRecorderDetail,
   flightRecorderSourceLabel,
   formatRecordedCost,
@@ -99,7 +100,7 @@ export function nextFlightRecorderTime(time: FlightRecorderGlobalTime): FlightRe
   return { key: "all" }
 }
 
-const percent = (rate: number) => `${Math.round(rate * 1000) / 10}%`
+const percent = (rate: number) => formatCacheHitPercent(rate * 100)
 
 // 服务端只把有效样本计入 hitRate；缺报/无效分开列，缺报不是 0。
 export function formatGlobalHitRate(cache: CacheStats): string {
@@ -493,7 +494,7 @@ export function DialogFlightRecorderGlobal(props: {
       : () => <text fg={theme.textMuted}>{formatGlobalHitRate(cache)}</text>
   const rowGutter = (row: Pick<GlobalRow, "input" | "cacheRead" | "outcome">) => {
     const rate = cacheHitPercent(row)
-    return rate === undefined ? undefined : () => <text fg={theme.textMuted}>{`${rate}%`}</text>
+    return rate === undefined ? undefined : () => <text fg={theme.textMuted}>{formatCacheHitPercent(rate)}</text>
   }
   const groupGutter = (entry: { steps: GlobalSummary["steps"]; requests: GlobalSummary["requests"] }) =>
     gutterOf(source() === "steps" ? entry.steps.usage.cache : entry.requests.usage.cache)

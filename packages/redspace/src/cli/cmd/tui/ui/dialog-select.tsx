@@ -25,6 +25,8 @@ export interface DialogSelectProps<T> {
   placeholder?: string
   options: DialogSelectOption<T>[]
   flat?: boolean
+  // Keep table-like lists one row per entry and spend more height on data.
+  compact?: boolean
   ref?: (ref: DialogSelectRef<T>) => void
   onMove?: (option: DialogSelectOption<T>) => void
   onFilter?: (query: string) => void
@@ -65,7 +67,7 @@ export interface DialogSelectOption<T = any> {
   // 261106 Red UX-02：只读行——照常显示，但不参与选择/动作（已完成任务的状态展示）。
   readOnly?: boolean
   bg?: RGBA
-  gutter?: () => JSX.Element
+  gutter?: (active: boolean) => JSX.Element
   margin?: JSX.Element
   onSelect?: (ctx: DialogContext) => void
 }
@@ -201,7 +203,10 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
 
   const dimensions = useTerminalDimensions()
-  const height = createMemo(() => Math.min(rows(), Math.floor(dimensions().height / 2) - 6))
+  const height = createMemo(() => Math.min(
+    rows(),
+    props.compact ? Math.max(1, Math.floor(dimensions().height * 0.7) - 6) : Math.floor(dimensions().height / 2) - 6,
+  ))
 
   const selected = createMemo(() => flat()[store.selected])
 
@@ -387,8 +392,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const right = createMemo(() => visibleActions().filter((item) => item.side === "right"))
 
   return (
-    <box gap={1} paddingBottom={1}>
-      <box paddingLeft={4} paddingRight={4}>
+    <box gap={props.compact ? 0 : 1} paddingBottom={1}>
+      <box paddingLeft={props.compact ? 2 : 4} paddingRight={props.compact ? 2 : 4}>
         <box flexDirection="row" justifyContent="space-between">
           <text fg={theme.text} attributes={TextAttributes.BOLD}>
             {props.title}
@@ -398,7 +403,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           </text>
         </box>
         <Show when={props.renderFilter !== false}>
-          <box paddingTop={1}>
+          <box paddingTop={props.compact ? 0 : 1}>
             <input
               onInput={(e) => {
                 batch(() => {
@@ -487,8 +492,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                         }}
                         backgroundColor={active() ? (option.bg ?? theme.primary) : RGBA.fromInts(0, 0, 0, 0)}
                         paddingLeft={current() || option.gutter ? 1 : 3}
-                        paddingRight={3}
-                        gap={1}
+                        paddingRight={props.compact ? 1 : 3}
+                        gap={props.compact ? 3 : 1}
                       >
                         <Show when={!current() && option.margin}>
                           <box position="absolute" left={1} flexShrink={0}>
@@ -502,6 +507,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                           active={active()}
                           current={current()}
                           gutter={option.gutter}
+                          compact={props.compact}
                         />
                       </box>
                     )
@@ -557,8 +563,9 @@ function Option(props: {
   active?: boolean
   current?: boolean
   footer?: JSX.Element | string
-  gutter?: () => JSX.Element
+  gutter?: (active: boolean) => JSX.Element
   onMouseOver?: () => void
+  compact?: boolean
 }) {
   const { theme } = useTheme()
   const fg = selectedForeground(theme)
@@ -572,7 +579,7 @@ function Option(props: {
       </Show>
       <Show when={!props.current && props.gutter}>
         <box flexShrink={0} marginRight={0}>
-          {props.gutter?.()}
+          {props.gutter?.(!!props.active)}
         </box>
       </Show>
       <text
@@ -581,7 +588,7 @@ function Option(props: {
         attributes={props.active ? TextAttributes.BOLD : undefined}
         overflow="hidden"
         wrapMode="none"
-        paddingLeft={3}
+        paddingLeft={props.compact ? 0 : 3}
       >
         {Locale.truncate(props.title, 61)}
         <Show when={props.description}>
