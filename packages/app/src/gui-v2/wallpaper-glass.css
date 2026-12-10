@@ -43,6 +43,7 @@
       position: relative;
       isolation: isolate;
       background: transparent;
+      border-bottom-color: transparent;
     }
 
     /* Blur only the underlay, not the header itself: its popovers keep their existing positioning. */
@@ -50,7 +51,8 @@
       content: "";
       position: absolute;
       z-index: -1;
-      inset: 0;
+      /* Paint the reserved border pixel instead of exposing the wallpaper at docked panes. */
+      inset: 0 0 -1px;
       pointer-events: none;
       background: color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
       backdrop-filter: blur(18px);

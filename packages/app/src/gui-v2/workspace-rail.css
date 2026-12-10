@@ -64,7 +64,6 @@
   backdrop-filter: blur(20px) saturate(170%);
   box-shadow:
     inset 1px 0 0 rgba(255, 255, 255, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
     inset -14px 0 24px -18px rgba(255, 255, 255, 0.35),
     0 0 40px rgba(190, 205, 255, 0.08);
   pointer-events: none;

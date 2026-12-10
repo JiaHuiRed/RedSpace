@@ -6,6 +6,7 @@ import { pathKey } from "@/utils/path-key"
 import { errorMessage } from "@/utils/session-helpers"
 import { createSessionFeed, type SessionEventSource } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
+import { createSoulAssistant } from "./session-soul-assistant"
 import { guiV2Locale, t } from "./strings"
 import { matchesSendShortcut, shortcutAria, workspaceSendBinding } from "./workspace-shortcuts"
 import "./session-content.css"
@@ -389,9 +390,10 @@ function readDraft(key: string): StoredDraft {
  * 发送走 background.steer；不调用 session.prompt，不会把已完成/Explore 当新任务重启。
  */
 function VerifiedChildSession(props: VerifiedChildSessionProps) {
-  let stick = true
+  const [following, setFollowing] = createSignal(true)
+  const assistant = createSoulAssistant(() => props.client, () => props.child.soul)
   const feed = createSessionFeed(props.client, props.child.directory, props.child.id, {
-    following: () => stick,
+    following,
     source: props.source,
     networkGeneration: () => props.networkGeneration,
   })
@@ -401,7 +403,6 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
   const [live, setLive] = createSignal<"running" | "idle" | undefined>()
   const [sending, setSending] = createSignal(false)
   const [failure, setFailure] = createSignal<{ message: string; unknown: boolean } | undefined>()
-  const [followed, setFollowed] = createSignal(false)
   const [latestFailed, setLatestFailed] = createSignal(false)
   let disposed = false
   let latestGeneration = 0
@@ -611,49 +612,58 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
   }
   const undelivered = () => delivery() === "queued" && (runState() === "ended" || runState() === "idle")
 
+  let lastTop = 0
   function scrollToBottom() {
-    if (!viewport) return
+    if (!viewport || disposed || !following() || feed.newer) return
     viewport.scrollTop = viewport.scrollHeight
+    lastTop = viewport.scrollTop
   }
 
-  // 正文解析/字体回流会改高度：仍贴底时再贴一次，用户上翻后不再打断。
-  let contentObserver: ResizeObserver | undefined
+  // 正文和视口都可能在消息数量不变时重新排版。
+  let observer: ResizeObserver | undefined
   function observeContent(element: HTMLDivElement) {
-    contentObserver?.disconnect()
-    if (typeof ResizeObserver === "undefined") return
-    contentObserver = new ResizeObserver(() => {
-      if (stick) queueMicrotask(scrollToBottom)
-    })
-    contentObserver.observe(element)
+    observer?.disconnect()
+    if (!viewport || typeof ResizeObserver === "undefined") return
+    observer = new ResizeObserver(scrollToBottom)
+    observer.observe(element)
+    observer.observe(viewport)
   }
-  onCleanup(() => contentObserver?.disconnect())
+  onCleanup(() => observer?.disconnect())
 
-  createEffect(() => {
-    const status = feed.status
-    const count = feed.rows.length
-    if (status !== "ready") return
-    if (!followed()) {
-      setFollowed(true)
-      if (count > 0) queueMicrotask(scrollToBottom)
-      return
-    }
-    if (stick) queueMicrotask(scrollToBottom)
-  })
+  createEffect(
+    on(
+      () => [feed.status, feed.rows.length, feed.newer] as const,
+      ([status]) => {
+        if (status === "ready") queueMicrotask(scrollToBottom)
+      },
+    ),
+  )
 
   function onScroll() {
     if (!viewport) return
-    stick = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= AT_BOTTOM_PX
-    // 用户已经自己回到尾部：上一次「回最新」失败的重试就不再挡路。
-    if (stick) setLatestFailed(false)
+    const top = viewport.scrollTop
+    const atBottom = viewport.scrollHeight - top - viewport.clientHeight <= AT_BOTTOM_PX
+    if (atBottom && !feed.newer) {
+      setFollowing(true)
+      setLatestFailed(false)
+    } else if (top < lastTop - 1) {
+      // 高度变大不等于用户上翻。只在实际向上滚动时脱离尾部。
+      setFollowing(false)
+    }
+    lastTop = top
   }
 
-  // 与主阅读器 F09 同一语义：失败保留当前位置并给出重试；被后一次意图取代的
-  // AbortError 不算失败；只有成功且仍是当前意图才滚到底。
+  function onWheel(event: WheelEvent) {
+    if (!viewport || event.deltaY >= 0 || viewport.scrollTop <= 0) return
+    setFollowing(false)
+  }
+
+  // 当前窗口含末页时无需请求；若旧页正在加载，请先取消它的窗口意图。
   async function jumpLatest() {
     const generation = ++latestGeneration
     setLatestFailed(false)
     try {
-      await feed.loadLatest()
+      if (feed.newer || feed.loadingOlder) await feed.loadLatest()
     } catch (error) {
       if (disposed || generation !== latestGeneration) return
       if (error instanceof DOMException && error.name === "AbortError") return
@@ -661,7 +671,7 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
       return
     }
     if (disposed || generation !== latestGeneration) return
-    stick = true
+    setFollowing(true)
     queueMicrotask(scrollToBottom)
   }
 
@@ -773,72 +783,86 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
         </Show>
         <span class="child-session-hint">{steerHint()}</span>
       </div>
-      <div
-        class="child-session-log"
-        data-slot="log"
-        ref={(element) => (viewport = element)}
-        tabIndex={0}
-        aria-label={t("reader.viewport")}
-        onScroll={onScroll}
-      >
-        <Show when={feed.status === "loading" && feed.rows.length === 0}>
-          <p class="child-session-state" role="status">
-            {t("loading")}
-          </p>
-        </Show>
-        <Show when={feed.status === "error"}>
-          <div class="child-session-state" data-state="error" role="alert">
-            <p>{t("reader.error")}</p>
-            <button type="button" class="gui-v2-button" onClick={() => feed.retry()}>
-              {t("retry")}
-            </button>
-          </div>
-        </Show>
-        <Show when={feed.status === "ready" && feed.rows.length === 0}>
-          <p class="child-session-state" data-state="empty">
-            {text("empty")}
-          </p>
-        </Show>
-        <Show when={feed.rows.length > 0}>
-          <div class="child-session-list" ref={observeContent}>
-            <div class="child-session-older-slot">
-              <Show when={feed.more}>
-                <button
-                  type="button"
-                  class="gui-v2-button"
-                  data-action="load-older"
-                  disabled={feed.loadingOlder || feed.status !== "ready"}
-                  onClick={() => void feed.loadOlder()}
-                >
-                  {feed.loadingOlder ? t("reader.loadingOlder") : t("reader.older")}
-                </button>
-              </Show>
-            </div>
-            <MarkedProvider deferMedia>
-              <For each={feed.rows}>
-                {(row) => (
-                  <SessionMessageContent
-                    row={row}
-                    client={props.client}
-                    directory={props.child.directory}
-                    sessionID={props.child.id}
-                  />
-                )}
-              </For>
-            </MarkedProvider>
-            <Show when={feed.newer && !latestFailed()}>
-              <button type="button" class="child-session-newer" data-action="load-latest" onClick={() => void jumpLatest()}>
-                {t("reader.newer")}
+      <div class="child-session-transcript">
+        <div
+          class="child-session-log"
+          data-slot="log"
+          ref={(element) => (viewport = element)}
+          tabIndex={0}
+          aria-label={t("reader.viewport")}
+          data-following={following() && !feed.newer}
+          onScroll={onScroll}
+          onWheel={onWheel}
+        >
+          <Show when={feed.status === "loading" && feed.rows.length === 0}>
+            <p class="child-session-state" role="status">
+              {t("loading")}
+            </p>
+          </Show>
+          <Show when={feed.status === "error"}>
+            <div class="child-session-state" data-state="error" role="alert">
+              <p>{t("reader.error")}</p>
+              <button type="button" class="gui-v2-button" onClick={() => feed.retry()}>
+                {t("retry")}
               </button>
+            </div>
+          </Show>
+          <Show when={feed.status === "ready" && feed.rows.length === 0}>
+            <p class="child-session-state" data-state="empty">
+              {text("empty")}
+            </p>
+          </Show>
+          <Show when={feed.rows.length > 0}>
+            <div class="child-session-list" ref={observeContent}>
+              <div class="child-session-older-slot">
+                <Show when={feed.more}>
+                  <button
+                    type="button"
+                    class="gui-v2-button"
+                    data-action="load-older"
+                    disabled={feed.loadingOlder || feed.status !== "ready"}
+                    onClick={() => {
+                      setFollowing(false)
+                      void feed.loadOlder()
+                    }}
+                  >
+                    {feed.loadingOlder ? t("reader.loadingOlder") : t("reader.older")}
+                  </button>
+                </Show>
+              </div>
+              <MarkedProvider deferMedia>
+                <For each={feed.rows}>
+                  {(row) => (
+                    <SessionMessageContent
+                      row={row}
+                      client={props.client}
+                      directory={props.child.directory}
+                      sessionID={props.child.id}
+                      assistant={props.child.soul ? assistant() : undefined}
+                    />
+                  )}
+                </For>
+              </MarkedProvider>
+            </div>
+          </Show>
+        </div>
+        <Show when={feed.status === "ready" && (latestFailed() || feed.newer || !following())}>
+          <div class="child-session-tail">
+            <Show
+              when={latestFailed()}
+              fallback={
+                <button type="button" class="child-session-newer" data-action="load-latest" onClick={() => void jumpLatest()}>
+                  {t("reader.latest")}
+                </button>
+              }
+            >
+              <div class="child-session-feedback child-session-latest-error" data-state="error" role="alert">
+                <p>{t("reader.latestError")}</p>
+                <button type="button" class="gui-v2-button" data-action="retry-latest" onClick={() => void jumpLatest()}>
+                  {t("retry")}
+                </button>
+              </div>
             </Show>
-          </div>
-        </Show>
-        <Show when={latestFailed() && feed.status === "ready"}>
-          <div class="child-session-feedback child-session-latest-error" data-state="error" role="alert">
-            <p>{t("reader.latestError")}</p>
-            <button type="button" class="gui-v2-button" data-action="retry-latest" onClick={() => void jumpLatest()}>
-              {t("retry")}
-            </button>
           </div>
         </Show>
       </div>
