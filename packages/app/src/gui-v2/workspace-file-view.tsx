@@ -7,6 +7,7 @@ import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Swi
 import { projectT } from "./project-panel.strings"
 import type { ReviewAnchor, ReviewDraft } from "./review-comments"
 import { ReviewCode, type ReadingPosition } from "./review-code"
+import { prepareFileSyntax } from "./syntax-code"
 import { navT, type NavigationAccess } from "./source-navigation"
 import "./project-panel.css"
 import "./markdown-prose.css"
@@ -23,6 +24,9 @@ export function FileView(props: {
   onRetry: (path: string) => void
 }) {
   const content = () => (props.file.status === "ready" ? props.file.content : undefined)
+  createEffect(on(() => props.file, (file) => {
+    if (file.status === "loading") prepareFileSyntax(file.path)
+  }))
   const encoded = () => {
     const value = content()
     return !!value && (value.type === "binary" || value.encoding === "base64")

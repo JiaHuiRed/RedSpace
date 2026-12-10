@@ -9,7 +9,7 @@ type SyntaxRequest = { groups: SyntaxGroup[]; target: SyntaxTarget }
 
 const MAX_LINE_LENGTH = 2400
 const MAX_CACHED_PAGES = 8
-const PREVIEW_HIGHLIGHT_WAIT_MS = 400
+const PREVIEW_HIGHLIGHT_WAIT_MS = 900
 const CODE_PREVIEW = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|scss|less|html?|jsonc?|ya?ml|toml|py|rb|rs|go|java|kt|kts|cs|cpp|cc|cxx|[ch]|hpp|swift|php|lua|gd|sh|bash|zsh|ps1|sql|xml|svg)$/i
 
 // Key by exact source and destination, not mtime or path alone. Only retain
@@ -20,6 +20,11 @@ function rememberPreview(key: string, tokens: SyntaxLine[][]) {
   previewCache.delete(key)
   previewCache.set(key, tokens)
   if (previewCache.size > MAX_CACHED_PAGES) previewCache.delete(previewCache.keys().next().value!)
+}
+
+export function prepareFileSyntax(path?: string) {
+  if (!path || !CODE_PREVIEW.test(path)) return
+  void import("@redcode-ai/ui/pierre/source-syntax").then(({ prepareSourceSyntax }) => prepareSourceSyntax()).catch(() => {})
 }
 
 export function createSyntax(read: () => SyntaxRequest | undefined, filePreview = false) {
