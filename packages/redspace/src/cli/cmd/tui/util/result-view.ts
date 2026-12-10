@@ -1,14 +1,26 @@
-import type { Part } from "@redcode-ai/sdk/v2"
+import type { Part, ToolPart } from "@redcode-ai/sdk/v2"
+import { ShellID } from "@/tool/shell/id"
 
 // 261116 Red A06：按轮结果阅读只是展示组织，不改模型上下文、不删持久记录。
 // 只折叠「正常完成」的过程；运行中、失败、待权限/待回答一律保持原样。
 export type ResultRow = { kind: "part"; part: Part } | { kind: "process"; tools: number; reasoning: number }
 
+export function canHideCompletedTool(part: ToolPart) {
+  if (part.state.status !== "completed") return false
+  if (part.tool !== ShellID.ToolID) return true
+  const { exit, backgroundExit } = part.state.metadata ?? {}
+  // A shell command can return normally to the harness with a failed process exit.
+  return (
+    !(typeof exit === "number" && exit !== 0) &&
+    !(typeof backgroundExit === "string" && backgroundExit.startsWith("signal "))
+  )
+}
+
 export function canCollapseProcess(input: { completed?: number; error?: unknown }, parts: Part[]) {
   if (input.completed === undefined || input.error !== undefined) return false
   const process = parts.filter((part) => part.type === "tool" || part.type === "reasoning")
   if (process.length === 0) return false
-  return process.every((part) => part.type !== "tool" || part.state.status === "completed")
+  return process.every((part) => part.type !== "tool" || canHideCompletedTool(part))
 }
 
 export function collapseProcessRows(parts: Part[]): ResultRow[] {

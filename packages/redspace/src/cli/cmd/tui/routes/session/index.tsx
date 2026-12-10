@@ -93,11 +93,12 @@ import { DialogExportOptions } from "../../ui/dialog-export-options"
 import * as Model from "../../util/model"
 import { copyAssistantText, formatTranscript, isVisibleTextPart } from "../../util/transcript"
 import { quoteMessageText, quoteSnippet } from "../../util/quote"
-import { canCollapseProcess, collapseProcessRows, processSummary } from "../../util/result-view"
+import { canCollapseProcess, canHideCompletedTool, collapseProcessRows, processSummary } from "../../util/result-view"
 import { UI } from "@/cli/ui.ts"
 import { useTuiConfig } from "../../context/tui-config"
 import { next思考中Mode, reasoningTitle, use思考中Mode, type 思考中Mode } from "../../context/thinking"
 import { getScrollAcceleration } from "../../util/scroll"
+import { formatDuration } from "@/util/format"
 import { collapseToolOutput } from "../../util/collapse-tool-output"
 // 261101 Red 写长文档渐进预览：从未完成的 args JSON 里容错抽取已流式到达的字段
 import { PartialJsonStringReader } from "../../util/partial-json-string"
@@ -2707,11 +2708,7 @@ function ToolPart(props: { last: boolean; part: ToolPart; message: AssistantMess
   const sync = useSync()
 
   // Hide tool if showDetails is false and tool completed successfully
-  const shouldHide = createMemo(() => {
-    if (ctx.showDetails()) return false
-    if (props.part.state.status !== "completed") return false
-    return true
-  })
+  const shouldHide = createMemo(() => !ctx.showDetails() && canHideCompletedTool(props.part))
 
   const toolprops = {
     get metadata() {
@@ -3013,11 +3010,25 @@ function BlockTool(props: {
   onClick?: () => void
   part?: ToolPart
   spinner?: boolean
+  status?: JSX.Element
 }) {
   const { theme } = useTheme()
   const renderer = useRenderer()
   const [hover, setHover] = createSignal(false)
   const error = createMemo(() => (props.part?.state.status === "error" ? props.part.state.error : undefined))
+  const heading = () => (
+    <Show
+      when={props.spinner}
+      fallback={
+        <text paddingLeft={3} fg={theme.textMuted}>
+          {props.icon ? props.icon + " " : ""}
+          {props.title}
+        </text>
+      }
+    >
+      <Spinner color={theme.textMuted}>{props.title}</Spinner>
+    </Show>
+  )
   return (
     <box
       id={props.part ? "tool-block-" + props.part.id : undefined}
@@ -3037,16 +3048,13 @@ function BlockTool(props: {
         props.onClick?.()
       }}
     >
-      <Show
-        when={props.spinner}
-        fallback={
-          <text paddingLeft={3} fg={theme.textMuted}>
-            {props.icon ? props.icon + " " : ""}
-            {props.title}
-          </text>
-        }
-      >
-        <Spinner color={theme.textMuted}>{props.title}</Spinner>
+      <Show when={props.status} fallback={heading()}>
+        <box flexDirection="row" alignItems="flex-start" gap={2} paddingRight={2}>
+          <box flexGrow={1} minWidth={0}>
+            {heading()}
+          </box>
+          {props.status}
+        </box>
       </Show>
       {props.children}
       <Show when={error()}>
@@ -3059,66 +3067,114 @@ function BlockTool(props: {
 function Shell(props: ToolProps<typeof ShellTool>) {
   const { theme } = useTheme()
   const pathFormatter = usePathFormatter()
+  const toast = useToast()
+  const renderer = useRenderer()
   const ctx = use()
-  const isRunning = createMemo(() => props.part.state.status === "running")
-  const output = createMemo(() => stripAnsi(props.metadata.output?.trim() ?? ""))
+  const state = () => props.part.state
+  const isRunning = () => state().status === "running"
   const [expanded, setExpanded] = createSignal(false)
-  const maxLines = 10
-  const maxChars = createMemo(() => maxLines * Math.max(20, ctx.width - 6))
-  const collapsed = createMemo(() => collapseToolOutput(output(), maxLines, maxChars()))
-  const limited = createMemo(() => {
-    if (expanded() || !collapsed().overflow) return output()
-    return collapsed().output
-  })
+  const outcome = createMemo(() => {
+    const current = state()
+    if (current.status === "pending") return { label: "等待运行", color: theme.textMuted }
+    if (current.status === "running") return { label: "运行中", color: theme.accent }
 
-  const workdirDisplay = createMemo(() => {
-    const workdir = props.input.workdir
-    if (!workdir || workdir === ".") return undefined
-    return pathFormatter.format(workdir)
+    const duration = current.time.end - current.time.start
+    const elapsed = duration < 1000 ? `${Math.max(0, duration)}ms` : formatDuration(Math.floor(duration / 1000))
+    const background = props.metadata.backgroundExit
+    const code = props.metadata.exit
+    const launched = code === null && props.metadata.output?.startsWith("Started in background (pid=")
+    const result =
+      current.status === "error"
+        ? { label: "执行失败", color: theme.error }
+        : typeof code === "number"
+          ? code === 0
+            ? { label: "执行成功", color: theme.success }
+            : { label: `执行失败 · exit ${code}`, color: theme.error }
+          : background?.startsWith("signal ")
+            ? { label: `执行终止 · ${background.slice(7)}`, color: theme.error }
+            : launched && !background
+              ? { label: "已转后台", color: theme.accent }
+              : { label: "退出状态未知", color: theme.warning }
+    return background || launched ? result : { ...result, label: `${result.label} · ${elapsed}` }
   })
-
-  // 261128 Red 后台完成的 bash 由引擎在 metadata 补 backgroundExit（exit N / signal X /
-  // exit unknown），启动行标题直接带出结果；前台工具没有该字段，保持原样。
-  const backgroundExit = createMemo(() => {
-    const value = props.metadata.backgroundExit
-    return typeof value === "string" && value ? value : undefined
+  // The completed tool result retains more than metadata's streaming preview.
+  // Background commands return launch instructions rather than a foreground log.
+  const output = createMemo(() => {
+    const completed = props.output
+    const useResult = typeof props.metadata.exit === "number" && !props.metadata.backgroundExit
+    return stripAnsi(((useResult ? completed : props.metadata.output) ?? completed ?? "").trim())
   })
-
+  const collapsed = createMemo(() => {
+    const value = output()
+    const count = isRunning() ? 4 : 5
+    const width = Math.max(14, ctx.width - 10)
+    const maxChars = count * width
+    // Stay bounded for long logs and retain the end where the summary or failure normally lands.
+    const tail = value.slice(-maxChars).replace(/^[\uDC00-\uDFFF]/, "")
+    const lines = tail.split("\n")
+    const overflow = value.length > maxChars || lines.length > count
+    if (!overflow) return { text: value, overflow }
+    return { text: ["…", ...lines.slice(-count)].join("\n"), overflow }
+  })
   const title = createMemo(() => {
     const desc = props.input.description ?? "Shell"
-    const wd = workdirDisplay()
-    const base = !wd || desc.includes(wd) ? desc : `${desc} in ${wd}`
-    const exit = backgroundExit()
-    return exit ? `${base} · ${exit}` : base
+    const workdir = props.input.workdir
+    const wd = workdir ? pathFormatter.format(workdir) : undefined
+    return !wd || desc.includes(wd) ? desc : `${desc} in ${wd}`
   })
 
+  function copy(event: { button: number; stopPropagation(): void }, value: string | undefined, label: string) {
+    event.stopPropagation()
+    if (event.button !== 0 || !value || renderer.getSelection()?.getSelectedText()) return
+    void Clipboard.copy(value)
+      .then(() => toast.show({ message: `${label}已复制`, variant: "success" }))
+      .catch(() => toast.show({ message: `复制${label}失败`, variant: "error" }))
+  }
+
   return (
-    <Switch>
-      <Match when={props.metadata.output !== undefined}>
-        <BlockTool
-          title={title()}
-          icon="⌘"
-          part={props.part}
-          spinner={isRunning()}
-          onClick={collapsed().overflow ? () => setExpanded((prev) => !prev) : undefined}
-        >
-          <box gap={1}>
-            <text fg={theme.text}>$ {props.input.command}</text>
-            <Show when={output()}>
-              <text fg={theme.text}>{limited()}</text>
-            </Show>
-            <Show when={collapsed().overflow}>
-              <text fg={theme.textMuted}>{expanded() ? "Click to collapse" : "Click to expand"}</text>
-            </Show>
-          </box>
-        </BlockTool>
-      </Match>
-      <Match when={true}>
+    <Show
+      when={state().status !== "pending"}
+      fallback={
         <InlineTool icon="⌘" pending="Writing command..." complete={props.input.command} part={props.part}>
           {props.input.command}
         </InlineTool>
-      </Match>
-    </Switch>
+      }
+    >
+      <BlockTool
+        title={title()}
+        icon="⌘"
+        part={props.part}
+        spinner={isRunning()}
+        status={
+          <text flexShrink={0} wrapMode="none" fg={outcome().color}>
+            {outcome().label}
+          </text>
+        }
+        onClick={collapsed().overflow ? () => setExpanded((prev) => !prev) : undefined}
+      >
+        <box gap={1}>
+          <text fg={theme.text}>$ {props.input.command}</text>
+          <Show when={output()}>
+            <text fg={theme.text}>{expanded() ? output() : collapsed().text}</text>
+          </Show>
+          <box flexDirection="row" flexWrap="wrap" gap={2}>
+            <Show when={collapsed().overflow}>
+              <text fg={theme.accent}>{expanded() ? "收起输出" : "展开输出"}</text>
+            </Show>
+            <Show when={props.input.command}>
+              <text fg={theme.textMuted} onMouseUp={(event) => copy(event, props.input.command, "命令")}>
+                复制命令
+              </text>
+            </Show>
+            <Show when={output()}>
+              <text fg={theme.textMuted} onMouseUp={(event) => copy(event, output(), "输出")}>
+                复制输出
+              </text>
+            </Show>
+          </box>
+        </box>
+      </BlockTool>
+    </Show>
   )
 }
 
