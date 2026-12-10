@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { RGBA, type CliRenderer, type TerminalColors } from "@opentui/core"
+import { RGBA, ResourceContext, type CliRenderer, type TerminalColors } from "@opentui/core"
 import { RUN_THEME_FALLBACK, generateSystem, resolveRunTheme, resolveTheme } from "@/cli/cmd/run/theme"
 
 const palette = ["#15161e", "#f7768e", "#9ece6a", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#c0caf5"] as const
@@ -24,10 +24,12 @@ function renderer(
     themeMode?: "dark" | "light"
     colors?: TerminalColors
     fail?: boolean
+    owner?: ResourceContext
   } = {},
 ) {
   return {
     themeMode: input.themeMode,
+    nativeScene: input.owner,
     getPalette: async () => {
       if (input.fail) {
         throw new Error("boom")
@@ -35,7 +37,7 @@ function renderer(
 
       return input.colors ?? terminalColors()
     },
-  } as CliRenderer
+  } as unknown as CliRenderer
 }
 
 function expectRgba(color: unknown) {
@@ -63,7 +65,8 @@ test("falls back when palette lookup fails", async () => {
 })
 
 test("returns syntax styles and indexed splash colors", async () => {
-  const theme = await resolveRunTheme(renderer({ themeMode: "dark" }))
+  const owner = new ResourceContext({ objectCapacity: 64, renderCellsMax: 1000 })
+  const theme = await resolveRunTheme(renderer({ themeMode: "dark", owner }))
 
   try {
     expect(theme.block.syntax).toBeDefined()
@@ -79,6 +82,7 @@ test("returns syntax styles and indexed splash colors", async () => {
   } finally {
     theme.block.syntax?.destroy()
     theme.block.subtleSyntax?.destroy()
+    owner.destroy()
   }
 })
 

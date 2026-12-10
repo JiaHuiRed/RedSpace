@@ -2627,7 +2627,8 @@ function ReasoningPart(props: { last: boolean; part: ReasoningPart; message: Ass
     return label.length > max ? label.slice(0, max - 1) + "…" : label
   })
   // Keep markdown emphasis for the existing thinking color/concealment, but render it without italics.
-  const syntax = createMemo(() => generateSubtleSyntax(theme, { "markup.italic": { italic: false } }))
+  const renderer = useRenderer()
+  const syntax = createMemo(() => generateSubtleSyntax(theme, renderer.nativeScene, { "markup.italic": { italic: false } }))
   // 261120 Red 与 TextPart 同一挂载坑规避：思考流完成后关闭 streaming 做最终解析。
   const streaming = useStreamingLifecycle(() => isDone())
 
@@ -2709,7 +2710,6 @@ function CompactionSummaryMarkdown(props: { summary: string; done: () => boolean
       streaming={streaming()}
       // 261120 Red 流式期用 top-level 保留已完成块（摘要首行不随尾块重绘闪），完成态直接
       // coalesced 合并节点——两全：既不闪，也不让完成态长摘要堆一堆独立布局节点。
-      internalBlockMode={props.done() ? "coalesced" : "top-level"}
       content={props.summary}
       conceal={ctx.conceal()}
       fg={theme.textMuted}
@@ -2736,7 +2736,6 @@ function TextPart(props: { last: boolean; part: TextPart; message: AssistantMess
           // 261120 Red 流式期 top-level：已完成块（如标题）被 OpenTUI 复用、不随尾块重绘，
           // 修 Karina 31ff6d7d 移除该模式后标题随 streaming 整块重建而闪的回归。完成态直接
           // coalesced（与基线一致、保留她修的「长文档不堆大量独立节点」），不走 10ms 妥协。
-          internalBlockMode={done() ? "coalesced" : "top-level"}
           content={cannedAgreement.update(props.part.id, props.part.text).trim()}
           tableOptions={{ style: "grid" }}
           conceal={ctx.conceal()}

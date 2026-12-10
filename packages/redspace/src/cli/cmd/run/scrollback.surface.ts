@@ -48,15 +48,15 @@ function commitMarkdownBlocks(input: {
     return false
   }
 
-  const first = input.renderable._blockStates[input.startBlock]
-  const last = input.renderable._blockStates[input.endBlockExclusive - 1]
+  const first = input.renderable.getChildren()[input.startBlock]
+  const last = input.renderable.getChildren()[input.endBlockExclusive - 1]
   if (!first || !last) {
     return false
   }
 
-  const next = input.renderable._blockStates[input.endBlockExclusive]
-  const start = first.renderable.y
-  const end = next ? next.renderable.y : last.renderable.y + last.renderable.height
+  const next = input.renderable.getChildren()[input.endBlockExclusive]
+  const start = first.y
+  const end = next ? next.y : last.y + last.height
 
   input.beforeCommit?.()
   input.surface.commitRows(start, end, {
@@ -130,7 +130,7 @@ export class RunScrollbackStream {
               id,
               content: "",
               filetype: body.filetype,
-              syntaxStyle: entrySyntax(commit, this.theme),
+              syntaxStyle: entrySyntax(commit, this.theme, surface.renderContext.nativeScene),
               width: "100%",
               wrapMode: "word",
               drawUnstyledText: false,
@@ -141,10 +141,9 @@ export class RunScrollbackStream {
           : new MarkdownRenderable(surface.renderContext, {
               id,
               content: "",
-              syntaxStyle: entrySyntax(commit, this.theme),
+              syntaxStyle: entrySyntax(commit, this.theme, surface.renderContext.nativeScene),
               width: "100%",
               streaming: true,
-              internalBlockMode: "top-level",
               tableOptions: { widthMode: "content" },
               fg: entryColor(commit, this.theme),
               treeSitterClient: this.treeSitterClient,
@@ -248,7 +247,7 @@ export class RunScrollbackStream {
     renderable.content = active.content
     renderable.streaming = !done
     await active.surface.settle()
-    const targetBlockCount = done ? renderable._blockStates.length : renderable._stableBlockCount
+    const targetBlockCount = done ? renderable.getChildren().length : renderable.committedBlockCount
     if (targetBlockCount <= active.committedBlocks) {
       return false
     }
@@ -259,7 +258,7 @@ export class RunScrollbackStream {
         renderable,
         startBlock: active.committedBlocks,
         endBlockExclusive: targetBlockCount,
-        trailingNewline: done && targetBlockCount === renderable._blockStates.length ? trailingNewline : false,
+        trailingNewline: done && targetBlockCount === renderable.getChildren().length ? trailingNewline : false,
         beforeCommit: () => this.flushPendingSpacer(active),
       })
     ) {
@@ -341,7 +340,17 @@ export class RunScrollbackStream {
     }
 
     const rows = separatorRows(this.rendered, commit, body)
-    const spaced = rows || (!this.rendered && this.wrote ? 1 : 0)
+    // Commit the divider as a row rather than leading text: the native
+    // scrollback starts a new segment for a leading newline.
+    const afterHeader =
+      commit.kind === "tool" &&
+      commit.phase === "progress" &&
+      commit.toolState === "completed" &&
+      body.type === "text" &&
+      body.content.startsWith("\n") &&
+      this.rendered?.phase === "start" &&
+      sameEntryGroup(this.rendered, commit)
+    const spaced = rows || (afterHeader || (!this.rendered && this.wrote) ? 1 : 0)
     this.writeSpacer(spaced)
 
     this.renderer.writeToScrollback(

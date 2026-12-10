@@ -1,4 +1,4 @@
-import { CliRenderEvents, SyntaxStyle, RGBA, type TerminalColors } from "@opentui/core"
+import { CliRenderEvents, SyntaxStyle, RGBA, type NativeResourceOwner, type TerminalColors } from "@opentui/core"
 import path from "path"
 import { createEffect, createMemo, onCleanup, onMount } from "solid-js"
 import { createSimpleContext } from "./helper"
@@ -630,8 +630,8 @@ export const {
       renderer.setBackgroundColor(values().background)
     })
 
-    const syntax = createMemo(() => generateSyntax(values()))
-    const subtleSyntax = createMemo(() => generateSubtleSyntax(values()))
+    const syntax = createMemo(() => generateSyntax(values(), renderer.nativeScene))
+    const subtleSyntax = createMemo(() => generateSubtleSyntax(values(), renderer.nativeScene))
 
     return {
       // 260603 Red Proxy 响应式桥接：每次属性读取走 createMemo 拿最新值。
@@ -948,11 +948,11 @@ function generateMutedTextColor(bg: RGBA, isDark: boolean): RGBA {
   return RGBA.fromInts(grayValue, grayValue, grayValue)
 }
 
-export function generateSyntax(theme: Theme) {
-  return SyntaxStyle.fromTheme(getSyntaxRules(theme))
+export function generateSyntax(theme: Theme, owner: NativeResourceOwner) {
+  return SyntaxStyle.fromTheme(getSyntaxRules(theme), owner)
 }
 
-export function generateSubtleSyntax(theme: Theme, overrides?: SyntaxStyleOverrides) {
+export function generateSubtleSyntax(theme: Theme, owner: NativeResourceOwner, overrides?: SyntaxStyleOverrides) {
   const rules = getSyntaxRules(theme)
   return SyntaxStyle.fromTheme(
     rules.map((rule) => {
@@ -975,6 +975,7 @@ export function generateSubtleSyntax(theme: Theme, overrides?: SyntaxStyleOverri
       }
       return rule
     }),
+    owner,
   )
 }
 

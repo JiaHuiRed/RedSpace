@@ -316,7 +316,7 @@ function Exchange(props: { exchange: { user?: WithParts; assistant?: WithParts }
           content={assistantMarkdown()!}
           syntaxStyle={syntax()}
           streaming={false}
-          internalBlockMode="top-level"
+
           tableOptions={{ style: "columns" }}
           conceal={false}
           fg={theme.markdownText}

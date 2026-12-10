@@ -1,6 +1,6 @@
 import type { ColorInput } from "@opentui/core"
 import { RGBA } from "@opentui/core"
-import type { ColorGenerator } from "opentui-spinner"
+import type { SpinnerColor } from "../component/terminal-spinner"
 
 interface AdvancedGradientOptions {
   colors: ColorInput[]
@@ -138,7 +138,7 @@ function calculateColorIndex(
   return -1
 }
 
-function createKnightRiderTrail(options: AdvancedGradientOptions): ColorGenerator {
+function createKnightRiderTrail(options: AdvancedGradientOptions): SpinnerColor {
   const { colors, defaultColor, enableFading = true, minAlpha = 0 } = options
 
   // Use the provided defaultColor if it's an RGBA instance, otherwise convert/default
@@ -331,9 +331,9 @@ export function createFrames(options: KnightRiderOptions = {}): string[] {
 /**
  * Creates a color generator function for Knight Rider style scanner animation
  * @param options Configuration options for the Knight Rider effect
- * @returns ColorGenerator function
+ * @returns SpinnerColor function
  */
-export function createColors(options: KnightRiderOptions = {}): ColorGenerator {
+export function createColors(options: KnightRiderOptions = {}): SpinnerColor {
   const holdStart = options.holdStart ?? 30
   const holdEnd = options.holdEnd ?? 9
 

@@ -46,7 +46,6 @@ const theme = {
   _hasSelectedListItemText: true,
   selectedListItemText: background,
 }
-const syntax = SyntaxStyle.fromTheme([])
 
 async function mountPrompt(companionID?: string) {
   const selected: string[] = []
@@ -121,6 +120,7 @@ async function mountPrompt(companionID?: string) {
 
   function Harness() {
     const renderer = useRenderer()
+    const syntax = SyntaxStyle.fromTheme([], renderer.nativeScene)
     const keymap = createDefaultOpenTuiKeymap(renderer)
     dispatchCommand = (command) => keymap.dispatchCommand(command)
     onCleanup(registerOpencodeKeymap(keymap, renderer, config))

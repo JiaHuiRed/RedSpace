@@ -12,7 +12,7 @@
 /** @jsxImportSource @opentui/solid */
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import "opentui-spinner/solid"
+import { TerminalSpinner } from "../tui/component/terminal-spinner"
 import { createColors, createFrames } from "../tui/ui/spinner"
 import {
   RUN_SUBAGENT_PANEL_ROWS,
@@ -612,7 +612,7 @@ export function RunFooterView(props: RunFooterViewProps) {
 
                         <Show when={busy() && !exiting()}>
                           <box id="run-direct-footer-status-spinner" flexShrink={0}>
-                            <spinner color={spin().color} frames={spin().frames} interval={40} />
+                            <TerminalSpinner color={spin().color} frames={spin().frames} interval={40} />
                           </box>
 
                           <text

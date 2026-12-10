@@ -12,7 +12,7 @@ import {
 } from "@opentui/core"
 import type { CommandContext } from "@opentui/keymap"
 import { createEffect, createMemo, onMount, createSignal, onCleanup, on, Show, Switch, Match } from "solid-js"
-import "opentui-spinner/solid"
+import { TerminalSpinner } from "@tui/component/terminal-spinner"
 import path from "path"
 import { fileURLToPath } from "url"
 import { Filesystem } from "@/util/filesystem"
@@ -438,7 +438,7 @@ export function Prompt(props: PromptProps) {
     setTimeout(() => {
       // setTimeout is a workaround and needs to be addressed properly
       if (!input || input.isDestroyed) return
-      input.getLayoutNode().markDirty()
+
       input.gotoBufferEnd()
       renderer.requestRender()
     }, 0)
@@ -899,7 +899,7 @@ export function Prompt(props: PromptProps) {
       if (!props.disabled) input.focus()
       setTimeout(() => {
         if (!input || input.isDestroyed) return
-        input.getLayoutNode().markDirty()
+
         renderer.requestRender()
       }, 0)
     },
@@ -1758,7 +1758,7 @@ export function Prompt(props: PromptProps) {
 
     setTimeout(() => {
       if (!input || input.isDestroyed) return
-      input.getLayoutNode().markDirty()
+
       renderer.requestRender()
     }, 0)
   }
@@ -2192,7 +2192,7 @@ export function Prompt(props: PromptProps) {
                 <box flexShrink={0} flexDirection="row" gap={1}>
                   <box marginLeft={1}>
                     <Show when={kv.get("animations_enabled", true)} fallback={<text fg={theme.textMuted}>[⋯]</text>}>
-                      <spinner color={dragonColor} frames={dragonFrames} interval={120} />
+                      <TerminalSpinner color={dragonColor} frames={dragonFrames} interval={120} />
                     </Show>
                   </box>
                   <box flexDirection="row" gap={1} flexShrink={0}>

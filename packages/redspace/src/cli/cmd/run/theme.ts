@@ -5,7 +5,14 @@
 // detects dark/light mode, builds a small system theme locally, and maps it to
 // the run footer + scrollback color model. Falls back to a hardcoded dark-mode
 // palette if detection fails.
-import { RGBA, SyntaxStyle, type CliRenderer, type ColorInput, type TerminalColors } from "@opentui/core"
+import {
+  RGBA,
+  SyntaxStyle,
+  type CliRenderer,
+  type ColorInput,
+  type NativeResourceOwner,
+  type TerminalColors,
+} from "@opentui/core"
 import type { TuiThemeCurrent } from "@redcode-ai/plugin/tui"
 import type { Theme } from "../tui/context/theme"
 import type { EntryKind } from "./types"
@@ -178,7 +185,11 @@ function chroma(color: RGBA) {
   return Math.max(color.r, color.g, color.b) - Math.min(color.r, color.g, color.b)
 }
 
-function opaqueSyntaxStyle(style: SyntaxStyle | undefined, bg: RGBA): SyntaxStyle | undefined {
+function opaqueSyntaxStyle(
+  style: SyntaxStyle | undefined,
+  bg: RGBA,
+  owner: NativeResourceOwner,
+): SyntaxStyle | undefined {
   if (!style) {
     return undefined
   }
@@ -194,6 +205,7 @@ function opaqueSyntaxStyle(style: SyntaxStyle | undefined, bg: RGBA): SyntaxStyl
         },
       ]),
     ),
+    owner,
   )
 }
 
@@ -450,10 +462,11 @@ function splashTheme(theme: TuiThemeCurrent, indexed: RGBA[]): RunSplashTheme {
 function map(
   theme: TuiThemeCurrent,
   splash: RunSplashTheme,
+  owner: NativeResourceOwner,
   syntax?: SyntaxStyle,
   subtleSyntax?: SyntaxStyle,
 ): RunTheme {
-  const opaqueSubtleSyntax = opaqueSyntaxStyle(subtleSyntax, theme.background)
+  const opaqueSubtleSyntax = opaqueSyntaxStyle(subtleSyntax, theme.background, owner)
   subtleSyntax?.destroy()
   const shade = fade(theme.backgroundMenu, theme.background, 0.12, 0.56, 0.72)
   const surface = fade(theme.backgroundMenu, theme.background, 0.18, 0.76, 0.9)
@@ -599,8 +612,14 @@ export async function resolveRunTheme(renderer: CliRenderer): Promise<RunTheme> 
       ...theme,
       _hasSelectedListItemText: true,
     } as Theme
-    const syntax = shared.generateSyntax(syntaxTheme)
-    return map(theme, splashTheme(theme, indexed), syntax, shared.generateSubtleSyntax(syntaxTheme))
+    const syntax = shared.generateSyntax(syntaxTheme, renderer.nativeScene)
+    return map(
+      theme,
+      splashTheme(theme, indexed),
+      renderer.nativeScene,
+      syntax,
+      shared.generateSubtleSyntax(syntaxTheme, renderer.nativeScene),
+    )
   } catch {
     return RUN_THEME_FALLBACK
   }

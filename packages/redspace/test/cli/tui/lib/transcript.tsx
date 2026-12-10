@@ -46,7 +46,6 @@ const theme = {
 // 渲染器会调它的 getStyle()，所以必须是真的 SyntaxStyle（空对象会当场炸）。
 // 用空规则表构造：本组测试守的是排版与文案，不是语法高亮的配色。
 // 用 fromTheme([]) 而不是 new SyntaxStyle(...) —— 本仓 scrollback.shared.ts 里的既有写法。
-const syntax = SyntaxStyle.fromTheme([])
 
 const local = {
   soul: { label: (id?: string) => id },
@@ -106,6 +105,7 @@ const kv = {
  */
 export function Providers(props: ParentProps<{ session?: Record<string, unknown>; sync?: Record<string, unknown> }>) {
   const renderer = useRenderer()
+  const syntax = SyntaxStyle.fromTheme([], renderer.nativeScene)
   const keymap = createDefaultOpenTuiKeymap(renderer)
   return (
     <OpencodeKeymapProvider keymap={keymap}>
