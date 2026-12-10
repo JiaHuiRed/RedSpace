@@ -33,6 +33,7 @@ test("the short island keeps explicit paging visible and never requests later pa
   })
 
   await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
   const island = page.locator(".workbench-island")
   const idle = island.locator('[data-island-tab="idle"]')
   await idle.click()

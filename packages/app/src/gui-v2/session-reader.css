@@ -372,6 +372,12 @@
   min-width: 0;
 }
 
+/* 折叠态靠 hidden 属性收起整组工具；这里的 display 会盖掉浏览器默认的
+   [hidden] 规则，需要显式还原，否则收起后组内条目仍然可见。 */
+.session-reader-tool-items[hidden] {
+  display: none;
+}
+
 .session-reader-fold[data-status="error"] > .gui-v2-tool-head > .session-reader-toggle {
   background: var(--v2-state-bg-danger);
 }

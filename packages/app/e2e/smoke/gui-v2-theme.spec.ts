@@ -71,7 +71,10 @@ test("general and appearance share settings rows while preserving name and appea
   const general = modal.locator('[data-slot="settings-general"]')
   const appearance = modal.locator('[data-slot="settings-appearance"]')
   const rows = '[data-component="settings-row"]'
-  await expect(general.locator(rows)).toHaveCount(3)
+  // 必需控件仍挂在共享 settings-row 上；不把通用设置的行数锁死在当前新增项上。
+  await expect(general.locator(`${rows}:has(input[type="text"])`)).toHaveCount(1)
+  await expect(general.locator(`${rows}:has(input[type="file"])`)).toHaveCount(1)
+  await expect(general.locator(`${rows}:has([data-action="settings-release-notes"])`)).toHaveCount(1)
   await expect(general.locator('[data-action="settings-release-notes"]')).toBeVisible()
   await general.getByRole("textbox").fill("横竖都清楚")
   if (process.env.REDCODE_E2E_CAPTURE_SETTINGS === "1") {

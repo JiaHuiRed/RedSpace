@@ -5,9 +5,10 @@ import { mockRedCodeServer } from "../utils/mock-server"
 import { summary } from "./flight-recorder.fixture"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
-// 261126 Red FR-04 全局入口的浏览器验收：首页入口懒加载、作用域不冒充跨项目、双账本
-// 分开、窗口/retention 来自服务端、筛选与游标真的送到服务端、详情与安全跳转按钮。
-// 全部走离线 mock，不碰真实库或模型。
+// 261126 Red FR-04 全局入口的浏览器验收（261210 迁到 GUI V2）：侧栏 rail-flight 按钮派发
+// `gui-v2:open-flight-recorder`，右栏懒加载 FlightRecorderPane 后才挂载与 V1 同一份
+// FlightRecorderGlobalPanel。断言作用域不冒充跨项目、双账本分开、窗口/retention 来自
+// 服务端、筛选与游标真的送到服务端、详情与安全跳转按钮。全部走离线 mock，不碰真实库或模型。
 
 const stepRows: FlightRecorderRow[] = [
   {
@@ -76,35 +77,28 @@ const globalRow = (row: FlightRecorderRow, overrides: Record<string, unknown> = 
 
 type Call = { kind: "summary" | "rows"; query: URLSearchParams }
 
-async function configureSmokePage(page: Page, directory: string) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "settings.v3",
-      JSON.stringify({
-        general: {
-          editToolPartsExpanded: true,
-          shellToolPartsExpanded: true,
-          showReasoningSummaries: true,
-          showSessionProgressBar: true,
-        },
-      }),
-    )
-  })
-  await page.addInitScript((directory) => {
-    localStorage.setItem(
-      "RedCode.global.dat:server",
-      JSON.stringify({
-        projects: { local: [{ worktree: directory, expanded: true }] },
-        lastProject: { local: directory },
-      }),
-    )
-  }, directory)
+// V2 的目录作用域来自当前会话/项目，不再有 V1 首页。先进入工作台的会话路由，
+// reader 挂载后 owner.directory 与 session.directory 都已是 SmokeProject。
+async function openWorkspaceSession(page: Page) {
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
+}
+
+// V2 实际入口：常驻侧栏工具区的 rail-flight（收起时在快捷工具组里同样可见）。
+// 右栏面板只在入口点击后挂载，因此未打开不会发任何全局查询。
+async function openFlightRecorder(page: Page) {
+  const entry = page.locator('[data-action="rail-flight"]')
+  await expect(entry).toBeVisible()
+  await entry.click()
+  const panel = page.getByTestId("flight-recorder-global-panel")
+  await expect(panel).toBeVisible()
+  return panel
 }
 
 test.describe("smoke: global flight recorder", () => {
   test.setTimeout(120_000)
 
-  test("home entry stays lazy, queries the server window policy, filters and pages rows", async ({ page }) => {
+  test("rail entry stays lazy, queries the server window policy, filters and pages rows", async ({ page }) => {
     const errors = trackPageErrors(page)
     const calls: Call[] = []
     await mockRedCodeServer(page, {
@@ -119,13 +113,11 @@ test.describe("smoke: global flight recorder", () => {
       },
       flightRecorderRows: (query) => {
         calls.push({ kind: "rows", query: new URLSearchParams(query) })
-        if (query.get("source") === "requests") return { items: requestRows.map((row) => globalRow(row)), scanned: 1, truncated: false }
+        if (query.get("source") === "requests")
+          return { items: requestRows.map((row) => globalRow(row)), scanned: 1, truncated: false }
         if (!query.get("before")) {
           return {
-            items: [
-              globalRow(stepRows[0]!, { requestID: "req_exact" }),
-              globalRow(stepRows[1]!),
-            ],
+            items: [globalRow(stepRows[0]!, { requestID: "req_exact" }), globalRow(stepRows[1]!)],
             next: "rows-older",
             scanned: 2,
             truncated: false,
@@ -134,9 +126,8 @@ test.describe("smoke: global flight recorder", () => {
         return { items: [globalRow(stepRowOlder)], scanned: 1, truncated: false }
       },
     })
-    await configureSmokePage(page, fixture.directory)
-    await page.goto("/v1")
-    const entry = page.getByTestId("home-flight-recorder-open")
+    await openWorkspaceSession(page)
+    const entry = page.locator('[data-action="rail-flight"]')
     await expect(entry).toBeVisible()
 
     // 入口未点开前不发任何全局查询。
@@ -149,22 +140,33 @@ test.describe("smoke: global flight recorder", () => {
     await expect.poll(() => calls.filter((call) => call.kind === "rows").length).toBe(1)
     expect(calls[0]?.query.get("directory")).toBe(fixture.directory)
 
+    // 作用域是「当前服务器 + 当前项目」：V2 右栏用目录名与目录路径，不冒充全部工作区。
     const scope = page.getByTestId("flight-recorder-global-scope")
-    await expect(scope).toContainText("smoke-project")
+    await expect(scope).toContainText("SmokeProject")
+    await expect(scope).toContainText(fixture.directory)
     await expect(scope).toContainText("no workspace filter")
     await expect(scope).not.toContainText("all workspaces")
-    await expect(scope).toContainText("does not mean every workspace")
 
     const stepsCard = page.getByTestId("flight-recorder-global-steps")
     const requestsCard = page.getByTestId("flight-recorder-global-requests")
     await expect(stepsCard).toContainText("4 records")
+    // 指标明细与统计口径在 V2 右栏默认折叠；展开后再核对费用与失败数。
+    await stepsCard.locator("details.recorder-metrics > summary").click()
+    await requestsCard.locator("details.recorder-metrics > summary").click()
     await expect(stepsCard).toContainText("USD")
     await expect(requestsCard).toContainText("failed 1")
-    const window = page.getByTestId("flight-recorder-global-window")
-    await expect(window).toContainText("Each summary ledger scans at most 5,000 index rows; each rows page at most 1,000.")
-    await expect(window).toContainText("retention: at most 640")
-    await expect(window).toContainText("newest scanned window")
-    await expect(window).not.toContainText("128")
+
+    const notes = page.locator("details.recorder-notes")
+    await expect(notes).toContainText("does not mean every workspace")
+    await notes.locator("summary").click()
+    const windowCard = page.getByTestId("flight-recorder-global-window")
+    await expect(windowCard).toBeVisible()
+    await expect(windowCard).toContainText(
+      "Each summary ledger scans at most 5,000 index rows; each rows page at most 1,000.",
+    )
+    await expect(windowCard).toContainText("retention: at most 640")
+    await expect(windowCard).not.toContainText("128")
+    await expect(page.getByTestId("flight-recorder-global-panel")).toContainText("newest scanned window")
 
     // 步骤详情：精确关联 ID 与未关联必须分开；费用说明只属于步骤总额。
     await expect(page.getByTestId("flight-recorder-global-row")).toHaveCount(2)
@@ -187,6 +189,7 @@ test.describe("smoke: global flight recorder", () => {
     await expect.poll(() => calls.at(-1)?.query.get("sessionID")).toBe(fixture.sourceID)
 
     // 清除会话筛选后翻页，游标原样送回服务端。
+    await page.locator(".recorder-filters > summary").click()
     await page.getByTestId("flight-recorder-global-clear").click()
     await expect.poll(() => calls.at(-1)?.query.get("sessionID")).toBeNull()
     await page.getByTestId("flight-recorder-global-load-more").click()
@@ -194,12 +197,12 @@ test.describe("smoke: global flight recorder", () => {
     await expect(page.locator('[data-row-id="global-step-3"]')).toBeVisible()
     await expect(page.getByTestId("flight-recorder-global-rows-end")).toBeVisible()
 
-    // 不轮询：静置后查询次数不再增长；关闭后也不再发。
+    // 不轮询：静置后查询次数不再增长；关闭右栏（V2 面板没有 Esc 关闭）后也不再发。
     const settled = calls.length
     await page.waitForTimeout(700)
     expect(calls.length).toBe(settled)
-    await page.keyboard.press("Escape")
-    await expect(page.getByTestId("flight-recorder-global-panel")).toBeHidden()
+    await page.locator('[data-action="close-side-pane"]').click()
+    await expect(page.getByTestId("flight-recorder-global-panel")).toHaveCount(0)
     await page.waitForTimeout(300)
     expect(calls.length).toBe(settled)
 
@@ -222,9 +225,8 @@ test.describe("smoke: global flight recorder", () => {
         return { items: [globalRow(stepRowOlder)], scanned: 1, truncated: false }
       },
     })
-    await configureSmokePage(page, fixture.directory)
-    await page.goto("/v1")
-    await page.getByTestId("home-flight-recorder-open").click()
+    await openWorkspaceSession(page)
+    await openFlightRecorder(page)
     await expect(page.getByTestId("flight-recorder-global-rows-empty-page")).toBeVisible()
     const loadMore = page.getByTestId("flight-recorder-global-load-more")
     await expect(loadMore).toBeVisible()
@@ -237,7 +239,7 @@ test.describe("smoke: global flight recorder", () => {
     let olderAttempts = 0
     const linked = { ...stepRows[0]!, requestID: "req_retry" }
     const target: FlightRecorderRow = {
-      ...stepRows[2]!,
+      ...stepRows[1]!,
       id: "req_retry",
       messageID: "msg_req_retry",
       outcome: "failed",
@@ -252,16 +254,20 @@ test.describe("smoke: global flight recorder", () => {
       flightRecorderRows: (query) => {
         if (query.get("source") === "steps") return { items: [globalRow(linked)], scanned: 1, truncated: false }
         if (!query.get("before")) {
-          return { items: [globalRow(requestRows[0]!, { id: "req_other" })], next: "req-cursor", scanned: 1, truncated: false }
+          return {
+            items: [globalRow(requestRows[0]!, { id: "req_other" })],
+            next: "req-cursor",
+            scanned: 1,
+            truncated: false,
+          }
         }
         olderAttempts++
         if (olderAttempts === 1) throw new Error("rows network down")
         return { items: [globalRow(target)], scanned: 1, truncated: false }
       },
     })
-    await configureSmokePage(page, fixture.directory)
-    await page.goto("/v1")
-    await page.getByTestId("home-flight-recorder-open").click()
+    await openWorkspaceSession(page)
+    await openFlightRecorder(page)
     await page.locator('[data-row-id="global-step-1"] button').first().click()
     await page.getByTestId("flight-recorder-open-request").click()
     await expect(page.getByTestId("flight-recorder-global-request-error")).toContainText(
@@ -276,5 +282,4 @@ test.describe("smoke: global flight recorder", () => {
     ).toBeVisible()
     expect(olderAttempts).toBe(2)
   })
-
 })
