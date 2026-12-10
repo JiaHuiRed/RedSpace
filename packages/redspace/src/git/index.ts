@@ -107,6 +107,7 @@ export interface PatchOptions {
   readonly maxOutputBytes?: number
   /** 比 index 而非工作树（`git diff --cached`）。暂存后又改回 HEAD 的文件只能靠它取到内容。 */
   readonly staged?: boolean
+  readonly file?: string
 }
 
 export interface Result {
@@ -144,8 +145,8 @@ export interface Interface {
     prefix?: string,
     maxBytes?: number,
   ) => Effect.Effect<{ text: string; truncated: boolean }>
-  readonly status: (cwd: string) => Effect.Effect<Item[]>
-  readonly diff: (cwd: string, ref: string) => Effect.Effect<Item[]>
+  readonly status: (cwd: string, file?: string) => Effect.Effect<Item[]>
+  readonly diff: (cwd: string, ref: string, file?: string) => Effect.Effect<Item[]>
   readonly stats: (cwd: string, ref: string, options?: PatchOptions) => Effect.Effect<Stat[]>
   readonly patch: (cwd: string, ref: string, file: string, options?: PatchOptions) => Effect.Effect<Patch>
   readonly patchAll: (cwd: string, ref: string, options?: PatchOptions) => Effect.Effect<Patch>
@@ -306,11 +307,23 @@ export const layer = Layer.effect(
       return { text: result.text(), truncated: result.truncated }
     })
 
-    const status = Effect.fn("Git.status")(function* (cwd: string) {
+    const status = Effect.fn("Git.status")(function* (cwd: string, file?: string) {
       return nuls(
-        yield* text(["status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z", "--", "."], {
-          cwd,
-        }),
+        yield* text(
+          [
+            "--literal-pathspecs",
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--no-renames",
+            "-z",
+            "--",
+            file ?? ".",
+          ],
+          {
+            cwd,
+          },
+        ),
       ).flatMap((item) => {
         const file = item.slice(3)
         if (!file) return []
@@ -319,9 +332,22 @@ export const layer = Layer.effect(
       })
     })
 
-    const diff = Effect.fn("Git.diff")(function* (cwd: string, ref: string) {
+    const diff = Effect.fn("Git.diff")(function* (cwd: string, ref: string, file?: string) {
       const list = nuls(
-        yield* text(["diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", ref, "--", "."], { cwd }),
+        yield* text(
+          [
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            ref,
+            "--",
+            file ?? ".",
+          ],
+          { cwd },
+        ),
       )
       return list.flatMap((code, idx) => {
         if (idx % 2 !== 0) return []
@@ -335,6 +361,7 @@ export const layer = Layer.effect(
       return nuls(
         yield* text(
           [
+            "--literal-pathspecs",
             "diff",
             ...(options?.staged ? ["--cached"] : []),
             "--no-ext-diff",
@@ -343,7 +370,7 @@ export const layer = Layer.effect(
             "-z",
             ref,
             "--",
-            ".",
+            options?.file ?? ".",
           ],
           { cwd },
         ),

@@ -44,6 +44,10 @@ if exist "seed\command" (
   )
 )
 
+rem Retire only names recorded by earlier successful seed syncs; custom home resources stay.
+call bun run script/sync-home-manifest.mjs
+if errorlevel 1 exit /b 1
+
 rem global native tools: repo staging -> ~/.redcode/tool (engine scans {tool,tools}/*.{js,ts}).
 rem Selective copy on purpose, same reason as seed\plugins below: the other files in seed\tool are
 rem upstream CI helpers (they read ISSUE_NUMBER and import @redcode-ai/plugin, which does not

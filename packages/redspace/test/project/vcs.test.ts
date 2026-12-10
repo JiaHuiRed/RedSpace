@@ -291,6 +291,9 @@ describe("Vcs diff", () => {
             }),
           ]),
         )
+        const selected = yield* vcs.diff("git", { file: weird })
+        expect(selected).toEqual([diff.find((item) => item.file === weird)!])
+        expect(yield* vcs.diff("git", { file: "*.txt" })).toEqual([])
       }),
     { git: true },
   )

@@ -231,18 +231,21 @@ const files = Effect.fnUntraced(function* (
   return next
 })
 
-const changesAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string) {
-  const [list, stats, extra] = yield* Effect.all([git.diff(cwd, ref), git.stats(cwd, ref), git.status(cwd)], {
-    concurrency: 3,
-  })
+const changesAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string, file?: string) {
+  const [list, stats, extra] = yield* Effect.all(
+    [git.diff(cwd, ref, file), git.stats(cwd, ref, { file }), git.status(cwd, file)],
+    {
+      concurrency: 3,
+    },
+  )
   // 261203 Karina merge 先出现者优先：list 里的项保留 diff 的 name-status code；
   // status 里有、diff 里没有的项才补进来（未跟踪文件，以及暂存后又改回 HEAD 的文件）。
   const merged = merge(list, extra)
   const map = nums(stats)
   // git diff HEAD 的 numstat 看不到 index-only 改动，只给补进来的文件查一次暂存统计。
   if (merged.some((item) => item.code !== "??" && !map.has(item.file))) {
-    for (const [file, value] of nums(yield* git.stats(cwd, ref, { staged: true }))) {
-      if (!map.has(file)) map.set(file, value)
+    for (const [name, value] of nums(yield* git.stats(cwd, ref, { staged: true, file }))) {
+      if (!map.has(name)) map.set(name, value)
     }
   }
   return { list: merged, stats: map }
@@ -250,10 +253,15 @@ const changesAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: 
 
 type DiffOptions = { patch?: boolean; file?: string }
 
-const track = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string | undefined, options?: DiffOptions) {
+const track = Effect.fnUntraced(function* (
+  git: Git.Interface,
+  cwd: string,
+  ref: string | undefined,
+  options?: DiffOptions,
+) {
   const { list, stats } = ref
-    ? yield* changesAgainstRef(git, cwd, ref)
-    : { list: yield* git.status(cwd), stats: nums([]) }
+    ? yield* changesAgainstRef(git, cwd, ref, options?.file)
+    : { list: yield* git.status(cwd, options?.file), stats: nums([]) }
 
   if (options?.patch !== false && options?.file === undefined) {
     const batch = ref ? yield* batchPatches(git, cwd, ref, list) : emptyBatch()
@@ -261,15 +269,16 @@ const track = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref:
   }
 
   const selected = options.file
-  // Only fetch an exact match from Git's listing. The input never becomes a
-  // pathspec or filesystem path on its own.
-  const items = selected === undefined
-    ? list.toSorted((a, b) => a.file.localeCompare(b.file))
-    : list.filter((item) => item.file === selected)
+  // Git receives a literal pathspec; only an exact returned file may reach patch or stat.
+  const items =
+    selected === undefined
+      ? list.toSorted((a, b) => a.file.localeCompare(b.file))
+      : list.filter((item) => item.file === selected)
   let untracked = 0
   return yield* Effect.forEach(items, (item) =>
     Effect.gen(function* () {
-      const stat = stats.get(item.file) ??
+      const stat =
+        stats.get(item.file) ??
         (item.status === "added" && (selected !== undefined || untracked++ < MAX_UNTRACKED_FILE_PROCESSES)
           ? yield* git.statUntracked(cwd, item.file)
           : undefined)
@@ -478,9 +487,8 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
           const untracked = untrackedFiles.map((file) => byFile.get(file) ?? "").filter(Boolean)
           return [tracked, ...untracked].filter(Boolean).join("\n")
         }
-        const untracked = yield* Effect.forEach(
-          untrackedFiles,
-          (file) => git.patchUntracked(ctx.directory, file).pipe(Effect.map((patch) => patch.text)),
+        const untracked = yield* Effect.forEach(untrackedFiles, (file) =>
+          git.patchUntracked(ctx.directory, file).pipe(Effect.map((patch) => patch.text)),
         )
         return [tracked, ...untracked].filter(Boolean).join("\n")
       }),
