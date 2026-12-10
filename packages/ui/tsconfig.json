@@ -5,6 +5,13 @@
     // General
     "jsx": "preserve",
     "jsxImportSource": "solid-js",
+    // bun 1.4 起，"jsx": "preserve" 的 TSX 会按自动运行时生成代码并注入
+    // solid-js/jsx-dev-runtime；solid 把该子路径指向不含 jsx/jsxDEV 的 dist/solid.js，
+    // 测试加载即报 "Export named 'jsxDEV' not found"。转接到 h 模式的真实运行时，
+    // 只影响 bun 的测试转译；tsc 仍按 solid-js/jsx-runtime 取 JSX 类型。
+    "paths": {
+      "solid-js/jsx-dev-runtime": ["./src/jsx-dev-runtime.ts"],
+    },
     "target": "ESNext",
     // Modules
     "allowSyntheticDefaultImports": true,
