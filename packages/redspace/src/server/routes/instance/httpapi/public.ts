@@ -78,6 +78,7 @@ const QueryParameterSchemas: Record<string, OpenApiSchema> = {
   "GET /session/flight-recorder/rows to": { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
   "GET /session/flight-recorder/rows limit": { type: "integer", minimum: 1, maximum: MAX_FLIGHT_ROWS },
   "GET /session/{sessionID}/diff patch": QueryBooleanOpenApi,
+  "GET /vcs/diff patch": QueryBooleanOpenApi,
   "GET /api/session limit": { type: "number" },
   "GET /api/session start": { type: "number" },
   "GET /api/session roots": QueryBooleanOpenApi,

@@ -6782,7 +6782,7 @@ export type VcsDiffData = {
     directory?: string
     workspace?: string
     mode: "git" | "branch"
-    patch?: "true" | "false"
+    patch?: boolean | "true" | "false"
     file?: string
   }
   url: "/vcs/diff"

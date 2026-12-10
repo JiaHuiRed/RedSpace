@@ -2096,7 +2096,7 @@ export class Vcs extends HeyApiClient {
       directory?: string
       workspace?: string
       mode: "git" | "branch"
-      patch?: "true" | "false"
+      patch?: boolean | "true" | "false"
       file?: string
     },
     options?: Options<never, ThrowOnError>,

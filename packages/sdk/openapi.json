@@ -2967,8 +2967,15 @@
             "name": "patch",
             "in": "query",
             "schema": {
-              "type": "string",
-              "enum": ["true", "false"]
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
             },
             "required": false
           },

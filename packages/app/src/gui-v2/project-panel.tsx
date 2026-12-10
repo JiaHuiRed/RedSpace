@@ -515,7 +515,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
             .diff({ directory: props.directory, sessionID: props.sessionID, patch: false }, options)
             .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
         : props.client.vcs
-            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: "false" }, options)
+            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: false }, options)
             .then((r) => r.data)
     void result.then(
       (items) => {
