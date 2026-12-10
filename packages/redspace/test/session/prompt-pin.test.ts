@@ -247,6 +247,35 @@ describe("prompt-pin", () => {
     expect(Buffer.byteLength(JSON.stringify(pin.messages))).toBeLessThanOrEqual(512 * 1024)
   })
 
+  test("reuses an immutable snapshot's size without freezing the size of a replacement with the same ID", async () => {
+    let serializations = 0
+    const huge = "字".repeat(180 * 1024)
+    const messages = new Map<string, unknown[]>([
+      ["msg_changed", [{ toJSON: () => { serializations++; return { type: "text", text: huge } } }]],
+      ["msg_recent", [{ type: "text", text: "recent" }]],
+    ])
+    const save = () => PromptPin.save({
+      sessionID: "ses_bytes",
+      tools: defs(),
+      mcpGuide: undefined,
+      messages,
+      stableMessages: true,
+      transformed: new Set(["msg_changed"]),
+    })
+    save()
+    save()
+    await PromptPin.flush()
+    expect(serializations).toBe(1) // The oversized body was measured once and never serialized into a file.
+    expect(Object.keys(PromptPin.load("ses_bytes")!.messages!)).toEqual(["msg_recent"])
+
+    messages.set("msg_changed", [{ type: "text", text: "replacement" }])
+    save()
+    await PromptPin.flush()
+    const pin = PromptPin.load("ses_bytes")!
+    expect(Object.entries(pin.messages!)).toEqual(Array.from(messages))
+    expect(pin.transformed).toEqual(["msg_changed"])
+  })
+
   // 261118 Red 硬上限收紧：单条自身超限直接放弃，不让「至少保留一条」突破上限吃 GB 级磁盘
   test("单条消息本身超上限时放弃该条，快照字段不出现", async () => {
     const huge = "x".repeat(600 * 1024)

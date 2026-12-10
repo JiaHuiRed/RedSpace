@@ -2428,6 +2428,7 @@ export const layer = Layer.effect(
                 mcpGuide,
                 system: { scope: systemScope, skills, env, instructions },
                 messages: pinnedMessages.messages,
+                stableMessages: true,
                 transformed: pinnedMessages.transformed,
                 nativeRevision,
                 evicted: [...pinnedMessages.evicted],

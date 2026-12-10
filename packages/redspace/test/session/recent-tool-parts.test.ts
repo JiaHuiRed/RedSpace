@@ -65,6 +65,7 @@ const addTool = Effect.fn("Test.addTool")(function* (
   messageID: MessageID,
   id: PartID,
   name: string,
+  options: { input?: Record<string, unknown>; output?: string; reminder?: string } = {},
 ) {
   const session = yield* SessionNs.Service
   yield* session.updatePart({
@@ -76,10 +77,10 @@ const addTool = Effect.fn("Test.addTool")(function* (
     tool: name,
     state: {
       status: "completed",
-      input: {},
-      output: "ok",
+      input: options.input ?? {},
+      output: options.output ?? "ok",
       title: name,
-      metadata: {},
+      metadata: options.reminder ? { repeatReminder: options.reminder } : {},
       time: { start: 1, end: 2 },
     },
   })
@@ -90,7 +91,7 @@ const addText = Effect.fn("Test.addText")(function* (sessionID: SessionID, messa
   yield* session.updatePart({ id, sessionID, messageID, type: "text", text: "noise" })
 })
 
-describe("MessageV2.recentToolParts", () => {
+describe("MessageV2.recentToolCalls", () => {
   it.instance("finds tools beyond limit*8 newer non-tool parts", () =>
     withSession((sessionID) =>
       Effect.gen(function* () {
@@ -104,7 +105,7 @@ describe("MessageV2.recentToolParts", () => {
           yield* addText(sessionID, assistantID, PartID.make(`prt_dense-z-noise-${String(i).padStart(2, "0")}`))
         }
 
-        expect(MessageV2.recentToolParts(sessionID, 6, parentID).map((part) => part.id)).toEqual(ids)
+        expect(MessageV2.recentToolCalls(sessionID, 6, parentID).map((part) => part.id)).toEqual(ids)
       }),
     ),
   )
@@ -122,11 +123,34 @@ describe("MessageV2.recentToolParts", () => {
         yield* addTool(sessionID, assistantA, PartID.make("prt_turn-a"), "current-a")
         yield* addTool(sessionID, assistantB, PartID.make("prt_turn-b"), "current-b")
 
-        expect(MessageV2.recentToolParts(sessionID, 6, currentTurn).map((part) => part.tool)).toEqual([
+        expect(MessageV2.recentToolCalls(sessionID, 6, currentTurn).map((part) => part.tool)).toEqual([
           "current-a",
           "current-b",
         ])
-        expect(MessageV2.recentToolParts(sessionID, 1, currentTurn).map((part) => part.tool)).toEqual(["current-b"])
+        expect(MessageV2.recentToolCalls(sessionID, 1, currentTurn).map((part) => part.tool)).toEqual(["current-b"])
+      }),
+    ),
+  )
+
+  it.instance("projects arguments without tool output and compares only selected completed outputs", () =>
+    withSession((sessionID) =>
+      Effect.gen(function* () {
+        const parentID = yield* addUser(sessionID, MessageID.make("msg_projection-user"), 1)
+        const assistant = yield* addAssistant(sessionID, MessageID.make("msg_projection-assistant"), parentID, 2)
+        const id = PartID.make("prt_projection-completed")
+        const other = PartID.make("prt_projection-other")
+        const input = { paths: ["甲", "乙"], flags: { strict: true }, limit: 0 }
+        const output = "结果".repeat(24_000) + "\0end"
+        yield* addTool(sessionID, assistant, id, "read", { input, output: output + "\n\nnotice", reminder: "notice" })
+        yield* addTool(sessionID, assistant, other, "read", { output: "", reminder: "not appended" })
+        expect(MessageV2.recentToolCalls(sessionID, 4, parentID)[0]).toEqual({
+          id,
+          type: "tool",
+          tool: "read",
+          state: { input, status: "completed" },
+        })
+        expect([...MessageV2.toolOutputKeys(sessionID, [id])]).toEqual([[id, output]])
+        expect(MessageV2.toolOutputKeys(sessionID, [other]).get(other)).toBe("")
       }),
     ),
   )
@@ -138,7 +162,7 @@ describe("MessageV2.recentToolParts", () => {
         const assistantID = yield* addAssistant(sessionID, MessageID.make("msg_zero-assistant"), parentID, 2)
         yield* addTool(sessionID, assistantID, PartID.make("prt_zero"), "tool")
 
-        expect(MessageV2.recentToolParts(sessionID, 0, parentID)).toEqual([])
+        expect(MessageV2.recentToolCalls(sessionID, 0, parentID)).toEqual([])
       }),
     ),
   )
@@ -152,7 +176,7 @@ describe("MessageV2.recentToolParts", () => {
         yield* addTool(sessionID, laterID, PartID.make("prt_order-a"), "later")
         yield* addTool(sessionID, earlierID, PartID.make("prt_order-z"), "earlier")
 
-        expect(MessageV2.recentToolParts(sessionID, 2, parentID).map((part) => part.tool)).toEqual(["earlier", "later"])
+        expect(MessageV2.recentToolCalls(sessionID, 2, parentID).map((part) => part.tool)).toEqual(["earlier", "later"])
       }),
     ),
   )

@@ -140,14 +140,22 @@ function extractSchema(value: unknown): unknown {
 // 261122 Red 优先保存数据库无法复原的改写，从历史开头开始以保住最长前缀。
 // 剩余空间仍给近期消息。比可用空间大的改写会被跳过，后面的较小改写仍可入盘。
 // 决策更新：docs/notes/implemented/feature/2026-11-17-prompt-pin-messages.md「体积硬上限」节
-function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySet<string>) {
+// Cache only size, not the serialized body. Replacing or dropping a snapshot also drops its cache key.
+const pinnedPartBytes = new WeakMap<unknown[], number>()
+
+function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySet<string>, stableMessages?: boolean) {
   const entries = [...messages]
   const changed = entries.filter(([id]) => transformed?.has(id))
   const recent = entries.filter(([id]) => !transformed?.has(id)).reverse()
   const kept = new Set<string>()
   let bytes = 2
   for (const [id, parts] of [...changed, ...recent]) {
-    const size = Buffer.byteLength(JSON.stringify(id)) + Buffer.byteLength(JSON.stringify(parts)) + 2
+    let partBytes = stableMessages ? pinnedPartBytes.get(parts) : undefined
+    if (partBytes === undefined) {
+      partBytes = Buffer.byteLength(JSON.stringify(parts))
+      if (stableMessages) pinnedPartBytes.set(parts, partBytes)
+    }
+    const size = Buffer.byteLength(JSON.stringify(id)) + partBytes + 2
     if (size + 2 > MESSAGE_BYTES_MAX) continue
     if (bytes + size > MESSAGE_BYTES_MAX) {
       if (transformed?.has(id)) continue
@@ -169,6 +177,8 @@ export function save(input: {
   mcpGuide: string | undefined
   system?: SystemPin
   messages?: Map<string, unknown[]>
+  /** Opt in only for pinned snapshots that are replaced rather than mutated. */
+  stableMessages?: boolean
   transformed?: ReadonlySet<string>
   nativeRevision?: string
   evicted?: readonly string[]
@@ -182,7 +192,7 @@ export function save(input: {
     ),
     ...(input.mcpGuide !== undefined ? { mcpGuide: input.mcpGuide } : {}),
     ...(input.system && isSystemPin(input.system) ? { system: input.system } : {}),
-    ...(input.messages ? packMessages(input.messages, input.transformed) : {}),
+    ...(input.messages ? packMessages(input.messages, input.transformed, input.stableMessages) : {}),
     ...(input.nativeRevision !== undefined ? { nativeRevision: input.nativeRevision } : {}),
     ...(input.evicted?.length ? { evicted: [...input.evicted] } : {}),
   }

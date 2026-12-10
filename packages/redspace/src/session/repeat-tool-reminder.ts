@@ -17,7 +17,7 @@
 // - 调用方按 assistant.parentID 取当前用户轮次，用户新消息重置链。
 // - 超过最高阈值后沉默（DSH 同款取舍）：持续轮询是合法行为，真空转有硬层弹窗。
 
-import type { Part } from "./message-v2"
+import type { Part, ToolCallSummary } from "./message-v2"
 
 /** 递进阈值：3 轻提醒，5/8 详细版。升序，触发点为「含本次的总连续次数」恰等于阈值。 */
 export const THRESHOLDS = [3, 5, 8] as const
@@ -32,7 +32,7 @@ const PREVIEW_CHARS = 500
  * 数「本次之前」连续同 (tool, inputJSON) 的已完成调用次数。
  * @param parts 时间正序的最近 tool 分片，调用方已排除当前调用自身。
  */
-export function chainLength(parts: readonly Part[], tool: string, inputJSON: string): number {
+export function chainLength(parts: readonly (Part | ToolCallSummary)[], tool: string, inputJSON: string): number {
   let count = 0
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i]

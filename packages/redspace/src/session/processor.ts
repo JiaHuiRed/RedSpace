@@ -906,7 +906,7 @@ export const layer = Layer.effect(
             // 260806 Red 取样范围从「当前助手消息内部」改为「本会话最近的 tool 分片（跨消息）」。
             // step-3.7-flash 实测会把同一个工具调用逐步重发 3–8 次，每步各是一条独立助手消息、
             // 每条只含一个 tool 分片，旧取样在单条消息内永远凑不满阈值，检测器一次都没触发过。
-            const parts = MessageV2.recentToolParts(
+            const parts = MessageV2.recentToolCalls(
               ctx.sessionID,
               DOOM_LOOP_THRESHOLD * 2,
               ctx.assistantMessage.parentID,
@@ -914,28 +914,20 @@ export const layer = Layer.effect(
             const recentParts = parts.slice(-DOOM_LOOP_THRESHOLD)
             const inputJSON = RepeatToolReminder.inputKey(input)
 
-            const outputKey = (part: (typeof recentParts)[number]) => {
-              if (part.type !== "tool" || part.state.status !== "completed") return null
-              const output = part.state.output ?? ""
-              const reminder = part.state.metadata?.repeatReminder
-              const suffix = typeof reminder === "string" ? `\n\n${reminder}` : undefined
-              return suffix && output.endsWith(suffix) ? output.slice(0, -suffix.length) : output
-            }
-
             // 260930 Red 当前调用已是 running；成功输出必须比较前三次完成结果，再拦下一次调用。
             const completedParts = parts.filter((part) => part.id !== toolCall.part.id).slice(-DOOM_LOOP_THRESHOLD)
             const completedLoop =
               completedParts.length === DOOM_LOOP_THRESHOLD &&
               completedParts.every(
                 (part) =>
-                  part.type === "tool" &&
                   part.tool === value.name &&
                   part.state.status === "completed" &&
                   RepeatToolReminder.inputKey(part.state.input) === inputJSON,
               ) &&
               (() => {
-                const outputs = completedParts.map(outputKey)
-                return outputs[0] !== null && outputs.every((output) => output === outputs[0])
+                const keys = MessageV2.toolOutputKeys(ctx.sessionID, completedParts.map((part) => part.id))
+                const first = keys.get(completedParts[0]!.id)
+                return first !== undefined && completedParts.every((part) => keys.get(part.id) === first)
               })()
 
             const exactLoop =
@@ -943,12 +935,11 @@ export const layer = Layer.effect(
               (recentParts.length === DOOM_LOOP_THRESHOLD &&
                 recentParts.every(
                   (part) =>
-                    part.type === "tool" &&
                     part.tool === value.name &&
                     part.state.status !== "pending" &&
                     RepeatToolReminder.inputKey(part.state.input) === inputJSON,
                 ) &&
-                recentParts.some((part) => part.type === "tool" && part.state.status === "error"))
+                recentParts.some((part) => part.state.status === "error"))
 
             // Extended: cycling pattern (A→B→A→B or A→B→C→A→B→C)
             const CYCLE_WINDOW = DOOM_LOOP_THRESHOLD * 2
@@ -956,13 +947,13 @@ export const layer = Layer.effect(
             const cycleLoop =
               !exactLoop &&
               cycleParts.length === CYCLE_WINDOW &&
-              cycleParts.every((p) => p.type === "tool" && p.state.status !== "pending") &&
+              cycleParts.every((p) => p.state.status !== "pending") &&
               // 260725 Only trigger when at least one tool actually errored
-              cycleParts.some((p) => p.type === "tool" && p.state.status === "error") &&
+              cycleParts.some((p) => p.state.status === "error") &&
               [2, 3].some((len) => {
                 if (CYCLE_WINDOW % len !== 0) return false
                 const key = (p: (typeof cycleParts)[number]) =>
-                  p.type === "tool" ? `${p.tool}\0${RepeatToolReminder.inputKey(p.state.input)}` : ""
+                  `${p.tool}\0${RepeatToolReminder.inputKey(p.state.input)}`
                 const pattern = cycleParts.slice(0, len).map(key)
                 return cycleParts.every((p, i) => key(p) === pattern[i % len])
               })
@@ -970,7 +961,7 @@ export const layer = Layer.effect(
             if (!exactLoop && !cycleLoop) return
 
             const cycleTools = cycleLoop
-              ? [...new Set(cycleParts.flatMap((p) => (p.type === "tool" ? [p.tool] : [])))]
+              ? [...new Set(cycleParts.map((p) => p.tool))]
               : [value.name]
 
             // 260828 cc ctx.assistantMessage.agent 来自**落库的 assistant 消息**，可能指向一个已经
@@ -1060,7 +1051,7 @@ export const layer = Layer.effect(
             // 取舍与口径详见 repeat-tool-reminder.ts。
             if (toolCall && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
               const inputJSON = RepeatToolReminder.inputKey(toolCall.part.state.input)
-              const priorParts = MessageV2.recentToolParts(ctx.sessionID, 24, ctx.assistantMessage.parentID).filter(
+              const priorParts = MessageV2.recentToolCalls(ctx.sessionID, 24, ctx.assistantMessage.parentID).filter(
                 (part) => part.id !== toolCall.part.id,
               )
               const reminder = RepeatToolReminder.reminderFor(
