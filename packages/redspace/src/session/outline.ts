@@ -7,26 +7,19 @@
  * 只会列出最近几轮 —— 恰恰是最不需要导航就能看到的那部分。所以目录必须**独立于窗口**，
  * 从库里直接查。
  *
- * 与上游的两点不同：
- *
- * ① **不做投影（projection）折叠。** 上游是事件溯源，目录是注册在 `ctx.sessionProjections`
- *    上的一个纯 fold，还要配一套「变更源身份闸门」把流式期间每条 assistant 消息的推送
- *    压到每轮三次。本仓是 SQLite，直接查表就有全量，那套增量机制没有对应物，也不需要。
- *
- * ② **预览在 SQL 里先截断。** 一个长会话的正文可以有几 MB，而目录每轮只要一两行。
- *    `substr(json_extract(...), 1, SQL_CLIP)` 让截断发生在数据库里，避免把整份正文
- *    拉进 JS 再扔掉。最终预算仍在 JS 里定（见 PROMPT_BUDGET / RESPONSE_BUDGET），
- *    SQL 那个 400 只是个宽松上界。
+ * SQLite 是目录的真源。已经读取的会话保留有界缓存，提交后的消息变更标记最早需要
+ * 重算的轮次；只从该轮锚点向后查询，历史轮次不重复提取正文。
+ * 预览在 SQL 内先截断，避免把 MB 级消息正文读进 JS。
  *
  * 轮次的定义与时间线一致（`message-timeline.data.ts` 的 `constructMessageRows`）：
  * 一条 user 消息 + 它之后到下一条 user 消息之前的全部 assistant 消息。锚点取 user 消息的
  * id —— 跳转就是跳到它，而且它天然是这一轮在时间线上的第一行。
  */
 import { Database } from "@/storage/db"
-import { and, asc, eq, sql } from "drizzle-orm"
+import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import { Schema } from "effect"
-import { MessageTable, PartTable } from "./session.sql"
-import type { SessionID } from "./schema"
+import { MessageTable, PartTable, SessionTable } from "./session.sql"
+import type { MessageID, SessionID } from "./schema"
 
 /** SQL 侧的宽松上界，只为限制传输量；真正的预算在下面两条。 */
 const SQL_CLIP = 400
@@ -68,48 +61,35 @@ const ROLE = sql<string>`json_extract(${MessageTable.data}, '$.role')`
  */
 const REAL_PART = sql`not (json_extract(${PartTable.data}, '$.synthetic') is 1 or json_extract(${PartTable.data}, '$.ignored') is 1)`
 
-/**
- * 每条消息取**第一个** text part 的开头。
- *
- * `group by message_id` + select 里带 `min(id)`：这是 SQLite 有明文保证的写法 —— 同一
- * 分组内的裸列取自 min() 命中的那一行，不是任取。用它把「一条消息可能有很多个 part」
- * 压成每条消息一行，否则一个长会话要拉几千行回来只为了每条消息的头几十个字。
- */
-function previews(sessionID: SessionID) {
-  return Database.use((db) =>
-    db
-      .select({
-        messageID: PartTable.message_id,
-        first: sql<string>`min(${PartTable.id})`,
-        text: sql<string | null>`substr(json_extract(${PartTable.data}, '$.text'), 1, ${SQL_CLIP})`,
-      })
-      .from(PartTable)
-      // 260917 Red 只取真实正文：合成 part 的文本要掉，否则预览直接显示 task 通知的正文。
-      .where(
-        and(eq(PartTable.session_id, sessionID), sql`json_extract(${PartTable.data}, '$.type') = 'text'`, REAL_PART),
-      )
-      .groupBy(PartTable.message_id)
-      .all(),
-  )
-}
+type Cursor = { id: string; time: number }
 
-function messages(sessionID: SessionID) {
-  return Database.use((db) =>
-    db
-      .select({ id: MessageTable.id, time: MessageTable.time_created, role: ROLE })
-      .from(MessageTable)
-      .where(
-        and(
-          eq(MessageTable.session_id, sessionID),
-          // 260917 Red assistant 全留；user 只在「至少有一个真实 part」时才算一轮。
-          // 整条只有合成 text 的 user 消息（task 后台通知）不是用户发起的一轮，
-          // 列进目录只会让人点进去发现不是自己说过的话。
-          sql`(json_extract(${MessageTable.data}, '$.role') <> 'user' or exists (select 1 from ${PartTable} where ${PartTable.message_id} = ${MessageTable.id} and ${REAL_PART}))`,
-        ),
-      )
-      .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
-      .all(),
-  )
+function suffix(db: Database.TxOrDb, sessionID: SessionID, from?: Cursor) {
+  // By message_id the lookup can seek directly and stop at the first real text.
+  // SQLite's unary + keeps the redundant session check but prevents choosing the
+  // session-wide part index for every correlated lookup.
+  const text = sql<string | null>`(
+    SELECT substr(json_extract(${PartTable.data}, '$.text'), 1, ${SQL_CLIP})
+    FROM ${PartTable}
+    WHERE ${PartTable.message_id} = ${MessageTable.id}
+      AND +${PartTable.session_id} = ${sessionID}
+      AND json_extract(${PartTable.data}, '$.type') = 'text' AND ${REAL_PART}
+    ORDER BY ${PartTable.id} LIMIT 1
+  )`
+  return db
+    .select({ id: MessageTable.id, time: MessageTable.time_created, role: ROLE, text })
+    .from(MessageTable)
+    .where(
+      and(
+        eq(MessageTable.session_id, sessionID),
+        from ? sql`(${MessageTable.time_created}, ${MessageTable.id}) >= (${from.time}, ${from.id})` : undefined,
+        // 只含 synthetic/ignored part 的 user 行不是玩家发起的一轮。
+        sql`(${ROLE} <> 'user' OR EXISTS (
+          SELECT 1 FROM ${PartTable} WHERE ${PartTable.message_id} = ${MessageTable.id} AND ${REAL_PART}
+        ))`,
+      ),
+    )
+    .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
+    .all()
 }
 
 /** 折成一行并压掉连续空白 —— 预览里换行会把三行的预算浪费在一个代码块的缩进上。 */
@@ -137,10 +117,18 @@ export type Row = { id: string; time: number; role: string }
 export function fold(sessionID: string, rows: Row[], text: Map<string, string>): Info {
   // Schema.Struct 出来的类型是只读的，而这里要在遇到后续 assistant 消息时回填 response，
   // 所以累加器用可变形状，最后整体当作 Entry[] 交出去。
-  const entries: { -readonly [K in keyof Entry]: Entry[K] }[] = []
+  return append(sessionID, [], rows, (row) => text.get(row.id))
+}
+
+function append<R extends Row>(
+  sessionID: string,
+  entries: { -readonly [K in keyof Entry]: Entry[K] }[],
+  rows: R[],
+  text: (row: R) => string | null | undefined,
+): Info {
   for (const row of rows) {
     if (row.role === "user") {
-      const prompt = clip(text.get(row.id) ?? "", PROMPT_BUDGET)
+      const prompt = clip(text(row) ?? "", PROMPT_BUDGET)
       entries.push({
         messageID: row.id,
         time: row.time,
@@ -156,7 +144,7 @@ export function fold(sessionID: string, rows: Row[], text: Map<string, string>):
     // 与上游「最新的 text-bearing assistant 消息在 turn/end 时落定」同一口径。
     const current = entries.at(-1)
     if (!current) continue
-    const body = text.get(row.id)
+    const body = text(row)
     if (!body) continue
     const response = clip(body, RESPONSE_BUDGET)
     current.response = response.text
@@ -166,10 +154,129 @@ export function fold(sessionID: string, rows: Row[], text: Map<string, string>):
   return { sessionID, entries }
 }
 
-export function build(sessionID: SessionID): Info {
-  return fold(
+const MAX_CACHED_SESSIONS = 8
+const MAX_CACHED_TURNS = 24_000
+const MAX_DIRTY_MESSAGES = 128
+
+type Cached = { info: Info; dirty: Set<MessageID> }
+type Cache = {
+  db: ReturnType<typeof Database.Client>
+  version: number
+  turns: number
+  sessions: Map<SessionID, Cached>
+}
+let cache: Cache | undefined
+
+function forget(state: Cache, sessionID: SessionID) {
+  const previous = state.sessions.get(sessionID)
+  if (!previous) return
+  state.turns -= previous.info.entries.length
+  state.sessions.delete(sessionID)
+}
+
+// These writes go through the session projectors. Do not publish invalidations
+// from inside the event transaction: it can still fail or be rolled back.
+export function changed(sessionID: SessionID, messageID?: MessageID) {
+  const state = cache
+  const existing = state?.sessions.get(sessionID)
+  if (!state || !existing || (messageID && existing.dirty.has(messageID))) return
+  Database.effect(() => {
+    const entry = state.sessions.get(sessionID)
+    if (!entry) return
+    if (!messageID || entry.dirty.size >= MAX_DIRTY_MESSAGES) {
+      forget(state, sessionID)
+      return
+    }
+    entry.dirty.add(messageID)
+  })
+}
+
+function compare(a: Cursor, b: Cursor) {
+  // Match SQLite's BINARY ordering even for imported, non-ASCII IDs.
+  return a.time - b.time || Buffer.compare(Buffer.from(a.id), Buffer.from(b.id))
+}
+
+function oldestChange(db: Database.TxOrDb, sessionID: SessionID, dirty: Set<MessageID>): Cursor | undefined {
+  const rows = db
+    .select({ id: MessageTable.id, time: MessageTable.time_created })
+    .from(MessageTable)
+    .where(and(eq(MessageTable.session_id, sessionID), inArray(MessageTable.id, [...dirty])))
+    .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
+    .all()
+  // A deleted message no longer has an ordering tuple. Rebuild instead of
+  // guessing which cached turn to truncate.
+  if (rows.length === dirty.size) return rows[0]
+}
+
+function firstAffectedTurn(entries: Info["entries"], dirty: Cursor) {
+  let lo = 0
+  let hi = entries.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const entry = entries[mid]!
+    if (compare({ time: entry.time, id: entry.messageID }, dirty) < 0) lo = mid + 1
+    else hi = mid
+  }
+  // Reread the preceding user too. The changed row could stop being a user
+  // turn (e.g. its last real part was removed), joining the two turns.
+  return lo - 1
+}
+
+function rebuild(db: Database.TxOrDb, sessionID: SessionID, previous?: Cached) {
+  if (previous && !previous.dirty.size) return previous.info
+  const changed = previous && oldestChange(db, sessionID, previous.dirty)
+  const index = changed && previous ? firstAffectedTurn(previous.info.entries, changed) : -1
+  const entries = previous?.info.entries ?? []
+  const from = index >= 0 ? entries[index] : undefined
+  const prefix = from ? entries.slice(0, index) : []
+  // The suffix starts with the retained anchor user and cannot overwrite the
+  // response on a cached prefix entry.
+  return append(
     sessionID,
-    messages(sessionID),
-    new Map(previews(sessionID).map((row) => [row.messageID, row.text ?? ""] as const)),
+    prefix,
+    suffix(db, sessionID, from && { id: from.messageID, time: from.time }),
+    (row) => row.text,
   )
+}
+
+function dataVersion(db: Database.TxOrDb) {
+  return db.get<{ data_version: number }>(sql`PRAGMA data_version`)!.data_version
+}
+
+export function build(sessionID: SessionID): Info {
+  return Database.use((db) => {
+    const root = Database.Client()
+    // A caller inside an open transaction can see uncommitted edits; its
+    // reads must neither use nor populate the process-wide committed cache.
+    if (db !== root) return rebuild(db, sessionID)
+
+    const version = dataVersion(root)
+    if (!cache || cache.db !== root || cache.version !== version) {
+      cache = { db: root, version, sessions: new Map(), turns: 0 }
+    }
+    // Project deletion can cascade without emitting a per-session event.
+    if (!root.select({ id: SessionTable.id }).from(SessionTable).where(eq(SessionTable.id, sessionID)).get()) {
+      forget(cache, sessionID)
+      return { sessionID, entries: [] }
+    }
+
+    const info = rebuild(root, sessionID, cache.sessions.get(sessionID))
+    if (dataVersion(root) !== version) {
+      // A different process committed between our reads. The single full
+      // query gets a coherent snapshot; the next request can warm it again.
+      cache = undefined
+      return rebuild(root, sessionID)
+    }
+    forget(cache, sessionID)
+    if (info.entries.length > MAX_CACHED_TURNS) return info
+    while (
+      cache.sessions.size &&
+      (cache.sessions.size >= MAX_CACHED_SESSIONS || cache.turns + info.entries.length > MAX_CACHED_TURNS)
+    ) {
+      forget(cache, cache.sessions.keys().next().value!)
+    }
+    cache.sessions.set(sessionID, { info, dirty: new Set() })
+    cache.turns += info.entries.length
+    return info
+  })
 }

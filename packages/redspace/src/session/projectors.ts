@@ -11,6 +11,7 @@ import { WorkspaceTable } from "@/control-plane/workspace.sql"
 import { Log } from "@redcode-ai/core/util/log"
 import nextProjectors from "./projectors-next"
 import * as SessionUsage from "./usage"
+import * as SessionOutline from "./outline"
 
 const log = Log.create({ service: "session.projector" })
 
@@ -116,6 +117,7 @@ export default [
     db.insert(SessionTable)
       .values(Session.toRow(data.info as Session.Info))
       .run()
+    SessionOutline.changed(data.sessionID)
 
     if (data.info.workspaceID) {
       db.update(WorkspaceTable).set({ time_used: Date.now() }).where(eq(WorkspaceTable.id, data.info.workspaceID)).run()
@@ -131,10 +133,12 @@ export default [
       .returning()
       .get()
     if (!row) throw new NotFoundError({ message: `Session not found: ${data.sessionID}` })
+    if (info.revert !== undefined) SessionOutline.changed(data.sessionID)
   }),
 
   SyncEvent.project(Session.Event.Deleted, (db, data) => {
     db.delete(SessionTable).where(eq(SessionTable.id, data.sessionID)).run()
+    SessionOutline.changed(data.sessionID)
   }),
 
   SyncEvent.project(MessageV2.Event.Updated, (db, data) => {
@@ -155,6 +159,7 @@ export default [
       //   也不动 time_created），指纹看不见。首页看板缓存必须跟着作废，否则后台生成完成后
       //   再查仍是中间值，直到项目出现下一条新消息。
       if (rest.role === "assistant") SessionUsage.invalidateSession(sessionID)
+      SessionOutline.changed(sessionID, id)
     } catch (err) {
       if (!foreign(err)) throw err
       log.warn("ignored late message update", { messageID: id, sessionID })
@@ -183,6 +188,7 @@ export default [
         ),
       )
       .run()
+    SessionOutline.changed(data.sessionID, data.messageID)
   }),
 
   SyncEvent.project(MessageV2.Event.PartRemoved, (db, data) => {
@@ -197,6 +203,7 @@ export default [
     db.delete(PartTable)
       .where(and(eq(PartTable.id, data.partID), eq(PartTable.session_id, data.sessionID)))
       .run()
+    if (row) SessionOutline.changed(data.sessionID, row.message_id)
   }),
 
   SyncEvent.project(MessageV2.Event.PartUpdated, (db, data) => {
@@ -228,6 +235,7 @@ export default [
       const next = usage(data.part)
       if (previous) applyUsage(db, row.session_id, previous, -1)
       if (next) applyUsage(db, sessionID, next)
+      SessionOutline.changed(sessionID, messageID)
     } catch (err) {
       if (!foreign(err)) throw err
       log.warn("ignored late part update", { partID: id, messageID, sessionID })

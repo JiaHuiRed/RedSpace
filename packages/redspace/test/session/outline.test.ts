@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { fold, type Row } from "@/session/outline"
+import { Effect } from "effect"
+import { Database, eq } from "@/storage/db"
+import { build, changed, fold, type Row } from "@/session/outline"
+import { type MessageV2 } from "@/session/message-v2"
+import { MessageID, PartID } from "@/session/schema"
+import { Session } from "@/session/session"
+import { PartTable } from "@/session/session.sql"
+import { testEffect } from "../lib/effect"
 
 const row = (id: string, role: string, time = 0): Row => ({ id, time, role })
 const text = (pairs: Record<string, string>) => new Map(Object.entries(pairs))
@@ -68,3 +75,87 @@ describe("Session outline fold", () => {
     expect(fold("ses_1", [], text({}))).toEqual({ sessionID: "ses_1", entries: [] })
   })
 })
+
+const it = testEffect(Session.defaultLayer)
+
+it.instance("keeps a stable outline prefix across appends and repairs the affected suffix", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const { id: sessionID } = yield* sessions.create({})
+    let partIndex = 0
+    const insert = Effect.fnUntraced(function* (
+      id: string,
+      role: "user" | "assistant",
+      time: number,
+      text: string,
+      synthetic?: boolean,
+    ) {
+      const messageID = MessageID.make("msg_" + id)
+      const partID = PartID.make("prt_" + String(++partIndex).padStart(3, "0"))
+      yield* sessions.updateMessage({ id: messageID, sessionID, role, time: { created: time } } as MessageV2.Info)
+      yield* sessions.updatePart({ id: partID, sessionID, messageID, type: "text", text, synthetic })
+      return { messageID, partID }
+    })
+    yield* insert("1", "user", 10, "first")
+    yield* insert("2", "assistant", 20, "first answer")
+    const second = yield* insert("3", "user", 30, "second")
+    const initial = build(sessionID)
+    const compareFull = () => {
+      const next = build(sessionID)
+      expect(next).toEqual(Database.transaction(() => build(sessionID)))
+      return next
+    }
+
+    yield* insert("4", "assistant", 30, "answer at the same timestamp")
+    yield* insert("5", "user", 30, "supplement at the same timestamp")
+    yield* insert("6", "user", 40, "ignored notification", true)
+    const appended = compareFull()
+    expect(appended.entries[0]).toBe(initial.entries[0])
+    expect(appended.entries.map((entry) => entry.prompt)).toEqual([
+      "first",
+      "second",
+      "supplement at the same timestamp",
+    ])
+    expect(appended.entries[1]?.response).toBe("answer at the same timestamp")
+
+    yield* sessions.updatePart({
+      ...second,
+      id: second.partID,
+      sessionID,
+      type: "text",
+      text: "edited earlier prompt",
+    })
+    expect(compareFull().entries[1]?.prompt).toBe("edited earlier prompt")
+    yield* sessions.removePart({ ...second, sessionID })
+    const removed = compareFull()
+    expect(removed.entries[0]?.response).toBe("answer at the same timestamp")
+    expect(removed.entries).toHaveLength(2)
+    yield* sessions.removeMessage({ sessionID, messageID: MessageID.make("msg_4") })
+    const afterDelete = compareFull()
+    expect(afterDelete.entries[0]?.response).toBe("first answer")
+
+    yield* sessions.setRevert({
+      sessionID,
+      revert: { messageID: MessageID.make("msg_5") },
+      summary: { additions: 0, deletions: 0, files: 0 },
+    })
+    const reverted = compareFull()
+    expect(reverted).not.toBe(afterDelete)
+    expect(reverted).toEqual(afterDelete)
+    yield* sessions.clearRevert(sessionID)
+
+    // A rolled-back transaction sees its own changes but doesn't replace the warmed result.
+    const committed = build(sessionID)
+    expect(() =>
+      Database.transaction((tx) => {
+        tx.delete(PartTable).where(eq(PartTable.session_id, sessionID)).run()
+        changed(sessionID)
+        expect(build(sessionID).entries).toHaveLength(0)
+        throw new Error("rollback")
+      }),
+    ).toThrow("rollback")
+    expect(build(sessionID)).toBe(committed)
+    yield* sessions.remove(sessionID)
+    expect(build(sessionID).entries).toHaveLength(0)
+  }),
+)
