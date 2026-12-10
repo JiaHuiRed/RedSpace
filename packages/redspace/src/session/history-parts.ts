@@ -57,7 +57,7 @@ export class HistoryParts {
   begin(db: Database.TxOrDb) {
     this.enabled = false
     if (this.closed || !("$client" in db)) return
-    const current = db.$client.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
+    const current = db.$client.prepare<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
     if (current === undefined) return
     if (this.db !== db || this.version !== current) this.invalidate()
     this.db = db
@@ -68,7 +68,7 @@ export class HistoryParts {
   finish() {
     if (!this.enabled) return true
     this.enabled = false
-    const current = this.db?.$client.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
+    const current = this.db?.$client.prepare<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
     if (current !== this.version) {
       this.invalidate()
       return false
