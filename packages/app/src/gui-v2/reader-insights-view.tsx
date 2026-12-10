@@ -1,5 +1,6 @@
 import { constructionLabel } from "./construction-site"
 import type {
+  ContextSnapshot,
   Goal,
   OpencodeClient,
   Provider,
@@ -535,11 +536,12 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
 
 function InsightRow(props: {
   label: string
-  value: string
+  value: JSX.Element
   primary?: boolean
   empty?: boolean
   slot?: string
   details?: JSX.Element
+  onToggle?: (open: boolean) => void
 }) {
   const summary = () => (
     <>
@@ -563,7 +565,11 @@ function InsightRow(props: {
         </div>
       }
     >
-      <details class="reader-insight" classList={{ "reader-insight--primary": !!props.primary }}>
+      <details
+        class="reader-insight"
+        classList={{ "reader-insight--primary": !!props.primary }}
+        onToggle={(event) => props.onToggle?.(event.currentTarget.open)}
+      >
         <summary>
           <span class="reader-insight-chevron" aria-hidden="true"><Icon name="chevron-right" size="small" /></span>
           {summary()}
@@ -651,6 +657,127 @@ function PlanBody(props: { goal?: Goal; todos: readonly Todo[] }) {
         </ul>
       </Show>
     </div>
+  )
+}
+
+function CopySessionID(props: { value: string }) {
+  const [result, setResult] = createSignal<{ value: string; ok: boolean }>()
+  const currentResult = () => result()?.value === props.value ? result() : undefined
+  async function copyValue() {
+    const value = props.value
+    try {
+      await navigator.clipboard.writeText(value)
+      setResult({ value, ok: true })
+    } catch {
+      setResult({ value, ok: false })
+    }
+  }
+
+  return (
+    <span class="reader-context-id">
+      <code>{props.value}</code>
+      <button type="button" aria-label={readerText("context.copySessionID")} onClick={copyValue}>
+        <Icon name={currentResult()?.ok ? "check" : "copy"} size="small" />
+      </button>
+      <span class="reader-context-copy-result" role="status" data-copy-result={currentResult()?.ok === false ? "error" : undefined}>
+        {currentResult() ? readerText(currentResult()!.ok ? "context.copied" : "context.copyFailed") : ""}
+      </span>
+    </span>
+  )
+}
+
+function ContextComposition(props: Pick<ReaderCapsulesProps, "client" | "directory" | "sessionID"> & {
+  rows: readonly SessionFeedRow[]
+}) {
+  const [expanded, setExpanded] = createSignal(false)
+  const [result, setResult] = createSignal<
+    { key: string; kind: "ready"; snapshot: ContextSnapshot } | { key: string; kind: "empty" | "error" }
+  >()
+  // Match the TUI's completion boundary: streaming deltas must not start new reads.
+  const key = createMemo(() => {
+    if (!expanded()) return undefined
+    const last = props.rows.findLast((row) => row.info.role === "assistant" && !row.info.summary && row.info.time.completed)
+    return JSON.stringify([props.directory, props.sessionID, last?.info.id])
+  })
+  createEffect(on(key, (next) => {
+    if (!next) return
+    const previous = result()
+    if (previous?.key === next && previous.kind !== "error") return
+    setResult(undefined)
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void safeRead(() => props.client.session.contextInspect(
+      { directory: props.directory, sessionID: props.sessionID },
+      { signal: controller.signal, throwOnError: false },
+    )).then((reply) => {
+      if (controller.signal.aborted) return
+      if (reply?.data) {
+        setResult({ key: next, kind: "ready", snapshot: reply.data })
+      } else {
+        setResult({ key: next, kind: reply?.response?.status === 404 ? "empty" : "error" })
+      }
+    })
+  }))
+  const visible = () => {
+    const entry = result()
+    return entry?.key === key() ? entry : undefined
+  }
+  const snapshot = () => {
+    const entry = visible()
+    return entry?.kind === "ready" ? entry.snapshot : undefined
+  }
+  const groups = () => {
+    const value = snapshot()
+    return value ? [
+      { key: "system", tokens: value.system.tokens, segments: value.system.segments },
+      { key: "tools", tokens: value.tools.tokens, segments: value.tools.top },
+      { key: "messages", tokens: value.messages.tokens, segments: value.messages.byRole },
+    ] as const : []
+  }
+  return (
+    <InsightRow
+      label={readerText("composition.label")}
+      value=""
+      slot="context-composition"
+      onToggle={setExpanded}
+      details={
+        <Show when={expanded()}>
+          <Show when={snapshot()} fallback={
+            <p class="reader-insight-note" role="status">
+              {readerText(visible()?.kind === "empty" ? "composition.empty"
+                : visible()?.kind === "error" ? "composition.error" : "composition.loading")}
+            </p>
+          }>
+            {(value) => (
+              <div class="reader-insight-list">
+                <p class="reader-insight-note">{readerText("composition.note")}</p>
+                <For each={groups()}>
+                  {(group) => (
+                    <div class="reader-composition-group" data-context-group={group.key}>
+                      <div class="reader-insight-detail-line">
+                        <span>{readerText(`composition.${group.key}`)}</span>
+                        <strong>
+                          {numbers.format(group.tokens)}
+                          {value().total > 0 && ` · ${Math.round(group.tokens / value().total * 100)}%`}
+                        </strong>
+                      </div>
+                      <For each={group.segments.slice(0, 3)}>
+                        {(segment) => (
+                          <div class="reader-insight-detail-line reader-composition-segment">
+                            <span>{segment.label}</span>
+                            <span>{numbers.format(segment.tokens)}</span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
+        </Show>
+      }
+    />
   )
 }
 
@@ -893,6 +1020,12 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     if (!wide()) setOpen(false)
   }
 
+  const latestModel = () => {
+    const message = context().message
+    if (message) return `${message.providerID} / ${message.modelID}`
+    const pinned = sessionInfo()?.model
+    return pinned ? `${pinned.providerID} / ${pinned.id}` : undefined
+  }
   const reviewSummary = () => sessionInfo()?.summary
   const reviewFiles = () => reviewSummary()?.files ?? 0
 
@@ -1047,6 +1180,12 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const contextTab = () => (
     <div class="reader-capsule-section" data-slot="context-panel">
       <InsightRow
+        label={readerText("context.sessionID")}
+        value={<CopySessionID value={props.sessionID} />}
+        slot="context-session-id"
+      />
+      <ContextComposition client={props.client} directory={props.directory} sessionID={props.sessionID} rows={rows()} />
+      <InsightRow
         label={readerText("usage.cumulative")}
         value={formatTokens(cumulative().tokens.total, true)}
         empty={cumulative().tokens.total === undefined}
@@ -1162,12 +1301,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       if (props.busy === undefined) return readerText("none")
       return props.busy ? readerText("status.running") : readerText("status.idle")
     }
-    const model = () => {
-      const message = context().message
-      if (message) return `${message.providerID} / ${message.modelID}`
-      const pinned = props.session?.model
-      return pinned ? `${pinned.providerID} / ${pinned.id}` : readerText("none")
-    }
     const mcpValues = () => (mcp() ? Object.entries(mcp()!) : undefined)
     const mcpCount = () => {
       const values = mcpValues()
@@ -1186,7 +1319,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
         <div class="reader-insight-row">
           <span class="reader-insight-label">{readerText("status.model")}</span>
           <span class="reader-insight-value" data-slot="status-model">
-            {model()}
+            {latestModel() ?? readerText("none")}
           </span>
         </div>
         <div class="reader-insight-row">

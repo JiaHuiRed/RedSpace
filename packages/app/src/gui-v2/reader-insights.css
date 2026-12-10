@@ -1202,9 +1202,91 @@ details[data-component="reader-turn-stats"][open] > summary::after {
 
 .reader-capsules-panel[data-view="context"] {
   height: auto;
-  max-height: min(400px, 56dvh);
+  max-height: min(460px, 64dvh);
 }
 
+
+.reader-insight-row:has(.reader-context-id) {
+  align-items: center;
+  padding-inline-end: 6px;
+}
+
+.reader-insight-row:has(.reader-context-id) > .reader-insight-label {
+  flex: none;
+}
+
+.reader-context-id {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.reader-context-id > code {
+  font-size: var(--v2-type-meta);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.reader-context-id > button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+}
+
+.reader-context-id > button:hover {
+  border-color: var(--v2-border-border-muted);
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.reader-context-id > button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.reader-context-copy-result:not([data-copy-result]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.reader-context-copy-result[data-copy-result="error"] {
+  grid-column: 1 / -1;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}
+
+.reader-composition-group + .reader-composition-group {
+  padding-top: 5px;
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.reader-composition-segment {
+  padding-inline-start: 8px;
+}
+
+.reader-composition-segment > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reader-composition-segment > span:last-child {
+  flex: none;
+}
 
 .reader-capsules-panel[data-view="review"] {
   height: min(640px, 68dvh);
