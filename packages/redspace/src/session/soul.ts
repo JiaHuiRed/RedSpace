@@ -75,7 +75,7 @@ export function render(info: Info) {
   return {
     displayName,
     commitPrefix,
-    prompt: `# ${displayName} [${commitPrefix}]\n\n${info.content}\n\nIdentity: ${displayName}. Commit attribution owner: [${commitPrefix}].`,
+    prompt: `# ${displayName}\n\n${info.content}\n\nCommit attribution: ${commitPrefix}.`,
   }
 }
 
@@ -124,7 +124,7 @@ export function sessionSoul(sessionID: string, soulID: string | undefined, souls
         info: valid,
         prompt: valid
           ? render(valid).prompt
-          : `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul. Use [AI] for commit attribution.`,
+          : `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul. Commit attribution: AI.`,
         missingWarned: false,
       }
       PromptCaches.souls.set(sessionID, snapshot)
@@ -138,12 +138,5 @@ export function sessionSoul(sessionID: string, soulID: string | undefined, souls
       snapshot.missingWarned = true
     }
     return snapshot
-  })
-}
-
-export function sessionTitlePrefix(sessionID: string, soulID: string | undefined, souls: SoulService) {
-  return Effect.gen(function* () {
-    const snapshot = yield* sessionSoul(sessionID, soulID, souls)
-    return snapshot.info ? render(snapshot.info).displayName : "AI"
   })
 }

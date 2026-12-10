@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
 import type { Info } from "../../src/soul/schema"
 import { PromptCaches } from "../../src/session/prompt-caches"
-import { render, sessionSoul, sessionTitlePrefix } from "../../src/session/soul"
+import { render, sessionSoul } from "../../src/session/soul"
 import type { Interface as SoulService } from "../../src/soul"
 import { testEffect } from "../lib/effect"
 import { Session as SessionNs } from "@/session/session"
@@ -64,7 +64,6 @@ function service(initial?: Info) {
 describe("session.soul", () => {
   afterEach(() => {
     for (const sessionID of [
-      "title-session",
       "soul-session",
       "deleted-session",
       "missing-session",
@@ -78,13 +77,11 @@ describe("session.soul", () => {
     }
   })
 
-  test("renders identity and commit attribution from Soul metadata", async () => {
+  test("renders identity and commit attribution from Soul metadata", () => {
     const rendered = render(info())
     expect(rendered.displayName).toBe("敏敏")
     expect(rendered.commitPrefix).toBe("Karina")
-    expect(rendered.prompt).toContain("# 敏敏 [Karina]")
-    expect(rendered.prompt).toContain("Identity: 敏敏. Commit attribution owner: [Karina].")
-    expect(await Effect.runPromise(sessionTitlePrefix("title-session", "karina", service(info()).souls))).toBe("敏敏")
+    expect(rendered.prompt).toBe("# 敏敏\n\nVoice body\n\nCommit attribution: Karina.")
   })
 
   test("falls back commit prefix through displayName, name, then AI", () => {
@@ -110,7 +107,7 @@ describe("session.soul", () => {
     expect(otherModel.prompt).toContain("Voice body")
     expect(otherModel.prompt).not.toContain("edited body")
     expect(otherModel.id).toBe("karina")
-    expect(await Effect.runPromise(sessionTitlePrefix("soul-session", "karina", registry.souls))).toBe("敏敏")
+    expect(otherModel.info?.displayName).toBe("敏敏")
   })
 
   test("missing pinned files retain the cached body and never select another Soul", async () => {
@@ -131,6 +128,7 @@ describe("session.soul", () => {
     expect(missing.prompt).toContain('pinned Soul "deleted" is unavailable')
     expect(unknown.prompt).toContain("do not infer identity from client")
     expect(none.prompt).toContain("No Soul is bound")
+    expect(none.prompt).toContain("Commit attribution: AI.")
     expect(none.id).toBe("")
   })
 
@@ -182,7 +180,7 @@ describe("session.soul", () => {
       const restored = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
         Effect.provideService(Soul.directory, test.directory),
       )
-      expect(restored.prompt).toContain("# Name V1 [CommitV1]")
+      expect(restored.prompt).toContain("Commit attribution: CommitV1.")
       expect(restored.prompt).toContain("Original body V1")
       expect(restored.prompt).not.toContain("Original body V2")
       PromptCaches.souls.delete(parent.id)

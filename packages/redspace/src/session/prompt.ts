@@ -85,7 +85,7 @@ import * as Database from "@/storage/db"
 import { SessionTable } from "./session.sql"
 import { referenceTextPart } from "./prompt/reference"
 import { makeShared } from "./prompt/shared"
-import { sessionSoul, sessionTitlePrefix } from "./soul"
+import { sessionSoul } from "./soul"
 import * as Soul from "@/soul"
 import { Companion } from "@/companion/companion"
 import { recordDreamActivity } from "@/companion/dream-state"
@@ -622,10 +622,8 @@ export const layer = Layer.effect(
         })
         return
       }
-      // 261007 Red 标题前缀跟随 Session pin 的 Soul metadata，不从 client 推断身份。
-      const withPrefix = `[${yield* sessionTitlePrefix(input.session.id, input.session.soul, souls)}] ${cleaned}`
-      const t = withPrefix.length > 100 ? withPrefix.substring(0, 97) + "..." : withPrefix
-      yield* sessions.setTitle({ sessionID: input.session.id, title: t })
+      const title = cleaned.length > 100 ? cleaned.slice(0, 97) + "..." : cleaned
+      yield* sessions.setTitle({ sessionID: input.session.id, title })
     })
 
     // 261119 Red 隐藏提取 pass：一轮真正结束后，从最近一次交换里找「用户没明说、但值得之后

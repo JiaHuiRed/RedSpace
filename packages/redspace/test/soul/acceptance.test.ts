@@ -11,7 +11,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { BackgroundJob } from "@/background/job"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { PromptCaches } from "@/session/prompt-caches"
-import { render, sessionSoul, sessionTitlePrefix } from "@/session/soul"
+import { render, sessionSoul } from "@/session/soul"
 import { TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -98,15 +98,8 @@ describe("Soul acceptance", () => {
         const snapshotInfo = firstSnapshot.info
         if (!snapshotInfo) return yield* Effect.die(new Error("acceptance Soul snapshot was not resolved"))
         const displayed = render(snapshotInfo)
-        expect(
-          yield* sessionTitlePrefix(original.id, original.soul, soul).pipe(
-            Effect.provideService(Soul.directory, soulDir),
-          ),
-        ).toBe(displayed.displayName)
         expect(displayed.prompt).toContain(snapshotInfo.content)
-        expect(displayed.prompt).toContain(
-          `Identity: ${displayed.displayName}. Commit attribution owner: [${displayed.commitPrefix}].`,
-        )
+        expect(displayed.prompt).toContain(`Commit attribution: ${displayed.commitPrefix}.`)
         expect(displayed.displayName).toBe(snapshotInfo.displayName)
         expect(displayed.commitPrefix).toBe(snapshotInfo.commitPrefix)
 

@@ -1431,7 +1431,7 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
         expect(prefix.content.includes(info.content)).toBe(true)
-        expect(prefix.content).toContain(`Commit attribution owner: [${info.commitPrefix}]`)
+        expect(prefix.content).toContain(`Commit attribution: ${info.commitPrefix}.`)
         expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
         expect(prefix.content).toContain("Engineering memory from:")
         expect(prefix.content).toContain("Engineering lesson sentinel")
@@ -1474,11 +1474,19 @@ it.instance(
 )
 
 it.instance(
-  "generates an automatic session title",
+  "generates an automatic session title without the bound Soul name",
   () =>
     Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(providerCfg)
-      const { prompt, sessions, chat } = yield* boot({})
+      const { dir, llm } = yield* useServerConfig(providerCfg)
+      const soulDir = path.join(dir, "souls")
+      yield* writeText(
+        path.join(soulDir, "title-test.md"),
+        "---\nid: title-test\nname: Title Tester\ncommit_prefix: TitleOwner\n---\nA test Soul.\n",
+      )
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const chat = yield* sessions.create({ soul: "title-test" }).pipe(Effect.provideService(Soul.directory, soulDir))
+      expect(chat.soul).toBe("title-test")
       yield* llm.text("world")
 
       yield* prompt.prompt({
@@ -1495,7 +1503,7 @@ it.instance(
           .pipe(Effect.map((session) => (Session.isDefaultTitle(session.title) ? undefined : session.title))),
         "automatic title was not persisted",
       )
-      expect(title).toContain("E2E Title")
+      expect(title).toBe("E2E Title")
     }),
   { config: cfg },
 )
