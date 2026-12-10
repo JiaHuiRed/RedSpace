@@ -1,7 +1,7 @@
 import { bundledLanguages } from "shiki/langs"
 import type { BundledLanguage } from "shiki"
 import { highlightPoolAvailable, tokenizeViaWorker, type SyntaxLine } from "../context/highlight-pool"
-import { redcodeShikiTheme } from "../context/shiki-theme"
+import { mainThreadHighlighter } from "../context/shiki-main"
 
 export type { SyntaxLine }
 export const MAX_SYNTAX_LENGTH = 96 * 1024
@@ -36,11 +36,7 @@ export async function sourceSyntax(chunks: string[], target: { path?: string; la
         // Like Markdown, fall back when a renderer does not have a working worker.
       }
     }
-    if (!pierre.RegisteredCustomThemes.has("RedCode")) {
-      pierre.registerCustomTheme("RedCode", () => Promise.resolve(redcodeShikiTheme()))
-    }
-    const highlighter = await pierre.getSharedHighlighter({ themes: ["RedCode"], langs: [], preferredHighlighter: "shiki-wasm" })
-    if (!highlighter.getLoadedLanguages().includes(lang)) await highlighter.loadLanguage(lang)
+    const highlighter = await mainThreadHighlighter(lang)
     return chunks.map((code) =>
       highlighter.codeToTokens(code, { lang, theme: "RedCode" }).tokens.map((line) =>
         line.map(({ content, color }) => ({ content, color })),
