@@ -1464,7 +1464,7 @@ export const lastUserAgent = Effect.fn("MessageV2.lastUserAgent")(function* (ses
   return row?.agent ?? undefined
 })
 
-const attachedMessage = sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
+export const attachedMessage = sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
 
 export const page = Effect.fn("MessageV2.page")(function* (input: {
   sessionID: SessionID

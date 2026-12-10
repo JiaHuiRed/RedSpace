@@ -3,6 +3,8 @@ import fs from "fs/promises"
 import path from "path"
 import { Effect, Fiber, Layer } from "effect"
 import { Session } from "@/session/session"
+import { Database } from "@/storage/db"
+import { build as outline } from "@/session/outline"
 import { SessionBranch, markIslandRows } from "../../src/session/branch"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
@@ -278,9 +280,18 @@ describe("session.branch.select", () => {
           const u2 = yield* user(sessionID, "q2")
           const a2 = yield* assistant(sessionID, u2.id, dir)
 
+          const outlineTurns = () => {
+            const current = outline(sessionID)
+            expect(current).toEqual(Database.transaction(() => outline(sessionID)))
+            return current.entries.map((turn) => turn.messageID)
+          }
+          expect(outlineTurns()).toEqual([u1.id, u2.id])
           yield* revertAndIsland(revert, sessionID, u2.id)
+          expect(outlineTurns()).toEqual([u1.id])
           const u2b = yield* user(sessionID, "q2'")
           const a2b = yield* assistant(sessionID, u2b.id, dir)
+
+          expect(outlineTurns()).toEqual([u1.id, u2b.id])
 
           // 分叉点父指针 a1.selectedChildID 现指 u2b
           const rows = yield* MessageV2.allIncludingDetached({ sessionID })
@@ -289,6 +300,7 @@ describe("session.branch.select", () => {
 
           yield* branch.select({ sessionID, messageID: u2.id })
           expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1.id, a1.id, u2.id, a2.id].map(String))
+          expect(outlineTurns()).toEqual([u1.id, u2.id])
           // 指针已改写，且改写经平面读仍正确（page 层排除岛行）
           const rows2 = yield* MessageV2.allIncludingDetached({ sessionID })
           const a1Row2 = rows2.find((row) => row.info.id === a1.id)!
@@ -296,6 +308,7 @@ describe("session.branch.select", () => {
 
           yield* branch.select({ sessionID, messageID: u2b.id })
           expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1.id, a1.id, u2b.id, a2b.id].map(String))
+          expect(outlineTurns()).toEqual([u1.id, u2b.id])
         }),
       { git: false },
     ),

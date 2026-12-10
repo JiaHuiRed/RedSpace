@@ -19,6 +19,7 @@ import { Database } from "@/storage/db"
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import { Schema } from "effect"
 import { MessageTable, PartTable, SessionTable } from "./session.sql"
+import { attachedMessage } from "./message-v2"
 import type { MessageID, SessionID } from "./schema"
 
 /** SQL 侧的宽松上界，只为限制传输量；真正的预算在下面两条。 */
@@ -81,6 +82,7 @@ function suffix(db: Database.TxOrDb, sessionID: SessionID, from?: Cursor) {
     .where(
       and(
         eq(MessageTable.session_id, sessionID),
+        attachedMessage,
         from ? sql`(${MessageTable.time_created}, ${MessageTable.id}) >= (${from.time}, ${from.id})` : undefined,
         // 只含 synthetic/ignored part 的 user 行不是玩家发起的一轮。
         sql`(${ROLE} <> 'user' OR EXISTS (
@@ -174,7 +176,7 @@ function forget(state: Cache, sessionID: SessionID) {
   state.sessions.delete(sessionID)
 }
 
-// These writes go through the session projectors. Do not publish invalidations
+// Projectors and direct branch writes must not publish invalidations
 // from inside the event transaction: it can still fail or be rolled back.
 export function changed(sessionID: SessionID, messageID?: MessageID) {
   const state = cache

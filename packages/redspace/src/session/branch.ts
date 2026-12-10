@@ -22,6 +22,7 @@ import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { hasExplicitBranches, selectVersion } from "./message-tree"
 import * as ContextCompaction from "./context-compaction"
+import * as SessionOutline from "./outline"
 import { Snapshot } from "../snapshot"
 import { SessionRunState } from "./run-state"
 import { Bus } from "../bus"
@@ -56,14 +57,14 @@ export const VersionGroup = Schema.Struct({
 }).annotate({ identifier: "MessageVersionGroup" })
 export type VersionGroup = typeof VersionGroup.Type
 
-type RowRef = { info: { id: MessageID } }
+type RowRef = { info: { id: MessageID; sessionID: SessionID } }
 
 // ── 岛行标记（revert.cleanup 与本服务共用；裸 json_set/json_remove，不进 Info schema，
 //    API/SDK 不可见的内部簿记，与 detached 同款）────────────────────────────────
 
 /** 标记弃岛：detached = 1；islandSnapshot（岛分支末态 tree hash）有则一并写。 */
 export const markIslandRows = (rows: readonly RowRef[], islandSnapshot?: string) =>
-  Database.use((db) => {
+  Database.transaction((db) => {
     for (const row of rows) {
       db.run(
         islandSnapshot !== undefined
@@ -71,16 +72,18 @@ export const markIslandRows = (rows: readonly RowRef[], islandSnapshot?: string)
           : sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.detached', 1) WHERE ${MessageTable.id} = ${row.info.id}`,
       )
     }
+    for (const id of new Set(rows.map((row) => row.info.sessionID))) SessionOutline.changed(id)
   })
 
 /** 解除弃岛：只摘 detached；islandSnapshot 保留（只在弃岛时读，留着无害，下次弃岛刷新）。 */
 export const unmarkIslandRows = (rows: readonly RowRef[]) =>
-  Database.use((db) => {
+  Database.transaction((db) => {
     for (const row of rows) {
       db.run(
         sql`UPDATE ${MessageTable} SET data = json_remove(${MessageTable.data}, '$.detached') WHERE ${MessageTable.id} = ${row.info.id}`,
       )
     }
+    for (const id of new Set(rows.map((row) => row.info.sessionID))) SessionOutline.changed(id)
   })
 
 /**
