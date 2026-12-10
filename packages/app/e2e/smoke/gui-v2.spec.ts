@@ -10,8 +10,10 @@ const api = (path: string) => (url: URL) =>
 const companion = { id: "companion_v2", name: "Maple", soulID: "maple", directory: fixture.directory }
 
 async function openProjectHome(page: Page, id: string = fixture.project.id) {
-  await page.locator("[data-home-project]").click()
-  await page.locator(`[data-entry-id="${id}"] a`).click()
+  // 首页选择器只就地切换草稿目标，不再导航；项目主页从展开后的侧栏项目链接进入。
+  const toggle = page.locator('[data-action="toggle-sidebar"]')
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
+  await page.locator(`[data-rail-owner="${id}"]`).click()
   await expect(page).toHaveURL(new RegExp(`#code/${id}$`))
   await expect(page.locator("[data-home-project]")).toHaveAttribute("aria-expanded", "false")
 }
@@ -726,7 +728,7 @@ test("reading a historical row stays anchored when content above it expands", as
 
 test("inline review carries source ranges and the selected snapshot into the originating conversation", async ({
   page,
-}) => {
+}, info) => {
   const session = fixture.sourceID
   const path = "main.ts"
   const url = `/v2.html#code/${fixture.project.id}/${session}`
@@ -810,6 +812,9 @@ test("inline review carries source ranges and the selected snapshot into the ori
   await expect(changes.locator('[data-line="12"]')).toBeFocused()
   await changes.getByRole("button", { name: "Edit", exact: true }).click()
   await changes.locator('[data-slot="line-comment-textarea"]').fill("retain the historical value")
+  if (process.env.REDCODE_E2E_CAPTURE_REVIEW === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-short-review.png"), animations: "disabled" })
+  }
   await changes.getByRole("button", { name: "Save", exact: true }).click()
   await composer.locator('[data-action="send-message"]').click()
   await expect.poll(() => submitted?.parts.length).toBe(4)

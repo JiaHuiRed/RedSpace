@@ -842,15 +842,14 @@ test("the home drafts in the project it shows, keeps each project's text, and cr
   editor()!.value = "alpha draft"
   editor()!.dispatchEvent(new Event("input", { bubbles: true }))
 
-  // 展开项目选择器：搜索只在展开后出现；行内按钮就地换投递项目，行尾链接才去旧工作区列表。
+  // 展开项目选择器：搜索只在展开后出现；行内按钮就地切换草稿的目标项目。
   openHomeProjects()
   await waitFor(() => !!document.querySelector('[data-slot="workspace-search"]'))
   const option = (id: string) => document.querySelector<HTMLButtonElement>(`[data-home-project-id="${id}"]`)
   expect(option(alpha.id)!.getAttribute("aria-pressed")).toBe("true")
-  expect(option(alpha.id)!.closest("[data-entry-id]")?.querySelector("a")?.getAttribute("href")).toBe(`#code/${alpha.id}`)
-
   option(beta.id)!.click()
   await waitFor(() => (homeProject()?.textContent ?? "").includes("Beta project") && editor()?.value === "")
+  expect(location.hash).toBe("#code")
   // 切到另一个项目不能把上一份草稿带过来；零 create 直到用户真的发送。
   editor()!.value = "beta draft"
   editor()!.dispatchEvent(new Event("input", { bubbles: true }))

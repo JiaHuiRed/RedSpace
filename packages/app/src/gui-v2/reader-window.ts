@@ -45,9 +45,9 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
     const i = index.get(key)
     return i === undefined ? undefined : offsets[i]
   }
-  function refresh(offset: number, height: number) {
+  function refresh(offset: number, height: number, anchor?: string) {
     if (native || height <= 0 || rows().length <= FULL_ROWS) return
-    const { offsets } = layout()
+    const { offsets, index } = layout()
     const firstAfter = (position: number) => {
       let lo = 0
       let hi = offsets.length - 1
@@ -58,10 +58,16 @@ export function readerWindow<T>(rows: Accessor<readonly T[]>, id: (row: T) => st
       }
       return lo
     }
-    setRange([
-      Math.min(rows().length - 1, firstAfter(offset - BUFFER)),
-      Math.min(rows().length, firstAfter(offset + height + BUFFER) + 1),
-    ])
+    let start = Math.min(rows().length - 1, firstAfter(offset - BUFFER))
+    let end = Math.min(rows().length, firstAfter(offset + height + BUFFER) + 1)
+    // Rows above a jump may still be unmeasured, so the estimated index of `offset` drifts.
+    // Keep the reading anchor mounted; scroll compensation and the search mark depend on it.
+    const at = anchor === undefined ? undefined : index.get(anchor)
+    if (at !== undefined) {
+      start = Math.min(start, at)
+      end = Math.max(end, at + 1)
+    }
+    setRange([start, end])
   }
   let observer: ResizeObserver | undefined
   let changed: (() => void) | undefined

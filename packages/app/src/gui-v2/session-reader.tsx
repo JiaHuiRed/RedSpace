@@ -513,7 +513,9 @@ export function SessionReader(props: SessionReaderProps) {
     const base = element.getBoundingClientRect().top
     const anchor = !stick && preserve ? visibleAnchor() : undefined
     const previousTop = element.scrollTop
-    rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight)
+    // 跳转后锚点上方可能仍有未测高的行：raw scrollTop 映射到估算索引会漂移。窗口必须把阅读
+    // 锚点所在行留在挂载范围，否则补偿失去节点，刚定位的搜索标记也会被当成离屏内容清掉。
+    rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight, anchor?.id)
     if (searchMark && !searchMark.part.isConnected) clearSearchMark()
     if (!anchor?.node.isConnected) return
     const desired = anchor.contentTop - previousTop

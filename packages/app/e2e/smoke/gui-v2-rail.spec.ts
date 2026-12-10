@@ -276,6 +276,9 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   await page.setViewportSize({ width: 390, height: 360 })
   await expect(settings).toBeInViewport({ ratio: 1 })
   for (const button of await shortcuts.getByRole("button").all()) await expect(button).toBeInViewport({ ratio: 1 })
+  if (process.env.REDCODE_E2E_CAPTURE_RAIL_E === "1") {
+    await page.screenshot({ path: info.outputPath("RedSpace-rail-E-short.png"), animations: "disabled" })
+  }
   await rail.locator('[data-action="rail-new"]').focus()
   await page.keyboard.press("Tab")
   await expect(shortcuts.getByRole("button", { name: "终端" })).toBeFocused()

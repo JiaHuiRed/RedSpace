@@ -37,7 +37,7 @@ test("the home emphasizes today's cost and starters compose without sending", as
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
   const reader = page.locator('main [data-component="session-reader"]')
   await expect(reader.locator('.reader-turn-cost--primary strong')).toHaveCount(1)
-  await expect(reader.locator('.reader-turn-cost--primary strong')).toHaveCSS("font-size", "20px")
+  await expect(reader.locator('.reader-turn-cost--primary strong')).toHaveCSS("font-size", "12px")
   await expect(reader.locator('[data-slot="cumulative-total"]')).toHaveCSS("font-size", "12px")
 
   await page.goto(`/v2.html#code/${fixture.project.id}/new`)

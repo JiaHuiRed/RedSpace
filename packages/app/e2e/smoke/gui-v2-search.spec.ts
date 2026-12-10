@@ -39,6 +39,8 @@ const tool = (id: string, toolName: string, output: string): Part => ({
     input: { filePath: `notes/${id}.md` },
     output,
     title: toolName,
+    // 核心 schema 的 ToolStateCompleted.metadata 是必填字段，真实后端总会落这个对象。
+    metadata: {},
     time: { start: 1700000000000, end: 1700000000200 },
   },
 })
