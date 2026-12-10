@@ -1,4 +1,4 @@
-/* The dock participates in layout, so opening an editor or the island never covers it. */
+/* Use the in-flow dock when the wide reader has no free left gutter. */
 .gui-v2-session-tabs {
   flex: 0 0 auto;
   align-self: flex-start;
@@ -498,6 +498,33 @@
   }
 }
 
+
+/* A 1320px reader leaves room for a 196px dock and the turn rail here.
+   Follow the sidebar edge instead of the centered transcript. Keep the
+   in-flow layout when a file drawer or an inspector takes that space. */
+@container gui-v2-split (min-width: 1840px) {
+  .gui-v2-split:not([data-pane], :has(> [data-component="project-panel-shell"][data-open]))
+    .session-reader-stage > .gui-v2-session-tabs {
+    position: fixed;
+    inset-block-start: 56px;
+    inset-inline-start: calc(var(--rail-size) + 14px);
+    inline-size: 196px;
+    margin: 0;
+    z-index: 3;
+
+    .gui-v2-session-fan-stage { height: 92px; }
+    .gui-v2-session-fan-emblem { width: 26px; height: 26px; border-radius: 10px; }
+    .gui-v2-session-fan-front { gap: 2px; padding-block: 4px; }
+    .gui-v2-session-fan-front small { -webkit-line-clamp: 1; }
+    .gui-v2-session-fan-front strong { font-size: min(12px, var(--v2-type-ui)); }
+  }
+
+  .gui-v2-split:not([data-pane], :has(> [data-component="project-panel-shell"][data-open]))
+    [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) >
+    :is(.session-reader-compose-shell, [data-component="session-controls"]) {
+    margin-inline-start: 0;
+  }
+}
 
 /* Home keeps its centered compose/usage grid independent of open sessions. */
 .gui-v2-main[data-home][data-workspace="code"] {
