@@ -5,6 +5,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { Session } from "@/session/session"
 import { Database } from "@/storage/db"
 import { build as outline } from "@/session/outline"
+import { SessionChanges } from "../../src/session/changes"
 import { SessionBranch, markIslandRows } from "../../src/session/branch"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
@@ -224,10 +225,14 @@ describe("session.branch.select", () => {
 
           const info = yield* ssn.create({})
           const sessionID = info.id
+          const changes = (after: number) =>
+            SessionChanges.page({ sessionID, after, limit: 64, now: Date.now(), config: SessionChanges.resolve() })
 
           const u1 = yield* user(sessionID, "q1")
           const a1 = yield* assistant(sessionID, u1.id, dir)
+          const beforeRevert = changes(-1).latest
           yield* revertAndIsland(revert, sessionID, u1.id)
+          expect(changes(beforeRevert)).toMatchObject({ reset: true, changes: [] })
           const u1b = yield* user(sessionID, "q1'")
           const a1b = yield* assistant(sessionID, u1b.id, dir)
 
@@ -237,6 +242,7 @@ describe("session.branch.select", () => {
           const file = path.join(dir, "new-branch.txt")
           yield* edit(sessionID, a1b.id, file, "new branch", before!)
 
+          const beforeSwitch = changes(-1).latest
           // 旧根有快照但没有 patch，仍要撤销新根创建的文件。
           yield* branch.select({ sessionID, messageID: u1.id })
           expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
@@ -256,8 +262,14 @@ describe("session.branch.select", () => {
           expect(detached.get(u1b.id)).toBe(false)
           expect(detached.get(u1.id)).toBe(true)
 
+          // An offline reader returns to the same selected root, but IDs from the intermediate
+          // branch remain directly readable. Its old watermark must require a display snapshot.
+          expect(changes(beforeSwitch)).toMatchObject({ reset: true, changes: [] })
+
           // 幂等：目标已是当前版本 → 原样返回
+          const current = changes(-1).latest
           yield* branch.select({ sessionID, messageID: u1b.id })
+          expect(changes(current)).toMatchObject({ reset: false, changes: [] })
           expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1b.id, a1b.id].map(String))
         }),
       { git: true },

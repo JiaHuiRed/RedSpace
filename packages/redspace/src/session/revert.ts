@@ -11,6 +11,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { markIslandRows } from "./branch"
+import { SessionChanges } from "./changes"
 import * as ContextCompaction from "./context-compaction"
 import { SessionID, MessageID, PartID } from "./schema"
 import { SessionRunState } from "./run-state"
@@ -195,6 +196,7 @@ export const layer = Layer.effect(
         }
       }
       yield* sessions.clearRevert(sessionID)
+      if (remove.length) SessionChanges.invalidateBranch(sessionID)
     })
 
     return Service.of({ revert, unrevert, cleanup })

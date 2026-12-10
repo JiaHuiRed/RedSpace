@@ -21,6 +21,7 @@ import { MessageTable, PartTable } from "./session.sql"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { hasExplicitBranches, selectVersion } from "./message-tree"
+import { SessionChanges } from "./changes"
 import * as ContextCompaction from "./context-compaction"
 import * as SessionOutline from "./outline"
 import { Snapshot } from "../snapshot"
@@ -285,6 +286,7 @@ export const layer = Layer.effect(
           }
         })
       }
+      SessionChanges.invalidateBranch(input.sessionID)
       yield* bus.publish(MessageV2.Event.BranchesSwitched, { sessionID: input.sessionID })
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
     })

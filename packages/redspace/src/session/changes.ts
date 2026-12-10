@@ -40,6 +40,12 @@ export function resolve(input?: Spec): Resolved {
   return result
 }
 
+// A branch switch changes which stored IDs are visible. Incremental markers from the old
+// path must expire together so readers take a display snapshot before resuming at the new watermark.
+export function invalidateBranch(sessionID: SessionID) {
+  Database.use((tx) => tx.delete(SessionChangeTable).where(eq(SessionChangeTable.session_id, sessionID)).run())
+}
+
 export function record(input: {
   tx: Database.TxOrDb
   sessionID: string
