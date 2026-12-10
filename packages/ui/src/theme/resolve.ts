@@ -528,10 +528,17 @@ function getHex(value: ColorValue | undefined): HexColor | undefined {
   return value as HexColor
 }
 
+export function resolveThemeMode(theme: DesktopTheme, mode: "light" | "dark"): ResolvedTheme {
+  const tokens = resolveThemeVariant(theme[mode], mode === "dark")
+  // Both appearances use one accent for surfaces that identify the selected theme.
+  tokens["v2-theme-accent"] = getColors(theme.light).accent
+  return tokens
+}
+
 export function resolveTheme(theme: DesktopTheme): { light: ResolvedTheme; dark: ResolvedTheme } {
   return {
-    light: resolveThemeVariant(theme.light, false),
-    dark: resolveThemeVariant(theme.dark, true),
+    light: resolveThemeMode(theme, "light"),
+    dark: resolveThemeMode(theme, "dark"),
   }
 }
 

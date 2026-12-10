@@ -1,5 +1,5 @@
 import type { DesktopTheme, ResolvedTheme } from "./types"
-import { resolveThemeVariant, themeToCss } from "./resolve"
+import { resolveTheme, themeToCss } from "./resolve"
 
 let activeTheme: DesktopTheme | null = null
 const THEME_STYLE_ID = "redcode-theme"
@@ -17,10 +17,9 @@ function ensureLoaderStyleElement(): HTMLStyleElement {
 
 export function applyTheme(theme: DesktopTheme, themeId?: string): void {
   activeTheme = theme
-  const lightTokens = resolveThemeVariant(theme.light, false)
-  const darkTokens = resolveThemeVariant(theme.dark, true)
+  const { light, dark } = resolveTheme(theme)
   const targetThemeId = themeId ?? theme.id
-  const css = buildThemeCss(lightTokens, darkTokens, targetThemeId)
+  const css = buildThemeCss(light, dark, targetThemeId)
   const themeStyleElement = ensureLoaderStyleElement()
   themeStyleElement.textContent = css
   document.documentElement.setAttribute("data-theme", targetThemeId)

@@ -61,6 +61,43 @@ test("dark theme reaches the island, completion and session actions", async ({ p
   await followsSurface(page.locator(".composer-completion"))
 })
 
+test("session card titles follow the theme while reasoning follows the appearance", async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 900 })
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.addInitScript(() => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.targetID}`)
+  const html = page.locator("html")
+  const left = page.locator(".gui-v2-session-fan-bar")
+  const right = page.locator(".reader-capsules-bar")
+  const reasoning = page.locator('main[data-wallpaper] [data-slot="reasoning"]').last()
+  await expect(html).toHaveAttribute("data-theme", "yuqi")
+  await expect(left).toBeVisible()
+  if (!(await right.isVisible())) await page.locator('[data-action="open-capsules"]').click()
+  await expect(right).toHaveCSS("background-image", /linear-gradient/)
+  const yuqi = await right.evaluate((el) => getComputedStyle(el).backgroundImage)
+  await expect(left).toHaveCSS("background-image", yuqi)
+  await followsSurface(reasoning)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(html).toHaveAttribute("data-color-scheme", "dark")
+  await expect(right).toHaveCSS("background-image", yuqi)
+  await followsSurface(reasoning)
+
+  const settings = await openSettings(page)
+  await settings.locator('[data-section="appearance"]').click()
+  await settings.locator('[data-theme-choice="eye-green"]').click()
+  await page.keyboard.press("Escape")
+  await expect(html).toHaveAttribute("data-theme", "eye-green")
+  await expect(right).not.toHaveCSS("background-image", yuqi)
+  await expect(left).toHaveCSS("background-image", await right.evaluate((el) => getComputedStyle(el).backgroundImage))
+})
+
 test("general and appearance share settings rows while preserving name and appearance controls", async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
