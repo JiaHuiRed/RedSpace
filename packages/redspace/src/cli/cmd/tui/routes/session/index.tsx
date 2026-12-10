@@ -567,6 +567,7 @@ export function Session() {
 
   let seeded = false
   let scroll: ScrollBoxRenderable
+  const [scrollBox, setScrollBox] = createSignal<ScrollBoxRenderable>()
   let prompt: PromptRef | undefined
   const bind = (r: PromptRef | undefined) => {
     prompt = r
@@ -636,7 +637,7 @@ export function Session() {
     if (!targetID) {
       // 260708 Red — going "prev" at top of window? load more messages
       if (direction === "prev" && hiddenMessageCount() > 0) {
-        setMessageWindowSize((s) => s + MSG_WINDOW_STEP)
+        loadEarlierMessages()
       } else {
         scroll.scrollBy(direction === "next" ? scroll.height : -scroll.height)
       }
@@ -645,71 +646,83 @@ export function Session() {
     }
 
     const child = scroll.getChildren().find((c) => c.id === targetID)
-    if (child) scroll.scrollBy(child.y - scroll.y - 1)
+    if (child) {
+      scrollIntent++
+      scroll.scrollChildIntoView(child, { align: "start", inset: 1 })
+    }
     dialog.clear()
   }
 
+  let scrollIntent = 0
+
   function toBottom() {
-    setTimeout(() => {
-      if (!scroll || scroll.isDestroyed) return
-      scroll.scrollTo(scroll.scrollHeight)
-    }, 50)
+    scrollIntent++
+    if (scroll && !scroll.isDestroyed) scroll.scrollTo(Infinity)
   }
 
-  // 261106 Red UX-04：顶部提示条改可点击增量加载。先记住当前顶部可见消息，
-  // 扩窗后滚回它——内容从上方插入而 scrollTop 不变会让视野突然下跳。
-  function loadEarlierMessages() {
+  function topMessage(box: ScrollBoxRenderable, sessionID = route.sessionID) {
+    const ids = new Set((sync.data.message[sessionID] ?? []).map((message) => message.id))
+    const top = box.viewport.y
+    return box.getChildren().find((child) => child.height > 0 && child.y + child.height > top && ids.has(child.id))
+  }
+
+  function preserveReading(mutate: () => void, step = 0) {
+    const box = scroll
+    const child = box && !box.isDestroyed
+      ? box.getChildren().find((item) =>
+          item.height > 0 && item.y + item.height > box.viewport.y &&
+          item.id !== "session-history-spacer" && item.id !== "session-history-more",
+        )
+      : undefined
+    const offset = child ? child.y - box.viewport.y : 0
+    const release = child && box.anchor(child)
+    const intent = scrollIntent
+    mutate()
+    if (!release && !step) return
+    box.afterLayout(() => {
+      release?.()
+      if (intent !== scrollIntent) return
+      const delta = child && !child.isDestroyed ? child.y - box.viewport.y - offset : 0
+      // The native offset has already been anchored. Scrollbar-relative commands
+      // inside afterLayout can still use the previous frame's thumb position.
+      if (delta || step) box.scrollTo(box.scrollTop + delta + step)
+    })
+  }
+
+  function loadEarlierMessages(step = 0) {
     if (hiddenMessageCount() <= 0) return
-    const anchor = scroll.getChildren().find((child) => child.y >= scroll.y)?.id
-    setMessageWindowSize((size) => size + MSG_WINDOW_STEP)
-    if (!anchor) return
-    setTimeout(() => {
-      if (!scroll || scroll.isDestroyed) return
-      const child = scroll.getChildren().find((item) => item.id === anchor)
-      if (child) scroll.scrollBy(child.y - scroll.y - 1)
-    }, 50)
+    preserveReading(() => setMessageWindowSize((size) => size + MSG_WINDOW_STEP), step)
   }
 
-  // 260708 Red scroll to message by ID, expanding window if target is hidden
-  function scrollToMessageByID(messageID: string) {
-    let child = scroll.getChildren().find((c) => c.id === messageID)
-    if (!child) {
-      // target is outside window — find its index in all messages and expand
-      const all = messages()
-      const idx = all.findIndex((m) => m.id === messageID)
-      if (idx >= 0) {
-        const needed = all.length - idx
-        setMessageWindowSize(Math.max(messageWindowSize(), needed))
-        // wait for re-render then scroll
-        setTimeout(() => {
-          child = scroll.getChildren().find((c) => c.id === messageID)
-          if (child) scroll.scrollBy(child.y - scroll.y - 1)
-        }, 50)
-        return
-      }
-    }
-    if (child) scroll.scrollBy(child.y - scroll.y - 1)
+  function pageUp(divisor: number) {
+    const step = -scroll.height / divisor
+    if (scroll.scrollTop <= scroll.height && hiddenMessageCount() > 0) loadEarlierMessages(step)
+    else scroll.scrollBy(step)
   }
 
-  // 261116 Red A06：切换阅读模式时保住当前顶部可见消息。折叠/展开改变高度，
-  // 不能让视野跳到别处，也不追底；草稿在输入框里，不受影响。
+  function scrollToMessageByID(messageID: string, fallback?: number) {
+    const box = scroll
+    if (!box || box.isDestroyed) return
+    const sessionID = route.sessionID
+    const intent = ++scrollIntent
+    const all = messages()
+    const idx = all.findIndex((m) => m.id === messageID)
+    if (idx >= 0 && all.length - idx > messageWindowSize()) setMessageWindowSize(all.length - idx)
+    box.afterLayout(() => {
+      if (route.sessionID !== sessionID || intent !== scrollIntent) return
+      const child = box.findDescendantById(messageID)
+      if (child && child.height > 0) box.scrollChildIntoView(child, { align: "start", inset: 1 })
+      else if (fallback !== undefined) box.scrollTo(fallback)
+    })
+  }
+
   function toggleResultView() {
-    const anchor =
-      scroll && !scroll.isDestroyed
-        ? scroll.getChildren().find((child) => child.id && child.y + child.height > scroll.y)?.id
-        : undefined
-    setResultView((prev) => !prev)
+    preserveReading(() => setResultView((prev) => !prev))
     toast.show({
       message: resultView() ? "结果阅读：已完成过程折叠为一行，点击过程行展开" : "结果阅读：关闭，显示完整过程",
       variant: "info",
       duration: 3000,
     })
-    if (!anchor) return
-    setTimeout(() => {
-      if (!scroll || scroll.isDestroyed) return
-      const child = scroll.getChildren().find((item) => item.id === anchor)
-      if (child) scroll.scrollBy(child.y - scroll.y - 1)
-    }, 50)
   }
 
   // 261110 Red 多项目返回时恢复基本阅读位置。保存锚点用「视口顶部第一条消息 + 像素」，
@@ -719,9 +732,8 @@ export function Session() {
     if (!navigation?.enabled) return
     if (!scroll) return
     // 卸载时 scrollbox 可能已经先被销毁：此时 getChildren() 为空，仍把像素位置存下来。
-    const children = scroll.isDestroyed ? [] : scroll.getChildren()
     navigation.saveReading(sdk.directory, sessionID, {
-      messageID: children.find((child) => child.id && child.y + child.height > scroll.y)?.id,
+      messageID: scroll.isDestroyed ? undefined : topMessage(scroll, sessionID)?.id,
       scrollTop: scroll.scrollTop,
     })
   }
@@ -733,18 +745,19 @@ export function Session() {
   // 261110 Red 锚点可能被离开期间的新消息挤出默认窗口：向前分页补取，补到才滚；补不到
   // （太旧 / 已被压缩或删除）才退回像素位置——那时像素对应的消息集合已经变了。
   async function backfillReading(sessionID: string, messageID: string, scrollTop: number | undefined) {
+    const intent = scrollIntent
     for (let page = 0; page < MAX_READING_BACKFILL_PAGES; page++) {
-      if (route.sessionID !== sessionID) return
+      if (route.sessionID !== sessionID || intent !== scrollIntent) return
       const advanced = await sync.session.loadEarlier(sessionID).catch(() => {
         // 补取失败按「补不到」处理：阅读位置恢复是尽力而为，不弹错误。
         return false
       })
-      if (route.sessionID !== sessionID) return
+      if (route.sessionID !== sessionID || intent !== scrollIntent) return
       // 261110 Red 一页里可能既有压缩摘要边界、又有边界之后的有效消息：后者已经前置进
       // store，但 loadEarlier 会因为边界返回 false。先查锚点是否进来，再按 advanced
       // 决定是否继续——否则明明补到了也退回像素位置。
       if (messages().some((message) => message.id === messageID)) {
-        scrollToReadingAnchor(messageID)
+        scrollToMessageByID(messageID, scrollTop)
         return
       }
       if (!advanced) break
@@ -752,34 +765,9 @@ export function Session() {
     if (scrollTop !== undefined && scroll && !scroll.isDestroyed) scroll.scrollTo(scrollTop)
   }
 
-  // 261110 Red 锚点可能在默认消息窗口之外：先把窗口撑到能容纳它，再等它真正排进布局
-  // （height > 0）才滚。逐帧复查，而不是猜一个 timeout。
-  function scrollToReadingAnchor(messageID: string) {
-    const all = messages()
-    const index = all.findIndex((message) => message.id === messageID)
-    if (index >= 0 && all.length - index > messageWindowSize()) setMessageWindowSize(all.length - index)
-    let frames = 0
-    const tick = () => {
-      if (!scroll) {
-        if (++frames > 120) return
-        requestAnimationFrame(tick)
-        return
-      }
-      if (scroll.isDestroyed) return
-      const child = scroll.getChildren().find((c) => c.id === messageID)
-      if (child && child.height > 0) {
-        scroll.scrollBy(child.y - scroll.y - 1)
-        return
-      }
-      if (++frames > 120) return
-      requestAnimationFrame(tick)
-    }
-    requestAnimationFrame(tick)
-  }
-
   let restoredFor: string | undefined
   function restoreReading() {
-    if (!navigation?.enabled) return
+    if (!navigation?.enabled || !scrollBox() || scroll.isDestroyed) return
     const sessionID = route.sessionID
     if (restoredFor === sessionID) return
     const target = navigation.reading(sdk.directory, sessionID)
@@ -793,29 +781,17 @@ export function Session() {
       return
     }
     if (target.messageID) {
-      scrollToReadingAnchor(target.messageID)
+      scrollToMessageByID(target.messageID, target.scrollTop)
       return
     }
-    // 没有锚点：等 scrollbox 可用后退回保存时的像素位置。
-    let frames = 0
-    const tick = () => {
-      if (!scroll) {
-        if (++frames > 120) return
-        requestAnimationFrame(tick)
-        return
+    const box = scroll
+    const intent = ++scrollIntent
+    box.afterLayout(() => {
+      if (route.sessionID === sessionID && intent === scrollIntent && target.scrollTop !== undefined) {
+        box.scrollTo(target.scrollTop)
       }
-      if (scroll.isDestroyed) return
-      if (target.scrollTop !== undefined) scroll.scrollTo(target.scrollTop)
-    }
-    requestAnimationFrame(tick)
+    })
   }
-
-  createEffect(
-    on(
-      () => sync.data.message[route.sessionID]?.length ?? 0,
-      () => restoreReading(),
-    ),
-  )
 
   createEffect(
     on(
@@ -824,6 +800,7 @@ export function Session() {
         // 同一实例里换会话：先把上一段读到的位置存回它自己的格子。
         if (previous) saveReading(previous)
         readingSession = next
+        restoredFor = undefined
       },
       { defer: true },
     ),
@@ -1316,11 +1293,7 @@ export function Session() {
       category: "Session",
       hidden: true,
       run: () => {
-        // 260708 Red — load more messages when scrolled near top
-        if (scroll.scrollTop <= scroll.height && hiddenMessageCount() > 0) {
-          setMessageWindowSize((s) => s + MSG_WINDOW_STEP)
-        }
-        scroll.scrollBy(-scroll.height / 2)
+        pageUp(2)
         dialog.clear()
       },
     },
@@ -1360,11 +1333,7 @@ export function Session() {
       category: "Session",
       hidden: true,
       run: () => {
-        // 260708 Red — load more messages when scrolled near top
-        if (scroll.scrollTop <= scroll.height && hiddenMessageCount() > 0) {
-          setMessageWindowSize((s) => s + MSG_WINDOW_STEP)
-        }
-        scroll.scrollBy(-scroll.height / 4)
+        pageUp(4)
         dialog.clear()
       },
     },
@@ -1384,6 +1353,7 @@ export function Session() {
       category: "Session",
       hidden: true,
       run: () => {
+        scrollIntent++
         setMessageWindowSize(messages().length) // 260708 Red expand window to show all
         scroll.scrollTo(0)
         dialog.clear()
@@ -1395,7 +1365,7 @@ export function Session() {
       category: "Session",
       hidden: true,
       run: () => {
-        scroll.scrollTo(scroll.scrollHeight)
+        toBottom()
         dialog.clear()
       },
     },
@@ -1747,6 +1717,10 @@ export function Session() {
     ),
   )
 
+  createEffect(
+    on([() => sync.data.message[route.sessionID]?.length ?? 0, scrollBox, () => route.sessionID], restoreReading),
+  )
+
   return (
     <PathFormatterProvider path={session()?.directory}>
       <context.Provider
@@ -1787,7 +1761,10 @@ export function Session() {
           <box flexGrow={1} minHeight={0} paddingBottom={1} paddingLeft={2} paddingRight={2} gap={1}>
             <Show when={session()}>
               <scrollbox
-                ref={(r) => (scroll = r)}
+                ref={(r) => {
+                  scroll = r
+                  setScrollBox(r)
+                }}
                 viewportOptions={{
                   paddingRight: showScrollbar() ? 1 : 0,
                 }}
@@ -1804,9 +1781,9 @@ export function Session() {
                 flexGrow={1}
                 scrollAcceleration={scrollAcceleration()}
               >
-                <box height={1} />
+                <box id="session-history-spacer" height={1} />
                 <Show when={hiddenMessageCount() > 0}>
-                  <box height={1} justifyContent="center">
+                  <box id="session-history-more" height={1} justifyContent="center">
                     <box
                       onMouseUp={() => {
                         if (renderer.getSelection()?.getSelectedText()) return
@@ -2100,9 +2077,6 @@ export function UserMessage(props: {
         .trim() || undefined
     )
   })
-  // 261120 Red 摘要 markdown 的 streaming 生命周期在 CompactionSummaryMarkdown 内部管理：
-  // 摘要在 compactionOpen() 展开时才挂载，lifecycle 必须跟 markdown 的挂载同步，
-  // 挂载即 false 会踩 OpenTUI 的空块坑（见 useStreamingLifecycle 注释）。
   const compactionContext = createMemo(() => {
     const messages = sync.data.message[props.message.sessionID] ?? []
     const markerIndex = messages.findIndex((message) => message.id === props.message.id)
@@ -2185,9 +2159,8 @@ export function UserMessage(props: {
   return (
     <>
       <Show when={text()}>
-        <box flexDirection="row" justifyContent="flex-end" marginTop={props.index === 0 ? 0 : 1}>
+        <box id={props.message.id} flexDirection="row" justifyContent="flex-end" marginTop={props.index === 0 ? 0 : 1}>
           <box
-            id={props.message.id}
             border={["left"]}
             borderColor={color()}
             customBorderChars={SplitBorder.customBorderChars}
@@ -2629,8 +2602,6 @@ function ReasoningPart(props: { last: boolean; part: ReasoningPart; message: Ass
   // Keep markdown emphasis for the existing thinking color/concealment, but render it without italics.
   const renderer = useRenderer()
   const syntax = createMemo(() => generateSubtleSyntax(theme, renderer.nativeScene, { "markup.italic": { italic: false } }))
-  // 261120 Red 与 TextPart 同一挂载坑规避：思考流完成后关闭 streaming 做最终解析。
-  const streaming = useStreamingLifecycle(() => isDone())
 
   const toggle = () => {
     if (!inMinimal()) return
@@ -2646,7 +2617,7 @@ function ReasoningPart(props: { last: boolean; part: ReasoningPart; message: Ass
             <code
               filetype="markdown"
               drawUnstyledText={false}
-              streaming={streaming()}
+              streaming={!isDone()}
               syntaxStyle={syntax()}
               // `_思考中:_`/`_已思考:_` still drives markdown emphasis color and conceals the underscores;
               // the syntax override above removes only the italic attribute from that emphasis token.
@@ -2684,30 +2655,13 @@ function CollapsedReasoningText(props: { title: string | null; duration: number 
   )
 }
 
-// 261120 Red OpenTUI 0.5.7 探针实测（test/cli/tui/markdown-streaming-probe*.tmp）：
-// 挂载时 streaming=false、以及首帧渲染前的 onMount 同步翻转，都会让整块内容不渲染；
-// 首帧画过之后再切 false（set streaming → updateBlocks(true)）才正常，且完成尾块最终解析。
-// 所以完成态的块用 setTimeout 出当前挂载周期、等首帧渲染后关 streaming——历史会话回放
-// （挂载即完成）与快照 harness（renderOnce + 25ms + renderOnce）都落在 10ms 翻转之后。
-function useStreamingLifecycle(done: () => boolean) {
-  const [settled, setSettled] = createSignal(false)
-  onMount(() => {
-    const timer = setTimeout(() => setSettled(true), 10)
-    onCleanup(() => clearTimeout(timer))
-  })
-  return () => !done() || !settled()
-}
-
-// 压缩摘要在 compactionOpen() 展开时才挂载，streaming 生命周期必须跟它的挂载同步
-//（见 useStreamingLifecycle 注释），所以抽成独立组件而不是复用外层状态。
 function CompactionSummaryMarkdown(props: { summary: string; done: () => boolean }) {
   const ctx = use()
   const { theme, syntax } = useTheme()
-  const streaming = useStreamingLifecycle(props.done)
   return (
     <markdown
       syntaxStyle={syntax()}
-      streaming={streaming()}
+      streaming={!props.done()}
       // 261120 Red 流式期用 top-level 保留已完成块（摘要首行不随尾块重绘闪），完成态直接
       // coalesced 合并节点——两全：既不闪，也不让完成态长摘要堆一堆独立布局节点。
       content={props.summary}
@@ -2725,17 +2679,16 @@ function TextPart(props: { last: boolean; part: TextPart; message: AssistantMess
   const cannedAgreement = createCannedAgreementFilter()
 
   const done = () => props.message.time.completed !== undefined || !!props.message.error
-  const streaming = useStreamingLifecycle(done)
 
   return (
     <Show when={isVisibleTextPart(props.part) && props.part.text.trim()}>
       <box id={"text-" + props.part.id} paddingLeft={3} marginTop={1} flexShrink={0}>
         <markdown
           syntaxStyle={syntax()}
-          streaming={streaming()}
+          streaming={!done()}
           // 261120 Red 流式期 top-level：已完成块（如标题）被 OpenTUI 复用、不随尾块重绘，
           // 修 Karina 31ff6d7d 移除该模式后标题随 streaming 整块重建而闪的回归。完成态直接
-          // coalesced（与基线一致、保留她修的「长文档不堆大量独立节点」），不走 10ms 妥协。
+          // coalesced（长文档不堆大量独立节点）。
           content={cannedAgreement.update(props.part.id, props.part.text).trim()}
           tableOptions={{ style: "grid" }}
           conceal={ctx.conceal()}

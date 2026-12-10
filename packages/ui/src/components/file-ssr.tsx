@@ -89,6 +89,8 @@ function DiffSSRViewer<T>(props: SSRDiffFileProps<T>) {
 
   onMount(() => {
     if (isServer) return
+    const { fileDiff, before, after } = local
+    if (!fileDiff && (!before || !after)) return
 
     onCleanup(observeViewerScheme(() => fileDiffRef))
 
@@ -116,30 +118,13 @@ function DiffSSRViewer<T>(props: SSRDiffFileProps<T>) {
 
     applyViewerScheme(fileDiffRef)
 
-    // @ts-expect-error private field required for hydration
-    fileDiffInstance.fileContainer = fileDiffRef
-    fileDiffInstance.hydrate(
-      local.fileDiff
-        ? {
-            fileDiff: local.fileDiff,
-            lineAnnotations: annotations,
-            fileContainer: fileDiffRef,
-            containerWrapper: container,
-            prerenderedHTML: local.preloadedDiff.prerenderedHTML,
-          }
-        : {
-            oldFile: local.before
-              ? { ...local.before, contents: typeof local.before.contents === "string" ? local.before.contents : "" }
-              : local.before,
-            newFile: local.after
-              ? { ...local.after, contents: typeof local.after.contents === "string" ? local.after.contents : "" }
-              : local.after,
-            lineAnnotations: annotations,
-            fileContainer: fileDiffRef,
-            containerWrapper: container,
-            prerenderedHTML: local.preloadedDiff.prerenderedHTML,
-          },
-    )
+    const hydration = {
+      lineAnnotations: annotations,
+      fileContainer: fileDiffRef,
+      prerenderedHTML: local.preloadedDiff.prerenderedHTML,
+    }
+    if (fileDiff) fileDiffInstance.hydrate({ ...hydration, fileDiff })
+    else if (before && after) fileDiffInstance.hydrate({ ...hydration, oldFile: before, newFile: after })
 
     notifyRendered()
   })

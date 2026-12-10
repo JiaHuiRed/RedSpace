@@ -33,9 +33,10 @@ export const Event = {
 
 const watcher = lazy((): typeof import("@parcel/watcher") | undefined => {
   try {
-    const binding = require(
-      `@parcel/watcher-${process.platform}-${process.arch}${process.platform === "linux" ? `-${REDCODE_LIBC || "glibc"}` : ""}`,
-    )
+    // The standalone CLI defines libc for musl builds; the Node sidecar and unbundled runs may not.
+    const libc = typeof REDCODE_LIBC === "undefined" ? "glibc" : REDCODE_LIBC || "glibc"
+    const suffix = process.platform === "linux" ? `-${libc}` : ""
+    const binding = require(`@parcel/watcher-${process.platform}-${process.arch}${suffix}`)
     return createWrapper(binding) as typeof import("@parcel/watcher")
   } catch (error) {
     log.error("failed to load watcher binding", { error })
