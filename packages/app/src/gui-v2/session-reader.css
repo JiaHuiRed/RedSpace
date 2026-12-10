@@ -214,7 +214,7 @@
   background: var(--v2-border-border-muted);
 }
 
-/* Role colors are independent of the theme accent and the wallpaper. */
+/* Default role colors; a wallpaper theme may opt into the composer surface. */
 .session-reader-row[data-role="user"] > .session-reader-row-body {
   padding: 11px 15px;
   border: 1px solid light-dark(#bfdcf2, #3b5572);
@@ -716,10 +716,18 @@
   outline-offset: 1px;
 }
 
-/* 过程块已无卡片底色，玻璃态只留给输入区。 */
+:root[data-theme="yuqi"][data-color-scheme="dark"] .gui-v2-main[data-workspace="code"][data-reader][data-wallpaper]
+  .session-reader-row[data-role="user"] > .session-reader-row-body {
+  background: var(--v2-background-bg-base);
+  border-color: var(--v2-border-border-base);
+}
+
+/* Share the same wallpaper surface for the composer and the opted-in bubble. */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) {
-    .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer {
+    .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer,
+    :root[data-theme="yuqi"][data-color-scheme="dark"] .gui-v2-main[data-workspace="code"][data-reader][data-wallpaper]
+      .session-reader-row[data-role="user"] > .session-reader-row-body {
       background: color-mix(in srgb, var(--v2-background-bg-layer-02) 78%, transparent);
       backdrop-filter: blur(18px) saturate(120%);
     }

@@ -1,6 +1,6 @@
 import { SessionTabDock } from "./session-tab-dock"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
-import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, SoulListResponse, TextPart } from "@redcode-ai/sdk/v2/client"
+import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import {
   createEffect,
@@ -28,7 +28,7 @@ import { VisualDeliveries, visualDeliveries } from "./visual-deliveries"
 import { VISUAL_PROTOTYPE_REQUEST } from "./webqa-annotation"
 import { previewTargetFromLink } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-split"
-import { workspaceAssistant } from "./workspace-settings-profile"
+import { createSoulAssistant } from "./session-soul-assistant"
 import { workspaceLastSoul, workspaceSettingsActions } from "./workspace-settings-state"
 import type { DesktopLifecycle } from "./desktop-lifecycle"
 import type { RegisterHandoff } from "./session-draft"
@@ -60,7 +60,6 @@ import { createReaderTurns, loadReaderProviders } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
 import { SessionSoul } from "./session-soul"
-import { soulRoster } from "./soul-roster"
 import { sessionView, type SessionViewState } from "./session-view"
 import {
   newDraftAttemptKey,
@@ -356,24 +355,9 @@ export function SessionReader(props: SessionReaderProps) {
   const inspector = useContext(WorkspaceInspector)
   const fileReview = useContext(WorkspaceFileReview)
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
-  const [boundSoul, setBoundSoul] = createSignal<SoulListResponse[number]>()
-  createEffect(() => {
-    const id = props.soul
-    const client = props.client
-    if (!id || props.mode !== "code" || props.draft) return setBoundSoul(undefined)
-    const roster = soulRoster(client)
-    roster.revision()
-    setBoundSoul(roster.souls.peek()?.find((soul) => soul.id === id))
-    let active = true
-    onCleanup(() => { active = false })
-    void roster.souls.read().then((souls) => {
-      if (active) setBoundSoul(souls.find((soul) => soul.id === id))
-    }, () => {
-      // An unavailable roster must not prevent reading the session.
-    })
-  })
+  const soulAssistant = createSoulAssistant(() => props.client, () => props.soul, () => props.mode === "code" && !props.draft)
   const assistant = createMemo(() => {
-    const identity = workspaceAssistant(props.soul, boundSoul())
+    const identity = soulAssistant()
     return props.companionName ? { ...identity, name: props.companionName } : identity
   })
   // 新建草稿在首条消息确认前没有会话：不建 feed、不读历史，只沿用一个空的 ready 投影。
@@ -577,6 +561,7 @@ export function SessionReader(props: SessionReaderProps) {
   // A newer navigation owns the viewport, including when it targets a row already on screen.
   let readGeneration = 0
   let followFrame: number | undefined
+  let keepTailAfterSend = false
 
   // 发送态与草稿版本分开：确认期间继续输入的新草稿不能被迟到的受理结果清掉。
   const [sending, setSending] = createSignal(false)
@@ -675,6 +660,14 @@ export function SessionReader(props: SessionReaderProps) {
     scheduleFollow()
   }
 
+  function keepFollowingOnSend() {
+    if (!stick) return
+    // Clicking Send can move the transcript while the composer and queue reflow.
+    // Only a new interaction with the transcript can end follow in this case.
+    keepTailAfterSend = true
+    scheduleFollow()
+  }
+
   function onScroll() {
     const element = viewport
     if (!element || props.desktop?.displayActive === false) return
@@ -690,7 +683,10 @@ export function SessionReader(props: SessionReaderProps) {
         // A shorter fold or a larger viewport can clamp scrollTop to a lower
         // maximum. That is still the tail, not a user scrolling into history.
         // Use only a rounding pixel here so a small intentional upward scroll still detaches.
-        if (stick && !atBottom(element, 1)) setFollowing(false)
+        if (stick && !atBottom(element, 1)) {
+          if (keepTailAfterSend) scheduleFollow()
+          else setFollowing(false)
+        }
       } else if (!stick && !feed.newer && atBottom(element)) {
         setFollowing(true)
         // A natural scroll that re-enters the tail tolerance must settle at the actual bottom.
@@ -738,6 +734,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function onReaderInput() {
+    keepTailAfterSend = false
     if (turnAnchor) {
       turnAnchor = undefined
       settledAnchor = undefined
@@ -746,6 +743,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function beginNavigation() {
+    keepTailAfterSend = false
     turnAnchor = undefined
     cancelLocate()
     clearSearchMark()
@@ -2058,6 +2056,7 @@ export function SessionReader(props: SessionReaderProps) {
     const wasReverted = !!revertPoint()
     // 先清附件槽再写未确认槽：Web 附件的 data URL 同源复制两份会翻倍占 localStorage，
     // 而 attempt 已在内存里握着正文，清空附件槽不影响本次发送。
+    keepFollowingOnSend()
     const version = takeDraft()
     const pending: UnconfirmedSend = { ...attempt, status: "pending" }
     const persisted = writeUnconfirmed(unconfirmedKey, pending)
@@ -2822,6 +2821,7 @@ export function SessionReader(props: SessionReaderProps) {
                   data-state={sending() ? "sending" : undefined}
                   aria-busy={sending()}
                   disabled={sending() || !sendable() || !!unconfirmed()}
+                  onPointerDown={keepFollowingOnSend}
                   onClick={() => void send()}
                 >
                   {sending()

@@ -22,9 +22,6 @@ import { and, asc, sql } from "drizzle-orm"
 import { desc } from "drizzle-orm"
 import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
-import { gt } from "drizzle-orm"
-import { lt } from "drizzle-orm"
-import { or } from "drizzle-orm"
 import { MessageTable, PartTable, SessionTable } from "./session.sql"
 import * as ProviderError from "@/provider/error"
 import { iife } from "@/util/iife"
@@ -805,11 +802,12 @@ const part = (row: typeof PartTable.$inferSelect) =>
     messageID: row.message_id,
   } as Part)
 
+// Keep the cursor predicate in the same order as the session/time/id index.
 const older = (row: Cursor) =>
-  or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
+  sql`(${MessageTable.time_created}, ${MessageTable.id}) < (${row.time}, ${row.id})`
 
 const newer = (row: Cursor) =>
-  or(gt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), gt(MessageTable.id, row.id)))
+  sql`(${MessageTable.time_created}, ${MessageTable.id}) > (${row.time}, ${row.id})`
 
 function hydrate(rows: (typeof MessageTable.$inferSelect)[]) {
   const ids = rows.map((row) => row.id)
@@ -1637,10 +1635,23 @@ export function getPart(input: { sessionID: SessionID; messageID: MessageID; par
 // 单条消息内永远凑不满阈值 → 检测器从未触发。这里跨消息取样，并跳过 step-start/reasoning
 // 等中间分片，只留 tool。
 // 260930 Red SQL 过滤与回归边界见 docs/notes/implemented/feature/2026-08-14-repeat-tool-reminder-soft-layer.md
-export function recentToolParts(session_id: SessionID, limit: number, parentID?: MessageID) {
+export type ToolCallSummary = {
+  id: PartID
+  type: "tool"
+  tool: string
+  state: { status: ToolPart["state"]["status"]; input: unknown }
+}
+
+// The reminder and the first phase of the hard guard never need the output body.
+export function recentToolCalls(session_id: SessionID, limit: number, parentID?: MessageID): ToolCallSummary[] {
   const rows = Database.use((db) =>
     db
-      .select({ part: PartTable })
+      .select({
+        id: PartTable.id,
+        tool: sql<string>`json_extract(${PartTable.data}, '$.tool')`,
+        status: sql<ToolPart["state"]["status"]>`json_extract(${PartTable.data}, '$.state.status')`,
+        input: sql<string | null>`${PartTable.data} -> '$.state.input'`,
+      })
       .from(PartTable)
       .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
       .where(
@@ -1655,13 +1666,41 @@ export function recentToolParts(session_id: SessionID, limit: number, parentID?:
       .limit(limit)
       .all(),
   )
-  const out: ToolPart[] = []
-  for (const row of rows) {
-    const item = part(row.part)
-    if (item.type !== "tool") continue
-    out.push(item)
-  }
-  return out.reverse()
+  return rows.reverse().map((row) => ({
+    id: row.id,
+    type: "tool",
+    tool: row.tool,
+    state: { status: row.status, input: row.input == null ? undefined : JSON.parse(row.input) },
+  }))
+}
+
+/** Read only the completed outputs selected by the hard guard; preserve exact comparison. */
+export function toolOutputKeys(sessionID: SessionID, ids: readonly PartID[]): Map<PartID, string> {
+  if (ids.length === 0) return new Map()
+  const rows = Database.use((db) =>
+    db
+      .select({
+        id: PartTable.id,
+        output: sql<string | null>`${PartTable.data} -> '$.state.output'`,
+        reminder: sql<string | null>`${PartTable.data} -> '$.state.metadata.repeatReminder'`,
+      })
+      .from(PartTable)
+      .where(
+        and(
+          inArray(PartTable.id, ids),
+          eq(PartTable.session_id, sessionID),
+          sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
+          sql`json_extract(${PartTable.data}, '$.state.status') = 'completed'`,
+        ),
+      )
+      .all(),
+  )
+  return new Map(rows.map(({ id, output, reminder }) => {
+    const text: string = (output == null ? undefined : JSON.parse(output)) ?? ""
+    const notice: unknown = reminder == null ? undefined : JSON.parse(reminder)
+    const suffix = typeof notice === "string" ? `\n\n${notice}` : undefined
+    return [id, suffix && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text]
+  }))
 }
 
 // 261021 Red 同一 assistant 消息内按 callID 回查 tool part。中断（abort）时 settleToolCall 会删掉

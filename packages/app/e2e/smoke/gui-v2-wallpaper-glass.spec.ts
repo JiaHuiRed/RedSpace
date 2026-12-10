@@ -58,6 +58,10 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
   if (!baseline) {
     await expect.poll(wallpaperBlur).toBe("blur(4px)")
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toContain("blur")
+    const railToggle = page.locator('[data-action="toggle-sidebar"]')
+    const railSurface = () => page.locator(".gui-v2-rail").evaluate((el) => getComputedStyle(el, "::before").backdropFilter)
+    await railToggle.click()
+    await expect.poll(railSurface).toContain("blur(22px)")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", /blur/)
     const toggle = page.locator('[data-action="island-toggle"]')
     await toggle.click()
@@ -66,8 +70,10 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await setTransparency("reduce")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", "none")
     await expect.poll(wallpaperBlur).toBe("none")
+    await expect.poll(railSurface).toBe("none")
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toBe("none")
     await setTransparency("no-preference")
+    if ((await railToggle.getAttribute("aria-expanded")) === "true") await railToggle.click()
   }
 
   await page.locator('[data-action="open-settings"]').click()

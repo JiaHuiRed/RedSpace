@@ -91,7 +91,7 @@ export function ReviewCode(props: {
       }
     }
     return { groups: [...groups.values()], target: { path } }
-  })
+  }, props.source === "file")
   const [selection, setSelection] = createSignal<Range>()
   const [body, setBody] = createSignal("")
   const [missing, setMissing] = createSignal(false)
@@ -327,6 +327,7 @@ export function ReviewCode(props: {
       <div
         class="gui-v2-project-pre gui-v2-project-diff gui-v2-syntax"
         data-slot={diff() ? "diff" : "file-text"}
+        aria-busy={syntax.pending() || undefined}
         aria-description={enabled() ? navT(diff() ? "reviewHint" : "hint") : undefined}
         ref={(el) => {
           surface = el

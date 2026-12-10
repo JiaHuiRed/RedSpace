@@ -20,3 +20,7 @@
   --syntax-unknown: var(--v2-text-text-base);
   --text-base: var(--v2-text-text-base);
 }
+
+.gui-v2-syntax[data-slot="file-text"][aria-busy="true"] > .gui-v2-project-diff-line > code {
+  visibility: hidden;
+}

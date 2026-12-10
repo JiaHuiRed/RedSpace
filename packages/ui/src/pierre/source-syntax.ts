@@ -1,11 +1,16 @@
 import { bundledLanguages } from "shiki/langs"
 import type { BundledLanguage } from "shiki"
-import { tokenizeViaWorker, type SyntaxLine } from "../context/highlight-pool"
+import { highlightPoolAvailable, tokenizeViaWorker, type SyntaxLine } from "../context/highlight-pool"
 import { redcodeShikiTheme } from "../context/shiki-theme"
 
 export type { SyntaxLine }
 export const MAX_SYNTAX_LENGTH = 96 * 1024
 export const MAX_SYNTAX_LINES = 1600
+
+// Start the worker while the requested file is still being read.
+export function prepareSourceSyntax() {
+  highlightPoolAvailable()
+}
 
 // A bounded request may contain several independent hunks. Each starts with a clean grammar
 // state, so a deletion cannot color the additions or leak into the next unrelated hunk.
