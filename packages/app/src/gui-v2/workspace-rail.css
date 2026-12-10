@@ -75,6 +75,71 @@
     display: none;
   }
 }
+/* Keep the color on a narrow edge instead of stretching the collapsed
+   rail's ambient lights across the wider surface. */
+[data-sidebar="open"] .gui-v2-rail {
+  --rail-matte: color-mix(in srgb, var(--v2-background-bg-layer-01) 42%, light-dark(#fcfafd, #222128));
+  --rail-hover: color-mix(in srgb, var(--v2-text-text-base) 6%, transparent);
+  --rail-accent: var(--v2-workbench-brand);
+  --rail-selected: color-mix(in srgb, var(--rail-accent) 15%, transparent);
+  background-color: var(--rail-matte);
+}
+
+:root[data-theme="yuqi"] [data-sidebar="open"] .gui-v2-rail {
+  --rail-accent: light-dark(#714da4, #bf9aee);
+}
+
+[data-sidebar="open"] .gui-v2-rail-control[aria-current="page"]::before {
+  background: var(--rail-accent);
+}
+
+[data-sidebar="open"] .gui-v2-rail::before {
+  inset: 0;
+  background: none;
+  filter: none;
+  opacity: 1;
+}
+
+[data-sidebar="open"] .gui-v2-rail::after {
+  width: 42px;
+  inset-inline-end: auto;
+  background: linear-gradient(180deg, #a8c4ff 0%, #d6b0ff 47%, #ffc4d6 100%);
+  mask-image: linear-gradient(to right, #0008 0 1px, #0002 5px, transparent 100%);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-sidebar="open"][data-wallpaper] > .gui-v2-rail {
+      background-color: transparent;
+    }
+    [data-sidebar="open"][data-wallpaper] > .gui-v2-rail::before {
+      background-color: var(--v2-yuqi-light-porcelain, color-mix(in srgb, var(--rail-matte) 80%, transparent));
+      backdrop-filter: blur(22px) saturate(110%);
+    }
+  }
+}
+
+[data-sidebar="open"] .gui-v2-rail :is(
+  .gui-v2-rail-control,
+  .gui-v2-rail-owner,
+  .gui-v2-rail-recents > a,
+  .gui-v2-rail-disclose,
+  .gui-v2-rail-projects-more
+):hover {
+  background: var(--rail-hover);
+}
+
+[data-sidebar="open"] .gui-v2-rail :is(
+  .gui-v2-rail-control[aria-current="page"],
+  .gui-v2-rail-control:is([data-action="rail-browser"], [data-action="rail-flight"], [data-action="rail-terminal"])[aria-pressed="true"],
+  .gui-v2-rail-owner[aria-current],
+  .gui-v2-rail-recents > a[aria-current="page"]
+) {
+  background: var(--rail-selected);
+}
+
 .gui-v2-rail-actions {
   display: grid;
   flex: none;
