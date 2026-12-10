@@ -2,16 +2,39 @@ import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+async function firstVisibleSourceFrame(page: import("@playwright/test").Page) {
+  await page.evaluate(() => {
+    const result = window as Window & { firstSourceFrame?: boolean }
+    delete result.firstSourceFrame
+    const sample = () => {
+      const row = document.querySelector('[data-component="workspace-file-preview"] [data-source-line] code')
+      if (row instanceof HTMLElement && row.textContent?.trim() && row.getClientRects().length &&
+          getComputedStyle(row).visibility === "visible") {
+        result.firstSourceFrame = !!row.querySelector("[data-syntax-token]")
+        return
+      }
+      requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  })
+}
+
 test("the current TSX deliverable opens as source in the right pane, not in another app", async ({ page }, info) => {
   await page.setViewportSize({ width: 1480, height: 850 })
   await page.emulateMedia({ colorScheme: "dark" })
   await page.addInitScript(() => {
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     const opened: string[] = []
+    const state = Object.assign(window, { sourceTokenRequests: 0 })
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (Array.isArray(message?.chunks)) state.sourceTokenRequests++
+      return Reflect.apply(post, this, [message, ...args])
+    }
     Object.assign(window, { openedDeliverables: opened, api: { openPath: async (path: string) => opened.push(path) } })
   })
   const path = "src/workbench-panel.tsx"
-  const source = 'export function WorkspacePanel() {\n  return <section className="summary">当前工作区</section>\n}'
+  let source = 'export function WorkspacePanel() {\n  return <section className="summary">当前工作区</section>\n}'
   const [user, assistant] = fixture.messages[fixture.sourceID]!
   const rows = [
     { ...user!, parts: [{ ...user!.parts[0]!, text: "给工作台加一个摘要组件。" }] },
@@ -50,6 +73,7 @@ test("the current TSX deliverable opens as source in the right pane, not in anot
   const pane = page.locator('.gui-v2-side')
   const preview = pane.locator('[data-component="workspace-file-preview"]')
   await expect(preview.getByRole("alert")).toBeVisible()
+  await firstVisibleSourceFrame(page)
   await preview.locator('[data-action="project-panel-retry-file"]').click()
   const code = preview.locator('[data-slot="file-text"]')
   await expect(code).toContainText('return <section className="summary">')
@@ -67,6 +91,24 @@ test("the current TSX deliverable opens as source in the right pane, not in anot
   await pane.locator('[data-action="close-side-pane"]').click()
   await expect(pane).toHaveCount(0)
   await expect(open).toBeFocused()
+
+  const firstFrame = () => page.evaluate(() => (window as Window & { firstSourceFrame?: boolean }).firstSourceFrame)
+  const tokenRequests = () => page.evaluate(() => (window as unknown as { sourceTokenRequests: number }).sourceTokenRequests)
+  await expect.poll(firstFrame).toBe(true)
+  const initialRequests = await tokenRequests()
+
+  await firstVisibleSourceFrame(page)
+  await open.click()
+  await expect.poll(firstFrame).toBe(true)
+  expect(await tokenRequests()).toBe(initialRequests)
+
+  await pane.locator('[data-action="close-side-pane"]').click()
+  source = source.replace("WorkspacePanel", "UpdatedPanel")
+  await firstVisibleSourceFrame(page)
+  await open.click()
+  await expect.poll(firstFrame).toBe(true)
+  await expect(code.locator('[data-syntax-token]').filter({ hasText: "UpdatedPanel" })).toBeVisible()
+  expect(await tokenRequests()).toBeGreaterThan(initialRequests)
 })
 
 test("TXT, Markdown and images from the assistant stay in RedSpace whether opened from prose or cards", async ({ page }, info) => {
