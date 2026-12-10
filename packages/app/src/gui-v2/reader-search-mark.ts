@@ -6,6 +6,7 @@ const name = "gui-v2-search"
 export function markSearchPart(part: HTMLElement, query: string) {
   const registry = globalThis.CSS?.highlights
   let painted: Highlight | undefined
+  let first: Range | undefined
   function paint() {
     const ranges = highlightRanges(part, query)
     // The search API includes the tool name. It lives on its disclosure button, whose
@@ -24,7 +25,8 @@ export function markSearchPart(part: HTMLElement, query: string) {
       painted = new Highlight(...ranges)
       registry.set(name, painted)
     }
-    return ranges[0]
+    first = ranges[0]
+    return first
   }
   const range = paint()
   if (!range) {
@@ -32,13 +34,17 @@ export function markSearchPart(part: HTMLElement, query: string) {
     return
   }
   part.dataset.searchTarget = ""
-  // Markdown can replace its initial text with highlighted spans. Follow only this selected part,
+  // Markdown and tool syntax highlighting can replace their initial text. Follow only this part,
   // never the entire timeline, and don't move the user's viewport a second time.
-  const observer = part.hasAttribute("data-markdown") ? new MutationObserver(paint) : undefined
+  const observer = part.matches('[data-markdown], [data-slot="tool"]') ? new MutationObserver(paint) : undefined
   observer?.observe(part, { childList: true, subtree: true, characterData: true })
   return {
     range,
     part,
+    refresh() {
+      // Moving an existing virtual row can collapse its live DOM Range at the old parent.
+      if (first?.collapsed) paint()
+    },
     clear() {
       observer?.disconnect()
       delete part.dataset.searchTarget

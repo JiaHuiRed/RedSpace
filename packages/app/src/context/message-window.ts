@@ -52,7 +52,7 @@ export function clearMessageWindow(directory: string, sessionID: string) {
 
 // 261009 Red 分页合并上限与方向裁边决策：docs/notes/implemented/bug-fix/2026-10-09-gui-memory-unbounded.md。
 // 按时间升序窗口 older prepend 留最旧边、newer append 留最新边；调用方负责清被裁消息的 parts。
-export function capMessageWindow<T extends { id: string }>(messages: readonly T[], cap: number, direction: "older" | "newer" = "newer") {
+export function capMessageWindow<T>(messages: readonly T[], cap: number, direction: "older" | "newer" = "newer") {
   if (messages.length <= cap) return { messages: [...messages], removed: [] as T[] }
   if (direction === "older") {
     return {

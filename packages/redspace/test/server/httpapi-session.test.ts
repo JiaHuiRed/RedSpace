@@ -911,12 +911,17 @@ describe("session HttpApi", () => {
         const test = yield* TestInstance
         const headers = { "x-redcode-directory": test.directory }
         const session = yield* createSession({ title: "messages" })
-        yield* createTextMessage(session.id, "first")
-        yield* createTextMessage(session.id, "second")
+        const first = yield* createTextMessage(session.id, "first")
+        const second = yield* createTextMessage(session.id, "second")
         const route = `${pathFor(SessionPaths.messages, { sessionID: session.id })}?limit=1`
 
         const response = yield* request(route, { headers })
 
+        const forward = yield* requestJson<MessageV2.WithParts[]>(`${route}&after=${first.info.id}`, { headers })
+        expect(forward.map((row) => row.info.id)).toEqual([second.info.id])
+        const other = yield* createSession()
+        const foreign = yield* createTextMessage(other.id, "other session")
+        expect((yield* request(`${route}&before=${foreign.info.id}`, { headers })).status).toBe(400)
         expect(response.headers.get("x-next-cursor")).toBeTruthy()
         expect(response.headers.get("link")).toContain("limit=1")
         expect(response.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("x-next-cursor")

@@ -745,6 +745,16 @@ export const cursor = {
   decode(input: string) {
     return decodeCursor(JSON.parse(Buffer.from(input, "base64url").toString("utf8")))
   },
+  fromMessageID(sessionID: SessionID, messageID: MessageID) {
+    const row = Database.use((db) =>
+      db
+        .select({ id: MessageTable.id, time: MessageTable.time_created })
+        .from(MessageTable)
+        .where(and(eq(MessageTable.session_id, sessionID), eq(MessageTable.id, messageID)))
+        .get(),
+    )
+    return row && cursor.encode(row)
+  },
 }
 
 const info = (row: typeof MessageTable.$inferSelect) =>

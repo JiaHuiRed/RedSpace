@@ -1,6 +1,6 @@
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
-import { batch, createEffect, on, onCleanup } from "solid-js"
+import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { createEventBatch, processBatch } from "@/context/global-sync/event-batch"
 import {
@@ -69,7 +69,7 @@ export type SessionFeed = {
   readonly newer: boolean
   readonly lastError: SessionFeedError | undefined
   loadOlder(): Promise<void>
-  loadLatest(): Promise<void>
+  loadLatest(reason?: "branch"): Promise<void>
   // 定位到指定消息：已加载直接 true；否则装一段包含目标的连续窗口。
   // 目标不存在/已不在当前分支时 false，读取失败或读取代次被取代时 reject；原窗口保持不变。
   loadAround(messageID: string, signal: AbortSignal): Promise<boolean>
@@ -210,6 +210,7 @@ export function createSessionFeed(
   const connectionSubscribers = new Set<() => void>()
 
   const capLimit = () => messageWindowLimit(directory, sessionID, INACTIVE_MESSAGES_PER_SESSION)
+  const rowIndexes = createMemo(() => new Map(state.rows.map((row, index) => [row.info.id, index])))
 
   const trackRead = (controller: AbortController) => {
     readControllers.add(controller)
@@ -235,14 +236,9 @@ export function createSessionFeed(
     dirtyMessages.clear()
   }
 
-  // 用现有 capMessageWindow 的边界（升序数组、older 留最旧 / newer 留最新），只做 row→id 适配。
   const capWindow = (rows: readonly SessionFeedRow[], direction: "older" | "newer") => {
-    const capped = capMessageWindow(
-      rows.map((row) => ({ id: row.info.id, row })),
-      capLimit(),
-      direction,
-    )
-    return { rows: capped.messages.map((item) => item.row), removed: capped.removed.length }
+    const capped = capMessageWindow(rows, capLimit(), direction)
+    return { rows: capped.messages, removed: capped.removed.length }
   }
 
   const flush = () => {
@@ -316,20 +312,20 @@ export function createSessionFeed(
   }
 
   // 把权威行并回内存：已有行保留对象身份，逐字段 reconcile；新增/删除/重排只改数组结构。
-  const commitRows = (next: SessionFeedRow[]) => {
-    const currentByID = new Map(state.rows.map((row) => [row.info.id, row]))
-    for (const row of next) {
-      const existing = currentByID.get(row.info.id)
-      if (!existing || existing === row) continue
-      const index = state.rows.findIndex((item) => item.info.id === row.info.id)
-      if (index === -1) continue
-      const info = dirtyMessages.has(row.info.id) ? existing.info : row.info
-      if (info !== existing.info) setState("rows", index, "info", reconcile(info))
+  const commitRows = (next: SessionFeedRow[]) => batch(() => {
+    const indexes = rowIndexes()
+    const final = next.map((row) => {
+      const index = indexes.get(row.info.id)
+      if (index === undefined) return row
+      const existing = state.rows[index]!
+      if (existing === row) return existing
+      if (!dirtyMessages.has(row.info.id) && row.info !== existing.info)
+        setState("rows", index, "info", reconcile(row.info))
       setState("rows", index, "parts", reconcile(mergeSnapshotParts(existing.parts, row.parts), { key: "id" }))
-    }
-    const final = next.map((row) => currentByID.get(row.info.id) ?? row)
+      return existing
+    })
     setState("rows", final)
-  }
+  })
 
   const insertIndex = (rows: readonly SessionFeedRow[], info: Message) => {
     const at = rows.findIndex((row) => compareTime(row.info, info) > 0)
@@ -337,8 +333,8 @@ export function createSessionFeed(
   }
 
   const upsertMessage = (info: Message) => {
-    const index = state.rows.findIndex((row) => row.info.id === info.id)
-    if (index !== -1) {
+    const index = rowIndexes().get(info.id)
+    if (index !== undefined) {
       setState("rows", index, "info", reconcile(info))
       return
     }
@@ -352,22 +348,21 @@ export function createSessionFeed(
       if (newerTail) setState("newer", true)
       return
     }
-    const at = insertIndex(state.rows, info)
+    const at = newerTail ? state.rows.length : insertIndex(state.rows, info)
     setState("rows", (rows) => {
       const next = rows.slice()
       next.splice(at, 0, { info, parts: [] })
       return next
     })
-    const capped = capWindow(state.rows, "newer")
-    if (capped.removed > 0) {
-      setState("rows", capped.rows)
+    if (state.rows.length > capLimit()) {
+      setState("rows", capWindow(state.rows, "newer").rows)
       setState("more", true)
     }
   }
 
   const removeMessage = (messageID: string) => {
     if (authoritative > 0) removedMessages.add(messageID)
-    if (!state.rows.some((row) => row.info.id === messageID)) return
+    if (!rowIndexes().has(messageID)) return
     setState("rows", (rows) => rows.filter((row) => row.info.id !== messageID))
   }
 
@@ -376,11 +371,11 @@ export function createSessionFeed(
     for (const listener of [...subscribers]) listener(payload)
     switch (payload.type) {
       case "message.updated": {
-        const info = cleanMessage(payload.properties.info)
+        const { info } = payload.properties
         if (info.sessionID !== sessionID) return
         removedMessages.delete(info.id)
         touchMessage(info.id)
-        upsertMessage(info)
+        upsertMessage(cleanMessage(info))
         return
       }
       case "message.removed": {
@@ -389,18 +384,25 @@ export function createSessionFeed(
         return
       }
       case "message.part.updated": {
-        const part = displayPart(payload.properties.part)
-        if (part.sessionID !== sessionID) return
-        removedParts.delete(part.id)
-        if (SKIP_PARTS.has(part.type)) return
-        const rowIndex = state.rows.findIndex((row) => row.info.id === part.messageID)
-        if (rowIndex === -1) return
+        const updated = payload.properties.part
+        if (updated.sessionID !== sessionID) return
+        removedParts.delete(updated.id)
+        if (SKIP_PARTS.has(updated.type)) return
+        const rowIndex = rowIndexes().get(updated.messageID)
+        if (rowIndex === undefined) return
+        const part = displayPart(updated)
         touchPart(part.messageID, part.id)
+        const parts = state.rows[rowIndex]!.parts
+        const index = parts.findIndex((item) => item.id === part.id)
+        if (index !== -1 && parts[index]!.type === part.type) {
+          setState("rows", rowIndex, "parts", index, reconcile(part))
+          return
+        }
         setState(
           "rows",
           rowIndex,
           "parts",
-          reconcile(sortParts([...state.rows[rowIndex]!.parts.filter((item) => item.id !== part.id), part]), {
+          reconcile(sortParts([...parts.filter((item) => item.id !== part.id), part]), {
             key: "id",
           }),
         )
@@ -409,8 +411,8 @@ export function createSessionFeed(
       case "message.part.removed": {
         if (payload.properties.sessionID !== sessionID) return
         if (authoritative > 0) removedParts.add(payload.properties.partID)
-        const rowIndex = state.rows.findIndex((row) => row.info.id === payload.properties.messageID)
-        if (rowIndex === -1) return
+        const rowIndex = rowIndexes().get(payload.properties.messageID)
+        if (rowIndex === undefined) return
         const parts = state.rows[rowIndex]!.parts.filter((part) => part.id !== payload.properties.partID)
         setState("rows", rowIndex, "parts", reconcile(parts, { key: "id" }))
         return
@@ -418,8 +420,8 @@ export function createSessionFeed(
       case "message.part.delta": {
         const props = payload.properties
         if (props.sessionID !== sessionID) return
-        const rowIndex = state.rows.findIndex((row) => row.info.id === props.messageID)
-        if (rowIndex === -1) return
+        const rowIndex = rowIndexes().get(props.messageID)
+        if (rowIndex === undefined) return
         const partIndex = state.rows[rowIndex]!.parts.findIndex((part) => part.id === props.partID)
         // 孤立 delta（消息行或 part 基线尚未到手）直接丢弃，不据此新建 part/正文；
         // 初开在途的这段正文只能以下一次 part 快照或分页为准，feed 不负责无基线恢复。
@@ -563,7 +565,7 @@ export function createSessionFeed(
         next.push(row)
         continue
       }
-      if (last && compareTime(row.info, last) > 0) {
+      if (mode === "merge" && last && compareTime(row.info, last) > 0) {
         next.push(row)
         continue
       }
@@ -601,8 +603,8 @@ export function createSessionFeed(
   }
 
   // 所有权威窗口读取共用一个读槽；journal 快照和显式回底部互相驱逐，旧响应不能落盘。
-  const snapshotWindow = async (mode: "replace" | "merge", active: () => boolean) => {
-    const lease = windowReads.begin()
+  const snapshotWindow = async (mode: "replace" | "merge", active: () => boolean, shared?: ReturnType<typeof windowReads.begin>) => {
+    const lease = shared ?? windowReads.begin()
     beginAuthoritative()
     try {
       flush()
@@ -635,7 +637,7 @@ export function createSessionFeed(
     } finally {
       resetLive()
       endAuthoritative()
-      lease.end()
+      if (!shared) lease.end()
     }
   }
 
@@ -681,7 +683,7 @@ export function createSessionFeed(
       }
     },
     apply: async (messageIDs, isCurrent) => {
-      if (!isCurrent()) return
+      if (!isCurrent() || messageIDs.length === 0) return
       flush()
       if (!isCurrent()) return
       const effective = new Map(staged)
@@ -830,7 +832,7 @@ export function createSessionFeed(
   const loadAround = (messageID: string, signal: AbortSignal): Promise<boolean> => {
     if (disposed || signal.aborted) return Promise.reject(abortError())
     flush()
-    if (state.rows.some((row) => row.info.id === messageID)) {
+    if (rowIndexes().has(messageID)) {
       // 已加载的行不用重读；但这次定位比在途窗口读取更新，旧读取不能再替换窗口。
       windowIntent++
       olderReads.abort()
@@ -903,9 +905,9 @@ export function createSessionFeed(
     })
   }
 
-  const loadLatest = (): Promise<void> => {
+  const loadLatest = (reason?: "branch"): Promise<void> => {
     if (disposed) return Promise.reject(abortError())
-    if (!hasSnapshot) return Promise.resolve()
+    if (!hasSnapshot && reason !== "branch") return Promise.resolve()
     // 显式回到底部优先：驱逐在途旧页/补拉/窗口读取（含 catchup 的快照 HTTP），
     // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
     const intent = ++windowIntent
@@ -915,7 +917,24 @@ export function createSessionFeed(
     return exclusive(async () => {
       // 同一批排队里的旧意图已被后一次“回最新/定位”取代，不能再替换窗口。
       if (disposed || intent !== windowIntent) throw abortError()
-      await snapshotWindow("replace", () => !disposed && intent === windowIntent)
+      const active = () => !disposed && intent === windowIntent
+      if (reason === "branch") {
+        // A point lookup can still read a detached sibling. Take the new branch's
+        // watermark before its display page, so the old branch's changes are never replayed.
+        const lease = windowReads.begin()
+        journalSignal = lease.signal
+        try {
+          await journal.catchup(() => active() && !lease.signal.aborted, (current) =>
+            snapshotWindow("replace", current, lease),
+          )
+          if (!active() || lease.signal.aborted) throw abortError()
+        } finally {
+          lease.end()
+          journalSignal = undefined
+        }
+      } else {
+        await snapshotWindow("replace", active)
+      }
       requestCatchUp()
     })
   }

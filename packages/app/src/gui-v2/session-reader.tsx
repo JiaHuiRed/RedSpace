@@ -412,9 +412,7 @@ export function SessionReader(props: SessionReaderProps) {
       feed.subscribe((event) => {
         if (event.type === "message.branches.switched") {
           if (event.properties.sessionID !== liveSessionID) return
-          setOutlineBranch((revision) => revision + 1)
-          // 另一个窗口换了分支：本窗口的行已经不可信，重读当前分支并没刷新版本组。
-          void feed.loadLatest()
+          void refreshBranch()
           void loadVersions()
           return
         }
@@ -516,7 +514,8 @@ export function SessionReader(props: SessionReaderProps) {
     // 跳转后锚点上方可能仍有未测高的行：raw scrollTop 映射到估算索引会漂移。窗口必须把阅读
     // 锚点所在行留在挂载范围，否则补偿失去节点，刚定位的搜索标记也会被当成离屏内容清掉。
     rowWindow.refresh(base - list.getBoundingClientRect().top, element.clientHeight, anchor?.id)
-    if (searchMark && !searchMark.part.isConnected) clearSearchMark()
+    if (searchMark?.part.isConnected) searchMark.refresh()
+    else if (searchMark) clearSearchMark()
     if (!anchor?.node.isConnected) return
     const desired = anchor.contentTop - previousTop
     const delta = anchor.node.getBoundingClientRect().top - base - desired
@@ -551,6 +550,7 @@ export function SessionReader(props: SessionReaderProps) {
   let draftTimer: ReturnType<typeof setTimeout> | undefined
   const [stuck, setStuck] = createSignal(stick)
   const [latestFailed, setLatestFailed] = createSignal(false)
+  let retryBranch = false
   let firstReady = false
   let autoFocused = false
   let lastTop = 0
@@ -987,10 +987,12 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function jumpLatest() {
     const generation = beginNavigation()
+    const reload = feed.newer || feed.loadingOlder || latestFailed() || retryBranch
     setLatestFailed(false)
-    if (feed.newer) {
+    if (reload) {
       try {
-        await feed.loadLatest()
+        await feed.loadLatest(retryBranch ? "branch" : undefined)
+        if (generation === readGeneration) retryBranch = false
       } catch (error) {
         if (
           !disposed &&
@@ -1111,8 +1113,23 @@ export function SessionReader(props: SessionReaderProps) {
 
   const revertPoint = () => latestSession()?.revert
 
-  // 版本导航是可选元数据：读不到就不显示切换器，不影响阅读和发送。
-  async function loadVersions() {
+  async function refreshBranch() {
+    const revision = outlineBranch() + 1
+    setOutlineBranch(revision)
+    retryBranch = true
+    try {
+      await feed.loadLatest("branch")
+      if (disposed || revision !== outlineBranch()) return
+      retryBranch = false
+      setLatestFailed(false)
+    } catch (error) {
+      if (!disposed && revision === outlineBranch() && !(error instanceof DOMException && error.name === "AbortError"))
+        setLatestFailed(true)
+    }
+  }
+
+  // 版本导航是可选元数据，不影响阅读和发送。
+  async function loadVersions(checkSelection = false) {
     const sessionID = liveSessionID
     if (!sessionID) return
     const generation = ++versionGeneration
@@ -1123,7 +1140,14 @@ export function SessionReader(props: SessionReaderProps) {
       )
       if (disposed || generation !== versionGeneration) return
       // 端点缺失或代理返回非数组时按「没有兄弟版本」处理，不让导航元数据拖垮阅读器。
-      setVersionGroups(Array.isArray(result.data) ? result.data : [])
+      if (!Array.isArray(result.data)) return
+      const previous = versionGroups()
+      setVersionGroups(result.data)
+      if (checkSelection) {
+        const selected = new Set(previous.map((group) => group.current))
+        if (selected.size !== result.data.length || result.data.some((group) => !selected.has(group.current)))
+          void refreshBranch()
+      }
     } catch {
       // 读不到就保留上一次的版本组：服务端暂时不可达不代表没有分支。
     }
@@ -1298,14 +1322,18 @@ export function SessionReader(props: SessionReaderProps) {
     setRewind({ switching: messageID, error: undefined })
     try {
       await settle()
+      const previousBranch = outlineBranch()
       const result = await props.client.session.selectVersion(
         { directory: props.directory, sessionID, messageID },
         { throwOnError: true },
       )
       if (disposed || liveSessionID !== sessionID) return
       setLatestSession(result.data)
-      await feed.loadLatest()
-      void loadVersions()
+      // The shared stream may already have refreshed this successful selection.
+      if (previousBranch === outlineBranch()) {
+        await refreshBranch()
+        void loadVersions()
+      }
     } catch (error) {
       if (disposed || liveSessionID !== sessionID) return
       setRewind({ error: actionError(error, t("reader.version.running"), t("reader.version.failed")) })
@@ -2131,7 +2159,11 @@ export function SessionReader(props: SessionReaderProps) {
   })
 
   onMount(() => {
-    if (liveSessionID) void loadVersions()
+    if (liveSessionID) {
+      void loadVersions()
+      const stop = feed.subscribeConnected?.(() => void loadVersions(true))
+      if (stop) onCleanup(stop)
+    }
     // 命令表只影响 / 的识别；失败时按“没有命令”处理，不阻塞普通发送。
     void loadCommands()
     rowWindow.observe(() => {

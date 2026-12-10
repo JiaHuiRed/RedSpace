@@ -277,18 +277,22 @@ export function createSessionChangeJournal(input: {
   let generation = 0
   const cursor = () => acknowledged
   const invalidate = () => generation++
-  const catchup = async (active: () => boolean) => {
+  const catchup = async (active: () => boolean, replaceSnapshot?: typeof input.refreshSnapshot) => {
     const started = ++generation
     const current = () => active() && started === generation
     const result = await catchUpSessionChanges({
-      after: acknowledged ?? -1,
+      after: replaceSnapshot ? -1 : acknowledged ?? -1,
       active: current,
       changes: input.fetch,
-      snapshot: (isCurrent) => input.refreshSnapshot(isCurrent),
+      snapshot: replaceSnapshot ?? input.refreshSnapshot,
       messageIDs: input.fetchMessage,
       apply: (ids, isCurrent) => input.apply(ids, isCurrent),
     })
-    if (!current() || result.status === "cancelled" || result.status === "unsupported") return result
+    if (!current() || result.status === "cancelled") return result
+    if (result.status === "unsupported") {
+      if (replaceSnapshot) acknowledged = undefined
+      return result
+    }
     acknowledged = result.cursor
     return result
   }

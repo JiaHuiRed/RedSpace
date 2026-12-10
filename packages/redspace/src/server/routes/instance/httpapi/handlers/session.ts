@@ -147,17 +147,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     //   不该让它复刻 base64url(JSON) 编码；以前把裸 id 直接喂 cursor.decode，JSON.parse 抛错 →
     //   每轮 400（9/15 与 9/17 各爆过一次上万次请求的自动重试风暴）。这里把 id 补上 time_created
     //   换成游标——分页比较用的是 (time_created, id) 复合键，两者缺一不可。
-    const messagesBefore = Effect.fnUntraced(function* (sessionID: SessionID, raw: string) {
+    const messageCursor = Effect.fnUntraced(function* (sessionID: SessionID, raw: string) {
       const decoded = yield* Effect.try({
         try: () => MessageV2.cursor.decode(raw),
         catch: () => "not-a-cursor" as const,
       }).pipe(Effect.orElseSucceed(() => undefined))
       if (decoded) return MessageV2.cursor.encode(decoded)
-      const found = yield* MessageV2.get({ sessionID, messageID: raw as MessageID }).pipe(
-        Effect.orElseSucceed(() => undefined),
-      )
-      if (!found) return undefined
-      return MessageV2.cursor.encode({ id: found.info.id, time: found.info.time.created })
+      return MessageV2.cursor.fromMessageID(sessionID, raw as MessageID)
     })
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
@@ -319,10 +315,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       )
         return yield* new HttpApiError.BadRequest({})
       const before =
-        ctx.query.before !== undefined ? yield* messagesBefore(ctx.params.sessionID, ctx.query.before) : undefined
+        ctx.query.before !== undefined ? yield* messageCursor(ctx.params.sessionID, ctx.query.before) : undefined
       if (ctx.query.before !== undefined && !before) return yield* new HttpApiError.BadRequest({})
       const after =
-        ctx.query.after !== undefined ? yield* messagesBefore(ctx.params.sessionID, ctx.query.after) : undefined
+        ctx.query.after !== undefined ? yield* messageCursor(ctx.params.sessionID, ctx.query.after) : undefined
       if (ctx.query.after !== undefined && !after) return yield* new HttpApiError.BadRequest({})
       yield* requireSession(ctx.params.sessionID)
       const view = (items: MessageV2.WithParts[]) =>

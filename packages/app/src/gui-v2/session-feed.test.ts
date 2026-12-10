@@ -1000,6 +1000,33 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  test("switching branches replaces a newer abandoned tail and skips its pending journal markers", async () => {
+    const journal = createJournal()
+    journal.advance()
+    const row = (id: string, time: number): Row => ({ info: message("ses_feed", id, "user", time), parts: [] })
+    const common = row("msg_common", 1)
+    const selected = row("msg_selected", 2)
+    const abandoned = row("msg_abandoned", 3)
+    let visible = [common, abandoned]
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page(visible),
+      // Detached rows are still addressable by ID, even though the display page excludes them.
+      message: () => abandoned,
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      visible = [common, selected]
+      journal.push(abandoned.info.id)
+      await harness.feed.loadLatest("branch")
+      await waitFor(() => harness.calls.changes.some((query) => query.after === "2"))
+      expect(harness.feed.rows.map((row) => row.info.id)).toEqual(visible.map((row) => row.info.id))
+      expect(harness.calls.single).not.toContain(abandoned.info.id)
+    } finally {
+      harness.dispose()
+    }
+  })
+
   test("a failed latest read keeps the held window and newer, and can be retried", async () => {
     const journal = createJournal()
     journal.advance(1)

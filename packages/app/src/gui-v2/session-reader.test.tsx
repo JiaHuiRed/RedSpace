@@ -643,6 +643,25 @@ test("a failed jump keeps the current row and only a successful retry follows th
   }
 })
 
+test("returning to latest while an older page is loading takes ownership of the window", async () => {
+  const restore = mockGeometry({ msg_here: [0, 1000] })
+  const feed = fakeFeed({ rows: [row("msg_here", "user", "Here")], more: true, older: [row("msg_old", "user", "Older")] })
+  const view = await mount(feed)
+  try {
+    using latest = spyOn(feed, "loadLatest").mockRejectedValueOnce(Error("offline"))
+    view.root.querySelector<HTMLButtonElement>('[data-slot="older"]')!.click()
+    expect(feed.loadingOlder).toBe(true)
+    view.root.querySelector<HTMLButtonElement>('[data-slot="latest"]')!.click()
+    await waitFor(() => !!view.root.querySelector('[data-slot="latest-error"]'), "a retryable jump")
+    view.root.querySelector<HTMLButtonElement>('[data-slot="latest-error"] button')!.click()
+    expect(latest).toHaveBeenCalledTimes(2)
+    await waitFor(() => lastFeedOptions?.following?.() === true, "latest window ready")
+  } finally {
+    view.dispose()
+    restore()
+  }
+})
+
 test("fold state and reading intent survive leaving and reopening the session", async () => {
   const first = await mount(fakeFeed({ rows }))
   const reasoningToggle = first.root.querySelector(
@@ -3362,14 +3381,25 @@ test("a branch switched elsewhere re-reads the window and the version groups", a
   resetReaderStorage()
   const calls: SessionCall[] = []
   let loads = 0
+  let selected = "msg_one"
+  const listeners = new Set<() => void>()
+  const reconnect = () => listeners.forEach((listener) => listener())
   const client = rewindClient({
     calls,
     groups: () => {
       loads++
-      return []
+      return [{
+        current: selected,
+        versions: [{ messageID: "msg_one", timeCreated: 1 }, { messageID: "msg_alt", timeCreated: 2 }],
+      }]
     },
   })
   const feed = fakeFeed({ rows: [row("msg_one", "user", "FIRST_BODY", 1), row("msg_a", "assistant", "ANSWER", 2)] })
+  feed.subscribeConnected = (fn) => {
+    listeners.add(fn)
+    return () => listeners.delete(fn)
+  }
+  using latest = spyOn(feed, "loadLatest")
   const view = await mount(feed, client)
   try {
     await waitFor(() => loads >= 1, "initial version load")
@@ -3380,6 +3410,14 @@ test("a branch switched elsewhere re-reads the window and the version groups", a
       properties: { sessionID },
     } as unknown as Event)
     await waitFor(() => loads > before, "version groups reloaded")
+    expect(latest.mock.calls).toEqual([["branch"]])
+    reconnect()
+    await settle(view.root)
+    expect(latest).toHaveBeenCalledTimes(1)
+    selected = "msg_alt"
+    reconnect()
+    await waitFor(() => latest.mock.calls.length === 2, "branch changed while offline")
+    expect(latest.mock.calls[1]).toEqual(["branch"])
   } finally {
     view.dispose()
   }
