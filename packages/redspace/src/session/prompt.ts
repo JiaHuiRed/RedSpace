@@ -1561,7 +1561,7 @@ export const layer = Layer.effect(
 
     const runLoop = (sessionID: SessionID) => {
       const ownership: TurnOwnership = {}
-      return runLoopImpl(sessionID, ownership).pipe(
+      return Effect.scoped(runLoopImpl(sessionID, ownership)).pipe(
         Effect.ensuring(settleCommitment(ownership)),
         Effect.ensuring(
           Effect.suspend(() => {
@@ -1580,6 +1580,7 @@ export const layer = Layer.effect(
     ) {
       const ctx = yield* InstanceState.context
       const slog = elog.with({ sessionID })
+      let historyReader: ReturnType<typeof MessageV2.createHistoryReader> | undefined
       let personalRecall: { userID: MessageID; text?: string } | undefined
       let structured: unknown
       let step = 0
@@ -1672,9 +1673,15 @@ export const layer = Layer.effect(
         //   触发出发，够不到时序在前驱位置的保留尾，压缩保留的近期上下文被整段
         //   丢弃）。native 路径同样在内部，有覆盖缺口（活跃块下推）时传
         //   tree=false 退出——缺口会让走链截断，跨覆盖段续走留给分支写入方（2d）。
+        if (!historyReader) {
+          historyReader = yield* Effect.acquireRelease(
+            Effect.sync(() => MessageV2.createHistoryReader(sessionID)),
+            (reader) => Effect.sync(() => reader.dispose()),
+          )
+        }
         let msgs = nativeSpec.enabled
-          ? NativeRuntime.history(sessionID, nativeSpec, nativeBlocks)
-          : yield* MessageV2.filterCompactedEffect(sessionID)
+          ? NativeRuntime.history(sessionID, nativeSpec, nativeBlocks, historyReader)
+          : yield* MessageV2.filterCompactedEffect(sessionID, historyReader)
         // 261010 Red 投影会隐藏 native 任务和摘要，失败守卫必须在投影前取证，否则每条新 user 都重试。
         const lastNativeSummary = msgs.findLast(
           (message): message is MessageV2.WithParts & { info: MessageV2.Assistant } =>

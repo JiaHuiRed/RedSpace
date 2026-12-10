@@ -13,6 +13,7 @@ import { migrateLegacySouls } from "@/soul/migration"
 import path from "node:path"
 import { Soul } from "@/soul"
 import { saveSoulVersion } from "./session/soul"
+import { invalidateHistoryParts } from "./session/history-parts"
 
 export type Migration<R = never> = {
   name: string
@@ -108,6 +109,7 @@ export function backfillSessionCostCurrency(
         ),
       )
       .run()
+    invalidateHistoryParts(row.session_id)
   }
 
   return { attributed: sessionIDs.length, unresolved }

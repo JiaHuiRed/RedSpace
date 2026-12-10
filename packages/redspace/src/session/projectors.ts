@@ -12,6 +12,7 @@ import { Log } from "@redcode-ai/core/util/log"
 import nextProjectors from "./projectors-next"
 import * as SessionUsage from "./usage"
 import * as SessionOutline from "./outline"
+import { hasCachedHistoryParts, invalidateHistoryParts } from "./history-parts"
 
 const log = Log.create({ service: "session.projector" })
 
@@ -118,6 +119,7 @@ export default [
       .values(Session.toRow(data.info as Session.Info))
       .run()
     SessionOutline.changed(data.sessionID)
+    invalidateHistoryParts(data.sessionID)
 
     if (data.info.workspaceID) {
       db.update(WorkspaceTable).set({ time_used: Date.now() }).where(eq(WorkspaceTable.id, data.info.workspaceID)).run()
@@ -139,6 +141,7 @@ export default [
   SyncEvent.project(Session.Event.Deleted, (db, data) => {
     db.delete(SessionTable).where(eq(SessionTable.id, data.sessionID)).run()
     SessionOutline.changed(data.sessionID)
+    invalidateHistoryParts(data.sessionID)
   }),
 
   SyncEvent.project(MessageV2.Event.Updated, (db, data) => {
@@ -189,6 +192,7 @@ export default [
       )
       .run()
     SessionOutline.changed(data.sessionID, data.messageID)
+    invalidateHistoryParts(data.sessionID, data.messageID)
   }),
 
   SyncEvent.project(MessageV2.Event.PartRemoved, (db, data) => {
@@ -203,7 +207,10 @@ export default [
     db.delete(PartTable)
       .where(and(eq(PartTable.id, data.partID), eq(PartTable.session_id, data.sessionID)))
       .run()
-    if (row) SessionOutline.changed(data.sessionID, row.message_id)
+    if (row) {
+      SessionOutline.changed(data.sessionID, row.message_id)
+      invalidateHistoryParts(data.sessionID, row.message_id)
+    }
   }),
 
   SyncEvent.project(MessageV2.Event.PartUpdated, (db, data) => {
@@ -221,7 +228,7 @@ export default [
       data.part.type === "step-finish" ? db.select().from(PartTable).where(eq(PartTable.id, id)).get() : undefined
 
     try {
-      db.insert(PartTable)
+      const write = db.insert(PartTable)
         .values({
           id,
           message_id: messageID,
@@ -230,7 +237,12 @@ export default [
           data: rest,
         })
         .onConflictDoUpdate({ target: PartTable.id, set: { data: rest } })
-        .run()
+      if (hasCachedHistoryParts()) {
+        // Conflicts update the existing row in place. Invalidate its stored
+        // owner, not the owner claimed by a stale update event.
+        const owner = write.returning({ sessionID: PartTable.session_id, messageID: PartTable.message_id }).get()
+        if (owner) invalidateHistoryParts(owner.sessionID, owner.messageID)
+      } else write.run()
       const previous = row && usage(row.data)
       const next = usage(data.part)
       if (previous) applyUsage(db, row.session_id, previous, -1)

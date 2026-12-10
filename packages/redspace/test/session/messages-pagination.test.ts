@@ -8,6 +8,10 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import { NotFoundError } from "@/storage/storage"
 import * as Log from "@redcode-ai/core/util/log"
 import { testEffect } from "../lib/effect"
+import { expectSameHistoryWire } from "../lib/history-wire"
+import { Database } from "@/storage/db"
+import { PartTable } from "@/session/session.sql"
+import { eq } from "drizzle-orm"
 
 void Log.init({ print: false })
 
@@ -56,6 +60,23 @@ const fill = Effect.fn("Test.fill")(function* (
     })
   }
   return ids
+})
+
+const historyReader = (sessionID: SessionID) =>
+  Effect.acquireRelease(
+    Effect.sync(() => MessageV2.createHistoryReader(sessionID)),
+    (reader) => Effect.sync(() => reader.dispose()),
+  )
+
+const expectHistoryMatch = Effect.fnUntraced(function* (
+  sessionID: SessionID,
+  reader: ReturnType<typeof MessageV2.createHistoryReader>,
+) {
+  const baseline = yield* MessageV2.filterCompactedEffect(sessionID)
+  const incremental = yield* MessageV2.filterCompactedEffect(sessionID, reader)
+  expect(incremental).toEqual(baseline)
+  yield* Effect.promise(() => expectSameHistoryWire(baseline, incremental))
+  return incremental
 })
 
 const addUser = Effect.fn("Test.addUser")(function* (sessionID: SessionID, text?: string) {
@@ -619,18 +640,26 @@ describe("Session.messages", () => {
   it.instance("appends to the last delivered steer, not just the newest stored message", () =>
     withSession(({ session, sessionID }) =>
       Effect.gen(function* () {
-        const root = yield* appendUser(sessionID)
+        const reader = yield* historyReader(sessionID)
+        const root = yield* appendUser(sessionID, "original question")
         const previous = yield* appendAssistant(sessionID, root)
+        yield* expectHistoryMatch(sessionID, reader)
         const first = yield* appendUser(sessionID, "first correction", "pending_steer")
         const second = yield* appendUser(sessionID, "second correction", "pending_steer")
         const followup = yield* appendUser(sessionID, "after stop")
         yield* session.promotePendingSteer(sessionID)
         const reply = yield* appendAssistant(sessionID, followup)
         const continuation = yield* appendAssistant(sessionID, followup)
-        const history = yield* MessageV2.filterCompactedEffect(sessionID)
+        const history = yield* expectHistoryMatch(sessionID, reader)
         expect(history.map((message) => message.info.id)).toEqual([
           root, previous, followup, first, second, reply, continuation,
         ])
+        const queued = yield* appendUser(sessionID, "queued next question", "queued")
+        yield* expectHistoryMatch(sessionID, reader)
+        expect((yield* session.claimQueuedMessage(sessionID))?.id).toBe(queued)
+        yield* appendAssistant(sessionID, queued)
+        yield* session.acknowledgeQueuedMessage({ sessionID, messageID: queued })
+        yield* expectHistoryMatch(sessionID, reader)
       }),
     ),
   )
@@ -733,10 +762,12 @@ describe("MessageV2.filterCompacted", () => {
         // NOT chronological. The from-newest-back fold loop silently skipped and returned
         // everything, so the divider showed full history (534k → 535k). filterCompacted
         // now normalizes input order with compareTime, so any order must fold identically.
+        const reader = yield* historyReader(sessionID)
         const h1 = yield* addUser(sessionID, "head user")
         yield* addAssistant(sessionID, h1)
         const t0 = yield* addUser(sessionID, "tail start user")
         const ta0 = yield* addAssistant(sessionID, t0)
+        yield* expectHistoryMatch(sessionID, reader)
         const u1 = yield* addUser(sessionID, "compaction boundary")
         yield* addCompactionPart(sessionID, u1, t0)
         const a1 = yield* addAssistant(sessionID, u1, { summary: true, finish: "end_turn" })
@@ -758,7 +789,7 @@ describe("MessageV2.filterCompacted", () => {
         })
 
         // Baseline from the canonical path (stream = newest first). Head [h1, ha1] is folded away.
-        const baseline = MessageV2.filterCompacted(MessageV2.stream(sessionID))
+        const baseline = yield* expectHistoryMatch(sessionID, reader)
         expect(baseline.map((item) => item.info.id)).toEqual([u1, a1, t0, ta0, u2, a2])
 
         // Chronological full input (oldest first, includes head) must fold identically.
@@ -769,6 +800,38 @@ describe("MessageV2.filterCompacted", () => {
         // Display order (what compaction.ts:477/723 receives) must be idempotent.
         const display = MessageV2.filterCompacted([...baseline])
         expect(display.map((item) => item.info.id)).toEqual([u1, a1, t0, ta0, u2, a2])
+      }),
+    ),
+  )
+
+  it.instance("retains fresh persisted parts through updates, removals, and plugin mutation", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const reader = yield* historyReader(sessionID)
+        const id = yield* addUser(sessionID)
+        const partID = PartID.ascending()
+        const body = { id: partID, sessionID, messageID: id, type: "text", text: "before", metadata: { nested: { value: "persisted" } } } as const
+        yield* session.updatePart(body)
+
+        const read = () => MessageV2.filterCompactedEffect(sessionID, reader)
+        const plugin = (yield* read())[0].parts[0] as MessageV2.TextPart
+        ;(plugin.metadata!.nested as { value: string }).value = "changed by plugin"
+        const fresh = (yield* read())[0].parts[0] as MessageV2.TextPart
+        expect(fresh.metadata!.nested).toEqual({ value: "persisted" })
+
+        yield* session.updatePart({ ...body, text: "after!" })
+        yield* expectHistoryMatch(sessionID, reader)
+        expect(((yield* read())[0].parts[0] as MessageV2.TextPart).text).toBe("after!")
+
+        expect(() => Database.transaction((tx) => {
+          tx.update(PartTable).set({ data: { type: "text", text: "transaction only" } as never }).where(eq(PartTable.id, partID)).run()
+          const uncommitted = Effect.runSync(read())
+          expect((uncommitted[0].parts[0] as MessageV2.TextPart).text).toBe("transaction only")
+          throw new Error("rollback")
+        })).toThrow("rollback")
+        expect(((yield* read())[0].parts[0] as MessageV2.TextPart).text).toBe("after!")
+        yield* session.removePart({ sessionID, messageID: id, partID })
+        expect((yield* read())[0].parts).toEqual([])
       }),
     ),
   )

@@ -29,6 +29,9 @@ import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
 import { isCompleteSummary } from "./summary-complete"
 import { visiblePath } from "./message-tree"
+import { withHistoryReader, type HistoryParts } from "./history-parts"
+
+export { createHistoryReader } from "./history-parts"
 import type { SystemError } from "bun"
 import type { Provider } from "@/provider/provider"
 import { ModelID, ProviderID } from "@/provider/schema"
@@ -809,9 +812,14 @@ const older = (row: Cursor) =>
 const newer = (row: Cursor) =>
   sql`(${MessageTable.time_created}, ${MessageTable.id}) > (${row.time}, ${row.id})`
 
-function hydrate(rows: (typeof MessageTable.$inferSelect)[]) {
-  const ids = rows.map((row) => row.id)
+function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryParts) {
+  const ids: MessageID[] = []
   const partByMessage = new Map<string, Part[]>()
+  for (const row of rows) {
+    const previous = reader?.read(row.id)
+    if (previous) partByMessage.set(row.id, previous)
+    else ids.push(row.id)
+  }
   if (ids.length > 0) {
     const partRows = Database.use((db) =>
       db
@@ -829,6 +837,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[]) {
     }
   }
 
+  if (reader) for (const id of ids) reader.remember(id, partByMessage.get(id) ?? [])
   return rows.map((row) => ({
     info: info(row),
     parts: partByMessage.get(row.id) ?? [],
@@ -1476,6 +1485,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 旧顺序是整页 hydrate 完再丢——长会话每轮都把已折叠的历史正文从库里读出来、
   // 反序列化，再原地扔掉。过滤只依赖 message.data，不需要 part。
   filter?: (info: Info) => boolean
+  history?: HistoryParts
 }) {
   const before = input.before ? cursor.decode(input.before) : undefined
   const after = input.after ? cursor.decode(input.after) : undefined
@@ -1490,8 +1500,9 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
     //   流/上下文组装/GUI 分页统一走这里。版本切换器（Phase 3）读岛时绕过本原语。
     attachedMessage,
   )
-  const rows = Database.use((db) =>
-    db
+  const rows = Database.use((db) => {
+    if (!before && !after) input.history?.begin(db)
+    return db
       .select()
       .from(MessageTable)
       .where(where)
@@ -1500,8 +1511,8 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
         input.direction === "newer" ? asc(MessageTable.id) : desc(MessageTable.id),
       )
       .limit(input.limit + 1)
-      .all(),
-  )
+      .all()
+  })
   if (rows.length === 0) {
     const row = Database.use((db) =>
       db.select({ id: SessionTable.id }).from(SessionTable).where(eq(SessionTable.id, input.sessionID)).get(),
@@ -1519,7 +1530,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 若按过滤后的末行编码，下一页会跳过这些消息。
   const tail = slice.at(-1)
   const selected = input.filter ? slice.filter((row) => input.filter!(info(row))) : slice
-  const items = hydrate(selected)
+  const items = hydrate(selected, input.history)
   if (input.direction !== "newer") items.reverse()
   return {
     items,
@@ -1557,12 +1568,12 @@ export const allIncludingDetached = Effect.fn("MessageV2.allIncludingDetached")(
   })
 })
 
-export function* stream(sessionID: SessionID, filter?: (info: Info) => boolean) {
+export function* stream(sessionID: SessionID, filter?: (info: Info) => boolean, history?: HistoryParts) {
   const size = 50
   let before: string | undefined
   while (true) {
     const next = Effect.runSync(
-      page({ sessionID, limit: size, before, filter }).pipe(
+      page({ sessionID, limit: size, before, filter, history }).pipe(
         Effect.catchIf(NotFoundError.isInstance, () =>
           Effect.succeed({ items: [] as WithParts[], more: false, cursor: undefined }),
         ),
@@ -1952,9 +1963,12 @@ export function filterCompactedOrdered(
   return chain
 }
 
-export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {
-  // stream() 已是逆序（新→旧），直接走 Ordered 那条，扫到压缩边界就不再翻页。
-  return filterCompactedOrdered(stream(sessionID), true, (messageID) => readStored({ sessionID, messageID }))
+export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID, reader?: HistoryParts) {
+  // Keep metadata pagination, branch edges and compaction decisions identical.
+  // Only hydration of unchanged part rows is incremental.
+  return withHistoryReader(sessionID, reader, (history) =>
+    filterCompactedOrdered(stream(sessionID, undefined, history), true, (messageID) => readStored({ sessionID, messageID })),
+  )
 })
 
 // 260814 Red 消息先后一律用 compareTime（time.created + ID tie-break），ID 只做 identity。

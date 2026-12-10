@@ -5,6 +5,9 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID } from "../../src/session/schema"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import * as NativeContext from "../../src/session/native-context"
+import * as NativeRuntime from "../../src/session/native-context-runtime"
+import { NativeCompaction } from "@/config/native-compaction"
+import { expectSameHistoryWire } from "../lib/history-wire"
 import { Token } from "../../src/util/token"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { TestInstance } from "../fixture/fixture"
@@ -48,6 +51,39 @@ function fixture() {
 }
 
 describe("native compression ledger", () => {
+  it.instance("keeps provider history exact when native coverage changes during a warm run", () =>
+    Effect.gen(function* () {
+      const { chat, user, assistant, last, messages, session } = yield* fixture()
+      const reader = yield* Effect.acquireRelease(
+        Effect.sync(() => MessageV2.createHistoryReader(chat.id)),
+        (reader) => Effect.sync(() => reader.dispose()),
+      )
+      const spec = NativeCompaction.resolve({ enabled: true })
+      expect(NativeRuntime.history(chat.id, spec, [], reader)).toEqual(messages)
+      const blocks = ContextCompaction.commit({
+        sessionID: chat.id,
+        messages,
+        ranges: [{ startId: user.id, endId: assistant.id, summary: "A completed investigation." }],
+        limits,
+        mode: "auto",
+        requestID: "history-update-cache-native",
+      })
+      const receiveSteer = yield* session.updateMessage({
+        ...last, id: MessageID.ascending(), delivery: "steer", time: { created: 4 },
+      })
+      yield* session.updatePart({
+        id: PartID.ascending(), messageID: receiveSteer.id, sessionID: chat.id, type: "text", text: "Prioritize the second finding.",
+      })
+      const baseline = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks), spec, blocks)
+      const incremental = NativeRuntime.project(chat.id, NativeRuntime.history(chat.id, spec, blocks, reader), spec, blocks)
+      expect(incremental).toEqual(baseline)
+      expect(incremental.map((message) => message.info.id)).toContain(receiveSteer.id)
+      expect(incremental.flatMap((message) => message.parts).some((part) =>
+        part.type === "text" && part.text.includes("A completed investigation."))).toBe(true)
+      yield* Effect.promise(() => expectSameHistoryWire(baseline, incremental))
+    }),
+  )
+
   it.instance("commits cleaned reference echoes while rejecting real source changes", () => Effect.gen(function* () {
     const f = yield* fixture()
     yield* f.session.updatePart({
