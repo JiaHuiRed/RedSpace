@@ -497,3 +497,77 @@
     min-block-size: 210px;
   }
 }
+
+
+/* Home keeps its centered compose/usage grid independent of open sessions. */
+.gui-v2-main[data-home][data-workspace="code"] {
+  position: relative;
+}
+
+.gui-v2-home-session-dock {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 14px;
+  z-index: 3;
+  max-inline-size: calc(100% - 28px);
+}
+
+.gui-v2-home-session-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 7px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-home-card);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-meta);
+  cursor: pointer;
+}
+
+.gui-v2-home-session-trigger:hover {
+  background: var(--v2-background-bg-layer-02);
+}
+
+.gui-v2-home-session-trigger:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+
+.gui-v2-home-session-cards {
+  display: none;
+  inline-size: min(234px, calc(100cqw - 28px));
+}
+
+.gui-v2-home-session-dock[data-expanded="true"] > .gui-v2-home-session-cards {
+  display: block;
+}
+
+.gui-v2-home-session-cards > .gui-v2-session-tabs {
+  inline-size: 100%;
+  margin: 6px 0 0;
+}
+
+.gui-v2-home-session-cards .gui-v2-session-fan-stage:not(:has([data-fan-side])) {
+  --fan-wing-width: 16%;
+}
+
+/* A 1440px content grid leaves a clear left gutter at this width. At smaller
+   widths the button stays put, and only opens the cards on demand. */
+@container gui-v2-split (min-width: 1840px) {
+  .gui-v2-split:not([data-pane]) .gui-v2-home-session-dock {
+    inset-block-start: 14px;
+    inset-inline-start: 14px;
+  }
+  .gui-v2-split:not([data-pane]) .gui-v2-home-session-trigger {
+    display: none;
+  }
+  .gui-v2-split:not([data-pane]) .gui-v2-home-session-cards {
+    display: block;
+    inline-size: 180px;
+  }
+  .gui-v2-split:not([data-pane]) .gui-v2-home-session-cards > .gui-v2-session-tabs {
+    margin: 0;
+  }
+}

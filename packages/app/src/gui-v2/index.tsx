@@ -78,6 +78,39 @@ export { connectionKey, normalizeServerConnection } from "./server-connections"
 export type { ServerConnectionEntry } from "./server-connections"
 export { checkServerHealth } from "@/utils/server-health"
 
+function HomeSessionDock(props: { children: JSX.Element }) {
+  const [open, setOpen] = createSignal(false)
+  let trigger: HTMLButtonElement | undefined
+  return (
+    <div
+      class="gui-v2-home-session-dock"
+      data-expanded={open() || undefined}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !open() || !trigger?.offsetWidth) return
+        event.preventDefault()
+        event.stopPropagation()
+        setOpen(false)
+        trigger?.focus()
+      }}
+    >
+      <button
+        type="button"
+        ref={trigger}
+        class="gui-v2-home-session-trigger"
+        data-action="toggle-home-session-dock"
+        aria-expanded={open()}
+        aria-controls="gui-v2-home-session-cards"
+        onClick={() => setOpen(!open())}
+      >
+        <Icon name="bubble-5" size="small" />
+        <span>{t("sessionTabs.label")}</span>
+        <Icon name="chevron-down" size="small" />
+      </button>
+      <div id="gui-v2-home-session-cards" class="gui-v2-home-session-cards">{props.children}</div>
+    </div>
+  )
+}
+
 const V2Terminal = lazy(() => import("./v2-terminal").then(({ V2Terminal: view }) => ({ default: view })))
 const WorkbenchHome = lazy(() => import("./workbench-home").then(({ WorkbenchHome }) => ({ default: WorkbenchHome })))
 const GuiV2DebugBar = lazy(() =>
@@ -470,11 +503,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
   }
   const mode = () => route().mode
-  const sessionTabDock = () => (
-    <Show when={mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))}>
-      <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
-    </Show>
-  )
+  const showSessionTabs = () => mode() === "code" && (tabs().length > 1 || (tabs().length > 0 && !currentTab()))
+  const sessionTabDock = () => <SessionTabs tabs={tabs()} active={currentTab()} onClose={closeTab} onRename={renameTab} />
   const [places, setPlace] = createStore({ code: "#code", chat: "#chat" })
   if (entry.explicit) setPlace(initial.mode, location.hash)
   const [resume, setResume] = createSignal<StoredPlace | undefined>(
@@ -1260,8 +1290,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             data-wallpaper={wallpaperURL() ? "" : undefined}
             class="gui-v2-main"
           >
+            <Show when={codeHome() && !route().sessionID && showSessionTabs()}>
+              <HomeSessionDock>{sessionTabDock()}</HomeSessionDock>
+            </Show>
             <div class="gui-v2-content">
-              <Show when={!route().sessionID}>{sessionTabDock()}</Show>
+              <Show when={!codeHome() && !route().sessionID && showSessionTabs()}>{sessionTabDock()}</Show>
               <Show when={props.sidecarFailure} keyed>
                 {(failure) => <SidecarNotice failure={failure} />}
               </Show>
