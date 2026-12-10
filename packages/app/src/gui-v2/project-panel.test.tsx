@@ -566,6 +566,8 @@ test("refresh keeps the change list and selection; a vanished file loses selecti
   const client = clientFor((r) => {
     const url = new URL(r.url)
     if (url.pathname === "/vcs/diff") {
+      const selected = url.searchParams.get("file")
+      if (selected !== null) return Response.json(listed.filter((item) => item.file === selected))
       if (mode === "hold") return new Promise<Response>((resolve) => held.push(resolve))
       if (mode === "fail") return new Response(null, { status: 500 })
       return Response.json(listed)

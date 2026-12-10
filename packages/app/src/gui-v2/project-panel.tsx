@@ -192,9 +192,11 @@ function Folder(props: FolderProps) {
   )
 }
 
-function SessionPatch(
+function SelectedPatch(
   props: Pick<ProjectPanelProps, "client" | "directory" | "sessionID" | "review"> & {
     path: string
+    source: ChangeScope
+    inline?: string
     position: ReadingPosition
     focus?: ReviewAnchor
     restoreReview?: (anchor: ReviewAnchor) => void
@@ -208,23 +210,25 @@ function SessionPatch(
     onCleanup(() => controller.abort())
     setPatch(undefined)
     const file = props.path
-    void props.client.session
-      .diff(
-        { directory: props.directory, sessionID: props.sessionID, file },
-        {
-          signal: controller.signal,
-          throwOnError: true,
-        },
-      )
-      .then(
-        (result) => {
-          if (!controller.signal.aborted)
-            setPatch({ content: result.data.find((item) => item.file === file)?.patch ?? "" })
-        },
-        () => {
-          if (!controller.signal.aborted) setPatch("error")
-        },
-      )
+    if (props.source !== "session" && props.inline !== undefined) {
+      setPatch({ content: props.inline })
+      return
+    }
+
+    const options = { signal: controller.signal, throwOnError: true } as const
+    const request =
+      props.source === "session"
+        ? props.client.session.diff({ directory: props.directory, sessionID: props.sessionID, file }, options)
+        : props.client.vcs.diff({ directory: props.directory, mode: props.source === "branch" ? "branch" : "git", file }, options)
+    void request.then(
+      (result) => {
+        if (!controller.signal.aborted)
+          setPatch({ content: result.data.find((item) => item.file === file)?.patch ?? "" })
+      },
+      () => {
+        if (!controller.signal.aborted) setPatch("error")
+      },
+    )
   })
   const loaded = () => {
     const value = patch()
@@ -251,7 +255,7 @@ function SessionPatch(
           <ReviewCode
             content={data.content}
             path={props.path}
-            source="session"
+            source={props.source}
             navigation={{ client: props.client, directory: props.directory }}
             position={props.position}
             review={props.review}
@@ -411,32 +415,18 @@ function ChangesView(
                       <span data-kind="add">+{item.additions}</span> <span data-kind="del">−{item.deletions}</span>
                     </span>
                   </div>
-                  <Show
-                    when={props.scope !== "session"}
-                    fallback={
-                      <SessionPatch
-                        client={props.client}
-                        directory={props.directory}
-                        sessionID={props.sessionID}
-                        path={item.file}
-                        position={props.position}
-                        review={props.review}
-                        focus={props.focus}
-                        restoreReview={props.restoreReview}
-                      />
-                    }
-                  >
-                    <ReviewCode
-                      content={item.patch ?? ""}
-                      source={props.scope === "branch" ? "branch" : "worktree"}
-                      navigation={{ client: props.client, directory: props.directory }}
-                      path={item.file}
-                      position={props.position}
-                      review={props.review}
-                      focus={props.focus}
-                      restoreReview={props.restoreReview}
-                    />
-                  </Show>
+                  <SelectedPatch
+                    client={props.client}
+                    directory={props.directory}
+                    sessionID={props.sessionID}
+                    path={item.file}
+                    source={props.scope}
+                    inline={item.patch}
+                    position={props.position}
+                    review={props.review}
+                    focus={props.focus}
+                    restoreReview={props.restoreReview}
+                  />
                 </>
               )}
             </Show>
@@ -518,14 +508,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
     const seq = ++changesSeq
     setState("changes", "status", "loading")
     const options = { signal, throwOnError: true } as const
-    // Fetch counts for the list; SessionPatch requests only the selected snapshot file.
+    // Fetch counts for the list, then load only the selected file in SelectedPatch.
     const result =
       state.scope === "session"
         ? props.client.session
             .diff({ directory: props.directory, sessionID: props.sessionID, patch: false }, options)
             .then((r) => r.data.flatMap((item) => (item.file ? [{ ...item, file: item.file }] : [])))
         : props.client.vcs
-            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git" }, options)
+            .diff({ directory: props.directory, mode: state.scope === "branch" ? "branch" : "git", patch: "false" }, options)
             .then((r) => r.data)
     void result.then(
       (items) => {

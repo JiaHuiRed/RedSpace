@@ -2962,6 +2962,23 @@
               "enum": ["git", "branch"]
             },
             "required": true
+          },
+          {
+            "name": "patch",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false
+          },
+          {
+            "name": "file",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
           }
         ],
         "responses": {

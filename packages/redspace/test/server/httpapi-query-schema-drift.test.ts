@@ -1,4 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
+import path from "path"
 import { Effect, Schema } from "effect"
 import { OpenApi } from "effect/http-api"
 import { Flag } from "@redcode-ai/core/flag/flag"
@@ -123,6 +124,7 @@ const booleanSdkQueryParams = [
   { method: "get", path: ExperimentalPaths.session, name: "archived" },
   { method: "get", path: SessionPaths.list, name: "roots" },
   { method: "get", path: "/api/session", name: "roots" },
+  { method: "get", path: InstancePaths.vcsDiff, name: "patch" },
 ] satisfies Array<{ method: Method; path: string; name: string }>
 
 const queryParamPatterns = [
@@ -421,6 +423,26 @@ describe("httpapi query schema drift", () => {
         const url = `/experimental/tool?provider=anthropic&model=claude&${routingParams(tmp.path)}`
         const response = yield* request(url)
         expectNotSchemaRejection(response.status, url)
+      }),
+    ),
+  )
+
+  it.live(
+    "vcs diff supports metadata and exact selected-file HTTP reads",
+    withTmp({ git: true }, (tmp) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => Bun.write(path.join(tmp.path, "review.txt"), "new line"))
+        const url = `/vcs/diff?mode=git&directory=${encodeURIComponent(tmp.path)}`
+        const inventory = yield* request(url + "&patch=false")
+        expect(inventory.status).toBe(200)
+        expect(yield* Effect.promise(() => inventory.json())).toEqual([
+          { file: "review.txt", additions: 1, deletions: 0, status: "added" },
+        ])
+        const selected = yield* request(url + "&file=review.txt")
+        expect(selected.status).toBe(200)
+        expect(yield* Effect.promise(() => selected.json())).toEqual([
+          { file: "review.txt", additions: 1, deletions: 0, status: "added", patch: expect.stringContaining("+new line") },
+        ])
       }),
     ),
   )

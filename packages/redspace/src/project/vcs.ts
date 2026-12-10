@@ -231,7 +231,7 @@ const files = Effect.fnUntraced(function* (
   return next
 })
 
-const diffAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string) {
+const changesAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string) {
   const [list, stats, extra] = yield* Effect.all([git.diff(cwd, ref), git.stats(cwd, ref), git.status(cwd)], {
     concurrency: 3,
   })
@@ -245,12 +245,43 @@ const diffAgainstRef = Effect.fnUntraced(function* (git: Git.Interface, cwd: str
       if (!map.has(file)) map.set(file, value)
     }
   }
-  return yield* files(git, cwd, ref, merged, map, yield* batchPatches(git, cwd, ref, merged))
+  return { list: merged, stats: map }
 })
 
-const track = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string | undefined) {
-  if (!ref) return yield* files(git, cwd, ref, yield* git.status(cwd), new Map(), emptyBatch())
-  return yield* diffAgainstRef(git, cwd, ref)
+type DiffOptions = { patch?: boolean; file?: string }
+
+const track = Effect.fnUntraced(function* (git: Git.Interface, cwd: string, ref: string | undefined, options?: DiffOptions) {
+  const { list, stats } = ref
+    ? yield* changesAgainstRef(git, cwd, ref)
+    : { list: yield* git.status(cwd), stats: nums([]) }
+
+  if (options?.patch !== false && options?.file === undefined) {
+    const batch = ref ? yield* batchPatches(git, cwd, ref, list) : emptyBatch()
+    return yield* files(git, cwd, ref, list, stats, batch)
+  }
+
+  const selected = options.file
+  // Only fetch an exact match from Git's listing. The input never becomes a
+  // pathspec or filesystem path on its own.
+  const items = selected === undefined
+    ? list.toSorted((a, b) => a.file.localeCompare(b.file))
+    : list.filter((item) => item.file === selected)
+  let untracked = 0
+  return yield* Effect.forEach(items, (item) =>
+    Effect.gen(function* () {
+      const stat = stats.get(item.file) ??
+        (item.status === "added" && (selected !== undefined || untracked++ < MAX_UNTRACKED_FILE_PROCESSES)
+          ? yield* git.statUntracked(cwd, item.file)
+          : undefined)
+      return {
+        file: item.file,
+        additions: stat?.additions ?? 0,
+        deletions: stat?.deletions ?? 0,
+        status: item.status,
+        ...(options.patch === false ? {} : { patch: yield* nativePatch(git, cwd, ref, item) }),
+      } satisfies FileDiff
+    }),
+  )
 })
 
 export const Mode = Schema.Literals(["git", "branch"])
@@ -311,7 +342,7 @@ export interface Interface {
   readonly branch: () => Effect.Effect<string | undefined>
   readonly defaultBranch: () => Effect.Effect<string | undefined>
   readonly status: () => Effect.Effect<FileStatus[]>
-  readonly diff: (mode: Mode) => Effect.Effect<FileDiff[]>
+  readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[]>
   readonly diffRaw: () => Effect.Effect<string>
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, PatchApplyError>
 }
@@ -399,19 +430,19 @@ export const layer: Layer.Layer<Service, never, Git.Service | Bus.Service> = Lay
             }),
         )
       }),
-      diff: Effect.fn("Vcs.diff")(function* (mode: Mode) {
+      diff: Effect.fn("Vcs.diff")(function* (mode: Mode, options?: DiffOptions) {
         const value = yield* InstanceState.get(state)
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []
         if (mode === "git") {
-          return yield* track(git, ctx.directory, (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined)
+          return yield* track(git, ctx.directory, (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined, options)
         }
 
         if (!value.root) return []
         if (value.current && value.current === value.root.name) return []
         const ref = yield* git.mergeBase(ctx.directory, value.root.ref)
         if (!ref) return []
-        return yield* diffAgainstRef(git, ctx.directory, ref)
+        return yield* track(git, ctx.directory, ref, options)
       }),
       diffRaw: Effect.fn("Vcs.diffRaw")(function* () {
         const ctx = yield* InstanceState.context

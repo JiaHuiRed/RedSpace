@@ -255,6 +255,20 @@ describe("Vcs diff", () => {
         expect(item?.patch).toContain("+staged")
         expect(item?.additions).toBe(1)
         expect(item?.deletions).toBe(1)
+
+        yield* write(path.join(test.directory, "new file.txt"), "one\ntwo\n")
+        const metadata = yield* vcs.diff("git", { patch: false })
+        expect(metadata).toEqual([
+          { file: "file.txt", additions: 1, deletions: 1, status: "modified" },
+          { file: "new file.txt", additions: 2, deletions: 0, status: "added" },
+        ])
+        const [staged] = yield* vcs.diff("git", { file: "file.txt" })
+        expect(staged).toEqual(item!)
+        const added = yield* vcs.diff("git", { file: "new file.txt" })
+        expect(added).toEqual([{ ...metadata[1], patch: expect.stringContaining("+two") }])
+        for (const file of ["*.txt", "../file.txt", "missing"]) {
+          expect(yield* vcs.diff("git", { file })).toEqual([])
+        }
       }),
     { git: true },
   )

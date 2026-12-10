@@ -16,6 +16,7 @@ import {
   WorkspaceRoutingQueryFields,
 } from "../middleware/workspace-routing"
 import { described } from "./metadata"
+import { QueryBoolean } from "./query"
 
 const PathInfo = Schema.Struct({
   home: Schema.String,
@@ -28,6 +29,8 @@ const PathInfo = Schema.Struct({
 export const VcsDiffQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
   mode: Vcs.Mode,
+  patch: Schema.optional(QueryBoolean),
+  file: Schema.optional(Schema.String),
 })
 
 export class ApiVcsApplyError extends Schema.Error<ApiVcsApplyError>("VcsApplyError")(

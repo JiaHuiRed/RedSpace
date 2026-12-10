@@ -82,14 +82,30 @@ test("the changes tab offers a default-branch comparison only off the default br
     requests.push(new URL(route.request().url()))
     return route.fulfill(json({ branch: "feature/x", default_branch: "main" }))
   })
-  await page.route(api("/vcs/diff"), (route) => {
+  let branchText = "branch line"
+  const staleWorktree = Promise.withResolvers<void>()
+  const staleWorktreeSettled = Promise.withResolvers<void>()
+  await page.route(api("/vcs/diff"), async (route) => {
     const url = new URL(route.request().url())
     requests.push(url)
     const branch = url.searchParams.get("mode") === "branch"
     const file = branch ? "branch.ts" : "worktree.ts"
-    return route.fulfill(
-      json([{ file, patch: patch(file, branch ? "branch line" : "worktree line"), additions: 2, deletions: 1, status: "modified" }]),
-    )
+    const selected = url.searchParams.get("file")
+    const stale = !branch && selected === file
+    if (stale) await staleWorktree.promise
+    await route.fulfill(
+      json([
+        {
+          file,
+          ...(selected === file ? { patch: patch(file, branch ? branchText : "old worktree response") } : {}),
+          additions: 2,
+          deletions: 1,
+          status: "modified",
+        },
+      ]),
+    ).finally(() => {
+      if (stale) staleWorktreeSettled.resolve()
+    })
   })
 
   const session = fixture.sessions[0]!
@@ -115,17 +131,38 @@ test("the changes tab offers a default-branch comparison only off the default br
   await panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]').click()
   await expect(panel.locator('[data-slot="diff"]')).toContainText("branch line")
 
-  // 两次读取都按当前目录、且只走 git / branch 两种模式，不落到会话快照。
+  // 两次只读列表；选中分支行之后才读取该文件的 patch。
   expect(requests.find((url) => url.pathname === "/vcs")!.searchParams.get("directory")).toBe(fixture.directory)
   const diffs = requests.filter((url) => url.pathname === "/vcs/diff")
-  expect(diffs.map((url) => url.searchParams.get("mode")).sort()).toEqual(["branch", "git"])
+  expect(diffs.map((url) => [
+    url.searchParams.get("mode"),
+    url.searchParams.get("patch"),
+    url.searchParams.get("file"),
+  ])).toEqual([
+    ["git", "false", null],
+    ["branch", "false", null],
+    ["branch", null, "branch.ts"],
+  ])
   expect(diffs.every((url) => url.searchParams.get("directory") === fixture.directory)).toBe(true)
   expect(requests.some((url) => url.pathname.startsWith("/session/"))).toBe(false)
 
-  // 回到工作树来源，列表跟着换回去。
+  branchText = "refreshed branch"
+  await panel.locator('[data-action="project-panel-refresh-changes"]').click()
+  await expect(panel.locator('[data-slot="diff"]')).toContainText("refreshed branch")
+
+  // 回到工作树来源，列表跟着换回去；切换来源时旧文件请求不得覆盖新 patch。
   await scope.locator('[data-change-scope="worktree"]').click()
   await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
+  const requested = page.waitForRequest((r) => new URL(r.url()).searchParams.get("file") === "worktree.ts")
+  await panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]').click()
+  await requested
+  await scope.locator('[data-change-scope="branch"]').click()
+  await panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]').click()
+  await expect(panel.locator('[data-slot="diff"]')).toContainText("refreshed branch")
+  staleWorktree.resolve()
+  await staleWorktreeSettled.promise
+  await expect(panel.locator('[data-slot="diff"]')).toContainText("refreshed branch")
 })
 
 test("a default branch or a missing git answer keeps the comparison out of the changes tab", async ({ page }) => {
