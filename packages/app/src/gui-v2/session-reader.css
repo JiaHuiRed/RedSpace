@@ -249,11 +249,7 @@
   white-space: pre-wrap;
 }
 
-/*
- * 过程块不再是卡片：折叠时只是一行贴着内容宽度的过程行，背景只在 hover 时出现。
- * 宽度跟随内容（fit-content），短句不再撑满整行；展开后恢复满宽，
- * 因为展开的正文需要正常的阅读行宽。
- */
+/* 过程行折叠时贴合内容宽度，展开后为正文留出完整行宽。 */
 .session-reader-fold {
   position: relative;
   width: fit-content;
@@ -295,6 +291,13 @@
 
 .session-reader-fold[data-slot="reasoning"] {
   overflow: clip;
+  border: 1px solid var(--v2-border-border-muted);
+  background-color: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
+}
+
+.session-reader-fold[data-slot="reasoning"] .session-reader-chevron {
+  color: var(--v2-text-text-muted);
 }
 
 /* 展开后标题保持贴顶，滚动正文时仍能看出自己在读哪一块。 */
@@ -302,13 +305,12 @@
   position: sticky;
   z-index: 1;
   inset-block-start: 0;
-  background: var(--v2-background-bg-base);
+  background-color: inherit;
 }
 
 .session-reader-reasoning-preview {
   min-width: 0;
   overflow: hidden;
-  color: var(--v2-text-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -452,10 +454,7 @@
   transform: rotate(90deg);
 }
 
-/*
- * 展开态是「过程的细节」，不是结论：无背景、靠左引线挂在轨上、限高后内部滚动，
- * 展开不再把正文顶出屏幕。
- */
+/* 过程细节沿左侧引线展开，限高后只滚动正文。 */
 .session-reader-fold-body {
   display: flex;
   flex-direction: column;

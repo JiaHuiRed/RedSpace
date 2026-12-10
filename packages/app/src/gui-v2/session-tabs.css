@@ -37,7 +37,7 @@
   inline-size: 23px;
   block-size: 23px;
   border-radius: var(--v2-radius-control);
-  background: color-mix(in srgb, #87b8e4 23%, transparent);
+  background: color-mix(in srgb, var(--v2-theme-accent) 18%, transparent);
 }
 
 @media (prefers-reduced-transparency: no-preference) {
@@ -78,9 +78,9 @@
 }
 
 .gui-v2-session-fan-front {
-  --fan-ink: light-dark(#4062a4, #aacdff);
-  --fan-glow: light-dark(#b7d0ff, #466fa3);
-  --fan-surface: light-dark(#e4efff, #1d304b);
+  --fan-ink: color-mix(in srgb, var(--v2-theme-accent) 48%, var(--v2-text-text-base));
+  --fan-glow: color-mix(in srgb, var(--v2-theme-accent) 32%, var(--v2-background-bg-layer-02));
+  --fan-surface: color-mix(in srgb, var(--v2-theme-accent) 10%, var(--v2-background-bg-layer-01));
   position: absolute;
   z-index: 2;
   inset: 0 var(--fan-wing-width) auto;
@@ -92,7 +92,7 @@
   gap: 3px;
   padding: 5px 8px;
   min-width: 0;
-  color: light-dark(#203e67, #f1f7ff);
+  color: var(--v2-text-text-base);
   text-decoration: none;
 }
 
@@ -106,15 +106,15 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid light-dark(#3a64a335, #c1dbff45);
+  border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: light-dark(#f2f7ff, #253f62);
-  color: light-dark(#304f7c, #e0edff);
+  background: var(--v2-background-bg-layer-01);
+  color: var(--v2-text-text-base);
   cursor: pointer;
 }
 
 .gui-v2-session-fan-close:hover {
-  background: light-dark(#d8e8ff, #395988);
+  background: color-mix(in srgb, var(--v2-theme-accent) 16%, var(--v2-background-bg-layer-01));
 }
 
 .gui-v2-session-fan-emblem {
@@ -270,7 +270,6 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  color: var(--v2-text-text-muted);
   font-size: var(--v2-type-meta);
 }
 
@@ -279,9 +278,6 @@
   min-height: 34px;
   padding: 3px 4px 3px 7px;
   border-radius: var(--v2-radius-card);
-  color: var(--reader-weather-ink, var(--v2-text-text-base));
-  background: var(--reader-weather-wash, var(--v2-background-bg-layer-02));
-  box-shadow: var(--reader-weather-edge, none);
 }
 
 .gui-v2-session-fan-control,
@@ -303,8 +299,8 @@
 .gui-v2-session-fan-control {
   width: 27px;
   color: inherit;
-  background: #ffffff12;
-  border-color: #ffffff24;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
 .gui-v2-session-fan-all {
@@ -314,7 +310,10 @@
   padding-inline: 10px;
 }
 
-.gui-v2-session-fan-control:hover,
+.gui-v2-session-fan-control:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
 .gui-v2-session-fan-all:hover {
   background: var(--v2-overlay-simple-overlay-hover);
 }
@@ -322,6 +321,7 @@
 .gui-v2-session-fan-status {
   flex-direction: column;
   justify-content: center;
+  color: var(--v2-text-text-muted);
 }
 
 .gui-v2-session-fan-position {
@@ -343,7 +343,7 @@
   width: 28px;
   height: 28px;
   border-radius: var(--v2-radius-control);
-  background: color-mix(in srgb, #87b8e4 20%, transparent);
+  background: color-mix(in srgb, var(--v2-theme-accent) 18%, transparent);
 }
 
 .gui-v2-session-tabs-list {
@@ -366,8 +366,8 @@
 }
 
 .gui-v2-session-tab:has([aria-current="page"]) {
-  border-color: color-mix(in srgb, var(--v2-border-border-focus) 45%, var(--v2-border-border-muted));
-  background: var(--v2-workbench-action-wash);
+  border-color: color-mix(in srgb, var(--v2-theme-accent) 45%, var(--v2-border-border-muted));
+  background: color-mix(in srgb, var(--v2-theme-accent) 9%, var(--v2-background-bg-layer-01));
 }
 
 .gui-v2-session-tab a {

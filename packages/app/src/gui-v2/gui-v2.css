@@ -43,6 +43,17 @@ body {
   background: var(--v2-background-bg-base);
 }
 
+.gui-v2-session-fan-bar,
+.reader-capsules-bar {
+  color: color-mix(in srgb, var(--v2-theme-accent) 30%, black);
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--v2-theme-accent) 16%, white),
+    color-mix(in srgb, var(--v2-theme-accent) 34%, white)
+  );
+  box-shadow: var(--v2-elevation-raised);
+}
+
 .gui-v2-header {
   --header-gutter: clamp(12px, 2vw, 28px);
   display: flex;

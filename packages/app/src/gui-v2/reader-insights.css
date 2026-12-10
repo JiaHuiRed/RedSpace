@@ -423,7 +423,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--v2-radius-control);
-  background: color-mix(in srgb, #87b8e4 23%, transparent);
+  background: color-mix(in srgb, var(--v2-theme-accent) 18%, transparent);
   color: inherit;
 }
 
@@ -448,9 +448,6 @@
   padding: 8px;
   margin: 7px 7px 0;
   border-radius: var(--v2-radius-panel);
-  background: var(--reader-weather-wash);
-  box-shadow: var(--reader-weather-edge);
-  color: var(--reader-weather-ink);
 }
 
 .reader-capsules-heading {
@@ -476,9 +473,9 @@
   gap: 2px;
   min-width: 0;
   padding: 3px;
-  border: 1px solid #ffffff29;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   border-radius: var(--v2-radius-card);
-  background: #18263636;
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 .reader-capsules-tabs button {
@@ -489,7 +486,7 @@
   border: 0;
   border-radius: var(--v2-radius-control);
   background: none;
-  color: #eff6ff;
+  color: inherit;
   font: inherit;
   font-size: var(--v2-type-meta);
   white-space: nowrap;
@@ -497,19 +494,18 @@
 }
 
 .reader-capsules-tabs button:hover {
-  background: #ffffff20;
+  background: color-mix(in srgb, currentColor 9%, transparent);
 }
 
 .reader-capsules-tabs button[aria-selected="true"] {
-  background: #edf6ff;
-  color: #26384c;
-  box-shadow: 0 2px 5px #12243844;
+  background: color-mix(in srgb, var(--v2-theme-accent) 5%, white);
+  box-shadow: 0 1px 3px color-mix(in srgb, currentColor 24%, transparent);
   font-weight: 700;
 }
 
 .reader-capsules-tabs button:focus-visible,
 .reader-capsules-collapse:focus-visible {
-  outline: 2px solid #a8dcff;
+  outline: 2px solid currentColor;
   outline-offset: -2px;
 }
 
@@ -530,16 +526,16 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid #ffffff35;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
   border-radius: var(--v2-radius-control);
-  background: #ffffff13;
+  background: color-mix(in srgb, currentColor 5%, transparent);
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
 .reader-capsules-collapse:hover {
-  background: #ffffff2c;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .reader-capsules-page {
