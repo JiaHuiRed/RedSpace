@@ -182,6 +182,10 @@ describe("session.listGlobal", () => {
         const a = yield* withSession({ title: "same-ms-a" })
         const b = yield* withSession({ title: "same-ms-b" })
         const c = yield* withSession({ title: "same-ms-c" })
+        const child = yield* withSession({ parentID: a.id })
+        const archived = yield* withSession({ title: "archived-newer" })
+        yield* SessionNs.use.setArchived({ sessionID: archived.id, time: 1_700_000_000_100 })
+        yield* pinUpdated([child.id, archived.id], [1_700_000_000_100, 1_700_000_000_100])
 
         yield* Effect.sync(() =>
           Database.use((db) =>
@@ -193,23 +197,28 @@ describe("session.listGlobal", () => {
           ),
         )
 
-        const all = yield* Effect.sync(() => [...SessionNs.listGlobal({ directory: test.directory, limit: 10 })])
+        const roots = { roots: true, directory: test.directory } as const
+        const all = yield* Effect.sync(() => [...SessionNs.listGlobal({ ...roots, limit: 10 })])
         expect(all.map((session) => session.id).sort()).toEqual([a.id, b.id, c.id].sort())
 
-        const first = yield* Effect.sync(() => [...SessionNs.listGlobal({ directory: test.directory, limit: 2 })])
+        const first = yield* Effect.sync(() => [...SessionNs.listGlobal({ ...roots, limit: 2 })])
         expect(first.length).toBe(2)
 
         const cursor = SessionNs.listCursor(first[first.length - 1]!)
         const next = yield* Effect.sync(() => [
-          ...SessionNs.listGlobal({ directory: test.directory, limit: 2, cursor }),
+          ...SessionNs.listGlobal({ ...roots, limit: 2, cursor }),
         ])
         // 核心断言：复合游标翻完两页不重不漏（旧游标这一页会是空数组）。
         const paged = [...first, ...next].map((session) => session.id)
         expect(new Set(paged).size).toBe(3)
+        const project = { ...roots, scope: "project", archivedOnly: false, limit: 2 } as const
+        const projectFirst = yield* SessionNs.use.list(project)
+        const projectNext = yield* SessionNs.use.list({ ...project, cursor })
+        expect([...projectFirst, ...projectNext].map((session) => session.id)).toEqual(paged)
 
         // 旧客户端只发时间戳：保持原语义（同毫秒行不进入下一页），兼容路径不静默升级。
         const legacy = yield* Effect.sync(() => [
-          ...SessionNs.listGlobal({ directory: test.directory, limit: 2, cursor: first[1]!.time.updated }),
+          ...SessionNs.listGlobal({ ...roots, limit: 2, cursor: first[1]!.time.updated }),
         ])
         expect(legacy).toHaveLength(0)
       }),

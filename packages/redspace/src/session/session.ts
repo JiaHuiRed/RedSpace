@@ -1737,10 +1737,7 @@ function listBeforeCursor(input: string | number | undefined) {
   const cursor = parseListCursor(input)
   if (!cursor) return
   if (!cursor.id) return lt(SessionTable.time_updated, cursor.updated)
-  return or(
-    lt(SessionTable.time_updated, cursor.updated),
-    and(eq(SessionTable.time_updated, cursor.updated), sql`${SessionTable.id} < ${cursor.id}`),
-  )
+  return sql`(${SessionTable.time_updated}, ${SessionTable.id}) < (${cursor.updated}, ${cursor.id})`
 }
 
 /** 列表下一页游标：与 orderBy(desc(time_updated), desc(id)) 保持同一组键。 */

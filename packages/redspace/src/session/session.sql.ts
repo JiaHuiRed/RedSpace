@@ -72,9 +72,11 @@ export const SessionTable = sqliteTable(
     time_archived: integer(),
   },
   (table) => [
-    index("session_project_idx").on(table.project_id),
+    // Keep the equality prefixes for project/parent lookups and carry the
+    // recent list's tuple after them, so SQLite can walk in order to LIMIT.
+    index("session_project_updated_id_idx").on(table.project_id, table.time_updated, table.id),
     index("session_workspace_idx").on(table.workspace_id),
-    index("session_parent_idx").on(table.parent_id),
+    index("session_parent_updated_id_idx").on(table.parent_id, table.time_updated, table.id),
   ],
 )
 
