@@ -393,7 +393,7 @@ export function SessionReader(props: SessionReaderProps) {
   const latestEnding = createMemo(() => feed.newer ? undefined : [...endings().keys()].at(-1))
   // 轮次工件与技能面板都只看已加载窗口：不另拉历史，也不依赖 V1 的全局 store。
   const feedParts = createMemo(() => new Map(feed.rows.map((row) => [row.info.id, row.parts] as const)))
-  const loadedSkills = createMemo(() => {
+  const loadedSkills = () => {
     const names = new Set<string>()
     for (const row of feed.rows) {
       if (row.info.role !== "assistant") continue
@@ -404,7 +404,7 @@ export function SessionReader(props: SessionReaderProps) {
       }
     }
     return [...names]
-  })
+  }
   const [latestSession, setLatestSession] = createSignal(props.session)
   const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)

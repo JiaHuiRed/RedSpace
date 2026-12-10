@@ -150,6 +150,8 @@ export function SkillDeck(props: {
     ),
   )
 
+  // 关闭时不订阅会话窗口；打开后仍即时反映已完成的 skill。
+  const loaded = createMemo(() => (panel.open ? props.loaded : []))
   const skills = createMemo(() => props.commands)
   const visible = createMemo(() => {
     const query = panel.query.trim().toLocaleLowerCase()
@@ -229,9 +231,9 @@ export function SkillDeck(props: {
               )}
             </For>
           </div>
-          <Show when={props.loaded.length > 0}>
+          <Show when={loaded().length > 0}>
             <p class="gui-v2-skill-deck-loaded" data-slot="skill-deck-loaded">
-              {skillDeckT("loaded")}: {props.loaded.join(" · ")}
+              {skillDeckT("loaded")}: {loaded().join(" · ")}
             </p>
           </Show>
           <div class="gui-v2-skill-deck-list">
