@@ -160,6 +160,11 @@ export const PartTable = sqliteTable(
     index("part_session_flight_step_idx")
       .on(table.session_id, table.time_created, table.id)
       .where(sql`json_extract(${table.data}, '$.type') = 'step-finish'`),
+    // Session summaries only need snapshot-bearing steps, not the tool output in other parts.
+    index("part_session_snapshot_idx")
+      .on(table.session_id, table.message_id, table.id)
+      .where(sql`json_extract(${table.data}, '$.type') IN ('step-start', 'step-finish')
+        AND json_extract(${table.data}, '$.snapshot') IS NOT NULL`),
     index("part_session_compaction_idx").on(table.session_id, table.message_id)
       .where(sql`json_extract(${table.data}, '$.type') = 'compaction'
         AND json_extract(${table.data}, '$.tail_start_id') IS NOT NULL`),

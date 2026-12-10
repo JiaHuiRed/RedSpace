@@ -265,7 +265,7 @@ describe("MessageV2.page", () => {
     ),
   )
 
-  it.instance("messages with same timestamp are ordered by id", () =>
+  it.instance("pages same-timestamp messages by id in both directions", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {
         const ids = yield* fill(sessionID, 4, () => 1000)
@@ -277,6 +277,18 @@ describe("MessageV2.page", () => {
         const b = yield* MessageV2.page({ sessionID, limit: 2, before: a.cursor! })
         expect(b.items.map((item) => item.info.id)).toEqual(ids.slice(0, 2))
         expect(b.more).toBe(false)
+
+        const c = yield* MessageV2.page({
+          sessionID,
+          limit: 2,
+          after: MessageV2.cursor.encode({ time: 1000, id: ids[0]! }),
+          direction: "newer",
+        })
+        expect(c.items.map((item) => item.info.id)).toEqual(ids.slice(1, 3))
+        expect(c.more).toBe(true)
+        const d = yield* MessageV2.page({ sessionID, limit: 2, after: c.cursor!, direction: "newer" })
+        expect(d.items.map((item) => item.info.id)).toEqual(ids.slice(3))
+        expect(d.more).toBe(false)
       }),
     ),
   )

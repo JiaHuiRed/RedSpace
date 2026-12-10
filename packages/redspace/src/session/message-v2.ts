@@ -22,9 +22,6 @@ import { and, asc, sql } from "drizzle-orm"
 import { desc } from "drizzle-orm"
 import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
-import { gt } from "drizzle-orm"
-import { lt } from "drizzle-orm"
-import { or } from "drizzle-orm"
 import { MessageTable, PartTable, SessionTable } from "./session.sql"
 import * as ProviderError from "@/provider/error"
 import { iife } from "@/util/iife"
@@ -805,11 +802,12 @@ const part = (row: typeof PartTable.$inferSelect) =>
     messageID: row.message_id,
   } as Part)
 
+// Keep the cursor predicate in the same order as the session/time/id index.
 const older = (row: Cursor) =>
-  or(lt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), lt(MessageTable.id, row.id)))
+  sql`(${MessageTable.time_created}, ${MessageTable.id}) < (${row.time}, ${row.id})`
 
 const newer = (row: Cursor) =>
-  or(gt(MessageTable.time_created, row.time), and(eq(MessageTable.time_created, row.time), gt(MessageTable.id, row.id)))
+  sql`(${MessageTable.time_created}, ${MessageTable.id}) > (${row.time}, ${row.id})`
 
 function hydrate(rows: (typeof MessageTable.$inferSelect)[]) {
   const ids = rows.map((row) => row.id)
