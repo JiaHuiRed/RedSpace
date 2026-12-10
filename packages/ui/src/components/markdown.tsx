@@ -20,6 +20,7 @@ type Entry = {
 // 劣化。逐出仍按 LRU（Map 插入序），单条超预算的巨块不会被自己挤出（size > 1 守卫）。
 const MAX_CACHE_BYTES = 8 * 1024 * 1024
 const cache = new Map<string, Entry>()
+const pendingBlocks: string[] = []
 let cacheBytes = 0
 
 if (typeof window !== "undefined" && DOMPurify.isSupported) {
@@ -327,6 +328,8 @@ export function Markdown(
   const i18n = useI18n()
   const [root, setRoot] = createSignal<HTMLDivElement>()
   const streamMarkdown = createMarkdownStream()
+  let initialText = local.text
+  let placeholder: string[] | undefined
   const [blocks] = createResource(
     () => ({
       text: local.text,
@@ -337,8 +340,11 @@ export function Markdown(
       if (isServer) return [fallback(src.text)]
       if (!src.text) return [] as string[]
 
-      const base = src.key ?? checksum(src.text)
-      const parsed = streamMarkdown(src.text, src.streaming, src.key).map((block, index) => {
+      const chunks = streamMarkdown(src.text, src.streaming, src.key)
+      const base = src.key ?? (
+        chunks.length === 1 && chunks[0]?.raw === src.text ? blockChecksum(chunks[0]) : checksum(src.text)
+      )
+      const parsed = chunks.map((block, index) => {
         const hash = blockChecksum(block)
         const blockKey = base ? `${base}:${index}:${block.mode}` : hash
         const key = blockKey && marked.deferMedia ? `defer-media:${marked.workspaceImageLinks ? "workspace:" : ""}${blockKey}` : blockKey
@@ -363,7 +369,7 @@ export function Markdown(
       if (parsed.every((block) => typeof block === "string")) return parsed
       return Promise.all(parsed).catch(() => [fallback(src.text)] as string[])
     },
-    { initialValue: [fallback(local.text)] as string[] },
+    { initialValue: pendingBlocks },
   )
 
   let copyCleanup: (() => void) | undefined
@@ -379,10 +385,15 @@ export function Markdown(
 
   createEffect(() => {
     const container = root()
-    const list = local.text ? (blocks.latest ?? blocks() ?? []) : []
-    if (!container) return
-    if (isServer) return
+    if (!container || isServer) return
 
+    const result = blocks.latest ?? pendingBlocks
+    // Warm remounts already have parsed HTML. Escape and retain a placeholder only for a cold read.
+    const list = local.text ? (result === pendingBlocks ? (placeholder ??= [fallback(initialText)]) : result) : []
+    if (result !== pendingBlocks) {
+      placeholder = undefined
+      initialText = ""
+    }
     if (list.length === 0) {
       container.innerHTML = ""
       rendered.length = 0
