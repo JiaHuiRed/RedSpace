@@ -1831,6 +1831,25 @@ export function getVisibleInfo(input: { sessionID: SessionID; messageID: Message
   })
 }
 
+/** Storage-level role check only; callers writing a visible turn must still recheck its branch. */
+export function hasStoredUserMessage(input: { sessionID: SessionID; messageID: MessageID }): boolean {
+  return Database.use((db) =>
+    Boolean(
+      db
+        .select({ id: MessageTable.id })
+        .from(MessageTable)
+        .where(
+          and(
+            eq(MessageTable.id, input.messageID),
+            eq(MessageTable.session_id, input.sessionID),
+            sql`json_extract(${MessageTable.data}, '$.role') = 'user'`,
+          ),
+        )
+        .get(),
+    ),
+  )
+}
+
 export function readStored(input: { sessionID: SessionID; messageID: MessageID }): WithParts | undefined {
   const row = Database.use((db) =>
     db

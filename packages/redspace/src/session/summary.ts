@@ -255,10 +255,7 @@ export const layer = Layer.effect(
       // 与随之而来的 message.updated 大 payload。后接入的客户端从库里读消息，不依赖这条事件。
       // 命中时连目标行都不用加载。
       if (turnSpan && turnSpans.hit(input.messageID, turnSpan)) return
-      const target = yield* MessageV2.get({ sessionID: input.sessionID, messageID: input.messageID }).pipe(
-        Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
-      )
-      if (!target || target.info.role !== "user") return
+      if (!MessageV2.hasStoredUserMessage(input)) return
       const msgDiffs = yield* diffSpan(turnSpan, "turn", input.messageID)
       if (!msgDiffs) return
       // 261114 Red 写前重读：diffSpan（git 操作）期间接线可能已写入树指针，

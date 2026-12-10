@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
-import { MessageID, PartID, type SessionID } from "../../src/session/schema"
+import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { testEffect } from "../lib/effect"
 
@@ -86,6 +86,20 @@ const step = Effect.fn("Test.step")(function* (
       : {}),
   } as unknown as MessageV2.Part)
 })
+
+it.instance("checks the stored user role without treating a missing, assistant, or foreign row as a user", () =>
+  withSession(({ sessionID }) =>
+    Effect.gen(function* () {
+      const target = yield* user(sessionID, 1_000)
+      const reply = yield* assistant(sessionID, target, 1_001)
+      const match = (messageID: MessageID) => MessageV2.hasStoredUserMessage({ sessionID, messageID })
+      expect(match(target)).toBe(true)
+      expect(match(reply)).toBe(false)
+      expect(match(MessageID.ascending())).toBe(false)
+      expect(MessageV2.hasStoredUserMessage({ sessionID: SessionID.descending(), messageID: target })).toBe(false)
+    }),
+  ),
+)
 
 describe("MessageV2.snapshotParts", () => {
   it.instance("returns only snapshot-bearing step parts, in message then part order, with parentID", () =>
