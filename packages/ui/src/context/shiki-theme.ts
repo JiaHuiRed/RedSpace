@@ -1,10 +1,10 @@
-import type { ThemeRegistrationResolved } from "@pierre/diffs"
+import type { ThemeRegistration } from "shiki"
 
 // 260907 Red 从 marked.tsx 抽出：markdown 主线程高亮（getSharedHighlighter）与
 // highlight-worker.ts（worker 内 createHighlighter）需要同一份 RedCode 主题。
 // 颜色全是 CSS 变量——同一份高亮 HTML 跨主题复用，不用随主题切换重新高亮，
 // 这也是它同时喂两条路径而输出保持逐字节一致的前提。
-export function redcodeShikiTheme(): ThemeRegistrationResolved {
+export function redcodeShikiTheme(): ThemeRegistration {
   return {
     name: "RedCode",
     colors: {
@@ -346,5 +346,5 @@ export function redcodeShikiTheme(): ThemeRegistrationResolved {
       "variable.constant": "var(--syntax-constant)",
       "variable.defaultLibrary": "var(--syntax-unknown)",
     },
-  } as unknown as ThemeRegistrationResolved
+  } as unknown as ThemeRegistration
 }

@@ -1,4 +1,4 @@
-import { Reader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js"
+import { ERR_UNSAFE_FILENAME, Reader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js"
 import { createHash } from "node:crypto"
 import fs, { type FileHandle } from "node:fs/promises"
 import path from "node:path"
@@ -544,7 +544,12 @@ export async function readArchive(source: string) {
   await using file = await fs.open(source, "r")
   const reader = new ZipReader(new ArchiveReader(file, stat.size), { useWebWorkers: false })
   try {
-    const zipped = await reader.getEntries()
+    const zipped = await reader.getEntries().catch((error: unknown) => {
+      if (error instanceof Error && error.message === ERR_UNSAFE_FILENAME) {
+        throw new CompanionInvalidInput({ message: "Archive contains an unsafe file path." })
+      }
+      throw error
+    })
     const names = zipped.map((entry) => safePath(entry.filename))
     const prefix = names.some((name) => name === "workspace/SOUL.md")
       ? ""

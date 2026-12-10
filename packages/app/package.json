@@ -52,7 +52,7 @@
     "@redcode-ai/sdk": "workspace:*",
     "@redcode-ai/ui": "workspace:*",
     "@sentry/solid": "catalog:",
-    "@shikijs/transformers": "3.9.2",
+    "@shikijs/transformers": "4.6.0",
     "@solid-primitives/active-element": "2.1.6",
     "@solid-primitives/audio": "1.4.5",
     "@solid-primitives/event-bus": "1.1.4",
