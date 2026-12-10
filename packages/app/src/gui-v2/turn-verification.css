@@ -9,7 +9,7 @@
 .gui-v2-turn-verification h3 {
   font-size: var(--v2-type-ui);
   color: var(--v2-text-text-strong);
-  font-weight: 650;
+  font-weight: 600;
   margin: 0 0 3px;
 }
 

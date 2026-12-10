@@ -126,7 +126,7 @@
   :is([role="group"], [role="tablist"]) button:is([aria-pressed="true"], [aria-selected="true"]) {
     background: color-mix(in srgb, var(--rec-steps) 14%, var(--rec-card));
     color: var(--rec-steps);
-    font-weight: 650;
+    font-weight: 600;
   }
 
   .recorder-disclosure > summary {
@@ -178,7 +178,7 @@
   .recorder-ledger-head { flex-direction: column; gap: 4px; }
   .recorder-ledger-head > :first-child, .recorder-section-title {
     font-size: var(--v2-type-ui);
-    font-weight: 650;
+    font-weight: 600;
     color: var(--v2-text-text-base);
   }
   .recorder-ledger-head > :first-child::before {
@@ -195,7 +195,7 @@
     letter-spacing: -.045em;
     color: var(--v2-text-text-base);
   }
-  .recorder-rate-track { height: 4px; overflow: hidden; border-radius: 4px; background: var(--rec-soft); }
+  .recorder-rate-track { height: 4px; overflow: hidden; border-radius: var(--v2-radius-badge); background: var(--rec-soft); }
   .recorder-rate-track span { display: block; height: 100%; border-radius: inherit; background: var(--ledger-accent); }
   .recorder-metrics { margin-top: 6px; border-top: 1px solid var(--rec-line); padding-top: 7px; }
   .recorder-section-title { margin-bottom: 6px; }
@@ -220,7 +220,7 @@
   }
   .recorder-group + .recorder-group { border-top: 1px solid var(--rec-line); }
   .recorder-group > summary { padding: 8px 4px; border-radius: var(--v2-radius-badge); list-style: none; }
-  .recorder-group-name { display: flex; align-items: baseline; gap: 4px; font-weight: 550; }
+  .recorder-group-name { display: flex; align-items: baseline; gap: 4px; font-weight: 500; }
   .recorder-group-name [data-component="icon"] { align-self: center; flex: none; }
   .recorder-group[open] .recorder-group-name [data-component="icon"] { transform: rotate(90deg); }
   .recorder-group > div { display: grid; gap: 3px; padding: 3px 8px 10px 22px; }

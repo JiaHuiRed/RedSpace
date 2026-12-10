@@ -212,7 +212,7 @@
   overflow: hidden;
   background: var(--v2-overlay-simple-overlay-pressed);
   color: var(--v2-text-text-base);
-  font-size: 10px;
+  font-size: var(--v2-type-meta);
   font-weight: 600;
   line-height: 1;
 }

@@ -541,6 +541,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                                   aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
                                   data-waiting={reason() ? "" : undefined}
                                   {...rowTip.trigger}
+                                  onClick={(event) => {
+                                    if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) close()
+                                  }}
                                 >
                                   <i aria-hidden="true" />
                                   <span class="workbench-island-entry">

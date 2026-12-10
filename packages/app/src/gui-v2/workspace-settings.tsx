@@ -1,4 +1,3 @@
-import { ReminderSettingsPanel } from "@/components/settings-reminders"
 import type { DesktopLifecycle, DesktopUpdate } from "./desktop-lifecycle"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -7,7 +6,7 @@ import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js"
 import {
   setWorkspaceAppearanceState,
   setWorkspaceLastSoul,
@@ -32,6 +31,10 @@ import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-high
 import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
 import "./workspace-settings.css"
 import "./workspace-settings-catalog.css"
+
+const ReminderSettingsPanel = lazy(() =>
+  import("@/components/settings-reminders").then(({ ReminderSettingsPanel: panel }) => ({ default: panel })),
+)
 
 export type WorkspaceSettingsSection =
   | "general"
@@ -564,7 +567,11 @@ function SettingsDialog(
             <Switch>
               <Match when={props.section === "reminders"}>
                 <Show when={props.client?.global?.reminder} keyed fallback={<p role="status">{t("loading")}</p>}>
-                  {(api) => <ReminderSettingsPanel api={api} />}
+                  {(api) => (
+                    <Suspense fallback={<p role="status">{t("loading")}</p>}>
+                      <ReminderSettingsPanel api={api} />
+                    </Suspense>
+                  )}
                 </Show>
               </Match>
               <Match when={props.section === "servers"}>

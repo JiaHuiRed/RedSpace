@@ -72,7 +72,7 @@ test("switching workspaces and refreshing reopen only the matching session draft
   await expect(draft).toHaveValue(original)
   await page.reload()
   await expect(draft).toHaveValue(original)
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   await page.locator(`[data-session-id="${fixture.targetID}"] a`).click()
   await expect(draft).toHaveValue("")
@@ -308,7 +308,7 @@ test("a project draft creates only on its first send and then joins the recent l
   await page.keyboard.type("X")
   await expect(draft).toHaveValue("kXp typing")
 
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   const row = page.locator(`[data-session-id="${created.id}"] a`)
   await expect(row).toBeVisible()
@@ -393,7 +393,7 @@ test("a companion draft creates its Chat session in the companion workspace on f
   await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/${created.id}$`))
   await expect(page.locator('[data-slot="session-directory"]')).toHaveCount(0)
 
-  await page.locator("main nav").getByRole("link", { name: companion.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: companion.name, exact: true }).click()
   const row = page.locator(`[data-session-id="${created.id}"] a`)
   await expect(row).toBeVisible()
   expect(listReads.some((url) => url.searchParams.get("withUserMessages") === "true")).toBe(true)
@@ -455,12 +455,12 @@ test("a late create after its draft was left cannot steal the route or fabricate
   await page.locator('[data-action="send-message"]').click()
   await posted
   // 创建在途时先回列表看旧会话，再回到同一个列表：迟到的成功不能把导航抢回新会话。
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   const answered = page.waitForResponse(
@@ -498,12 +498,12 @@ test("a revoked first send that fails with 401 cannot flip the list to sign-in",
   )
   await page.locator('[data-action="send-message"]').click()
   await posted
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   await page.locator(`[data-session-id="${fixture.sourceID}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${fixture.sourceID}"] a`)).toBeVisible()
   const answered = page.waitForResponse(
@@ -547,7 +547,7 @@ test("a rejected create keeps the draft on /new and never prompts a session", as
   expect(prompts).toBe(0)
 
   // 回列表不伪造会话；再进草稿，原稿仍在。
-  await page.locator("main nav").getByRole("link", { name: fixture.project.name }).click()
+  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: fixture.project.name, exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}$`))
   await openHistory(page)
   await expect(page.locator(".workbench-island [data-session-id]")).toHaveCount(fixture.sessions.length)

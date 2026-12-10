@@ -82,7 +82,7 @@
   padding: 2px;
   background: var(--v2-background-bg-base);
   border: 1px solid var(--v2-border-border-strong);
-  border-radius: 12px;
+  border-radius: var(--v2-radius-card);
 }
 .gui-v2-settings-check input::after {
   content: "";

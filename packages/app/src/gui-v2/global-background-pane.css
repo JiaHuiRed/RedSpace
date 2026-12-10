@@ -75,5 +75,5 @@
   background: var(--v2-background-bg-base);
   border-radius: var(--v2-radius-control);
   font-family: ui-monospace, "Cascadia Mono", monospace;
-  font-size: 12px;
+  font-size: var(--v2-type-secondary);
 }

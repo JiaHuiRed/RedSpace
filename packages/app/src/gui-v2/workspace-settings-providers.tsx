@@ -1,7 +1,7 @@
 import type { Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
-import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, Suspense } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { headerRow, modelRow, validateCustomProvider, type FormState } from "@/components/dialog-custom-provider-form"
 import { useLanguage } from "@/context/language"
@@ -20,7 +20,11 @@ import {
 } from "./workspace-settings-provider-form"
 import { formatAuthError } from "./workspace-settings-oauth"
 import { oauthT } from "./workspace-settings-oauth.strings"
-import { ProviderConnectOverlay } from "./workspace-settings-oauth-panel"
+import { t } from "./strings"
+
+const ProviderConnectOverlay = lazy(() =>
+  import("./workspace-settings-oauth-panel").then(({ ProviderConnectOverlay: panel }) => ({ default: panel })),
+)
 
 type LoadState = "idle" | "loading" | "ready" | "error"
 
@@ -329,12 +333,14 @@ export function ProvidersSection(props: {
           }
         >
           {(target) => (
-            <ProviderConnectOverlay
-              client={props.client!}
-              providerID={target() === "select" ? undefined : target()}
-              onClose={() => setConnecting(undefined)}
-              onConnected={connected}
-            />
+            <Suspense fallback={<p role="status">{t("loading")}</p>}>
+              <ProviderConnectOverlay
+                client={props.client!}
+                providerID={target() === "select" ? undefined : target()}
+                onClose={() => setConnecting(undefined)}
+                onConnected={connected}
+              />
+            </Suspense>
           )}
         </Show>
       </Show>
