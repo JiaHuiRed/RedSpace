@@ -62,4 +62,32 @@ test("context card uses loaded turns, clears the transcript, and preserves confi
   await page.keyboard.press("Escape")
   await expect(popup).toBeHidden()
   expect(extraHistory).toBe(0)
+
+  // Switch through the live theme picker, not a hard-coded colour override.
+  await page.setViewportSize({width:1920,height:900})
+  await ring.click()
+  const usagePaint = () => popup.locator(".reader-weather-brief").evaluate(el => [
+    getComputedStyle(el).backgroundImage,
+    getComputedStyle(el.querySelector(".reader-weather-meter i")!).backgroundColor,
+    getComputedStyle(el.querySelector(".reader-weather-bar:last-child")!, "::after").backgroundImage,
+  ])
+  const original = await usagePaint()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('.gui-v2-settings [data-section="appearance"]').click()
+  const theme = page.locator('[data-theme-choice="eye-green"]')
+  if (await theme.getAttribute("aria-pressed") === "true") {
+    await page.locator('[data-theme-choice="oc-2"]').click()
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "oc-2")
+  } else {
+    await theme.click()
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "eye-green")
+  }
+  await page.keyboard.press("Escape")
+  await ring.click()
+  expect((await usagePaint()).every((paint,i)=>paint!==original[i])).toBe(true)
+  await expect(popup.locator("[data-slot=context-window-value]")).toHaveText("350k")
+  await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"})
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  await expect(popup.locator(".reader-weather-bar span")).toHaveText(contexts.map(n=>n/1000+"k"))
 })

@@ -66,8 +66,10 @@ import {
   type WorkspaceEntry,
 } from "./workspace-sessions"
 import { V2TooltipLayer } from "./v2-tooltip"
+import { LiquidGlassFilters } from "./liquid-glass-filters"
 import "./gui-v2.css"
 import "./wallpaper-glass.css"
+import "./liquid-glass.css"
 
 export { createSdkForServer } from "@/utils/server"
 // 桌面宿主用它注入微信接力桥；网页端不注入时入口自然消失。
@@ -1150,6 +1152,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         }
       >
         <V2TooltipLayer />
+        <Show when={wallpaperURL()}><LiquidGlassFilters /></Show>
         <Show when={clipboard()} keyed>{(value) => <IslandClipboardCapture clipboard={value} />}</Show>
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">

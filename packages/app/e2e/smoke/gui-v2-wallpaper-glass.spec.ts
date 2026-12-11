@@ -11,7 +11,7 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     localStorage.setItem("redcode-theme-id", "yuqi")
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 870"><defs><linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#90607e"/><stop offset=".64" stop-color="#f1a16a"/><stop offset=".65" stop-color="#656279"/><stop offset="1" stop-color="#313e52"/></linearGradient></defs><path d="M0 0h1440v870H0z" fill="url(#sky)"/><circle cx="990" cy="370" r="94" fill="#ffcb88"/><path d="M0 567q184-45 383-1t391-12q321-85 666 13v306H0z" fill="#49465a"/><path d="M0 727q257-78 526 10t516-36q185-42 398 0v169H0z" fill="#353d53"/><path d="M731 577h540m-490 37h410m-365 34h286m-220 47h150" stroke="#e2a677" stroke-width="5" stroke-linecap="round" opacity=".5"/></svg>'
     const wallpaper = "data:image/svg+xml," + encodeURIComponent(svg)
-    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+    if (!sessionStorage.getItem("test:disable-wallpaper")) localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
       homeBackground: wallpaper,
       chatBackground: wallpaper,
       wallpaperDim: 18,
@@ -60,12 +60,14 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toContain("blur")
     const railToggle = page.locator('[data-action="toggle-sidebar"]')
     const railSurface = () => page.locator(".gui-v2-rail").evaluate((el) => getComputedStyle(el, "::before").backdropFilter)
+    await expect.poll(railSurface).not.toContain("v2-liquid-rail")
     await railToggle.click()
-    await expect.poll(railSurface).toContain("blur(22px)")
+    await expect.poll(railSurface).toContain("v2-liquid-rail")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", /blur/)
     const toggle = page.locator('[data-action="island-toggle"]')
     await toggle.click()
-    await expect(page.locator(".workbench-island-popover")).toBeVisible()
+    await expect(page.locator(".workbench-island-popover")).toHaveCSS("backdrop-filter", /v2-liquid-panel/)
+    await expect(composer).toHaveCSS("backdrop-filter", /v2-liquid-composer/)
     await page.keyboard.press("Escape")
     await setTransparency("reduce")
     for (const surface of [hero, composer, usage, resume]) await expect(surface).toHaveCSS("backdrop-filter", "none")
@@ -100,10 +102,18 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     const capsule = page.locator('[data-component="reader-capsules"]')
     const card = capsule.locator('[data-slot="capsules-panel"]')
     if (!(await card.isVisible())) await capsule.locator('[data-action="open-capsules"]').click()
-    await expect(card).toHaveCSS("backdrop-filter", "blur(18px)")
+    await expect(card).toHaveCSS("backdrop-filter", /v2-liquid-capsule/)
+    const draft = page.locator(".session-reader-draft")
+    await draft.fill("保留屋檐下柔和的阴影。")
+    await expect(draft).toHaveValue("保留屋檐下柔和的阴影。")
+    await page.locator('[data-action="open-context-usage"]').click()
+    const weather = page.locator(".reader-context-weather")
+    await expect(weather).toHaveCSS("backdrop-filter", /v2-liquid-panel/)
     await expect(capsule.locator(".reader-capsules-bar")).toHaveCSS("background-image", /linear-gradient/)
     await setTransparency("reduce")
     await expect(card).toHaveCSS("backdrop-filter", "none")
+    await expect(weather).toHaveCSS("backdrop-filter", "none")
+    await page.keyboard.press("Escape")
     await setTransparency("no-preference")
     if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-Code-会话.png"), animations: "disabled" })
   }
@@ -117,4 +127,16 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await setTransparency("no-preference")
   }
   if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-最近会话.png"), animations: "disabled" })
+  if (!baseline) {
+    await page.evaluate(() => {
+      sessionStorage.setItem("test:disable-wallpaper", "1")
+      localStorage.removeItem("RedCode.media.dat:settings.media.v1")
+    })
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    await expect(page.locator(".session-reader-draft")).toBeVisible()
+    await page.reload()
+    await expect(page.locator(".session-reader-draft")).toBeVisible()
+    await expect(page.locator(".v2-liquid-defs")).toHaveCount(0)
+    await expect(page.locator(".session-reader-composer")).not.toHaveCSS("backdrop-filter", /v2-liquid/)
+  }
 })
