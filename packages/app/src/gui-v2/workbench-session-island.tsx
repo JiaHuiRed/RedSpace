@@ -6,10 +6,11 @@ import type {
   Session,
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { MusicPlayer } from "./music-player"
+import type { IslandClipboard } from "./island-clipboard"
 import { ActivityIsland, type IslandApproval, type IslandSessions } from "./workbench-activity-island"
 import {
   ISLAND_PAGE_SIZE,
@@ -46,7 +47,10 @@ type IslandProps = {
   onUnauthorized?: () => void
 }
 
-export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProps & { music?: MusicPlayer; approvals?: readonly IslandApproval[] }) {
+export function WorkbenchSessionIsland(
+  props: Partial<SessionScope> &
+    IslandProps & { music?: MusicPlayer; clipboard?: IslandClipboard; approvals?: readonly IslandApproval[] },
+) {
   const [sessions, setSessions] = createSignal<IslandSessions>()
   const scope = createMemo(() => {
     const { client, directory, projectID } = props
@@ -68,7 +72,13 @@ export function WorkbenchSessionIsland(props: Partial<SessionScope> & IslandProp
           />
         )}
       </Show>
-      <ActivityIsland mode={props.mode} music={props.music} sessions={sessions()} approvals={props.approvals} />
+      <ActivityIsland
+        mode={props.mode}
+        music={props.music}
+        clipboard={props.clipboard}
+        sessions={sessions()}
+        approvals={props.approvals}
+      />
     </>
   )
 }
@@ -89,12 +99,23 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     permissionRequests: {} as Record<string, string>,
     questionRequests: {} as Record<string, string>,
     phase: "loading" as LivePhase,
+    auxiliaryReady: false,
+    auxiliaryError: false,
+    confirmedRows: {} as Record<string, number>,
     actionError: false,
   })
   const [pendingWrites, setPendingWrite] = createStore<Record<string, boolean | undefined>>({})
   const lineageInFlight = new Map<string, AbortSignal>()
   type Buffered = { event: Event; directory?: string }
-  let active: { controller: AbortController; events: Buffered[]; done: boolean } | undefined
+  let active:
+    | {
+        controller: AbortController
+        events: Map<string, Buffered>
+        rowsDone: boolean
+        auxiliaryDone: boolean
+        done: boolean
+      }
+    | undefined
   let scope: AbortController
   let archiveChanges: Map<string, Session | undefined> | undefined
 
@@ -163,7 +184,8 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
         seen.add(current)
         if (store.rows.some((row) => row.id === current)) break
         const { data } = await client.session.get({ directory, sessionID: current }, { signal, throwOnError: true })
-        if (signal.aborted || !data || data.id !== current || !sessionOwnerMatches(data, projectID, chatDirectory())) break
+        if (signal.aborted || !data || data.id !== current || !sessionOwnerMatches(data, projectID, chatDirectory()))
+          break
         if (!data.parentID) {
           if (sessionBelongs(data, projectID, false, chatDirectory())) setStore("activeRoots", data.id, data)
           break
@@ -191,11 +213,24 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     }
     return laneBuckets([...combined.values()].sort(compareSessions), active, pending)
   })
+  const confirmed = (row: Session) => store.auxiliaryReady || store.confirmedRows[row.id] === row.time.updated
+  const pendingRows = () =>
+    store.phase !== "ready"
+      ? []
+      : live()
+          .idle.filter((row) => !confirmed(row))
+          .slice(0, store.limit)
   const rowsFor = (key: Collection) =>
-    key === "archived" ? store.archivedRows.slice(0, store.archiveLimit) : key === "idle" ? live().idle.slice(0, store.limit) : live().working
+    key === "archived"
+      ? store.archivedRows.slice(0, store.archiveLimit)
+      : key === "idle"
+        ? live().idle.filter(confirmed).slice(0, store.limit)
+        : live().working
   const phaseFor = (key: Collection) => (key === "archived" ? store.archivePhase : store.phase)
-  // 只按当前 props 取一次快照；在途请求被新作用域 abort，迟到结果由 run 身份丢弃。
-  // 快照在途时收到的事件先入队，快照落地后按序重放——旧响应不能盖掉更新的会话/状态。
+  // A session row can be opened before its worktree status is available. Until all
+  // status snapshots arrive, unclassified rows stay in a neutral pending group.
+  // Coalesce events by entity while reads are pending, then replay after each
+  // snapshot so an older response can never overwrite a newer live update.
   function startLoad(options: { preserve?: boolean } = {}) {
     const { client, directory, projectID } = props
     if (!directory || !projectID) {
@@ -205,19 +240,64 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
         permissionRequests: {},
         questionRequests: {},
         phase: "ready",
+        auxiliaryReady: true,
+        auxiliaryError: false,
       })
       return
     }
     active?.controller.abort()
     cancelPage("idle")
     const controller = new AbortController()
-    const run = { controller, events: [] as Buffered[], done: false }
+    const run = {
+      controller,
+      events: new Map<string, Buffered>(),
+      rowsDone: false,
+      auxiliaryDone: false,
+      done: false,
+    }
     active = run
     const owns = () => active === run && !controller.signal.aborted
-    if (!options.preserve) setStore("phase", "loading")
+    const replay = () => {
+      for (const { event, directory: scope } of run.events.values()) applyEvent(event, scope)
+      run.done = run.rowsDone && run.auxiliaryDone
+      if (run.done) run.events.clear()
+    }
+    const confirmedRows = options.preserve
+      ? Object.fromEntries(store.rows.filter(confirmed).map((row) => [row.id, row.time.updated]))
+      : {}
+    batch(() => {
+      setStore("confirmedRows", reconcile(confirmedRows))
+      setStore({ auxiliaryReady: false, auxiliaryError: false })
+      if (!options.preserve) setStore("phase", "loading")
+    })
 
-    const sessions = loadIslandPage(client, queryFor(false), controller.signal)
-    const auxiliary = Promise.all(
+    // Rendering the first page is independent of status/attention reads in other
+    // worktrees. Those reads still begin together and share this run's lifetime.
+    void loadIslandPage(client, queryFor(false), controller.signal).then(
+      (page) => {
+        if (!owns()) return
+        run.rowsDone = true
+        batch(() => {
+          setStore({ rows: page.rows, limit: ISLAND_PAGE_SIZE, phase: "ready" })
+          setPages("idle", { ...emptyPage(), next: page.next })
+          replay()
+        })
+      },
+      (error: unknown) => {
+        if (!owns()) return
+        if (responseStatus(error) === 401) {
+          controller.abort()
+          run.events.clear()
+          props.onUnauthorized?.()
+          return
+        }
+        run.rowsDone = true
+        if (!(options.preserve && store.rows.length)) setStore("phase", "error")
+        replay()
+      },
+    )
+
+    void Promise.all(
       directories().map(async (scope) => {
         try {
           const [statuses, attention] = await Promise.all([
@@ -226,66 +306,75 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           ])
           return { scope, statuses, attention }
         } catch (error) {
-          // A deleted worktree must not block the selected project.
-          if (pathKey(scope) === pathKey(directory)) throw error
+          if (owns() && pathKey(scope) === pathKey(directory) && responseStatus(error) === 401) {
+            controller.abort()
+            run.events.clear()
+            props.onUnauthorized?.()
+          }
           return undefined
         }
       }),
-    )
-
-    void Promise.all([sessions, auxiliary]).then(
-      ([page, extra]) => {
-        if (!owns()) return
-        run.done = true
-        const statuses: Record<string, SessionStatus> = {}
-        const attention: AttentionRequests = { permissions: {}, questions: {} }
-        const actors = new Map<string, string>()
-        for (const result of extra) {
-          if (!result) continue
-          for (const [id, status] of Object.entries(result.statuses)) {
-            if (status.type === "idle") continue
-            statuses[id] = status
-            actors.set(id, result.scope)
-          }
-          Object.assign(attention.permissions, result.attention.permissions)
-          Object.assign(attention.questions, result.attention.questions)
-          for (const id of [
-            ...Object.values(result.attention.permissions),
-            ...Object.values(result.attention.questions),
-          ])
-            actors.set(id, result.scope)
+    ).then((extra) => {
+      if (!owns()) return
+      const statuses: Record<string, SessionStatus> = {}
+      const attention: AttentionRequests = { permissions: {}, questions: {} }
+      const actors = new Map<string, string>()
+      for (const result of extra) {
+        if (!result) continue
+        for (const [id, status] of Object.entries(result.statuses)) {
+          if (status.type === "idle") continue
+          statuses[id] = status
+          actors.set(id, result.scope)
         }
-        setStore({ rows: page.rows, limit: ISLAND_PAGE_SIZE, phase: "ready" })
+        Object.assign(attention.permissions, result.attention.permissions)
+        Object.assign(attention.questions, result.attention.questions)
+        for (const id of [...Object.values(result.attention.permissions), ...Object.values(result.attention.questions)])
+          actors.set(id, result.scope)
+      }
+      run.auxiliaryDone = true
+      const failed = extra.some((item) => !item)
+      batch(() => {
+        setStore({ auxiliaryReady: !failed, auxiliaryError: failed })
+        setStore("confirmedRows", reconcile({}))
         setStore("activeRoots", reconcile({}))
-        setPages("idle", { ...emptyPage(), next: page.next })
         setStore("statuses", reconcile(statuses))
         setStore("permissionRequests", reconcile(attention.permissions))
         setStore("questionRequests", reconcile(attention.questions))
-        // Replay the live update after the snapshots, never the other way around.
-        for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
-        for (const [id, scope] of actors) rememberLineage(id, scope)
-      },
-      (error: unknown) => {
-        if (!owns()) return
-        run.done = true
-        if (responseStatus(error) === 401) {
-          run.events.length = 0
-          props.onUnauthorized?.()
-          return
-        }
-        // 后台补拉失败时保留已有会话，并把在途事件继续落到旧快照上；
-        // 只有首载/首屏失败才显示错误态。
-        if (options.preserve && store.rows.length > 0) {
-          for (const { event, directory: scope } of run.events.splice(0)) applyEvent(event, scope)
-          return
-        }
-        run.events.length = 0
-        setStore("phase", "error")
-      },
-    )
+        replay()
+      })
+      for (const [id, scope] of actors) rememberLineage(id, scope)
+    })
   }
 
-  function mergePage(rows: readonly Session[], incoming: readonly Session[], changes: Map<string, Session | undefined>) {
+  function eventKey(event: Event) {
+    switch (event.type) {
+      case "session.created":
+      case "session.updated":
+        return `session:${event.properties.info.id}`
+      case "session.deleted":
+        return `session:${event.properties.sessionID}`
+      case "session.status":
+      case "session.idle":
+        return `status:${event.properties.sessionID}`
+      case "permission.asked":
+        return `permission:${event.properties.id}`
+      case "permission.replied":
+        return `permission:${event.properties.requestID}`
+      case "question.asked":
+        return `question:${event.properties.id}`
+      case "question.replied":
+      case "question.rejected":
+        return `question:${event.properties.requestID}`
+      default:
+        return event.id
+    }
+  }
+
+  function mergePage(
+    rows: readonly Session[],
+    incoming: readonly Session[],
+    changes: Map<string, Session | undefined>,
+  ) {
     const byID = new Map([...rows, ...incoming].map((row) => [row.id, row]))
     for (const [id, row] of changes) {
       if (row) byID.set(id, row)
@@ -321,7 +410,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
 
   function loadMore(group: Collection) {
     if (group === "working" || phaseFor(group) !== "ready" || pageRuns.has(group)) return
-    if ((group === "idle" && active && !active.done) || (group === "archived" && archiveChanges)) return
+    if ((group === "idle" && active && !active.rowsDone) || (group === "archived" && archiveChanges)) return
     const cursor = pages[group].next
     if (!cursor) return
     const archived = group === "archived"
@@ -382,10 +471,14 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           permissionRequests: {},
           questionRequests: {},
           phase: "loading",
+          auxiliaryReady: false,
+          auxiliaryError: false,
+          confirmedRows: {},
           actionError: false,
         })
         setPages("idle", emptyPage())
         setPages("archived", emptyPage())
+        setStore("confirmedRows", reconcile({}))
         setStore("activeRoots", reconcile({}))
         setStore("statuses", reconcile({}))
         setStore("parents", reconcile({}))
@@ -480,16 +573,21 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       const row = event.properties.info
       syncArchive(row.id, row)
       for (const [group, run] of pageRuns) {
-        run.changes.set(row.id, sessionBelongs(row, props.projectID, group === "archived", chatDirectory()) ? row : undefined)
+        run.changes.set(
+          row.id,
+          sessionBelongs(row, props.projectID, group === "archived", chatDirectory()) ? row : undefined,
+        )
       }
     } else if (event.type === "session.deleted") {
       syncArchive(event.properties.sessionID)
       for (const run of pageRuns.values()) run.changes.set(event.properties.sessionID, undefined)
     }
-    // 快照在途：事件先排队，等快照落地后重放，保证旧响应不覆盖更新的会话/状态。
+    // Update visible rows immediately, retaining the last event for each entity
+    // until both reads finish. Reinsertion preserves event ordering for deletion.
     if (active && !active.done && !active.controller.signal.aborted) {
-      active.events.push({ event, directory })
-      return
+      const key = eventKey(event)
+      active.events.delete(key)
+      active.events.set(key, { event, directory })
     }
     applyEvent(event, directory)
   }
@@ -508,14 +606,25 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           if (store.activeRoots[info.id]) setStore("activeRoots", info.id, info)
         } else {
           if (present) setStore("rows", (rows) => removeHomeSession(rows, info.id))
-          if (store.activeRoots[info.id]) setStore("activeRoots", produce((roots) => { delete roots[info.id] }))
+          if (store.activeRoots[info.id])
+            setStore(
+              "activeRoots",
+              produce((roots) => {
+                delete roots[info.id]
+              }),
+            )
         }
         return
       }
       case "session.deleted": {
         setStore("rows", (rows) => removeHomeSession(rows, event.properties.sessionID))
         if (store.activeRoots[event.properties.sessionID]) {
-          setStore("activeRoots", produce((roots) => { delete roots[event.properties.sessionID] }))
+          setStore(
+            "activeRoots",
+            produce((roots) => {
+              delete roots[event.properties.sessionID]
+            }),
+          )
         }
         removeStatus(event.properties.sessionID)
         forgetSessionAttention(event.properties.sessionID)
@@ -597,6 +706,8 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       return props.currentSessionID
     },
     rowsFor,
+    pendingRows,
+    pendingError: () => store.auxiliaryError,
     phaseFor,
     waitingLabel,
     loadArchives,

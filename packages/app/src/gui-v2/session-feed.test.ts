@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { clearMessageWindow } from "@/context/message-window"
-import { createSessionFeed, type SessionFeed } from "./session-feed"
+import { createSessionFeed, type SessionFeed, type SessionFeedOptions } from "./session-feed"
 
 type Row = { info: Message; parts: Part[] }
 type MessagesQuery = {
@@ -139,7 +139,7 @@ function setup(
     ) => Promise<{ data: Row[]; response: { headers: Headers } }>
     message?: (messageID: string, signal: AbortSignal) => Row | undefined | Promise<Row | undefined>
   },
-  feedOptions?: { following?: () => boolean },
+  feedOptions?: SessionFeedOptions,
 ) {
   const directory = "/gui-v2/session-feed"
   const sessionID = "ses_feed"
@@ -262,6 +262,147 @@ function sessionError(id: string, target: string, message: string) {
 }
 
 describe("createSessionFeed", () => {
+  test("bootstraps a saved history anchor after the watermark without first reading the tail", async () => {
+    const history = fullHistory()
+    const harness = setup({
+      messages: async (query) => {
+        if (query.before === "msg_210") return page(history.slice(189, 209), "older")
+        if (query.after === "msg_209") return page(history.slice(209, 229), "newer")
+        throw new Error("the initial window must not read the tail")
+      },
+    }, { following: () => false, anchor: () => "msg_210" })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      expect(harness.calls.changes[0]?.after).toBe("-1")
+      expect(harness.calls.messages.map((query) => [query.before, query.after])).toEqual([
+        ["msg_210", undefined], [undefined, "msg_209"],
+      ])
+      expect(harness.feed.rows.map((row) => row.info.id)).toEqual(history.slice(189, 229).map((row) => row.info.id))
+      expect(harness.feed.more).toBe(true)
+      expect(harness.feed.newer).toBe(true)
+    } finally {
+      harness.dispose()
+    }
+  })
+
+  test("a deleted saved anchor falls back to the current branch's latest display page", async () => {
+    const latest = fullHistory().slice(-40)
+    const harness = setup({
+      messages: async (query) => {
+        if (query.before === "msg_gone") throw notFound()
+        return page(latest, "older")
+      },
+    }, { following: () => false, anchor: () => "msg_gone" })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      expect(harness.calls.messages).toHaveLength(2)
+      expect(harness.feed.rows.map((row) => row.info.id)).toEqual(latest.map((row) => row.info.id))
+      expect(harness.feed.newer).toBe(false)
+    } finally {
+      harness.dispose()
+    }
+  })
+
+  test("a warm revisit shows its cached window while taking a new watermark and rejects deltas without a fresh baseline", async () => {
+    const info = message("ses_feed", "msg_preview", "assistant", 1)
+    const part = textPart("ses_feed", info.id, "prt_preview", "A")
+    let reopened = false
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const options: SessionFeedOptions = { cache: { server: "local", revision: 1 }, networkGeneration: () => 1 }
+    const journal = createJournal()
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async (_query, request) => {
+        if (reopened) await Promise.race([blocked, rejectOnAbort(request?.signal)])
+        return page([{ info, parts: [reopened ? { ...part, text: "ABC" } as Part : part] }])
+      },
+    }, options)
+    let dispose: (() => void) | undefined
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      harness.dispose()
+      journal.advance()
+      reopened = true
+      let feed!: SessionFeed
+      dispose = createRoot((unmount) => {
+        feed = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
+        return unmount
+      })
+      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "A" })
+      expect(feed.status).toBe("loading")
+      expect(feed.preview).toBe(true)
+      await waitFor(() => harness.calls.messages.length === 2)
+      expect(harness.calls.changes.at(-1)?.after).toBe("-1")
+      harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "C"))
+      await flushTick()
+      // The B delta happened while this reader was unmounted. Applying C to the old
+      // cached A would protect an incorrect AC value from the authoritative snapshot.
+      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "A" })
+      release()
+      await waitFor(() => feed.status === "ready")
+      expect(feed.rows[0]?.parts[0]).toMatchObject({ text: "ABC" })
+      expect(feed.preview).toBe(false)
+      harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "D"))
+      await waitFor(() => (feed.rows[0]?.parts[0] as { text?: string })?.text === "ABCD")
+    } finally {
+      release()
+      dispose?.()
+      harness.dispose()
+    }
+  })
+
+  test("authoritative bootstrap removes a cached branch and caches no more than one 40-row display window", async () => {
+    const history = fullHistory()
+    let reopened = false
+    const fresh = [{ info: message("ses_feed", "msg_new_branch", "user", 500), parts: [] }]
+    const options: SessionFeedOptions = { cache: { server: "local", revision: 1 } }
+    const harness = setup({ messages: async () => page(reopened ? fresh : history) }, options)
+    let dispose: (() => void) | undefined
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      harness.dispose()
+      reopened = true
+      let feed!: SessionFeed
+      dispose = createRoot((unmount) => {
+        feed = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
+        return unmount
+      })
+      expect(feed.rows).toHaveLength(40)
+      expect(feed.rows.at(-1)?.info.id).toBe("msg_400")
+      expect(feed.more).toBe(true)
+      await waitFor(() => feed.status === "ready")
+      expect(feed.rows.map((row) => row.info.id)).toEqual(["msg_new_branch"])
+    } finally {
+      dispose?.()
+      harness.dispose()
+    }
+  })
+
+  test("a deleted session leaves no cached display window behind", async () => {
+    const options: SessionFeedOptions = { cache: { server: "local", revision: 1 } }
+    const harness = setup({ messages: async () => page(fullHistory().slice(-40)) }, options)
+    let dispose: (() => void) | undefined
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      harness.stream()!.push("/gui-v2/session-feed", event({
+        id: "deleted", type: "session.deleted", properties: { sessionID: "ses_feed" },
+      }))
+      await flushTick()
+      harness.dispose()
+      let feed!: SessionFeed
+      dispose = createRoot((unmount) => {
+        feed = createSessionFeed(harness.client, "/gui-v2/session-feed", "ses_feed", options)
+        return unmount
+      })
+      expect(feed.rows).toHaveLength(0)
+      expect(feed.preview).toBe(false)
+    } finally {
+      dispose?.()
+      harness.dispose()
+    }
+  })
+
   test("a buffered burst for other directories gives queued tasks a turn before it drains", async () => {
     const info = message("ses_feed", "msg_burst", "assistant", 1)
     const part = textPart("ses_feed", info.id, "prt_burst", "before")

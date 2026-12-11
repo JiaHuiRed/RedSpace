@@ -1,0 +1,82 @@
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { SessionFeedRow } from "./session-feed"
+
+export type SessionWindowScope = {
+  client: OpencodeClient
+  server: string
+  directory: string
+  sessionID: string
+  revision?: number
+  generation?: number
+}
+
+export type SessionWindowSnapshot = {
+  rows: SessionFeedRow[]
+  more: boolean
+  newer: boolean
+}
+
+// This is a disposable display preview, never a journal cursor or an authoritative baseline.
+// Bound retained object/string size before cloning, so a large tool result is not duplicated
+// just to find out that it exceeds the cache budget.
+function retainedBytes(value: unknown, limit: number) {
+  let bytes = 0
+  const seen = new WeakSet<object>()
+  const visit = (item: unknown, depth: number): boolean => {
+    if (typeof item === "string") bytes += item.length * 2 + 16
+    else if (item !== null && typeof item === "object") {
+      if (depth > 40 || seen.has(item)) return false
+      seen.add(item)
+      bytes += 64
+      for (const key in item) {
+        if (!Object.hasOwn(item, key)) continue
+        bytes += key.length * 2 + 16
+        if (bytes > limit || !visit((item as Record<string, unknown>)[key], depth + 1)) return false
+      }
+    } else bytes += 8
+    return bytes <= limit
+  }
+  return visit(value, 0) ? bytes : undefined
+}
+
+export function createSessionWindowCache(limits = { entries: 8, bytes: 8 * 1024 * 1024, entryBytes: 2 * 1024 * 1024 }) {
+  const entries: { scope: SessionWindowScope; value: SessionWindowSnapshot; bytes: number }[] = []
+  let bytes = 0
+  const same = (a: SessionWindowScope, b: SessionWindowScope) =>
+    a.client === b.client && a.server === b.server && a.directory === b.directory && a.sessionID === b.sessionID
+  const remove = (index: number) => {
+    if (index < 0) return
+    const [entry] = entries.splice(index, 1)
+    bytes -= entry!.bytes
+    return entry
+  }
+  const forget = (scope: SessionWindowScope) => {
+    remove(entries.findIndex((entry) => same(entry.scope, scope)))
+  }
+  return {
+    forget,
+    take(scope: SessionWindowScope) {
+      // Ownership transfers to the active reader; the cache keeps no mutable live store.
+      const entry = remove(entries.findIndex((entry) => same(entry.scope, scope)))
+      if (entry?.scope.revision !== scope.revision || entry?.scope.generation !== scope.generation) return
+      return entry?.value
+    },
+    put(scope: SessionWindowScope, value: SessionWindowSnapshot) {
+      forget(scope)
+      if (!value.rows.length) return
+      const size = retainedBytes(value, Math.min(limits.bytes, limits.entryBytes))
+      if (size === undefined) return
+      let copy: SessionWindowSnapshot
+      try {
+        copy = structuredClone(value)
+      } catch {
+        return
+      }
+      while (entries.length && (entries.length >= limits.entries || bytes + size > limits.bytes)) remove(0)
+      entries.push({ scope: { ...scope }, value: copy, bytes: size })
+      bytes += size
+    },
+  }
+}
+
+export const sessionWindowCache = createSessionWindowCache()

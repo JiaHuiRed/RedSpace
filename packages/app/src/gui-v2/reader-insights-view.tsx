@@ -82,7 +82,8 @@ export type ReaderCapsulesProps = {
   session?: Session
   busy?: boolean
   onConstruction?: () => void
-  renderReview?: () => JSX.Element
+  /** Mounted lazily once; the reader must release heavy content while active() is false. */
+  renderReview?: (active: () => boolean) => JSX.Element
   reviewRequest?: object
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
@@ -792,6 +793,13 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
   const [tab, setTab] = createSignal<CapsuleTab>("context")
   const [open, setOpen] = createSignal(wide())
+  const [reviewVisited, setReviewVisited] = createSignal(false)
+  const reviewActive = () => open() && tab() === "review"
+  createEffect(() => { if (reviewActive()) setReviewVisited(true) })
+  // Own the review component outside the conditional tab DOM. Closing the
+  // capsule releases its content via active(), while its bounded reading cache
+  // and selection survive both closing the capsule and visiting another tab.
+  const reviewContent = createMemo(() => reviewVisited() ? props.renderReview?.(reviewActive) : undefined)
   createEffect(on(() => props.reviewRequest, (request) => {
     if (!request) return
     setTab("review")
@@ -1172,7 +1180,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
           </Show>
         }
       >
-        {(render) => render()()}
+        {reviewContent()}
       </Show>
     </div>
   )
