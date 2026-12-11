@@ -107,7 +107,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
   cleanups.push(dispose)
 
   expect(toggle().getAttribute("aria-expanded")).toBe("false")
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  expect(document.querySelector('[data-component="project-panel-shell"]')).toBeNull()
   expect(requests).toHaveLength(0)
 
   toggle().click()
@@ -134,7 +134,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
   expect(document.querySelector('[data-slot="change-scope"]')).toBeNull()
 
   toggle().click()
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  expect(document.querySelector('[data-component="project-panel-shell"]')).toBeNull()
   expect(toggle().getAttribute("aria-expanded")).toBe("false")
 })
 
