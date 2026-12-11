@@ -115,7 +115,7 @@ export function backfillSessionCostCurrency(
   return { attributed: sessionIDs.length, unresolved }
 }
 
-// 261007 Red Legacy sessions are interpreted once; runtime identity never derives from client.
+// These client defaults and versions belong to Code; legacy Chat resolves its own archive.
 export function backfillSessionSoul(
   tx: TxOrDb,
   defaults: { tui?: string; desktop?: string },
@@ -130,6 +130,7 @@ export function backfillSessionSoul(
       soul_body_hash: SessionTable.soul_body_hash,
     })
     .from(SessionTable)
+    .where(eq(SessionTable.mode, "code"))
     .all()
   const byID = new Map(rows.map((row) => [row.id, row]))
   const resolved = new Map<SessionID, string>()

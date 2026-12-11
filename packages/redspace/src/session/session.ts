@@ -1112,33 +1112,27 @@ export const layer: Layer.Layer<
       const boundSoul = companion?.soulID ?? (mode === "chat" ? parent?.soul : undefined)
       if (mode === "chat" && input?.soul !== undefined && input.soul !== boundSoul)
         return yield* new InvalidCompanion({ companionID, message: "A Chat session keeps its companion's Soul" })
-      const available = yield* Effect.serviceOption(Soul.Service)
-      const soulSvc = Option.isSome(available)
-        ? available.value
-        : yield* Effect.gen(function* () {
-            return yield* Soul.Service
-          }).pipe(Effect.provide(Soul.defaultLayer))
-      let soul = parent?.soul
       let soulInfo: SoulInfo | undefined
-      if (!parent) {
-        const excluded =
-          mode === "code"
-            ? new Set((yield* companionProfiles()).map((profile) => profile.soulID))
-            : new Set<string>()
-        const requested = boundSoul ?? input?.soul ?? (yield* soulSvc.defaultForClient(flags.client))
-        soulInfo = requested && !excluded.has(requested) ? yield* soulSvc.get(requested) : undefined
-        if (!soulInfo && companion)
+      if (companion) {
+        soulInfo = yield* withCompanion(companion.id, (service) => service.getSoul(companion.id))
+        if (soulInfo?.id !== companion.soulID)
           return yield* new InvalidCompanion({
             companionID,
             message: `The companion's Soul is unavailable: ${companion.soulID}`,
           })
+      } else if (!parent) {
+        const available = yield* Effect.serviceOption(Soul.Service)
+        const soulSvc = Option.isSome(available)
+          ? available.value
+          : yield* Soul.Service.pipe(Effect.provide(Soul.defaultLayer))
+        const requested = input?.soul ?? (yield* soulSvc.defaultForClient(flags.client))
+        soulInfo = requested ? yield* soulSvc.get(requested) : undefined
         if (!soulInfo && input?.soul !== undefined)
           return yield* new InvalidSoul({ soul: input.soul, message: `Unknown or invalid soul: ${input.soul}` })
         if (!soulInfo) {
-          const first = (yield* soulSvc.list()).find((candidate) => !excluded.has(candidate.id))
+          const [first] = yield* soulSvc.list()
           soulInfo = first ? yield* soulSvc.get(first.id) : undefined
         }
-        soul = soulInfo?.id
       }
       const soulBodyHash =
         parent?.soulBodyHash ??
@@ -1154,7 +1148,7 @@ export const layer: Layer.Layer<
         model: input?.model,
         permission: input?.permission,
         workspaceID: input?.workspaceID ?? workspace,
-        soul,
+        soul: parent?.soul ?? soulInfo?.id,
         soulBodyHash,
         mode,
         companionID,
@@ -1598,24 +1592,22 @@ export const defaultLayer = layer.pipe(
 )
 
 const resolveCompanion = Effect.fn("Session.resolveCompanion")(function* (id: string) {
-  const available = yield* Effect.serviceOption(Companion.Service)
-  const profile = yield* (
-    Option.isSome(available)
-      ? available.value.get(id)
-      : Companion.Service.use((service) => service.get(id)).pipe(Effect.provide(Companion.defaultLayer))
-  ).pipe(Effect.mapError((error) => new InvalidCompanion({ companionID: id, message: error.message })))
+  const profile = yield* withCompanion(id, (service) => service.get(id))
   if (!profile) return yield* new InvalidCompanion({ companionID: id, message: `Unknown companion: ${id}` })
   return profile
 })
 
-const companionProfiles = Effect.fn("Session.companionProfiles")(function* () {
-  const available = yield* Effect.serviceOption(Companion.Service)
-  return yield* (
-    Option.isSome(available)
-      ? available.value.list()
-      : Companion.Service.use((service) => service.list()).pipe(Effect.provide(Companion.defaultLayer))
-  ).pipe(Effect.mapError((error) => new InvalidCompanion({ message: error.message })))
-})
+function withCompanion<A>(id: string, use: (service: Companion.Interface) => Effect.Effect<A, Companion.Error>) {
+  return Effect.gen(function* () {
+    const available = yield* Effect.serviceOption(Companion.Service)
+    const service = Option.isSome(available)
+      ? available.value
+      : yield* Companion.Service.pipe(Effect.provide(Companion.defaultLayer))
+    return yield* use(service).pipe(
+      Effect.mapError((error) => new InvalidCompanion({ companionID: id, message: error.message })),
+    )
+  })
+}
 
 const cancelBackgroundJobs = Effect.fn("Session.cancelBackgroundJobs")(function* (
   background: BackgroundJob.Interface,

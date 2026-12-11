@@ -71,6 +71,7 @@ export interface Interface {
   readonly issues: () => Effect.Effect<Issue[]>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   readonly details: (id: string) => Effect.Effect<Details | undefined>
+  readonly markdown: (id: string) => Effect.Effect<string | undefined>
   readonly defaultForClient: (client: string) => Effect.Effect<string>
   readonly create: (input: CreateInput) => Effect.Effect<Summary, SoulInvalidInput | SoulConflict | SoulIO>
   readonly update: (id: string, input: UpdateInput) => Effect.Effect<Details, SoulInvalidInput | SoulNotFound | SoulIO>
@@ -104,6 +105,11 @@ export const layer = Layer.effect(
       const found = scan(dir).items.find((item) => item.summary.id === id)
       if (!found) return undefined
       return { ...found.summary, path: found.path, content: found.content, sources: found.sources }
+    })
+
+    const markdown = Effect.fn("Soul.markdown")(function* (id: string) {
+      const dir = yield* directory
+      return scan(dir).items.find((item) => item.summary.id === id)?.raw
     })
 
     const defaultForClient = Effect.fn("Soul.defaultForClient")(function* (client: string) {
@@ -163,7 +169,7 @@ export const layer = Layer.effect(
       return saved
     })
 
-    return Service.of({ list, issues, get, details, defaultForClient, create, update })
+    return Service.of({ list, issues, get, details, markdown, defaultForClient, create, update })
   }),
 )
 
@@ -171,7 +177,7 @@ export const defaultLayer = layer
 
 // --- helpers：主流程在 layer 里，扫描细节都放这里 ---
 
-type Scanned = { summary: Summary; path: string; content: string; sources: Details["sources"] }
+type Scanned = { summary: Summary; path: string; raw: string; content: string; sources: Details["sources"] }
 
 function readSafe(file: string): string | undefined {
   try {
@@ -260,6 +266,7 @@ function scan(dir: string): { items: Scanned[]; issues: Issue[] } {
     items.push({
       summary,
       path: file,
+      raw,
       content: parsed.content.trim(),
       sources: {
         id: frontmatter(!!metadata),

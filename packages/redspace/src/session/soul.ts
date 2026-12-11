@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import * as Log from "@redcode-ai/core/util/log"
 import { MAX_SOUL_BYTES, type Info } from "@/soul/schema"
 import type { Interface as SoulService } from "@/soul"
+import type { Interface as CompanionService } from "@/companion/companion"
 import { PromptCaches } from "./prompt-caches"
 import { Database } from "@/storage/db"
 import { SessionTable, SoulVersionTable } from "./session.sql"
@@ -26,6 +27,7 @@ function boundedLabel(value: string | undefined) {
 
 export type Snapshot = {
   id: string
+  chat?: { companionID?: string }
   hash?: string
   info?: Info
   prompt?: string
@@ -79,14 +81,30 @@ export function render(info: Info) {
   }
 }
 
-export function sessionSoul(sessionID: string, soulID: string | undefined, souls: SoulService) {
+export function sessionSoul(
+  sessionID: string,
+  soulID: string | undefined,
+  souls: Pick<SoulService, "get">,
+  companions?: Pick<CompanionService, "getSoul">,
+) {
+  const lookup = Effect.fnUntraced(function* (id: string, chat: Snapshot["chat"]) {
+    if (!chat) return yield* souls.get(id)
+    if (!chat.companionID || !companions) return undefined
+    const owned = yield* companions.getSoul(chat.companionID).pipe(Effect.orElseSucceed(() => undefined))
+    return owned?.id === id ? owned : undefined
+  })
   return Effect.gen(function* () {
     let snapshot = PromptCaches.souls.get(sessionID)
     if (!snapshot) {
       const row = yield* Effect.sync(() =>
         Database.use((db) =>
           db
-            .select({ soul: SessionTable.soul, soul_body_hash: SessionTable.soul_body_hash })
+            .select({
+              soul: SessionTable.soul,
+              soul_body_hash: SessionTable.soul_body_hash,
+              mode: SessionTable.mode,
+              companionID: SessionTable.companion_id,
+            })
             .from(SessionTable)
             .where(sql`${SessionTable.id} = ${sessionID}`)
             .get(),
@@ -95,6 +113,7 @@ export function sessionSoul(sessionID: string, soulID: string | undefined, souls
       // 261008 Red 缓存可在调用方检查后回收，冷读必须以持久会话归属为准。
       const pinnedID = row ? row.soul ?? undefined : soulID
       const pinnedHash = row?.soul_body_hash ?? undefined
+      const chat = row?.mode === "chat" ? { companionID: row.companionID ?? undefined } : undefined
       const version = pinnedHash
         ? yield* Effect.sync(() =>
             Database.use((db) => db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, pinnedHash)).get()),
@@ -116,10 +135,16 @@ export function sessionSoul(sessionID: string, soulID: string | undefined, souls
           ? stored
           : undefined
       if (pinnedHash && !versionInfo) log.warn("pinned soul version is missing or invalid", { sessionID, soulID: pinnedID, hash: pinnedHash })
-      const info = versionInfo ?? (pinnedID ? yield* souls.get(pinnedID) : undefined)
-      const valid = info && Buffer.byteLength(info.content, "utf8") <= MAX_SOUL_BYTES ? info : undefined
+      const info = versionInfo ?? (pinnedID ? yield* lookup(pinnedID, chat) : undefined)
+      const valid =
+        info &&
+        Buffer.byteLength(info.content, "utf8") <= MAX_SOUL_BYTES &&
+        (!chat || !pinnedHash || versionInfo || hashSoul(info) === pinnedHash)
+          ? info
+          : undefined
       snapshot = {
         id: pinnedID ?? "",
+        chat,
         hash: pinnedHash,
         info: valid,
         prompt: valid
@@ -132,7 +157,7 @@ export function sessionSoul(sessionID: string, soulID: string | undefined, souls
         log.warn("pinned soul is missing or invalid", { sessionID, soulID: pinnedID })
         snapshot.missingWarned = true
       }
-    } else if (snapshot.id && !snapshot.missingWarned && !(yield* souls.get(snapshot.id))) {
+    } else if (snapshot.id && !snapshot.missingWarned && !(yield* lookup(snapshot.id, snapshot.chat))) {
       // Keep the original session snapshot: file removal warns, but never changes identity mid-session.
       log.warn("cached pinned soul file is missing or invalid", { sessionID, soulID: snapshot.id })
       snapshot.missingWarned = true

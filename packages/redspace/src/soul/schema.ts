@@ -49,5 +49,5 @@ export type Issue = {
 // 文件硬上限（设计 §24）：超限整份拒绝加载，不静默截断人格正文。
 export const MAX_SOUL_BYTES = 16 * 1024
 
-// id 稳定机器标识：lowercase [a-z0-9-_]，全局唯一（设计 §6）。
+// 稳定机器标识：lowercase [a-z0-9-_]，在 Code 或单个 Chat 伙伴的注册表内唯一。
 export const ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/

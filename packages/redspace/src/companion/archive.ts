@@ -252,7 +252,7 @@ export function activeFile(file: string) {
   if (!file.startsWith("workspace/")) return false
   const relative = file.slice("workspace/".length)
   return (
-    /^(SOUL|MEMORY|USER|IDENTITY|TOOLS|HEARTBEAT|DREAMS)\.md$/i.test(relative) ||
+    /^(MEMORY|USER|IDENTITY|TOOLS|HEARTBEAT|DREAMS)\.md$/i.test(relative) ||
     /^memory\/\d{4}-\d{2}-\d{2}[^/]*\.md$/.test(relative) ||
     /^\.learnings\/[^/]+\.md$/.test(relative) ||
     /^history\/openclaw-[a-f0-9]+\.md$/.test(relative) ||

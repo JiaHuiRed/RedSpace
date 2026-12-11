@@ -2379,7 +2379,7 @@ export const layer = Layer.effect(
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
             MessageV2.toModelMessagesEffect(modelHistory, model, evictionOptions),
-            sessionSoul(sessionID, soulID, souls),
+            sessionSoul(sessionID, soulID, souls, companions),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
               : personalChat

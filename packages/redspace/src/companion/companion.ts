@@ -49,6 +49,7 @@ export const directory = Context.Reference<string>("opencode/Companion.directory
 export interface Interface {
   readonly list: () => Effect.Effect<Info[], CompanionError>
   readonly get: (id: string) => Effect.Effect<Info | undefined, CompanionError>
+  readonly getSoul: (id: string) => Effect.Effect<Soul.Details | undefined, CompanionError>
   readonly initialize: () => Effect.Effect<InitializeResult, CompanionError>
   readonly create: (input?: CreateInput) => Effect.Effect<InitializeResult, CompanionError>
   readonly details: (id: string) => Effect.Effect<Details, CompanionError>
@@ -77,7 +78,9 @@ export const workspaceProfile = Effect.fn("Companion.workspaceProfile")(function
   return yield* (yield* Service).get(relative[0])
 })
 
+const OWNED_SOUL_VERSION = 2
 const Manifest = Schema.Struct({
+  version: Schema.optional(Schema.Literals([1, OWNED_SOUL_VERSION])),
   profile: Info,
   digest: Schema.String,
   historyDigest: Schema.optional(Schema.String),
@@ -117,10 +120,75 @@ export const layer = Layer.effect(
       return yield* io(async () => (await manifest(root, id))?.profile)
     })
 
+    const requireManifest = Effect.fn("Companion.requireManifest")(function* (root: string, id: string) {
+      const value = yield* io(() => manifest(root, id))
+      if (!value) return yield* new CompanionNotFound({ message: `Companion "${id}" was not found.` })
+      return value
+    })
+
     const requireProfile = Effect.fn("Companion.requireProfile")(function* (id: string) {
-      const profile = yield* get(id)
-      if (!profile) return yield* new CompanionNotFound({ message: `Companion "${id}" was not found.` })
-      return profile
+      return (yield* requireManifest(yield* directory, id)).profile
+    })
+
+    const ownedSoul = Effect.fn("Companion.ownedSoul")(function* (archive: string, soulID: string) {
+      if (!ID_PATTERN.test(soulID)) return undefined
+      const folder = path.join(archive, "souls")
+      const file = path.join(folder, `${soulID}.md`)
+      const present = yield* io(async () => {
+        const stat = await fs.lstat(file).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined
+          throw error
+        })
+        if (!stat) return false
+        if (!stat.isFile()) throw unavailableSoul(soulID)
+        await containedPath(archive, file)
+        return true
+      })
+      if (!present) return undefined
+      const soul = yield* souls.details(soulID).pipe(Effect.provideService(Soul.directory, folder))
+      if (!soul || path.relative(file, soul.path) !== "") return yield* unavailableSoul(soulID)
+      return soul
+    })
+
+    const getSoul = Effect.fn("Companion.getSoul")(function* (id: string) {
+      const root = yield* directory
+      const initial = yield* requireManifest(root, id)
+      const archive = yield* io(() => containedPath(root, path.join(root, id)))
+      if (initial.version === OWNED_SOUL_VERSION) return yield* ownedSoul(archive, initial.profile.soulID)
+
+      // Legacy profiles borrowed a registry Soul. Copy its active document once, retaining
+      // the previous id for pinned sessions. The source is not moved or reinterpreted.
+      return yield* Effect.acquireUseRelease(
+        io(() => Flock.acquire("profile", { dir: path.join(archive, ".locks"), timeoutMs: 10_000 })),
+        () =>
+          Effect.gen(function* () {
+            const current = yield* requireManifest(root, id)
+            const soulID = current.profile.soulID
+            let privateSoul = yield* ownedSoul(archive, soulID)
+            if (current.version === OWNED_SOUL_VERSION) return privateSoul
+            if (!privateSoul) {
+              const markdown = yield* souls.markdown(soulID)
+              if (markdown === undefined) return undefined
+              yield* io(async () => {
+                const folder = path.join(archive, "souls")
+                await fs.mkdir(folder, { recursive: true, mode: 0o700 })
+                await containedPath(archive, folder)
+                await AppFileSystem.writeFileAtomic(path.join(folder, `${soulID}.md`), markdown, 0o600)
+              })
+              privateSoul = yield* ownedSoul(archive, soulID)
+              if (!privateSoul) return yield* unavailableSoul(soulID)
+            }
+            yield* io(() =>
+              AppFileSystem.writeFileAtomic(
+                path.join(archive, "profile.json"),
+                JSON.stringify({ ...current.raw, version: OWNED_SOUL_VERSION }, null, 2),
+                0o600,
+              ),
+            )
+            return privateSoul
+          }),
+        (lease) => Effect.promise(() => lease[Symbol.asyncDispose]()),
+      )
     })
 
     const contextRevision = Effect.fn("Companion.contextRevision")(function* (id: string) {
@@ -165,8 +233,8 @@ export const layer = Layer.effect(
 
     const details = Effect.fn("Companion.details")(function* (id: string) {
       const profile = yield* requireProfile(id)
-      const soul = yield* souls.details(profile.soulID)
-      if (!soul) return yield* new CompanionIO({ message: `The companion's Soul is unavailable: ${profile.soulID}` })
+      const soul = yield* getSoul(id)
+      if (!soul) return yield* unavailableSoul(profile.soulID)
       const [user, identity, avatar] = yield* io(() =>
         Promise.all([
           profileText(profile.directory, "USER.md"),
@@ -233,7 +301,7 @@ export const layer = Layer.effect(
             path.join(staging, "profile.json"),
             JSON.stringify(
               {
-                version: 1,
+                version: OWNED_SOUL_VERSION,
                 profile,
                 digest: digest(INITIAL_SOUL),
                 ...(requestID === undefined ? {} : { createRequestID: requestID }),
@@ -246,7 +314,10 @@ export const layer = Layer.effect(
         })
         yield* souls
           .create({ id, name: profile.name, content: INITIAL_SOUL })
-          .pipe(Effect.mapError((error) => new CompanionIO({ message: error.message })))
+          .pipe(
+            Effect.provideService(Soul.directory, path.join(staging, "souls")),
+            Effect.mapError((error) => new CompanionIO({ message: error.message })),
+          )
         yield* io(() => AppFileSystem.renameWithRetry(staging, path.join(root, id)))
         return new InitializeResult({ profile, created: true })
       }).pipe(Effect.ensuring(io(() => fs.rm(staging, { recursive: true, force: true })).pipe(Effect.orDie)))
@@ -270,7 +341,7 @@ export const layer = Layer.effect(
     })
 
     const update = Effect.fn("Companion.update")(function* (id: string, input: UpdateInput) {
-      const original = yield* requireProfile(id)
+      yield* requireProfile(id)
       const dreamModel = input.dreamModel
       // A dream-only settings change lives in the dream-state database; rewriting profile.json (or
       // bumping contextRevision) would wake the prompt cache for nothing.
@@ -278,7 +349,7 @@ export const layer = Layer.effect(
         yield* Effect.try({ try: () => configureDream(id, dreamModel), catch: asError })
         return yield* details(id)
       }
-      const soul = input.name?.trim() === "" ? yield* souls.get(original.soulID) : undefined
+      const soul = input.name?.trim() === "" ? yield* getSoul(id) : undefined
       const root = yield* directory
       yield* io(async () => {
         validID(id)
@@ -379,11 +450,6 @@ export const layer = Layer.effect(
             return yield* new CompanionConflict({
               message: `At most ${Limits.companions} companions can be created. Existing companions were not changed.`,
             })
-          const existing = yield* souls.get(targetID)
-          if (existing && (existing.content.trim() !== prepared.content.trim() || existing.name !== prepared.name))
-            return yield* new CompanionConflict({
-              message: `Soul "${targetID}" already belongs to another identity. Choose a different companion id.`,
-            })
           const createdAt = yield* Clock.currentTimeMillis
           const staging = yield* io(async () => {
             await fs.mkdir(root, { recursive: true, mode: 0o700 })
@@ -415,7 +481,7 @@ export const layer = Layer.effect(
                 path.join(staging, "profile.json"),
                 JSON.stringify(
                   {
-                    version: 1,
+                    version: OWNED_SOUL_VERSION,
                     profile,
                     digest: archive.digest,
                     historyDigest: archive.historyDigest,
@@ -436,18 +502,16 @@ export const layer = Layer.effect(
                 { flag: "wx", mode: 0o600 },
               )
             })
-            if (!existing)
-              yield* souls
-                .create({ id: targetID, name: prepared.name, content: prepared.content })
-                .pipe(
-                  Effect.mapError((error) =>
-                    error._tag === "SoulConflict"
-                      ? new CompanionConflict({ message: error.message })
-                      : error._tag === "SoulInvalidInput"
-                        ? new CompanionInvalidInput({ message: error.message })
-                        : new CompanionIO({ message: error.message }),
-                  ),
-                )
+            yield* souls
+              .create({ id: targetID, name: prepared.name, content: prepared.content })
+              .pipe(
+                Effect.provideService(Soul.directory, path.join(staging, "souls")),
+                Effect.mapError((error) =>
+                  error._tag === "SoulInvalidInput"
+                    ? new CompanionInvalidInput({ message: error.message })
+                    : new CompanionIO({ message: error.message }),
+                ),
+              )
             yield* io(() => AppFileSystem.renameWithRetry(staging, path.join(root, targetID)))
             return new ImportResult({ profile, imported: true, coverage: archive.coverage })
           }).pipe(
@@ -838,6 +902,7 @@ export const layer = Layer.effect(
     return Service.of({
       list,
       get,
+      getSoul,
       initialize,
       create,
       details,
@@ -857,6 +922,10 @@ export const layer = Layer.effect(
 
 export const defaultLayer = layer.pipe(Layer.provide(Soul.defaultLayer))
 export const { runPromise } = makeRuntime(Service, defaultLayer)
+
+function unavailableSoul(id: string) {
+  return new CompanionIO({ message: `The companion's Soul is unavailable: ${id}` })
+}
 
 function asError(error: unknown): CompanionError {
   if (
@@ -941,9 +1010,9 @@ async function manifest(root: string, id: string) {
   const stored = await readJSON(path.join(root, id, "profile.json"))
   if (stored === undefined) return undefined
   const result = Schema.decodeUnknownSync(Manifest)(stored)
-  // 261120 Red soulID 不要求与档案同名：native create / import 建同名 soul，但迁移场景允许
-  // 档案绑定存量 Soul（如 openclaw 迁入的 qiuqiu.md）；指向缺失的 soul 由 details() 显式报
-  // "Soul is unavailable"，不在这里静默跳过。决策见
+  // Legacy binding ids are retained even when different from the companion id: saved sessions
+  // are pinned to them. Soul availability is checked by the identity consumer, not the roster.
+  // Decision:
   // docs/notes/implemented/architecture/2026-11-20-companion-soulid-binding.md
   if (result.profile.id !== id) throw new CompanionIO({ message: `Companion "${id}" has an inconsistent profile identity.` })
   // Resolve the private workspace from the current home so moving the profile directory remains possible.
@@ -968,7 +1037,7 @@ function identityOf(raw: Record<string, unknown>, profile: Info) {
 // and docs/notes/implemented/feature/2026-11-19-companion-transcode-avatar.md
 async function appendHistory(root: string, id: string, archive: Archive) {
   const target = path.join(root, id)
-  await using lease = await Flock.acquire("history-import", { dir: path.join(target, ".locks"), timeoutMs: 10_000 })
+  await using lease = await Flock.acquire("profile", { dir: path.join(target, ".locks"), timeoutMs: 10_000 })
   const previous = (await manifest(root, id))!
   if (previous.digest !== archive.digest)
     throw new CompanionConflict({

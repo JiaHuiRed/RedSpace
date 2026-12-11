@@ -142,19 +142,13 @@ export const {
         sdk.client.soul.list({ throwOnError: true }),
         sdk.client.soul.default({ client: "tui" }, { throwOnError: true }),
         sdk.client.soul.issues({ throwOnError: true }),
-        // 261120 Red companion.list 只用于排除已绑定 Chat 伙伴的 Soul。后端单个伙伴档案
-        // 损坏就会让它整体返回 500，降级为空绑定集后 Soul 注册表仍能正常展示与选择。
-        sdk.client.companion.list({ throwOnError: true }).catch(() => ({ data: [] as CompanionInfo[] })),
       ])
-        .then(([list, fallback, issues, companions]) => {
-          const bound = new Set(companions.data.map((profile) => profile.soulID))
-          const eligible = list.data.filter((item) => !bound.has(item.id))
-          setSouls(eligible)
-          setServerDefault({ id: eligible.find((item) => item.id === fallback.data.id)?.id ?? eligible[0]?.id })
+        .then(([list, fallback, issues]) => {
+          setSouls(list.data)
+          setServerDefault({ id: list.data.find((item) => item.id === fallback.data.id)?.id ?? list.data[0]?.id })
           setSoulState("ready", true)
           const saved = kv.get("tui.lastSoul")
-          if (typeof saved === "string" && bound.has(saved)) kv.set("tui.lastSoul", undefined)
-          else if (typeof saved === "string" && !list.data.some((item) => item.id === saved)) {
+          if (typeof saved === "string" && !list.data.some((item) => item.id === saved)) {
             toast.show({
               variant: "warning",
               message: `Saved Soul not found: ${saved}. Choose /soul to select one.`,
@@ -270,11 +264,7 @@ export const {
           setState({ ready: true, error: "" })
         },
         label(id?: string, soulID?: string, fallback?: string) {
-          return companionLabel(
-            state.profiles.find((profile) => profile.id === id),
-            soul.label(soulID),
-            fallback ?? id,
-          )
+          return companionLabel(state.profiles.find((profile) => profile.id === id), soulID, fallback ?? id)
         },
       }
     })
