@@ -41,6 +41,12 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 
     await input.fill("保留这一份会话草稿")
     await expect.poll(() => body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(160)
 
+    const transcript = page.locator('[data-component="session-reader"] [data-slot="viewport"]')
+    const latest = page.locator('[data-component="session-reader"] [data-slot="latest"]')
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(700)
+    await transcript.evaluate((el) => { el.scrollTop -= 600 })
+    await expect(latest).toBeEnabled()
+
     await card.getByRole("radio", { name: /^格式 12/ }).click()
     await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     expect(await controls.evaluate((el) => el.scrollTop)).toBe(0)
@@ -49,6 +55,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 
     await expect(card).toContainText("下一步按哪个用例验收？")
     await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0)
     await expect(reply).toBeInViewport({ ratio: 1 })
+    await expect(latest).toBeEnabled()
     await expect(reply).toBeDisabled()
     await card.getByRole("radio", { name: /^用例 1 / }).click()
     await expect(reply).toBeEnabled()
@@ -56,6 +63,8 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 
     await reply.click()
     await expect(card).toHaveCount(0)
     expect(replies).toEqual([{ answers: [["格式 12"], ["用例 1"]] }])
+    await expect(latest).toBeDisabled()
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
     await expect(input).toHaveValue("保留这一份会话草稿")
   })
 }

@@ -41,6 +41,8 @@ export type SessionControlsProps = {
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
   onStoppingChange?: (stopping: boolean) => void
+  // 只由本视图明确提交并确认的权限或提问答复触发，不由旁路 SSE 触发。
+  onRequestResolved?: () => void
   interrupting?: boolean
   stopTarget?: HTMLElement
 }
@@ -470,11 +472,14 @@ export function SessionControls(props: SessionControlsProps) {
     } catch {
       if (!current(identity)) return
       // 事件已确认完成时，HTTP 失败只是响应丢失，不再把已结束的请求留在界面上。
-      if (settled.has(requestID)) return
-      setRequestError(requestID, sessionControlsT(errorKey))
+      if (!settled.has(requestID)) {
+        setRequestError(requestID, sessionControlsT(errorKey))
+        return
+      }
     } finally {
       if (!disposed) markResponding(requestID, false)
     }
+    if (current(identity)) props.onRequestResolved?.()
   }
 
   function decidePermission(request: PermissionRequest, reply: PermissionReply) {

@@ -1499,7 +1499,9 @@ export function SessionReader(props: SessionReaderProps) {
     if (bucket) {
       writeDraftSession(bucket, undefined)
       writeDraftSoul(bucket, undefined)
-      writeDraftIdentity(bucket, undefined)
+      // 执行模式是当前工作区的选择，新会话不应随旧草稿清掉它。
+      const lastAgent = props.mode === "code" ? readDraftIdentity(bucket)?.agent : undefined
+      writeDraftIdentity(bucket, lastAgent ? { agent: lastAgent } : undefined)
       writeDraftWorktree(bucket, undefined)
       notifyDraftChange(bucket)
     }
@@ -1964,6 +1966,12 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.focus({ preventScroll: true })
   }
 
+  // 主动开启新一轮时离开历史；只补充正在执行的这一轮时，尊重当前阅读位置。
+  function followSubmission(leaveHistory: boolean) {
+    if (liveSessionID && leaveHistory && !stick) void jumpLatest()
+    keepFollowingOnSend()
+  }
+
   async function sendDirect(
     input: { kind: "shell"; text: string } | { kind: "command"; text: string; name: string; args: string },
   ) {
@@ -1979,6 +1987,7 @@ export function SessionReader(props: SessionReaderProps) {
     // shell 与 command 都要求具体 agent；未选时用与 V1 相同的默认入口。
     const agentName = agent() ?? "build"
     const original = input.kind === "shell" ? `!${input.text}` : input.text
+    followSubmission(true)
     const version = takeDraft()
     setSendError(null)
     inFlight = true
@@ -2084,9 +2093,7 @@ export function SessionReader(props: SessionReaderProps) {
     const wasReverted = !!revertPoint()
     // 先清附件槽再写未确认槽：Web 附件的 data URL 同源复制两份会翻倍占 localStorage，
     // 而 attempt 已在内存里握着正文，清空附件槽不影响本次发送。
-    // 空闲时主动发起新一轮意味着离开历史；运行中补充仍尊重当前阅读位置。
-    if (liveSessionID && !running() && !stick) void jumpLatest()
-    keepFollowingOnSend()
+    followSubmission(interrupt || !running())
     const version = takeDraft()
     const pending: UnconfirmedSend = { ...attempt, status: "pending" }
     const persisted = writeUnconfirmed(unconfirmedKey, pending)
@@ -2629,6 +2636,9 @@ export function SessionReader(props: SessionReaderProps) {
           feed={feed}
           onRunningChange={setRunning}
           onStoppingChange={setStopping}
+          onRequestResolved={() => {
+            if (props.desktop?.displayActive !== false) void jumpLatest()
+          }}
           interrupting={interrupting()}
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />

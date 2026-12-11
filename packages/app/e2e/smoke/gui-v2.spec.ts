@@ -229,6 +229,14 @@ test("a project draft creates only on its first send and then joins the recent l
     time: createdAt,
   }
   await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/agent"), (route) =>
+    route.fulfill({
+      json: [
+        { name: "redmind", mode: "primary" },
+        { name: "plan", displayName: "Plan", mode: "primary" },
+      ],
+    }),
+  )
   let serverSessions = [...fixture.sessions]
   const creates: { body: unknown; directory: string | null }[] = []
   const prompts: { body: { parts?: Array<{ type?: string; text?: string }> }; directory: string | null }[] = []
@@ -288,6 +296,9 @@ test("a project draft creates only on its first send and then joins the recent l
   expect(creates).toEqual([])
   expect(prompts).toEqual([])
 
+  await page.locator('[data-action="choose-agent"]').click()
+  await page.locator('[data-agent-id="plan"]').click()
+  await expect(page.locator('[data-action="choose-agent"]')).toHaveText("Plan")
   const text = "first message\nsecond line"
   await draft.fill(text)
   await page.locator('[data-action="send-message"]').click()
@@ -296,6 +307,7 @@ test("a project draft creates only on its first send and then joins the recent l
   expect(creates[0]?.directory).toBe(fixture.directory)
   expect(creates[0]?.body).toMatchObject({ mode: "code" })
   expect(prompts[0]?.directory).toBe(fixture.directory)
+  expect(prompts[0]?.body).toMatchObject({ agent: "plan" })
   expect(prompts[0]?.body.parts?.filter((part) => part.type === "text").map((part) => part.text)).toEqual([text])
   await draft.fill("keep typing")
   await draft.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 3))
@@ -315,6 +327,11 @@ test("a project draft creates only on its first send and then joins the recent l
   expect(listReads.some((url) => url.searchParams.get("scope") === "project")).toBe(true)
   await row.click()
   await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/${created.id}$`))
+  await button.click()
+  await expect(page).toHaveURL(new RegExp(`#code/${fixture.project.id}/new$`))
+  // 上一条首发已确认；空白新稿沿用同一目录的执行模式。
+  await expect(page.locator('[data-action="choose-agent"]')).toHaveAttribute("aria-label", /plan/i)
+  await expect(draft).toHaveValue("")
 })
 
 test("a companion draft creates its Chat session in the companion workspace on first send", async ({ page }) => {

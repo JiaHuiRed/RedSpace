@@ -281,7 +281,11 @@ function createClient(
 function mount(
   client: OpencodeClient,
   feed: SessionFeed,
-  options: { sessionID?: string; onRunningChange?: (running: boolean) => void } = {},
+  options: {
+    sessionID?: string
+    onRunningChange?: (running: boolean) => void
+    onRequestResolved?: () => void
+  } = {},
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -294,6 +298,7 @@ function mount(
         sessionID={options.sessionID ?? sessionID}
         feed={feed}
         onRunningChange={options.onRunningChange}
+        onRequestResolved={options.onRequestResolved}
       />
     ),
     root,
@@ -406,7 +411,8 @@ test("permission once/always/reject map to the server reply and a failure needs 
     if (params.requestID === "per_fail" && fail) throw new Error("network")
     return { data: true }
   }
-  const view = mount(harness.client, feed.feed)
+  let resolved = 0
+  const view = mount(harness.client, feed.feed, { onRequestResolved: () => resolved++ })
   try {
     await waitFor(() => !!card(view.root, "permission", "per_once"), "permissions")
 
@@ -429,6 +435,7 @@ test("permission once/always/reject map to the server reply and a failure needs 
     await tick(120)
     expect(harness.calls.permissionReply.filter((call) => call.requestID === "per_fail")).toHaveLength(1)
     expect(card(view.root, "permission", "per_fail")).not.toBeNull()
+    expect(resolved).toBe(3)
 
     // 只有用户再次点击才重试。
     fail = false
@@ -438,6 +445,7 @@ test("permission once/always/reject map to the server reply and a failure needs 
       "explicit retry",
     )
     await waitFor(() => !card(view.root, "permission", "per_fail"), "failure cleared")
+    expect(resolved).toBe(4)
   } finally {
     view.dispose()
   }

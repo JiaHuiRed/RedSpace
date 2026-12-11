@@ -25,6 +25,24 @@ import "./session-model.css"
 
 export type ModelSelection = { providerID: string; modelID: string }
 type CatalogModel = PickerModel & { variants: string[] }
+const modelKey = (model: ModelSelection) => JSON.stringify([model.providerID, model.modelID])
+const MODEL_EFFORT_LIMIT = 100
+
+function readModelEfforts(key: string | undefined) {
+  if (!key) return
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
+    if (!Array.isArray(raw)) return
+    return new Map<string, string>(
+      raw.slice(-MODEL_EFFORT_LIMIT).filter(
+        (item): item is [string, string] =>
+          Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "string",
+      ),
+    )
+  } catch {
+    return
+  }
+}
 
 function pickerLayer(load?: () => void) {
   const [open, setOpen] = createSignal(false)
@@ -89,6 +107,10 @@ export function SessionModelPicker(props: {
   feed?: SessionFeed
 }) {
   const recentKey = props.serverKey && `RedCode.gui-v2.models.recent:${props.serverKey}`
+  const effortKey = props.restoreRecent && props.serverKey
+    ? `RedCode.gui-v2.models.effort.v1:${props.serverKey}`
+    : undefined
+  const efforts = readModelEfforts(effortKey) ?? new Map<string, string>()
   const [state, setState] = createStore<{
     status: "idle" | "loading" | "ready" | "error"
     providers: PickerProvider[]
@@ -153,13 +175,24 @@ export function SessionModelPicker(props: {
     latest: sessionModelT("tag.latest"),
   })
 
+  function restoreEffort(model: ModelSelection, current?: string, initial?: string) {
+    const supported = state.models.find((item) => item.providerID === model.providerID && item.id === model.modelID)
+    if (!supported) return
+    return [current, efforts.get(modelKey(model)), initial].find(
+      (value) => value === "default" || (value !== undefined && supported.variants.includes(value)),
+    )
+  }
+
   function select(model: ModelSelection | undefined) {
     const kept =
       model !== undefined &&
       props.initialModel !== undefined &&
       model.providerID === props.initialModel.providerID &&
       model.modelID === props.initialModel.modelID
-    const variant = kept ? props.initialVariant : undefined
+    const current = model?.providerID === state.model?.providerID && model?.modelID === state.model?.modelID
+    const variant = props.restoreRecent && model
+      ? restoreEffort(model, current ? state.variant : undefined, kept ? props.initialVariant : undefined)
+      : kept ? props.initialVariant : undefined
     setState({ model: model && { ...model }, variant })
     if (model && recentKey) {
       const next = recordRecentModel(state.recent, model)
@@ -177,6 +210,17 @@ export function SessionModelPicker(props: {
   function setEffort(value: string) {
     if (!state.model) return
     setState("variant", value)
+    if (props.restoreRecent) {
+      const key = modelKey(state.model)
+      efforts.delete(key)
+      efforts.set(key, value)
+      if (efforts.size > MODEL_EFFORT_LIMIT) efforts.delete(efforts.keys().next().value!)
+      try {
+        if (effortKey) localStorage.setItem(effortKey, JSON.stringify([...efforts]))
+      } catch {
+        // Keep this pick for the rest of the draft even if local storage is unavailable.
+      }
+    }
     props.onSelect({ ...state.model }, value)
   }
 
@@ -226,8 +270,15 @@ export function SessionModelPicker(props: {
         const initial = models.find((model) => data.default?.[model.providerID] === model.id) ?? models[0]
         const model = recent ?? (initial && { providerID: initial.providerID, modelID: initial.id })
         if (model) {
-          setState({ model, variant: undefined })
-          props.onSelect(model, undefined, false)
+          const variant = restoreEffort(model)
+          setState({ model, variant })
+          props.onSelect(model, variant, false)
+        }
+      } else if (props.restoreRecent && state.model && state.variant === undefined) {
+        const variant = restoreEffort(state.model)
+        if (variant !== undefined) {
+          setState("variant", variant)
+          props.onSelect({ ...state.model }, variant, false)
         }
       }
     } catch {
@@ -274,7 +325,9 @@ export function SessionModelPicker(props: {
   }
 
   onMount(() => {
-    if (props.restoreRecent && !state.model) void load()
+    if (props.restoreRecent && (!state.model || (state.variant === undefined && efforts.has(modelKey(state.model))))) {
+      void load()
+    }
     const onCatalogChanged = () => invalidateCatalog()
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
     onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))

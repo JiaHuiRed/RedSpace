@@ -326,7 +326,10 @@ export function WorkbenchHome(props: {
                     data-home-project-id={item.id}
                     aria-pressed={item.id === project()?.id}
                     data-v2-tooltip={item.directory}
-                    onClick={() => void choose(item)}
+                    onClick={() => {
+                      if (item.id === project()?.id) close(true)
+                      else void choose(item)
+                    }}
                   >
                     <span class="workbench-project-row-icon" aria-hidden="true"><Icon name="folder" /></span>
                     <span class="workbench-project-row-label">
