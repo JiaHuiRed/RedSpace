@@ -175,7 +175,8 @@ export default function OfficePreview(props: Props) {
           loadWorkspaceCatalog(sdk, controller.signal).catch(() => undefined),
         ])
         if (!owns()) return
-        const roster = profiles && souls ? officeDesks(codeSoulRoster(souls, new Set(profiles.map((p) => p.soulID)))) : undefined
+        // `soul.list` is the Code roster; companion profiles only add Chat scopes.
+        const roster = souls ? officeDesks(codeSoulRoster(souls)) : undefined
         const code = catalog
           ? codeScopes(catalog, catalog.some((entry) => entry.id === current?.id) ? current : undefined)
           : [...new Map([...data().scopes.filter((scope) => !scope.chat), ...codeScopes([], current)]

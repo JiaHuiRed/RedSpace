@@ -4,7 +4,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { resolveSoulAvatar } from "@/utils/soul-avatar"
+import { claimChatAvatar, resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
 import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js"
 import {
@@ -273,6 +273,12 @@ function SettingsBridge() {
       return true
     }
     workspaceSettingsActions.soulAvatar = (id) => settings.personalization.soulAvatar(id)
+    // 等设置与媒体都完成水合再建键，避免异步加载把刚写的显式值冲掉；就绪状态变化会让
+    // 在响应式作用域里调用它的效果重新执行。
+    workspaceSettingsActions.claimChatAvatar = (companionID, legacySoulID) => {
+      if (!settings.ready() || !settings.mediaReady()) return
+      claimChatAvatar(settings.personalization, companionID, legacySoulID)
+    }
     workspaceSettingsActions.setLastSoul = settings.personalization.setLastSoul
     workspaceSettingsActions.setChatBackground = (value) => settings.appearance.setChatBackground(value)
     workspaceSettingsActions.setHomeBackground = (value) => settings.appearance.setHomeBackground(value)
@@ -297,6 +303,7 @@ function SettingsBridge() {
     workspaceSettingsActions.setAvatar = () => {}
     workspaceSettingsActions.setSoulAvatar = () => false
     workspaceSettingsActions.soulAvatar = () => ""
+    workspaceSettingsActions.claimChatAvatar = () => {}
     workspaceSettingsActions.setLastSoul = () => {}
     setWorkspaceLastSoul(undefined)
     workspaceSettingsActions.setChatBackground = () => {}

@@ -37,6 +37,8 @@ type WorkspaceSettingsActions = {
   setSoulAvatar: (id: string, value: string) => boolean
   // Local avatar image for a soul, or "" when none is set on this machine.
   soulAvatar: (id: string | undefined) => string
+  // Chat 头像建键时把旧 soulID 键下的当前值快照进来（只建一次）；设置桥未挂载时不动作。
+  claimChatAvatar: (companionID: string, legacySoulID: string | undefined) => void
   setLastSoul: (id: string) => void
   setChatBackground: (value: string) => void
   setHomeBackground: (value: string) => void
@@ -54,6 +56,7 @@ export const workspaceSettingsActions: WorkspaceSettingsActions = {
   setAvatar: () => {},
   setSoulAvatar: () => false,
   soulAvatar: () => "",
+  claimChatAvatar: () => {},
   setLastSoul: () => {},
   setChatBackground: () => {},
   setHomeBackground: () => {},

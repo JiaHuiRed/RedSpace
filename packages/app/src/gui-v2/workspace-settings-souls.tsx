@@ -73,7 +73,7 @@ export function SettingsSouls(props: { client: OpencodeClient }) {
   )
 }
 
-// A failed companion lookup can't establish which Souls are Code-eligible.
+// `soul.list` is the Code roster; a companion lookup never decides these cards.
 export function SettingsCodePartners(props: { client: OpencodeClient }) {
   const [roster, { refetch }] = createResource(
     () => {
@@ -82,8 +82,7 @@ export function SettingsCodePartners(props: { client: OpencodeClient }) {
     },
     async ({ roster }) => {
       try {
-        const [souls, bound] = await Promise.all([roster.souls.read(), roster.companions.read()])
-        return { status: "ready", entries: codeSoulRoster(souls, bound) } as const
+        return { status: "ready", entries: codeSoulRoster(await roster.souls.read()) } as const
       } catch {
         return { status: "error" } as const
       }

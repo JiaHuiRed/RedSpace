@@ -3,6 +3,7 @@ import { createEffect, createMemo, untrack } from "solid-js"
 import { createSimpleContext } from "@redcode-ai/ui/context"
 import { Persist, persisted } from "@/utils/persist"
 import { resolvePetBehavior, resolvePetPosition, type PetBehavior } from "@redcode-ai/ui/pet-lines"
+import { isSoulAvatarKey } from "@/utils/soul-avatar"
 
 export interface NotificationSettings {
   agent: boolean
@@ -494,7 +495,7 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
           return id !== undefined && Object.hasOwn(media.soulAvatars ?? {}, id)
         },
         setSoulAvatar(id: string, value: string) {
-          if (!/^[a-z0-9][a-z0-9_-]*$/.test(id) || ["__proto__", "constructor", "prototype"].includes(id))
+          if (!isSoulAvatarKey(id) || ["__proto__", "constructor", "prototype"].includes(id))
             throw new Error("Invalid Soul avatar ID")
           if (value && (!/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(value) || value.length > 256 * 1024))
             throw new Error("Invalid Soul avatar image")

@@ -1,11 +1,12 @@
 // Chat 伙伴和 Code 搭档共用卡片与本机头像设置，数据读取由各自的适配器负责。
-import { createResource, createSignal, Show } from "solid-js"
+import { createEffect, createResource, createSignal, Show } from "solid-js"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { getDirectory } from "@redcode-ai/core/util/path"
+import { getDirectory, getFilename } from "@redcode-ai/core/util/path"
 import { useSettings } from "@/context/settings"
-import { resolveSoulAvatar } from "@/utils/soul-avatar"
+import { chatAvatarKey, resolveSoulAvatar } from "@/utils/soul-avatar"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
 import { companionActionsT } from "./companion-actions.strings"
+import { workspaceSettingsActions } from "./workspace-settings-state"
 import { t } from "./strings"
 import type { SessionSoulSummary } from "./session-soul"
 import type { WorkspaceEntry } from "./workspace-sessions"
@@ -47,13 +48,15 @@ export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceE
     () => ready()?.paths?.soul,
     (path) =>
       props.client.file
-        .read({ path }, { throwOnError: true })
+        .read({ directory: getDirectory(path), path: getFilename(path) }, { throwOnError: true })
         .then((result) => (result.data?.type === "text" ? result.data.content : ""))
         .catch(() => ""),
   )
   const intro = () => {
     const lines = (soulText() ?? "").split(/\r?\n/)
+    const end = lines[0]?.trim() === "---" ? lines.findIndex((line, index) => index > 0 && line.trim() === "---") : -1
     const body = lines
+      .slice(end + 1)
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith("#") && !line.startsWith("---") && !line.startsWith("```"))
       .join(" ")
@@ -69,7 +72,11 @@ export function CompanionCard(props: { client: OpencodeClient; entry: WorkspaceE
       importedAvatar={ready()?.avatar}
       loadFailed={details()?.status === "error"}
       onRetry={() => void refetch()}
-      onOpen={() => openFolder(props.entry.directory)}
+      onOpen={async () => {
+        const detail =
+          ready() ?? (await props.client.companion.get({ id: props.entry.id }, { throwOnError: true })).data
+        await openFolder(getDirectory(detail?.paths.soul))
+      }}
       onOpenChat={props.onOpenChat}
     />
   )
@@ -108,8 +115,13 @@ function SoulCard(props: {
   const [busy, setBusy] = createSignal(false)
   const [opening, setOpening] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  // Chat 卡片的 id 是伙伴 ID，头像覆盖走 chat:<id>；Code 卡片继续按 Soul ID。
+  const avatarKey = () => (props.soul ? props.soulID : chatAvatarKey(props.id))
+  createEffect(() => {
+    if (!props.soul) workspaceSettingsActions.claimChatAvatar(props.id, props.soulID)
+  })
   const resolved = () =>
-    resolveSoulAvatar(props.soulID, props.soul, settings.personalization.soulAvatar).src || props.importedAvatar
+    resolveSoulAvatar(avatarKey(), props.soul, settings.personalization.soulAvatar).src || props.importedAvatar
 
   async function open() {
     if (opening()) return
@@ -133,9 +145,9 @@ function SoulCard(props: {
     setError(undefined)
     try {
       const image = await prepareSoulAvatar(file)
-      const soulID = props.soulID
-      if (!soulID) throw new Error("missing soul")
-      settings.personalization.setSoulAvatar(soulID, image)
+      const key = avatarKey()
+      if (!key) throw new Error("missing avatar key")
+      settings.personalization.setSoulAvatar(key, image)
     } catch {
       setError(t("companion.avatar.failed"))
     } finally {
@@ -144,16 +156,16 @@ function SoulCard(props: {
   }
 
   // Remove only this Soul's override; an imported image or shared key remains a fallback.
-  const removable = () => !!settings.personalization.soulAvatar(props.soulID)
+  const removable = () => !!settings.personalization.soulAvatar(avatarKey())
 
   async function removeAvatar() {
     if (busy()) return
-    const soulID = props.soulID
-    if (!soulID) return
+    const key = avatarKey()
+    if (!key) return
     setBusy(true)
     setError(undefined)
     try {
-      settings.personalization.setSoulAvatar(soulID, "")
+      settings.personalization.setSoulAvatar(key, "")
     } catch {
       setError(companionActionsT("avatar.remove.failed"))
     } finally {
@@ -174,7 +186,7 @@ function SoulCard(props: {
         data-empty={resolved() ? undefined : ""}
         aria-label={t("companion.avatar")}
         data-v2-tooltip={t("companion.avatar")}
-        disabled={busy() || !props.soulID}
+        disabled={busy() || !avatarKey()}
         onClick={() => avatarInput?.click()}
       >
         <Show when={resolved()} fallback={<span aria-hidden="true">{initial(props.title)}</span>}>

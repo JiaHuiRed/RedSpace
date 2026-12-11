@@ -1,7 +1,9 @@
 import type { OpencodeClient, SoulListResponse } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 
-export type SoulRosterClient = Pick<OpencodeClient, "soul" | "companion">
+// `soul.list` is the Code roster. Companion Souls live in their own archive, so
+// no companion lookup participates in this cache or its invalidation.
+export type SoulRosterClient = Pick<OpencodeClient, "soul">
 
 // Pickers can be rebuilt on every draft switch. Keep only connection-wide
 // metadata here, never which Soul a draft or a session picked.
@@ -44,18 +46,11 @@ function createRoster(client: SoulRosterClient) {
     if (!Array.isArray(data)) throw new Error("Missing Soul list")
     return data
   })
-  const companions = cachedList(async (): Promise<ReadonlySet<string>> => {
-    const { data } = await client.companion.list({ throwOnError: true })
-    if (!Array.isArray(data)) throw new Error("Missing companion list")
-    return new Set(data.map((profile) => profile.soulID))
-  })
   return {
     souls,
-    companions,
     revision,
     invalidate() {
       souls.invalidate()
-      companions.invalidate()
       setRevision((value) => value + 1)
     },
   }

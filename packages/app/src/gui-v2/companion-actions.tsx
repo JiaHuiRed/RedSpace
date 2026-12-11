@@ -1,8 +1,8 @@
-// Chat 侧的伙伴动作：新建伙伴、改名字、备注与引导状态。人设正文仍由伙伴工作区里的文件承载。
+// Chat 侧的伙伴动作：新建伙伴、改名字、备注与引导状态。人设正文由伙伴档案里的 Soul 文件承载。
 import { createEffect, createResource, createSignal, createUniqueId, onCleanup, Show } from "solid-js"
 import type { CompanionInfo, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { workspaceAssistant } from "./workspace-settings-profile"
-import { soulRoster } from "./soul-roster"
+import { chatAvatarKey } from "@/utils/soul-avatar"
 import { prepareSoulAvatar } from "@/utils/soul-avatar-image"
 import { composeCompanionUser, splitCompanionUser } from "@/utils/companion-profile"
 import { introductionState, type IntroductionState } from "@/utils/companion-workspace"
@@ -40,7 +40,6 @@ export function CompanionCreate(props: {
       )
       const profile = data?.profile
       if (!profile?.id || !profile.directory) throw new Error(t("companion.create.failed"))
-      soulRoster(client).invalidate()
       if (active) props.onCreated(profile)
     } catch {
       if (active) props.onError(t("companion.create.failed"))
@@ -68,7 +67,14 @@ export function CompanionAvatar(props: {
   soulID?: string
   name: string
 }) {
-  const local = () => workspaceAssistant(props.soulID).src
+  // Chat 头像只认 chat:<companionID>，不再按拆分后可能与 Code Soul 撞车的 soulID 读覆盖。
+  const local = () => workspaceAssistant(chatAvatarKey(props.companionID)).src
+  // 旧版本按 soulID 存 Chat 头像；建 Chat 键时快照一次，之后不再读旧键。
+  createEffect(() => {
+    // 与显示同源读一次解析器：设置桥挂载后重新尝试建键。
+    workspaceAssistant(chatAvatarKey(props.companionID))
+    workspaceSettingsActions.claimChatAvatar(props.companionID, props.soulID)
+  })
   const [imported] = createResource(
     () => !local() && props.client && { client: props.client, id: props.companionID },
     async ({ client, id }) => {
@@ -87,7 +93,6 @@ export function CompanionAvatar(props: {
 }
 
 type MenuProfile = {
-  soulID: string
   introduction: IntroductionState
   // 打开菜单时的 USER.md 全文与拆分结果；保存备注前用它做冲突检查并保住 preferred-name 块。
   nickname: string
@@ -117,7 +122,7 @@ export function CompanionMenu(props: {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   // 只有本机设过头像才给移除；设置桥没挂上时读不到，按钮不出现。
-  const hasAvatar = () => !!workspaceSettingsActions.soulAvatar(profile()?.soulID)
+  const hasAvatar = () => !!workspaceSettingsActions.soulAvatar(chatAvatarKey(props.companionID))
 
   let avatarInput: HTMLInputElement | undefined
   let mounted = true
@@ -129,13 +134,14 @@ export function CompanionMenu(props: {
       if (!mounted || version !== generation || !open() || !data) return
       const user = splitCompanionUser(data.user)
       setProfile({
-        soulID: data.profile.soulID,
         introduction: introductionState(data.profile),
         nickname: user.nickname,
         baselineUser: data.user,
         baselineNotes: user.notes,
       })
       setNotes(user.notes)
+      // 旧版本按 soulID 存 Chat 头像；建 Chat 键时快照一次，之后只读 Chat 键。
+      workspaceSettingsActions.claimChatAvatar(props.companionID, data.profile.soulID)
     } catch {
       if (mounted && version === generation && open()) setError(companionActionsT("load.failed"))
     }
@@ -178,11 +184,8 @@ export function CompanionMenu(props: {
     setError(undefined)
     try {
       const image = await prepareSoulAvatar(file)
-      const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
       if (!mounted) return
-      const soulID = data?.profile?.soulID
-      if (!soulID) throw new Error("missing soul")
-      if (!workspaceSettingsActions.setSoulAvatar(soulID, image)) {
+      if (!workspaceSettingsActions.setSoulAvatar(chatAvatarKey(props.companionID), image)) {
         setError(t("companion.avatar.unavailable"))
         return
       }
@@ -194,16 +197,13 @@ export function CompanionMenu(props: {
     }
   }
 
-  // 移除和选择头像一样按 soulID 落到本机设置；显式空串表示「已清除」，不同于从未设置。
+  // 移除和选择头像一样落到 Chat 键；显式空串表示「已清除」，不同于从未设置。
   async function removeAvatar() {
     if (busy()) return
     setBusy(true)
     setError(undefined)
     try {
-      const { data } = await props.client.companion.get({ id: props.companionID }, { throwOnError: true })
-      const soulID = data?.profile?.soulID
-      if (!soulID) throw new Error("missing soul")
-      if (!workspaceSettingsActions.setSoulAvatar(soulID, "")) {
+      if (!workspaceSettingsActions.setSoulAvatar(chatAvatarKey(props.companionID), "")) {
         if (mounted) setError(t("companion.avatar.unavailable"))
         return
       }

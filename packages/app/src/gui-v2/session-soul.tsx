@@ -10,17 +10,17 @@ import "./session-soul.css"
  * GUI V2 Code Soul picker.
  *
  * Core/SDK contract (261205):
+ * - `soul.list` returns the Code roster only: companion Souls live in their own
+ *   archive and never appear here, so this picker never reads `companion.list`.
  * - `soul.list` returns summaries only; `Session.create.body.soul` is optional.
  * - A session's Soul is pinned when it is created. There is no `setSoul`/session soul
  *   mutation route, so an existing session is read-only here.
- * - For Code, the server excludes Souls bound to a companion profile from creation.
- *   The picker applies the same filter from `companion.list`.
- * - Code drafts can resolve a concrete Soul from the eligible roster and the last selection.
+ * - Code drafts can resolve a concrete Soul from the roster and the last selection.
  *   Locked sessions always show the identity stored on the session.
- * - A draft may still hold a Soul that is no longer selectable (deleted or now bound
- *   to a companion). When the eligible roster is empty, the "Server default" row
- *   stays reachable so the stale choice can be cleared explicitly; the unavailable
- *   note remains until the user clears it, and a locked session never gets that path.
+ * - A draft may still hold a Soul that is no longer in the roster (deleted). When the
+ *   roster is empty, the "Server default" row stays reachable so the stale choice can
+ *   be cleared explicitly; the unavailable note remains until the user clears it, and
+ *   a locked session never gets that path.
  *
  * Draft mode (no `sessionID`) is local only: `onChange` is a synchronous host write and
  * the host passes the resulting `current` to the first `session.create`. This component
@@ -87,7 +87,7 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     loading: "Loading Souls…",
     loadError: "Couldn't load the Soul list.",
     retry: "Retry",
-    unavailable: "This Soul is not available for Code sessions. Choose another identity.",
+    unavailable: "This Soul is no longer in the Soul list. Choose another identity.",
     changeFailed: "Couldn't apply this Soul. Kept the previous selection.",
   },
   zh: {
@@ -105,7 +105,7 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     loading: "正在加载 Soul…",
     loadError: "未能加载 Soul 列表。",
     retry: "重试",
-    unavailable: "这个 Soul 当前不可用于 Code 会话，请重新选择。",
+    unavailable: "这个 Soul 已不在 Soul 列表中，请重新选择。",
     changeFailed: "未能应用这个 Soul，已保留原选择。",
   },
   ja: {
@@ -123,14 +123,14 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     loading: "Soulを読み込み中…",
     loadError: "Soul一覧を読み込めませんでした。",
     retry: "再試行",
-    unavailable: "このSoulは現在Codeセッションで利用できません。別のSoulを選択してください。",
+    unavailable: "このSoulはSoul一覧にありません。別のSoulを選択してください。",
     changeFailed: "このSoulを適用できませんでした。前の選択を保持します。",
   },
 }
 
 type LoadState =
   | { status: "idle" | "loading" | "error" }
-  | { status: "ready"; souls: SessionSoulSummary[]; bound?: ReadonlySet<string> }
+  | { status: "ready"; souls: SessionSoulSummary[] }
 
 let popupCounter = 0
 
@@ -141,8 +141,7 @@ export function SessionSoul(props: SessionSoulProps) {
   const roster = () => soulRoster(props.client)
   const cached = (): LoadState | undefined => {
     const souls = roster().souls.peek()
-    const bound = roster().companions.peek()
-    if (souls && (bound || locked())) return { status: "ready", souls, bound }
+    if (souls) return { status: "ready", souls }
   }
   const [state, setState] = createStore<{
     open: boolean
@@ -165,8 +164,8 @@ export function SessionSoul(props: SessionSoulProps) {
   const allSouls = () => ready()?.souls ?? []
   const eligible = createMemo(() => {
     const load = ready()
-    if (!load?.bound) return []
-    return codeSoulRoster(load.souls, load.bound)
+    if (!load) return []
+    return codeSoulRoster(load.souls)
   })
   createEffect(() => {
     const preferred = props.preferredSoul?.()
@@ -197,18 +196,15 @@ export function SessionSoul(props: SessionSoulProps) {
   async function load() {
     if (pending) return
     const scope = roster()
-    if (ready() && scope.souls.fresh() && (locked() || scope.companions.fresh())) return
+    if (ready() && scope.souls.fresh()) return
     const generation = ++loadGeneration
     pending = true
     if (!ready()) setState("load", { status: "loading" })
 
     try {
-      const [souls, bound] = await Promise.all([
-        scope.souls.read(),
-        locked() ? undefined : scope.companions.read(),
-      ])
+      const souls = await scope.souls.read()
       if (disposed || generation !== loadGeneration) return
-      setState("load", { status: "ready", souls, bound })
+      setState("load", { status: "ready", souls })
     } catch {
       if (disposed || generation !== loadGeneration) return
       setState("load", { status: "error" })
