@@ -84,11 +84,11 @@ function FileDiffView(props: { api: TuiPluginApi; sessionID: string; file: strin
   const theme = () => props.api.theme.current
   const dimensions = useTerminalDimensions()
   const scrollAcceleration = createMemo(() => getScrollAcceleration(props.api.tuiConfig))
-  // 只看一个文件也走会话级 diff：服务端已在 capPatches 里限定正文总量（4MB）。
+  // The detail view only needs this file; changing the selection must refetch it.
   const [diff] = createResource(
-    () => props.sessionID,
-    async (sessionID) => {
-      const result = await props.api.client.session.diff({ sessionID }, { throwOnError: true })
+    () => ({ sessionID: props.sessionID, file: props.file }),
+    async (input) => {
+      const result = await props.api.client.session.diff(input, { throwOnError: true })
       return result.data ?? []
     },
   )

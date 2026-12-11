@@ -7,6 +7,8 @@ import { sessionStamp, workbenchLabels, type Collection, type CollectionPhase } 
 import { sessionDisplayTitle, workspaceHref } from "./workspace-sessions"
 import { MusicCaption, MusicIcon, MusicPanel, musicLabels } from "./music-panel"
 import type { MusicPlayer } from "./music-player"
+import type { IslandClipboard } from "./island-clipboard"
+import { ClipboardIcon, IslandClipboardPanel, clipboardLabels } from "./island-clipboard-panel"
 import { createV2Tooltip } from "./v2-tooltip"
 import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
@@ -23,6 +25,8 @@ export type IslandSessions = {
   currentSessionID?: string
   onBrowse: () => void
   rowsFor: (group: Collection) => readonly Session[]
+  pendingRows?: () => readonly Session[]
+  pendingError?: () => boolean
   phaseFor: (group: Collection) => CollectionPhase
   hasMore?: (group: Collection) => boolean
   loadingMore?: (group: Collection) => boolean
@@ -38,8 +42,8 @@ export type IslandSessions = {
 }
 
 export type IslandApproval = { id: string; href: string; sessionID: string; title: string }
-type Tab = Collection | "music" | "approvals"
-export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; mode?: "code" | "chat"; approvals?: readonly IslandApproval[] }) {
+type Tab = Collection | "music" | "approvals" | "clipboard"
+export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; clipboard?: IslandClipboard; mode?: "code" | "chat"; approvals?: readonly IslandApproval[] }) {
   const sessions = () => props.sessions!
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
@@ -47,6 +51,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   const labels = workbenchLabels(guiV2Locale)
   const panelID = createUniqueId()
   const approvalLabel = { zh: "待授权", en: "Awaiting approval", ja: "承認待ち" }[guiV2Locale]
+  const pendingLabel = { zh: "状态同步中", en: "Syncing status", ja: "状態を同期中" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())
@@ -65,7 +70,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   })
 
   const label = (group: Tab) =>
-    group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+    group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
   const approvalSessions = createMemo(() => {
     const seen = new Set<string>()
     return (props.approvals ?? []).filter((row) => {
@@ -77,7 +82,12 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   const needsInput = createMemo(() => props.sessions?.rowsFor("working").some((row) => sessions().waitingLabel(row.id)))
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
-    return !group || group === "music" || group === "approvals" || !props.sessions ? [] : needle() ? collections : [group]
+    return !group || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
+  })
+  const pendingRows = createMemo(() => {
+    if (!groups().length || (open() === "archived" && !needle())) return []
+    const rows = props.sessions?.pendingRows?.() ?? []
+    return needle() ? rows.filter((row) => sessionDisplayTitle(row.title).toLowerCase().includes(needle())) : rows
   })
   const matches = createMemo(() => {
     const result: Partial<Record<Collection, readonly Session[]>> = {}
@@ -96,6 +106,12 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   ))
   const loading = () => groups().some((id) => ["loading", "unloaded"].includes(sessions().phaseFor(id)))
   const failed = () => groups().filter((id) => sessions().phaseFor(id) === "error")
+  const countFor = (group: Collection) => {
+    if (props.sessions?.phaseFor(group) !== "ready") return ""
+    const count = sessions().rowsFor(group).length
+    if (group !== "archived" && sessions().pendingRows?.().length) return count ? count + "+" : "…"
+    return count + (sessions().hasMore?.(group) ? "+" : "")
+  }
   function retry() {
     const errors = failed()
     if (errors.some((id) => id !== "archived")) sessions().retryLive()
@@ -195,6 +211,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       return
     }
     if (group === "approvals") return
+    if (group === "clipboard") { void props.clipboard?.load(); return }
     if (group === "music") {
       void props.music?.load()
       return
@@ -247,7 +264,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       const active = document.activeElement
       if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
       if (musicMode()) props.music?.setView("sessions")
-      show(open() === "music" || open() === "approvals" ? "working" : (open() ?? "working"))
+      show(open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
       search?.focus({ preventScroll: true })
       search?.select()
     }
@@ -269,7 +286,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     on(
       [() => props.sessions?.projectID, () => props.sessions?.currentSessionID, () => props.mode],
       () => {
-        if (open() !== "music") close()
+        if (open() !== "music" && open() !== "clipboard") close()
       },
       { defer: true },
     ),
@@ -278,7 +295,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     on(
       musicMode,
       (showMusic) => {
-        if (open() && open() !== "approvals" && (open() === "music") !== showMusic) close()
+        if (open() && open() !== "approvals" && open() !== "clipboard" && (open() === "music") !== showMusic) close()
       },
       { defer: true },
     ),
@@ -291,6 +308,21 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
       ref={root}
       data-open={open()}
       data-island-view={musicMode() ? "music" : "sessions"}
+      data-clipboard-drag={props.clipboard?.state.dragging || undefined}
+      onDragOver={(event) => {
+        if (!props.clipboard || !event.dataTransfer) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = "copy"
+      }}
+      onDrop={(event) => {
+        const c = props.clipboard
+        if (!c || !event.dataTransfer) return
+        event.preventDefault()
+        event.stopPropagation()
+        const text = event.dataTransfer.getData("text/plain")
+        const source = text && text === c.state.selection?.text ? c.state.selection.source : undefined
+        void c.drop(event.dataTransfer, source)
+      }}
       onPointerEnter={cancelClose}
       onPointerLeave={(event) => {
         if (event.pointerType !== "touch" && !pinned) closeTimer = setTimeout(() => close(), 150)
@@ -413,9 +445,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             >
               <span>{label(group)}</span>
               <b>
-                {props.sessions?.phaseFor(group) === "ready"
-                  ? sessions().rowsFor(group).length + (sessions().hasMore?.(group) ? "+" : "")
-                  : ""}
+                {countFor(group)}
               </b>
             </button>
           )}
@@ -441,7 +471,28 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             </>
           )}
         </Show>
+        <Show when={props.clipboard}>{(clipboard) => (
+          <button type="button" data-island-tab="clipboard" data-action="island-clipboard"
+            ref={(node) => triggers.set("clipboard", node)}
+            aria-label={clipboardLabels.title} aria-expanded={open() === "clipboard"}
+            aria-controls={open() === "clipboard" ? panelID : undefined}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (open() === "clipboard") return close()
+              show("clipboard")
+              pinned = "clipboard"
+            }} onKeyDown={(event) => {
+              if (event.key !== "ArrowDown") return
+              event.preventDefault()
+              show("clipboard")
+              pinned = "clipboard"
+              panel?.querySelector<HTMLElement>(".island-clipboard-panel button:not(:disabled), .island-clipboard-paste")?.focus()
+            }}>
+            <ClipboardIcon /><Show when={clipboard().state.items.length}><b>{clipboard().state.items.length}</b></Show>
+          </button>
+        )}</Show>
       </div>
+      <Show when={props.clipboard?.state.dragging}><div class="island-clipboard-drop">{clipboardLabels.drop}</div></Show>
       <Show when={open()}>
         {(selected) => (
           <section
@@ -451,6 +502,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             data-pane={selected() === "music" ? "music" : "sessions"}
             aria-label={needle() ? labels.search : label(selected())}
           >
+            <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>
             <Show when={selected() === "approvals"}>
               <div class="workbench-island-results">
                 <div class="workbench-island-list" data-collection="working">
@@ -473,9 +525,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
               </div>
             </Show>
             <Show
-              when={selected() !== "music" && selected() !== "approvals" && props.sessions}
+              when={selected() !== "music" && selected() !== "approvals" && selected() !== "clipboard" && props.sessions}
               fallback={
-                <Show when={selected() !== "approvals"}>
+                <Show when={selected() !== "approvals" && selected() !== "clipboard"}>
                   <Show
                     when={selected() === "music" && props.music}
                     fallback={
@@ -519,6 +571,21 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
               </label>
               <div class="workbench-island-results">
                 <div class="workbench-island-list">
+                  <Show when={pendingRows().length}>
+                    <div data-collection="pending">
+                      <p class="workbench-island-group">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</p>
+                      <For each={pendingRows()}>{(session) => (
+                        <div class="workbench-island-row" data-session-id={session.id}>
+                          <a href={workspaceHref(props.mode ?? "code", sessions().projectID, session.id)} onClick={() => close()}>
+                            <span class="workbench-island-entry"><strong>{sessionDisplayTitle(session.title)}</strong>
+                              <small data-slot="island-row-status">{props.sessions?.pendingError?.() ? labels.listError : pendingLabel}</small>
+                            </span>
+                          </a>
+                        </div>
+                      )}</For>
+                      <Show when={props.sessions?.pendingError?.()}><button type="button" data-action="island-retry-pending" onClick={() => sessions().retryLive()}>{labels.retry}</button></Show>
+                    </div>
+                  </Show>
                   <Show when={needle() && pageGroups().length}>
                     <p class="workbench-island-group">{pagingCopy.searching}</p>
                   </Show>
@@ -621,7 +688,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
                       </button>
                     </p>
                   </Show>
-                  <Show when={!loading() && !failed().length && !visibleGroups().length}>
+                  <Show when={!loading() && !failed().length && !visibleGroups().length && !pendingRows().length}>
                     <p class="workbench-island-message" role="status">
                       {needle() ? labels.noMatches : selected() === "archived" ? labels.archivedEmpty : labels.emptyList}
                     </p>

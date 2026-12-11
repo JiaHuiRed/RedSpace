@@ -205,6 +205,7 @@ export function tui(input: {
     }
 
     const renderer = await createCliRenderer(rendererConfig(input.config))
+    TuiConsole.captureResizeWarnings(renderer)
     // Prewarm palette before ThemeProvider mounts so `system` theme avoids a first-paint fallback flash.
     void renderer.getPalette({ size: 16 }).catch(() => undefined)
     // 260803 Red startup: don't block first render on the theme probe. The native

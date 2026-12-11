@@ -87,17 +87,6 @@ export function invalidate(sessionID: SessionID) {
   sessionSpans.delete(sessionID)
 }
 
-/** 同 endpoints()，但吃 MessageV2.snapshotParts 的行（已按消息序、分片序排好）。两者语义必须一致。 */
-function spanOf(rows: MessageV2.SnapshotPartRow[]) {
-  let from: string | undefined
-  let to: string | undefined
-  for (const row of rows) {
-    if (!from && row.type === "step-start") from = row.snapshot
-    if (row.type === "step-finish") to = row.snapshot
-  }
-  return from && to ? { from, to } : undefined
-}
-
 /** 从消息 parts 里取 diff 端点：会话/本轮的首个 step-start.snapshot 当 from，最后一个 step-finish.snapshot 当 to */
 function endpoints(messages: MessageV2.WithParts[]) {
   let from: string | undefined
@@ -221,11 +210,10 @@ export const layer = Layer.effect(
       sessionID: SessionID
       messageID: MessageID
     }) {
-      // 260904 cc A1-2b：不再 Session.messages() 全量加载。端点只要 step 分片里的两个哈希，
-      // 由 snapshotParts 一条查询给出（user 行的 diffs blob 一个字节不碰）；目标 user 消息的整行
-      // 只在真要重写它时才加载（见下）。
-      const rows = yield* MessageV2.snapshotParts(input.sessionID)
-      const sessionSpan = spanOf(rows)
+      // 同一条查询返回会话与本轮端点，不加载完整历史或全部 step 行。
+      // 目标 user 消息的整行只在真要重写它时才加载（见下）。
+      const spans = yield* MessageV2.snapshotSpans(input)
+      const sessionSpan = spans.session
       // 指纹命中：不重算、不写 session 摘要（跨进程别用陈值覆盖新值）、不重写 session_diff 文件，
       // 也**不再照发** Session.Event.Diff——A1 第 2 步时照发是因为 TUI 的 session_diff store 只靠事件
       // 填充；现在 TUI 进会话自己 fetch（patch=false），GUI 一直有 fetch 兜底，后接入的客户端不等它了。
@@ -250,15 +238,12 @@ export const layer = Layer.effect(
 
       // 本轮 = 目标 user 消息 + parentID 指向它的 assistant 消息（每 step 一条，prompt.ts 的循环里建）。
       // user 消息本身没有 step 分片，所以本轮端点全部来自那些 assistant 行。
-      const turnSpan = spanOf(rows.filter((row) => row.parentID === input.messageID))
+      const turnSpan = spans.turn
       // 本轮 (from,to) 没变 ⇒ 消息行里的 summary.diffs 不会变：跳过整行重写（病态行 32MB 一次 129ms）
       // 与随之而来的 message.updated 大 payload。后接入的客户端从库里读消息，不依赖这条事件。
       // 命中时连目标行都不用加载。
       if (turnSpan && turnSpans.hit(input.messageID, turnSpan)) return
-      const target = yield* MessageV2.get({ sessionID: input.sessionID, messageID: input.messageID }).pipe(
-        Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
-      )
-      if (!target || target.info.role !== "user") return
+      if (!MessageV2.hasStoredUserMessage(input)) return
       const msgDiffs = yield* diffSpan(turnSpan, "turn", input.messageID)
       if (!msgDiffs) return
       // 261114 Red 写前重读：diffSpan（git 操作）期间接线可能已写入树指针，

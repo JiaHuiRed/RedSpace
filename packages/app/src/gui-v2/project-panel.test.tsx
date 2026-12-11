@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
-import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createOpencodeClient, type Event as WorkspaceEvent } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { ProjectPanel, type ProjectPanelProps } from "./project-panel"
 import { createReviewDraft } from "./review-comments"
+import type { WorkspaceEventSource } from "./session-event-source"
+import { ReaderCapsules } from "./reader-insights-view"
 
 const directory = "D:\\example\\工程"
 const cleanups: Array<() => void> = []
@@ -55,6 +57,20 @@ function switchScope(scope: string) {
 
 const toggle = () => document.querySelector<HTMLButtonElement>('[data-action="project-panel"]')!
 
+function watchedWorkspace() {
+  let receive: ((event: WorkspaceEvent, directory?: string) => void) | undefined
+  let disconnect: (() => void) | undefined
+  const source: WorkspaceEventSource = {
+    listen: () => () => {},
+    listenGlobal(event, _connected, disconnected) {
+      receive = event
+      disconnect = disconnected
+      return () => { receive = undefined; disconnect = undefined }
+    },
+  }
+  return { source, push: (event: WorkspaceEvent) => receive?.(event, directory), disconnect: () => disconnect?.() }
+}
+
 // 路径里带反斜杠时不能直接塞进 CSS 属性选择器（\a 会被当成转义）。
 function row(action: string, path: string) {
   return [...document.querySelectorAll<HTMLElement>(`[data-action="${action}"]`)].find(
@@ -91,7 +107,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
   cleanups.push(dispose)
 
   expect(toggle().getAttribute("aria-expanded")).toBe("false")
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  expect(document.querySelector('[data-component="project-panel-shell"]')).toBeNull()
   expect(requests).toHaveLength(0)
 
   toggle().click()
@@ -118,7 +134,7 @@ test("opens on demand, expands nested folders, and reads the selected file for t
   expect(document.querySelector('[data-slot="change-scope"]')).toBeNull()
 
   toggle().click()
-  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  expect(document.querySelector('[data-component="project-panel-shell"]')).toBeNull()
   expect(toggle().getAttribute("aria-expanded")).toBe("false")
 })
 
@@ -274,22 +290,22 @@ test("bounds a large patch to one page, pages to the end, restores the page and 
     expect(range()).toContain("1201–1204")
     expect(row("project-panel-change", "big.ts")!.getAttribute("aria-current")).toBe("true")
 
-    // 换文件回到第一页，且小 patch 保持原样：不出现翻页/复制控件。
+    // 每个文件保留自己的位置；首次看小 patch 不出现翻页/复制控件。
     row("project-panel-change", "small.ts")!.click()
     await waitFor(() => lines().length === 7)
     expect(document.querySelector('[data-slot="diff-window"]')).toBeNull()
     row("project-panel-change", "big.ts")!.click()
-    await waitFor(() => range().includes("1–400") && lines().length === 400)
+    await waitFor(() => range().includes("1201–1204") && lines().length === 4)
 
-    // 换来源同样不串页码：回到工作区后重新选中大文件从第一页开始。
-    button("project-panel-diff-next").click()
-    await waitFor(() => range().includes("401–800"))
+    // 不同来源各自记忆；回到工作区大文件仍是离开时的一页。
+    button("project-panel-diff-prev").click()
+    await waitFor(() => range().includes("801–1200"))
     switchScope("session")
     await waitFor(() => !!document.querySelector('[data-slot="changes-empty"]'))
     switchScope("worktree")
     await waitFor(() => !!row("project-panel-change", "big.ts"))
     row("project-panel-change", "big.ts")!.click()
-    await waitFor(() => range().includes("1–400") && lines().length === 400)
+    await waitFor(() => range().includes("801–1200") && lines().length === 400)
   } finally {
     document.execCommand = execCommand
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard })
@@ -997,4 +1013,152 @@ test("the files tab refreshes loaded folders without collapsing them", async () 
  expect([...new Set(calls.slice(before))].sort()).toEqual(["", "src"])
  expect(row("project-panel-file", "src/a.txt")).not.toBeUndefined()
  expect(row("project-panel-dir", "src")!.getAttribute("aria-expanded")).toBe("true")
+})
+
+test("watched source files reuse content and individual positions, then refresh after edits or a lost connection", async () => {
+  const watched = watchedWorkspace()
+  const reads: string[] = []
+  let revision = 1
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/file") return Response.json([node("a.ts", "a.ts", "file"), node("b.ts", "b.ts", "file")])
+    if (url.pathname === "/file/content") {
+      const path = url.searchParams.get("path")!
+      reads.push(path)
+      return Response.json({ type: "text", content: `${path} revision ${revision}` })
+    }
+    return Response.json([])
+  })
+  cleanups.push(render(() => <TestPanel kind="files" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} />, document.body))
+  const text = () => document.querySelector<HTMLElement>('[data-slot="file-text"]')
+  toggle().click()
+  await waitFor(() => !!row("project-panel-file", "a.ts"))
+  row("project-panel-file", "a.ts")!.click()
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 1") === true)
+  text()!.scrollTop = 81
+  text()!.dispatchEvent(new Event("scroll"))
+  row("project-panel-file", "b.ts")!.click()
+  await waitFor(() => text()?.textContent?.includes("b.ts revision 1") === true)
+  expect(text()!.scrollTop).toBe(0)
+  text()!.scrollTop = 23
+  text()!.dispatchEvent(new Event("scroll"))
+  row("project-panel-file", "a.ts")!.click()
+  await waitFor(() => text()?.scrollTop === 81)
+  expect(reads).toEqual(["a.ts", "b.ts"])
+  toggle().click()
+  toggle().click()
+  await waitFor(() => text()?.scrollTop === 81)
+  expect(reads).toEqual(["a.ts", "b.ts"])
+
+  revision = 2
+  watched.push({ id: "edited", type: "file.edited", properties: { file: "a.ts" } })
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 2") === true)
+  expect(text()!.scrollTop).toBe(81)
+  expect(reads).toEqual(["a.ts", "b.ts", "a.ts"])
+
+  revision = 3
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-files"]')!.click()
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 3") === true)
+  toggle().click()
+  watched.disconnect()
+  revision = 4
+  toggle().click()
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 4") === true)
+  expect(text()!.scrollTop).toBe(81)
+})
+
+test("watched session patches are reused on A to B to A and invalidated by summary updates and refresh", async () => {
+  const watched = watchedWorkspace()
+  const reads: string[] = []
+  let revision = 1
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/vcs/diff") return Response.json([])
+    if (url.pathname === "/session/ses_one/diff") {
+      const file = url.searchParams.get("file")
+      if (file) reads.push(file)
+      return Response.json((file ? [file] : ["a.ts", "b.ts"]).map((path) => ({
+        file: path, additions: 1, deletions: 1,
+        ...(file ? { patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+${path} revision ${revision}` } : {}),
+      })))
+    }
+    return Response.json({ branch: "main", default_branch: "main" })
+  })
+  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} />, document.body))
+  const text = () => document.querySelector<HTMLElement>('[data-slot="diff"]')
+  toggle().click()
+  switchScope("session")
+  await waitFor(() => !!row("project-panel-change", "a.ts"))
+  row("project-panel-change", "a.ts")!.click()
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 1") === true)
+  text()!.scrollTop = 43
+  text()!.dispatchEvent(new Event("scroll"))
+  row("project-panel-change", "b.ts")!.click()
+  await waitFor(() => text()?.textContent?.includes("b.ts revision 1") === true)
+  row("project-panel-change", "a.ts")!.click()
+  await waitFor(() => text()?.scrollTop === 43)
+  expect(reads).toEqual(["a.ts", "b.ts"])
+  toggle().click()
+  toggle().click()
+  await waitFor(() => text()?.scrollTop === 43)
+  expect(reads).toEqual(["a.ts", "b.ts"])
+
+  revision = 2
+  watched.push({ id: "summary", type: "session.diff", properties: { sessionID: "ses_one", diff: [] } })
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 2") === true)
+  expect(text()!.scrollTop).toBe(43)
+  revision = 3
+  document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-changes"]')!.click()
+  await waitFor(() => text()?.textContent?.includes("a.ts revision 3") === true)
+  expect(text()!.scrollTop).toBe(43)
+})
+
+test("the real review capsule keeps its selected file and page across closing and changing tabs", async () => {
+  const watched = watchedWorkspace()
+  let patchReads = 0
+  let mounts = 0
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "main", default_branch: "main" })
+    if (url.pathname === "/vcs/diff") {
+      const patch = url.searchParams.has("file")
+      if (patch) patchReads++
+      return Response.json([{ file: "big.ts", additions: 1200, deletions: 0,
+        ...(patch ? { patch: generatedPatch(1200, "capsule tail") } : {}),
+      }])
+    }
+    if (url.pathname === "/config/providers") return Response.json({ providers: [] })
+    if (url.pathname.endsWith("/goal")) return Response.json(null)
+    return Response.json([])
+  })
+  cleanups.push(render(() => <ReaderCapsules
+    client={client} directory={directory} sessionID="ses_one" rows={[]} reviewRequest={{}}
+    renderReview={(active) => {
+      mounts++
+      return <ProjectPanel kind="changes" embedded open={active()} client={client} directory={directory}
+        sessionID="ses_one" eventSource={watched.source} />
+    }}
+  />, document.body))
+  const button = (action: string) => document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!
+  const range = () => document.querySelector('[data-slot="diff-window"]')?.textContent ?? ""
+  await waitFor(() => !!row("project-panel-change", "big.ts"))
+  row("project-panel-change", "big.ts")!.click()
+  await waitFor(() => range().includes("1–400"))
+  button("project-panel-diff-last").click()
+  await waitFor(() => range().includes("1201–1204"))
+  expect(patchReads).toBe(1)
+  button("collapse-capsules").click()
+  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  await Bun.sleep(120)
+  expect(patchReads).toBe(1)
+  button("open-capsules").click()
+  await waitFor(() => range().includes("1201–1204"))
+  expect(row("project-panel-change", "big.ts")!.getAttribute("aria-current")).toBe("true")
+  expect(patchReads).toBe(1)
+  document.querySelector<HTMLButtonElement>('[data-tab="outline"]')!.click()
+  expect(document.querySelector('[data-component="project-panel"]')).toBeNull()
+  document.querySelector<HTMLButtonElement>('[data-tab="review"]')!.click()
+  await waitFor(() => range().includes("1201–1204"))
+  expect(patchReads).toBe(1)
+  expect(mounts).toBe(1)
 })

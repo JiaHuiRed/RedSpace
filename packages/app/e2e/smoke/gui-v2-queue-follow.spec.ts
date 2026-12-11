@@ -123,3 +123,91 @@ for (const method of ["mouse", "keyboard"] as const)
     await expect.poll(gap).toBeLessThan(2)
     await expect(latest).toBeHidden()
   })
+
+for (const withDeliverable of [false, true]) {
+  test(`sending after a finished reply returns to the new message (${withDeliverable ? "deliverable" : "text"})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 780 })
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input, location.href)
+        if (url.pathname !== "/global/event") return originalFetch(input, init)
+        return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            Object.assign(window, {
+              emitReaderEvent: (event: unknown) =>
+                controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n")),
+            })
+          },
+        }), { headers: { "content-type": "text/event-stream" } }))
+      }
+    })
+    const sessionID = fixture.sourceID
+    const history = fixture.messages[sessionID]!
+    const answer = history.at(-1)!
+    const answerText = answer.parts[0]!
+    const path = "docs/delivery.md"
+    const delivery = {
+      type: "tool", id: "prt_completed_delivery", sessionID, messageID: answer.info.id,
+      tool: "write", callID: "call_completed_delivery",
+      state: {
+        status: "completed", input: { filePath: path }, output: "done", title: path,
+        metadata: { filepath: path }, time: { start: 1, end: 2 },
+      },
+    }
+    const rows = [...history.slice(0, -1), {
+      ...answer,
+      parts: [...(withDeliverable ? [delivery] : []), answerText],
+    }]
+    await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
+    const emit = (events: Array<[string, unknown]>) => page.evaluate(({ events, directory }) => {
+      const send = (window as Window & { emitReaderEvent?: (event: unknown) => void }).emitReaderEvent
+      for (const [type, properties] of events) send?.({ directory, payload: { type, properties } })
+    }, { events, directory: fixture.directory })
+    await page.route(`**/session/${sessionID}/prompt_async?**`, async (route) => {
+      const payload = route.request().postDataJSON()
+      expect(payload.delivery).toBeUndefined()
+      const info = {
+        id: payload.messageID, sessionID, role: "user" as const, time: { created: Date.now() },
+        agent: "build", model: { providerID: "redcode", modelID: "claude-opus-4-6" },
+      }
+      const part = { ...payload.parts[0], sessionID, messageID: info.id }
+      rows.push({ info, parts: [part] })
+      await route.fulfill({ status: 204 })
+      await emit([["message.updated", { info }], ["message.part.updated", { part }]])
+    })
+    await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+    await page.waitForFunction(() => Object.hasOwn(window, "emitReaderEvent"))
+    const viewport = page.locator('[data-slot="viewport"]')
+    const latest = page.locator('[data-slot="latest"]')
+    const composer = page.locator('textarea[data-slot="draft"]')
+    const gap = () => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+    const deliverable = page.locator('[data-action="open-deliverable"]')
+    await expect(deliverable).toHaveCount(withDeliverable ? 1 : 0)
+    await expect(viewport.locator(`[data-row-id="${answer.info.id}"]`)).toBeVisible()
+    await expect.poll(gap).toBeLessThan(2)
+    await expect(latest).toBeHidden()
+    await composer.fill("Send from the bottom after a completed reply.")
+    await composer.press("Enter")
+    await expect(viewport.getByText("Send from the bottom after a completed reply.")).toBeInViewport()
+    await expect.poll(gap).toBeLessThan(2)
+
+    await viewport.hover()
+    await page.mouse.wheel(0, -385)
+    await expect(latest).toBeVisible()
+    const readingTop = await viewport.evaluate((el) => el.scrollTop)
+    const backgroundText = "Extra text loaded for the completed reply."
+    await emit([["message.part.updated", {
+      part: { ...answerText, text: answerText.text + "\n\n" + backgroundText },
+    }]])
+    await expect(viewport.getByText(backgroundText, { exact: true })).toHaveCount(1)
+    await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(readingTop)
+    await expect(latest).toBeVisible()
+
+    await composer.fill("Send from history after a completed reply.")
+    await page.locator('[data-action="send-message"]').click()
+    await expect(viewport.getByText("Send from history after a completed reply.")).toBeInViewport()
+    await expect.poll(gap).toBeLessThan(2)
+    await expect(latest).toBeHidden()
+  })
+}

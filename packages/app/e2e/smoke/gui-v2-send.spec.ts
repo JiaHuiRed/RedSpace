@@ -87,6 +87,63 @@ test("the actual sparkle slider is mounted only while open and commits the model
   expect(posts[0]?.variant).toBe("low")
 })
 
+test("Code home remembers per-model effort when switching and opening a fresh draft", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(
+    (url) => url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === "/config/providers",
+    (r) =>
+      r.fulfill({
+        json: {
+          providers: [{
+            id: "local",
+            name: "Local",
+            models: {
+              alpha: { id: "alpha", variants: { low: {}, high: {} } },
+              beta: { id: "beta", variants: { low: {}, high: {} } },
+            },
+          }],
+          default: { local: "alpha" },
+        },
+      }),
+  )
+  await page.goto("/v2.html")
+  const home = page.locator('[data-component="workbench-home"]')
+  const picker = home.locator('[data-action="choose-model"]')
+  const value = home.locator(".mep-effort-head .e-value")
+  const thumb = home.locator('[data-slot="effort-slider-v2-thumb"]')
+  await expect(picker).toContainText("alpha")
+  await picker.click()
+  await thumb.focus()
+  await page.keyboard.press("End")
+  await expect(value).toHaveText("high")
+  await home.locator('[data-model-id="beta"]').click()
+  await thumb.focus()
+  await page.keyboard.press("Home")
+  await expect(value).toHaveText("low")
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(value).toHaveText("high")
+  await home.locator('[data-model-id="beta"]').click()
+  await expect(value).toHaveText("low")
+
+  // Keep recent model preferences, but simulate a new draft with no saved model or effort.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("RedCode.gui-v2.new-draft.v1:") && key.endsWith(":identity")) localStorage.removeItem(key)
+    }
+  })
+  await page.reload()
+  await expect(picker).toContainText("beta")
+  await expect(picker).toContainText("low")
+  await picker.click()
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(value).toHaveText("high")
+
+  await home.locator('[data-action="reset-effort"]').click()
+  await home.locator('[data-model-id="beta"]').click()
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(home.locator('[data-slot="effort-slider-v2"]')).toHaveAttribute("data-unselected", "")
+})
+
 test("one explicit send, IME and a new draft while the first message is being accepted", async ({ page }) => {
   const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
   const isAPI = (path: string) => (url: URL) =>
@@ -561,6 +618,11 @@ test("busy composer steers at the next step or interrupts in one explicit reques
     const editor = page.locator('textarea[data-slot="draft"]')
     const normal = page.locator('[data-action="send-message"]')
     const interrupt = page.locator('[data-action="interrupt-and-send"]')
+    const transcript = page.locator('[data-component="session-reader"] [data-slot="viewport"]')
+    const latest = page.locator('[data-component="session-reader"] [data-slot="latest"]')
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(700)
+    await transcript.evaluate((el) => { el.scrollTop -= 600 })
+    await expect(latest).toBeEnabled()
     await expect(interrupt).toBeDisabled()
     await editor.fill("补充：保留原来的文件命名。")
     await expect(normal).toHaveText("发送补充")
@@ -575,6 +637,7 @@ test("busy composer steers at the next step or interrupts in one explicit reques
       delivery: "steer", parts: [{ type: "text", text: "补充：保留原来的文件命名。" }],
     } })
 
+    await expect(latest).toBeEnabled()
     await editor.fill("改方向：先只修复加载失败。")
     await interrupt.click()
     await expect.poll(() => posts.length).toBe(2)
@@ -592,6 +655,8 @@ test("busy composer steers at the next step or interrupts in one explicit reques
     restart.resolve()
     await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
     await expect(editor).toHaveValue("下一条草稿，不要抢发。\n")
+    await expect(latest).toBeDisabled()
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
     expect(posts.map(({ endpoint }) => endpoint)).toEqual(["prompt_async", "interrupt_prompt"])
   } finally {
     restart.resolve()

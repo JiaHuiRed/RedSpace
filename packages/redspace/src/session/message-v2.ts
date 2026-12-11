@@ -18,7 +18,7 @@ import { Snapshot } from "@/snapshot"
 import { SyncEvent } from "../sync"
 import { Database } from "@/storage/db"
 import { NotFoundError } from "@/storage/storage"
-import { and, asc, sql } from "drizzle-orm"
+import { and, asc, getTableColumns, sql } from "drizzle-orm"
 import { desc } from "drizzle-orm"
 import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
@@ -1496,6 +1496,8 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 反序列化，再原地扔掉。过滤只依赖 message.data，不需要 part。
   filter?: (info: Info) => boolean
   history?: HistoryParts
+  // Prompt 路径不需要 user.summary.diffs；在 SQL 出口裁剪，避免大 blob 出库和 JS 反序列化。
+  projection?: "prompt"
 }) {
   const before = input.before ? cursor.decode(input.before) : undefined
   const after = input.after ? cursor.decode(input.after) : undefined
@@ -1512,8 +1514,16 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   )
   const rows = Database.use((db) => {
     if (!before && !after) input.history?.begin(db)
+    const data =
+      input.projection === "prompt"
+        ? sql<string>`CASE
+          WHEN json_extract(${MessageTable.data}, '$.role') = 'user'
+          THEN json_remove(${MessageTable.data}, '$.summary.diffs')
+          ELSE ${MessageTable.data}
+        END`
+        : MessageTable.data
     return db
-      .select()
+      .select({ ...getTableColumns(MessageTable), data })
       .from(MessageTable)
       .where(where)
       .orderBy(
@@ -1522,6 +1532,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
       )
       .limit(input.limit + 1)
       .all()
+      .map((row) => ({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data }))
   })
   if (rows.length === 0) {
     const row = Database.use((db) =>
@@ -1578,12 +1589,17 @@ export const allIncludingDetached = Effect.fn("MessageV2.allIncludingDetached")(
   })
 })
 
-export function* stream(sessionID: SessionID, filter?: (info: Info) => boolean, history?: HistoryParts) {
+export function* stream(
+  sessionID: SessionID,
+  filter?: (info: Info) => boolean,
+  history?: HistoryParts,
+  projection?: "prompt",
+) {
   const size = 50
   let before: string | undefined
   while (true) {
     const next = Effect.runSync(
-      page({ sessionID, limit: size, before, filter, history }).pipe(
+      page({ sessionID, limit: size, before, filter, history, projection }).pipe(
         Effect.catchIf(NotFoundError.isInstance, () =>
           Effect.succeed({ items: [] as WithParts[], more: false, cursor: undefined }),
         ),
@@ -1750,57 +1766,58 @@ export function findToolPartByCallID(messageID: MessageID, callID: string): Tool
   return item.type === "tool" ? item : undefined
 }
 
-export type SnapshotPartRow = {
+// 摘要只需要会话与本轮的首个 start、最后一个 finish。先归并每条消息的首末分片 ID，
+// 物化一次再选四个端点，最后按主键读取哈希；底表 JOIN 一次，不把全部 step 行送回 JS。
+// 沿用 snapshot partial index；有效值保持 JS 规则，空字符串与数值 0 无效，字符串 "0" 有效。
+// 排序必须保持 (message.time_created, message.id, part.id)，不能只按时间编码的 ID。
+// 查询范围沿用旧 snapshotParts：不额外过滤 detached / queued，写摘要前另行复核可见性。
+export const snapshotSpans = Effect.fn("MessageV2.snapshotSpans")(function* (input: {
+  sessionID: SessionID
   messageID: MessageID
-  /** 该分片所属 assistant 消息的 parentID（即本轮的 user 消息）。 */
-  parentID: MessageID | undefined
-  type: "step-start" | "step-finish"
-  snapshot: string
-}
-
-// 260904 cc A1-2b：diff 端点只需要 step-start / step-finish 里的 snapshot 哈希，却一直是靠
-// Session.messages() 把整个会话的 message 行 + part 行全量读出来、逐行 JSON.parse 再扫出来的。
-// user 消息行里躺着 summary.diffs（本机最大单行 32.5MB），summarize 每个 step-finish 跑一次
-// ⇒ 每 step 都把历史所有轮次的 diffs 读回来解析一遍，O(步数 × 会话累计 diffs)。
-// 这里只查 part 表、只在 SQL 里 json_extract 两个字段；JOIN message 拿 time_created（列，不读 data）
-// 与 parentID。**parentID 的 json_extract 只会落在有 step 分片的消息上**——只有 assistant 消息有
-// step 分片，而 assistant 行没有 diffs blob；user 行的 data 一个字节都不碰。
-// 本机最大会话实测：60 行 1.2ms，对照读全部 message.data 85ms + JSON.parse 106ms。
-// 排序按 (message.time_created, message.id, part.id)，与 Session.messages() + hydrate 的顺序一致，
-// 也与本仓「先后用 compareTime，ID 只做 identity」的约定一致（ID 是时间编码且会回绕）。
-export const snapshotParts = Effect.fn("MessageV2.snapshotParts")(function* (sessionID: SessionID) {
-  const rows = Database.use((db) =>
-    db
-      .select({
-        messageID: PartTable.message_id,
-        parentID: sql<string | null>`json_extract(${MessageTable.data}, '$.parentID')`,
-        type: sql<string>`json_extract(${PartTable.data}, '$.type')`,
-        snapshot: sql<string | null>`json_extract(${PartTable.data}, '$.snapshot')`,
-      })
-      .from(PartTable)
-      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
-      .where(
-        and(
-          eq(PartTable.session_id, sessionID),
-          sql`json_extract(${PartTable.data}, '$.type') IN ('step-start', 'step-finish')`,
-          sql`json_extract(${PartTable.data}, '$.snapshot') IS NOT NULL`,
-        ),
+}) {
+  const row = Database.use((db) =>
+    db.get<{
+      session_from: string | null
+      session_to: string | null
+      turn_from: string | null
+      turn_to: string | null
+    }>(sql`
+      WITH messages AS MATERIALIZED (
+        SELECT m.time_created AS created, p.message_id AS message_id,
+               json_extract(m.data, '$.parentID') AS parent_id,
+               min(CASE WHEN json_extract(p.data, '$.type') = 'step-start' THEN p.id END) AS first_part,
+               max(CASE WHEN json_extract(p.data, '$.type') = 'step-finish' THEN p.id END) AS last_part
+        FROM ${PartTable} p
+        JOIN ${MessageTable} m ON m.id = p.message_id
+        WHERE p.session_id = ${input.sessionID}
+          AND json_extract(p.data, '$.type') IN ('step-start', 'step-finish')
+          AND json_extract(p.data, '$.snapshot') IS NOT NULL
+          AND json_extract(p.data, '$.snapshot') NOT IN ('', 0)
+        GROUP BY p.message_id
       )
-      .orderBy(asc(MessageTable.time_created), asc(MessageTable.id), asc(PartTable.id))
-      .all(),
-  )
-  const out: SnapshotPartRow[] = []
-  for (const row of rows) {
-    if (row.type !== "step-start" && row.type !== "step-finish") continue
-    if (!row.snapshot) continue
-    out.push({
-      messageID: row.messageID,
-      parentID: row.parentID ? MessageID.make(row.parentID) : undefined,
-      type: row.type,
-      snapshot: row.snapshot,
-    })
+      SELECT
+        (SELECT json_extract(data, '$.snapshot') FROM ${PartTable} WHERE id = (
+          SELECT first_part FROM messages WHERE first_part IS NOT NULL
+          ORDER BY created, message_id LIMIT 1
+        )) AS session_from,
+        (SELECT json_extract(data, '$.snapshot') FROM ${PartTable} WHERE id = (
+          SELECT last_part FROM messages WHERE last_part IS NOT NULL
+          ORDER BY created DESC, message_id DESC LIMIT 1
+        )) AS session_to,
+        (SELECT json_extract(data, '$.snapshot') FROM ${PartTable} WHERE id = (
+          SELECT first_part FROM messages WHERE first_part IS NOT NULL AND parent_id = ${input.messageID}
+          ORDER BY created, message_id LIMIT 1
+        )) AS turn_from,
+        (SELECT json_extract(data, '$.snapshot') FROM ${PartTable} WHERE id = (
+          SELECT last_part FROM messages WHERE last_part IS NOT NULL AND parent_id = ${input.messageID}
+          ORDER BY created DESC, message_id DESC LIMIT 1
+        )) AS turn_to
+    `),
+  )!
+  return {
+    session: row.session_from && row.session_to ? { from: row.session_from, to: row.session_to } : undefined,
+    turn: row.turn_from && row.turn_to ? { from: row.turn_from, to: row.turn_to } : undefined,
   }
-  return out
 })
 
 export function getVisibleInfo(input: { sessionID: SessionID; messageID: MessageID }): Info | undefined {
@@ -1829,6 +1846,25 @@ export function getVisibleInfo(input: { sessionID: SessionID; messageID: Message
       .get()
     return row && info(row)
   })
+}
+
+/** Storage-level role check only; callers writing a visible turn must still recheck its branch. */
+export function hasStoredUserMessage(input: { sessionID: SessionID; messageID: MessageID }): boolean {
+  return Database.use((db) =>
+    Boolean(
+      db
+        .select({ id: MessageTable.id })
+        .from(MessageTable)
+        .where(
+          and(
+            eq(MessageTable.id, input.messageID),
+            eq(MessageTable.session_id, input.sessionID),
+            sql`json_extract(${MessageTable.data}, '$.role') = 'user'`,
+          ),
+        )
+        .get(),
+    ),
+  )
 }
 
 export function readStored(input: { sessionID: SessionID; messageID: MessageID }): WithParts | undefined {
@@ -1973,11 +2009,17 @@ export function filterCompactedOrdered(
   return chain
 }
 
-export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID, reader?: HistoryParts) {
+export const filterCompactedEffect = Effect.fnUntraced(function* (
+  sessionID: SessionID,
+  reader?: HistoryParts,
+  projection?: "prompt",
+) {
   // Keep metadata pagination, branch edges and compaction decisions identical.
   // Only hydration of unchanged part rows is incremental.
   return withHistoryReader(sessionID, reader, (history) =>
-    filterCompactedOrdered(stream(sessionID, undefined, history), true, (messageID) => readStored({ sessionID, messageID })),
+    filterCompactedOrdered(stream(sessionID, undefined, history, projection), true, (messageID) =>
+      readStored({ sessionID, messageID }),
+    ),
   )
 })
 

@@ -28,6 +28,7 @@ async function open(
     files?: (query: string) => string[]
     forkID?: string | null
     forkGate?: Promise<void>
+    rows?: Row[]
   },
 ) {
   await mockRedCodeServer(page, {
@@ -35,7 +36,7 @@ async function open(
     directory,
     project: fixture.project,
     sessions: fixture.sessions,
-    pageMessages: () => ({ items: loaded }),
+    pageMessages: () => ({ items: options.rows ?? loaded }),
   })
   await page.route(
     (url) => url.port === PORT && url.pathname === `/session/${id}`,
@@ -103,6 +104,9 @@ test("the composer completes slash commands, files and runs shell text directly"
   const reader = await open(page, {
     commands,
     searches,
+    rows: loaded.map((row, index) => index === loaded.length - 1
+      ? { ...row, parts: row.parts.map((part) => part.type === "text" ? { ...part, text: "Earlier output.\n\n".repeat(110) } : part) }
+      : row),
     files: (query) => (query.startsWith("ap") ? ["src/app.ts"] : []),
   })
   const draft = reader.locator('textarea[data-slot="draft"]')
@@ -137,12 +141,20 @@ test("the composer completes slash commands, files and runs shell text directly"
   expect(commands).toHaveLength(0)
   await reader.locator('[data-action="remove-attachment"]').click()
 
+  const transcript = reader.locator('[data-slot="viewport"]')
+  const latest = reader.locator('[data-slot="latest"]')
+  await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(700)
+  await transcript.evaluate((el) => { el.scrollTop -= 600 })
+  await expect(latest).toBeEnabled()
+
   // 移除附件后走 /session/:id/shell，清空输入，不产生消息请求。
   await draft.press("Enter")
   await expect.poll(() => commands.length).toBe(1)
   expect(commands[0]).toMatchObject({ method: "POST", path: "shell" })
   expect((commands[0]!.body as { command: string }).command).toBe("rg --files")
   await expect(draft).toHaveValue("")
+  await expect(latest).toBeDisabled()
+  await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
 })
 
 test("forking a turn opens a new session with the original text as its draft", async ({ page }) => {

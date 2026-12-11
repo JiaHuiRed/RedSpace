@@ -75,6 +75,48 @@
   font-weight: bold;
   text-shadow: 0 1px 3px black;
 }
+.gui-v2-visual-box:not([data-selected]):not([data-drawing]) {
+  border-style: dashed;
+  background: transparent;
+}
+.gui-v2-visual-hint {
+  margin: 8px 0;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+.gui-v2-visual-notes {
+  display: grid;
+  gap: 4px;
+  max-height: 132px;
+  overflow: auto;
+}
+.gui-v2-visual-note-chip {
+  display: flex;
+  min-width: 0;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+}
+.gui-v2-visual-note-chip[data-selected] {
+  border-color: var(--v2-border-border-focus);
+}
+.gui-v2-visual-note-chip button:first-child {
+  flex: 1;
+  min-width: 0;
+  justify-content: start;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+}
+.gui-v2-visual-note-chip button:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gui-v2-visual-note-chip button:last-child {
+  flex: none;
+  border: 0;
+  background: transparent;
+}
 .gui-v2-visual-note {
   display: grid;
   gap: 5px;
@@ -89,6 +131,9 @@
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
+}
+.gui-v2-visual-note > button {
+  justify-self: start;
 }
 .gui-v2-visual-pair figure {
   margin: 0;

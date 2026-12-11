@@ -1,9 +1,13 @@
-import type { FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
+import type { Event as WorkspaceEvent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
+import { pathKey } from "@/utils/path-key"
 import { ReviewCode, type ReadingPosition } from "./review-code"
+import { createProjectReadingCache, type ProjectReadingCache } from "./project-reading-cache"
+import type { SessionEventSource, WorkspaceEventSource } from "./session-event-source"
 import type { ReviewAnchor, ReviewComment, ReviewDraft } from "./review-comments"
 import {
   createContext,
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -12,6 +16,7 @@ import {
   Match,
   on,
   onCleanup,
+  onMount,
   Show,
   Switch,
   useContext,
@@ -35,6 +40,7 @@ export type ProjectPanelProps = {
   client: OpencodeClient
   directory: string
   sessionID: string
+  eventSource?: SessionEventSource & Partial<Pick<WorkspaceEventSource, "listenGlobal">>
   onPreview?: (target: HtmlPreviewTarget) => void
   review?: ReviewDraft
   registerReview?: (open: (note?: ReviewComment) => void) => void
@@ -198,6 +204,9 @@ function SelectedPatch(
     source: ChangeScope
     inline?: string
     position: ReadingPosition
+    cache: ProjectReadingCache
+    revision: number
+    reusable: boolean
     focus?: ReviewAnchor
     restoreReview?: (anchor: ReviewAnchor) => void
   },
@@ -205,15 +214,23 @@ function SelectedPatch(
   const [attempt, setAttempt] = createSignal(0)
   const [patch, setPatch] = createSignal<{ content: string } | "error">()
   createEffect(() => {
-    attempt()
+    const retry = attempt()
+    props.revision
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    setPatch(undefined)
     const file = props.path
+    const source = props.source
+    const version = props.cache.version
     if (props.source !== "session" && props.inline !== undefined) {
       setPatch({ content: props.inline })
       return
     }
+    const cached = props.reusable && !retry ? props.cache.patch(source, file) : undefined
+    if (cached !== undefined) {
+      setPatch({ content: cached })
+      return
+    }
+    setPatch(undefined)
 
     const options = { signal: controller.signal, throwOnError: true } as const
     const request =
@@ -222,8 +239,10 @@ function SelectedPatch(
         : props.client.vcs.diff({ directory: props.directory, mode: props.source === "branch" ? "branch" : "git", file }, options)
     void request.then(
       (result) => {
-        if (!controller.signal.aborted)
-          setPatch({ content: result.data.find((item) => item.file === file)?.patch ?? "" })
+        if (controller.signal.aborted || props.cache.version !== version) return
+        const content = result.data.find((item) => item.file === file)?.patch ?? ""
+        props.cache.savePatch(source, file, content)
+        setPatch({ content })
       },
       () => {
         if (!controller.signal.aborted) setPatch("error")
@@ -273,7 +292,9 @@ function ChangesView(
     focus?: ReviewAnchor
     restoreReview?: (anchor: ReviewAnchor) => void
     changes: ChangesState
-    position: ReadingPosition
+    cache: ProjectReadingCache
+    revision: number
+    reusable: boolean
     scope: ChangeScope
     hasBranch: boolean
     onScope: (scope: ChangeScope) => void
@@ -390,7 +411,7 @@ function ChangesView(
               )}
             </For>
           </ul>
-          <div class="gui-v2-project-diffpane">
+          <div class="gui-v2-project-diffpane" data-clipboard-file={props.changes.selected} data-clipboard-source={props.scope}>
             <Show
               when={selected()}
               keyed
@@ -422,7 +443,10 @@ function ChangesView(
                     path={item.file}
                     source={props.scope}
                     inline={item.patch}
-                    position={props.position}
+                    position={props.cache.position(props.scope, item.file)}
+                    cache={props.cache}
+                    revision={props.revision}
+                    reusable={props.reusable}
                     review={props.review}
                     focus={props.focus}
                     restoreReview={props.restoreReview}
@@ -458,8 +482,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
   let changesSeq = 0
   let vcsSeq = 0
   const [focus, setFocus] = createSignal<ReviewAnchor>()
-  const filePosition = { top: 0, page: 0 }
-  const diffPosition: ReadingPosition = { top: 0, page: 0 }
+  const cache = createProjectReadingCache()
+  const [revision, setRevision] = createSignal(0)
+  const [watching, setWatching] = createSignal(false)
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
   const owns = (signal: AbortSignal) => !disposed && controller.signal === signal && !signal.aborted
 
@@ -484,18 +510,24 @@ export function ProjectPanel(props: ProjectPanelProps) {
     )
   }
 
-  function readFile(path: string) {
-    if (path !== state.file.path) filePosition.top = filePosition.page = 0
+  function readFile(path: string, force = false) {
     const signal = controller.signal
     const seq = ++fileSeq
+    const version = cache.version
+    const cached = watching() && !force ? cache.file(path) : undefined
+    if (cached) {
+      setState("file", { status: "ready", path, content: cached })
+      return
+    }
     setState("file", { status: "loading", path, content: undefined })
     void props.client.file.read({ directory: props.directory, path }, { signal, throwOnError: true }).then(
       (result) => {
-        if (!owns(signal) || seq !== fileSeq) return
+        if (!owns(signal) || seq !== fileSeq || cache.version !== version) return
+        cache.saveFile(path, result.data)
         setState("file", { status: "ready", path, content: result.data })
       },
       () => {
-        if (!owns(signal) || seq !== fileSeq) return
+        if (!owns(signal) || seq !== fileSeq || cache.version !== version) return
         setState("file", { status: "error", path })
       },
     )
@@ -522,16 +554,22 @@ export function ProjectPanel(props: ProjectPanelProps) {
         if (!owns(signal) || seq !== changesSeq) return
         // 用户在刷新期间也能切换文件，以提交时的选择为准。
         const selected = state.changes.selected
-        setState("changes", {
-          status: "ready",
-          items,
-          selected: items.some((item) => item.file === selected) ? selected : undefined,
+        batch(() => {
+          setState("changes", {
+            status: "ready",
+            items,
+            selected: items.some((item) => item.file === selected) ? selected : undefined,
+          })
+          setRevision((value) => value + 1)
         })
       },
       () => {
         if (!owns(signal) || seq !== changesSeq) return
         // 失败只换状态：已有的列表与选中留在原处，重试成功后再按路径恢复。
-        setState("changes", "status", "error")
+        batch(() => {
+          setState("changes", "status", "error")
+          setRevision((value) => value + 1)
+        })
       },
     )
   }
@@ -554,13 +592,16 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   // 默认分支只在 git 项目里可用；取不到信息（非 git、失败）就当没有这个来源。
   function applyVcs(info: VcsInfo | undefined) {
+    if (state.vcs?.branch !== info?.branch || state.vcs?.default_branch !== info?.default_branch) {
+      cache.invalidate()
+      setRevision((value) => value + 1)
+    }
     setState("vcs", info)
     if (branchAvailable() || state.scope !== "branch") return
     // 分支来源失效（切回默认分支或换了项目）：退回工作树并按当前视图重取，不留在空列表上。
     setFocus(undefined)
     setState("scope", "worktree")
     setState("changes", { status: "idle", items: [], selected: undefined })
-    diffPosition.top = diffPosition.page = 0
     if (state.open && !files()) loadChanges()
   }
 
@@ -592,6 +633,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function openPanel() {
     if (state.open) return
+    clearTimeout(refreshTimer)
     setState("open", true)
     loadPanel()
     if (!files()) loadVcs()
@@ -605,6 +647,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setFocus(undefined)
     setState("open", false)
     releaseContent()
+    if (!watching()) cache.invalidate()
     if (refocus) props.restoreFocus?.()
     props.onOpenChange?.(false)
   }
@@ -647,8 +690,10 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   // 刷新已加载的分支：根目录和所有已展开且加载过的目录重新取，未展开的不动。
   function refreshTree() {
-    for (const path of Object.keys(state.tree)) loadDir(path)
+    cache.invalidate()
+    for (const path of Object.keys(state.tree)) if (!path || state.expanded[path]) loadDir(path)
     if (!state.tree[""]) loadDir("")
+    if (state.file.path) readFile(state.file.path, true)
   }
 
   function toggleDir(path: string) {
@@ -658,12 +703,51 @@ export function ProjectPanel(props: ProjectPanelProps) {
   }
 
   function selectChange(path: string) {
-    if (path !== state.changes.selected) {
-      diffPosition.top = 0
-      diffPosition.page = 0
-    }
     setState("changes", "selected", path)
   }
+
+  function refreshChanges() {
+    cache.invalidate()
+    loadChanges()
+    loadVcs()
+  }
+
+  function invalidate() {
+    cache.invalidate()
+    clearTimeout(refreshTimer)
+    // Coalesce a tool's burst of file events. Closed panels only drop content;
+    // they keep lightweight positions and never start background file reads.
+    refreshTimer = setTimeout(() => {
+      if (!state.open || disposed) return
+      if (files()) refreshTree()
+      else refreshChanges()
+    }, 100)
+  }
+
+  createEffect(on([() => props.eventSource, () => props.directory, () => props.sessionID], ([source, directory, sessionID]) => {
+    setWatching(!!source?.listenGlobal)
+    if (!source) return
+    const receive = (event: WorkspaceEvent, scope?: string) => {
+      if (scope && pathKey(scope) !== pathKey(directory)) return
+      if (event.type === "file.edited" || event.type === "file.watcher.updated" || event.type === "vcs.branch.updated" ||
+        event.type === "server.instance.disposed" || event.type === "global.disposed" ||
+        (event.type === "session.diff" && event.properties.sessionID === sessionID) ||
+        (event.type === "session.updated" && event.properties.info.id === sessionID)) invalidate()
+    }
+    const connected = () => {
+      setWatching(!!source.listenGlobal)
+      invalidate()
+    }
+    const stop = source.listenGlobal
+      ? source.listenGlobal(receive, connected, () => { setWatching(false); invalidate() })
+      : source.listen(directory, receive, connected)
+    onCleanup(stop)
+  }))
+
+  onMount(() => {
+    window.addEventListener("focus", invalidate)
+    onCleanup(() => window.removeEventListener("focus", invalidate))
+  })
 
   function onEscape(event: KeyboardEvent) {
     if (props.embedded || event.key !== "Escape" || event.isComposing || event.keyCode === 229 || !state.open) return
@@ -674,18 +758,19 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   createEffect(
     on(
-      [() => props.directory, () => props.sessionID],
+      [() => props.client, () => props.directory, () => props.sessionID],
       () => {
         // 目标一换就撤销上一目标的所有在途请求与缓存；仍打开时按当前视图重新取。
         controller.abort()
         controller = new AbortController()
+        clearTimeout(refreshTimer)
         releaseContent()
+        cache.clear()
+        setRevision((value) => value + 1)
         setState("expanded", reconcile({}))
         setState("file", "path", undefined)
         setState("changes", "selected", undefined)
         setFocus(undefined)
-        filePosition.top = filePosition.page = diffPosition.top = 0
-        diffPosition.page = 0
         if (state.open) {
           loadPanel()
           if (!files()) loadVcs()
@@ -697,18 +782,20 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   onCleanup(() => {
     disposed = true
+    clearTimeout(refreshTimer)
     controller.abort()
+    cache.clear()
   })
 
   return (
-    <div
-      data-component="project-panel-shell"
-      data-open={state.open ? "" : undefined}
-      data-sidebar={files() ? "" : undefined}
-      data-embedded={props.embedded ? "" : undefined}
-      onKeyDown={onEscape}
-    >
-      <Show when={state.open}>
+    <Show when={state.open}>
+      <div
+        data-component="project-panel-shell"
+        data-open=""
+        data-sidebar={files() ? "" : undefined}
+        data-embedded={props.embedded ? "" : undefined}
+        onKeyDown={onEscape}
+      >
         <section
           data-component="project-panel"
           data-tab={props.kind}
@@ -763,7 +850,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 />
               </nav>
               <Show when={state.file.path}>
-                <div class="gui-v2-project-file" data-slot="file-view" role="group" aria-label={projectT("file.label")}>
+                <div class="gui-v2-project-file" data-slot="file-view" data-clipboard-file={state.file.path} data-clipboard-source="file" role="group" aria-label={projectT("file.label")}>
                   <button
                     type="button"
                     class="gui-v2-project-close-file gui-v2-project-close"
@@ -781,8 +868,8 @@ export function ProjectPanel(props: ProjectPanelProps) {
                   <FileView
                     file={state.file}
                     navigation={{ client: props.client, directory: props.directory }}
-                    position={filePosition}
-                    onRetry={readFile}
+                    position={cache.position("file", state.file.path!)}
+                    onRetry={(path) => readFile(path, true)}
                     review={props.review}
                     focus={focus()}
                   />
@@ -800,18 +887,18 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 focus={focus()}
                 restoreReview={(anchor) => props.onRestoreReview ? props.onRestoreReview(anchor) : openReview(anchor)}
                 changes={state.changes}
-                position={diffPosition}
+                cache={cache}
+                revision={revision()}
+                reusable={watching()}
                 scope={state.scope}
                 hasBranch={branchAvailable()}
                 onScope={(scope) => {
                   setFocus(undefined)
                   setState("scope", scope)
                   setState("changes", { items: [], selected: undefined })
-                  diffPosition.top = 0
-                  diffPosition.page = 0
                   loadChanges()
                 }}
-                onRefresh={loadChanges}
+                onRefresh={refreshChanges}
                 onSelect={(path) => {
                   setFocus(undefined)
                   selectChange(path)
@@ -820,7 +907,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
             </div>
           </Show>
         </section>
-      </Show>
-    </div>
+      </div>
+    </Show>
   )
 }

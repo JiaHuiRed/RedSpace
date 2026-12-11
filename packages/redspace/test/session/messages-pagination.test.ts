@@ -224,6 +224,47 @@ describe("MessageV2.page", () => {
     ),
   )
 
+  it.instance("prompt projection omits user diff patches while preserving page semantics", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const ids = yield* fill(sessionID, 3)
+        const assistantID = yield* addAssistant(sessionID, ids[2]!, { summary: true })
+        const messages = yield* session.messages({ sessionID })
+        const target = messages.findLast((item) => item.info.id === ids[2]!)
+        expect(target).toBeDefined()
+        const patch = "LARGE-PATCH-".repeat(32 * 1024)
+        yield* session.updateMessage({
+          ...target!.info,
+          summary: {
+            diffs: [{ file: "large.ts", before: "", after: "+next", additions: 1, deletions: 0, patch }],
+          },
+        } as unknown as MessageV2.Info)
+
+        const full = yield* MessageV2.page({ sessionID, limit: 3 })
+        const slim = yield* MessageV2.page({ sessionID, limit: 3, projection: "prompt" })
+        expect(slim.items.map((item) => item.info.id)).toEqual(full.items.map((item) => item.info.id))
+        expect(slim.items.map((item) => item.info.id)).toEqual([ids[1], ids[2], assistantID])
+        expect(slim.more).toBe(full.more)
+        expect(slim.cursor).toBe(full.cursor)
+
+        const fullUser = full.items.find((item) => item.info.id === ids[2]!)!
+        const slimUser = slim.items.find((item) => item.info.id === ids[2]!)!
+        expect(fullUser.info.role).toBe("user")
+        expect(slimUser.info.role).toBe("user")
+        expect((fullUser.info as MessageV2.User).summary?.diffs?.[0]?.patch).toBe(patch)
+        expect((slimUser.info as MessageV2.User).summary?.diffs).toBeUndefined()
+        const { summary: _fullSummary, ...fullRest } = fullUser.info
+        const { summary: _slimSummary, ...slimRest } = slimUser.info
+        expect(slimRest).toEqual(fullRest)
+        expect(slim.items.find((item) => item.info.id === assistantID)?.info.summary).toBe(true)
+
+        const fullNext = yield* MessageV2.page({ sessionID, limit: 3, before: full.cursor })
+        const slimNext = yield* MessageV2.page({ sessionID, limit: 3, before: slim.cursor, projection: "prompt" })
+        expect(slimNext.items.map((item) => item.info.id)).toEqual(fullNext.items.map((item) => item.info.id))
+      }),
+    ),
+  )
+
   it.instance("returns empty items for session with no messages", () =>
     withSession(({ sessionID }) =>
       Effect.gen(function* () {

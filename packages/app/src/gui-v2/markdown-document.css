@@ -1,0 +1,107 @@
+.gui-v2-file-preview-body.gui-v2-markdown-reader {
+  container-type: inline-size;
+  display: flex;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.gui-v2-markdown-document {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 20px 24px 28px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.gui-v2-markdown-document [data-markdown-heading] {
+  scroll-margin-top: 12px;
+}
+
+.gui-v2-markdown-outline {
+  flex: 0 0 184px;
+  min-width: 0;
+  padding: 18px 10px 14px 14px;
+  border-left: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-background-bg-layer-01);
+  overflow: hidden;
+}
+
+.gui-v2-markdown-outline-title {
+  margin: 0 0 10px;
+  padding-inline-start: 8px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.gui-v2-markdown-outline-list {
+  max-height: calc(100% - 30px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.gui-v2-markdown-outline-list button {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  line-height: 1.45;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gui-v2-markdown-outline-list button[data-level="2"] {
+  padding-inline-start: 18px;
+}
+.gui-v2-markdown-outline-list button[data-level="3"] {
+  padding-inline-start: 28px;
+}
+.gui-v2-markdown-outline-list button[data-level="4"] {
+  padding-inline-start: 38px;
+}
+.gui-v2-markdown-outline-list button[data-level="5"] {
+  padding-inline-start: 48px;
+}
+.gui-v2-markdown-outline-list button[data-level="6"] {
+  padding-inline-start: 58px;
+}
+
+.gui-v2-markdown-outline-list button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-markdown-outline-list button[aria-current="location"] {
+  background: color-mix(in srgb, var(--v2-workbench-brand) 10%, transparent);
+  color: var(--v2-workbench-brand);
+  font-weight: 600;
+}
+
+.gui-v2-markdown-outline-list button:focus-visible {
+  outline: 2px solid var(--v2-workbench-brand);
+  outline-offset: -2px;
+}
+
+@container (max-width: 599px) {
+  .gui-v2-markdown-outline {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .gui-v2-markdown-document {
+    padding: 16px;
+  }
+}

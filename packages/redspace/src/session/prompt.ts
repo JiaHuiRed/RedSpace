@@ -1679,7 +1679,7 @@ export const layer = Layer.effect(
         }
         let msgs = nativeSpec.enabled
           ? NativeRuntime.history(sessionID, nativeSpec, nativeBlocks, historyReader)
-          : yield* MessageV2.filterCompactedEffect(sessionID, historyReader)
+          : yield* MessageV2.filterCompactedEffect(sessionID, historyReader, "prompt")
         // 261010 Red 投影会隐藏 native 任务和摘要，失败守卫必须在投影前取证，否则每条新 user 都重试。
         const lastNativeSummary = msgs.findLast(
           (message): message is MessageV2.WithParts & { info: MessageV2.Assistant } =>
@@ -3101,7 +3101,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               const marker = yield* compaction.create(request)
               const messages = spec.enabled
                 ? NativeRuntime.history(sessionID, spec)
-                : yield* MessageV2.filterCompactedEffect(sessionID)
+                : yield* MessageV2.filterCompactedEffect(sessionID, undefined, "prompt")
               return yield* processCompaction({ sessionID, parentID: marker.messageID, messages, auto }, spec.enabled)
             }),
             clearAdmission: sessions.get(sessionID).pipe(

@@ -8,8 +8,7 @@ import { TuiConfig } from "../config/tui"
 import { TuiPluginRuntime } from "../plugin/runtime"
 import { sameDirectory } from "../validate-session"
 import {
-  readProjectHistory,
-  readIgnoredProjects,
+  readProjectHistorySnapshot,
   forgetProjectVisit,
   recordProjectVisit,
   type ProjectVisit,
@@ -58,9 +57,11 @@ const navigation = createSimpleContext({
       },
     })
     const [switching, setSwitching] = createSignal(false)
-    const [recent, setRecent] = createSignal<ProjectVisit[]>([])
-    // 261110 Red 「已删除」的工作区只在导航里隐藏，目录和服务端会话都不动。
-    const [ignored, setIgnored] = createSignal<string[]>([])
+    const [historySnapshot, setHistorySnapshot] = createSignal<{ visits: ProjectVisit[]; ignored: string[] }>({
+      visits: [],
+      ignored: [],
+    })
+    const recent = () => historySnapshot().visits
     const [revision, setRevision] = createSignal(0)
     const views = new Map<string, View>()
     const drafts = new Map<string, ProjectDraft>()
@@ -80,10 +81,9 @@ const navigation = createSimpleContext({
       JSON.stringify([sdk.url, projectDirectoryKey(directory), sessionID ?? ""])
 
     async function refreshRecent() {
-      const [records, hidden] = await Promise.all([readProjectHistory(), readIgnoredProjects()])
-      if (!live) return
-      setRecent(records)
-      setIgnored(hidden)
+      // 最近访问和隐藏项来自同一份文件；用同一次读取更新列表。
+      const snapshot = await readProjectHistorySnapshot()
+      if (live) setHistorySnapshot(snapshot)
     }
 
     function saveView(directory: string | undefined, view: View) {
@@ -221,7 +221,7 @@ const navigation = createSimpleContext({
         return ProjectSelector.loadProjects()
       },
       ignoredKeys() {
-        return new Set(ignored().map((item) => projectDirectoryKey(item)))
+        return new Set(historySnapshot().ignored.map((item) => projectDirectoryKey(item)))
       },
       async forget(directory: string) {
         if (projectDirectoryKey(directory) === projectDirectoryKey(current().directory)) {

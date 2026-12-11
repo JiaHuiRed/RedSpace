@@ -11,7 +11,7 @@
 import { SyntaxStyle } from "@opentui/core"
 import { Locale } from "@/util/locale"
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
-import { testRender, useRenderer, type JSX } from "@opentui/solid"
+import { testRender, useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import { context as ThemeContext } from "@tui/context/theme"
 import { context as LocalContext } from "@tui/context/local"
 import { context as SyncContext } from "@tui/context/sync"
@@ -105,6 +105,7 @@ const kv = {
  */
 export function Providers(props: ParentProps<{ session?: Record<string, unknown>; sync?: Record<string, unknown> }>) {
   const renderer = useRenderer()
+  const dimensions = useTerminalDimensions()
   const syntax = SyntaxStyle.fromTheme([], renderer.nativeScene)
   const keymap = createDefaultOpenTuiKeymap(renderer)
   return (
@@ -114,7 +115,15 @@ export function Providers(props: ParentProps<{ session?: Record<string, unknown>
           <ThemeContext.Provider value={{ theme, syntax: () => syntax } as never}>
             <LocalContext.Provider value={local as never}>
               <SyncContext.Provider value={{ ...sync, ...props.sync } as never}>
-                <SessionRenderContext.Provider value={{ ...session, ...props.session } as never}>
+                <SessionRenderContext.Provider
+                  value={{
+                    ...session,
+                    ...props.session,
+                    get terminalWidth() {
+                      return dimensions().width
+                    },
+                  } as never}
+                >
                   {props.children}
                 </SessionRenderContext.Provider>
               </SyncContext.Provider>

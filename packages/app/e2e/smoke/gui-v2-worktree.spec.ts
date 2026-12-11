@@ -69,6 +69,10 @@ test("the home draft creates a new worktree on its first send and starts the ses
   await tree.click()
   await page.locator('[data-home-worktree="create"]').click()
   await expect(tree).toContainText("New worktree")
+  // 再点当前项目只是关闭选择器，不应重置已选的工作树。
+  await page.locator("[data-home-project]").click()
+  await page.locator(`[data-home-project-id="${fixture.project.id}"]`).click()
+  await expect(tree).toContainText("New worktree")
   await page.reload()
   await expect(tree).toContainText("New worktree")
   expect(worktreeCalls).toEqual([])

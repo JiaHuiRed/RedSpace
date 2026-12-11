@@ -33,6 +33,58 @@ import {
   type DraftSession,
 } from "./session-draft"
 import type { ComposerFile } from "./composer-files"
+import { createIslandClipboard, IslandClipboardContext, type IslandClipboard } from "./island-clipboard"
+
+function readerClipboard() {
+  return createIslandClipboard({ scope: "reader-clipboard-test", storage: {
+    load: async () => [], put: async () => {}, remove: async () => {}, clear: async () => {}, close() {},
+  } })
+}
+
+test("island clipboard appends a sourced text and file group to the current draft without sending", async () => {
+  resetReaderStorage()
+  const clipboard = readerClipboard()
+  let sends = 0
+  const client = { session: { promptAsync: async () => { sends++; return {} } } } as unknown as OpencodeClient
+  const view = await mount(fakeFeed({ rows: [] }), client, {
+    writeAttachment: async (folder, name) => folder + "/.attachments/" + name,
+  }, clipboard)
+  try {
+    typeDraft(view.root, "Existing draft")
+    await clipboard.add({ text: "Check this line", files: [new File(["details"], "note.txt", { type: "text/plain" })],
+      source: { title: "Review", href: "#code/project/session", path: "src/main.ts", line: 12 },
+    })
+    expect(clipboard.canInsert()).toBe(true)
+    expect(await clipboard.insert()).toBe(true)
+    expect(draftField(view.root).value).toContain("Existing draft\n\n【Review · src/main.ts:12】\nCheck this line")
+    expect(view.root.querySelectorAll('[data-slot="attachment"]')).toHaveLength(1)
+    expect(clipboard.state.items).toHaveLength(2)
+    expect(sends).toBe(0)
+  } finally { view.dispose(); clipboard.dispose(); resetReaderStorage() }
+})
+
+test("island clipboard cannot append to a replacement draft after its attachment target unmounts", async () => {
+  resetReaderStorage()
+  const clipboard = readerClipboard()
+  let finish: ((path: string) => void) | undefined
+  let filename = ""
+  const first = await mount(fakeFeed({ rows: [] }), {} as OpencodeClient, {
+    writeAttachment: async (_folder, name) => { filename = name; return new Promise<string>((resolve) => { finish = resolve }) },
+  }, clipboard)
+  await clipboard.add({ text: "Old target only", files: [new File(["pending"], "note.txt", { type: "text/plain" })] })
+  const inserting = clipboard.insert()
+  await waitFor(() => !!finish, "pending clipboard attachment")
+  first.dispose()
+  const second = await mount(fakeFeed({ rows: [] }), {} as OpencodeClient, {}, clipboard)
+  try {
+    typeDraft(second.root, "Replacement draft")
+    finish!(directory + "/.attachments/" + filename)
+    expect(await inserting).toBe(false)
+    expect(draftField(second.root).value).toBe("Replacement draft")
+    expect(second.root.querySelectorAll('[data-slot="attachment"]')).toHaveLength(0)
+    expect(clipboard.state.items).toHaveLength(2)
+  } finally { second.dispose(); clipboard.dispose(); resetReaderStorage() }
+})
 
 const directory = "D:/gui-v2-reader-test"
 const sessionID = "ses_reader_test"
@@ -233,6 +285,7 @@ async function mount(
       "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
     >
   > = {},
+  clipboard?: IslandClipboard,
 ) {
   const root = document.createElement("div")
   document.body.append(root)
@@ -249,13 +302,13 @@ async function mount(
   })
   const dispose = render(
     () => (
-      <SessionReader
+      <IslandClipboardContext.Provider value={clipboard}><SessionReader
         client={scopedClient}
         directory={directory}
         sessionID={sessionID}
         serverKey={serverKey}
         {...props}
-      />
+      /></IslandClipboardContext.Provider>
     ),
     root,
   )
@@ -754,6 +807,33 @@ test("reopening puts the first visible row back at its offset instead of jumping
       second.dispose()
     }
   } finally {
+    geometry()
+  }
+})
+
+test("a cached preview restores the saved position before revalidation without cancelling its authoritative read", async () => {
+  const geometry = mockGeometry({ msg_a: [0, 100], msg_b: [100, 100], msg_c: [200, 800] })
+  const view = sessionView(serverKey, directory, sessionID)
+  view.follow = false
+  view.anchor = { id: "msg_c", offset: -400 }
+  const feed = fakeFeed({ rows: [row("msg_a", "user", "A_TEXT"), row("msg_b", "user", "B_TEXT"), row("msg_c", "assistant", "C_TEXT")], status: "loading" })
+  Object.defineProperty(feed, "preview", { get: () => feed.status !== "ready" })
+  using around = spyOn(feed, "loadAround")
+  const screen = await mount(feed)
+  try {
+    const viewport = screen.root.querySelector('[data-slot="viewport"]') as HTMLDivElement
+    await waitFor(() => viewport.scrollTop === 600, "the cached preview anchor")
+    expect(feed.status).toBe("loading")
+    expect(around).not.toHaveBeenCalled()
+    // Reading input supersedes the old restoration target while the fresh window loads.
+    viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }))
+    scroll(viewport, 500)
+    feed.pushStatus("ready")
+    await sleep(40)
+    expect(viewport.scrollTop).toBe(500)
+    expect(around).not.toHaveBeenCalled()
+  } finally {
+    screen.dispose()
     geometry()
   }
 })
@@ -2043,7 +2123,8 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
       variant: "max",
     })
     expect(second.created[0]!.id).toBe("ses_draft_1")
-    expect(localStorage.getItem(newDraftIdentityKey(draftBucket()))).toBeNull()
+    // 首发完成后新草稿只沿用工作区的执行模式，模型与推理强度仍按新草稿重新选择。
+    expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(draftBucket()))!)).toEqual({ agent: "plan" })
   } finally {
     second.dispose()
   }
@@ -3240,6 +3321,30 @@ test("rewinding a turn returns its text to the editor and lists every rolled use
   } finally {
     view.dispose()
   }
+})
+
+test("editing a draft while a clipboard file is pending cancels the late text append", async () => {
+  resetReaderStorage()
+  const clipboard = readerClipboard()
+  const calls: SessionCall[] = []
+  let finish: ((path: string) => void) | undefined
+  let filename = ""
+  const view = await mount(fakeFeed({ rows: [row("msg_one", "user", "ORIGINAL_TURN", 1), row("msg_a", "assistant", "ANSWER", 2)] }),
+    rewindClient({ calls }), { writeAttachment: async (_folder, name) => {
+      filename = name
+      return new Promise<string>((resolve) => { finish = resolve })
+    } }, clipboard)
+  try {
+    await clipboard.add({ text: "Late clipboard text", files: [new File(["pending"], "note.txt", { type: "text/plain" })] })
+    const inserting = clipboard.insert()
+    await waitFor(() => !!finish, "pending clipboard write")
+    typeDraft(view.root, "Revised draft")
+    finish!(directory + "/.attachments/" + filename)
+    expect(await inserting).toBe(false)
+    expect(draftField(view.root).value).toBe("Revised draft")
+    expect(view.root.querySelectorAll('[data-slot="attachment"]')).toHaveLength(1)
+    expect(clipboard.state.items).toHaveLength(2)
+  } finally { view.dispose(); clipboard.dispose(); resetReaderStorage() }
 })
 
 test("restoring moves the boundary to the next user turn and the last restore unreverts everything", async () => {

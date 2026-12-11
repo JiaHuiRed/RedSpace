@@ -164,6 +164,7 @@ const sessionBindingCommands = [
 
 const context = createContext<{
   width: number
+  terminalWidth: number
   sessionID: string
   conceal: () => boolean
   thinkingMode: () => 思考中Mode
@@ -1729,6 +1730,9 @@ export function Session() {
           get width() {
             return contentWidth()
           },
+          get terminalWidth() {
+            return dimensions().width
+          },
           sessionID: route.sessionID,
           conceal,
           thinkingMode,
@@ -2000,7 +2004,6 @@ export function UserMessage(props: {
   const ctx = use()
   const sync = useSync()
   const local = useLocal()
-  const dimensions = useTerminalDimensions()
   const text = createMemo(() => {
     const texts = props.parts.flatMap((part) => {
       if (part.type !== "text") return []
@@ -2155,7 +2158,7 @@ export function UserMessage(props: {
   // 260821 Red 用户消息右对齐（聊天式左右对照）：气泡限宽 80% 终端宽，窄窗兜底 40 列。
   // flexShrink=1 而非原来的 0——外层从 column 改 row 后，shrink 语义变成水平方向，
   // 窄于 maxWidth 时让文本回绕而不是溢出。
-  const messageMaxWidth = createMemo(() => Math.max(40, Math.floor(dimensions().width * 0.8)))
+  const messageMaxWidth = createMemo(() => Math.max(40, Math.floor(ctx.terminalWidth * 0.8)))
 
   return (
     <>
