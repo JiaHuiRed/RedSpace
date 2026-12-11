@@ -1499,7 +1499,9 @@ export function SessionReader(props: SessionReaderProps) {
     if (bucket) {
       writeDraftSession(bucket, undefined)
       writeDraftSoul(bucket, undefined)
-      writeDraftIdentity(bucket, undefined)
+      // 执行模式是当前工作区的选择，新会话不应随旧草稿清掉它。
+      const lastAgent = props.mode === "code" ? readDraftIdentity(bucket)?.agent : undefined
+      writeDraftIdentity(bucket, lastAgent ? { agent: lastAgent } : undefined)
       writeDraftWorktree(bucket, undefined)
       notifyDraftChange(bucket)
     }
