@@ -1,3 +1,4 @@
+import { errorDetail } from "./session-error"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { readCommentPart } from "@/utils/comment-note"
 import { reviewLocation } from "./review-comment-list"
@@ -111,19 +112,6 @@ function visible(part: Part, user: boolean) {
     default:
       return false
   }
-}
-
-function errorDetail(error: unknown) {
-  if (typeof error === "string") return error.trim() || undefined
-  if (!error || typeof error !== "object") return
-  const data = "data" in error ? (error as { data?: unknown }).data : undefined
-  if (data && typeof data === "object" && "message" in data && typeof data.message === "string") {
-    const message = data.message.trim()
-    if (message) return message
-  }
-  if ("message" in error && typeof error.message === "string" && error.message.trim()) return error.message.trim()
-  if ("name" in error && typeof error.name === "string" && error.name.trim()) return error.name
-  return
 }
 
 function statusLabel(status: ToolState["status"]) {

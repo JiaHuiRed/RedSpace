@@ -16,7 +16,7 @@ type ModelEntry = {
 
 export type ModelVisibility = "show" | "hide"
 
-const entryKey = (providerID: string, modelID: string) => `${providerID}\u0000${modelID}`
+export const modelPreferenceKey = (providerID: string, modelID: string) => `${providerID}\u0000${modelID}`
 
 async function readValue() {
   const bridge = (globalThis as { api?: ElectronBridge }).api
@@ -47,7 +47,7 @@ export async function readModelVisibility(): Promise<Map<string, ModelVisibility
       const { providerID, modelID, visibility: state } = item as ModelEntry
       if (typeof providerID !== "string" || typeof modelID !== "string") continue
       if (state !== "show" && state !== "hide") continue
-      visibility.set(entryKey(providerID, modelID), state)
+      visibility.set(modelPreferenceKey(providerID, modelID), state)
     }
     return visibility
   } catch {
@@ -56,4 +56,4 @@ export async function readModelVisibility(): Promise<Map<string, ModelVisibility
 }
 
 export const modelHidden = (visibility: Map<string, ModelVisibility>, providerID: string, modelID: string) =>
-  visibility.get(entryKey(providerID, modelID)) === "hide"
+  visibility.get(modelPreferenceKey(providerID, modelID)) === "hide"

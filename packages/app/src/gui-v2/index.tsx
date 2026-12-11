@@ -1,3 +1,4 @@
+import { responseStatus } from "./session-error"
 import type { CompanionInfo, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { pollReminderNotifications } from "@/pages/layout/reminder-notifications"
 import { collectNewSessionDeepLinks, collectOpenProjectDeepLinks } from "@/pages/layout/deep-links"
@@ -59,7 +60,6 @@ import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
 import {
   WorkspaceSessions,
   isNewSessionRoute,
-  responseStatus,
   workspaceHref,
   workspaceLink,
   type AttachmentWriter,

@@ -1,3 +1,4 @@
+import { responseStatus } from "./session-error"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
@@ -151,15 +152,6 @@ const local = {
 
 function text(key: keyof (typeof local)["en"]) {
   return local[guiV2Locale][key]
-}
-
-// SDK 把 4xx 的状态放在 cause.status；没有状态（网络、超时、断流）都算结果未知。
-function responseStatus(error: unknown) {
-  if (!error || typeof error !== "object" || !("cause" in error)) return
-  const cause = (error as { cause?: unknown }).cause
-  if (!cause || typeof cause !== "object" || !("status" in cause)) return
-  const status = (cause as { status?: unknown }).status
-  return typeof status === "number" ? status : undefined
 }
 
 function definitiveRejection(status: number | undefined) {

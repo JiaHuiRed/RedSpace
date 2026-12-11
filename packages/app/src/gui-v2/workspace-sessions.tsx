@@ -1,3 +1,4 @@
+import { responseStatus } from "./session-error"
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import {
@@ -36,12 +37,6 @@ export type WorkspaceLink = { location: Location; explicit: boolean }
 // index 归一后 props.sessionID 是 `new`，但 location.hash 里两种形态都会出现。
 export function isNewSessionRoute(sessionID: string | undefined) {
   return sessionID === NEW_SESSION_ID || !!sessionID?.startsWith(`${NEW_SESSION_ID}:`)
-}
-
-export function responseStatus(error: unknown) {
-  // The SDK retains the HTTP status in cause, even when the response body is empty.
-  const cause = error instanceof Error ? error.cause : undefined
-  return typeof cause === "object" && cause !== null && "status" in cause ? cause.status : undefined
 }
 
 export function workspaceHref(mode: ProductMode, ...ids: string[]) {
