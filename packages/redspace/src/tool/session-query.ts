@@ -249,8 +249,8 @@ export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb,
     .all()
   const results: Array<(typeof rows)[number] & NonNullable<ReturnType<typeof slice>>> = []
   let scannedParts = 0
-  let nextCursor: string | undefined
-  for (const row of rows.slice(0, spec.scanLimit)) {
+  for (const row of rows) {
+    if (scannedParts >= spec.scanLimit) break
     signal.throwIfAborted()
     yield* Effect.yieldNow
     const result = slice(db, row.partID, spec)
@@ -262,23 +262,25 @@ export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb,
         scannedParts: scannedParts + 1,
         nextCursor: encode(row, spec),
       }
-      if (!fits(output, spec) && results.length) break
-      results.push(
-        fits(output, spec)
-          ? hit
-          : fit(hit, {
-              ...spec,
-              maxBytes: spec.maxBytes - Buffer.byteLength(JSON.stringify({ ...output, results: [] })),
-              maxTokens: spec.maxTokens - Token.estimate(JSON.stringify({ ...output, results: [] })),
-            }),
-      )
+      if (fits(output, spec)) results.push(hit)
+      else {
+        if (results.length) break
+        const envelope = JSON.stringify({ ...output, results: [] })
+        results.push(
+          fit(hit, {
+            ...spec,
+            maxBytes: spec.maxBytes - Buffer.byteLength(envelope),
+            maxTokens: spec.maxTokens - Token.estimate(envelope),
+          }),
+        )
+      }
     }
     scannedParts++
-    nextCursor = encode(row, spec)
     if (results.length >= spec.limit) break
   }
-  const more = scannedParts < rows.length
-  const output = { source: SOURCE, results, scannedParts, ...(more ? { nextCursor } : {}) }
+  // 游标从最后一条已消费的候选生成；没命中的行也占扫描预算，但不用逐条编码。
+  const lastScanned = scannedParts < rows.length ? rows[scannedParts - 1] : undefined
+  const output = { source: SOURCE, results, scannedParts, ...(lastScanned ? { nextCursor: encode(lastScanned, spec) } : {}) }
   if (!fits(output, spec)) throw new Error("History read budget is too small for search metadata")
   return output
 })
