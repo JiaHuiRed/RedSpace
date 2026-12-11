@@ -1,6 +1,7 @@
 // V2 设置里的工程项：agents、permissions、Shell、MCP，以及只读的能力清单。
 // 读取有效配置供展示；写回只发送用户修改的字段。
 import { createResource, createSignal, For, Show, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 import { formatInstructionBytes, settingsCodeT } from "./workspace-settings-code.strings"
@@ -32,6 +33,8 @@ function windowsHost() {
 export function SettingsCode(props: { client: OpencodeClient; directory?: string }) {
   const [config, { refetch }] = createResource(() => readConfig(props.client))
   const [agents] = createResource(() => props.client.app.agents({}, { throwOnError: true }))
+  const [providers] = createResource(() => readList(() => props.client.provider.list({}, { throwOnError: true })))
+  const [tierDraft, setTierDraft] = createStore<Partial<Record<"explore" | "execute", Partial<Record<"light" | "strong", string>>>>>({})
   const [shells] = createResource(() => readList(() => props.client.pty.shells({}, { throwOnError: true })))
   const [skills] = createResource(() => readList(() => props.client.app.skills({}, { throwOnError: true })))
   const [commands] = createResource(() => readList(() => props.client.command.list({}, { throwOnError: true })))
@@ -67,6 +70,26 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
     } finally {
       setBusy(undefined)
     }
+  }
+
+  const tierConfig = (role: "explore" | "execute") => {
+    const value = safeRead(config)?.subagent_models?.[role]
+    return value === "inherit" ? undefined : value
+  }
+  const tierValue = (role: "explore" | "execute", tier: "light" | "strong") =>
+    tierDraft[role]?.[tier] ?? tierConfig(role)?.[tier] ?? ""
+  const tierOptions = (role: "explore" | "execute", tier: "light" | "strong") => {
+    const directory = safeRead(providers)
+    const options = [{ value: "", label: settingsCodeT("tiers.choose") }]
+    for (const provider of directory?.all ?? []) {
+      if (directory?.connected?.length && !directory.connected.includes(provider.id)) continue
+      for (const [id, model] of Object.entries(provider.models)) {
+        options.push({ value: `${provider.id}/${id}`, label: `${model.name ?? id} · ${provider.name ?? provider.id}` })
+      }
+    }
+    const current = tierValue(role, tier)
+    if (current && !options.some((item) => item.value === current)) options.push({ value: current, label: current })
+    return options
   }
 
   const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
@@ -140,6 +163,41 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
                 </SettingsButton>
               </Show>
             </SettingsRow>
+          )}
+        </For>
+      </SettingsGroup>
+
+      <SettingsGroup title={settingsCodeT("tiers.title")} description={settingsCodeT("tiers.hint")} item={{ "data-group": "subagent-model-tiers" }}>
+        <For each={["explore", "execute"] as const}>
+          {(role) => (
+            <>
+              <For each={["light", "strong"] as const}>
+                {(tier) => (
+                  <SettingsRow label={`${role} · ${settingsCodeT(`tiers.${tier}`)}`} item={{ "data-subagent-tier": `${role}-${tier}` }}>
+                    <SettingsSelect
+                      label={`${role} · ${settingsCodeT(`tiers.${tier}`)}`}
+                      value={tierValue(role, tier)}
+                      options={tierOptions(role, tier)}
+                      disabled={!!busy() || !safeRead(config)}
+                      onChange={(value) => setTierDraft(role, { ...tierDraft[role], [tier]: value })}
+                    />
+                  </SettingsRow>
+                )}
+              </For>
+              <SettingsRow label={role}>
+                <SettingsButton
+                  action={`save-subagent-models-${role}`}
+                  disabled={!!busy() || !tierValue(role, "light") || !tierValue(role, "strong") || tierValue(role, "light") === tierValue(role, "strong")}
+                  onClick={() => void write(role, { subagent_models: { [role]: { light: tierValue(role, "light"), strong: tierValue(role, "strong") } } })}
+                >{settingsCodeT("tiers.save")}</SettingsButton>
+                <Show when={tierConfig(role)}>
+                  <SettingsButton action={`reset-subagent-models-${role}`} disabled={!!busy()} onClick={async () => {
+                    await write(role, { subagent_models: { [role]: "inherit" } })
+                    if (!error()) setTierDraft(role, undefined)
+                  }}>{settingsCodeT("tiers.reset")}</SettingsButton>
+                </Show>
+              </SettingsRow>
+            </>
           )}
         </For>
       </SettingsGroup>

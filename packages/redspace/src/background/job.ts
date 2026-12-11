@@ -56,6 +56,7 @@ export type WaitResult = {
 export interface Interface {
   readonly list: () => Effect.Effect<Info[]>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
+  readonly updateMetadata: (id: string, patch: Record<string, unknown>) => Effect.Effect<void>
   readonly start: (input: StartInput) => Effect.Effect<Info>
   readonly wait: (input: WaitInput) => Effect.Effect<WaitResult>
   readonly cancel: (id: string) => Effect.Effect<Info | undefined>
@@ -224,6 +225,16 @@ export const layer = Layer.effect(
       )
     })
 
+    const updateMetadata: Interface["updateMetadata"] = Effect.fn("BackgroundJob.updateMetadata")(function* (id, patch) {
+      const { jobs } = yield* InstanceState.get(state)
+      yield* SynchronizedRef.update(jobs, (current) => {
+        const job = current.get(id)
+        if (!job || job.info.status !== "running") return current
+        return new Map(current).set(id, { ...job, info: { ...job.info, metadata: { ...job.info.metadata, ...patch } } })
+      })
+      yield* persist()
+    })
+
     const wait: Interface["wait"] = Effect.fn("BackgroundJob.wait")(function* (input) {
       const job = (yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(input.id)
       if (!job) return { timedOut: false }
@@ -283,7 +294,7 @@ export const layer = Layer.effect(
       return [...cancelled]
     })
 
-    return Service.of({ list, get, start, wait, cancel, cancelTree })
+    return Service.of({ list, get, start, updateMetadata, wait, cancel, cancelTree })
   }),
 )
 

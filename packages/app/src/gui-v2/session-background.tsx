@@ -7,9 +7,9 @@ import { createV2Tooltip } from "./v2-tooltip"
 import { WorkspaceInspector } from "./workspace-split"
 
 const copy = {
-  en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent" },
-  zh: { title: "会话后台", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理" },
-  ja: { title: "バックグラウンドタスク", empty: "このセッションにバックグラウンドタスクはありません。", loading: "読み込み中…", error: "タスクを読み込めませんでした。", running: "実行中", completed: "完了", errorStatus: "失敗", cancelled: "キャンセル済み", open: "サブエージェントを表示" },
+  en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent", quotaFallback: "Switched after quota exhaustion" },
+  zh: { title: "会话后台", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理", quotaFallback: "额度耗尽后切换" },
+  ja: { title: "バックグラウンドタスク", empty: "このセッションにバックグラウンドタスクはありません。", loading: "読み込み中…", error: "タスクを読み込めませんでした。", running: "実行中", completed: "完了", errorStatus: "失敗", cancelled: "キャンセル済み", open: "サブエージェントを表示", quotaFallback: "利用枠の上限により切替" },
 }[guiV2Locale]
 
 export function SessionBackground(props: {
@@ -114,6 +114,12 @@ export function SessionBackground(props: {
                     <span class="reader-background-job-state" data-state={job.status}>
                       {job.status === "error" ? copy.errorStatus : copy[job.status]}
                     </span>
+                    <Show when={job.model}>
+                      {(model) => <span class="reader-background-job-model" data-slot="background-job-model">
+                        {`${model().providerID}/${model().modelID}`}
+                        <Show when={job.modelFallback === "quota_exhausted"}> · {copy.quotaFallback}</Show>
+                      </span>}
+                    </Show>
                     <Show when={inspector && props.source && job.parentSessionID === props.sessionID && job.sessionID && job.sessionID !== props.sessionID}>
                       <button type="button" class="gui-v2-button" onClick={() => {
                         setOpen(false)

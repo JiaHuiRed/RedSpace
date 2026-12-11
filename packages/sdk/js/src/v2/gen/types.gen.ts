@@ -2211,6 +2211,23 @@ export type Config = {
    */
   default_agent?: string
   /**
+   * Optional light and strong provider/model choices for explore and execute. Light is the default for fresh tasks.
+   */
+  subagent_models?: {
+    explore?:
+      | {
+          light: string
+          strong: string
+        }
+      | "inherit"
+    execute?:
+      | {
+          light: string
+          strong: string
+        }
+      | "inherit"
+  }
+  /**
    * Maximum subagent nesting depth. Defaults to 1, which prevents subagents from launching subagents.
    */
   subagent_depth?: number
@@ -11655,6 +11672,11 @@ export type BackgroundListResponses = {
     error?: string
     sessionID?: string
     parentSessionID?: string
+    model?: {
+      providerID: string
+      modelID: string
+    }
+    modelFallback?: "quota_exhausted"
   }>
 }
 

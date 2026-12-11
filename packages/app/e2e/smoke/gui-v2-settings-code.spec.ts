@@ -277,3 +277,40 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await page.keyboard.press("ControlOrMeta+k")
   await expect(search).toBeFocused()
 })
+
+
+test("subagent light and strong models are saved as a pair and can be reset", async ({ page }) => {
+  const provider = structuredClone(fixture.provider)
+  const models = provider.all[0]!.models
+  const original = models["claude-opus-4-6"]!
+  models.luna = { ...original, id: "luna", name: "Luna" }
+  models.terra = { ...original, id: "terra", name: "Terra" }
+  const id = provider.all[0]!.id
+  const calls: unknown[] = []
+  let config: object = {}
+  await mockRedCodeServer(page, { ...fixture, provider, pageMessages })
+  await page.route((url) => url.port === PORT && url.pathname === "/global/config", async (route) => {
+    if (route.request().method() === "GET") return json(route, config)
+    const patch = route.request().postDataJSON()
+    calls.push(patch)
+    config = { ...config, ...patch }
+    return json(route, config)
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const panel = page.locator('[data-group="subagent-model-tiers"]')
+  const light = panel.locator('[data-subagent-tier="execute-light"] select')
+  const strong = panel.locator('[data-subagent-tier="execute-strong"] select')
+  const save = panel.locator('[data-action="save-subagent-models-execute"]')
+  await expect(save).toBeDisabled()
+  await light.selectOption(`${id}/luna`)
+  await expect(save).toBeDisabled()
+  await strong.selectOption(`${id}/terra`)
+  await save.click()
+  expect(calls[0]).toEqual({ subagent_models: { execute: { light: `${id}/luna`, strong: `${id}/terra` } } })
+  await panel.locator('[data-action="reset-subagent-models-execute"]').click()
+  expect(calls[1]).toEqual({ subagent_models: { execute: "inherit" } })
+  await expect(light).toHaveValue("")
+  await expect(strong).toHaveValue("")
+})

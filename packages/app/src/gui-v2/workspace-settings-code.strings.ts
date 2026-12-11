@@ -7,6 +7,13 @@ import type { GuiV2Locale } from "./strings"
 import { guiV2Locale } from "./strings"
 
 const en = {
+  "tiers.title": "Subagent model tiers",
+  "tiers.hint": "Set a model for each tier. The parent agent can choose a tier for each new task.",
+  "tiers.light": "Light",
+  "tiers.strong": "Strong",
+  "tiers.choose": "Select a model",
+  "tiers.save": "Save tiers",
+  "tiers.reset": "Use original default",
   "shell.title": "Shell",
   "shell.hint": "The default shell for terminals and the agent's bash tool. Shells are read from this machine.",
   "shell.system": "System default",
@@ -31,6 +38,13 @@ const en = {
 export type SettingsCodeKey = keyof typeof en
 
 const zh: Record<SettingsCodeKey, string> = {
+  "tiers.title": "子代理模型档位",
+  "tiers.hint": "为两档各选一个模型。主代理按任务择档，未指定时用轻量档。",
+  "tiers.light": "轻量",
+  "tiers.strong": "更强",
+  "tiers.choose": "选择模型",
+  "tiers.save": "保存双模型",
+  "tiers.reset": "恢复原默认",
   "shell.title": "Shell",
   "shell.hint": "终端和 agent 的 bash 工具默认使用的 Shell，候选项来自本机。",
   "shell.system": "跟随系统默认",
@@ -53,6 +67,13 @@ const zh: Record<SettingsCodeKey, string> = {
 }
 
 const ja: Record<SettingsCodeKey, string> = {
+  "tiers.title": "サブエージェントのモデル",
+  "tiers.hint": "各段階のモデルを選択します。親エージェントは新規タスクごとに選択できます。",
+  "tiers.light": "軽量",
+  "tiers.strong": "高性能",
+  "tiers.choose": "モデルを選択",
+  "tiers.save": "保存",
+  "tiers.reset": "既定に戻す",
   "shell.title": "シェル",
   "shell.hint": "ターミナルと agent の bash ツールが既定で使うシェル。候補はこのマシンから取得します。",
   "shell.system": "システムの既定",

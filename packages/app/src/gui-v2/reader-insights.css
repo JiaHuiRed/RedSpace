@@ -228,6 +228,13 @@
   overflow-wrap: anywhere;
 }
 
+.reader-background-job-model {
+  flex: 1 0 100%;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+  overflow-wrap: anywhere;
+}
+
 .reader-background-job-state {
   color: var(--v2-text-text-muted);
 }

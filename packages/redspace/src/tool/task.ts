@@ -2,6 +2,7 @@ import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import * as Tool from "./tool"
 import DESCRIPTION from "./task.md" with { type: "text" }
 import { ToolJsonSchema } from "./json-schema"
+import { isInitialQuotaRefusal, modelTiers, selectTaskModel } from "./task-models"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
 import { Plugin } from "@/plugin"
@@ -505,6 +506,10 @@ const Isolation = Schema.optional(Schema.Literal("worktree")).annotate({
     'When set to "worktree", run the subagent in an isolated git worktree (separate working directory + branch). Only for parallel experimental branch work intended to be discarded: the isolated child cannot write to absolute paths in the parent workspace (by design), and its changes are not merged back — integration is the caller\'s job. Read-only agents such as explore reject isolation.',
 })
 
+const ModelTier = Schema.optional(Schema.Literals(["light", "strong"])).annotate({
+  description: "For a fresh task with model tiers listed below: light for routine work, strong when deeper reasoning is needed.",
+})
+
 const BaseParameters = Schema.Struct({
   description: Schema.String.annotate({ description: "A short (3-5 words) description of the task" }),
   prompt: Schema.String.annotate({ description: "The task for the agent to perform" }),
@@ -515,6 +520,7 @@ const BaseParameters = Schema.Struct({
   }),
   command: Schema.optional(Schema.String).annotate({ description: "The command that triggered this task" }),
   isolation: Isolation,
+  model_tier: ModelTier,
 })
 
 export const Parameters = Schema.Struct({
@@ -530,6 +536,7 @@ export const Parameters = Schema.Struct({
     description: "When true, launch the subagent in the background and return immediately",
   }),
   isolation: Isolation,
+  model_tier: ModelTier,
 })
 
 function output(sessionID: SessionID, text: string, resumable = true) {
@@ -625,6 +632,11 @@ export const TaskTool = Tool.define(
         return yield* Effect.fail(new Error(`Unknown agent type: ${params.subagent_type} is not a valid agent type`))
       }
       const isExplore = next.name === "explore"
+      const pair = modelTiers(cfg.subagent_models, next.name)
+      if (params.model_tier && (!pair || params.task_id !== undefined)) {
+        return yield* Effect.fail(new Error("Select model_tier only for a new explore or execute task with configured tiers."))
+      }
+      const choice = pair && params.task_id === undefined ? selectTaskModel(pair, params.model_tier) : undefined
       const isolated = params.isolation === "worktree"
       // 261107 Red D1（docs/plans/agent-dispatch-plan.md D1，本方案核心）：explore+isolation
       // 参数校验直接拒绝——只读工种与文件隔离正交，唯一「效果」是读到过时代码视图；
@@ -827,10 +839,15 @@ export const TaskTool = Tool.define(
       const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(Effect.orDie)
       if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
 
-      const model = next.model ?? {
-        modelID: msg.info.modelID,
-        providerID: msg.info.providerID,
-      }
+      const prior = pair && params.task_id
+        ? yield* sessions.findMessage(nextSession.id, (item) => item.info.role === "assistant")
+        : Option.none()
+      const previous = Option.getOrUndefined(prior)?.info
+      const model = choice?.model ?? (previous?.role === "assistant"
+        ? { modelID: previous.modelID, providerID: previous.providerID }
+        : next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID })
+      let effectiveModel = model
+      let switched = false
       const metadata = {
         parentSessionId: ctx.sessionID,
         sessionId: nextSession.id,
@@ -843,6 +860,11 @@ export const TaskTool = Tool.define(
         metadata,
       })
 
+      const finalMetadata = () => ({
+        ...metadata,
+        model: effectiveModel,
+        ...(switched ? { modelFallback: "quota_exhausted", requestedModel: model } : {}),
+      })
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
       // 261116 Red 父记录要写回父真实实例/目录；在 runIsolated 包住 runTask 之前捕获。
@@ -853,15 +875,16 @@ export const TaskTool = Tool.define(
         // 260909 Red 请求级 stall guard 已在 session/llm.ts：它区分首响应、流静默与本地工具执行。
         // task 层不能再按整个子代理寿命计时，否则长任务会在正常推进时被误杀。
         // 决策：docs/notes/implemented/bug-fix/2026-09-09-subagent-request-watchdog.md
+        const parts = yield* ops.resolvePromptParts(params.prompt)
         const runWithModel = Effect.fn("TaskTool.runWithModel")(function* (useModel: {
           modelID: ModelID
           providerID: ProviderID
         }) {
-          const parts = yield* ops.resolvePromptParts(params.prompt)
+          const promptID = MessageID.ascending()
           const result = yield* runSteerableTask(
             { sessionID: nextSession.id, parentSessionID: ctx.sessionID, ops, sessions, parentInstance },
             ops.prompt({
-            messageID: MessageID.ascending(),
+            messageID: promptID,
             sessionID: nextSession.id,
             model: {
               modelID: useModel.modelID,
@@ -876,34 +899,60 @@ export const TaskTool = Tool.define(
             parts,
             }),
           )
-          // 261108 Red 子代理失败必须传播（审计 RC-P1-02）：此前只取最后一段文本，
-          // 子代理以 API 错误 / 工具熔断 / 中断收尾时同样返回空串，父代理把它当成功继续。
-          // 空文本本身不算失败（合法无输出），只有消息自带 error 才算。
-          const info = result.info
-          if (info.role === "assistant" && info.error) {
-            const reason =
-              ("data" in info.error && info.error.data && typeof info.error.data === "object"
-                ? (info.error.data as { message?: string }).message
-                : undefined) ?? info.error.name
-            return yield* Effect.fail(new Error(`子代理 ${next.name} 执行失败：${reason}`))
-          }
-          const text = result.parts.findLast((item) => item.type === "text")?.text ?? ""
-          yield* plugin
-            .trigger(
-              "subagent.stop",
-              {
-                sessionID: nextSession.id,
-                parentSessionID: ctx.sessionID,
-                agent: next.name,
-                output: text,
-              },
-              {},
-            )
-            .pipe(Effect.catch(() => Effect.void))
-          return text
+          return { result, promptID }
         })
 
-        return yield* runWithModel(model)
+        const first = yield* runWithModel(model)
+        let result = first.result
+        const { promptID } = first
+        const alternative = choice?.fallback
+        if (alternative && !ctx.abort.aborted && isInitialQuotaRefusal(result, promptID)) {
+          // No prior assistant turn, steering, or tool output may be replayed.
+          const otherMessage = yield* sessions.findMessage(nextSession.id, (item) =>
+            item.info.id !== promptID && item.info.id !== result.info.id)
+          if (Option.isNone(otherMessage)) {
+            effectiveModel = alternative.model
+            switched = true
+            // The next model sees one assignment, not a duplicate left by the failed request.
+            yield* sessions.removeMessage({ sessionID: nextSession.id, messageID: result.info.id })
+            yield* sessions.removeMessage({ sessionID: nextSession.id, messageID: promptID })
+            if (runInBackground) {
+              yield* background.updateMetadata(nextSession.id, finalMetadata()).pipe(
+                Effect.provideService(InstanceRef, parentInstance),
+              )
+            } else {
+              yield* ctx.metadata({ title: params.description, metadata: finalMetadata() })
+            }
+            result = (yield* runWithModel(effectiveModel)).result
+          }
+        }
+        // 261108 Red 子代理失败必须传播（审计 RC-P1-02）：此前只取最后一段文本，
+        // 子代理以 API 错误 / 工具熔断 / 中断收尾时同样返回空串，父代理把它当成功继续。
+        // 空文本本身不算失败（合法无输出），只有消息自带 error 才算。
+        const info = result.info
+        if (info.role === "assistant" && info.error) {
+          const reason =
+            ("data" in info.error && info.error.data && typeof info.error.data === "object"
+              ? (info.error.data as { message?: string }).message
+              : undefined) ?? info.error.name
+          return yield* Effect.fail(new Error(`子代理 ${next.name} 执行失败：${reason}`))
+        }
+        const text = result.parts.findLast((item) => item.type === "text")?.text ?? ""
+        yield* plugin
+          .trigger(
+            "subagent.stop",
+            {
+              sessionID: nextSession.id,
+              parentSessionID: ctx.sessionID,
+              agent: next.name,
+              output: text,
+            },
+            {},
+          )
+          .pipe(Effect.catch(() => Effect.void))
+        return switched
+          ? `Model switched to ${effectiveModel.providerID}/${effectiveModel.modelID} (initial model quota exhausted).\n\n${text}`
+          : text
       })
 
       // 260903 cc 等父会话空闲的上限。原来是无上限的 300ms 递归：会话若因别的原因永不 idle，
@@ -1100,7 +1149,7 @@ export const TaskTool = Tool.define(
               return {
                 title: params.description,
                 metadata: {
-                  ...metadata,
+                  ...finalMetadata(),
                   worktree: worktree.directory,
                   ...(worktree.branch ? { branch: worktree.branch } : {}),
                 },
@@ -1110,7 +1159,7 @@ export const TaskTool = Tool.define(
             const { output: text } = yield* runTracked(runTask().pipe(Effect.map((result) => ({ result, output: result }))))
             return {
               title: params.description,
-              metadata,
+              metadata: finalMetadata(),
               output: output(nextSession.id, projectResult(text), next.name !== "explore"),
             }
           }),

@@ -181,6 +181,13 @@ function subscriptionUsageLimit(
   return undefined
 }
 
+// Use the same classification as provider error normalization; HTTP 429 alone is not exhaustion.
+export function isQuotaExhausted(data: { message: string; statusCode?: number; isRetryable: boolean; responseBody?: string }) {
+  if (data.isRetryable) return false
+  const body = json(data.responseBody)
+  return Boolean(subscriptionUsageLimit(body?.error ?? body, undefined, data.message, data.statusCode))
+}
+
 function isOpenAiErrorRetryable(e: APICallError) {
   const status = e.statusCode
   if (!status) return e.isRetryable

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
-import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import * as Stream from "effect/Stream"
 import { Agent } from "../../src/agent/agent"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -35,6 +35,7 @@ import { Todo } from "@/session/todo"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Provider } from "@/provider/provider"
 import { TaskTool, type TaskPromptOps } from "../../src/tool/task"
+import { ToolJsonSchema } from "@/tool/json-schema"
 import { TaskStatusTool } from "../../src/tool/task_status"
 import { TuiEvent } from "@/cli/cmd/tui/event"
 import { Truncate } from "@/tool/truncate"
@@ -294,6 +295,90 @@ describe("tool.task", () => {
       files: SUBAGENT_FILES,
     },
   )
+
+  noBackground.instance(
+    "only advertises configured tiers for allowed roles and accepts model_tier without background mode",
+    () =>
+      Effect.gen(function* () {
+        const agent = yield* Agent.Service
+        const caller = (yield* agent.get("redmind"))!
+        const registry = yield* ToolRegistry.Service
+        const task = (yield* registry.tools({ ...ref, agent: caller })).find((tool) => tool.id === TaskTool.id)!
+        expect(task.description).toContain("light=fast/luna (default), strong=deep/terra")
+        expect(task.description).not.toContain("private/hidden")
+        expect(JSON.stringify(task.jsonSchema ?? ToolJsonSchema.fromSchema(task.parameters))).toContain("model_tier")
+      }),
+    {
+      config: {
+        subagent_models: {
+          execute: { light: "fast/luna", strong: "deep/terra" },
+          explore: { light: "private/hidden", strong: "private/other" },
+        },
+        permission: { task: { "*": "allow", explore: "deny" } },
+      },
+    },
+  )
+
+  for (const scenario of ["light", "strong", "quota", "after-output", "ordinary-429", "shared-provider"] as const) {
+    it.instance(`chooses subagent models safely: ${scenario}`, () =>
+      Effect.gen(function* () {
+        const { chat, assistant } = yield* seed()
+        const def = yield* (yield* TaskTool).init()
+        const calls: string[] = []
+        const ops = stubOps()
+        ops.prompt = (input) => Effect.sync(() => {
+          calls.push(`${input.model?.providerID}/${input.model?.modelID}`)
+          const response = reply(input, "done")
+          if (calls.length > 1 || scenario === "light" || scenario === "strong") return response
+          if (response.info.role !== "assistant") throw new Error("expected assistant")
+          return {
+            info: {
+              ...response.info,
+              error: new MessageV2.APIError({
+                message: "request failed",
+                statusCode: 429,
+                isRetryable: scenario === "ordinary-429",
+                responseBody: JSON.stringify({ error: { code: scenario === "ordinary-429" ? "rate_limit_exceeded" : "insufficient_quota" } }),
+              }).toObject(),
+            },
+            parts: scenario === "after-output" ? response.parts : scenario === "quota" ? [{
+              id: PartID.ascending(), sessionID: input.sessionID, messageID: response.info.id, type: "step-start",
+            }] : [],
+          }
+        })
+        const exit = yield* Effect.exit(def.execute(
+          {
+            description: "dispatch tier test",
+            prompt: "check how this model is selected",
+            subagent_type: "execute",
+            ...(scenario === "strong" ? { model_tier: "strong" as const } : {}),
+          },
+          {
+            sessionID: chat.id,
+            messageID: assistant.id,
+            agent: "build",
+            abort: new AbortController().signal,
+            extra: { promptOps: ops },
+            messages: [],
+            metadata: () => Effect.void,
+            ask: () => Effect.void,
+          },
+        ))
+        expect(calls).toEqual(
+          scenario === "strong" ? ["deep/terra"] :
+          scenario === "quota" ? ["fast/luna", "deep/terra"] : ["fast/luna"],
+        )
+        if (scenario === "quota" && Exit.isSuccess(exit)) {
+          expect(exit.value.output).toContain("initial model quota exhausted")
+          expect(exit.value.metadata.model.modelID).toBe(ModelID.make("terra"))
+        }
+        expect(Exit.isSuccess(exit)).toBe(scenario === "light" || scenario === "strong" || scenario === "quota")
+      }),
+      {
+        config: { subagent_models: { execute: { light: "fast/luna", strong: scenario === "shared-provider" ? "fast/terra" : "deep/terra" } } },
+      },
+    )
+  }
 
   it.instance("execute resumes an existing task session from task_id", () =>
     Effect.gen(function* () {
@@ -879,6 +964,58 @@ describe("tool.task", () => {
       expect(result.output).toContain("state: running")
       expect(job?.status).toBe("running")
     }),
+  )
+
+  background.instance(
+    "a quota fallback updates the running background job to the actual model",
+    () =>
+      Effect.gen(function* () {
+        const jobs = yield* BackgroundJob.Service
+        const { chat, assistant } = yield* seed()
+        const def = yield* (yield* TaskTool).init()
+        const entered = yield* Deferred.make<void>()
+        const proceed = yield* Deferred.make<void>()
+        const ops = stubOps()
+        ops.prompt = (input) => Effect.gen(function* () {
+          const response = reply(input, "done")
+          if (input.noReply) return response
+          if (input.model?.providerID === "fast") {
+            if (response.info.role !== "assistant") throw new Error("expected assistant")
+            return {
+              info: {
+                ...response.info,
+                error: new MessageV2.APIError({
+                  message: "exhausted",
+                  statusCode: 429,
+                  isRetryable: false,
+                  responseBody: '{"error":{"type":"usage_limit_reached"}}',
+                }).toObject(),
+              },
+              parts: [],
+            }
+          }
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(proceed)
+          return response
+        })
+        const dispatch = yield* def.execute(
+          { subagent_type: "execute", description: "verify fallback", prompt: "brief check", background: true },
+          {
+            sessionID: chat.id, messageID: assistant.id, agent: "build",
+            abort: new AbortController().signal, extra: { promptOps: ops }, messages: [],
+            metadata: () => Effect.void, ask: () => Effect.void,
+          },
+        )
+        yield* Deferred.await(entered)
+        const job = yield* jobs.get(dispatch.metadata.sessionId)
+        expect(job?.status).toBe("running")
+        expect(job?.metadata?.model).toEqual({ providerID: "deep", modelID: "terra" })
+        expect(job?.metadata?.modelFallback).toBe("quota_exhausted")
+        yield* Deferred.succeed(proceed, undefined)
+        const done = yield* jobs.wait({ id: dispatch.metadata.sessionId, timeout: 1000 })
+        expect(done.info?.output).toContain("initial model quota exhausted")
+      }),
+    { config: { subagent_models: { execute: { light: "fast/luna", strong: "deep/terra" } } } },
   )
 
   background.instance("background tasks complete through the background job service", () =>
