@@ -58,7 +58,6 @@ afterEach(async () => {
   Bun.gc(true)
   for (const id of created.splice(0)) {
     await fs.rm(path.join(Global.Path.home, ".redcode", "companions", id), { recursive: true, force: true })
-    await fs.rm(path.join(Global.Path.home, ".redcode", "souls", `${id}.md`), { force: true })
   }
   await resetDatabase()
 })
@@ -136,7 +135,9 @@ describe("companion HTTP session boundary", () => {
       const read = yield* request(endpoint, dir.path)
       expect(read.status).toBe(200)
       const details = yield* json<Companion.Details>(read)
-      expect(details.paths.soul).toBe(path.join(Global.Path.home, ".redcode", "souls", `${initialized.profile.id}.md`))
+      expect(details.paths.soul).toBe(
+        path.join(path.dirname(initialized.profile.directory), "souls", `${initialized.profile.soulID}.md`),
+      )
       const originalSoul = yield* Effect.promise(() => Bun.file(details.paths.soul).text())
       const updated = yield* request(
         endpoint,
@@ -194,11 +195,13 @@ describe("companion HTTP session boundary", () => {
         soulBodyHash: chat.soulBodyHash,
       })
       const soul = yield* request(`/soul/${imported.profile.soulID}`, imported.profile.directory)
-      expect(soul.status).toBe(200)
-      expect(yield* json(soul)).toMatchObject({
-        id: imported.profile.soulID,
-        content: "# Mira\nA familiar, thoughtful companion.",
-      })
+      expect(soul.status).toBe(404)
+      const settings = yield* request(`/companion/${imported.profile.id}`, imported.profile.directory)
+      expect(settings.status).toBe(200)
+      const settingsBody = yield* json<Companion.Details>(settings)
+      expect(yield* Effect.promise(() => Bun.file(settingsBody.paths.soul).text())).toContain(
+        "# Mira\nA familiar, thoughtful companion.",
+      )
       expect(yield* Effect.promise(() => Bun.file(path.join(imported.source, "workspace", "MEMORY.md")).text())).toBe(
         "We made a paper lantern together.",
       )

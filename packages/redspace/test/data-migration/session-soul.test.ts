@@ -26,6 +26,7 @@ it.instance("backfills only unpinned historical sessions and inherits a pinned p
     const pinnedChild = crypto.randomUUID() as SessionID
     const differentChild = crypto.randomUUID() as SessionID
     const missing = crypto.randomUUID() as SessionID
+    const legacyChat = crypto.randomUUID() as SessionID
     yield* Effect.sync(() =>
       Database.use((db) => {
         db.insert(ProjectTable)
@@ -125,6 +126,19 @@ it.instance("backfills only unpinned historical sessions and inherits a pinned p
               time_created: now,
               time_updated: now,
             },
+            {
+              id: legacyChat,
+              project_id: project,
+              slug: legacyChat,
+              directory: test.directory,
+              title: "Chat with a same-id Code Soul",
+              version: "test",
+              mode: "chat",
+              companion_id: "chat-companion",
+              soul: "yuqi",
+              time_created: now,
+              time_updated: now,
+            },
           ])
           .run()
       }),
@@ -154,6 +168,7 @@ it.instance("backfills only unpinned historical sessions and inherits a pinned p
     expect(hashes.get(pinned)).toBe("yuqi-hash")
     expect(hashes.get(pinnedChild)).toBe("pinned-parent-hash")
     expect(hashes.get(differentChild)).toBe("yuqi-hash")
+    expect(hashes.get(legacyChat)).toBeNull()
     expect(rows.find((row) => row.id === inherited)?.time_updated).toBe(now + 1)
     expect(Database.transaction((tx) => backfillSessionSoul(tx, { tui: "legacy-tui" }, versions))).toEqual({
       assigned: 0,

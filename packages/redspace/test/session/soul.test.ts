@@ -43,13 +43,8 @@ const it = testEffect(
 function service(initial?: Info) {
   let current = initial
   let defaultID = "karina"
-  const souls: SoulService = {
-    list: () => Effect.succeed([]),
-    issues: () => Effect.succeed([]),
-    details: () => Effect.die(new Error("Session tests must not read GUI Soul details")),
+  const souls: Pick<SoulService, "get" | "defaultForClient"> = {
     defaultForClient: () => Effect.succeed(defaultID),
-    create: () => Effect.die(new Error("Session tests must not create Souls")),
-    update: () => Effect.die(new Error("Session tests must not update Souls")),
     get: (id) => {
       return Effect.succeed(id === current?.id ? current : undefined)
     },

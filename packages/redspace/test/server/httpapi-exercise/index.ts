@@ -1186,12 +1186,15 @@ const scenarios: Scenario[] = [
       ),
     )
     .at((ctx) => ({ path: route("/companion/{id}", { id: ctx.state.profile.id }), headers: ctx.headers() }))
-    .json(200, (body) => {
+    .json(200, (body, ctx) => {
       object(body)
       object(body.profile)
       object(body.paths)
       check(typeof body.user === "string", "settings include user notes")
-      check(typeof body.paths.soul === "string", "settings return the actual registry path")
+      check(
+        body.paths.soul === path.join(path.dirname(ctx.state.profile.directory), "souls", `${ctx.state.profile.soulID}.md`),
+        "settings return the companion-owned Soul path",
+      )
     }),
   http.protected
     .get("/companion/{id}/dreams", "companion.dreams")

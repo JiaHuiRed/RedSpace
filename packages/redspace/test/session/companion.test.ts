@@ -57,7 +57,7 @@ function withArchive<A, E, R>(body: (profile: Companion.Info, directory: string)
 }
 
 describe("session companion binding", () => {
-  it.live("excludes bound companions from both default and explicit Code selection", () =>
+  it.live("does not expose Chat Souls in Code, but allows an independent Code Soul using the same id", () =>
     withArchive((profile, directory) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
@@ -70,7 +70,13 @@ describe("session companion binding", () => {
         expect(neutral.soulBodyHash).toBeUndefined()
         const explicit = yield* session.create({ soul: profile.soulID }).pipe(Effect.flip)
         expect(explicit._tag).toBe("InvalidSoul")
-        for (const item of [code, neutral]) yield* session.remove(item.id)
+        const souls = yield* Soul.Service
+        yield* souls.create({ id: profile.soulID, name: "Code Mira", content: "The Code identity." })
+        const codeMira = yield* session.create({ soul: profile.soulID })
+        const snapshot = yield* sessionSoul(codeMira.id, codeMira.soul, souls)
+        expect(snapshot.info?.content).toBe("The Code identity.")
+        for (const item of [code, neutral, codeMira]) yield* session.remove(item.id)
+        PromptCaches.souls.delete(codeMira.id)
       }).pipe(provideInstance(directory)),
     ),
   )
@@ -80,6 +86,7 @@ describe("session companion binding", () => {
       Effect.gen(function* () {
         const session = yield* Session.Service
         const souls = yield* Soul.Service
+        const companions = yield* Companion.Service
         const chat = yield* session.create({ mode: "chat", companionID: profile.id })
         expect(chat.mode).toBe("chat")
         expect(chat.companionID).toBe(profile.id)
@@ -91,9 +98,17 @@ describe("session companion binding", () => {
         expect((yield* session.get(chat.id)).companionID).toBe(profile.id)
 
         PromptCaches.souls.delete(chat.id)
-        const restored = yield* sessionSoul(chat.id, "coder", souls)
+        const restored = yield* sessionSoul(chat.id, "coder", souls, companions)
         expect(restored.id).toBe(profile.soulID)
         expect(restored.prompt).toContain("A familiar, thoughtful companion.")
+
+        const detail = yield* companions.details(profile.id)
+        yield* Effect.promise(() =>
+          fs.writeFile(detail.paths.soul, "---\nid: mira\nname: Mira\n---\n\nMira's new Chat identity.\n", "utf8"),
+        )
+        const next = yield* session.create({ mode: "chat", companionID: profile.id })
+        expect(next.soulBodyHash).not.toBe(chat.soulBodyHash)
+        expect((yield* sessionSoul(next.id, next.soul, souls, companions)).info?.content).toBe("Mira's new Chat identity.")
 
         const child = yield* session.create({ parentID: chat.id })
         const fork = yield* session.fork({ sessionID: chat.id })
@@ -106,7 +121,44 @@ describe("session companion binding", () => {
         expect(fork.parentID).toBeUndefined()
         yield* session.remove(chat.id)
         yield* session.remove(fork.id)
+        yield* session.remove(next.id)
         PromptCaches.souls.delete(chat.id)
+        PromptCaches.souls.delete(next.id)
+      }).pipe(provideInstance(profile.directory)),
+    ),
+  )
+
+  it.live("resolves a legacy unpinned Chat only within its own archive", () =>
+    withArchive((profile) =>
+      Effect.gen(function* () {
+        const session = yield* Session.Service
+        const companions = yield* Companion.Service
+        const souls = yield* Soul.Service
+        yield* souls.create({ id: profile.soulID, name: "Code Mira", content: "Different Code identity." })
+        const old = yield* session.create({ mode: "chat", companionID: profile.id })
+        yield* Effect.sync(() =>
+          Database.use((db) =>
+            db.update(SessionTable).set({ soul_body_hash: null }).where(eq(SessionTable.id, old.id)).run(),
+          ),
+        )
+        const details = yield* companions.details(profile.id)
+        const lookup = () => sessionSoul(old.id, old.soul, souls, companions)
+        expect((yield* lookup()).info?.content).toContain("A familiar, thoughtful companion.")
+        yield* Effect.promise(() => fs.unlink(details.paths.soul))
+        PromptCaches.souls.delete(old.id)
+        const missing = yield* lookup()
+        expect(missing.info).toBeUndefined()
+        expect(missing.prompt).toContain("unavailable")
+
+        yield* Effect.sync(() =>
+          Database.use((db) =>
+            db.update(SessionTable).set({ soul_body_hash: old.soulBodyHash }).where(eq(SessionTable.id, old.id)).run(),
+          ),
+        )
+        PromptCaches.souls.delete(old.id)
+        expect((yield* lookup()).info?.content).toContain("A familiar, thoughtful companion.")
+        yield* session.remove(old.id)
+        PromptCaches.souls.delete(old.id)
       }).pipe(provideInstance(profile.directory)),
     ),
   )

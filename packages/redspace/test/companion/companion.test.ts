@@ -176,7 +176,7 @@ describe("companion archive", () => {
         expect(cleared.userName).toBe("")
         expect(cleared.user).toBe(user)
         expect(yield* Effect.promise(() => fs.readFile(cleared.paths.identity, "utf8"))).toBe(identity)
-        expect((yield* (yield* Soul.Service).get(created.profile.soulID))?.name).toBe("Chat")
+        expect(yield* Effect.promise(() => fs.readFile(before.paths.soul, "utf8"))).toContain('name: "Chat"')
         expect((yield* service.update(created.profile.id, { user, userName: "Other" }).pipe(Effect.flip))._tag).toBe(
           "CompanionInvalidInput",
         )
@@ -185,7 +185,7 @@ describe("companion archive", () => {
   )
 
   it.live(
-    "initializes one neutral companion across concurrent calls and returns the real Soul path",
+    "initializes one neutral companion with a private Soul and no global registration",
     setup((value) =>
       Effect.gen(function* () {
         const service = yield* Companion.Service
@@ -196,11 +196,72 @@ describe("companion archive", () => {
         const detail = yield* service.details(results[0].profile.id)
         expect(detail.profile.needsSetup).toBe(true)
         expect(detail.user).toBe("")
-        expect(detail.paths.soul).toBe(path.join(value.souls, `${detail.profile.soulID}.md`))
-        expect(detail.paths.soul).not.toBe(path.join(detail.profile.directory, "SOUL.md"))
-        expect((yield* (yield* Soul.Service).get(detail.profile.soulID))?.content).toContain(
+        expect(detail.paths.soul).toBe(path.join(value.root, detail.profile.id, "souls", `${detail.profile.soulID}.md`))
+        expect(yield* (yield* Soul.Service).get(detail.profile.soulID)).toBeUndefined()
+        expect(yield* Effect.promise(() => fs.readFile(detail.paths.soul, "utf8"))).toContain(
           "Do not assume personal details",
         )
+      }),
+    ),
+  )
+
+  it.live(
+    "adopts the exact legacy binding once and does not fall back to Code after migration",
+    setup((value) =>
+      Effect.gen(function* () {
+        const service = yield* Companion.Service
+        const souls = yield* Soul.Service
+        const legacySoul = [
+          "---",
+          "id: shared",
+          'name: "Original"',
+          'display_name: "Pinned name"',
+          'commit_prefix: "Original label"',
+          "---",
+          "",
+          "Edited after import.",
+          "",
+        ].join("\r\n")
+        const globalPath = path.join(value.souls, "shared.md")
+        const profilePath = path.join(value.root, "old", "profile.json")
+        yield* Effect.promise(async () => {
+          const workspace = path.join(value.root, "old", "workspace")
+          await fs.mkdir(workspace, { recursive: true })
+          await fs.writeFile(path.join(workspace, "SOUL.md"), "Older import copy.", "utf8")
+          await fs.writeFile(
+            profilePath,
+            JSON.stringify({
+              version: 1,
+              profile: {
+                id: "old",
+                soulID: "shared",
+                name: "Old",
+                directory: workspace,
+                createdAt: 0,
+                files: 1,
+                warnings: [],
+                timezone: "UTC",
+              },
+              digest: "legacy",
+            }),
+            "utf8",
+          )
+        })
+        expect((yield* service.details("old").pipe(Effect.flip)).message).toContain("Soul is unavailable: shared")
+        yield* souls.create({ markdown: legacySoul })
+        const [first, second] = yield* Effect.all([service.details("old"), service.details("old")], {
+          concurrency: "unbounded",
+        })
+        expect(second.paths.soul).toBe(first.paths.soul)
+        expect(first.paths.soul).toBe(path.join(value.root, "old", "souls", "shared.md"))
+        expect(yield* Effect.promise(() => fs.readFile(first.paths.soul, "utf8"))).toBe(legacySoul)
+        expect(yield* Effect.promise(() => fs.readFile(globalPath, "utf8"))).toBe(legacySoul)
+        yield* souls.update("shared", { content: "A later Code edit." })
+        expect(yield* Effect.promise(() => fs.readFile(first.paths.soul, "utf8"))).toBe(legacySoul)
+        yield* Effect.promise(() => fs.unlink(first.paths.soul))
+        const missing = yield* service.details("old").pipe(Effect.flip)
+        expect(missing.message).toContain("Soul is unavailable: shared")
+        expect((yield* souls.get("shared"))?.content).toBe("A later Code edit.")
       }),
     ),
   )
@@ -223,11 +284,13 @@ describe("companion archive", () => {
   )
 
   it.live(
-    "edits bounded user notes verbatim while preserving memories, registry Soul and archive sources",
+    "edits bounded user notes verbatim while preserving memories, the private Soul and archive sources",
     setup((value) =>
       Effect.gen(function* () {
         const service = yield* Companion.Service
-        const imported = yield* service.importArchive({ source: value.source, id: "maple" })
+        yield* service.importArchive({ source: value.source, id: "maple" })
+        const before = yield* service.details("maple")
+        const soul = yield* Effect.promise(() => fs.readFile(before.paths.soul, "utf8"))
         const user = "# 关于我\n\n称呼：小红\n保留原来的换行。\n"
         const updated = yield* service.update("maple", { name: "枫", user })
         expect(updated.profile.name).toBe("枫")
@@ -236,10 +299,10 @@ describe("companion archive", () => {
         expect(yield* Effect.promise(() => fs.readFile(updated.paths.memory, "utf8"))).toBe(
           fixture["workspace/MEMORY.md"],
         )
-        expect(yield* Effect.promise(() => fs.readFile(path.join(imported.profile.directory, "SOUL.md"), "utf8"))).toBe(
+        expect(yield* Effect.promise(() => fs.readFile(path.join(value.root, "maple/source/workspace/SOUL.md"), "utf8"))).toBe(
           fixture["workspace/SOUL.md"],
         )
-        expect((yield* (yield* Soul.Service).get("maple"))?.name).toBe("Maple")
+        expect(yield* Effect.promise(() => fs.readFile(updated.paths.soul, "utf8"))).toBe(soul)
         const invalid = yield* service
           .update("maple", { name: "Changed", user: "x".repeat(Companion.Limits.profile + 1) })
           .pipe(Effect.flip)
@@ -416,17 +479,21 @@ describe("companion archive", () => {
   )
 
   it.live(
-    "imports the existing identity and personal sources without activating old instructions or copying credentials",
+    "imports the identity privately, independent of a same-ID Code Soul",
     setup((value) =>
       Effect.gen(function* () {
         const service = yield* Companion.Service
+        const souls = yield* Soul.Service
+        yield* souls.create({ id: "maple", name: "Code Maple", content: "I only work on code." })
         const result = yield* service.importArchive({ source: value.source, id: "maple" })
         expect(result.imported).toBe(true)
         expect(result.profile.name).toBe("Maple")
         expect(result.profile.soulID).toBe("maple")
         expect(result.profile.timezone).toBe("Asia/Hong_Kong")
         expect(result.profile.files).toBe(5)
-        expect((yield* (yield* Soul.Service).get("maple"))?.content).toContain("remembers shared history")
+        const details = yield* service.details("maple")
+        expect(yield* Effect.promise(() => fs.readFile(details.paths.soul, "utf8"))).toContain("remembers shared history")
+        expect((yield* souls.get("maple"))?.content).toBe("I only work on code.")
         expect(yield* Effect.promise(() => fs.readFile(path.join(result.profile.directory, "MEMORY.md"), "utf8"))).toBe(
           fixture["workspace/MEMORY.md"],
         )
