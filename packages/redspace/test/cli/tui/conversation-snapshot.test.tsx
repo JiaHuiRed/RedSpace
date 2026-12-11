@@ -9,9 +9,9 @@
 // 天然就是文本，不需要可访问性树这一层转换。缓存命中率那类状态数字在
 // test/cli/tui/prompt-usage.test.ts 里钉，两边合起来才对应上游一份快照的覆盖面。
 import { afterEach, describe, expect, test } from "bun:test"
-import { For, type JSX } from "solid-js"
+import { createSignal, For, type JSX } from "solid-js"
 import { AssistantMessage, UserMessage } from "@tui/routes/session/index"
-import { destroyFrame, renderFrame } from "./lib/transcript"
+import { destroyFrame, mountFrame, renderFrame } from "./lib/transcript"
 
 afterEach(destroyFrame)
 
@@ -70,6 +70,27 @@ const Transcript = (props: { children: JSX.Element }) => (
 )
 
 describe("TUI 会话记录整帧", () => {
+  test("长会话共用尺寸订阅，缩窄终端后已挂载的气泡仍会折行", async () => {
+    const [rows, setRows] = createSignal<ReturnType<typeof userMessage>[]>([])
+    const app = await mountFrame(
+      () => <For each={rows()}>{(row, i) => <UserMessage {...row} onMouseUp={() => {}} index={i()} />}</For>,
+      { width: 120, height: 18 },
+    )
+    const baseline = app.renderer.listenerCount("resize")
+    setRows(Array.from({ length: 24 }, (_, i) => userMessage("abcdefghij".repeat(15), `msg_u${i}`)))
+    await app.renderOnce()
+    const bubble = app.renderer.root.findDescendantById("msg_u0")!.getChildren()[0]
+    expect(bubble.width).toBe(96)
+    expect(app.renderer.listenerCount("resize")).toBe(baseline)
+
+    app.resize(46, 18)
+    await app.renderOnce()
+    expect(bubble.width).toBe(40)
+    setRows([])
+    await app.renderOnce()
+    expect(app.renderer.listenerCount("resize")).toBe(baseline)
+  })
+
   test("空会话只有一条用户消息", async () => {
     const msg = userMessage("把 sync 的写入路径读一遍，给出该 pin 的不变量。")
     expect(

@@ -788,14 +788,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
   })
 
   return (
-    <div
-      data-component="project-panel-shell"
-      data-open={state.open ? "" : undefined}
-      data-sidebar={files() ? "" : undefined}
-      data-embedded={props.embedded ? "" : undefined}
-      onKeyDown={onEscape}
-    >
-      <Show when={state.open}>
+    <Show when={state.open}>
+      <div
+        data-component="project-panel-shell"
+        data-open=""
+        data-sidebar={files() ? "" : undefined}
+        data-embedded={props.embedded ? "" : undefined}
+        onKeyDown={onEscape}
+      >
         <section
           data-component="project-panel"
           data-tab={props.kind}
@@ -907,7 +907,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
             </div>
           </Show>
         </section>
-      </Show>
-    </div>
+      </div>
+    </Show>
   )
 }

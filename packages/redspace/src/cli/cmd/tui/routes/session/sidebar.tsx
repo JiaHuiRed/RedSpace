@@ -1,6 +1,6 @@
 import { useProject } from "@tui/context/project"
 import { useSync } from "@tui/context/sync"
-import { createMemo, Show } from "solid-js"
+import { createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { useTheme } from "../../context/theme"
 import { useTuiConfig } from "../../context/tui-config"
 import { InstallationChannel, InstallationVersion } from "@redcode-ai/core/installation/version"
@@ -108,6 +108,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; compact?:
                 </Show>
               </box>
             </TuiPluginRuntime.Slot>
+            <ResizeWarning />
             <TuiPluginRuntime.Slot name="sidebar_content" session_id={props.sessionID} />
           </box>
         </scrollbox>
@@ -115,6 +116,44 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; compact?:
         {/* 260615 Red sidebar_footer slot kept for plugin extensibility */}
         <TuiPluginRuntime.Slot name="sidebar_footer" mode="single_winner" session_id={props.sessionID} />
       </box>
+    </Show>
+  )
+}
+
+export function ResizeWarning() {
+  const renderer = useRenderer()
+  const { theme } = useTheme()
+  const status = () => {
+    const count = renderer.listenerCount("resize")
+    const limit = renderer.getMaxListeners()
+    return limit > 0 && count > limit ? `${count} 个，上限 ${limit}` : ""
+  }
+  const [detail, setDetail] = createSignal(status())
+  let pending = false
+  const changed = (event: string | symbol) => {
+    if (event !== "resize" || pending) return
+    // newListener fires before registration. Sample after the current mount/unmount batch.
+    pending = true
+    queueMicrotask(() => {
+      if (pending) setDetail(status())
+      pending = false
+    })
+  }
+  renderer.on("newListener", changed)
+  renderer.on("removeListener", changed)
+  onCleanup(() => {
+    pending = false
+    renderer.off("newListener", changed)
+    renderer.off("removeListener", changed)
+  })
+
+  return (
+    <Show when={detail()}>
+      {(value) => (
+        <box border={["top"]} borderColor={theme.warning} title=" 终端告警 " titleAlignment="left">
+          <text fg={theme.text}>窗口监听 {value()}</text>
+        </box>
+      )}
     </Show>
   )
 }

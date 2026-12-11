@@ -1,7 +1,15 @@
-const logs: Array<{ type: "log" | "warn" | "error"; args: unknown[] }> = []
+import type { CliRenderer } from "@opentui/core"
+
+type Level = "log" | "warn" | "error"
+const logs: Array<{ type: Level; args: unknown[] }> = []
 const maxLogs = 500
 
 type ConsoleFn = (...args: unknown[]) => void
+
+function record(type: Level, args: unknown[]) {
+  logs.push({ type, args })
+  if (logs.length > maxLogs) logs.shift()
+}
 
 let original: {
   log: ConsoleFn
@@ -19,20 +27,32 @@ export function hijack() {
   }
 
   // 260602 Red Console劫持：保护TUI渲染
-  console.log = (...args: unknown[]) => {
-    logs.push({ type: "log", args })
-    if (logs.length > maxLogs) logs.shift()
-  }
+  console.log = (...args) => record("log", args)
+  console.warn = (...args) => record("warn", args)
+  console.error = (...args) => record("error", args)
+}
 
-  console.warn = (...args: unknown[]) => {
-    logs.push({ type: "warn", args })
-    if (logs.length > maxLogs) logs.shift()
+export function captureResizeWarnings(renderer: CliRenderer) {
+  const emitWarning = process.emitWarning
+  // Bun writes its default warning to stderr even with a "warning" listener installed.
+  function route(this: NodeJS.Process, warning: string | Error, ...args: unknown[]) {
+    if (
+      warning instanceof Error &&
+      warning.name === "MaxListenersExceededWarning" &&
+      "emitter" in warning &&
+      warning.emitter === renderer &&
+      "type" in warning &&
+      warning.type === "resize"
+    ) {
+      record("warn", [warning.stack ?? warning.message])
+      return
+    }
+    Reflect.apply(emitWarning, this, [warning, ...args])
   }
-
-  console.error = (...args: unknown[]) => {
-    logs.push({ type: "error", args })
-    if (logs.length > maxLogs) logs.shift()
-  }
+  process.emitWarning = route
+  renderer.once("destroy", () => {
+    if (process.emitWarning === route) process.emitWarning = emitWarning
+  })
 }
 
 export function restore() {
