@@ -6,6 +6,7 @@ import { NoSuchModelError, type Provider as SDK } from "ai"
 import * as Log from "@redcode-ai/core/util/log"
 import { Npm } from "@redcode-ai/core/npm"
 import { Hash } from "@redcode-ai/core/util/hash"
+import { wrapSSE } from "@redcode-ai/core/util/sse"
 import { Plugin } from "../plugin"
 import { serviceUse } from "@/effect/service-use"
 import { type LanguageModelV3, type LanguageModelV4 } from "@ai-sdk/provider"
@@ -36,54 +37,6 @@ function shouldUseCopilotResponsesApi(modelID: string): boolean {
   const match = /^gpt-(\d+)/.exec(modelID)
   if (!match) return false
   return Number(match[1]) >= 5 && !modelID.startsWith("gpt-5-mini")
-}
-
-function wrapSSE(res: Response, ms: number, ctl: AbortController) {
-  if (typeof ms !== "number" || ms <= 0) return res
-  if (!res.body) return res
-  if (!res.headers.get("content-type")?.includes("text/event-stream")) return res
-
-  const reader = res.body.getReader()
-  const body = new ReadableStream<Uint8Array>({
-    async pull(ctrl) {
-      const part = await new Promise<Awaited<ReturnType<typeof reader.read>>>((resolve, reject) => {
-        const id = setTimeout(() => {
-          const err = new Error("SSE read timed out")
-          ctl.abort(err)
-          void reader.cancel(err)
-          reject(err)
-        }, ms)
-
-        reader.read().then(
-          (part) => {
-            clearTimeout(id)
-            resolve(part)
-          },
-          (err) => {
-            clearTimeout(id)
-            reject(err)
-          },
-        )
-      })
-
-      if (part.done) {
-        ctrl.close()
-        return
-      }
-
-      ctrl.enqueue(part.value)
-    },
-    async cancel(reason) {
-      ctl.abort(reason)
-      await reader.cancel(reason)
-    },
-  })
-
-  return new Response(body, {
-    headers: new Headers(res.headers),
-    status: res.status,
-    statusText: res.statusText,
-  })
 }
 
 function googleVertexAnthropicBaseURL(project: string | undefined, location: string | undefined) {

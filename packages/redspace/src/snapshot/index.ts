@@ -1,4 +1,5 @@
-import { Cause, Duration, Effect, Layer, Schedule, Schema, Semaphore, Context } from "effect"
+import { Cause, Duration, Effect, Layer, Schedule, Schema, Context } from "effect"
+import { createKeyedLock } from "@/util/keyed-lock"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { formatPatch, structuredPatch } from "diff"
 import path from "path"
@@ -90,16 +91,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
       const fs = yield* AppFileSystem.Service
       const appProcess = yield* AppProcess.Service
       const config = yield* Config.Service
-      const locks = new Map<string, Semaphore.Semaphore>()
-
-      const lock = (key: string) => {
-        const hit = locks.get(key)
-        if (hit) return hit
-
-        const next = Semaphore.makeUnsafe(1)
-        locks.set(key, next)
-        return next
-      }
+      const { withLock } = createKeyedLock<string>()
 
       const state = yield* InstanceState.make<State>(
         Effect.fn("Snapshot.state")(function* (ctx) {
@@ -216,7 +208,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             Effect.scoped(
               Effect.gen(function* () {
                 yield* Flock.effect(`snapshot:${state.gitdir}`)
-                return yield* lock(state.gitdir).withPermits(1)(fx)
+                return yield* withLock(state.gitdir)(fx)
               }),
             )
 
@@ -243,7 +235,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                         Effect.withSpan("Flock.release"),
                       ),
                     )
-                    return yield* lock(state.gitdir).withPermits(1)(fx)
+                    return yield* withLock(state.gitdir)(fx)
                   }
                   if (performance.now() >= deadline) {
                     log.warn("snapshot lock busy — skipping op, session continues without snapshot this step", {

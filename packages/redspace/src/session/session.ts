@@ -46,7 +46,8 @@ import type { Provider } from "@/provider/provider"
 import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Global } from "@redcode-ai/core/global"
-import { Effect, Layer, Option, Context, Schema, Semaphore, Types } from "effect"
+import { Effect, Layer, Option, Context, Schema, Types } from "effect"
+import { createKeyedLock } from "@/util/keyed-lock"
 import { NonNegativeInt, optionalOmitUndefined } from "@redcode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Soul } from "@/soul"
@@ -685,15 +686,9 @@ export const layer: Layer.Layer<
     const storage = yield* Storage.Service
     const sync = yield* SyncEvent.Service
     const flags = yield* RuntimeFlags.Service
-    const queueLocks = new Map<SessionID, Semaphore.Semaphore>()
+    // 领取队列消息时需要在 queueLock 内再拿 appendLock，两个作用域必须独立。
+    const { withLock: queueLock } = createKeyedLock<SessionID>()
     const queuedReservations = new Map<SessionID, MessageID>()
-    const queueLock = (sessionID: SessionID) => {
-      const existing = queueLocks.get(sessionID)
-      if (existing) return existing
-      const lock = Semaphore.makeUnsafe(1)
-      queueLocks.set(sessionID, lock)
-      return lock
-    }
 
     const createNext = Effect.fn("Session.createNext")(function* (input: {
       id?: SessionID
@@ -904,7 +899,7 @@ export const layer: Layer.Layer<
     // 进程中断会让持久 queued 状态留给下一次显式 loop。
     const claimQueuedMessage: Interface["claimQueuedMessage"] = Effect.fn("Session.claimQueuedMessage")(
       function* (sessionID) {
-        return yield* queueLock(sessionID).withPermits(1)(
+        return yield* queueLock(sessionID)(
           Effect.gen(function* () {
             if (queuedReservations.has(sessionID)) return
             const row = Database.use((db) =>
@@ -926,7 +921,7 @@ export const layer: Layer.Layer<
             const messageID = MessageID.make(row.id)
             // 261114 Red 排队消息提交时故意不接线（appendMessage），在 claim 的
             // 回合边界接到当时的链尾——此刻没有流式写者，接线位置即逻辑位置。
-            yield* appendLock(sessionID).withPermits(1)(
+            yield* appendLock(sessionID)(
               // Database.use 抛错按缺陷炸（die）：接线失败响得越早越好
               Effect.sync(() => wireToChainTail(sessionID, messageID, message)),
             )
@@ -941,7 +936,7 @@ export const layer: Layer.Layer<
     const acknowledgeQueuedMessage: Interface["acknowledgeQueuedMessage"] = Effect.fn(
       "Session.acknowledgeQueuedMessage",
     )(function* (input) {
-      yield* queueLock(input.sessionID).withPermits(1)(
+      yield* queueLock(input.sessionID)(
         Effect.uninterruptible(
           Effect.gen(function* () {
             if (queuedReservations.get(input.sessionID) !== input.messageID)
@@ -959,7 +954,7 @@ export const layer: Layer.Layer<
 
     const releaseQueuedMessage: Interface["releaseQueuedMessage"] = Effect.fn("Session.releaseQueuedMessage")(
       function* (input) {
-        yield* queueLock(input.sessionID).withPermits(1)(
+        yield* queueLock(input.sessionID)(
           Effect.sync(() => {
             if (queuedReservations.get(input.sessionID) !== input.messageID) return
             queuedReservations.delete(input.sessionID)
@@ -971,11 +966,11 @@ export const layer: Layer.Layer<
 
     const deliverQueuedMessage: Interface["deliverQueuedMessage"] = Effect.fn("Session.deliverQueuedMessage")(
       function* (input) {
-        yield* queueLock(input.sessionID).withPermits(1)(
+        yield* queueLock(input.sessionID)(
           Effect.gen(function* () {
             const message = yield* queuedMessage(input)
             // 261114 Red 同 claim/promote：排队消息提交时不接线，送达边界接
-            yield* appendLock(input.sessionID).withPermits(1)(
+            yield* appendLock(input.sessionID)(
               Effect.sync(() => wireToChainTail(input.sessionID, input.messageID, message.info)),
             )
             yield* updateMessage({ ...message.info, delivery: "steer" })
@@ -985,7 +980,7 @@ export const layer: Layer.Layer<
     )
 
     const editQueuedMessage: Interface["editQueuedMessage"] = Effect.fn("Session.editQueuedMessage")(function* (input) {
-      return yield* queueLock(input.sessionID).withPermits(1)(
+      return yield* queueLock(input.sessionID)(
         Effect.gen(function* () {
           const message = yield* queuedMessage(input)
           const part = message.parts.find(
@@ -1003,7 +998,7 @@ export const layer: Layer.Layer<
 
     const cancelQueuedMessage: Interface["cancelQueuedMessage"] = Effect.fn("Session.cancelQueuedMessage")(
       function* (input) {
-        yield* queueLock(input.sessionID).withPermits(1)(
+        yield* queueLock(input.sessionID)(
           Effect.gen(function* () {
             yield* queuedMessage(input)
             yield* sync.run(MessageV2.Event.Removed, input)
@@ -1017,7 +1012,7 @@ export const layer: Layer.Layer<
     // 编辑先落盘则领取转发的是编辑后的文本。返回最后一条领取的消息 ID（无则 undefined）。
     const promotePendingSteer: Interface["promotePendingSteer"] = Effect.fn("Session.promotePendingSteer")(
       function* (sessionID) {
-        return yield* queueLock(sessionID).withPermits(1)(
+        return yield* queueLock(sessionID)(
           Effect.gen(function* () {
             const rows = Database.use((db) =>
               db
@@ -1037,7 +1032,7 @@ export const layer: Layer.Layer<
               const message = row.data as MessageV2.User
               const messageID = MessageID.make(row.id)
               // 261114 Red 同 claim：pending_steer 在领取边界接线
-              yield* appendLock(sessionID).withPermits(1)(
+              yield* appendLock(sessionID)(
                 Effect.sync(() => wireToChainTail(sessionID, messageID, message)),
               )
               // 翻转前重读：上面的接线 json_set 了 parentID，陈旧副本整包重写会抹掉它
@@ -1298,14 +1293,7 @@ export const layer: Layer.Layer<
     // 261114 Red 排队消息与 steer 可并发提交，父指针的读改写必须原子（两个并发
     // appendMessage 会都读到同一叶、后者覆盖前者的 selectedChildID，前者从链上
     // 掉队——线性模型下无害的并发在树模型下是丢消息）。
-    const appendLocks = new Map<SessionID, Semaphore.Semaphore>()
-    const appendLock = (sessionID: SessionID) => {
-      const existing = appendLocks.get(sessionID)
-      if (existing) return existing
-      const lock = Semaphore.makeUnsafe(1)
-      appendLocks.set(sessionID, lock)
-      return lock
-    }
+    const { withLock: appendLock } = createKeyedLock<SessionID>()
 
     // 261114 Red 在线判定：delivery 不是 queued/pending_steer 的消息才参与链。
     // json_extract 判 NULL 按在线算（IFNULL 兜底——无 delivery 字段与「非这两个
@@ -1331,6 +1319,8 @@ export const layer: Layer.Layer<
         )
       })
 
+    const selectedChild = sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')`
+
     /**
      * 链尾解析 + 物化门：新消息接在已选路径的末端，不覆盖已送达的后继。
      * 快路径 2 行探测：尾边显式接线（prev.selectedChildID = tail.id）即全链已
@@ -1346,7 +1336,13 @@ export const layer: Layer.Layer<
     const resolveChainTail = (sessionID: SessionID): { id: MessageID } | undefined =>
       Database.use((db) => {
         const probe = db
-          .select({ id: MessageTable.id, data: MessageTable.data })
+          .select({
+            id: MessageTable.id,
+            child: selectedChild,
+            role: sql<MessageV2.Info["role"]>`json_extract(${MessageTable.data}, '$.role')`,
+            // json_type 区分缺失字段与显式 JSON null，只有缺失的旧记录需要补父指针。
+            parentType: sql<string | null>`json_type(${MessageTable.data}, '$.parentID')`,
+          })
           .from(MessageTable)
           .where(and(eq(MessageTable.session_id, sessionID), chainMemberSql))
           .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
@@ -1356,14 +1352,14 @@ export const layer: Layer.Layer<
         if (!tail) return undefined
         // 中断前的插话可能在更新的用户消息之后才接线。只跟随这个乱序后缀，
         // 不扫描整个会话；已分离的旧分支不能作为新消息的父节点。
-        if (tail.data.selectedChildID) {
+        if (tail.child) {
           let id = tail.id
-          let next: MessageID | null = tail.data.selectedChildID
+          let next: MessageID | null = tail.child
           const seen = new Set([id])
           while (next) {
             if (seen.has(next)) throw new Error(`Cycle in selected message chain: ${next}`)
             const row = db
-              .select({ child: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')` })
+              .select({ child: selectedChild })
               .from(MessageTable)
               .where(and(eq(MessageTable.id, next), eq(MessageTable.session_id, sessionID), chainMemberSql))
               .get()
@@ -1375,14 +1371,12 @@ export const layer: Layer.Layer<
           return { id }
         }
         const prev = probe[1]
-        const tailEdgeWired =
-          prev === undefined || (prev.data as { selectedChildID?: MessageID }).selectedChildID === tail.id
+        const tailEdgeWired = prev === undefined || prev.child === tail.id
         if (tailEdgeWired) {
           // 旧写入方损伤修复：appendMessage 曾先接线后落库，parentID 的 json_set
           // 打在尚未落库的行上（0 行生效），链尾 user 落库即缺树父。尾边在 ⇒
           // prev 就是链上前驱，只补这一行，不触发全量物化。
-          const tailInfo = tail.data as MessageV2.Info
-          if (prev && tailInfo.role === "user" && (tailInfo as { parentID?: MessageID }).parentID === undefined) {
+          if (prev && tail.role === "user" && tail.parentType === null) {
             db.run(
               sql`UPDATE ${MessageTable} SET data = json_set(${MessageTable.data}, '$.parentID', ${prev.id}) WHERE ${MessageTable.id} = ${tail.id}`,
             )
@@ -1429,7 +1423,7 @@ export const layer: Layer.Layer<
     }
 
     const appendMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>
-      appendLock(msg.sessionID).withPermits(1)(
+      appendLock(msg.sessionID)(
         Effect.gen(function* () {
           const delivery = (msg as { delivery?: string }).delivery
           // queued/pending_steer 提交时不接线（见 wireToChainTail 注释），
