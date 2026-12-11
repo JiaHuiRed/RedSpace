@@ -618,6 +618,11 @@ test("busy composer steers at the next step or interrupts in one explicit reques
     const editor = page.locator('textarea[data-slot="draft"]')
     const normal = page.locator('[data-action="send-message"]')
     const interrupt = page.locator('[data-action="interrupt-and-send"]')
+    const transcript = page.locator('[data-component="session-reader"] [data-slot="viewport"]')
+    const latest = page.locator('[data-component="session-reader"] [data-slot="latest"]')
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(700)
+    await transcript.evaluate((el) => { el.scrollTop -= 600 })
+    await expect(latest).toBeEnabled()
     await expect(interrupt).toBeDisabled()
     await editor.fill("补充：保留原来的文件命名。")
     await expect(normal).toHaveText("发送补充")
@@ -632,6 +637,7 @@ test("busy composer steers at the next step or interrupts in one explicit reques
       delivery: "steer", parts: [{ type: "text", text: "补充：保留原来的文件命名。" }],
     } })
 
+    await expect(latest).toBeEnabled()
     await editor.fill("改方向：先只修复加载失败。")
     await interrupt.click()
     await expect.poll(() => posts.length).toBe(2)
@@ -649,6 +655,8 @@ test("busy composer steers at the next step or interrupts in one explicit reques
     restart.resolve()
     await expect(page.locator('[data-slot="unconfirmed"]')).toHaveCount(0)
     await expect(editor).toHaveValue("下一条草稿，不要抢发。\n")
+    await expect(latest).toBeDisabled()
+    await expect.poll(() => transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
     expect(posts.map(({ endpoint }) => endpoint)).toEqual(["prompt_async", "interrupt_prompt"])
   } finally {
     restart.resolve()
