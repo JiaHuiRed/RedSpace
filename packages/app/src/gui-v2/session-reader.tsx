@@ -393,7 +393,7 @@ export function SessionReader(props: SessionReaderProps) {
   const latestEnding = createMemo(() => feed.newer ? undefined : [...endings().keys()].at(-1))
   // 轮次工件与技能面板都只看已加载窗口：不另拉历史，也不依赖 V1 的全局 store。
   const feedParts = createMemo(() => new Map(feed.rows.map((row) => [row.info.id, row.parts] as const)))
-  const loadedSkills = createMemo(() => {
+  const loadedSkills = () => {
     const names = new Set<string>()
     for (const row of feed.rows) {
       if (row.info.role !== "assistant") continue
@@ -404,7 +404,7 @@ export function SessionReader(props: SessionReaderProps) {
       }
     }
     return [...names]
-  })
+  }
   const [latestSession, setLatestSession] = createSignal(props.session)
   const archived = () => latestSession()?.time?.archived != null
   if (liveSessionID)
@@ -2084,6 +2084,8 @@ export function SessionReader(props: SessionReaderProps) {
     const wasReverted = !!revertPoint()
     // 先清附件槽再写未确认槽：Web 附件的 data URL 同源复制两份会翻倍占 localStorage，
     // 而 attempt 已在内存里握着正文，清空附件槽不影响本次发送。
+    // 空闲时主动发起新一轮意味着离开历史；运行中补充仍尊重当前阅读位置。
+    if (liveSessionID && !running() && !stick) void jumpLatest()
     keepFollowingOnSend()
     const version = takeDraft()
     const pending: UnconfirmedSend = { ...attempt, status: "pending" }

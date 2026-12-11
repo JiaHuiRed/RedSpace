@@ -14,7 +14,7 @@ import { useTheme } from "@tui/context/theme"
 import { useDialog } from "@tui/ui/dialog"
 import { DialogPrompt } from "@tui/ui/dialog-prompt"
 import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
-import { createMemo, createSignal, onMount, Show } from "solid-js"
+import { createMemo, createSignal, mapArray, onMount, Show } from "solid-js"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import {
   cacheHitPercent,
@@ -499,6 +499,41 @@ export function DialogFlightRecorderGlobal(props: {
   const groupGutter = (entry: { steps: GlobalSummary["steps"]; requests: GlobalSummary["requests"] }) =>
     gutterOf(source() === "steps" ? entry.steps.usage.cache : entry.requests.usage.cache)
 
+  // Source changes discard the rows; pagination reuses the retained ones by reference.
+  const recordOptions = mapArray(rows, (row): DialogSelectOption<string> => {
+    const ledger = source()
+    return {
+      category: `记录 · ${flightRecorderSourceLabel(ledger)}`,
+      title: `${formatRecordedTime(row.time)}  ${row.modelID}`,
+      value: `row:${row.sessionID}:${row.id}`,
+      description: [
+        outcomeLabel(row.outcome),
+        row.summary ? "摘要" : undefined,
+        `会话 …${row.sessionID.slice(-6)}`,
+        row.sub ? "子代理" : undefined,
+        // 步骤账才有服务端投影的 requestID；缺失时明确写未关联，不按位置猜。
+        ledger === "steps"
+          ? recordedRequestID(row) === undefined
+            ? "未关联请求"
+            : "已关联请求"
+          : undefined,
+      ]
+        .filter((item): item is string => item !== undefined)
+        .join(" · "),
+      gutter: rowGutter(row),
+      footer:
+        row.cost !== undefined
+          ? formatRecordedCost(row.cost, row.currency)
+          : row.durationMs !== undefined
+            ? formatRecordedDuration(row.durationMs)
+            : undefined,
+      onSelect: () => {
+        setPanel(undefined)
+        setSelected(row)
+      },
+    }
+  })
+
   const mainOptions = createMemo<DialogSelectOption<string>[]>(() => {
     const list: DialogSelectOption<string>[] = []
     const bounds = flightRecorderTimeBounds(time(), now())
@@ -630,39 +665,7 @@ export function DialogFlightRecorderGlobal(props: {
       )
     }
 
-    const recordCategory = `记录 · ${flightRecorderSourceLabel(source())}`
-    rows().forEach((row) =>
-      list.push({
-        category: recordCategory,
-        title: `${formatRecordedTime(row.time)}  ${row.modelID}`,
-        value: `row:${row.sessionID}:${row.id}`,
-        description: [
-          outcomeLabel(row.outcome),
-          row.summary ? "摘要" : undefined,
-          `会话 …${row.sessionID.slice(-6)}`,
-          row.sub ? "子代理" : undefined,
-          // 步骤账才有服务端投影的 requestID；缺失时明确写未关联，不按位置猜。
-          source() === "steps"
-            ? recordedRequestID(row) === undefined
-              ? "未关联请求"
-              : "已关联请求"
-            : undefined,
-        ]
-          .filter((item): item is string => item !== undefined)
-          .join(" · "),
-        gutter: rowGutter(row),
-        footer:
-          row.cost !== undefined
-            ? formatRecordedCost(row.cost, row.currency)
-            : row.durationMs !== undefined
-              ? formatRecordedDuration(row.durationMs)
-              : undefined,
-        onSelect: () => {
-          setPanel(undefined)
-          setSelected(row)
-        },
-      }),
-    )
+    list.push(...recordOptions())
     if (rowsLoading() === "initial" && rows().length === 0)
       list.push({ category: "记录", title: "加载中…", value: "rows:loading", readOnly: true })
     if (rowsLoading() === "more")

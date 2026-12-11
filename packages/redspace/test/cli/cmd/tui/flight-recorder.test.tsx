@@ -574,18 +574,29 @@ test("a first page cut by the client row limit still says older records were not
 // maxRows=3：先 2 条、下一页 2 条且无 next——第 4 条被客户端切掉，不能显示“已到最早”。
 test("a page whose tail is cut by the client cap still marks older records as not loaded", async () => {
   const calls: Parameters<FlightRecorderLoad>[0][] = []
+  let newestReads = 0
+  const newest = row({ id: "a", time: 5 })
+  Object.defineProperty(newest, "modelID", {
+    get() {
+      newestReads++
+      return "cut-a"
+    },
+  })
   const load: FlightRecorderLoad = async (input) => {
     calls.push(input)
     if (input.before === undefined) {
-      return page([row({ id: "a", time: 5, modelID: "cut-a" }), row({ id: "b", time: 4, modelID: "cut-b" })], "cursor-1")
+      return page([newest, row({ id: "b", time: 4, modelID: "cut-b" })], "cursor-1")
     }
     return page([row({ id: "c", time: 3, modelID: "cut-c" }), row({ id: "d", time: 2, modelID: "cut-d" })])
   }
   const modal = await mount(() => <DialogFlightRecorder sessionID="ses_test" load={load} pageSize={2} maxRows={3} />)
   try {
     await modal.until(() => modal.app.captureCharFrame().includes("cut-a"))
+    newestReads = 0
     modal.app.mockInput.pressKey("l", { ctrl: true })
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("cut-c"))
+    expect(frame).toContain("cut-a")
+    expect(newestReads).toBe(0)
     expect(frame).toContain("已到上限")
     expect(frame).toContain("更早记录未加载")
     expect(frame).not.toContain("已到 最早")

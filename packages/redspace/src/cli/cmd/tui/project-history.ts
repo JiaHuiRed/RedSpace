@@ -89,12 +89,16 @@ async function writeUnlocked(value: { visits: ProjectVisit[]; ignored: string[] 
   await AppFileSystem.writeFileAtomic(file(), JSON.stringify(value, null, 2))
 }
 
-export async function readProjectHistory(): Promise<ProjectVisit[]> {
-  return Flock.withLock(lockKey(), () => readUnlocked().then((value) => value.visits)).catch((error) => {
+export async function readProjectHistorySnapshot(): Promise<{ visits: ProjectVisit[]; ignored: string[] }> {
+  return Flock.withLock(lockKey(), readUnlocked).catch((error) => {
     // 261110 Red 跨进程锁失败也只丢「恢复最近目录」，不能挡住 TUI 启动
     log.warn("failed to lock project history", { path: file(), error })
-    return []
+    return { visits: [], ignored: [] }
   })
+}
+
+export async function readProjectHistory(): Promise<ProjectVisit[]> {
+  return (await readProjectHistorySnapshot()).visits
 }
 
 export async function recordProjectVisit(entry: {
@@ -140,14 +144,6 @@ export async function forgetProjectVisit(directory: string): Promise<boolean> {
       ignored: [...value.ignored.filter((item) => normalize(item) !== key), directory],
     })
     return true
-  })
-}
-
-// 261110 Red 列表要过滤「已删除」的工作区；项目表里仍有同名行，不能只删 visits。
-export async function readIgnoredProjects(): Promise<string[]> {
-  return Flock.withLock(lockKey(), () => readUnlocked().then((value) => value.ignored)).catch((error) => {
-    log.warn("failed to lock project history", { path: file(), error })
-    return []
   })
 }
 

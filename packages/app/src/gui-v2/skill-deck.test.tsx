@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test, vi } from "bun:test"
 import type { Command, Message, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import * as realFeed from "./session-feed"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
@@ -143,7 +144,7 @@ test("a stored favorite is restored on mount and shows under the favorites filte
 const directory = "D:/gui-v2-skill-deck-test"
 const sessionID = "ses_skill_deck_test"
 
-function assistantRow(): SessionFeedRow {
+function assistantRow(skillName: () => string): SessionFeedRow {
   const info = {
     id: "msg_assistant",
     sessionID,
@@ -167,7 +168,11 @@ function assistantRow(): SessionFeedRow {
           input: { name: "commit" },
           output: "",
           title: "commit",
-          metadata: { name: "commit" },
+          metadata: {
+            get name() {
+              return skillName()
+            },
+          },
           time: { start: 1, end: 2 },
         },
       },
@@ -175,9 +180,9 @@ function assistantRow(): SessionFeedRow {
   } as SessionFeedRow
 }
 
-function deckFeed(): SessionFeed {
+function deckFeed(skillName: () => string): SessionFeed {
   return {
-    rows: [assistantRow()],
+    rows: [assistantRow(skillName)],
     status: "ready",
     more: false,
     loadingOlder: false,
@@ -218,7 +223,9 @@ test("the reader inserts the chosen skill into an empty draft and blocks a secon
   const client = deckClient(prompts)
   const root = document.createElement("div")
   document.body.append(root)
-  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementationOnce(() => deckFeed())
+  const [name, setName] = createSignal("commit")
+  const readName = vi.fn(name)
+  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementationOnce(() => deckFeed(readName))
   cleanups.push(
     render(
       () => (
@@ -236,11 +243,14 @@ test("the reader inserts the chosen skill into an empty draft and blocks a secon
   const field = () => root.querySelector<HTMLTextAreaElement>('[data-slot="draft"]')!
   await waitFor(() => !!root.querySelector('[data-action="prompt-skills"]'), "skill deck trigger")
 
-  root.querySelector<HTMLButtonElement>('[data-action="prompt-skills"]')!.click()
+  expect(readName).not.toHaveBeenCalled()
+  open(root)
   await waitFor(() => !!root.querySelector('[data-action="prompt-skills-insert"]'), "skill command list")
   // 已装载技能来自本会话已完成的 skill 工具 part；source !== "skill" 的命令不进面板。
   expect(root.textContent).toContain("Loaded in this session: commit")
   expect(root.textContent).not.toContain("Create AGENTS.md")
+  setName("diagnose")
+  expect(root.textContent).toContain("Loaded in this session: diagnose")
 
   root.querySelector<HTMLButtonElement>('[data-action="prompt-skills-insert"]')!.click()
   await waitFor(() => field().value === "/review ", "skill text inserted")
@@ -248,7 +258,11 @@ test("the reader inserts the chosen skill into an empty draft and blocks a secon
   expect(field().selectionEnd).toBe(8)
   expect(prompts).toHaveLength(0)
 
-  root.querySelector<HTMLButtonElement>('[data-action="prompt-skills"]')!.click()
+  readName.mockClear()
+  setName("ship")
+  expect(readName).not.toHaveBeenCalled()
+  open(root)
   await waitFor(() => !!root.querySelector('[data-action="prompt-skills-insert"]'), "deck reopened")
+  expect(root.textContent).toContain("Loaded in this session: ship")
   expect(root.querySelector<HTMLButtonElement>('[data-action="prompt-skills-insert"]')!.disabled).toBe(true)
 })

@@ -3,7 +3,7 @@ import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createSimpleContext } from "../context/helper"
 import oc2ThemeJson from "./themes/oc-2.json"
-import { getColors, resolveThemeVariant, themeToCss } from "./resolve"
+import { getColors, resolveThemeMode, themeToCss } from "./resolve"
 import { v2NeutralsToCss } from "./v2-neutrals"
 import type { DesktopTheme } from "./types"
 
@@ -132,8 +132,7 @@ function getSystemMode(): "light" | "dark" {
 function applyThemeCss(theme: DesktopTheme, themeId: string, mode: "light" | "dark", schemeAttr: string) {
   const isDark = mode === "dark"
   const variant = isDark ? theme.dark : theme.light
-  const tokens = resolveThemeVariant(variant, isDark)
-  const css = themeToCss(tokens)
+  const css = themeToCss(resolveThemeMode(theme, mode))
 
   if (themeId !== "oc-2") {
     write(isDark ? STORAGE_KEYS.THEME_CSS_DARK : STORAGE_KEYS.THEME_CSS_LIGHT, css)
@@ -168,9 +167,7 @@ function cacheThemeVariants(theme: DesktopTheme, themeId: string) {
   if (themeId === "oc-2") return
   for (const mode of ["light", "dark"] as const) {
     const isDark = mode === "dark"
-    const variant = isDark ? theme.dark : theme.light
-    const tokens = resolveThemeVariant(variant, isDark)
-    const css = themeToCss(tokens)
+    const css = themeToCss(resolveThemeMode(theme, mode))
     write(isDark ? STORAGE_KEYS.THEME_CSS_DARK : STORAGE_KEYS.THEME_CSS_LIGHT, css)
   }
 }

@@ -5,7 +5,7 @@ import { Global } from "@redcode-ai/core/global"
 import { tmpdir } from "../../fixture/fixture"
 import {
   readProjectHistory,
-  readIgnoredProjects,
+  readProjectHistorySnapshot,
   recordProjectVisit,
   forgetProjectVisit,
 } from "../../../src/cli/cmd/tui/project-history"
@@ -25,7 +25,7 @@ async function withState<T>(fn: () => Promise<T>): Promise<T> {
 describe("project history", () => {
   test("returns an empty list when no history file exists", () =>
     withState(async () => {
-      expect(await readProjectHistory()).toEqual([])
+      expect(await readProjectHistorySnapshot()).toEqual({ visits: [], ignored: [] })
     }))
 
   test("records visits newest first and stores only project metadata", () =>
@@ -105,11 +105,12 @@ describe("project history", () => {
       await recordProjectVisit({ directory: drop })
 
       expect(await forgetProjectVisit(drop)).toBe(true)
-      expect((await readProjectHistory()).map((item) => item.directory)).toEqual([keep])
-      expect((await readIgnoredProjects()).map((item) => path.resolve(item))).toEqual([path.resolve(drop)])
+      const snapshot = await readProjectHistorySnapshot()
+      expect(snapshot.visits.map((item) => item.directory)).toEqual([keep])
+      expect(snapshot.ignored).toEqual([drop])
       // 再删一次：已经不在记录里也不再重复写入
       expect(await forgetProjectVisit(drop)).toBe(false)
-      expect(await readIgnoredProjects()).toHaveLength(1)
+      expect((await readProjectHistorySnapshot()).ignored).toHaveLength(1)
     }))
 
   test("recording a forgotten workspace brings it back", () =>
@@ -117,10 +118,10 @@ describe("project history", () => {
       const directory = path.join(Global.Path.state, "returning")
       await recordProjectVisit({ directory })
       await forgetProjectVisit(directory)
-      expect(await readIgnoredProjects()).toHaveLength(1)
+      expect((await readProjectHistorySnapshot()).ignored).toHaveLength(1)
 
       await recordProjectVisit({ directory })
       expect((await readProjectHistory()).map((item) => item.directory)).toEqual([directory])
-      expect(await readIgnoredProjects()).toEqual([])
+      expect((await readProjectHistorySnapshot()).ignored).toEqual([])
     }))
 })

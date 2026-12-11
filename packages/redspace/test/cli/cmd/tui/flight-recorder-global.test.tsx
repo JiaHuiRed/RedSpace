@@ -573,6 +573,14 @@ test("global groups apply their ledger filters and day groups scope the time ran
 
 test("global rows page on demand, append older rows and stop at the end cursor", async () => {
   const calls: { before?: string }[] = []
+  let newestReads = 0
+  const newest = globalRow({ id: "new", time: 3 })
+  Object.defineProperty(newest, "modelID", {
+    get() {
+      newestReads++
+      return "page-new"
+    },
+  })
   const load: FlightRecorderGlobalLoad = {
     summary: async () => ({ data: globalSummary({ steps: stepSummary({ samples: 2 }) }) }),
     rows: async (input) => {
@@ -581,7 +589,7 @@ test("global rows page on demand, append older rows and stop at the end cursor",
         return {
           data: globalPage(
             [
-              globalRow({ id: "new", time: 3, modelID: "page-new" }),
+              newest,
               globalRow({ id: "mid", time: 2, modelID: "page-mid" }),
             ],
             { next: "cursor-1" },
@@ -594,9 +602,11 @@ test("global rows page on demand, append older rows and stop at the end cursor",
   try {
     await modal.until(() => modal.app.captureCharFrame().includes("page-new"))
     expect(calls).toHaveLength(1)
+    newestReads = 0
     modal.app.mockInput.pressKey("l", { ctrl: true })
     const frame = await modal.until(() => modal.app.captureCharFrame().includes("page-old"))
     expect(frame).toContain("page-new")
+    expect(newestReads).toBe(0)
     expect(calls).toHaveLength(2)
     expect(calls[1]!.before).toBe("cursor-1")
 

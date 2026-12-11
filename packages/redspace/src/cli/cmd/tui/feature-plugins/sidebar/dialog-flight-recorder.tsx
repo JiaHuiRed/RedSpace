@@ -7,7 +7,7 @@ import { DialogSelect, type DialogSelectOption } from "@tui/ui/dialog-select"
 import { selectedForeground, useTheme } from "@tui/context/theme"
 import { useDialog } from "@tui/ui/dialog"
 import { errorMessage } from "@/util/error"
-import { createEffect, createMemo, createSignal, For, on, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, mapArray, on, onMount, Show } from "solid-js"
 
 // 261126 Red Flight Recorder V1：侧栏 Context 里按需打开的执行历史。
 // 数据源有两个，口径不同不能混：steps 是旧账单步骤（缓存为归一化账单口径，
@@ -346,31 +346,34 @@ export function DialogFlightRecorder(props: {
     ),
   )
 
+  // Pagination preserves the row objects; keep their formatted options when older rows arrive.
+  const rowOptions = mapArray(rows, (row): DialogSelectOption<string> => {
+    const rate = cacheHitPercent(row)
+    const hitLabel = (rate === undefined ? "—" : formatCacheHitPercent(rate)).padStart(7)
+    return {
+      title: `${formatRecordedTime(row.time)}   ${row.modelID}`,
+      value: row.id,
+      description: [row.outcome !== "booked" ? outcomeLabel(row.outcome) : undefined, row.summary ? "摘要" : undefined]
+        .filter(Boolean)
+        .join(" · "),
+      // Reserve seven cells so dates line up even for 0.00%, 100.00% and missing samples.
+      gutter: (active) => (
+        <text fg={active ? selectedForeground(theme) : theme.accent}>
+          {hitLabel}
+        </text>
+      ),
+      footer: row.outcome === "booked" || row.cost !== undefined
+        ? `Cost  ${(row.cost === undefined ? "—" : formatRecordedCost(row.cost, row.currency)).padStart(7)}`
+        : row.durationMs !== undefined
+          ? formatRecordedDuration(row.durationMs)
+          : undefined,
+      onSelect: () => {
+        setSelected(row)
+      },
+    }
+  })
   const options = createMemo<DialogSelectOption<string>[]>(() => {
-    const list: DialogSelectOption<string>[] = rows().map((row) => {
-      const rate = cacheHitPercent(row)
-      return {
-        title: `${formatRecordedTime(row.time)}   ${row.modelID}`,
-        value: row.id,
-        description: [row.outcome !== "booked" ? outcomeLabel(row.outcome) : undefined, row.summary ? "摘要" : undefined]
-          .filter(Boolean)
-          .join(" · "),
-        // Reserve seven cells so dates line up even for 0.00%, 100.00% and missing samples.
-        gutter: (active) => (
-          <text fg={active ? selectedForeground(theme) : theme.accent}>
-            {(rate === undefined ? "—" : formatCacheHitPercent(rate)).padStart(7)}
-          </text>
-        ),
-        footer: row.outcome === "booked" || row.cost !== undefined
-          ? `Cost  ${(row.cost === undefined ? "—" : formatRecordedCost(row.cost, row.currency)).padStart(7)}`
-          : row.durationMs !== undefined
-            ? formatRecordedDuration(row.durationMs)
-            : undefined,
-        onSelect: () => {
-          setSelected(row)
-        },
-      }
-    })
+    const list = rowOptions()
     if (list.length === 0) {
       if (loading() === "initial") {
         return [{ title: "加载中…", value: "__flight:loading", readOnly: true }]
@@ -394,15 +397,17 @@ export function DialogFlightRecorder(props: {
         },
       ]
     }
-    if (error()) {
-      list.push({
-        title: `加载更早失败：${error()}`,
+    const failure = error()
+    if (!failure) return list
+    return [
+      ...list,
+      {
+        title: `加载更早失败：${failure}`,
         value: "__flight:more-retry",
         description: "Enter 重试",
         onSelect: retry,
-      })
-    }
-    return list
+      },
+    ]
   })
 
   const footerHints = createMemo(() => {
