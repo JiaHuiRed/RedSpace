@@ -45,7 +45,7 @@ Chat 根会话只允许在绑定档案目录创建；缺失档案、错误目录
 
 ### 3. 来源保留与活动资料分开
 
-默认布局为 `~/.redcode/companions/<id>/source/`、`workspace/` 和 `profile.json`。选择导入的原始个人文件保留原字节；活动资料从这些来源复制，随后可继续写入。身份正文注册到既有 Soul Registry，原始图片保留但本阶段没有将旧头像转成 UI 资产键。
+默认布局为 `~/.redcode/companions/<id>/source/`、`workspace/`、`souls/` 和 `profile.json`。导入的原始个人文件保留原字节；可续写的活动资料放在 `workspace/`，身份正文放在伙伴自己的 `souls/`。旧的全局引用按[档案 Soul 迁移](2026-11-20-companion-soulid-binding.md)收回档案。原始图片保留但本阶段没有将旧头像转成 UI 资产键。
 
 导入支持完整 OpenClaw home、workspace 目录及 ZIP。完整 ZIP 通过文件范围 Reader 读取中央目录和选中的 entry，不把整个压缩包一次载入内存。初版整包 Reader 在重复导入真实大档案时被系统终止；范围读取修复后完成导入与重复导入验证。
 
