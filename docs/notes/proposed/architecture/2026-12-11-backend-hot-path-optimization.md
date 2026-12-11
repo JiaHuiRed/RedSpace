@@ -6,17 +6,19 @@
 
 2026-12-11 对 `packages/redspace` 的后端热链路做了一轮只读复审，重点是长会话 Prompt 装配、摘要计算、会话列表和同步事件写入。
 
-本轮复审没有修改业务代码，也没有重新执行性能基准。收益判断来自调用链、SQL 形态、现有索引和代码中保留的历史实测，不能把历史数值当成本轮基准结果。
+初稿复审没有修改业务代码，也没有重新执行性能基准。初稿的收益判断来自调用链、SQL 形态、现有索引和代码中保留的历史实测；后续实现与验证按下方进展记录，不能把历史数值当成本轮基准结果。
 
 ## 实施进展
 
-- **P0-1 已实现，尚未提交**：`MessageV2.page()` 增加可选 `projection: "prompt"`，在 SQL 出口对 user 消息执行 `json_remove(data, '$.summary.diffs')`；`stream()`、`filterCompactedEffect()` 透传投影，native history、主 Prompt 和压缩路径启用。普通 GUI 读取仍返回完整 Info。
+- **P0-1 已随 `70eaee0d` 提交**：`MessageV2.page()` 增加可选 `projection: "prompt"`，在 SQL 出口对 user 消息执行 `json_remove(data, '$.summary.diffs')`；`stream()`、`filterCompactedEffect()` 透传投影，native history、主 Prompt 和压缩路径启用。普通 GUI 读取仍返回完整 Info。
 - 回归测试覆盖约 384KB 的 user diff patch，验证完整/投影分页的 ID、游标和下一页一致，user 其他字段不变，assistant 的 `summary: true` 不被误删。
-- 验证：核心包类型检查通过；`messages-pagination`、`native-context`、`compaction`、`prompt` 四个测试文件共 329 项通过。尚未重新测量读取字节数和耗时，因此当前只确认语义与测试结果，不宣称性能数值。
+- P0-1 原提交验证：核心包类型检查通过；`messages-pagination`、`native-context`、`compaction`、`prompt` 四个测试文件共 329 项通过。该提交未重新测量读取字节数和耗时，不宣称性能数值。
+- **P0-3 本次在 dev 实现**：`MessageV2.snapshotSpans()` 用单条 SQL 同时返回会话与本轮端点，替换 `snapshotParts()` 及 JS 侧的整组分片遍历。先按消息归并首末分片 ID，`MATERIALIZED` 窄结果只执行一次底表关联，选择端点后最多四次按 part 主键读取哈希；不增加索引或迁移。
+- P0-3 定向验证：`summary-snapshot-parts`、`summary-cap`、`summary-span-memo` 共 15 项通过，覆盖端点排序、同轮多段 assistant、空值与缺端、detached/queued 范围和摘要写前可见性保护。核心包 `bun run typecheck` 通过；本环境为 Node 检查进程设置 `NODE_OPTIONS=--max-old-space-size=6144`。
 
-当前最明显的两类成本：
+初稿识别的两类主要成本：
 
-1. **长会话每一步重复读取和解析大 JSON**。即使 Prompt 不需要 user 消息的 `summary.diffs`，`MessageV2.page()` 仍会先读取完整 `MessageTable.data`。
+1. **长会话每一步重复读取和解析大 JSON**。原先即使 Prompt 不需要 user 消息的 `summary.diffs`，`MessageV2.page()` 仍先读取完整 `MessageTable.data`。P0-1 已减少返回应用层的大字段；SQLite 内部读取、JSON 运算与端到端收益仍需分别测量。
 2. **流式更新事件触发全局数据库维护**。`message.part.updated` 会进入 `SessionChanges.record()`，每次写入都执行全局计数和裁剪。
 
 已有注释记录的历史数据说明问题值得优先处理：
@@ -31,9 +33,9 @@
 
 ### Prompt 历史读取
 
-`packages/redspace/src/session/message-v2.ts` 的 `page()`：
+`packages/redspace/src/session/message-v2.ts` 的 `page()`，P0-1 落地后：
 
-- 使用 `select()` 读取完整消息行。
+- 普通读取返回完整消息行；`projection: "prompt"` 在 SQL 出口剔除 user 消息的 `summary.diffs`。
 - 读取完成后才执行 `input.filter`。
 - `hydrate()` 只对过滤后的行加载 parts。
 
@@ -41,15 +43,15 @@
 
 - 把 covered 过滤下推到 `MessageV2.stream()`。
 - 该过滤已经避免加载被覆盖消息的 parts。
-- 但 `MessageTable.data` 仍完整读取，user 的 `summary.diffs` 也会进入 JS。
+- 已透传 Prompt 投影，user 的 `summary.diffs` 不再进入 JS。
 
-因此，已有优化减少了 parts 读取，但还没有减少消息元数据中的大 blob。
+因此，Prompt 路径已同时减少被覆盖消息的 parts 加载和大 diff 返回；不将这一结果外推为 SQLite 不再访问原 JSON。
 
 ### 摘要与可见性复核
 
 `packages/redspace/src/session/summary.ts` 的 `summarize()`：
 
-- 每一步调用 `MessageV2.snapshotParts()`。
+- 每一步调用 `MessageV2.snapshotSpans()`，只接收会话与本轮两个 span。
 - 会话 span memo 命中后，snapshot 查询仍会执行。
 - 写前可见性复核调用 `MessageV2.getVisibleInfo()`。
 
@@ -59,11 +61,12 @@
 - 不把完整 `data` 返回 JS，但 SQLite 仍需逐行读取大 JSON 并执行 `json_extract`。
 - 最后才读取目标消息完整行。
 
-`MessageV2.snapshotParts()`：
+`MessageV2.snapshotSpans()`：
 
-- 已使用 `part_session_snapshot_idx`，不是无索引全表扫描。
-- 但仍返回所有 snapshot-bearing step 行。
-- JS 端只取首个 `step-start` 和最后一个 `step-finish`，中间行属于重复读取。
+- 沿用 `part_session_snapshot_idx`，只扫描带 snapshot 的 step 候选并关联 message。
+- 按消息取最小 start 分片 ID、最大 finish 分片 ID，物化窄结果；再按消息时间与 ID 选择会话和本轮端点，返回一行四个字段。
+- 保留消息时间、消息 ID、分片 ID 的排序，以及空 snapshot 的忽略规则；不新增 detached/queued 过滤。
+- 数据库内部仍扫描候选并对窄结果做 top-1 排序，不宣称常数时间或只访问四条底表记录。
 
 ### Diff 文件读取
 
@@ -139,28 +142,32 @@
 
 #### P0-2 `getVisibleInfo()` 分支点查
 
-将全会话节点读取改为：
+先证明新查询与 `visiblePath()` 等价，再减少全会话节点读取：
 
-- 从目标消息沿 `parentID` 向上追溯。
-- 对分支选择执行点查或递归 CTE。
+- 可见链由 `selectedChildID` 正向连接；`assistant.parentID` 指触发本轮的 user，多段 assistant 可共享同一 parent，不能当作线性前驱反向回溯。
+- 优先评估从当前根沿选中链的点查或递归 CTE，保留旧线性历史、根选择、断链和环的处理。
 - 仅在确认可见后加载目标完整行。
 
-预期收益：摘要写前复核从全会话扫描降为路径长度查询。
+预期收益：减少不在选中路径上的节点读取。长线性会话的路径仍可能接近全会话长度；需比较 SQL 次数和实际访问行数，不能只凭复杂度名称承诺收益。
 
 主要风险：分支改选、queued 消息、revert 和 detached 行的语义必须与 `visiblePath()` 一致。
 
-#### P0-3 Snapshot 端点查询
+#### P0-3 Snapshot 端点查询（已实现）
 
-将 `snapshotParts()` 的“读取全部、JS 取首尾”改为端点查询：
+`snapshotSpans()` 在一次 SQL 读取中选择：
 
 - 会话级首个 `step-start`。
 - 会话级最后 `step-finish`。
 - turn 级对应的首尾 endpoint。
 - 保持现有 `(time_created, id, part.id)` 的稳定排序语义。
 
-预期收益：长会话摘要路径不再随 snapshot 行数线性读取。
+应用层只接收两个 span，不再随 snapshot 数量创建整组行对象和执行过滤遍历。候选扫描与窄结果排序仍在 SQLite 内，实际耗时按下方验证记录说明。
 
-主要风险：`spanOf()` 与 `endpoints()` 的语义必须一致；memo 命中时也不能悄悄改变端点选择。
+选择按 message 归并端点分片 ID，再从物化结果中取会话与本轮首末消息，最多四次 part 主键回查得到哈希。底表关联一次，单条语句维持一致视图；同组 message 时间和 parent 恒定，组内 min/max part ID 保留第三层排序语义。
+
+比较后未采用两种候选：窗口排名加条件聚合在 10,000 消息的 SQL 微基准中没有中位耗时收益；保留每个 step 的窄 CTE 虽在 Node 裸 SQL 测量中较快，但真实 Bun/Drizzle/Effect 路径中位数基本持平。最终以真实调用栈的分组方案对照作为依据，不把返回行数减少直接当作耗时收益。
+
+端点选择与原 `spanOf()`、内存路径 `endpoints()` 保持一致；memo、diff 计算与写前分支复核沿用原逻辑。
 
 #### P0-4 Diff 元数据与 patch 拆分
 
@@ -169,46 +176,45 @@
 - 轻量 metadata：文件路径、增删行数、patch 引用。
 - 独立 patch 内容：按文件或内容哈希存储。
 
-`patch=false` 和单文件查询只读 metadata。旧 JSON 格式保留惰性兼容读取，不强制一次迁移。
+`patch=false` 只读 metadata；单文件完整 diff 查询读取 metadata 和该文件的 patch。旧 JSON 格式保留惰性兼容读取，不强制一次迁移。
 
 预期收益：改善会话打开、列表和 diff 面板的读取成本。
 
-主要风险：涉及存储格式、写入顺序和事件消费者，应独立于前三项提交。
+主要风险：涉及存储格式、写入顺序、引用完整性和事件消费者。作为独立阶段，排在保持现有契约的局部查询优化之后。
 
 ### P1：治理写放大和列表成本
 
 #### P1-1 `SessionChanges` 批量化
 
-高频事件只负责插入 marker；以下维护按阈值或定时触发：
+保留 marker 的写入与序列语义，减少每次写入都执行全局维护的成本：
 
-- 每会话数量裁剪。
-- TTL 裁剪。
-- 全局总量裁剪。
+- TTL 等清理可按阈值或定时摊销。
+- 单会话与全局容量达到阈值时，在写入事务内执行必要裁剪。
+- 容量计数必须考虑跨连接、删除与重启，不能仅依赖进程内计数器。
 
-全局计数可以改为有界维护或抽样检查，但必须保证 `max_total_events` 的硬上限语义。
+必须保留 `max_total_events` 的硬上限语义；定时或抽样检查不能单独承担硬上限约束。
 
 主要风险：过度延迟裁剪会破坏 catchup 的连续性判断，必须复用现有缺口检测和 reset 行为。
 
 #### P1-2 Session 列表投影与索引
 
-- 列表查询只读取列表需要的列。
-- 详情读取再补齐大字段。
-- 为全局排序增加 `(time_updated, id)` 索引。
-- 用 `EXPLAIN QUERY PLAN` 验证是否消除临时 B-tree。
+- 先用 `EXPLAIN QUERY PLAN` 确认全局排序是否存在临时 B-tree，再决定是否增加 `(time_updated, id)` 索引。
+- 字段投影单独核对调用方：当前 `fromRow()` 会返回 `summary.diffs`、`permission`、`revert`，不能直接裁掉并宣称 API 不变。
+- 在调用方确实只消费轻量字段的路径上使用投影，详情读取保持完整。
 
 主要风险：新增索引有建树成本和写放大；列表投影不能改变 API 返回契约。
 
-#### P1-3 点查与缓存
+#### P1-3 局部点查
 
-- `plan_exit`：单行查询最后一条带 model 的 user。
-- task trace：按 `request_id + task_session_id` 直接定位 text part。
-- Auth：按 mtime/size 或写失效缓存，`set/remove` 主动失效。
-- 工具描述：缓存 skill/agent 扫描和 trigger 求值结果，配置变化时失效。
+- `plan_exit`：定向查询当前可见历史中最后一条带 model 的 user。
+- task trace：按 `request_id + task_session_id` 定位 text part，保持原有可见历史范围和选择顺序。
 
-主要风险：缓存失效不完整会返回陈旧权限、模型或工具定义，必须优先保证正确性。
+主要风险：不能把原先可见历史上的查找替换成任意持久化行查找；单独核对分支范围，不与缓存改造绑在一起。
 
-### P2：确认瓶颈后做微优化
+### P2：确认瓶颈后做缓存与微优化
 
+- Auth：确认重复文件读取成本后，采用可靠的变更检测与写失效，覆盖 `set/remove` 和外部修改。
+- 工具描述：确认 skill/agent 扫描与 trigger 求值成本后缓存，明确配置、权限及资源变化的失效边界。
 - Provider 对无需修改的请求增加 body 快路径，避免完整 parse/stringify。
 - 合并 `normalizeMessages()` 的通用遍历。
 - 为子代理、工具执行和后台任务增加明确并发预算。
@@ -224,20 +230,36 @@
 
 ## 实施顺序
 
-建议拆成独立提交：
+建议拆成独立提交；P0/P1 编号保留用于追踪主题，不代表严格施工次序：
 
-1. Prompt 历史 slim projection，附新旧模型输入对比测试。
-2. `getVisibleInfo()` 分支点查，附分支语义回归测试。
-3. Snapshot 端点查询，保持 `spanOf()` 行为不变。
-4. `session_diff` metadata/patch 拆分，保留旧格式回退。
+1. Prompt 历史 slim projection，已随 `70eaee0d` 提交；性能收益与语义验证分别记录。
+2. Snapshot 端点查询，本次已实现；保持原端点选择、排序和查询范围，记录执行计划与实际收益。
+3. 修正方案后的 `getVisibleInfo()` 查询，先证明与正向可见链等价，再做分支语义回归。
+4. Session 列表执行计划与索引，以及保持可见历史语义的 `plan_exit`、task trace 点查。字段投影另核对 API 消费者。
 5. `SessionChanges` 裁剪批量化，先补硬上限和缺口恢复测试。
-6. Session 列表投影与索引。
-7. Auth、工具描述、`plan_exit`、task trace 点查。
+6. `session_diff` metadata/patch 拆分，独立处理旧格式回退和写入一致性。
+7. Auth、工具描述缓存，按实测成本和失效方案决定是否实施。
 8. Provider 和消息遍历微优化。
 
-每项单独验证，不在同一个提交里混合读取语义、存储格式和同步行为。
+第 5、6 项可根据流式写入和大 diff 打开的实际瓶颈交换。每项单独验证，不在同一个提交里混合读取语义、存储格式和同步行为。
 
 ## 验证方式
+
+### P0-3 本次实现验证
+
+在 Linux 上用 Bun 1.4.5 / SQLite 3.54.1 运行真实 `MessageV2.snapshotSpans()`，经现有 Drizzle / Effect 路径与旧查询及 JS 端点扫描对照。使用隔离的文件数据库、热缓存，每种规模预热 5 次、交错计时 30 次；每次比较端点结果，保持 schema 不变。
+
+合成夹具每三条消息含一条 user，user 带 4KB diff，assistant 带快照 step 与 2KB 无关 tool 输出；另有多 step、消息时间相同、ID 与时间次序不同、detached/queued 数据。计时只包括查询和端点构造，不包括 git diff、摘要写入或 UI。
+
+| 消息数 | 旧实现 p50 / p95 | 本次实现 p50 / p95 | 返回应用层的行数 |
+| ---: | ---: | ---: | ---: |
+| 500 | 2.10 / 5.22 ms | 1.90 / 2.94 ms | 706 → 1 |
+| 2,000 | 5.42 / 9.83 ms | 5.03 / 5.46 ms | 2,822 → 1 |
+| 10,000 | 26.29 / 39.41 ms | 26.30 / 34.66 ms | 14,116 → 1 |
+
+10,000 消息的中位耗时基本持平；本轮三个规模的 p95 较低，但小样本尾部受运行时波动影响，不能外推为整个会话的固定提速比例。明确收益是避免向 JS 返回整组 step 行，并减少相应对象与数组遍历；不将它描述为常数时间查询。
+
+捕获实际 SQL 的 `EXPLAIN QUERY PLAN`：一次 `part_session_snapshot_idx` 候选扫描、一次 message 主键关联、最多四次 part 主键回查；物化结果仍需扫描和 top-1 排序。组内 message 时间和 parent 恒定，最终端点与旧实现逐轮一致。
 
 ### 定向测试
 
@@ -258,7 +280,7 @@
 
 ### 性能验证
 
-在隔离的临时数据库中构造不同规模：
+按受影响路径从以下场景中选取，在隔离的临时数据库中构造前后对照；不要求每项改动重复整个矩阵：
 
 - 500 / 2,000 / 10,000 条消息。
 - 含单个 32MB 级 user summary。
@@ -277,7 +299,7 @@
 
 ## 后果与边界
 
-- 本文件是优化提案，不代表相关改动已经落地。
+- 本文件保留未完成事项的提案状态；已落地范围以实施进展和对应提交为准。
 - 当前没有新增配置协议；后续实现应沿用各模块已有配置入口。
 - 任何改变模型可见输入的修改，都需说明字段投影、缓存位置和注入上限。
 - 新增索引必须同时评估建树时间、磁盘空间和持续写入成本。
