@@ -38,6 +38,7 @@ import { rewindSuccessor } from "./rewind-window"
 import { RewindConfirm } from "./rewind-confirm"
 import { SessionControls } from "./session-controls"
 import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
+import { CLIPBOARD_MIME, clipboardText, useIslandClipboard, type ClipboardItem } from "./island-clipboard"
 import { commentContext, createReviewDraft, type ReviewAnchor, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
 import { SessionMessageContent, type SessionMessageActions } from "./session-content"
@@ -354,6 +355,7 @@ export function SessionReader(props: SessionReaderProps) {
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
   const fileReview = useContext(WorkspaceFileReview)
+  const islandClipboard = useIslandClipboard()
   const [reviewFocus, setReviewFocus] = createSignal<ReviewAnchor>()
   const soulAssistant = createSoulAssistant(() => props.client, () => props.soul, () => props.mode === "code" && !props.draft)
   const assistant = createMemo(() => {
@@ -366,7 +368,9 @@ export function SessionReader(props: SessionReaderProps) {
     ? createSessionFeed(props.client, props.directory, liveSessionID, {
         source: props.eventSource,
         following: () => stick,
+        anchor: () => view?.anchor?.id,
         networkGeneration: () => props.desktop?.networkGeneration,
+        cache: { server: props.serverKey, revision: props.session?.time.updated },
       })
     : EMPTY_FEED
   const [turnProviders, setTurnProviders] = createSignal<Provider[]>()
@@ -455,6 +459,47 @@ export function SessionReader(props: SessionReaderProps) {
     writeAttachment: props.writeAttachment,
     localDocumentReferences: useContext(LocalDocumentReferenceContext),
     client: props.client,
+  })
+
+  const clipboardAvailable = () => !disposed && !!draftElement && !archived() && !sending() && !attachments.busy() && !pendingRoute()
+  async function insertClipboard(items: readonly ClipboardItem[]) {
+    if (!clipboardAvailable()) return false
+    const version = draftVersion
+    const files = items.flatMap((item) => item.file ? [item.file] : [])
+    if (files.length) {
+      await attachments.add(files)
+      if (disposed || draftVersion !== version || attachments.error() || !draftElement || archived() || pendingRoute()) return false
+    }
+    const text = clipboardText(items)
+    if (text && draftElement) {
+      const next = [draftElement.value.trimEnd(), text].filter(Boolean).join("\n\n")
+      draftElement.value = next
+      draftElement.setSelectionRange(next.length, next.length)
+      draftVersion++
+      setHasText(true)
+      scheduleDraft(next)
+      flushDraft()
+    }
+    draftElement?.focus({ preventScroll: true })
+    return true
+  }
+  createEffect(() => {
+    if (islandClipboard) onCleanup(islandClipboard.register({ available: clipboardAvailable, insert: insertClipboard }))
+  })
+  let clipboardLocation: string | undefined
+  createEffect(() => {
+    const source = islandClipboard?.state.sourceTarget
+    if (!source || source.token === clipboardLocation || source.sessionID !== liveSessionID ||
+      (source.directory && pathKey(source.directory) !== pathKey(props.directory)) || feed.status !== "ready") return
+    if (source.path && source.revision && source.revision !== "file" && notes && !archived()) {
+      const line = source.line ?? 1
+      setReviewFocus({ path: source.path, source: source.revision, side: source.side ?? "additions", start: line, end: line, preview: source.preview ?? "" })
+      islandClipboard?.located(source.token)
+      return
+    }
+    if (!source.messageID || source.path) return
+    clipboardLocation = source.token
+    void jumpToTurn(source.messageID).finally(() => islandClipboard?.located(source.token))
   })
 
   const [visualPrototypeTurn, setVisualPrototypeTurn] = createSignal<string>()
@@ -552,6 +597,7 @@ export function SessionReader(props: SessionReaderProps) {
   const [latestFailed, setLatestFailed] = createSignal(false)
   let retryBranch = false
   let firstReady = false
+  let previewReady = false
   let autoFocused = false
   let lastTop = 0
   let disposed = false
@@ -735,6 +781,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   function onReaderInput() {
     keepTailAfterSend = false
+    restoreTarget = undefined
     if (turnAnchor) {
       turnAnchor = undefined
       settledAnchor = undefined
@@ -895,15 +942,17 @@ export function SessionReader(props: SessionReaderProps) {
 
   // A search can leave its anchor thousands of messages back. Reopen the same bounded window
   // rather than paging from the tail or dropping the anchor after six pages.
-  async function restoreReading(target: NonNullable<SessionViewState["anchor"]>) {
+  async function restoreReading(target: NonNullable<SessionViewState["anchor"]>, preview = false) {
     const element = viewport
     if (!element) return
-    beginNavigation()
+    if (!preview) beginNavigation()
     const run = (locating = new AbortController())
     try {
       await nextFrame(run.signal)
       if (run.signal.aborted) return
-      const node = await readRow(target.id, run.signal, target.offset)
+      // A cached window is display-only. Position it without cancelling the fresh
+      // journal/snapshot read or treating cached message IDs as verified branch rows.
+      const node = preview ? mountRow(target.id, target.offset) : await readRow(target.id, run.signal, target.offset)
       if (run.signal.aborted) return
       if (node) {
         element.scrollTop += node.getBoundingClientRect().top - element.getBoundingClientRect().top - target.offset
@@ -919,7 +968,7 @@ export function SessionReader(props: SessionReaderProps) {
         rememberAnchor()
       }
     }
-    if (!run.signal.aborted && !disposed) await jumpLatest()
+    if (!preview && !run.signal.aborted && !disposed) await jumpLatest()
   }
 
   createEffect(
@@ -2150,7 +2199,18 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(() => {
     const status = feed.status
     const rows = feed.rows
-    if (status !== "ready" || rows.length === 0 || firstReady) return
+    if (rows.length === 0 || firstReady) return
+    if (status === "loading" && feed.preview && !previewReady) {
+      previewReady = true
+      if (restoreTarget && rows.some((row) => row.info.id === restoreTarget!.id))
+        void restoreReading(restoreTarget, true)
+      else if (stick) {
+        followNow()
+        scheduleFollow()
+      }
+      return
+    }
+    if (status !== "ready") return
     firstReady = true
     const target = restoreTarget
     restoreTarget = undefined
@@ -2600,12 +2660,13 @@ export function SessionReader(props: SessionReaderProps) {
             onClearSearch={clearSearchMark}
             reviewRequest={reviewFocus()}
             onConstruction={inspector?.construction && (() => inspector.construction?.(props.directory, liveSessionID!))}
-            renderReview={() => (
+            renderReview={(active) => (
               <ProjectPanel
                 kind="changes"
                 embedded
-                open
+                open={active()}
                 client={props.client}
+                eventSource={props.eventSource}
                 directory={props.directory}
                 sessionID={liveSessionID!}
                 review={notes}
@@ -2719,9 +2780,16 @@ export function SessionReader(props: SessionReaderProps) {
           class="session-reader-composer"
           onDragOver={(e) => {
             // 桌面与 Web 都接收文件：桌面落盘、Web 读成 data URL；归档文件在选择时仍拒绝。
-            if (e.dataTransfer?.types.includes("Files")) e.preventDefault()
+            if (e.dataTransfer?.types.includes("Files") || e.dataTransfer?.types.includes(CLIPBOARD_MIME)) e.preventDefault()
           }}
           onDrop={(e) => {
+            const saved = e.dataTransfer && islandClipboard?.readDrag(e.dataTransfer)
+            if (saved?.length) {
+              e.preventDefault()
+              e.stopPropagation()
+              void islandClipboard?.insert(saved.map((item) => item.id))
+              return
+            }
             if (!e.dataTransfer?.files.length) return
             e.preventDefault()
             void attachments.add(Array.from(e.dataTransfer.files))

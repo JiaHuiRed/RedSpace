@@ -44,6 +44,8 @@ import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
+import { createIslandClipboard, IslandClipboardContext, type ClipboardSource } from "./island-clipboard"
+import { IslandClipboardCapture } from "./island-clipboard-panel"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
@@ -524,6 +526,44 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const [projectOpen, setProjectOpen] = createSignal(false)
   const [fileDraft, setFileDraft] = createSignal<{ sessionID: string; draft: ReviewDraft }>()
   const [fileFocus, setFileFocus] = createSignal<{ sessionID: string; note: ReviewComment }>()
+  const clipboard = createMemo(on(() => props.serverKey, (scope) => createIslandClipboard({
+    scope,
+    source(element) {
+      const current = route()
+      if (!current.ownerID || !client()) return
+      const file = element?.closest<HTMLElement>("[data-clipboard-file]")
+      const row = element?.closest('[data-component="session-reader"]')
+        ? element.closest<HTMLElement>('[data-slot="row"][data-row-id], [data-message-id]') : undefined
+      const codeLine = element?.closest<HTMLElement>(".gui-v2-project-diff-line")
+      const code = codeLine?.querySelector("code")?.textContent
+      const side = codeLine?.dataset.kind === "del" || code?.startsWith("-") ? "deletions" : "additions"
+      const line = codeLine?.dataset.sourceLine ?? codeLine?.querySelector<HTMLElement>('[data-side="' + side + '"][data-line]')?.dataset.line
+      const revision = file?.dataset.clipboardSource
+      const preview = code !== undefined && code !== null ? (revision === "file" ? code : code.slice(1)) : undefined
+      return {
+        href: location.hash,
+        title: owner()?.title ?? "RedSpace",
+        directory: readerDirectory() ?? projectDirectory(),
+        sessionID: current.sessionID && !isNewSessionRoute(current.sessionID) ? current.sessionID : undefined,
+        messageID: row?.dataset.rowId ?? row?.dataset.messageId,
+        path: file?.dataset.clipboardFile,
+        ...(line && Number(line) > 0 ? { line: Number(line) } : {}),
+        ...(preview !== undefined ? { side, preview: preview.length > 4096 ? preview.slice(0, 4095) + "…" : preview } : {}),
+        ...(["file", "session", "worktree", "branch"].includes(revision ?? "") ? { revision: revision as ClipboardSource["revision"] } : {}),
+      }
+    },
+  })))
+  createEffect(() => {
+    const source = clipboard().state.sourceTarget
+    if (!source?.path || (source.revision && source.revision !== "file") || source.href !== workspaceHref(route().mode, ...[route().ownerID, route().sessionID].filter((id): id is string => !!id))) return
+    if (source.directory && pathKey(source.directory) !== pathKey(projectDirectory() ?? "")) return
+    const line = source.line ?? 1
+    setFileFocus({ sessionID: route().sessionID ?? "", note: {
+      id: source.token, path: source.path, source: "file", side: source.side ?? "additions", start: line, end: line, preview: source.preview ?? "", comment: "",
+    } })
+    setProjectOpen(true)
+    clipboard().located(source.token)
+  })
   const fileReview = {
     register(sessionID: string, draft: ReviewDraft) {
       const record = { sessionID, draft }
@@ -1087,6 +1127,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })
 
   return (
+    <IslandClipboardContext.Provider value={clipboard()}>
     <ReaderReflow.Provider
       value={(hold) => {
         holdReader = hold
@@ -1109,6 +1150,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         }
       >
         <V2TooltipLayer />
+        <Show when={clipboard()} keyed>{(value) => <IslandClipboardCapture clipboard={value} />}</Show>
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a
@@ -1123,16 +1165,17 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </a>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
-          <WorkbenchSessionIsland
+          <Show when={clipboard()} keyed>{(value) => <WorkbenchSessionIsland
             approvals={islandApprovals()}
             {...islandScope()}
             eventSource={eventSource()}
             mode={mode()}
             music={music}
+            clipboard={value}
             preload={codeHome()}
             currentSessionID={route().sessionID}
             onUnauthorized={() => setList({ status: "unauthorized" })}
-          />
+          />}</Show>
           <div class="gui-v2-header-end">
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>
@@ -1265,20 +1308,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           }}
           preserve={preserveReader}
         >
-          <Show when={projectOpen() && client() && projectDirectory()}>
+          <Show when={client() && projectDirectory()}>
             <ProjectPanel
               kind="files"
               client={client()!}
+              eventSource={eventSource()}
               directory={projectDirectory()!}
               sessionID={route().sessionID ?? ""}
-              open
+              open={projectOpen()}
               review={fileDraft()?.sessionID === route().sessionID ? fileDraft()?.draft : undefined}
-              focusFile={fileFocus()?.sessionID === route().sessionID ? fileFocus()?.note : undefined}
+              focusFile={fileFocus()?.sessionID === (route().sessionID ?? "") ? fileFocus()?.note : undefined}
               restoreFocus={() => document.querySelector<HTMLButtonElement>('[data-action="rail-project"]')?.focus()}
               onOpenChange={(open) => {
                 if (!open) {
                   setFileFocus(undefined)
-                  toggleProject()
+                  setProjectOpen(false)
                 }
               }}
             />
@@ -1479,6 +1523,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         </div>
       </div>
     </ReaderReflow.Provider>
+    </IslandClipboardContext.Provider>
   )
 }
 

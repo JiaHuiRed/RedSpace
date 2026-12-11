@@ -383,7 +383,8 @@ test("an open archive picks up a newly resolved worktree and restores in the ori
   let archiveReads = 0
   Object.assign(client.session, {
     list: (params: { archivedOnly?: boolean }, options: unknown) =>
-      params.archivedOnly ? Promise.resolve({ data: ++archiveReads > 1 ? [old] : [] })
+      params.archivedOnly
+        ? Promise.resolve({ data: ++archiveReads > 1 ? [old] : [] })
         : original(params, options as never),
   })
   const [trees, setTrees] = createSignal<string[]>([])
@@ -777,4 +778,107 @@ test("a running root outside the 20-row recent page still appears without readin
   expect(calls.list).toHaveLength(1)
   expect(calls.list[0]).toMatchObject({ limit: 20, scope: "project", archivedOnly: false })
   expect(islandTab("idle").querySelector("b")?.textContent).toBe("20")
+})
+
+test("the first page is usable while another worktree is still loading its status", async () => {
+  const sibling = directory + "/slow-tree"
+  const pending = Promise.withResolvers<{ data: Record<string, SessionStatus> }>()
+  const row = session("ses_ready", "Ready to open")
+  const { client } = createIslandClient({ sessions: [row] })
+  Object.assign(client.session, {
+    status: (input: { directory: string }) =>
+      input.directory === sibling ? pending.promise : Promise.resolve({ data: {} }),
+  })
+  cleanups.push(
+    render(
+      () => (
+        <WorkbenchSessionIsland
+          preload
+          client={client}
+          directory={directory}
+          directories={[sibling]}
+          projectID={projectID}
+        />
+      ),
+      document.body,
+    ),
+  )
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_ready"]'))
+  expect(document.querySelector('[data-session-id="ses_ready"] a')?.getAttribute("href")).toBe("#code/proj_1/ses_ready")
+  expect(islandTab("idle").querySelector("b")?.textContent).toBe("…")
+  pending.resolve({ data: {} })
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  expect(document.querySelector('[data-collection="pending"]')).toBeNull()
+})
+
+test("live status and permission replies survive an auxiliary snapshot that arrives after the list", async () => {
+  const pending = Promise.withResolvers<{ data: Record<string, SessionStatus> }>()
+  const row = session("ses_live", "Live updates")
+  const { client, stream } = createIslandClient({ sessions: [row], permissions: [permission("stale", row.id)] })
+  Object.assign(client.session, { status: () => pending.promise })
+  mount(client)
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_live"]'))
+  stream.push({
+    id: "busy",
+    type: "session.status",
+    properties: { sessionID: row.id, status: { type: "busy" } },
+  } as SdkEvent)
+  await waitFor(() => !!document.querySelector('[data-collection="working"] [data-session-id="ses_live"]'))
+  stream.push({ id: "idle", type: "session.idle", properties: { sessionID: row.id } } as SdkEvent)
+  stream.push({
+    id: "replied",
+    type: "permission.replied",
+    properties: { sessionID: row.id, requestID: "stale", reply: "once" },
+  } as SdkEvent)
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_live"]'))
+  pending.resolve({ data: { [row.id]: { type: "busy" } } })
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  expect(islandTab("working").querySelector("b")?.textContent).toBe("0")
+})
+
+test("an auxiliary failure keeps links usable and can be retried without misclassifying rows", async () => {
+  const row = session("ses_retry_status", "Keep this link")
+  const { client } = createIslandClient({ sessions: [row] })
+  let attempts = 0
+  Object.assign(client.session, {
+    status: async () => {
+      if (++attempts === 1) throw new Error("status unavailable")
+      return { data: {} }
+    },
+  })
+  mount(client)
+  hoverTab("working")
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_retry_status"]'))
+  expect(islandTab("idle").querySelector("b")?.textContent).toBe("…")
+  const retry = document.querySelector<HTMLButtonElement>('[data-action="island-retry-pending"]')
+  expect(retry).not.toBeNull()
+  retry!.click()
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  expect(attempts).toBe(2)
+})
+
+test("a reconnect keeps known rows stable but newly discovered rows await fresh status", async () => {
+  const pending = Promise.withResolvers<{ data: Record<string, SessionStatus> }>()
+  const old = session("ses_known", "Known idle")
+  const fresh = session("ses_discovered", "New running task")
+  const { client, stream } = createIslandClient()
+  let listCalls = 0
+  let statusCalls = 0
+  Object.assign(client.session, {
+    list: async () => ({ data: ++listCalls === 1 ? [old] : [old, fresh] }),
+    status: () => (++statusCalls === 1 ? Promise.resolve({ data: {} }) : pending.promise),
+  })
+  mount(client)
+  hoverTab("idle")
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  stream.push({ id: "connected", type: "server.connected", properties: {} } as SdkEvent)
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_discovered"]'))
+  expect(document.querySelector('[data-collection="idle"] [data-session-id="ses_known"]')).not.toBeNull()
+  expect(document.querySelector('[data-collection="idle"] [data-session-id="ses_discovered"]')).toBeNull()
+  pending.resolve({ data: { [fresh.id]: { type: "busy" } } })
+  await waitFor(() => islandTab("working").querySelector("b")?.textContent === "1")
+  hoverTab("working")
+  expect(document.querySelector('[data-collection="working"] [data-session-id="ses_discovered"]')).not.toBeNull()
 })

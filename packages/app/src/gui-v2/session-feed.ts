@@ -1,7 +1,7 @@
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
-import { createStore, produce, reconcile } from "solid-js/store"
+import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { createEventBatch, processBatch } from "@/context/global-sync/event-batch"
 import {
   INACTIVE_MESSAGES_PER_SESSION,
@@ -21,6 +21,7 @@ import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { createEventSource, type SessionEventSource } from "./session-event-source"
+import { sessionWindowCache } from "./session-window-cache"
 export type { SessionEventSource } from "./session-event-source"
 
 // GUI V2 会话数据面（M2 · G04 的一部分）：
@@ -56,14 +57,18 @@ export type SessionFeedError = { id: string; message: string }
 // false 表示用户已上翻读历史（满窗时必须保住已有行，标 newer 等显式回底）。
 export type SessionFeedOptions = {
   following?: () => boolean
+  anchor?: () => string | undefined
   networkGeneration?: () => number | undefined
   source?: SessionEventSource
+  // The shell has already revalidated the session identity before mounting this reader.
+  cache?: { server: string; revision?: number }
 }
 
 export type SessionFeed = {
   readonly source?: SessionEventSource
   readonly rows: readonly SessionFeedRow[]
   readonly status: SessionFeedStatus
+  readonly preview?: boolean
   readonly more: boolean
   readonly loadingOlder: boolean
   readonly newer: boolean
@@ -160,17 +165,33 @@ export function createSessionFeed(
   options?: SessionFeedOptions,
 ): SessionFeed {
   const following = options?.following ?? (() => true)
+  const cacheScope = options?.cache && {
+    client,
+    server: options.cache.server,
+    directory: pathKey(directory),
+    sessionID,
+    revision: options.cache.revision,
+    generation: options.networkGeneration?.(),
+  }
+  const cached = cacheScope && sessionWindowCache.take(cacheScope)
+  const hadPreview = !!cached
+  // Offline deltas have no reliable baseline in a preview. Only a fresh full part or
+  // the authoritative window can make those cached parts eligible for delta updates.
+  const unvalidatedParts = new Set(cached?.rows.flatMap((row) => row.parts.map((part) => part.id)))
   const [state, setState] = createStore<FeedState>({
-    rows: [],
+    rows: cached?.rows ?? [],
     status: "loading",
-    more: false,
+    more: cached?.more ?? false,
     loadingOlder: false,
-    newer: false,
+    newer: cached?.newer ?? false,
     lastError: undefined,
   })
 
   let disposed = false
   let hasSnapshot = false
+  let cacheValid = false
+  let deleted = false
+  let initialWindow = true
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let olderPromise: Promise<void> | undefined
   let catchUpRun: { controller: AbortController } | undefined
@@ -391,6 +412,7 @@ export function createSessionFeed(
         const rowIndex = rowIndexes().get(updated.messageID)
         if (rowIndex === undefined) return
         const part = displayPart(updated)
+        unvalidatedParts.delete(part.id)
         touchPart(part.messageID, part.id)
         const parts = state.rows[rowIndex]!.parts
         const index = parts.findIndex((item) => item.id === part.id)
@@ -420,6 +442,7 @@ export function createSessionFeed(
       case "message.part.delta": {
         const props = payload.properties
         if (props.sessionID !== sessionID) return
+        if (unvalidatedParts.has(props.partID)) return
         const rowIndex = rowIndexes().get(props.messageID)
         if (rowIndex === undefined) return
         const partIndex = state.rows[rowIndex]!.parts.findIndex((part) => part.id === props.partID)
@@ -446,6 +469,13 @@ export function createSessionFeed(
       case "session.error": {
         if (payload.properties.sessionID !== sessionID || !payload.properties.error) return
         setState("lastError", { id: payload.id, message: sessionErrorMessage(payload.properties.error) })
+        return
+      }
+      case "session.deleted": {
+        if (payload.properties.sessionID !== sessionID) return
+        deleted = true
+        cacheValid = false
+        if (cacheScope) sessionWindowCache.forget(cacheScope)
         return
       }
       default:
@@ -475,6 +505,48 @@ export function createSessionFeed(
       data: result.data ?? [],
       cursor: result.response.headers.get("x-next-cursor") ?? undefined,
     }
+  }
+
+  const fetchAround = async (messageID: string, signal: AbortSignal) => {
+    const read = (bounds: { before?: string; after?: string }, limit = AROUND_SIDE) =>
+      fetchPage({ ...bounds, limit, signal })
+    const older = await read({ before: messageID })
+    const previous = older.data.at(-1)?.info.id
+    signal.throwIfAborted()
+    const forward = await read({ after: previous ?? messageID })
+    let data = [...older.data, ...forward.data]
+    if (!previous) {
+      signal.throwIfAborted()
+      const first = await read({ before: forward.data[0]?.info.id }, 1)
+      data = [...first.data, ...forward.data]
+    }
+    return { data, older: !!older.cursor, newer: !!forward.cursor }
+  }
+
+  const ready = () => {
+    hasSnapshot = true
+    cacheValid = true
+    unvalidatedParts.clear()
+    setState("status", "ready")
+  }
+
+  const commitAround = (page: Awaited<ReturnType<typeof fetchAround>>, messageID: string) => {
+    const rows = normalizePage(page.data)
+    const tail = rows.at(-1)?.info
+    if (!page.newer && tail) {
+      for (const row of state.rows) {
+        if (dirtyMessages.has(row.info.id) && compareTime(row.info, tail) > 0) rows.push(row)
+      }
+    }
+    const capped = capWindow(rows, "newer")
+    if (!capped.rows.some((row) => row.info.id === messageID)) return false
+    batch(() => {
+      commitRows(capped.rows)
+      setState("more", page.older || capped.removed > 0)
+      setState("newer", page.newer)
+      ready()
+    })
+    return true
   }
 
   const fetchRetained = async (
@@ -613,6 +685,20 @@ export function createSessionFeed(
       const limit = hasSnapshot
         ? Math.min(capLimit(), Math.max(state.rows.length, LATEST_LIMIT))
         : INITIAL_LIMIT
+      // Return to the saved history window directly. Taking the journal watermark first
+      // remains mandatory; a cached preview must never stand in for this display read.
+      const anchor = initialWindow && !hasSnapshot && !following() ? options?.anchor?.() : undefined
+      if (anchor) {
+        try {
+          const around = await fetchAround(anchor, lease.signal)
+          if (!active() || !lease.isCurrent() || disposed) throw abortError()
+          flush()
+          if (!active() || !lease.isCurrent() || disposed) throw abortError()
+          if (commitAround(around, anchor)) return
+        } catch (error) {
+          if (!isMissingMessageError(error)) throw error
+        }
+      }
       const load = async () => {
         if (retained) {
           const kept = await fetchRetained(limit, active, lease.signal)
@@ -632,8 +718,7 @@ export function createSessionFeed(
           { rows: normalizePage(loaded.latest.data), cursor: loaded.latest.cursor },
           retained ? "replace" : mode,
         )
-      hasSnapshot = true
-      setState("status", "ready")
+      ready()
     } finally {
       resetLive()
       endAuthoritative()
@@ -754,7 +839,8 @@ export function createSessionFeed(
           beginAuthoritative()
           journalSignal = controller.signal
           try {
-            await journal.catchup(() => !disposed && catchUpRun === run && !controller.signal.aborted)
+            const result = await journal.catchup(() => !disposed && catchUpRun === run && !controller.signal.aborted)
+            if (result && result.status !== "cancelled") cacheValid = true
           } finally {
             journalSignal = undefined
             endAuthoritative()
@@ -831,8 +917,9 @@ export function createSessionFeed(
   // 邻页只含当前分支；session.message 仍可能读到已分离的版本，不能用来拼接历史。
   const loadAround = (messageID: string, signal: AbortSignal): Promise<boolean> => {
     if (disposed || signal.aborted) return Promise.reject(abortError())
+    initialWindow = false
     flush()
-    if (rowIndexes().has(messageID)) {
+    if (rowIndexes().has(messageID) && (hasSnapshot || !hadPreview)) {
       // 已加载的行不用重读；但这次定位比在途窗口读取更新，旧读取不能再替换窗口。
       windowIntent++
       olderReads.abort()
@@ -855,39 +942,10 @@ export function createSessionFeed(
         flush()
         resetLive()
 
-        const read = (bounds: { before?: string; after?: string }, limit = AROUND_SIDE) =>
-          fetchPage({ ...bounds, limit, signal: lease.signal })
-        const older = await read({ before: messageID })
-        const previous = older.data.at(-1)?.info.id
-        lease.signal.throwIfAborted()
-        const forward = await read({ after: previous ?? messageID })
-        let raw = [...older.data, ...forward.data]
-        if (!previous) {
-          // No predecessor: fetch the selected branch's first row from its successor (or sole tail row).
-          lease.signal.throwIfAborted()
-          const first = await read({ before: forward.data[0]?.info.id }, 1)
-          raw = [...first.data, ...forward.data]
-        }
+        const page = await fetchAround(messageID, lease.signal)
         flush()
         if (!lease.isCurrent() || disposed || intent !== windowIntent) throw abortError()
-        const rows = normalizePage(raw)
-        const tail = rows.at(-1)?.info
-        if (!forward.cursor && tail) {
-          // Keep newer live rows received after the authoritative tail was read.
-          for (const row of state.rows) {
-            if (dirtyMessages.has(row.info.id) && compareTime(row.info, tail) > 0) rows.push(row)
-          }
-        }
-        const capped = capWindow(rows, "newer")
-        if (!capped.rows.some((row) => row.info.id === messageID)) return false
-        batch(() => {
-          commitRows(capped.rows)
-          setState("more", !!older.cursor || capped.removed > 0)
-          setState("newer", !!forward.cursor)
-          hasSnapshot = true
-          setState("status", "ready")
-        })
-        return true
+        return commitAround(page, messageID)
       } catch (error) {
         if (disposed || !lease.isCurrent() || intent !== windowIntent) throw abortError()
         if (isMissingMessageError(error)) return false
@@ -907,7 +965,12 @@ export function createSessionFeed(
 
   const loadLatest = (reason?: "branch"): Promise<void> => {
     if (disposed) return Promise.reject(abortError())
-    if (!hasSnapshot && reason !== "branch") return Promise.resolve()
+    if (!hasSnapshot && !hadPreview && reason !== "branch") return Promise.resolve()
+    initialWindow = false
+    if (reason === "branch") {
+      cacheValid = false
+      if (cacheScope) sessionWindowCache.forget(cacheScope)
+    }
     // 显式回到底部优先：驱逐在途旧页/补拉/窗口读取（含 catchup 的快照 HTTP），
     // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
     const intent = ++windowIntent
@@ -972,6 +1035,17 @@ export function createSessionFeed(
 
   const release = () => {
     if (disposed) return
+    if (cacheScope && cacheValid && hasSnapshot && !deleted) {
+      const anchor = following() ? undefined : options?.anchor?.()
+      const at = anchor ? state.rows.findIndex((row) => row.info.id === anchor) : -1
+      const start = at >= 0 ? Math.max(0, at - AROUND_SIDE) : following() ? Math.max(0, state.rows.length - INITIAL_LIMIT) : 0
+      const end = Math.min(state.rows.length, start + INITIAL_LIMIT)
+      sessionWindowCache.put({ ...cacheScope, generation: options?.networkGeneration?.() }, {
+        rows: unwrap(state.rows.slice(start, end)),
+        more: state.more || start > 0,
+        newer: state.newer || end < state.rows.length,
+      })
+    }
     disposed = true
     if (flushTimer !== undefined) {
       clearTimeout(flushTimer)
@@ -997,6 +1071,8 @@ export function createSessionFeed(
   if (options?.networkGeneration) {
     createEffect(on(options.networkGeneration, () => {
       if (disposed) return
+      cacheValid = false
+      if (cacheScope) sessionWindowCache.forget(cacheScope)
       windowReads.abort()
       olderReads.abort()
       catchUpRun?.controller.abort()
@@ -1011,6 +1087,9 @@ export function createSessionFeed(
     },
     get status() {
       return state.status
+    },
+    get preview() {
+      return hadPreview && !hasSnapshot
     },
     get more() {
       return state.more
