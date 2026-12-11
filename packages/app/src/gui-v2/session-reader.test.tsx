@@ -2043,7 +2043,8 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
       variant: "max",
     })
     expect(second.created[0]!.id).toBe("ses_draft_1")
-    expect(localStorage.getItem(newDraftIdentityKey(draftBucket()))).toBeNull()
+    // 首发完成后新草稿只沿用工作区的执行模式，模型与推理强度仍按新草稿重新选择。
+    expect(JSON.parse(localStorage.getItem(newDraftIdentityKey(draftBucket()))!)).toEqual({ agent: "plan" })
   } finally {
     second.dispose()
   }
