@@ -2,13 +2,60 @@
 import { expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { TuiPluginApi } from "@redcode-ai/plugin/tui"
-import type { ProviderQuota } from "@redcode-ai/sdk/v2"
+import type { Message, Part, ProviderQuota } from "@redcode-ai/sdk/v2"
 import { createSignal } from "solid-js"
 import { context as LocalContext } from "../../../src/cli/cmd/tui/context/local"
 import { QuotaView } from "../../../src/cli/cmd/tui/feature-plugins/sidebar/quota"
+import { TaskModelNotice } from "../../../src/cli/cmd/tui/routes/session/task-model-notice"
 import { createTuiPluginApi } from "../../fixture/tui-plugin"
 
 const quota = (providerID: string, planType: string): ProviderQuota => ({ providerID, capturedAt: 1, planType })
+
+test("the sidebar shows a recovered task for its turn, including detached background results", async () => {
+  const saved = { modelFallback: "quota_exhausted", model: { providerID: "backup", modelID: "strong" } }
+  const base = { id: "part", sessionID: "parent" }
+  const parts: Record<string, Part[]> = {
+    task: [
+      {
+        ...base,
+        messageID: "task",
+        type: "tool",
+        callID: "call",
+        tool: "task",
+        state: {
+          status: "completed",
+          input: {},
+          title: "Task",
+          output: "done",
+          metadata: saved,
+          time: { start: 0, end: 1 },
+        },
+      },
+    ],
+    user: [{ ...base, messageID: "user", type: "text", text: "Next turn" }],
+    receipt: [{ ...base, messageID: "receipt", type: "text", synthetic: true, text: "Task result", metadata: saved }],
+  }
+  const [messages, setMessages] = createSignal<Pick<Message, "id" | "role">[]>([])
+  const app = await testRender(() => <TaskModelNotice messages={messages()} parts={parts} color="white" />, {
+    width: 48,
+    height: 4,
+  })
+  try {
+    const frame = async () => {
+      await app.renderOnce()
+      return app.captureCharFrame()
+    }
+    expect(await frame()).not.toContain("backup/strong")
+    setMessages([{ id: "task", role: "assistant" }])
+    expect(await frame()).toContain("backup/strong")
+    setMessages((previous) => [...previous, { id: "user", role: "user" }])
+    expect(await frame()).not.toContain("backup/strong")
+    setMessages((previous) => [...previous, { id: "receipt", role: "user" }])
+    expect(await frame()).toContain("backup/strong")
+  } finally {
+    app.renderer.destroy()
+  }
+})
 
 test("quota sidebar follows the live model selection", async () => {
   const [providerID, setProviderID] = createSignal("openai")

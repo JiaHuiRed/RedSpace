@@ -2,7 +2,7 @@ import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import * as Tool from "./tool"
 import DESCRIPTION from "./task.md" with { type: "text" }
 import { ToolJsonSchema } from "./json-schema"
-import { isInitialQuotaRefusal, modelTiers, selectTaskModel } from "./task-models"
+import { isInitialQuotaRefusal, modelTiers, resumedTaskModel, selectTaskModel } from "./task-models"
 import { BackgroundJob } from "@/background/job"
 import { Bus } from "@/bus"
 import { Plugin } from "@/plugin"
@@ -839,13 +839,10 @@ export const TaskTool = Tool.define(
       const msg = yield* MessageV2.get({ sessionID: ctx.sessionID, messageID: ctx.messageID }).pipe(Effect.orDie)
       if (msg.info.role !== "assistant") return yield* Effect.fail(new Error("Not an assistant message"))
 
-      const prior = pair && params.task_id
-        ? yield* sessions.findMessage(nextSession.id, (item) => item.info.role === "assistant")
-        : Option.none()
-      const previous = Option.getOrUndefined(prior)?.info
-      const model = choice?.model ?? (previous?.role === "assistant"
-        ? { modelID: previous.modelID, providerID: previous.providerID }
-        : next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID })
+      const previous =
+        params.task_id && next.name === "execute" ? yield* resumedTaskModel(nextSession, sessions) : undefined
+      const model =
+        choice?.model ?? previous ?? next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID }
       let effectiveModel = model
       let switched = false
       const metadata = {
@@ -876,41 +873,36 @@ export const TaskTool = Tool.define(
         // task 层不能再按整个子代理寿命计时，否则长任务会在正常推进时被误杀。
         // 决策：docs/notes/implemented/bug-fix/2026-09-09-subagent-request-watchdog.md
         const parts = yield* ops.resolvePromptParts(params.prompt)
-        const runWithModel = Effect.fn("TaskTool.runWithModel")(function* (useModel: {
-          modelID: ModelID
-          providerID: ProviderID
-        }) {
-          const promptID = MessageID.ascending()
-          const result = yield* runSteerableTask(
+        const runWithModel = (useModel: { modelID: ModelID; providerID: ProviderID }, promptID: MessageID) =>
+          runSteerableTask(
             { sessionID: nextSession.id, parentSessionID: ctx.sessionID, ops, sessions, parentInstance },
             ops.prompt({
-            messageID: promptID,
-            sessionID: nextSession.id,
-            model: {
-              modelID: useModel.modelID,
-              providerID: useModel.providerID,
-            },
-            agent: next.name,
-            tools: {
-              ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
-              ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
-              ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
-            },
-            parts,
+              messageID: promptID,
+              sessionID: nextSession.id,
+              model: useModel,
+              agent: next.name,
+              tools: {
+                ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
+                ...(next.permission.some((rule) => rule.permission === id) ? {} : { task: false }),
+                ...Object.fromEntries((cfg.experimental?.primary_tools ?? []).map((item) => [item, false])),
+              },
+              parts,
             }),
           )
-          return { result, promptID }
-        })
 
-        const first = yield* runWithModel(model)
-        let result = first.result
-        const { promptID } = first
+        const promptID = MessageID.ascending()
         const alternative = choice?.fallback
-        if (alternative && !ctx.abort.aborted && isInitialQuotaRefusal(result, promptID)) {
+        const pending: Session.PendingQuotaFallback = { promptID }
+        if (alternative) yield* Effect.addFinalizer(() => pending.notify ?? Effect.void)
+        // The dispatch request finishes immediately for a background job. Only the job owns its cancellation.
+        const signal = runInBackground ? yield* Effect.abortSignal : ctx.abort
+        const first = runWithModel(model, promptID)
+        let result = yield* (alternative ? first.pipe(Effect.provideService(Session.PendingQuotaFallback, pending)) : first)
+        if (alternative && isInitialQuotaRefusal(result, promptID)) {
           // No prior assistant turn, steering, or tool output may be replayed.
           const otherMessage = yield* sessions.findMessage(nextSession.id, (item) =>
             item.info.id !== promptID && item.info.id !== result.info.id)
-          if (Option.isNone(otherMessage)) {
+          if (Option.isNone(otherMessage) && !signal.aborted) {
             effectiveModel = alternative.model
             switched = true
             // The next model sees one assignment, not a duplicate left by the failed request.
@@ -923,7 +915,8 @@ export const TaskTool = Tool.define(
             } else {
               yield* ctx.metadata({ title: params.description, metadata: finalMetadata() })
             }
-            result = (yield* runWithModel(effectiveModel)).result
+            pending.notify = undefined
+            result = yield* runWithModel(effectiveModel, MessageID.ascending())
           }
         }
         // 261108 Red 子代理失败必须传播（审计 RC-P1-02）：此前只取最后一段文本，
@@ -953,7 +946,7 @@ export const TaskTool = Tool.define(
         return switched
           ? `Model switched to ${effectiveModel.providerID}/${effectiveModel.modelID} (initial model quota exhausted).\n\n${text}`
           : text
-      })
+      }, Effect.scoped)
 
       // 260903 cc 等父会话空闲的上限。原来是无上限的 300ms 递归：会话若因别的原因永不 idle，
       // 它就永远等下去，而且**不留任何痕迹**——不超时、不报错、不记日志，与本仓冻结族
@@ -1030,6 +1023,7 @@ export const TaskTool = Tool.define(
             {
               type: "text",
               synthetic: true,
+              ...(switched && state === "completed" ? { metadata: finalMetadata() } : {}),
               text: backgroundMessage({
                 sessionID: nextSession.id,
                 description: params.description,

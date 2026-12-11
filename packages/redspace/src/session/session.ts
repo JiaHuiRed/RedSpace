@@ -56,6 +56,13 @@ import { saveSoulVersion } from "./soul"
 
 const log = Log.create({ service: "session" })
 
+// Keep the primary attempt's terminal notification until its task decides whether it can switch.
+export type PendingQuotaFallback = { promptID: MessageID; notify?: Effect.Effect<void> }
+export const PendingQuotaFallback = Context.Reference<PendingQuotaFallback | undefined>(
+  "redspace/Session.PendingQuotaFallback",
+  { defaultValue: () => undefined },
+)
+
 const parentTitlePrefix = "New session - "
 const childTitlePrefix = "Child session - "
 

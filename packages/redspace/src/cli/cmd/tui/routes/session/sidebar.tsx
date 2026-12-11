@@ -11,6 +11,7 @@ import { WorkspaceLabel } from "../../component/workspace-label"
 import * as Clipboard from "@tui/util/clipboard"
 import { useToast } from "@tui/ui/toast"
 import { useRenderer } from "@opentui/solid"
+import { TaskModelNotice } from "./task-model-notice"
 
 // 261115 Red A-UX-07：宽终端 42 列完整档；窄终端以 overlay 打开时走 28 列简要档——
 // 只留标题、工作区与共享链接，会话 ID 这类次要信息不占宽度。
@@ -109,6 +110,11 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean; compact?:
               </box>
             </TuiPluginRuntime.Slot>
             <ResizeWarning />
+            <TaskModelNotice
+              messages={sync.data.message[props.sessionID] ?? []}
+              parts={sync.data.part}
+              color={theme.textMuted}
+            />
             <TuiPluginRuntime.Slot name="sidebar_content" session_id={props.sessionID} />
           </box>
         </scrollbox>

@@ -404,13 +404,22 @@ describe("tool.task", () => {
       )
       const child = yield* sessions.get(SessionID.make(initial.metadata.sessionId))
       expect(child.agent).toBe("execute")
-      yield* sessions.updateMessage({
+      const assignment = yield* sessions.updateMessage({
         id: MessageID.ascending(),
         role: "user",
         sessionID: child.id,
         agent: "general",
         model: ref,
         time: { created: Date.now() },
+      })
+      // Older child sessions can have a model in history only, with no tier configuration left.
+      const used = { providerID: ProviderID.make("backup"), modelID: ModelID.make("previous") }
+      yield* sessions.updateMessage({
+        ...assistant,
+        ...used,
+        id: MessageID.ascending(),
+        sessionID: child.id,
+        parentID: assignment.id,
       })
 
       const result = yield* def.execute(
@@ -429,6 +438,20 @@ describe("tool.task", () => {
       expect(result.metadata.sessionId).toBe(child.id)
       expect(result.output).toContain(`task_id: ${child.id}`)
       expect(seen?.sessionID).toBe(child.id)
+      expect(seen?.model).toEqual(used)
+
+      const saved = yield* sessions.create({
+        parentID: chat.id,
+        agent: "execute",
+        permission: child.permission,
+        model: { id: used.modelID, providerID: used.providerID },
+      })
+      yield* def.execute(
+        { description: "continue", prompt: "use the saved model", subagent_type: "execute", task_id: saved.id },
+        context,
+      )
+      expect(seen?.sessionID).toBe(saved.id)
+      expect(seen?.model).toEqual(used)
     }),
   )
 

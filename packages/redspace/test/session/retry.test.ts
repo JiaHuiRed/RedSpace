@@ -357,76 +357,18 @@ describe("session.retry.retryable", () => {
     expect(retryable).toEqual({ message: "响应解压失败：传输数据已损坏，可直接重发这条消息。" })
   })
 
-  test("maps free limits to a neutral retry message", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Free usage exceeded",
+  test.each(["FreeUsageLimitError", "GoUsageLimitError"])(
+    "stops on %s even when the SDK marks 429 retryable",
+    (type) => {
+      const error = new MessageV2.APIError({
+        message: "Usage exceeded",
         isRetryable: true,
         statusCode: 429,
-        responseBody: JSON.stringify({
-          type: "error",
-          error: { type: "FreeUsageLimitError", message: "Free usage exceeded" },
-        }),
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, "redcode")).toEqual({ message: "免费额度已用尽" })
-  })
-
-  test("maps Go subscription limits to a neutral message with reset time", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Subscription quota exceeded. You can continue using free models.",
-        isRetryable: true,
-        statusCode: 429,
-        responseHeaders: {
-          "retry-after": "19380",
-        },
-        responseBody: JSON.stringify({
-          type: "error",
-          error: {
-            type: "GoUsageLimitError",
-            message: "Subscription quota exceeded. You can continue using free models.",
-          },
-          metadata: {
-            workspace: "wrk_01K6XGM22R6FM8JVABE9XDQXGH",
-            limitName: "5 hour",
-          },
-        }),
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, "redcode-go")).toEqual({
-      message: "5 hour 额度已用尽，将在 5 小时 23 分钟后重置。",
-    })
-  })
-
-  test("maps Go subscription limits without limit metadata", () => {
-    const error = Schema.decodeUnknownSync(MessageV2.APIError.Schema)(
-      new MessageV2.APIError({
-        message: "Subscription quota exceeded. You can continue using free models.",
-        isRetryable: true,
-        statusCode: 429,
-        responseHeaders: {
-          "retry-after": "900",
-        },
-        responseBody: JSON.stringify({
-          type: "error",
-          error: {
-            type: "GoUsageLimitError",
-            message: "Subscription quota exceeded. You can continue using free models.",
-          },
-          metadata: {
-            workspace: "wrk_01K6XGM22R6FM8JVABE9XDQXGH",
-          },
-        }),
-      }).toObject(),
-    )
-
-    expect(SessionRetry.retryable(error, "redcode-go")?.message).toBe(
-      "额度已用尽，将在 15 分钟后重置。",
-    )
-  })
+        responseBody: JSON.stringify({ type: "error", error: { type } }),
+      }).toObject()
+      expect(SessionRetry.retryable(error, "opencode-go")).toBeUndefined()
+    },
+  )
 })
 
 describe("session.message-v2.fromError", () => {
