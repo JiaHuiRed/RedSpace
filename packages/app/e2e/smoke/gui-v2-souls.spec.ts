@@ -7,7 +7,11 @@ test.use({ trace: "off" })
 
 const PORT = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 
-const soul = `# 知微
+const soul = `---
+id: zhiwei
+name: 知微
+---
+# 知微
 银白长发、浅色龙角，喜欢鸡腿的小龙娘。
 `
 
@@ -37,7 +41,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
           id: "comp_a",
           name: "知微",
           soulID: "zhiwei",
-          directory: "C:/RedCode/companions/comp_a",
+          directory: "C:/RedCode/companions/comp_a/workspace",
           createdAt: 1,
           files: 3,
           warnings: [],
@@ -49,23 +53,28 @@ test("companion settings open local paths and share saved avatars with Chat", as
     (url) => url.port === PORT && url.pathname === "/companion/comp_a",
     (route) =>
       json(route, {
-        profile: { id: "comp_a", name: "知微", soulID: "zhiwei", directory: "C:/RedCode/companions/comp_a" },
+        profile: { id: "comp_a", name: "知微", soulID: "zhiwei", directory: "C:/RedCode/companions/comp_a/workspace" },
         user: "",
         companionName: "知微",
         userName: "哥哥",
         avatar: "",
         paths: {
-          directory: "C:/RedCode/companions/comp_a",
-          user: "C:/RedCode/companions/comp_a/USER.md",
-          identity: "C:/RedCode/companions/comp_a/IDENTITY.md",
-          memory: "C:/RedCode/companions/comp_a/MEMORY.md",
-          soul: "C:/RedCode/companions/comp_a/SOUL.md",
+          directory: "C:/RedCode/companions/comp_a/workspace",
+          user: "C:/RedCode/companions/comp_a/workspace/USER.md",
+          identity: "C:/RedCode/companions/comp_a/workspace/IDENTITY.md",
+          memory: "C:/RedCode/companions/comp_a/workspace/MEMORY.md",
+          soul: "C:/RedCode/companions/comp_a/souls/zhiwei.md",
         },
       }),
   )
   await page.route(
     (url) => url.port === PORT && url.pathname === "/file/content",
-    (route) => json(route, { type: "text", content: soul }),
+    (route) => {
+      const url = new URL(route.request().url())
+      expect(url.searchParams.get("path")).toBe("zhiwei.md")
+      expect(url.searchParams.get("directory")).toBe("C:/RedCode/companions/comp_a/souls/")
+      return json(route, { type: "text", content: soul })
+    },
   )
 
   await page.goto(`/v2.html#code/${fixture.project.id}`)
@@ -76,14 +85,14 @@ test("companion settings open local paths and share saved avatars with Chat", as
   const card = page.locator('[data-slot="companion-grid"] [data-companion="comp_a"]')
   await expect(card).toBeVisible()
   await expect(card.locator(".gui-v2-companion-card-name")).toHaveText("知微")
-  await expect(card.locator(".gui-v2-companion-card-intro")).toContainText("银白长发")
+  await expect(card.locator(".gui-v2-companion-card-intro")).toHaveText("银白长发、浅色龙角，喜欢鸡腿的小龙娘。")
 
-  // 主区域点击打开伙伴目录。
+  // 主区域打开生效的 Soul 目录，而不是可能还留着旧导入稿的工作区。
   await page.screenshot({ path: testInfo.outputPath("souls-cards.png") })
   await card.locator('[data-action="open-companion-folder"]').click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
-    .toBe("C:/RedCode/companions/comp_a")
+    .toBe("C:/RedCode/companions/comp_a/souls/")
 
   // 头像区自带文件选择入口，选中后走本地裁剪并写入设置。
   await expect(card.locator('[data-action="companion-avatar"]')).toBeVisible()
@@ -119,7 +128,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await page.locator('[data-file="soul"] [data-action="open-file-soul"]').click()
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened?: string }).__opened ?? ""))
-    .toBe("C:/RedCode/companions/comp_a/SOUL.md")
+    .toBe("C:/RedCode/companions/comp_a/souls/zhiwei.md")
   await page.screenshot({ path: testInfo.outputPath("files-page.png") })
 
   await page.keyboard.press("Escape")
@@ -148,7 +157,7 @@ test("companion settings open local paths and share saved avatars with Chat", as
   await expect(saved).not.toHaveAttribute("src", original!)
 })
 
-test("Code partners reuse the avatar card and keep Chat-only Souls out", async ({ page }, info) => {
+test("Code partners use their own roster even if a Chat companion shares an ID", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 790 })
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
   await page.addInitScript(() => {
@@ -164,11 +173,8 @@ test("Code partners reuse the avatar card and keep Chat-only Souls out", async (
     { id: "wonyoung", name: "Wonyoung", displayName: "张元英", commitPrefix: "Wonyoung", description: "把变更和风险核对清楚。" },
     { id: "karina", name: "Karina", displayName: "柳智敏", commitPrefix: "Karina", description: "擅长整理复杂的工作流。" },
   ]
-  await page.route(api("/soul"), (route) => json(route, [
-    ...partners,
-    { id: "chat-only", name: "Chat", displayName: "聊天伙伴", commitPrefix: "Chat" },
-  ]))
-  await page.route(api("/companion"), (route) => json(route, [{ id: "comp_chat", soulID: "chat-only", directory: "C:/Chat", name: "聊天伙伴" }]))
+  await page.route(api("/soul"), (route) => json(route, partners))
+  await page.route(api("/companion"), (route) => json(route, [{ id: "comp_chat", soulID: "zhiwei", directory: "C:/Chat", name: "聊天伙伴" }]))
   let detailsRead = 0
   await page.route(api("/soul/zhiwei"), (route) => {
     detailsRead++
@@ -227,7 +233,6 @@ test("Code partners reuse the avatar card and keep Chat-only Souls out", async (
   await page.locator('.workbench-home-context [data-action="choose-soul"]').click()
   const pickerPortrait = page.locator('[data-soul-id="zhiwei"] img')
   await expect(pickerPortrait).toHaveAttribute("src", image)
-  await expect(page.locator('[data-soul-id="chat-only"]')).toHaveCount(0)
   await page.keyboard.press("Escape")
 
   await page.reload()

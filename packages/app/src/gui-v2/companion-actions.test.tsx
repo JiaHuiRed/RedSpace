@@ -2,9 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import type { CompanionDetails, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import { CompanionMenu } from "./companion-actions"
+import { CompanionAvatar, CompanionMenu } from "./companion-actions"
 import type { IntroductionState } from "@/utils/companion-workspace"
+import { chatAvatarKey, resolveSoulAvatar } from "@/utils/soul-avatar"
 import { workspaceSettingsActions } from "./workspace-settings-state"
+import { setWorkspaceAssistantResolver } from "./workspace-settings-profile"
 
 const companionID = "companion-1"
 const soulID = "companion-soul-1"
@@ -14,13 +16,16 @@ type SoulAvatarCall = { id: string; value: string }
 
 const originalSetSoulAvatar = workspaceSettingsActions.setSoulAvatar
 const originalSoulAvatar = workspaceSettingsActions.soulAvatar
+const originalClaimChatAvatar = workspaceSettingsActions.claimChatAvatar
 const cleanups: Array<() => void> = []
 
 afterEach(() => {
   for (const dispose of cleanups.splice(0)) dispose()
   document.body.replaceChildren()
+  setWorkspaceAssistantResolver(undefined)
   workspaceSettingsActions.setSoulAvatar = originalSetSoulAvatar
   workspaceSettingsActions.soulAvatar = originalSoulAvatar
+  workspaceSettingsActions.claimChatAvatar = originalClaimChatAvatar
 })
 
 function details(input: { user?: string; introduction?: IntroductionState; soulID?: string }): CompanionDetails {
@@ -82,6 +87,13 @@ function mount(client: OpencodeClient) {
   return root
 }
 
+function mountAvatar() {
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(render(() => <CompanionAvatar companionID={companionID} soulID={soulID} name="Chat" />, root))
+  return root
+}
+
 function openMenu(root: HTMLElement) {
   root.querySelector<HTMLButtonElement>('[data-action="companion-menu"]')!.click()
 }
@@ -109,9 +121,39 @@ test("removing the avatar writes an explicit empty soul avatar", async () => {
   await waitFor(() => !!root.querySelector('[data-action="companion-avatar-remove"]'), "avatar entry shown")
   root.querySelector<HTMLButtonElement>('[data-action="companion-avatar-remove"]')!.click()
   await waitFor(() => calls.length === 1, "avatar removal")
-  expect(calls[0]).toEqual({ id: soulID, value: "" })
+  expect(calls[0]).toEqual({ id: chatAvatarKey(companionID), value: "" })
   // 本机不再有这张图，入口跟着消失。
   await waitFor(() => !root.querySelector('[data-action="companion-avatar-remove"]'), "avatar entry hidden")
+})
+
+test("opening the menu claims the Chat avatar from the companion's legacy Soul ID", async () => {
+  const claims: Array<{ companionID: string; soulID: string | undefined }> = []
+  workspaceSettingsActions.claimChatAvatar = (companionIDValue, soulIDValue) =>
+    claims.push({ companionID: companionIDValue, soulID: soulIDValue })
+  const root = mount(menuClient({ calls: [], state: { user: "", introduction: "complete" } }))
+  openMenu(root)
+  await waitFor(() => claims.length === 1, "avatar claim")
+  expect(claims[0]).toEqual({ companionID, soulID })
+})
+
+test("the Chat portrait reads the companion-scoped key, never a same-ID Code override", async () => {
+  const avatars: Record<string, string> = {
+    [soulID]: "data:image/png;base64,Q09ERQ",
+    [chatAvatarKey(companionID)]: "data:image/png;base64,Q0hBVA",
+  }
+  setWorkspaceAssistantResolver((id, soul) => resolveSoulAvatar(id, soul, (key) => avatars[key] ?? ""))
+  const root = mountAvatar()
+  await waitFor(() => !!root.querySelector("img"), "chat avatar")
+  expect(root.querySelector("img")!.getAttribute("src")).toBe(avatars[chatAvatarKey(companionID)]!)
+})
+
+test("a Code-only override under the old Soul ID stays out of the Chat portrait", async () => {
+  const avatars: Record<string, string> = { [soulID]: "data:image/png;base64,Q09ERQ" }
+  setWorkspaceAssistantResolver((id, soul) => resolveSoulAvatar(id, soul, (key) => avatars[key] ?? ""))
+  const root = mountAvatar()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(root.querySelector("img")).toBeNull()
+  expect(root.textContent).toBe("C")
 })
 
 test("the remove action stays out of the menu when this machine has no avatar", async () => {

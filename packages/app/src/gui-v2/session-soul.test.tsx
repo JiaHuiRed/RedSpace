@@ -81,7 +81,7 @@ function key(element: Element, value: string) {
   element.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }))
 }
 
-test("draft mode lists eligible Souls without guessing a default identity", async () => {
+test("draft mode lists the Code roster without guessing a default identity", async () => {
   const client = fakeClient()
   const view = mount(() => <SessionSoul client={client} />)
   try {
@@ -95,14 +95,32 @@ test("draft mode lists eligible Souls without guessing a default identity", asyn
 
     await open(view.root)
     await waitFor(() => !!option(view.root, "karina"), "eligible options")
-    expect(option(view.root, "bound")).toBeNull()
+    // A companion profile with the same ID does not remove the Code Soul.
     expect(
       Array.from(view.root.querySelectorAll("[data-soul-id]")).map((element) => element.getAttribute("data-soul-id")),
-    ).toEqual(["karina", "yuqi"])
+    ).toEqual(["karina", "yuqi", "bound"])
     expect(option(view.root, "karina")!.textContent).toContain("柳智敏")
     expect(option(view.root, "yuqi")!.textContent).toContain("宋雨琦")
+    expect(option(view.root, "bound")!.textContent).toContain("伙伴")
     expect(defaultOption(view.root)!.getAttribute("aria-selected")).toBe("true")
     expect(option(view.root, "karina")!.getAttribute("aria-selected")).toBe("false")
+    expect(client.calls).toEqual({ souls: 1, companions: 0 })
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a Soul known to the companion list stays selectable for Code", async () => {
+  const [current, setCurrent] = createSignal<string | undefined>()
+  const client = fakeClient({ companions: [{ soulID: "karina" }] })
+  const view = mount(() => <SessionSoul client={client} current={current()} onChange={setCurrent} />)
+  try {
+    await open(view.root)
+    await waitFor(() => !!option(view.root, "karina"), "same-ID option")
+    option(view.root, "karina")!.click()
+    await waitFor(() => current() === "karina", "same-ID choice")
+    expect(trigger(view.root).textContent).toContain("柳智敏")
+    expect(client.calls.companions).toBe(0)
   } finally {
     view.dispose()
   }
@@ -232,8 +250,9 @@ test("keyboard navigation, Enter selection, and Escape focus restore", async () 
     key(defaultOption(view.root)!, "ArrowDown")
     expect(document.activeElement).toBe(option(view.root, "karina"))
     key(option(view.root, "karina")!, "End")
-    expect(document.activeElement).toBe(option(view.root, "yuqi"))
-    key(option(view.root, "yuqi")!, "Home")
+    // "bound" is a Code Soul now; the companion list no longer removes it.
+    expect(document.activeElement).toBe(option(view.root, "bound"))
+    key(option(view.root, "bound")!, "Home")
     expect(document.activeElement).toBe(defaultOption(view.root))
 
     key(defaultOption(view.root)!, "Enter")
@@ -305,19 +324,22 @@ test("load failures are explicit and retry restores the list", async () => {
   }
 })
 
-test("a draft never lists Souls when companion eligibility is unknown", async () => {
-  const view = mount(() => <SessionSoul client={fakeClient({ companionError: true })} />)
+test("a companion list failure never affects the Code roster", async () => {
+  const client = fakeClient({ companionError: true })
+  const view = mount(() => <SessionSoul client={client} />)
   try {
     await open(view.root)
-    await waitFor(() => !!view.root.querySelector('[data-slot="soul-load-error"]'), "eligibility error")
-    expect(view.root.querySelector("[data-soul-id]")).toBeNull()
+    await waitFor(() => !!option(view.root, "karina"), "Code roster")
+    expect(view.root.querySelector('[data-slot="soul-load-error"]')).toBeNull()
+    expect(option(view.root, "bound")).not.toBeNull()
+    expect(client.calls).toEqual({ souls: 1, companions: 0 })
   } finally {
     view.dispose()
   }
 })
 
-test("an empty selectable roster stays explicit instead of inventing an identity", async () => {
-  const view = mount(() => <SessionSoul client={fakeClient({ souls: [], companions: [] })} />)
+test("an empty Code roster stays explicit instead of inventing an identity", async () => {
+  const view = mount(() => <SessionSoul client={fakeClient({ souls: [] })} />)
   try {
     await open(view.root)
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-empty"]'), "empty state")
@@ -330,12 +352,12 @@ test("an empty selectable roster stays explicit instead of inventing an identity
   }
 })
 
-test("a stale draft Soul stays clearable when the eligible roster is empty", async () => {
+test("a stale draft Soul stays clearable when the Code roster is empty", async () => {
   const [current, setCurrent] = createSignal<string | undefined>("ghost")
   const changes: Array<string | undefined> = []
   const view = mount(() => (
     <SessionSoul
-      client={fakeClient({ souls: [], companions: [] })}
+      client={fakeClient({ souls: [] })}
       current={current()}
       onChange={(id) => {
         changes.push(id)
@@ -371,14 +393,14 @@ test("a stale draft Soul stays clearable when the eligible roster is empty", asy
   }
 })
 
-test("an unavailable current Soul is called out instead of silently replaced", async () => {
-  const view = mount(() => <SessionSoul client={fakeClient()} current="bound" onChange={() => {}} />)
+test("a stored Soul missing from the roster is called out instead of silently replaced", async () => {
+  const view = mount(() => <SessionSoul client={fakeClient()} current="removed" onChange={() => {}} />)
   try {
-    await waitFor(() => trigger(view.root).textContent?.includes("伙伴") ?? false, "unavailable identity")
+    await waitFor(() => trigger(view.root).textContent?.includes("removed") ?? false, "missing identity")
     await open(view.root)
     await waitFor(() => !!view.root.querySelector('[data-slot="soul-unavailable"]'), "unavailable warning")
-    expect(view.root.querySelector('[data-soul-id="bound"]')).toBeNull()
-    expect(soulRoot(view.root).getAttribute("data-soul-current")).toBe("bound")
+    expect(view.root.querySelector('[data-soul-id="removed"]')).toBeNull()
+    expect(soulRoot(view.root).getAttribute("data-soul-current")).toBe("removed")
   } finally {
     view.dispose()
   }
@@ -398,34 +420,39 @@ test("switching away mid-load shares the same request, and a new connection has 
     finish(souls)
     await waitFor(() => trigger(second.root).textContent?.includes("宋雨琦") === true, "shared roster")
     await waitFor(() => trigger(isolated.root).textContent?.includes("Other connection") === true, "isolated roster")
-    expect(client.calls).toEqual({ souls: 1, companions: 1 })
-    expect(other.calls).toEqual({ souls: 1, companions: 1 })
+    expect(client.calls).toEqual({ souls: 1, companions: 0 })
+    expect(other.calls).toEqual({ souls: 1, companions: 0 })
   } finally {
     second.dispose()
     isolated.dispose()
   }
 })
 
-test("registry invalidation refreshes companion eligibility without accepting an older response", async () => {
-  let finish!: (value: { soulID: string }[]) => void
+test("roster invalidation refreshes the shared Soul list without accepting an older response", async () => {
+  let finish!: (value: SessionSoulSummary[]) => void
   let first = true
+  const refreshed = souls.map((soul) => (soul.id === "karina" ? { ...soul, displayName: "新名字" } : soul))
   const client = fakeClient({
-    companions: () => {
-      if (!first) return Promise.resolve([{ soulID: "karina" }])
+    souls: () => {
+      if (!first) return Promise.resolve(refreshed)
       first = false
-      return new Promise((resolve) => { finish = resolve })
+      return new Promise((resolve) => {
+        finish = resolve
+      })
     },
   })
-  const view = mount(() => <SessionSoul client={client} current="yuqi" />)
+  const view = mount(() => <SessionSoul client={client} current="karina" />)
   try {
-    await waitFor(() => client.calls.companions === 1, "first binding request")
+    await waitFor(() => client.calls.souls === 1, "first roster request")
     soulRoster(client).invalidate()
-    await open(view.root)
-    await waitFor(() => !!option(view.root, "yuqi"), "updated options")
-    expect(option(view.root, "karina")).toBeNull()
-    finish([])
-    await expect(soulRoster(client).companions.read()).resolves.toEqual(new Set(["karina"]))
-    expect(option(view.root, "karina")).toBeNull()
+    await waitFor(() => client.calls.souls === 2, "refreshed roster request")
+    await waitFor(() => trigger(view.root).textContent?.includes("新名字") ?? false, "refreshed identity")
+    // The stale first response cannot overwrite the refreshed roster.
+    finish(souls)
+    await Promise.resolve()
+    expect(trigger(view.root).textContent).toContain("新名字")
+    expect(soulRoster(client).souls.peek()?.find((soul) => soul.id === "karina")?.displayName).toBe("新名字")
+    expect(client.calls.companions).toBe(0)
   } finally {
     view.dispose()
   }

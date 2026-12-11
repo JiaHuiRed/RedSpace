@@ -3,7 +3,8 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { render } from "solid-js/web"
 import { LanguageProvider } from "@/context/language"
 import { PlatformProvider } from "@/context/platform"
-import { SettingsSouls } from "./workspace-settings-souls"
+import { SettingsProvider } from "@/context/settings"
+import { SettingsCodePartners, SettingsSouls } from "./workspace-settings-souls"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 
 const cleanups: Array<() => void> = []
@@ -52,4 +53,49 @@ test("a failed companion list stays inside settings and can retry", async () => 
 
   document.querySelector<HTMLButtonElement>('[data-action="settings-souls-retry"]')!.click()
   await waitFor(() => calls === 2 && document.body.textContent?.includes("No companions yet.") === true)
+})
+
+test("Code partner cards load from the Soul roster even when companions fail", async () => {
+  let companionCalls = 0
+  const client = {
+    soul: {
+      list: async () => ({
+        data: [
+          {
+            id: "karina",
+            name: "Karina",
+            displayName: "柳智敏",
+            commitPrefix: "Karina",
+            description: "precise and calm",
+          },
+        ],
+      }),
+    },
+    companion: {
+      list: async () => {
+        companionCalls++
+        throw new Error("offline")
+      },
+    },
+  } as unknown as OpencodeClient
+
+  cleanups.push(
+    render(
+      () => (
+        <PlatformProvider value={workspaceSettingsPlatform()}>
+          <LanguageProvider>
+            <SettingsProvider>
+              <SettingsCodePartners client={client} />
+            </SettingsProvider>
+          </LanguageProvider>
+        </PlatformProvider>
+      ),
+      document.body,
+    ),
+  )
+
+  await waitFor(() => !!document.querySelector('[data-code-soul="karina"]'))
+  expect(document.querySelector('[data-code-soul="karina"]')!.textContent).toContain("柳智敏")
+  expect(document.querySelector('[role="alert"]')).toBeNull()
+  expect(companionCalls).toBe(0)
 })
