@@ -1,4 +1,3 @@
-import { Markdown } from "@redcode-ai/ui/markdown"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
 import { dataUrlFromMediaValue } from "@redcode-ai/ui/pierre/media"
 import { previewImage, previewMarkdown } from "./deliverable-preview-target"
@@ -7,6 +6,7 @@ import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Swi
 import { projectT } from "./project-panel.strings"
 import type { ReviewAnchor, ReviewDraft } from "./review-comments"
 import { ReviewCode, type ReadingPosition } from "./review-code"
+import { MarkdownDocument } from "./markdown-document"
 import { prepareFileSyntax } from "./syntax-code"
 import { navT, type NavigationAccess } from "./source-navigation"
 import "./project-panel.css"
@@ -24,9 +24,14 @@ export function FileView(props: {
   onRetry: (path: string) => void
 }) {
   const content = () => (props.file.status === "ready" ? props.file.content : undefined)
-  createEffect(on(() => props.file, (file) => {
-    if (file.status === "loading") prepareFileSyntax(file.path)
-  }))
+  createEffect(
+    on(
+      () => props.file,
+      (file) => {
+        if (file.status === "loading") prepareFileSyntax(file.path)
+      },
+    ),
+  )
   const encoded = () => {
     const value = content()
     return !!value && (value.type === "binary" || value.encoding === "base64")
@@ -114,7 +119,14 @@ export function FileView(props: {
 
 // Render source as text with the same bounded reader as the project drawer;
 // do not run scripts or ask the OS for a file association on read failure.
-export function WorkspaceFilePreview(props: { client: OpencodeClient; directory: string; path: string; line?: number; expectedLine?: string; forceSource?: boolean }) {
+export function WorkspaceFilePreview(props: {
+  client: OpencodeClient
+  directory: string
+  path: string
+  line?: number
+  expectedLine?: string
+  forceSource?: boolean
+}) {
   const [file, setFile] = createSignal<FileState>({ status: "loading", path: props.path })
   const [attempt, setAttempt] = createSignal(0)
   const [showSource, setShowSource] = createSignal(false)
@@ -126,7 +138,8 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
   }
   const markdown = () => {
     const value = file().content
-    if (previewMarkdown.test(props.path) && value && !value.truncated && value.type !== "binary" && !value.encoding) return value.content
+    if (previewMarkdown.test(props.path) && value && !value.truncated && value.type !== "binary" && !value.encoding)
+      return value.content
   }
   const targetLine = createMemo(() => {
     if (props.expectedLine === undefined) return props.line
@@ -137,9 +150,8 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
     if (value.content.split("\n")[props.line - 1]?.replace(/\r$/, "") === props.expectedLine) return props.line
   })
   const position: ReadingPosition = { top: 0, page: 0 }
-  createEffect(on(
-    [() => props.client, () => props.directory, () => props.path, attempt],
-    ([client, directory, path]) => {
+  createEffect(
+    on([() => props.client, () => props.directory, () => props.path, attempt], ([client, directory, path]) => {
       const request = new AbortController()
       onCleanup(() => request.abort())
       setImageError(false)
@@ -148,41 +160,77 @@ export function WorkspaceFilePreview(props: { client: OpencodeClient; directory:
       setFile({ status: "loading", path })
       void client.file.read({ directory, path }, { signal: request.signal, throwOnError: true }).then(
         ({ data }) => {
-          if (!request.signal.aborted) setFile(data ? { status: "ready", path, content: data } : { status: "error", path })
+          if (!request.signal.aborted)
+            setFile(data ? { status: "ready", path, content: data } : { status: "error", path })
         },
         () => {
           if (!request.signal.aborted) setFile({ status: "error", path })
         },
       )
-    },
-  ))
+    }),
+  )
   return (
     <div class="gui-v2-project-file gui-v2-side-file" data-component="workspace-file-preview">
       <Show when={props.expectedLine !== undefined && file().status === "ready" && targetLine() === undefined}>
-        <p class="gui-v2-project-notice" role="status">{navT("changedLine")}</p>
+        <p class="gui-v2-project-notice" role="status">
+          {navT("changedLine")}
+        </p>
       </Show>
-      <Switch fallback={<FileView file={file()} position={position} line={targetLine()} navigation={{ client: props.client, directory: props.directory }} onRetry={() => setAttempt((n) => n + 1)} />}>
+      <Switch
+        fallback={
+          <FileView
+            file={file()}
+            position={position}
+            line={targetLine()}
+            navigation={{ client: props.client, directory: props.directory }}
+            onRetry={() => setAttempt((n) => n + 1)}
+          />
+        }
+      >
         <Match when={!props.forceSource && file().status === "ready" && previewImage.test(props.path)}>
-          <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
-          <Show when={picture()} fallback={<p class="gui-v2-project-state" role="alert">{projectT("file.imageUnavailable")}</p>}>
-            {(src) => <div class="gui-v2-file-preview-body" data-slot="file-image">
-              <img src={src()} alt={props.path} decoding="async" onError={() => setImageError(true)} />
-            </div>}
+          <div class="gui-v2-project-subhead">
+            <code>{props.path}</code>
+          </div>
+          <Show
+            when={picture()}
+            fallback={
+              <p class="gui-v2-project-state" role="alert">
+                {projectT("file.imageUnavailable")}
+              </p>
+            }
+          >
+            {(src) => (
+              <div class="gui-v2-file-preview-body" data-slot="file-image">
+                <img src={src()} alt={props.path} decoding="async" onError={() => setImageError(true)} />
+              </div>
+            )}
           </Show>
         </Match>
         <Match when={!props.forceSource && markdown() !== undefined}>
           <Show when={!showSource()}>
-            <div class="gui-v2-project-subhead"><code>{props.path}</code></div>
+            <div class="gui-v2-project-subhead">
+              <code>{props.path}</code>
+            </div>
           </Show>
           <div class="gui-v2-file-preview-controls">
             <button type="button" class="gui-v2-button" onClick={() => setShowSource(!showSource())}>
               {projectT(showSource() ? "file.markdownPreview" : "file.markdownSource")}
             </button>
           </div>
-          <Show when={!showSource()} fallback={<FileView file={file()} position={position} line={targetLine()} onRetry={() => setAttempt((n) => n + 1)} />}>
-            <div class="gui-v2-file-preview-body gui-v2-markdown-prose" data-slot="file-markdown">
-              <MarkedProvider deferMedia><Markdown text={markdown()!} /></MarkedProvider>
-            </div>
+          <Show
+            when={!showSource()}
+            fallback={
+              <FileView
+                file={file()}
+                position={position}
+                line={targetLine()}
+                onRetry={() => setAttempt((n) => n + 1)}
+              />
+            }
+          >
+            <MarkedProvider deferMedia>
+              <MarkdownDocument text={markdown()!} cacheKey={props.path} />
+            </MarkedProvider>
           </Show>
         </Match>
       </Switch>

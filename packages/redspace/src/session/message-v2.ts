@@ -18,7 +18,7 @@ import { Snapshot } from "@/snapshot"
 import { SyncEvent } from "../sync"
 import { Database } from "@/storage/db"
 import { NotFoundError } from "@/storage/storage"
-import { and, asc, sql } from "drizzle-orm"
+import { and, asc, getTableColumns, sql } from "drizzle-orm"
 import { desc } from "drizzle-orm"
 import { eq } from "drizzle-orm"
 import { inArray } from "drizzle-orm"
@@ -1496,6 +1496,8 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 反序列化，再原地扔掉。过滤只依赖 message.data，不需要 part。
   filter?: (info: Info) => boolean
   history?: HistoryParts
+  // Prompt 路径不需要 user.summary.diffs；在 SQL 出口裁剪，避免大 blob 出库和 JS 反序列化。
+  projection?: "prompt"
 }) {
   const before = input.before ? cursor.decode(input.before) : undefined
   const after = input.after ? cursor.decode(input.after) : undefined
@@ -1512,8 +1514,16 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   )
   const rows = Database.use((db) => {
     if (!before && !after) input.history?.begin(db)
+    const data =
+      input.projection === "prompt"
+        ? sql<string>`CASE
+          WHEN json_extract(${MessageTable.data}, '$.role') = 'user'
+          THEN json_remove(${MessageTable.data}, '$.summary.diffs')
+          ELSE ${MessageTable.data}
+        END`
+        : MessageTable.data
     return db
-      .select()
+      .select({ ...getTableColumns(MessageTable), data })
       .from(MessageTable)
       .where(where)
       .orderBy(
@@ -1522,6 +1532,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
       )
       .limit(input.limit + 1)
       .all()
+      .map((row) => ({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data }))
   })
   if (rows.length === 0) {
     const row = Database.use((db) =>
@@ -1578,12 +1589,17 @@ export const allIncludingDetached = Effect.fn("MessageV2.allIncludingDetached")(
   })
 })
 
-export function* stream(sessionID: SessionID, filter?: (info: Info) => boolean, history?: HistoryParts) {
+export function* stream(
+  sessionID: SessionID,
+  filter?: (info: Info) => boolean,
+  history?: HistoryParts,
+  projection?: "prompt",
+) {
   const size = 50
   let before: string | undefined
   while (true) {
     const next = Effect.runSync(
-      page({ sessionID, limit: size, before, filter, history }).pipe(
+      page({ sessionID, limit: size, before, filter, history, projection }).pipe(
         Effect.catchIf(NotFoundError.isInstance, () =>
           Effect.succeed({ items: [] as WithParts[], more: false, cursor: undefined }),
         ),
@@ -1992,11 +2008,17 @@ export function filterCompactedOrdered(
   return chain
 }
 
-export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID, reader?: HistoryParts) {
+export const filterCompactedEffect = Effect.fnUntraced(function* (
+  sessionID: SessionID,
+  reader?: HistoryParts,
+  projection?: "prompt",
+) {
   // Keep metadata pagination, branch edges and compaction decisions identical.
   // Only hydration of unchanged part rows is incremental.
   return withHistoryReader(sessionID, reader, (history) =>
-    filterCompactedOrdered(stream(sessionID, undefined, history), true, (messageID) => readStored({ sessionID, messageID })),
+    filterCompactedOrdered(stream(sessionID, undefined, history, projection), true, (messageID) =>
+      readStored({ sessionID, messageID }),
+    ),
   )
 })
 
