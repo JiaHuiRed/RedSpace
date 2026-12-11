@@ -14926,6 +14926,23 @@
                       },
                       "parentSessionID": {
                         "type": "string"
+                      },
+                      "model": {
+                        "type": "object",
+                        "properties": {
+                          "providerID": {
+                            "type": "string"
+                          },
+                          "modelID": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["providerID", "modelID"],
+                        "additionalProperties": false
+                      },
+                      "modelFallback": {
+                        "type": "string",
+                        "enum": ["quota_exhausted"]
                       }
                     },
                     "required": ["id", "type", "status", "startedAt"],
@@ -21669,6 +21686,59 @@
           "default_agent": {
             "type": "string",
             "description": "Default agent to use when none is specified. Must be a primary agent. Falls back to 'redmind' if not set or if the specified agent is invalid."
+          },
+          "subagent_models": {
+            "type": "object",
+            "properties": {
+              "explore": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "light": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "strong": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["light", "strong"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["inherit"]
+                  }
+                ]
+              },
+              "execute": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "light": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "strong": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": ["light", "strong"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["inherit"]
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "description": "Optional light and strong provider/model choices for explore and execute. Light is the default for fresh tasks."
           },
           "subagent_depth": {
             "type": "integer",

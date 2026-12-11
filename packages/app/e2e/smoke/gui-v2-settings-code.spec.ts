@@ -277,3 +277,85 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await page.keyboard.press("ControlOrMeta+k")
   await expect(search).toBeFocused()
 })
+
+test("subagent light and strong models are saved as a pair and can be reset", async ({ page }) => {
+  const provider = structuredClone(fixture.provider)
+  const models = provider.all[0]!.models
+  const original = models["claude-opus-4-6"]!
+  models.luna = { ...original, id: "luna", name: "Luna" }
+  models.terra = { ...original, id: "terra", name: "Terra" }
+  const id = provider.all[0]!.id
+  const calls: unknown[] = []
+  let config: object = {}
+  await mockRedCodeServer(page, { ...fixture, provider, pageMessages })
+  await page.route((url) => url.port === PORT && url.pathname === "/global/config", async (route) => {
+    if (route.request().method() === "GET") return json(route, config)
+    const patch = route.request().postDataJSON()
+    calls.push(patch)
+    config = { ...config, ...patch }
+    return json(route, config)
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const panel = page.locator('[data-group="subagent-model-tiers"]')
+  const light = panel.locator('[data-subagent-tier="execute-light"] select')
+  const strong = panel.locator('[data-subagent-tier="execute-strong"] select')
+  const save = panel.locator('[data-action="save-subagent-models-execute"]')
+  const hint = panel.locator('[data-tier-role="execute"] .gui-v2-settings-row-hint')
+  await expect(save).toBeDisabled()
+  await light.selectOption(`${id}/luna`)
+  await expect(save).toBeDisabled()
+  await strong.selectOption(`${id}/luna`)
+  await expect(save).toBeDisabled()
+  await expect(hint).toBeVisible()
+  await strong.selectOption(`${id}/terra`)
+  await expect(hint).toContainText(/provider|供应商|プロバイダー/)
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(light).toHaveValue(`${id}/luna`)
+  await expect(strong).toHaveValue(`${id}/terra`)
+  expect(calls[0]).toEqual({ subagent_models: { execute: { light: `${id}/luna`, strong: `${id}/terra` } } })
+  await panel.locator('[data-action="reset-subagent-models-execute"]').click()
+  expect(calls[1]).toEqual({ subagent_models: { execute: "inherit" } })
+  await expect(light).toHaveValue("")
+  await expect(strong).toHaveValue("")
+  await expect(hint).toHaveCount(0)
+})
+
+test("tier settings use connected visible models and retain unavailable saved IDs", async ({ page }) => {
+  const provider = structuredClone(fixture.provider)
+  const current = provider.all[0]!
+  const model = current.models["claude-opus-4-6"]!
+  const saved = { light: "offline/light", strong: `${current.id}/claude-opus-4-6` }
+  const other = { ...current, id: "other", models: { "org/luna": { ...model, id: "org/luna" } } }
+  await mockRedCodeServer(page, { ...fixture, provider, pageMessages })
+  await page.route((url) => url.port === PORT && url.pathname === "/global/config", (route) =>
+    json(route, { subagent_models: { explore: saved } }),
+  )
+  await page.addInitScript((providerID) => {
+    localStorage.setItem("RedCode.global.dat:model", JSON.stringify({
+      user: [{ providerID, modelID: "hidden", visibility: "hide" }],
+    }))
+  }, current.id)
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  const models = { ...current.models, hidden: { ...model, id: "hidden" } }
+  await page.route((url) => url.port === PORT && url.pathname === "/config/providers", (route) =>
+    json(route, { providers: [{ ...current, models }, other], default: {} }),
+  )
+  await page.locator('[data-section="code"]').click()
+  const panel = page.locator('[data-group="subagent-model-tiers"]')
+  const light = panel.locator('[data-subagent-tier="explore-light"] select')
+  const strong = panel.locator('[data-subagent-tier="explore-strong"] select')
+  const save = panel.locator('[data-action="save-subagent-models-explore"]')
+  await expect(light).toBeEnabled()
+  await expect(light).toHaveValue(saved.light)
+  await expect(light.locator("option:checked")).toBeDisabled()
+  await expect(strong).toHaveValue(saved.strong)
+  await expect(panel.locator('option[value$="/hidden"]')).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  await light.selectOption("other/org/luna")
+  await expect(save).toBeEnabled()
+  await expect(panel.locator('[data-tier-role="explore"] .gui-v2-settings-row-hint')).toHaveCount(0)
+})

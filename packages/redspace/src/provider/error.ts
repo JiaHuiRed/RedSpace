@@ -130,15 +130,24 @@ function clockText(epochSeconds: number) {
 }
 
 function subscriptionUsageLimit(
-  error: unknown,
+  body: unknown,
   headers: Record<string, string> | undefined,
   fallback: string,
   status?: number,
 ): string | undefined {
-  const detail = isRecord(error) ? error : undefined
+  const envelope = isRecord(body) ? body : undefined
+  const detail = isRecord(envelope?.error) ? envelope.error : envelope
   const code = detail && typeof detail.code === "string" ? detail.code : undefined
   const type = detail && typeof detail.type === "string" ? detail.type : undefined
   const raw = detail && typeof detail.message === "string" ? detail.message : fallback
+
+  if (type === "GoUsageLimitError" || type === "FreeUsageLimitError") {
+    const metadata = isRecord(envelope?.metadata) ? envelope.metadata : undefined
+    const limit = typeof metadata?.limitName === "string" ? metadata.limitName.trim().slice(0, 64) : undefined
+    const label = type === "FreeUsageLimitError" ? "免费额度" : limit ? `${limit} 额度` : "订阅额度"
+    const reset = headerNumber(headers, "retry-after")
+    return `${label}已用尽${reset !== undefined ? `，约 ${durationText(reset)} 后重置` : ""}。已停止自动重试。`
+  }
 
   if (type === "usage_limit_reached") {
     const windowMinutes =
@@ -179,6 +188,11 @@ function subscriptionUsageLimit(
     return `${raw}（已停止自动重试；请切换模型，或等待重置后继续。）`
   }
   return undefined
+}
+
+// Use the same classification as provider error normalization; HTTP 429 alone is not exhaustion.
+export function isQuotaExhausted(data: { message: string; statusCode?: number; responseBody?: string }) {
+  return Boolean(subscriptionUsageLimit(json(data.responseBody), undefined, data.message, data.statusCode))
 }
 
 function isOpenAiErrorRetryable(e: APICallError) {
@@ -281,7 +295,7 @@ export function parseStreamError(input: unknown): ParsedStreamError | undefined 
   if (body.type !== "error") return
 
   const usage = subscriptionUsageLimit(
-    isRecord(body?.error) ? body.error : body,
+    body,
     undefined,
     typeof body?.error?.message === "string" ? body.error.message : "",
   )
@@ -388,7 +402,7 @@ export function parseAPICallError(input: { providerID: ProviderID; error: APICal
   }
   // 261103 Red 订阅额度耗尽在溢出判断之前拦下：它不该触发压缩，更不该自动重试。
   const usage = subscriptionUsageLimit(
-    isRecord(body?.error) ? body.error : body,
+    body,
     input.error.responseHeaders,
     m,
     input.error.statusCode,

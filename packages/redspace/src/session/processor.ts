@@ -16,6 +16,7 @@ import { isOverflow } from "./overflow"
 import { PartID } from "./schema"
 import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
+import { isQuotaExhausted } from "@/provider/error"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import { wantsStepAnchor } from "./system"
@@ -1505,13 +1506,23 @@ export const layer = Layer.effect(
           yield* bus.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })
           return
         }
-        if (!ctx.assistantMessage.summary) {
-        }
         ctx.assistantMessage.error = error
-        yield* bus.publish(Session.Event.Error, {
+        const notify = bus.publish(Session.Event.Error, {
           sessionID: ctx.assistantMessage.sessionID,
-          error: ctx.assistantMessage.error,
+          error,
         })
+        const pending = yield* Session.PendingQuotaFallback
+        if (
+          pending &&
+          pending.promptID === ctx.assistantMessage.parentID &&
+          !pending.notify &&
+          MessageV2.APIError.isInstance(error) &&
+          isQuotaExhausted(error.data)
+        ) {
+          pending.notify = notify
+        } else {
+          yield* notify
+        }
         yield* status.set(ctx.sessionID, { type: "idle" })
       })
 

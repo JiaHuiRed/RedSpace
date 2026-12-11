@@ -1,5 +1,5 @@
 // 设置页共用的排版原语：分组、行、控件。只负责视觉与最小无障碍，不懂业务。
-import { For, Show, type JSX } from "solid-js"
+import { createEffect, For, on, Show, type JSX } from "solid-js"
 
 export function SettingsPanel(props: {
   title: string
@@ -74,11 +74,18 @@ export function SettingsSelect(props: {
   disabled?: boolean
   onChange: (value: string) => void
 }) {
+  let select!: HTMLSelectElement
+  // 异步替换选项会让浏览器自动选中首项，即使配置值没有变化。
+  createEffect(
+    on([() => props.options, () => props.value], ([, value]) => {
+      select.value = value
+    }),
+  )
   return (
     <select
+      ref={select}
       class="gui-v2-settings-select"
       aria-label={props.label}
-      value={props.value}
       disabled={props.disabled}
       onChange={(event) => props.onChange(event.currentTarget.value)}
     >

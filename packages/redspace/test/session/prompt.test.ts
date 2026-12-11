@@ -60,7 +60,7 @@ import { Reference } from "../../src/reference/reference"
 import { RepositoryCache } from "../../src/reference/repository-cache"
 import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
-import { raw, reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
 import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -4216,6 +4216,72 @@ it.instance("loop continues when finish is stop but assistant has tool parts", (
     }
   }),
 )
+
+for (const outcome of ["success", "exhausted", "cancelled"] as const) {
+  it.instance(`detached quota fallback after dispatch returns: ${outcome}`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => {
+        const provider = providerCfg(url).provider.test
+        const base = provider.models["test-model"]
+        return {
+          enabled_providers: ["test", "backup"],
+          provider: {
+            test: { ...provider, models: { ...provider.models, light: { ...base, id: "light" } } },
+            backup: { ...provider, id: "backup", models: { strong: { ...base, id: "strong" } } },
+          },
+          subagent_models: { execute: { light: "test/light", strong: "backup/strong" } },
+        }
+      })
+      const sessions = yield* Session.Service
+      const jobs = yield* BackgroundJob.Service
+      const chat = yield* sessions.create({ permission: [{ permission: "task", pattern: "execute", action: "allow" }] })
+      const errors: (SessionID | undefined)[] = []
+      const events = yield* (yield* Bus.Service).subscribe(Session.Event.Error)
+      yield* Stream.runForEach(events, (event) =>
+        Effect.sync(() => {
+          if (event.properties.error?.name === "APIError") errors.push(event.properties.sessionID)
+        }),
+      ).pipe(Effect.forkScoped)
+      const onModel = (id: string) => (hit: { body: Record<string, unknown> }) => hit.body.model === id
+      const gate = defer<void>()
+      yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
+      const quota = { type: "error", error: { type: "GoUsageLimitError", message: "Subscription quota exceeded" } }
+      yield* llm.toolMatch(onModel("test-model"), "task", {
+        description: "Check routing",
+        prompt: "Report the result.",
+        subagent_type: "execute",
+        background: true,
+      })
+      yield* llm.textMatch(onModel("test-model"), "Task dispatched")
+      yield* llm.textMatch(onModel("test-model"), "Result received")
+      yield* llm.pushMatch(onModel("light"), httpError(429, quota, gate.promise))
+      yield* llm.pushMatch(
+        onModel("strong"),
+        outcome === "exhausted" ? httpError(429, quota) : reply().text("backup result").stop(),
+      )
+      yield* user(chat.id, "Start the task")
+      yield* (yield* SessionPrompt.Service).loop({ sessionID: chat.id })
+      const [child] = yield* sessions.children(chat.id)
+      yield* pollWithTimeout(
+        llm.hits.pipe(Effect.map((hits) => hits.find(onModel("light")))),
+        "primary request missing",
+      )
+      if (outcome === "cancelled") yield* (yield* BackgroundCancel.Service).cancelTree(child.id)
+      gate.resolve()
+
+      const { info } = yield* jobs.wait({ id: child.id, timeout: 5000 })
+      const attempts = (yield* llm.hits).map((hit) => hit.body.model).filter((id) => id !== "test-model")
+      expect(attempts).toEqual(outcome === "cancelled" ? ["light"] : ["light", "strong"])
+      expect(info?.status).toBe(outcome === "success" ? "completed" : outcome === "exhausted" ? "error" : "cancelled")
+      expect(errors.filter((id) => id === child.id)).toHaveLength(outcome === "exhausted" ? 1 : 0)
+      const receipts = (yield* MessageV2.filterCompactedEffect(chat.id))
+        .flatMap((msg) => msg.parts)
+        .filter((part) => part.type === "text" && part.synthetic && part.metadata?.modelFallback === "quota_exhausted")
+      expect(receipts).toHaveLength(outcome === "success" ? 1 : 0)
+      if (outcome === "success") expect(info?.output).toContain("backup result")
+    }),
+  )
+}
 
 for (const childFails of [false, true]) {
   it.instance(

@@ -151,6 +151,35 @@ describe("parseAPICallError subscription usage limits", () => {
     }
   })
 
+  test("OpenCode quota windows retain the reset time and stop both HTTP and stream retries", () => {
+    const body = {
+      type: "error",
+      error: { type: "GoUsageLimitError", message: "Subscription quota exceeded" },
+      metadata: { limitName: "5 hour" },
+    }
+    const http = parseBody({
+      statusCode: 429,
+      isRetryable: true,
+      responseBody: JSON.stringify(body),
+      responseHeaders: { "retry-after": "19380" },
+    })
+    expect(http).toMatchObject({
+      type: "api_error",
+      isRetryable: false,
+      message: expect.stringContaining("5 小时 23 分钟"),
+    })
+    expect(parseStreamError(body)).toMatchObject({
+      type: "api_error",
+      isRetryable: false,
+      message: expect.stringContaining("5 hour 额度已用尽"),
+    })
+    expect(parseStreamError({ type: "error", error: { type: "FreeUsageLimitError" } })).toMatchObject({
+      type: "api_error",
+      isRetryable: false,
+      message: expect.stringContaining("免费额度已用尽"),
+    })
+  })
+
   test.each(["1302", 1305])("GLM code %s is retryable even when SDK marks the HTTP error terminal", (code) => {
     const responseBody = JSON.stringify({ error: { code, message: "Temporary upstream capacity" } })
     const result = parseBody({

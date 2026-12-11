@@ -104,6 +104,7 @@ function fullClient(input: {
 }) {
   return {
     client: {
+      config: { providers: async () => ({ data: { providers: [] } }) },
       global: {
         config: {
           get: async () => ({ data: input.config ?? {} }),
@@ -126,6 +127,22 @@ function fullClient(input: {
     } as unknown as OpencodeClient,
   }
 }
+
+test("an empty catalog preserves saved tiers and allows reverting to inheritance", async () => {
+  const updates: unknown[] = []
+  const execute = { light: "offline/light", strong: "offline/strong" }
+  const { client } = fullClient({ config: { subagent_models: { execute } }, updates })
+  mount(client)
+  const panel = document.querySelector('[data-group="subagent-model-tiers"]')!
+  const light = panel.querySelector<HTMLSelectElement>('[data-subagent-tier="execute-light"] select')!
+  await waitFor(() => !!panel.querySelector('[role="status"]') && light.options.length === 2)
+  expect(light.disabled).toBe(true)
+  expect(light.value).toBe(execute.light)
+  expect(panel.querySelector<HTMLButtonElement>('[data-action="save-subagent-models-execute"]')!.disabled).toBe(true)
+  panel.querySelector<HTMLButtonElement>('[data-action="reset-subagent-models-execute"]')!.click()
+  await waitFor(() => updates.length === 1)
+  expect(updates[0]).toEqual({ config: { subagent_models: { execute: "inherit" } } })
+})
 
 test("choosing a shell writes only the shell key and keeps unusable shells out", async () => {
   const updates: unknown[] = []

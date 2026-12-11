@@ -33,7 +33,7 @@ import {
 import { createEventSource, type WorkspaceEventSource } from "./session-event-source"
 import { setSessionArchived } from "./session-archive"
 import { guiV2Locale } from "./strings"
-import { responseStatus } from "./workspace-sessions"
+import { responseStatus } from "./session-error"
 
 type LivePhase = Exclude<CollectionPhase, "unloaded">
 

@@ -24,7 +24,8 @@ test("the live composer has independent accessories and opens tasks in place", a
   await page.route(api(`/session/${sessionID}/children`), (r) => r.fulfill({ json: [child] }))
   await page.route(api("/background"), (r) => r.fulfill({ json: [
     { id: "job_other", type: "task", title: "不相关的后台任务", status: "running", startedAt: 1, sessionID: foreign.id, parentSessionID: foreign.parentID },
-    { id: "job_child", type: "task", title: "核对预览", status: "running", startedAt: 2, sessionID: child.id, parentSessionID: sessionID },
+    { id: "job_child", type: "task", title: "核对预览", status: "running", startedAt: 2, sessionID: child.id, parentSessionID: sessionID,
+      model: { providerID: "deep", modelID: "terra" }, modelFallback: "quota_exhausted" },
     { id: "job_complete", type: "task", title: "读取界面结构", status: "completed", startedAt: 1, completedAt: 2, parentSessionID: sessionID },
   ] }))
   await page.goto("/v2.html")
@@ -85,6 +86,7 @@ test("the live composer has independent accessories and opens tasks in place", a
   const panel = main.locator(".reader-background-panel")
   await expect(panel).toContainText("核对预览")
   await expect(panel).toContainText("读取界面结构")
+  await expect(panel.locator('[data-slot="background-job-model"]')).toHaveText("deep/terra · 额度耗尽后切换")
   await expect(panel).not.toContainText("不相关的后台任务")
   await expect(background).toHaveAccessibleName("会话后台 · 运行中: 1")
 

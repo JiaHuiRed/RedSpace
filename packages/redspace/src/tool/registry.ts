@@ -1,3 +1,4 @@
+import { modelTiers } from "./task-models"
 import { PlanExitTool } from "./plan"
 import { Session } from "@/session/session"
 import type { SessionID } from "@/session/schema"
@@ -523,12 +524,12 @@ export const layer = Layer.effect(
         (item) => Permission.evaluate("task", item.name, agent.permission).action !== "deny",
       )
       const list = filtered.toSorted((a, b) => a.name.localeCompare(b.name))
-      const description = list
-        .map(
-          (item) =>
-            `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}`,
-        )
-        .join("\n")
+      const cfg = yield* config.get()
+      const description = list.map((item) => {
+        const pair = modelTiers(cfg.subagent_models, item.name)
+        const tiers = pair ? ` model_tier: light=${pair.light} (default), strong=${pair.strong}.` : ""
+        return `- ${item.name}: ${item.description ?? "This subagent should only be called manually by the user."}${tiers}`
+      }).join("\n")
       return ["Available agent types and the tools they have access to:", description].join("\n")
     })
 

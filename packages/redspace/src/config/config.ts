@@ -35,6 +35,7 @@ import { ConfigLSP } from "./lsp"
 import { ConfigManaged } from "./managed"
 import { ConfigMCP } from "./mcp"
 import { ConfigModelID } from "./model-id"
+import { TaskModelConfig } from "../tool/task-model-config"
 import * as NativeCompaction from "./native-compaction"
 import { ConfigParse } from "./parse"
 import { ConfigPaths } from "./paths"
@@ -217,6 +218,9 @@ export const Info = Schema.Struct({
   default_agent: Schema.optional(Schema.String).annotate({
     description:
       "Default agent to use when none is specified. Must be a primary agent. Falls back to 'redmind' if not set or if the specified agent is invalid.",
+  }),
+  subagent_models: Schema.optional(TaskModelConfig).annotate({
+    description: "Optional light and strong provider/model choices for explore and execute. Light is the default for fresh tasks.",
   }),
   subagent_depth: Schema.optional(NonNegativeInt).annotate({
     description: "Maximum subagent nesting depth. Defaults to 1, which prevents subagents from launching subagents.",

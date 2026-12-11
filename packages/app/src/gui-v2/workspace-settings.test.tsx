@@ -140,6 +140,21 @@ test("model visibility writes the shared preference and emits the catalog event"
   expect(saved?.user).toEqual([{ providerID: "anthropic", modelID: "claude", visibility: "hide" }])
 })
 
+test("model settings and picker agree on the last saved visibility and preserve favorites", async () => {
+  const key = "RedCode.global.dat:model"
+  const model = { providerID: "anthropic", modelID: "claude" }
+  const older = { ...model, visibility: "show" }
+  const latest = { ...model, visibility: "hide", favorite: true }
+  localStorage.setItem(key, JSON.stringify({ user: [older, latest] }))
+  shell(() => <ModelsSection client={fakeClient()} />)
+  await waitFor(() => !!document.querySelector(".gui-v2-settings-check input"))
+  const checkbox = document.querySelector<HTMLInputElement>(".gui-v2-settings-check input")!
+  expect(checkbox.checked).toBe(false)
+  checkbox.click()
+  await Promise.resolve()
+  expect(JSON.parse(localStorage.getItem(key)!).user).toEqual([older, { ...latest, visibility: "show" }])
+})
+
 test("desktop update checks are explicit and a disabled build cannot install", async () => {
   let checked = 0
   let installed = 0

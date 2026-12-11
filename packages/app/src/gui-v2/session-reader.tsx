@@ -1,3 +1,4 @@
+import { errorDetail, responseStatus } from "./session-error"
 import { SessionTabDock } from "./session-tab-dock"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
@@ -170,28 +171,6 @@ const readUnconfirmed = readStoredSend
 const writeUnconfirmed = writeStoredSend
 const readDraft = readDraftText
 const writeDraft = writeDraftText
-
-function errorDetail(error: unknown) {
-  if (typeof error === "string") return error.trim() || undefined
-  if (!error || typeof error !== "object") return
-  const data = "data" in error ? (error as { data?: unknown }).data : undefined
-  if (data && typeof data === "object" && "message" in data && typeof data.message === "string") {
-    const message = data.message.trim()
-    if (message) return message
-  }
-  if ("message" in error && typeof error.message === "string" && error.message.trim()) return error.message.trim()
-  if ("name" in error && typeof error.name === "string" && error.name.trim()) return error.name
-  return
-}
-
-// SDK 把 4xx 响应的状态放在 cause.status；没有状态（网络中断/超时/服务端事件）都算未确认。
-function responseStatus(error: unknown) {
-  if (!error || typeof error !== "object" || !("cause" in error)) return
-  const cause = (error as { cause?: unknown }).cause
-  if (!cause || typeof cause !== "object" || !("status" in cause)) return
-  const status = (cause as { status?: unknown }).status
-  return typeof status === "number" ? status : undefined
-}
 
 // Receipt of the exact submitted text (or first file on a file-only message) proves
 // this command reached the session. It is not a receipt for model execution.

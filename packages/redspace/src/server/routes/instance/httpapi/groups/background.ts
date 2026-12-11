@@ -20,6 +20,8 @@ export const Job = Schema.Struct({
   error: Schema.optional(Schema.String),
   sessionID: Schema.optional(Schema.String),
   parentSessionID: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.Struct({ providerID: Schema.String, modelID: Schema.String })),
+  modelFallback: Schema.optional(Schema.Literal("quota_exhausted")),
 })
 export type Job = typeof Job.Type
 

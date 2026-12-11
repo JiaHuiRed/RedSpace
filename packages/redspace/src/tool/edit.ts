@@ -4,7 +4,8 @@
 // https://github.com/cline/cline/blob/main/evals/diff-edits/diff-apply/diff-06-26-25.ts
 
 import * as path from "path"
-import { Effect, Schema, Semaphore } from "effect"
+import { Effect, Schema } from "effect"
+import { createKeyedLock } from "@/util/keyed-lock"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
 import { createTwoFilesPatch, diffLines } from "diff"
@@ -35,35 +36,13 @@ function convertToLineEnding(text: string, ending: "\n" | "\r\n"): string {
   return text.replaceAll("\n", "\r\n")
 }
 
-// 260811 cc audit R2 附注修复：原 locks Map 只增不减——长驻 server 每编辑一个新文件
-// 泄漏一个 Semaphore。改引用计数：最后一个使用者释放时删条目。不能"用完即删"——
-// 若第二个等待者仍挂在旧信号量上时第三个进来新建信号量，二三之间就失去互斥。
-const locks = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>()
+const fileLocks = createKeyedLock<string>()
 
 // 测试用：断言编辑结束后锁表回收干净
-export function fileLockCount() {
-  return locks.size
-}
+export const fileLockCount = fileLocks.size
 
-function withFileLock<A, E, R>(filePath: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
-  const key = AppFileSystem.resolve(filePath)
-  return Effect.acquireUseRelease(
-    Effect.sync(() => {
-      let entry = locks.get(key)
-      if (!entry) {
-        entry = { semaphore: Semaphore.makeUnsafe(1), users: 0 }
-        locks.set(key, entry)
-      }
-      entry.users++
-      return entry
-    }),
-    (entry) => entry.semaphore.withPermits(1)(effect),
-    (entry) =>
-      Effect.sync(() => {
-        entry.users--
-        if (entry.users === 0) locks.delete(key)
-      }),
-  )
+function withFileLock<A, E, R>(filePath: string, effect: Effect.Effect<A, E, R>) {
+  return fileLocks.withLock(AppFileSystem.resolve(filePath))(effect)
 }
 
 export const Parameters = Schema.Struct({

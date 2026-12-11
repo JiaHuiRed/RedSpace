@@ -23,6 +23,18 @@ function classifySource(file: string): SourceKind | undefined {
 
 const emptyCensus = (): SourceCensus => ({ jsonl: 0, trajectory: 0, deleted: 0, other: 0 })
 
+// Count even skipped sources, using the same root-relative path as the importer.
+function includeSource(key: string, census: SourceCensus) {
+  const kind = classifySource(key)
+  if (kind) census[kind]++
+  return (
+    kind === "jsonl" ||
+    key === "openclaw.json" ||
+    /^agents\/[^/]+\/sessions\/sessions\.json$/.test(key) ||
+    personalFile(key)
+  )
+}
+
 class ArchiveReader extends Reader<FileHandle> {
   constructor(
     private readonly file: FileHandle,
@@ -511,16 +523,7 @@ async function directoryEntries(root: string): Promise<{ entries: Entry[]; censu
         continue
       }
       if (!child.isFile()) continue
-      // Census every session source (including skipped ones) before the import filter.
-      const kind = classifySource(key)
-      if (kind) census[kind]++
-      if (
-        !personalFile(key) &&
-        key !== "openclaw.json" &&
-        !transcriptPath(key) &&
-        !/^agents\/[^/]+\/sessions\/sessions\.json$/.test(key)
-      )
-        continue
+      if (!includeSource(key, census)) continue
       const full = path.join(root, source)
       const stat = await fs.stat(full)
       entries.push({ path: safePath(key), size: stat.size, read: () => fs.readFile(full) })
@@ -555,6 +558,7 @@ export async function readArchive(source: string) {
       ? ""
       : (names.find((name) => name.endsWith("/workspace/SOUL.md"))?.slice(0, -"workspace/SOUL.md".length) ?? "")
     const workspaceOnly = !prefix && !names.includes("workspace/SOUL.md") && names.includes("SOUL.md")
+    const census = emptyCensus()
     const entries = zipped.flatMap((entry, index): Entry[] => {
       const name = names[index]
       if (entry.directory || (prefix && !name.startsWith(prefix))) return []
@@ -563,20 +567,16 @@ export async function readArchive(source: string) {
       if (((entry.externalFileAttributes >>> 16) & 0xf000) === 0xa000)
         throw new CompanionInvalidInput({ message: "Symbolic links in ZIP archives are not supported." })
       if (!entry.getData) throw new CompanionInvalidInput({ message: "ZIP entry has no readable data." })
+      if (!includeSource(key, census)) return []
       const getData = entry.getData.bind(entry)
       return [
         {
           path: key,
           size: entry.uncompressedSize,
-          read: () => getData(new Uint8ArrayWriter(), { checkSignature: true }),
+          read: () => getData(new Uint8ArrayWriter(), { checkCrc32: true }),
         },
       ]
     })
-    const census = emptyCensus()
-    for (const name of names) {
-      const kind = classifySource(name)
-      if (kind) census[kind]++
-    }
     return await collect(entries, census)
   } finally {
     await reader.close()

@@ -634,13 +634,21 @@ describe("companion archive", () => {
           await writer.add(".openclaw/workspace/memory/2026-10-08.md", new Uint8ArrayReader(invalid), {
             useWebWorkers: false,
           })
-          await writer.add(".openclaw/agents/main/sessions/old.jsonl", new Uint8ArrayReader(Buffer.from("{}\n")), {
-            useWebWorkers: false,
-          })
+          for (const name of [
+            ".openclaw/agents/main/sessions/old.jsonl",
+            ".openclaw/agents/main/sessions/old.trajectory.jsonl",
+            ".openclaw/agents/main/sessions/old.jsonl.deleted",
+            "agents/main/sessions/unrelated.trajectory.jsonl",
+          ]) {
+            await writer.add(name, new Uint8ArrayReader(Buffer.from("{}\n")), { useWebWorkers: false })
+          }
           await fs.writeFile(archive, await writer.close())
         })
         const service = yield* Companion.Service
         const imported = yield* service.importArchive({ source: archive, id: "maple" })
+        expect(imported.coverage?.jsonl.scanned).toBe(1)
+        expect(imported.coverage?.trajectory.scanned).toBe(1)
+        expect(imported.coverage?.deleted.found).toBe(1)
         expect(imported.profile.warnings.some((warning) => warning.includes("Non-UTF-8"))).toBe(true)
         expect(imported.profile.warnings.some((warning) => warning.includes("historical conversation"))).toBe(true)
         expect(

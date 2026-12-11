@@ -6,7 +6,7 @@ import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show } 
 import { pathKey } from "@/utils/path-key"
 import { collectTurnDeliverables } from "@/pages/session/turn-deliverables"
 import { loadHomeSessions } from "./workbench-home-data"
-import { responseStatus } from "./workspace-sessions"
+import { responseStatus } from "./session-error"
 import { workbenchHomeImagesT as imagesCopy } from "./workbench-home-images.strings"
 import "./workbench-home-images.css"
 

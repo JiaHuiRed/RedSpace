@@ -16,6 +16,7 @@ import { ConflictError, ForbiddenError, InvalidRequestError, TimeoutError, notFo
 import { InstanceHttpApi } from "../api"
 
 function project(info: BackgroundJob.Info) {
+  const model = info.metadata?.model as { providerID?: unknown; modelID?: unknown } | undefined
   return {
     id: info.id,
     type: info.type,
@@ -26,6 +27,10 @@ function project(info: BackgroundJob.Info) {
     error: info.error,
     sessionID: typeof info.metadata?.sessionId === "string" ? info.metadata.sessionId : undefined,
     parentSessionID: typeof info.metadata?.parentSessionId === "string" ? info.metadata.parentSessionId : undefined,
+    ...(typeof model?.providerID === "string" && typeof model.modelID === "string"
+      ? { model: { providerID: model.providerID, modelID: model.modelID } }
+      : {}),
+    ...(info.metadata?.modelFallback === "quota_exhausted" ? { modelFallback: "quota_exhausted" as const } : {}),
   }
 }
 

@@ -1,6 +1,7 @@
 import type { NamedError } from "@redcode-ai/core/util/error"
 import { Cause, Clock, Duration, Effect, Schedule } from "effect"
 import { MessageV2 } from "./message-v2"
+import { isQuotaExhausted } from "@/provider/error"
 import { iife } from "@/util/iife"
 import { isRecord } from "@/util/record"
 import { MissingFinishReasonError } from "./llm/ai-sdk"
@@ -101,29 +102,7 @@ export function retryable(error: unknown, provider: string): Retryable | undefin
     // 5xx errors are transient server failures and should always be retried,
     // even when the provider SDK doesn't explicitly mark them as retryable.
     if (!error.data.isRetryable && !(status !== undefined && status >= 500)) return undefined
-    if (error.data.responseBody?.includes("FreeUsageLimitError")) {
-      return { message: "免费额度已用尽" }
-    }
-    if (error.data.responseBody?.includes("GoUsageLimitError")) {
-      const body = parseJSON(error.data.responseBody)
-      const limitName = str(body?.metadata?.limitName)
-      const retryAfter = num(error.data.responseHeaders?.["retry-after"])
-      const resetIn = iife(() => {
-        if (retryAfter === undefined) return ""
-        const seconds = Math.max(0, Math.ceil(retryAfter))
-        const days = Math.floor(seconds / 86_400)
-        const hours = Math.floor((seconds % 86_400) / 3_600)
-        const minutes = Math.ceil((seconds % 3_600) / 60)
-        const unit = (value: number, name: string) => `${value} ${name}`
-
-        if (days > 0) return hours > 0 ? `${unit(days, "天")} ${unit(hours, "小时")}` : unit(days, "天")
-        if (hours > 0) return minutes > 0 ? `${unit(hours, "小时")} ${unit(minutes, "分钟")}` : unit(hours, "小时")
-        return minutes > 0 ? unit(minutes, "分钟") : "不到 1 分钟"
-      })
-
-      const message = `${limitName ? `${limitName} 额度` : "额度"}已用尽，将在 ${resetIn}后重置。`
-      return { message }
-    }
+    if (isQuotaExhausted(error.data)) return undefined
     return { message: error.data.message.includes("Overloaded") ? "供应商负载过高" : error.data.message }
   }
 
@@ -155,17 +134,6 @@ export function retryable(error: unknown, provider: string): Retryable | undefin
     return { message: "触发限流" }
   }
   return undefined
-}
-
-function str(value: unknown) {
-  if (value === undefined || value === null) return ""
-  return String(value)
-}
-
-function num(value: unknown) {
-  const parsed = Number.parseFloat(str(value))
-  if (Number.isNaN(parsed)) return undefined
-  return parsed
 }
 
 function parseJSON(value: unknown) {

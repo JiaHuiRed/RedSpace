@@ -15,7 +15,7 @@ import {
   type Usage,
 } from "@/pages/home-usage.data"
 import { StatsRing } from "@/pages/home-stats"
-import { responseStatus } from "./workspace-sessions"
+import { responseStatus } from "./session-error"
 import type { GuiV2Locale } from "./strings"
 import {
   HOME_USAGE_RANGES,

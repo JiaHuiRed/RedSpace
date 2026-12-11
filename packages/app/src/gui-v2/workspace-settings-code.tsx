@@ -1,11 +1,36 @@
 // V2 设置里的工程项：agents、permissions、Shell、MCP，以及只读的能力清单。
 // 读取有效配置供展示；写回只发送用户修改的字段。
 import { createResource, createSignal, For, Show, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { t } from "./strings"
 import { formatInstructionBytes, settingsCodeT } from "./workspace-settings-code.strings"
 import { SettingsMcpGroup } from "./workspace-settings-mcp"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow, SettingsSelect } from "./workspace-settings-ui"
+
+type Role = "explore" | "execute"
+type Tier = "light" | "strong"
+type TierPair = Record<Tier, string>
+
+async function readTierModels(client: OpencodeClient, directory?: string) {
+  const [{ data }, visibility] = await Promise.all([
+    client.config.providers({ directory }, { throwOnError: true }),
+    readModelVisibility(),
+  ])
+  const options = [{ value: "", label: settingsCodeT("tiers.choose") }]
+  const available = new Set<string>()
+  for (const provider of data.providers) {
+    for (const model of Object.values(provider.models)) {
+      const id = model.id
+      if (modelHidden(visibility, provider.id, id)) continue
+      const value = `${provider.id}/${id}`
+      available.add(value)
+      options.push({ value, label: `${model.name || id} · ${provider.name || provider.id}` })
+    }
+  }
+  return { options, available }
+}
 
 async function readConfig(client: OpencodeClient) {
   const { data } = await client.global.config.get({ throwOnError: true })
@@ -32,6 +57,7 @@ function windowsHost() {
 export function SettingsCode(props: { client: OpencodeClient; directory?: string }) {
   const [config, { refetch }] = createResource(() => readConfig(props.client))
   const [agents] = createResource(() => props.client.app.agents({}, { throwOnError: true }))
+  const [models] = createResource(() => props.directory ?? "", (dir) => readTierModels(props.client, dir || undefined))
   const [shells] = createResource(() => readList(() => props.client.pty.shells({}, { throwOnError: true })))
   const [skills] = createResource(() => readList(() => props.client.app.skills({}, { throwOnError: true })))
   const [commands] = createResource(() => readList(() => props.client.command.list({}, { throwOnError: true })))
@@ -40,34 +66,28 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
   const [busy, setBusy] = createSignal<string>()
   const [error, setError] = createSignal<string>()
 
-  async function write(key: string, patch: Config) {
-    if (busy()) return
+  async function save(key: string, update: () => Promise<unknown>) {
+    if (busy()) return false
     setBusy(key)
     setError(undefined)
     try {
-      await props.client.global.config.update({ config: patch }, { throwOnError: true })
+      await update()
       await refetch()
+      return true
     } catch {
       setError(t("settings.code.failed"))
+      return false
     } finally {
       setBusy(undefined)
     }
   }
 
-  // 261208 A07：恢复继承 = 删除这一层的覆盖键，不能写一个假的 "inherit" 值。
-  async function removePermission(key: "edit" | "bash" | "webfetch") {
-    if (busy()) return
-    setBusy("permission")
-    setError(undefined)
-    try {
-      await props.client.global.config.permissionRemove({ key }, { throwOnError: true })
-      await refetch()
-    } catch {
-      setError(t("settings.code.failed"))
-    } finally {
-      setBusy(undefined)
-    }
-  }
+  const write = (key: string, config: Config) =>
+    save(key, () => props.client.global.config.update({ config }, { throwOnError: true }))
+
+  // 权限的继承需要删除覆盖键。只有双模型档位才写入 "inherit"。
+  const removePermission = (key: "edit" | "bash" | "webfetch") =>
+    save("permission", () => props.client.global.config.permissionRemove({ key }, { throwOnError: true }))
 
   const defaultAgent = () => (config() as Config | undefined)?.default_agent ?? ""
   const permission = (key: "edit" | "bash" | "webfetch") => {
@@ -140,6 +160,30 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
                 </SettingsButton>
               </Show>
             </SettingsRow>
+          )}
+        </For>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={settingsCodeT("tiers.title")}
+        description={settingsCodeT("tiers.hint")}
+        item={{ "data-group": "subagent-model-tiers" }}
+      >
+        <Show when={models.error || (!models.loading && !safeRead(models)?.available.size)}>
+          <p class="gui-v2-settings-note" role="status">
+            {models.error ? settingsCodeT("inventory.failed") : settingsCodeT("tiers.empty")}
+          </p>
+        </Show>
+        <For each={["explore", "execute"] as const}>
+          {(role) => (
+            <ModelTiers
+              role={role}
+              saved={safeRead(config)?.subagent_models?.[role]}
+              catalog={safeRead(models)}
+              disabled={!!busy() || !safeRead(config)}
+              loading={models.loading}
+              onSave={(pair) => write(role, { subagent_models: { [role]: pair } })}
+            />
           )}
         </For>
       </SettingsGroup>
@@ -281,6 +325,84 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         </Inventory>
       </SettingsGroup>
     </SettingsPanel>
+  )
+}
+
+function ModelTiers(props: {
+  role: Role
+  saved?: TierPair | "inherit"
+  catalog?: Awaited<ReturnType<typeof readTierModels>>
+  disabled: boolean
+  loading: boolean
+  onSave: (pair: TierPair | "inherit") => Promise<boolean>
+}) {
+  const role = props.role
+  const [draft, setDraft] = createStore<Partial<TierPair>>({})
+  const tierConfig = () => (props.saved === "inherit" ? undefined : props.saved)
+  const tierValue = (tier: Tier) => draft[tier] ?? tierConfig()?.[tier] ?? ""
+  const tierOptions = (current: string) => {
+    const catalog = props.catalog
+    const options = catalog?.options ?? [{ value: "", label: settingsCodeT("tiers.choose") }]
+    if (!current || catalog?.available.has(current)) return options
+    // 供应商离线或模型被隐藏时，保留原配置，直到用户明确替换或恢复继承。
+    const label = catalog ? settingsCodeT("tiers.unavailable", { id: current }) : current
+    return [...options, { value: current, label, disabled: true }]
+  }
+
+  const light = () => tierValue("light")
+  const strong = () => tierValue("strong")
+  const canSave = () => {
+    const available = props.catalog?.available
+    if (!available?.has(light()) || !available.has(strong()) || light() === strong()) return false
+    const saved = tierConfig()
+    return light() !== saved?.light || strong() !== saved?.strong
+  }
+  const hint = () => {
+    if (!light() || !strong()) return
+    if (light() === strong()) return settingsCodeT("tiers.duplicate")
+    if (light().split("/", 1)[0] === strong().split("/", 1)[0]) return settingsCodeT("tiers.shared")
+  }
+  async function save(pair: TierPair | "inherit") {
+    if (await props.onSave(pair)) setDraft({ light: undefined, strong: undefined })
+  }
+  return (
+    <>
+      <For each={["light", "strong"] as const}>
+        {(tier) => {
+          const label = `${role} · ${settingsCodeT(`tiers.${tier}`)}`
+          const value = () => tierValue(tier)
+          return (
+            <SettingsRow label={label} item={{ "data-subagent-tier": `${role}-${tier}` }}>
+              <SettingsSelect
+                label={label}
+                value={value()}
+                options={tierOptions(value())}
+                disabled={props.disabled || props.loading || !props.catalog?.available.size}
+                onChange={(choice) => setDraft(tier, choice)}
+              />
+            </SettingsRow>
+          )
+        }}
+      </For>
+      <SettingsRow label={role} hint={hint()} item={{ "data-tier-role": role }}>
+        <SettingsButton
+          action={`save-subagent-models-${role}`}
+          disabled={props.disabled || props.loading || !canSave()}
+          onClick={() => void save({ light: light(), strong: strong() })}
+        >
+          {settingsCodeT("tiers.save")}
+        </SettingsButton>
+        <Show when={tierConfig()}>
+          <SettingsButton
+            action={`reset-subagent-models-${role}`}
+            disabled={props.disabled}
+            onClick={() => void save("inherit")}
+          >
+            {settingsCodeT("tiers.reset")}
+          </SettingsButton>
+        </Show>
+      </SettingsRow>
+    </>
   )
 }
 
