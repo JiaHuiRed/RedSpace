@@ -87,6 +87,63 @@ test("the actual sparkle slider is mounted only while open and commits the model
   expect(posts[0]?.variant).toBe("low")
 })
 
+test("Code home remembers per-model effort when switching and opening a fresh draft", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(
+    (url) => url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === "/config/providers",
+    (r) =>
+      r.fulfill({
+        json: {
+          providers: [{
+            id: "local",
+            name: "Local",
+            models: {
+              alpha: { id: "alpha", variants: { low: {}, high: {} } },
+              beta: { id: "beta", variants: { low: {}, high: {} } },
+            },
+          }],
+          default: { local: "alpha" },
+        },
+      }),
+  )
+  await page.goto("/v2.html")
+  const home = page.locator('[data-component="workbench-home"]')
+  const picker = home.locator('[data-action="choose-model"]')
+  const value = home.locator(".mep-effort-head .e-value")
+  const thumb = home.locator('[data-slot="effort-slider-v2-thumb"]')
+  await expect(picker).toContainText("alpha")
+  await picker.click()
+  await thumb.focus()
+  await page.keyboard.press("End")
+  await expect(value).toHaveText("high")
+  await home.locator('[data-model-id="beta"]').click()
+  await thumb.focus()
+  await page.keyboard.press("Home")
+  await expect(value).toHaveText("low")
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(value).toHaveText("high")
+  await home.locator('[data-model-id="beta"]').click()
+  await expect(value).toHaveText("low")
+
+  // Keep recent model preferences, but simulate a new draft with no saved model or effort.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("RedCode.gui-v2.new-draft.v1:") && key.endsWith(":identity")) localStorage.removeItem(key)
+    }
+  })
+  await page.reload()
+  await expect(picker).toContainText("beta")
+  await expect(picker).toContainText("low")
+  await picker.click()
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(value).toHaveText("high")
+
+  await home.locator('[data-action="reset-effort"]').click()
+  await home.locator('[data-model-id="beta"]').click()
+  await home.locator('[data-model-id="alpha"]').click()
+  await expect(home.locator('[data-slot="effort-slider-v2"]')).toHaveAttribute("data-unselected", "")
+})
+
 test("one explicit send, IME and a new draft while the first message is being accepted", async ({ page }) => {
   const session = fixture.sessions.find((s) => s.id === fixture.sourceID)!
   const isAPI = (path: string) => (url: URL) =>
