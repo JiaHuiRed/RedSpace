@@ -218,8 +218,16 @@ test("V2 virtual reader keeps a reading anchor across capped prepend and reveals
   await expect(tail).toBeInViewport()
 })
 
-test("turn rail anchors uneven virtual rows through measurement and releases them to wheel scrolling", async ({ page }) => {
+test("turn rail anchors uneven virtual rows through measurement and releases them to wheel scrolling", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.addInitScript(() => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
   const fixture = createRenderingBaseline("manyTurns")
   const { messages, sessionID } = fixture.sample
   for (let i = 9; i < messages.length; i += 10) {
@@ -262,6 +270,22 @@ test("turn rail anchors uneven virtual rows through measurement and releases the
   await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
   const viewport = page.locator(viewportSelector)
   const rail = page.locator('[data-component="session-turn-rail"]')
+  const composer = page.locator(".session-reader-composer")
+  const fill = () => composer.evaluate((el) => getComputedStyle(el).backgroundImage)
+  await expect(rail).toHaveCSS("background-image", "none")
+  await rail.locator("button").first().focus()
+  await expect(rail.locator(".session-turn-rail-preview").first()).toBeVisible()
+  const light = await fill()
+  expect(light).toContain("linear-gradient(145deg")
+  await expect(rail).toHaveCSS("background-image", light)
+  if (process.env.REDCODE_E2E_CAPTURE_GLASS === "1") await rail.screenshot({ path: info.outputPath("turn-rail.png") })
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  await composer.locator("textarea").focus()
+  await expect(rail).toHaveCSS("background-image", "none")
+  await rail.hover()
+  expect(await fill()).not.toBe(light)
+  await expect(rail).toHaveCSS("background-image", await fill())
   const firstVisible = () => viewport.evaluate((node) => {
     const top = node.getBoundingClientRect().top
     return [...node.querySelectorAll<HTMLElement>("[data-row-id]")].find((item) =>

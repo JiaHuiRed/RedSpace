@@ -5,11 +5,13 @@
 
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   @supports (backdrop-filter: url("#v2-liquid-panel")) {
+    /* Composer surfaces inherit one rim from main. Capsules recompute it
+       locally with the softer edge and tint below. */
     [data-component="gui-v2"][data-wallpaper] :is(
+      .gui-v2-main,
       .workbench-island-popover,
       .reader-context-weather,
-      .reader-capsules-panel,
-      .session-reader-composer
+      .reader-capsules-panel
     ),
     :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
       --liquid-edge: light-dark(#fffe, #fff5);
@@ -17,11 +19,11 @@
       --liquid-seam: light-dark(#fff8, #fff1);
       --liquid-border: linear-gradient(139deg, var(--liquid-edge), var(--liquid-seam) 32%, var(--liquid-tint) 74%, var(--liquid-edge));
       --liquid-shine: inset 0 3px 7px -5px var(--liquid-edge), inset 0 -4px 8px -6px var(--liquid-tint);
-      border-color: transparent;
     }
 
     [data-component="gui-v2"][data-wallpaper] .workbench-island .workbench-island-popover {
       /* Keep the island's own ambient colours above the common glass fill. */
+      border-color: transparent;
       background:
         radial-gradient(48% 140% at 0 0, light-dark(#a8c4ff59, #a8c4ff26), transparent 95%) padding-box,
         radial-gradient(56% 145% at 100% 100%, light-dark(#ffc4d64c, #ffc4d62a), transparent 95%) padding-box,
@@ -32,6 +34,7 @@
     }
 
     [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .reader-context-popover.reader-context-weather {
+      border-color: transparent;
       background: linear-gradient(var(--v2-glass-overlay) 0 0) padding-box, var(--liquid-border) border-box;
       backdrop-filter: blur(12px) saturate(120%) url("#v2-liquid-panel");
       box-shadow: var(--liquid-shine), var(--v2-elevation-floating);
@@ -45,6 +48,7 @@
     :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
       --liquid-edge: light-dark(#fff9, #fff3);
       --liquid-tint: color-mix(in srgb, var(--v2-theme-accent) 16%, transparent);
+      border-color: transparent;
       backdrop-filter: blur(15px) saturate(112%) url("#v2-liquid-capsule");
       box-shadow: var(--liquid-shine), var(--v2-elevation-floating);
     }
@@ -56,10 +60,13 @@
         inset -10px 0 13px -12px color-mix(in srgb, var(--rail-accent) 57%, transparent);
     }
 
-    [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .session-reader-composer {
+    .gui-v2-main[data-wallpaper] {
       --liquid-input-top: color-mix(in srgb, var(--v2-background-bg-layer-02) 83%, transparent);
       --liquid-input-bottom: color-mix(in srgb, var(--v2-background-bg-layer-02) 72%, transparent);
-      background: linear-gradient(110deg, var(--liquid-input-top), var(--liquid-input-bottom)) padding-box, var(--liquid-border) border-box;
+      --v2-composer-fill: linear-gradient(110deg, var(--liquid-input-top), var(--liquid-input-bottom));
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .session-reader-composer {
       backdrop-filter: blur(10px) saturate(124%) url("#v2-liquid-composer");
       box-shadow: var(--liquid-shine), var(--v2-elevation-raised);
     }

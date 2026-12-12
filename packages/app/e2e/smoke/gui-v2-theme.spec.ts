@@ -61,20 +61,29 @@ test("dark theme reaches the island, completion and session actions", async ({ p
   await followsSurface(page.locator(".composer-completion"))
 })
 
-test("session card titles follow the theme while reasoning follows the appearance", async ({ page }) => {
+test("session cards follow the composer across themes while reasoning follows the appearance", async ({ page }, info) => {
   await page.setViewportSize({ width: 1800, height: 900 })
   await page.emulateMedia({ colorScheme: "light" })
   await page.addInitScript(() => {
     localStorage.setItem("redcode-theme-id", "yuqi")
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
     localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
       chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
     }))
   })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.targetID}`)
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await page.evaluate((hash) => { location.hash = hash }, `#code/${fixture.project.id}/${fixture.targetID}`)
   const html = page.locator("html")
-  const left = page.locator(".gui-v2-session-fan-bar")
+  const left = page.locator(".gui-v2-session-fan-front")
+  const composer = page.locator(".session-reader-composer")
+  const checkCards = async () => {
+    const fill = await composer.evaluate((node) => getComputedStyle(node).backgroundImage)
+    await expect(left).toHaveCSS("background-image", fill)
+    await expect(page.locator(".gui-v2-session-fan-wing")).toHaveCSS("background-image", fill)
+  }
   const right = page.locator(".reader-capsules-bar")
   const reasoning = page.locator('main[data-wallpaper] [data-slot="reasoning"]').last()
   await expect(html).toHaveAttribute("data-theme", "yuqi")
@@ -82,11 +91,15 @@ test("session card titles follow the theme while reasoning follows the appearanc
   if (!(await right.isVisible())) await page.locator('[data-action="open-capsules"]').click()
   await expect(right).toHaveCSS("background-image", /linear-gradient/)
   const yuqi = await right.evaluate((el) => getComputedStyle(el).backgroundImage)
-  await expect(left).toHaveCSS("background-image", yuqi)
+  await checkCards()
+  if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
+    await page.locator(".gui-v2-session-tabs-panel").screenshot({ path: info.outputPath("yuqi-cards.png") })
+  }
   await followsSurface(reasoning)
   await page.emulateMedia({ colorScheme: "dark" })
   await expect(html).toHaveAttribute("data-color-scheme", "dark")
   await expect(right).toHaveCSS("background-image", yuqi)
+  await checkCards()
   await followsSurface(reasoning)
 
   const settings = await openSettings(page)
@@ -95,7 +108,7 @@ test("session card titles follow the theme while reasoning follows the appearanc
   await page.keyboard.press("Escape")
   await expect(html).toHaveAttribute("data-theme", "eye-green")
   await expect(right).not.toHaveCSS("background-image", yuqi)
-  await expect(left).toHaveCSS("background-image", await right.evaluate((el) => getComputedStyle(el).backgroundImage))
+  await checkCards()
 })
 
 test("general and appearance share settings rows while preserving name and appearance controls", async ({ page }, info) => {

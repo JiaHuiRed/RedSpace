@@ -9,14 +9,14 @@ const projects = [
   { ...fixture.project, id: "proj_studio", name: "RedStudio", worktree: "D:/Dev/RedStudio" },
 ]
 const rows = [
-  { ...fixture.sessions[0]!, title: "工作台布局验收" },
+  { ...fixture.sessions[0]!, title: "游戏素材转换与工作台布局验收-long-project-name-without-spaces" },
   { ...fixture.sessions[1]!, title: "碧溪镇 · 暮色巡查" },
   { ...fixture.sessions[0]!, id: "ses_godot_demo", title: "场景校验与截图" },
   { ...fixture.sessions[0]!, id: "ses_studio_demo", title: "整理下一章分镜" },
 ].map((row, i) => ({ ...row, projectID: projects[i]!.id, directory: projects[i]!.worktree }))
 const hash = (index: number) => `#code/${rows[index]!.projectID}/${rows[index]!.id}`
 
-test("the left dock is always visible; fan cards switch to neighbor conversations while the full list stays reachable", async ({ page }, info) => {
+test("cards navigate directly, arrows only preview, and the full list stays reachable", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
@@ -39,12 +39,16 @@ test("the left dock is always visible; fan cards switch to neighbor conversation
   const front = card.locator("[data-fan-tab]")
   const left = card.locator('[data-fan-side="left"]')
   const right = card.locator('[data-fan-side="right"]')
+  const prev = card.getByRole("button", { name: "预览上一个会话" })
+  const next = card.getByRole("button", { name: "预览下一个会话" })
   const capture = async (name: string) => {
     if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
       await page.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" })
     }
   }
   await expect(front).toHaveText(/碧溪镇/)
+  await expect(card.locator("header")).toHaveCount(0)
+  await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
   await expect(front).toHaveAttribute("aria-current", "page")
   await expect(card.locator(".gui-v2-session-tab")).toHaveCount(0)
   await expect(card.getByRole("button", { name: "全部会话" })).toHaveCount(0)
@@ -52,15 +56,32 @@ test("the left dock is always visible; fan cards switch to neighbor conversation
   await expect(left.getByText(projects[0]!.name)).toBeVisible()
   await expect(right.getByText(rows[2]!.title)).toBeVisible()
   await expect(right.getByText(projects[2]!.name)).toBeVisible()
-  // The visible text belongs to the wings, not under the front card or in a tooltip.
+  // Both lines sit inside the visible part of each card, including at large font sizes.
+  const checkNeighbours = async () => {
+    for (const link of [left, right]) {
+      expect(await link.evaluate((node) => {
+        const card = node.getBoundingClientRect()
+        return Array.from(node.querySelectorAll("small, strong")).every((line) => {
+          const r = line.getBoundingClientRect()
+          return r.left >= card.left && r.right <= card.right && r.top >= card.top && r.bottom <= card.bottom &&
+            node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        })
+      })).toBe(true)
+    }
+  }
+  await checkNeighbours()
   const [frontBox, leftCopy, rightCopy] = await Promise.all([
     front.boundingBox(),
-    left.locator(".gui-v2-session-fan-wing-copy").boundingBox(),
-    right.locator(".gui-v2-session-fan-wing-copy").boundingBox(),
+    left.locator("strong").boundingBox(),
+    right.locator("small").boundingBox(),
   ])
   expect(Math.abs(frontBox!.width - frontBox!.height)).toBeLessThan(1)
-  expect(leftCopy!.x + leftCopy!.width).toBeLessThan(frontBox!.x)
-  expect(rightCopy!.x).toBeGreaterThan(frontBox!.x + frontBox!.width)
+  expect(frontBox!.width).toBeGreaterThan(140)
+  expect(leftCopy!.y + leftCopy!.height).toBeLessThan(frontBox!.y)
+  expect(rightCopy!.y).toBeGreaterThan(frontBox!.y + frontBox!.height)
+  await card.evaluate((node) => node.style.setProperty("--gui-v2-font-scale", "1.5"))
+  await checkNeighbours()
+  await card.evaluate((node) => node.style.removeProperty("--gui-v2-font-scale"))
   const close = card.locator(".gui-v2-session-fan-close")
   await expect(close).toHaveAccessibleName(/碧溪镇/)
   const button = (await close.boundingBox())!
@@ -90,7 +111,7 @@ test("the left dock is always visible; fan cards switch to neighbor conversation
   await checkWideDock()
   await railToggle.click()
   await page.setViewportSize({ width: 1920, height: 1080 })
-  await right.click()
+  await next.click()
   await expect(front).toHaveText(/场景校验/)
   await expect(left.getByText(rows[1]!.title)).toBeVisible()
   await expect(right.getByText(rows[0]!.title)).toBeVisible()
@@ -99,14 +120,25 @@ test("the left dock is always visible; fan cards switch to neighbor conversation
   await expect(card.getByText("点击卡片进入")).toBeVisible()
   await page.mouse.move(650, 75)
   await capture("02-预览另一条")
-  await left.click()
+  await prev.click()
   await expect(front).toHaveText(/碧溪镇/)
+  await next.click()
+  await left.click()
+  await expect(front).toHaveAttribute("aria-current", "page")
+  await expect(page.locator("main h1")).toHaveText(rows[1]!.title)
   await front.press("ArrowRight")
   await expect(front).toHaveText(/场景校验/)
+  await front.press("Escape")
+  await expect(front).toHaveAttribute("aria-current", "page")
+  await front.press("ArrowRight")
   await front.press("Enter")
   await expect(page.locator("main h1")).toHaveText(rows[2]!.title)
   await expect(card).toBeVisible()
   await expect(front).toHaveAttribute("aria-current", "page")
+  await left.click()
+  await expect(page.locator("main h1")).toHaveText(rows[1]!.title)
+  await right.click()
+  await expect(page.locator("main h1")).toHaveText(rows[2]!.title)
   await capture("03-切换已完成")
 
   await go(3)
@@ -125,13 +157,14 @@ test("the left dock is always visible; fan cards switch to neighbor conversation
   await page.setViewportSize({ width: 420, height: 760 })
   if (await railToggle.getAttribute("aria-expanded") === "true") await railToggle.click()
   await expect(card).toBeInViewport({ ratio: 1 })
+  await checkNeighbours()
   const collapseRight = page.locator('[data-action="collapse-capsules"]')
   if (await collapseRight.isVisible()) await collapseRight.click()
   await capture("06-窄窗常驻")
   await card.getByRole("button", { name: "全部会话" }).click()
   await card.locator(`[data-session-tab="${rows[0]!.id}"] a`).click()
   await expect(page.locator("main h1")).toHaveText(rows[0]!.title)
-  await right.click()
+  await next.click()
   await expect(close).toHaveAccessibleName(new RegExp(rows[1]!.title))
   await close.click()
   await expect(page.locator("main h1")).toHaveText(rows[0]!.title)
@@ -146,6 +179,10 @@ test("home docks open sessions at the top-left without moving compose or usage",
   await page.addInitScript(() => {
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     localStorage.setItem("redcode-theme-id", "yuqi")
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      homeBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
   })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   const home = page.locator(".workbench-home")
@@ -177,6 +214,25 @@ test("home docks open sessions at the top-left without moving compose or usage",
   expect(dockBox!.y - mainBox!.y).toBeLessThan(26)
   expect(dockBox!.x + dockBox!.width).toBeLessThan(heroBox!.x)
   expect(await positions()).toEqual(empty)
+  const checkSurfaces = async () => {
+    const fill = await composer.evaluate((node) => getComputedStyle(node).backgroundImage)
+    expect(fill).toContain("linear-gradient")
+    for (const surface of [cards.locator("[data-fan-tab]"), usage, home.locator("[data-action=choose-soul]"),
+      home.locator("[data-home-project]"), home.locator("[data-home-tree]")]) {
+      await expect(surface).toHaveCSS("background-image", fill)
+    }
+    return fill
+  }
+  const dark = await checkSurfaces()
+  await page.emulateMedia({ colorScheme: "light" })
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
+  expect(await checkSurfaces()).not.toBe(dark)
+  await usage.locator("[data-action=home-usage-collapse]").click()
+  await expect(usage).toHaveCSS("background-image", "none")
+  const compactUsage = usage.locator("[data-action=home-usage-expand]")
+  await expect(compactUsage).toHaveCSS("background-image", await composer.evaluate((node) => getComputedStyle(node).backgroundImage))
+  await compactUsage.click()
+  await page.mouse.move(800, 100)
   if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
     await page.screenshot({ path: info.outputPath("home-session-dock.png"), animations: "disabled" })
   }

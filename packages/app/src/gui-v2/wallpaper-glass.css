@@ -64,8 +64,6 @@
     }
 
     .gui-v2-main[data-wallpaper] :is(
-      .workbench-home-compose .session-reader-composer,
-      .workbench-home-usage-panel,
       .workbench-home-image-tile,
       .gui-v2-resume,
       .reader-capsules-panel,
@@ -78,15 +76,38 @@
     }
 
     /* A lighter wash of the capsule bar's accent across the larger reading surfaces. */
-    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper]
-      :is(.session-reader-composer, .gui-v2-turn-deliverables) {
-      background:
-        linear-gradient(
-          145deg,
-          color-mix(in srgb, var(--v2-theme-accent) 10%, #fffe),
-          color-mix(in srgb, var(--v2-theme-accent) 21%, #fffd)
-        ) padding-box,
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] {
+      --v2-composer-fill: linear-gradient(
+        145deg,
+        color-mix(in srgb, var(--v2-theme-accent) 10%, #fffe),
+        color-mix(in srgb, var(--v2-theme-accent) 21%, #fffd)
+      );
+    }
+
+    /* Paint only the visible card or compact control, never its empty wrapper. */
+    .gui-v2-main[data-wallpaper] :is(
+      .session-reader-composer,
+      .session-reader-jump,
+      [data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)),
+      .session-turn-rail-error,
+      .gui-v2-session-fan-front,
+      .gui-v2-session-fan-wing,
+      .gui-v2-session-tabs-panel:has(.gui-v2-session-tabs-list),
+      .gui-v2-home-session-trigger:not(:hover),
+      .workbench-home-usage-panel:not([data-collapsed]),
+      .workbench-home-usage-compact:not(:hover),
+      .workbench-home-context :is(.workbench-home-trigger, .gui-v2-soul-trigger):not([aria-expanded="true"], :hover)
+    ) {
+      background: var(--v2-composer-fill, linear-gradient(var(--v2-glass-panel) 0 0)) padding-box,
         var(--liquid-border, none) border-box;
+      backdrop-filter: blur(18px);
+      @supports (backdrop-filter: url("#v2-liquid-panel")) {
+        border-color: transparent;
+      }
+    }
+
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
+      background: var(--v2-composer-fill) padding-box, var(--liquid-border, none) border-box;
     }
 
     :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper]
@@ -170,8 +191,6 @@
 
     /* Small controls already sit over a main surface; a tint is enough here. */
     .gui-v2-main[data-wallpaper] :is(
-      .workbench-home-trigger:not([aria-expanded="true"]),
-      .workbench-home-context .gui-v2-soul-trigger:not([aria-expanded="true"]),
       .session-reader-accessories .reader-context-trigger,
       .reader-accessory-button,
       .gui-v2-recent-tools .gui-v2-filter input,

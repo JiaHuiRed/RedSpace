@@ -117,6 +117,7 @@ test("Return to latest keeps the near-tail stats clear of the composer toolbar",
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   await page.addInitScript(() => {
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    localStorage.setItem("redcode-theme-id", "yuqi")
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 780"><defs><linearGradient id="g"><stop stop-color="#26344e"/><stop offset="1" stop-color="#615063"/></linearGradient></defs><path fill="url(#g)" d="M0 0h1440v780H0z"/></svg>'
     localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
       chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
@@ -137,6 +138,7 @@ test("Return to latest keeps the near-tail stats clear of the composer toolbar",
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 780 })
+    await page.emulateMedia({ colorScheme: width === 1440 ? "light" : "dark" })
     if (width === 390) {
       const collapse = main.locator('[data-action="collapse-capsules"]')
       if (await collapse.isVisible()) await collapse.click()
@@ -146,6 +148,9 @@ test("Return to latest keeps the near-tail stats clear of the composer toolbar",
     const viewportEnd = (await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height
     await viewport.evaluate((el) => { el.scrollTop -= 18 })
     await expect(latest).toBeVisible()
+    const fill = await main.locator(".session-reader-composer").evaluate((node) => getComputedStyle(node).backgroundImage)
+    expect(fill).toContain(width === 1440 ? "linear-gradient(145deg" : "linear-gradient(110deg")
+    await expect(latest).toHaveCSS("background-image", fill)
     if (process.env.REDCODE_E2E_CAPTURE_TAIL === "1" && width === 1440) {
       await main.screenshot({ path: info.outputPath("RedSpace-会话末尾.png"), animations: "disabled" })
     }

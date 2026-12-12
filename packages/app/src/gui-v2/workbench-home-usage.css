@@ -380,7 +380,7 @@
   padding: 6px 12px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-home-card);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
   font: inherit;

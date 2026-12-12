@@ -616,7 +616,7 @@
   padding: 3px 10px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
   color: var(--v2-text-text-base);
   font: inherit;
@@ -629,8 +629,9 @@
   visibility: hidden;
 }
 
-.session-reader-jump:hover {
-  background: var(--v2-background-bg-layer-03);
+.session-reader-jump:hover:not(:focus-visible) {
+  outline: 1px solid var(--v2-theme-accent);
+  outline-offset: -1px;
 }
 
 .session-reader-compose-shell {

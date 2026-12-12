@@ -111,6 +111,9 @@
   position: relative;
   padding: 8px 2px 0;
 }
+.workbench-home-context .gui-v2-soul-trigger:not([aria-expanded="true"], :hover) {
+  background: var(--v2-home-card);
+}
 .workbench-home-trigger {
   display: inline-flex;
   align-items: center;

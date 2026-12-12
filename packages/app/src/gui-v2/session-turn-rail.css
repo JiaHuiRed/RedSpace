@@ -56,7 +56,7 @@
 [data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) {
   width: min(260px, calc((100cqi - var(--session-reader-content-max)) / 2 - 24px));
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
 }
 
@@ -84,7 +84,7 @@
   padding: 5px 8px;
   border-radius: var(--v2-radius-control);
   color: var(--v2-state-fg-danger);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-background-bg-base);
   font-size: var(--v2-type-secondary);
 }
 
