@@ -2068,6 +2068,36 @@ export function latest(msgs: WithParts[]) {
   return { user, assistant, finished, tasks }
 }
 
+export function isPendingDelivery(delivery: User["delivery"]) {
+  return delivery === "queued" || delivery === "pending_steer"
+}
+
+export function isVisibleInTurn(
+  message: WithParts,
+  input: { busyEnter: "queue" | "steer"; ownedQueuedMessageID?: MessageID; turnStart?: User },
+) {
+  // Parent task-steering receipts stay in history without starting a user turn.
+  if (!isUserTurn(message.info, message.parts)) return true
+  if (isPendingDelivery(message.info.delivery))
+    return message.info.delivery === "queued" && message.info.id === input.ownedQueuedMessageID
+  return (
+    message.info.delivery === "steer" ||
+    message.info.delivery === "delivered" ||
+    input.busyEnter !== "queue" ||
+    input.turnStart === undefined ||
+    compareTime(message.info, input.turnStart) <= 0
+  )
+}
+
+export function shouldRemindUserInput(message: WithParts, turnStart: User, reminded: ReadonlySet<MessageID>) {
+  return (
+    isUserTurn(message.info, message.parts) &&
+    !isPendingDelivery(message.info.delivery) &&
+    compareTime(message.info, turnStart) > 0 &&
+    !reminded.has(message.info.id)
+  )
+}
+
 /** Extract a Node/Bun style error code (e.g. ECONNRESET) from the error or its cause chain. 260802 Red */
 function errorCode(e: unknown): string | undefined {
   const err = e as { code?: unknown; cause?: unknown } | undefined

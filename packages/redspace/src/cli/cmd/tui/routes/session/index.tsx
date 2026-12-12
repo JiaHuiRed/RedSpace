@@ -23,6 +23,7 @@ import { useProject } from "@tui/context/project"
 import { useProjectNavigation } from "@tui/context/project-navigation"
 import { useSync, cmpTime } from "@tui/context/sync"
 import { SessionActivityHud } from "./activity-hud"
+import { indexTurns, turnStats, type Turn } from "./turn-stats"
 import { useEvent } from "@tui/context/event"
 import { SplitBorder } from "@tui/component/border"
 import { Spinner } from "@tui/component/spinner"
@@ -286,18 +287,9 @@ export function Session() {
     return messages().findLast((x) => x.role === "assistant" && x.mode !== "compaction")
   })
 
-  // 260829 Red 插队送达状态:busy 中发送且无 assistant 子消息的 user 消息,
-  // 时间上其后已有 assistant = 下个 step 组装上下文已吃进 → delivered;否则等待 → queued
-  const assistantByParent = createMemo(() => {
-    const result = new Map<string, AssistantMessageInfo[]>()
-    for (const message of messages()) {
-      if (message.role !== "assistant") continue
-      const list = result.get(message.parentID)
-      if (list) list.push(message)
-      else result.set(message.parentID, [message])
-    }
-    return result
-  })
+  // 261212 Red 长会话：按 parentID 一次建好轮次索引，插队送达判定与已完成回复的
+  // 耗时/工具数共用，各可见回复不再各自重扫全量消息。
+  const turnIndex = createMemo(() => indexTurns(messages()))
   const working = createMemo(() => (sync.data.session_status[route.sessionID] ?? { type: "idle" }).type !== "idle")
   const activeMessageID = createMemo(() => {
     const parentID = pending()?.parentID
@@ -328,7 +320,7 @@ export function Session() {
       }
       if (!isUserTurn(message, sync.data.part[message.id])) continue
       // 正常轮首:有自己的 assistant 子消息 → 不标记
-      if ((assistantByParent().get(message.id) ?? []).length > 0) continue
+      if ((turnIndex().get(message.id)?.assistants.length ?? 0) > 0) continue
       // 当前活跃轮首 → 不标记(它在跑,不是插队)
       if (busy && activeID === message.id) continue
       if (isPendingDelivery(message.delivery)) {
@@ -1896,6 +1888,7 @@ export function Session() {
                             showSignature={!continuationMessages().has(message.id)}
                             message={message as AssistantMessageInfo}
                             parts={sync.data.part[message.id] ?? []}
+                            turn={turnIndex().get((message as AssistantMessageInfo).parentID)}
                           />
                         </Match>
                       </Switch>
@@ -2361,6 +2354,8 @@ export function AssistantMessage(props: {
   last: boolean
   /** 261113 Red 同一连续工作段里的后续消息不重复署名，见 continuationMessages。 */
   showSignature?: boolean
+  /** 261212 Red Session 预建的 parentID 轮次索引；独立渲染（测试）缺省时按本会话消息现建。 */
+  turn?: Turn
 }) {
   const ctx = use()
   const local = useLocal()
@@ -2373,33 +2368,11 @@ export function AssistantMessage(props: {
     return props.message.finish && !["tool-calls", "unknown"].includes(props.message.finish)
   })
 
-  const duration = createMemo(() => {
-    if (!final()) return 0
-    if (!props.message.time.completed) return 0
-    const user = messages().find((x) => x.role === "user" && x.id === props.message.parentID)
-    if (!user || !user.time) return 0
-    return props.message.time.completed - user.time.created
-  })
-
-  // 261027 Red 耗时覆盖整个 user turn，工具数用相同 parentID 跨 assistant step 统计；
-  // 同一消息的重复 callID 是历史迟到事件，只计一次，子代理内部调用属于子会话。
-  const toolCalls = createMemo(() => {
-    if (!duration()) return 0
-    return messages()
-      .filter(
-        (message): message is AssistantMessageInfo =>
-          message.role === "assistant" &&
-          message.parentID === props.message.parentID &&
-          message.time.created <= props.message.time.completed!,
-      )
-      .reduce((count, message) => {
-        const calls = new Set<string>()
-        for (const part of sync.data.part[message.id] ?? []) {
-          if (part.type === "tool") calls.add(part.callID)
-        }
-        return count + calls.size
-      }, 0)
-  })
+  // 261027 Red 耗时覆盖整个 user turn，工具数跨 assistant step 统计。口径见 turnStats。
+  const turn = createMemo(() => props.turn ?? indexTurns(messages()).get(props.message.parentID))
+  const stats = createMemo(() => turnStats(turn(), (id) => sync.data.part[id], props.message))
+  const duration = () => stats().duration
+  const toolCalls = () => stats().toolCalls
 
   const childShortcut = useCommandShortcut("session.child.first")
 

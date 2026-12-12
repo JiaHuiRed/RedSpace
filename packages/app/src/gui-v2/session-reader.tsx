@@ -172,6 +172,15 @@ const writeUnconfirmed = writeStoredSend
 const readDraft = readDraftText
 const writeDraft = writeDraftText
 
+// 204 后的读取失败和 408 都不能证明后台没在执行。
+function rejectedSend(postAccepted: boolean, status: number | undefined) {
+  return !postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408
+}
+
+function sameAttempt(current: SendAttempt | undefined, attempt: SendAttempt) {
+  return current?.messageID === attempt.messageID && current.partID === attempt.partID
+}
+
 // Receipt of the exact submitted text (or first file on a file-only message) proves
 // this command reached the session. It is not a receipt for model execution.
 function receipt(part: Part, sessionID: string, attempt: SendAttempt) {
@@ -1087,13 +1096,11 @@ export function SessionReader(props: SessionReaderProps) {
 
   function clearUnconfirmed(attempt: SendAttempt) {
     const stored = readUnconfirmed(unconfirmedKey, props.directory)
-    if (stored?.messageID === attempt.messageID && stored.partID === attempt.partID) {
+    if (sameAttempt(stored, attempt)) {
       writeUnconfirmed(unconfirmedKey, undefined)
       if (bucket) notifyDraftChange(bucket)
     }
-    setUnconfirmed((current) =>
-      current?.messageID === attempt.messageID && current.partID === attempt.partID ? undefined : current,
-    )
+    setUnconfirmed((current) => sameAttempt(current, attempt) ? undefined : current)
   }
 
   // 先清未确认槽再写回草稿槽：Web data URL 在两槽各留一份会翻倍占 localStorage。
@@ -1445,10 +1452,10 @@ export function SessionReader(props: SessionReaderProps) {
     }
     const sessionID = props.draft ? target!.id : liveSessionID
     if (!sessionID) return
-    const found = await messageExists(props.client, props.directory, sessionID, stored).catch(() => false)
+    const found = await messageExists(props.client, target?.directory ?? props.directory, sessionID, stored).catch(() => false)
     if (disposed) return
     const current = readUnconfirmed(unconfirmedKey, props.directory)
-    if (!current || current.messageID !== stored.messageID || current.partID !== stored.partID) return
+    if (!current || !sameAttempt(current, stored)) return
     if (found) {
       if (props.draft && target) completeDraft(target, stored, true)
       else {
@@ -1494,7 +1501,7 @@ export function SessionReader(props: SessionReaderProps) {
       const key = readerUnconfirmedKey(props.serverKey, target.directory, target.id)
       const existing = readUnconfirmed(key, target.directory)
       // 目标槽已有别的 attempt 时不覆盖也不丢本地副本；本次只导航。
-      if (!existing || (existing.messageID === stored.messageID && existing.partID === stored.partID)) {
+      if (!existing || sameAttempt(existing, stored)) {
         if (!existing && !writeUnconfirmed(key, stored)) {
           setSendError(t("reader.transferFailed"))
           return
@@ -1509,8 +1516,28 @@ export function SessionReader(props: SessionReaderProps) {
   // 只有发送时确实没写进存储（隐私模式等）时，原位发送才不依赖这份身份。
   function ownsAttempt(attempt: SendAttempt, persisted: boolean) {
     const stored = readUnconfirmed(unconfirmedKey, props.directory)
-    if (stored) return stored.messageID === attempt.messageID && stored.partID === attempt.partID
-    return !persisted && !disposed && unconfirmed()?.messageID === attempt.messageID
+    if (stored) return sameAttempt(stored, attempt)
+    return !persisted && !disposed && sameAttempt(unconfirmed(), attempt)
+  }
+
+  function settleSendError(
+    input: { attempt: SendAttempt; persisted: boolean; version: number },
+    postAccepted: boolean,
+    error: unknown,
+    detail = errorDetail(error),
+  ) {
+    // 最后一次对账期间可能已收到回执、撤回消息或换稿。
+    if (!ownsAttempt(input.attempt, input.persisted)) return
+    const rejected = rejectedSend(postAccepted, responseStatus(error))
+    if (rejected) {
+      const failed: UnconfirmedSend = { ...input.attempt, status: "failed" }
+      if (input.persisted) writeUnconfirmed(unconfirmedKey, failed)
+      setUnconfirmed(failed)
+      if (!disposed && draftVersion === input.version) recoverAttempt(input.attempt)
+    }
+    if (disposed) return
+    const message = rejected ? t("reader.sendError") : t("reader.sendUnknown")
+    setSendError(detail && detail !== message ? `${message} ${detail}` : message)
   }
 
   // 写 prepared/Soul 和收尾还要求桶里没有属于另一条会话的 prepared，防止旧完成覆盖新发送。
@@ -1611,6 +1638,7 @@ export function SessionReader(props: SessionReaderProps) {
       const remembered = bucket ? readDraftWorktree(bucket) : undefined
       if (remembered) return remembered
       const { data } = await input.client.worktree.create({ directory: input.directory }, { signal, throwOnError: true })
+      if (signal.aborted || !owns()) abandon()
       if (!data?.directory) throw new Error(t("reader.worktreeCreateError"))
       if (bucket) writeDraftWorktree(bucket, data.directory)
       return data.directory
@@ -1656,7 +1684,10 @@ export function SessionReader(props: SessionReaderProps) {
             }
           }
           if (!target) {
-            if (props.draft?.createWorktree) directory = await ensureWorktree(signal)
+            if (draft.createWorktree) {
+              directory = await ensureWorktree(signal)
+              if (signal.aborted || !owns()) abandon()
+            }
             const { data } = await input.client.session.create(
               {
                 directory,
@@ -1716,27 +1747,7 @@ export function SessionReader(props: SessionReaderProps) {
         completeDraft(target, input.attempt, input.persisted)
         return
       }
-      const status = responseStatus(error)
-      const detail = errorDetail(error)
-      if (!postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408) {
-        // 已放弃/被接替的旧发送不能把失败写进新稿的界面。
-        if (!owns()) return
-        // POST 明确被拒才标未发；已创建的会话保留在草稿桶里供下一次重试复用。
-        const stored = readUnconfirmed(unconfirmedKey, props.directory)
-        if (stored?.messageID === input.attempt.messageID && stored.partID === input.attempt.partID) {
-          const failed: UnconfirmedSend = { ...stored, status: "failed" }
-          writeUnconfirmed(unconfirmedKey, failed)
-          setUnconfirmed(failed)
-        }
-        if (disposed) return
-        if (draftVersion === input.version) recoverAttempt(input.attempt)
-        setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
-        return
-      }
-      if (!owns()) return
-      if (disposed) return
-      const unknownDetail = detail && detail !== t("reader.sendUnknown") ? detail : undefined
-      setSendError(unknownDetail ? `${t("reader.sendUnknown")} ${unknownDetail}` : t("reader.sendUnknown"))
+      settleSendError(input, postAccepted, error)
     }
   }
 
@@ -1748,6 +1759,7 @@ export function SessionReader(props: SessionReaderProps) {
     selection: SendSelection
     version: number
     interrupt: boolean
+    persisted: boolean
   }) {
     const errorBaseline = feed.lastError?.id
     let postAccepted = false
@@ -1797,27 +1809,8 @@ export function SessionReader(props: SessionReaderProps) {
         clearUnconfirmed(input.attempt)
         return
       }
-      const status = responseStatus(error)
       const fresh = !input.interrupt && feed.lastError && feed.lastError.id !== errorBaseline ? feed.lastError.message : undefined
-      const detail = fresh ?? errorDetail(error)
-      if (!postAccepted && status !== undefined && status >= 400 && status < 500 && status !== 408) {
-        // POST 明确被拒才标未发；204 之后的 GET 失败不能证明后台没有在执行。
-        const stored = readUnconfirmed(unconfirmedKey, props.directory)
-        if (stored?.messageID === input.attempt.messageID && stored.partID === input.attempt.partID) {
-          const failed: UnconfirmedSend = { ...stored, status: "failed" }
-          writeUnconfirmed(unconfirmedKey, failed)
-          setUnconfirmed(failed)
-        }
-        // 后台旧 reader 的失败不写回新草稿；只有本实例、没有新稿时才取回。
-        if (disposed) return
-        if (draftVersion === input.version) recoverAttempt(input.attempt)
-        setSendError(detail ? `${t("reader.sendError")} ${detail}` : t("reader.sendError"))
-        return
-      }
-      // transport / 5xx / 服务端事件：送达不确定，保留 pending 槽，不自动重发。
-      if (disposed) return
-      const unknownDetail = detail && detail !== t("reader.sendUnknown") ? detail : undefined
-      setSendError(unknownDetail ? `${t("reader.sendUnknown")} ${unknownDetail}` : t("reader.sendUnknown"))
+      settleSendError(input, postAccepted, error, fresh)
     }
   }
 
@@ -2136,7 +2129,7 @@ export function SessionReader(props: SessionReaderProps) {
     try {
       if (props.draft)
         await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend, persisted })
-      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt })
+      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt, persisted })
     } finally {
       inFlight = false
       setInterrupting(false)

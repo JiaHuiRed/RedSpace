@@ -18,7 +18,7 @@ const delta = (partID: string, text: string) =>
   }) as unknown as Event
 
 const status = (sessionID: string) =>
-  ({ type: "session.status", properties: { sessionID } }) as unknown as Event
+  ({ type: "session.status", properties: { sessionID, status: { type: "busy" } } }) as Event
 
 describe("processBatch（B0.1 真值计数）", () => {
   test("disabled diagnostics preserve snapshot filtering and event order across flushes", () => {

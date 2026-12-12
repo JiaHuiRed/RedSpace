@@ -1390,11 +1390,7 @@ export const defaultLayer = Layer.suspend(() =>
 // 也不作压缩边界（planAutomatic 的 latestUser 同口径），数窗口时同样排除。
 function evictionScope(messages: MessageV2.WithParts[]) {
   return messages.filter(
-    (message) =>
-      !(
-        message.info.role === "user" &&
-        (message.info.delivery === "queued" || message.info.delivery === "pending_steer")
-      ),
+    (message) => !(message.info.role === "user" && MessageV2.isPendingDelivery(message.info.delivery)),
   )
 }
 // 261014 Red 手动压缩不是结束当前任务；已完成/报错的轮次仍保持空闲。

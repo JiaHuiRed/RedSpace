@@ -2882,14 +2882,16 @@ it.instance("pending steer stays editable and cancellable until promotion, then 
 
 it.instance("busy steer lands as pending_steer and reaches the model only after promotion", () =>
   Effect.gen(function* () {
-    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), busy_enter: "steer" }))
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Busy steer pending" })
     const file = path.join(dir, "busy-steer.txt")
     yield* writeText(file, "evidence")
     const held = defer<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => held.resolve()))
     yield* llm.push(reply().wait(held.promise).tool("read", { filePath: file }).item())
+    yield* llm.tool("todoread", {})
     yield* llm.text("final answer after steer")
 
     const run = yield* prompt
@@ -2903,7 +2905,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
 
     // runner busy：引导落 pending_steer（可编辑的待消费形态）
     const steerID = MessageID.ascending()
-    yield* prompt
+    const steer = yield* prompt
       .prompt({
         sessionID: chat.id,
         messageID: steerID,
@@ -2930,9 +2932,21 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
 
     held.resolve()
     yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))
-    // 旧轮退出后提交方重跑 loop，首步 promote 把引导转 steer 注入
+    yield* Fiber.join(steer).pipe(Effect.timeout("10 seconds"))
     const hits = yield* llm.hits
-    expect(JSON.stringify(hits.at(-1)!.body)).toContain("steer mid-turn")
+    expect(hits).toHaveLength(3)
+    const first = wireBody(hits[0]).messages
+    const promoted = wireBody(hits[1]).messages
+    const next = wireBody(hits[2]).messages
+    const reminder =
+      "<system-reminder>\nThe user sent the following message:\nsteer mid-turn\n\nPlease address this message and continue with your tasks.\n</system-reminder>"
+    expect(promoted.slice(0, first.length)).toEqual(first)
+    expect(promoted.slice(first.length).map((message) => message.role)).toEqual(["assistant", "tool", "user", "user"])
+    expect(userMessageCount({ messages: promoted.slice(-2, -1) }, "steer mid-turn")).toBe(1)
+    expect(userMessageCount({ messages: promoted.slice(-1) }, reminder)).toBe(1)
+    expect(next.slice(0, promoted.length - 1)).toEqual(promoted.slice(0, -1))
+    expect(userMessageCount(hits[2].body, "steer mid-turn")).toBe(1)
+    expect(JSON.stringify(next)).not.toContain("The user sent the following message:")
     expect(userDelivery(yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }))).toBe("delivered")
   }),
 )

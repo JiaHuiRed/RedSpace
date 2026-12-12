@@ -50,7 +50,7 @@ const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 
 export type SessionFeedStatus = "loading" | "ready" | "error"
 export type SessionFeedRow = { info: Message; parts: Part[] }
-// session.error 不挂消息行，单独保留最后一条；阅读器与发送确认都靠它看到真实失败。
+// session.error 是当前执行的临时提示，历史失败仍由对应的消息行展示。
 export type SessionFeedError = { id: string; message: string }
 
 // 视口读取意图的最小投影：following=true 表示用户还贴着尾部（可以丢最旧边），
@@ -192,6 +192,7 @@ export function createSessionFeed(
   let cacheValid = false
   let deleted = false
   let initialWindow = true
+  let busySince: number | undefined
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let olderPromise: Promise<void> | undefined
   let catchUpRun: { controller: AbortController } | undefined
@@ -394,6 +395,12 @@ export function createSessionFeed(
       case "message.updated": {
         const { info } = payload.properties
         if (info.sessionID !== sessionID) return
+        // 重连可能漏掉 busy。仅新开且在窗口末尾之后的回复能替代上轮提示，
+        // 旧消息收尾、历史补拉和正在流式更新的同一条消息都不能抹掉新错误。
+        if (state.lastError && !state.newer && info.role === "assistant" && !info.error && !info.time.completed) {
+          const tail = state.rows.at(-1)?.info
+          if (!tail || (info.id !== tail.id && compareTime(info, tail) > 0)) setState("lastError", undefined)
+        }
         removedMessages.delete(info.id)
         touchMessage(info.id)
         upsertMessage(cleanMessage(info))
@@ -464,6 +471,15 @@ export function createSessionFeed(
             ;(part as Record<string, unknown>)[props.field] = value + props.delta
           }),
         )
+        return
+      }
+      case "session.status": {
+        if (payload.properties.sessionID !== sessionID) return
+        const status = payload.properties.status
+        // 同次请求的准备、上传、等待响应共用 since；旧服务无 since 时按状态切换判断。
+        const since = status.type === "busy" ? (status.since ?? 0) : undefined
+        if (since !== undefined && since !== busySince && state.lastError) setState("lastError", undefined)
+        busySince = since
         return
       }
       case "session.error": {

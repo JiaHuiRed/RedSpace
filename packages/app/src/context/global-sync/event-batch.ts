@@ -19,7 +19,14 @@ export function createEventBatch() {
   const snapshotAt = new Map<string, number>()
 
   const key = (directory: string, payload: Event) => {
-    if (payload.type === "session.status") return `${epoch}:session.status:${directory}:${payload.properties.sessionID}`
+    if (payload.type === "session.status" || payload.type === "session.error") {
+      const k = `${epoch}:session.status:${directory}:${payload.properties.sessionID}`
+      // Only merge busy phases within a run. Moving its start past an error erases that
+      // error; dropping idle/retry also hides a new run on servers without `since`.
+      if (payload.type === "session.status" && payload.properties.status.type === "busy") return k
+      coalesced.delete(k)
+      return
+    }
     if (payload.type === "lsp.updated") return `${epoch}:lsp.updated:${directory}`
     if (payload.type === "message.part.updated") {
       const part = payload.properties.part

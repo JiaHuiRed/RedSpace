@@ -1703,7 +1703,7 @@ export const layer = Layer.effect(
             (m) =>
               m.info.role !== "user" ||
               m.info.id === ownedQueuedMessageID ||
-              (m.info.delivery !== "queued" && m.info.delivery !== "pending_steer"),
+              !MessageV2.isPendingDelivery(m.info.delivery),
           ),
         )
         // A claimed turn is logically newer than the compaction trigger even when its timestamp is older.
@@ -2219,19 +2219,11 @@ export const layer = Layer.effect(
           if (busyEnter === "steer" && step > 1) {
             const parts: string[] = []
             for (const m of msgs) {
-              if (
-                !isUserTurn(m.info, m.parts) ||
-                m.info.delivery === "queued" ||
-                // 261031 Red 未领取的引导不进 reminder；promote 转 steer 后下一轮收集。
-                m.info.delivery === "pending_steer" ||
-                MessageV2.compareTime(m.info, turnStartUserID) <= 0
-              )
-                continue
-              if (busyEnter !== "steer" && m.info.delivery !== "steer") continue
-              if (remindedUserIDs.has(m.info.id)) continue
+              // 待领引导在 promote 转为 steer 后才参与提醒。
+              if (!MessageV2.shouldRemindUserInput(m, turnStartUserID, remindedUserIDs)) continue
               const text = m.parts
-                .filter((p) => p.type === "text" && !p.ignored && !p.synthetic)
-                .map((p) => (p.type === "text" ? p.text : ""))
+                .filter((p): p is MessageV2.TextPart => p.type === "text" && !p.ignored && !p.synthetic)
+                .map((p) => p.text)
                 .filter((t) => t.trim())
               if (text.length === 0) continue
               parts.push(...text)
@@ -2325,24 +2317,10 @@ export const layer = Layer.effect(
             ? yield* companions.contextRevision(stepSettings.session.companionID!).pipe(Effect.orDie)
             : undefined
           const refreshCompanion = personalChat && cachedSystem?.companionRevision !== companionRevision
-          // 260814 Red queue 模式：本轮中途新到的 user 消息对模型隐藏（只从模型可见消息里
-          // 滤掉整条，不动 msgs 本体——compaction/reminder/msgPin 仍按全量算），留到轮末
-          // 续跑边界作为新轮输入。steer 模式恒等于 msgs。
-          const turnStart = turnStartUserID
-          const visibleMsgs = msgs.filter((m) => {
-            if (!isUserTurn(m.info, m.parts)) return true
-            if (m.info.delivery === "queued") return m.info.id === ownedQueuedMessageID
-            // 261031 Red 引导未领取（pending_steer）对模型隐藏，防止 promote 后、投影读取前
-            // 落库的窗口竞态把未领取内容漏进模型历史；领取转 steer 后按 steer 放行。
-            if (m.info.delivery === "pending_steer") return false
-            return (
-              m.info.delivery === "steer" ||
-              m.info.delivery === "delivered" ||
-              busyEnter !== "queue" ||
-              turnStart === undefined ||
-              MessageV2.compareTime(m.info, turnStart) <= 0
-            )
-          })
+          // 只过滤模型历史，不改 msgs 本体。待领引导可能在 promote 和读投影之间落库；
+          // 在这里仍需过滤，直到下一步 promote。
+          const visibility = { busyEnter, ownedQueuedMessageID, turnStart: turnStartUserID }
+          const visibleMsgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
           const modelHistory = omitHistoryReferences ? withoutMessageReferences(visibleMsgs) : visibleMsgs
           const soulID = _caches.souls.has(sessionID)
             ? undefined

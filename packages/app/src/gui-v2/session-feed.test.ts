@@ -1587,6 +1587,55 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  test("a new run retires a prior abort, not the current run's error or the failed message", async () => {
+    const sessionID = "ses_feed"
+    const error = { name: "MessageAbortedError", data: { message: "Aborted" } } as const
+    const previous = { ...message(sessionID, "msg_1", "assistant", 100), error }
+    const harness = setup({ messages: async () => page([{ info: previous, parts: [] }]) })
+    const push = (item: Event) => harness.stream()!.push("/gui-v2/session-feed", item)
+    const status = (id: string, status: object) => event({ type: "session.status", properties: { sessionID: id, status } })
+    try {
+      await waitFor(() => harness.feed.status === "ready" && !!harness.stream())
+      push(event({ id: "evt_abort", type: "session.error", properties: { sessionID, error } }))
+      push(status(sessionID, { type: "idle" }))
+      push(status("ses_other", { type: "busy", since: 200 }))
+      await waitFor(() => harness.feed.lastError?.id === "evt_abort")
+      push(status(sessionID, { type: "busy", since: 200 }))
+      await flushTick()
+      expect(harness.feed.lastError).toBeUndefined()
+      expect(harness.feed.rows[0]!.info).toMatchObject({ error })
+
+      push(sessionError("evt_new", sessionID, "new failure"))
+      push(status(sessionID, { type: "busy", since: 200, phase: "awaiting" }))
+      push(messageUpdated(previous))
+      await flushTick()
+      expect(harness.feed.lastError?.message).toBe("new failure")
+      // The start event may have been missed on a reconnect; a new live reply is sufficient.
+      push(messageUpdated(message(sessionID, "msg_2", "assistant", 300)))
+      await flushTick()
+      expect(harness.feed.lastError).toBeUndefined()
+
+      // A single SSE flush can contain the start, a failure and another phase of the same run.
+      push(status(sessionID, { type: "busy", since: 400, phase: "preparing" }))
+      push(sessionError("evt_current", sessionID, "current failure"))
+      push(status(sessionID, { type: "busy", since: 400, phase: "awaiting" }))
+      await flushTick()
+      expect(harness.feed.lastError?.id).toBe("evt_current")
+
+      // Older servers without since still signal a run boundary via idle.
+      push(status(sessionID, { type: "busy" }))
+      push(sessionError("evt_legacy", sessionID, "legacy failure"))
+      await flushTick()
+      expect(harness.feed.lastError?.id).toBe("evt_legacy")
+      push(status(sessionID, { type: "idle" }))
+      push(status(sessionID, { type: "busy" }))
+      await flushTick()
+      expect(harness.feed.lastError).toBeUndefined()
+    } finally {
+      harness.dispose()
+    }
+  })
+
   describe("loadAround", () => {
     const historyOf = (count: number) =>
       Array.from({ length: count }, (_, index) => ({

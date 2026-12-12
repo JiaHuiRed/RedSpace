@@ -123,6 +123,34 @@ function unfinishedAssistantInfo(id: string, parentID: string) {
   return info
 }
 
+test("turn history and reminders distinguish pending, owned, and visible messages", () => {
+  const turnStart = userInfo("msg_1")
+  const entries: Record<string, MessageV2.WithParts> = {
+    opening: { info: turnStart, parts: [] },
+    plain: { info: userInfo("msg_2"), parts: [] },
+    queued: { info: { ...userInfo("msg_3"), delivery: "queued" }, parts: [] },
+    pending: { info: { ...userInfo("msg_4"), delivery: "pending_steer" }, parts: [] },
+    steer: { info: { ...userInfo("msg_5"), delivery: "steer" }, parts: [] },
+    delivered: { info: { ...userInfo("msg_6"), delivery: "delivered" }, parts: [] },
+    receipt: {
+      info: userInfo("msg_7"),
+      parts: [{ ...basePart("msg_7", "1"), type: "text", text: "task steer", metadata: { task_steer_record: {} } }],
+    },
+    assistant: { info: assistantInfo("msg_8", turnStart.id), parts: [] },
+  }
+  const selected = (accept: (message: MessageV2.WithParts) => boolean) =>
+    Object.keys(entries).filter((key) => accept(entries[key]))
+  expect(selected((m) => MessageV2.isVisibleInTurn(m, { busyEnter: "steer", turnStart }))).toEqual([
+    "opening", "plain", "steer", "delivered", "receipt", "assistant",
+  ])
+  const ownedQueuedMessageID = entries.queued.info.id
+  expect(selected((m) => MessageV2.isVisibleInTurn(m, { busyEnter: "queue", turnStart, ownedQueuedMessageID }))).toEqual([
+    "opening", "queued", "steer", "delivered", "receipt", "assistant",
+  ])
+  const reminded = new Set([entries.steer.info.id])
+  expect(selected((m) => MessageV2.shouldRemindUserInput(m, turnStart, reminded))).toEqual(["plain", "delivered"])
+})
+
 describe("session.message-v2 stored parts", () => {
   test("stores an edit patch once and restores both public metadata fields", () => {
     const patch = "UNIQUE-EDIT-PATCH-CONTENT"

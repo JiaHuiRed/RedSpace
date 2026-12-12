@@ -1269,6 +1269,27 @@ test("a rejected receipt lookup after a successful POST is unknown, not a reject
   }
 })
 
+for (const status of [408, 409]) {
+  test(`HTTP ${status} before acceptance ${status === 408 ? "keeps pending" : "restores the draft"} without retry`, async () => {
+    resetReaderStorage()
+    const { client, prompts } = sendClient({
+      prompt: () => Promise.reject(new Error("send failed", { cause: { status } })),
+      lookup: () => undefined,
+    })
+    const view = await mount(fakeFeed({ rows }), client)
+    try {
+      typeDraft(view.root, "original")
+      sendButton(view.root).click()
+      await waitFor(() => !!view.root.querySelector('[data-slot="send-error"]'), "send settled")
+      expect(draftField(view.root).value).toBe(status === 408 ? "" : "original")
+      expect(!!view.root.querySelector('[data-slot="unconfirmed"]')).toBe(status === 408)
+      expect(prompts).toHaveLength(1)
+    } finally {
+      view.dispose()
+    }
+  })
+}
+
 test("a 4xx rejection restores the original only into an empty draft", async () => {
   resetReaderStorage()
   const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
@@ -1939,7 +1960,7 @@ function makeDraftClient(handlers: {
   ) => Session | undefined | Promise<Session | undefined>
   get?: (sessionID: string) => Session | undefined | Promise<Session | undefined>
   prompt?: (payload: PromptPayload) => unknown | Promise<unknown>
-  lookup?: (messageID: string) => DraftLookup | Promise<DraftLookup>
+  lookup?: (messageID: string, directory: string) => DraftLookup | Promise<DraftLookup>
   providers?: () => { data: { providers: unknown[] } }
   souls?: () => { data: unknown[] }
   companions?: () => { data: unknown[] }
@@ -1977,8 +1998,8 @@ function makeDraftClient(handlers: {
         prompts.push(payload)
         return handlers.prompt?.(payload)
       },
-      message: async (params: { messageID: string }) => {
-        const found = await handlers.lookup?.(params.messageID)
+      message: async (params: { messageID: string; directory: string }) => {
+        const found = await handlers.lookup?.(params.messageID, params.directory)
         return found ? { data: found } : { response: { status: 404 } }
       },
     },
@@ -2158,6 +2179,61 @@ test("a first send that asks for a new worktree creates it once and starts the s
     expect(view.created[0]?.directory).toBe(worktreeDirectory)
     // 确认后整桶清空，下次新建不会复用这个工作树。
     expect(localStorage.getItem(newDraftWorktreeKey(draftBucket()))).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("a remounted draft looks up the receipt in the prepared worktree without resending", async () => {
+  resetDraftBucket()
+  const directory = `${draftDirectory}-wt`
+  let sent: PromptPayload | undefined
+  const draft = makeDraftClient({
+    worktree: () => ({ data: { directory } }),
+    create: (payload) => ({ ...makeDraftSession("ses_wt", payload), directory }),
+    prompt: (payload) => {
+      sent = payload
+      throw new Error("offline")
+    },
+  })
+  const first = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(first.root, "lost receipt")
+    sendButton(first.root).click()
+    await waitFor(() => !!first.root.querySelector('[data-slot="send-error"]'), "pending")
+  } finally {
+    first.dispose()
+  }
+  const resumed = makeDraftClient({
+    lookup: (_, path) => path === directory ? storedDraftUser(sent!) : undefined,
+  })
+  const second = await mountDraft(resumed.client, { createWorktree: true })
+  try {
+    await waitFor(() => second.created.length === 1, "receipt recovered")
+    expect(resumed.prompts).toHaveLength(0)
+  } finally {
+    second.dispose()
+  }
+})
+
+test("a late worktree result cannot overwrite a replacement or create a session after discard", async () => {
+  resetDraftBucket()
+  const key = newDraftWorktreeKey(draftBucket())
+  const draft = makeDraftClient({
+    worktree: () => {
+      localStorage.removeItem(newDraftAttemptKey(draftBucket()))
+      localStorage.setItem(key, `${draftDirectory}-new`)
+      return { data: { directory: `${draftDirectory}-old` } }
+    },
+  })
+  const view = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(view.root, "discarded")
+    sendButton(view.root).click()
+    await waitFor(() => draft.worktrees.length === 1, "worktree requested")
+    await sleep(0)
+    expect(localStorage.getItem(key)).toBe(`${draftDirectory}-new`)
+    expect(draft.creates).toHaveLength(0)
   } finally {
     view.dispose()
   }

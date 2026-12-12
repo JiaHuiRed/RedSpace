@@ -887,10 +887,7 @@ export const layer: Layer.Layer<
       if (queuedReservations.get(input.sessionID) === input.messageID)
         return yield* new QueuedMessageConflict({ messageID: input.messageID })
       const message = yield* MessageV2.get(input)
-      if (
-        message.info.role !== "user" ||
-        (message.info.delivery !== "queued" && message.info.delivery !== "pending_steer")
-      )
+      if (message.info.role !== "user" || !MessageV2.isPendingDelivery(message.info.delivery))
         return yield* new QueuedMessageConflict({ messageID: input.messageID })
       return message
     })
@@ -1419,11 +1416,11 @@ export const layer: Layer.Layer<
     const appendMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>
       appendLock(msg.sessionID)(
         Effect.gen(function* () {
-          const delivery = (msg as { delivery?: string }).delivery
+          const delivery = (msg as Pick<MessageV2.User, "delivery">).delivery
           // queued/pending_steer 提交时不接线（见 wireToChainTail 注释），
           // claim/promote 在回合边界接线。assistant 不碰 parentID（触发 user
           // 语义归调用方），只接 selectedChildID 链。
-          if (delivery !== "queued" && delivery !== "pending_steer") {
+          if (!MessageV2.isPendingDelivery(delivery)) {
             // 261114 Red 写序修正：旧实现先接线后落库——parentID 的 json_set 打在
             //   尚未落库的行上（0 行生效），新 user 落库即缺树父（selectVersion
             //   会把它误认成根版本），且「链尾 sel 已指向新消息、新消息未落库」
