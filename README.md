@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.1.6/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.1.7/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -43,6 +43,8 @@ bun install
 ## 🖥 桌面工作台
 
 桌面默认打开 V2 工作台：首页直接开始第一句话，能看用量和需要处理的会话；网页产物、子任务和上下文在对话右侧打开，可以并排看文件树和改动。V1 界面已在 1.1.2 退役。
+
+在「设置 → 工程 → [子代理模型档位](docs/notes/implemented/subagent-model-tiers.md)」里，可以给 `explore` 和 `execute` 各配轻量、更强两档模型，分别设置推理强度。主代理按任务选档，续跑时沿用上次的模型和强度。
 
 <p align="center">
   <img src="docs/assets/screenshot.png" width="760" alt="V2 工作台：左侧导航与项目目录、中间输入区、右侧用量看板">

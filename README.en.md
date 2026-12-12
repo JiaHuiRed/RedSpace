@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.1.6/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.1.7/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
@@ -43,6 +43,8 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 ## 🖥 Desktop workbench
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
+
+In Settings → Engineering → [Subagent model tiers](docs/notes/implemented/subagent-model-tiers.md), choose a Light and a Strong model for each of `explore` and `execute`, with separate reasoning effort for each tier. The main agent picks a tier for each task. Resumed tasks keep their previous model and effort.
 
 <p align="center">
   <img src="docs/assets/screenshot.png" width="760" alt="V2 workbench with navigation and project folders, the composer, and the usage dashboard">
