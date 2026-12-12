@@ -49,8 +49,7 @@ const en = {
   "context.hint": "Click to inspect metrics or compact after confirmation.",
   "context.note": "First token and decode rate come from the latest completed model request.",
   "context.compact": "Compact context…",
-  "context.compactBody":
-    "Compaction summarizes the conversation and shrinks the context window. Existing messages and cumulative usage are not deleted or reset.",
+  "context.compactBody": "Compaction summarizes the conversation to shorten the current context.",
   "context.confirm": "Confirm compaction",
   "context.cancel": "Cancel",
   "context.compacting": "Compacting…",
@@ -179,7 +178,7 @@ const zh: Record<ReaderInsightsKey, string> = {
   "context.hint": "点击查看指标，压缩前会再次确认。",
   "context.note": "首字与解码速度来自最近一次已完成的模型请求。",
   "context.compact": "压缩上下文…",
-  "context.compactBody": "压缩会生成摘要并缩小上下文窗口。已有消息和累计用量不会删除，也不会重置。",
+  "context.compactBody": "压缩会生成摘要，缩短当前上下文。",
   "context.confirm": "确认压缩",
   "context.cancel": "取消",
   "context.compacting": "正在压缩…",
@@ -306,8 +305,7 @@ const ja: Record<ReaderInsightsKey, string> = {
   "context.hint": "クリックで指標を確認。圧縮は確認後に行います。",
   "context.note": "初回トークンとデコード速度は最後に完了したモデルリクエストの値です。",
   "context.compact": "コンテキストを圧縮…",
-  "context.compactBody":
-    "圧縮は会話を要約し、コンテキストウィンドウを小さくします。既存のメッセージと累計使用量は削除もリセットもされません。",
+  "context.compactBody": "会話を要約して、現在のコンテキストを短くします。",
   "context.confirm": "圧縮を確認",
   "context.cancel": "キャンセル",
   "context.compacting": "圧縮中…",

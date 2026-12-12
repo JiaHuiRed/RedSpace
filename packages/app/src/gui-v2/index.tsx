@@ -13,6 +13,7 @@ import {
   writeDraftText,
 } from "./session-draft"
 import { Icon } from "@redcode-ai/ui/icon"
+import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
 import {
   batch,
   createEffect,
@@ -30,6 +31,7 @@ import {
   type JSX,
 } from "solid-js"
 import { createEventSource } from "./session-event-source"
+import { createWorkspacePet, WorkspacePetContext } from "./workspace-pet"
 import { createStore } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
@@ -131,6 +133,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   notifyReminder?: (title: string, text: string, open: () => void) => Promise<boolean>
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
+  desktopPet?: DesktopPetBridge
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
   browseServer?: boolean
@@ -888,6 +891,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const sdk = client()
     if (sdk) return createEventSource(sdk, () => props.networkGeneration)
   })
+  const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, () => {
+    const id = route().sessionID
+    return isNewSessionRoute(id) ? undefined : id
+  })
   const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
@@ -1129,6 +1136,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })
 
   return (
+    <WorkspacePetContext.Provider value={pet}>
     <IslandClipboardContext.Provider value={clipboard()}>
     <ReaderReflow.Provider
       value={(hold) => {
@@ -1527,6 +1535,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       </div>
     </ReaderReflow.Provider>
     </IslandClipboardContext.Provider>
+    </WorkspacePetContext.Provider>
   )
 }
 

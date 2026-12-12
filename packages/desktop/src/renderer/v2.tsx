@@ -281,6 +281,7 @@ function App() {
           subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
           chooseDirectory={chooseDirectory}
           openProjectDirectory={active()?.type === "http" ? undefined : window.api.openPath}
+          desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}
           writeAttachment={(directory, filename, data) => window.api.writeAttachment(directory, filename, data)}
