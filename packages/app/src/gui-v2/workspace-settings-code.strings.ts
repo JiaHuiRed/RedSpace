@@ -8,7 +8,9 @@ import { guiV2Locale } from "./strings"
 
 const en = {
   "tiers.title": "Subagent model tiers",
-  "tiers.hint": "Set a model for each tier. The parent agent can choose a tier for each new task.",
+  "tiers.hint": "Choose models and reasoning effort, then save each role separately. New tasks use Light unless specified.",
+  "tiers.search": "Search models or providers",
+  "tiers.unsaved": "Unsaved",
   "tiers.light": "Light",
   "tiers.strong": "Strong",
   "tiers.choose": "Select a model",
@@ -43,7 +45,9 @@ export type SettingsCodeKey = keyof typeof en
 
 const zh: Record<SettingsCodeKey, string> = {
   "tiers.title": "子代理模型档位",
-  "tiers.hint": "为两档各选一个模型。主代理按任务择档，未指定时用轻量档。",
+  "tiers.hint": "为每档选择模型和推理强度，按角色分别保存。新任务未指定时使用轻量档。",
+  "tiers.search": "搜索模型或供应商",
+  "tiers.unsaved": "未保存",
   "tiers.light": "轻量",
   "tiers.strong": "更强",
   "tiers.choose": "选择模型",
@@ -76,7 +80,9 @@ const zh: Record<SettingsCodeKey, string> = {
 
 const ja: Record<SettingsCodeKey, string> = {
   "tiers.title": "サブエージェントのモデル",
-  "tiers.hint": "各段階のモデルを選択します。親エージェントは新規タスクごとに選択できます。",
+  "tiers.hint": "モデルと推論強度を選び、役割ごとに保存します。新規タスクは指定がなければ軽量を使います。",
+  "tiers.search": "モデルやプロバイダーを検索",
+  "tiers.unsaved": "未保存",
   "tiers.light": "軽量",
   "tiers.strong": "高性能",
   "tiers.choose": "モデルを選択",

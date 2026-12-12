@@ -278,12 +278,37 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await expect(search).toBeFocused()
 })
 
-test("subagent light and strong models are saved as a pair and can be reset", async ({ page }) => {
+test("agent descriptions stay inside their own rows at large text sizes and narrow widths", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route((url) => url.port === PORT && url.pathname === "/agent", (route) => json(route, [
+    { name: "execute", mode: "subagent", description: "实现与修复子代理。".repeat(10) },
+    { name: "explore", mode: "subagent", description: "Read-only investigator for FIND, DESIGN, and REVIEW. ".repeat(6) },
+    { name: "plan", mode: "primary", description: "Plan mode. Disallows all edit tools." },
+    ...Array.from({ length: 6 }, (_, i) => ({ name: `agent-${i}`, mode: "subagent" })),
+  ]))
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const group = page.locator('[data-group="agents"] .gui-v2-settings-rows')
+  await expect(group.locator("[data-agent]")).toHaveCount(9)
+  await group.evaluate((el) => el.style.setProperty("--gui-v2-font-scale", "1.5"))
+  for (const width of [1280, 600, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(await group.evaluate((el) => [...el.children].every((row) => {
+      const rect = row.getBoundingClientRect()
+      const copy = row.querySelector(".gui-v2-settings-row-copy")!.getBoundingClientRect()
+      return copy.top >= rect.top && copy.bottom <= rect.bottom && row.scrollWidth <= row.clientWidth + 1
+    }))).toBe(true)
+  }
+})
+
+test("subagent tiers share the composer picker, save effort per model and reset", async ({ page }) => {
   const provider = structuredClone(fixture.provider)
   const models = provider.all[0]!.models
   const original = models["claude-opus-4-6"]!
-  models.luna = { ...original, id: "luna", name: "Luna" }
-  models.terra = { ...original, id: "terra", name: "Terra" }
+  models.luna = { ...original, id: "luna", name: "Luna", variants: {} }
+  models.terra = { ...original, id: "terra", name: "Terra", variants: { low: {}, high: {} } }
+  for (const key of ["small", "medium", "large"]) models[key] = { ...original, id: key, name: key }
   const id = provider.all[0]!.id
   const calls: unknown[] = []
   let config: object = {}
@@ -299,27 +324,52 @@ test("subagent light and strong models are saved as a pair and can be reset", as
   await page.locator('[data-action="open-settings"]').click()
   await page.locator('[data-section="code"]').click()
   const panel = page.locator('[data-group="subagent-model-tiers"]')
-  const light = panel.locator('[data-subagent-tier="execute-light"] select')
-  const strong = panel.locator('[data-subagent-tier="execute-strong"] select')
+  const light = panel.locator('[data-subagent-tier="execute-light"]')
+  const strong = panel.locator('[data-subagent-tier="execute-strong"]')
+  const picker = panel.locator('[data-component="model-effort-picker"]')
   const save = panel.locator('[data-action="save-subagent-models-execute"]')
   const hint = panel.locator('[data-tier-role="execute"] .gui-v2-settings-row-hint')
   await expect(save).toBeDisabled()
-  await light.selectOption(`${id}/luna`)
+  await light.click()
+  await picker.locator('[data-model-id="luna"]').click()
+  await expect(picker).toHaveCount(0)
   await expect(save).toBeDisabled()
-  await strong.selectOption(`${id}/luna`)
+  await strong.click()
+  await picker.locator('[data-model-id="luna"]').click()
   await expect(save).toBeDisabled()
   await expect(hint).toBeVisible()
-  await strong.selectOption(`${id}/terra`)
+  await strong.click()
+  const search = picker.getByRole("searchbox")
+  await expect(search).toBeFocused()
+  await search.fill("terRA")
+  await expect(picker.locator("[data-model-id]")).toHaveCount(1)
+  await search.press("Enter")
+  await picker.locator('[data-slot="effort-slider-v2-thumb"]').press("End")
+  await expect(strong).toContainText("high")
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(strong).toBeFocused()
   await expect(hint).toContainText(/provider|供应商|プロバイダー/)
+  expect(calls).toHaveLength(0)
   await save.click()
   await expect(save).toBeDisabled()
-  await expect(light).toHaveValue(`${id}/luna`)
-  await expect(strong).toHaveValue(`${id}/terra`)
-  expect(calls[0]).toEqual({ subagent_models: { execute: { light: `${id}/luna`, strong: `${id}/terra` } } })
+  await expect(light).toContainText("Luna")
+  await expect(strong).toContainText("high")
+  expect(calls[0]).toEqual({ subagent_models: { execute: { light: `${id}/luna`, strong: `${id}/terra`, strong_variant: "high" } } })
+  await page.setViewportSize({ width: 390, height: 680 })
+  await panel.evaluate((el) => el.style.setProperty("--gui-v2-font-scale", "1.5"))
+  await strong.click()
+  await expect(picker.locator(".e-value")).toHaveText("high")
+  await expect(panel.locator(".tier-popover:popover-open")).toBeInViewport({ ratio: 1 })
+  await picker.locator('[data-action="reset-effort"]').click()
+  await page.keyboard.press("Escape")
+  await save.click()
+  await expect(save).toBeDisabled()
+  expect(calls[1]).toEqual({ subagent_models: { execute: { light: `${id}/luna`, strong: `${id}/terra`, strong_variant: "default" } } })
   await panel.locator('[data-action="reset-subagent-models-execute"]').click()
-  expect(calls[1]).toEqual({ subagent_models: { execute: "inherit" } })
-  await expect(light).toHaveValue("")
-  await expect(strong).toHaveValue("")
+  await expect(light).not.toContainText("Luna")
+  await expect(strong).not.toContainText("Terra")
+  expect(calls[2]).toEqual({ subagent_models: { execute: "inherit" } })
   await expect(hint).toHaveCount(0)
 })
 
@@ -328,7 +378,7 @@ test("tier settings use connected visible models and retain unavailable saved ID
   const current = provider.all[0]!
   const model = current.models["claude-opus-4-6"]!
   const saved = { light: "offline/light", strong: `${current.id}/claude-opus-4-6` }
-  const other = { ...current, id: "other", models: { "org/luna": { ...model, id: "org/luna" } } }
+  const other = { ...current, id: "other", name: "Other", models: { "org/luna": { ...model, id: "org/luna", name: "Luna", variants: {} } } }
   await mockRedCodeServer(page, { ...fixture, provider, pageMessages })
   await page.route((url) => url.port === PORT && url.pathname === "/global/config", (route) =>
     json(route, { subagent_models: { explore: saved } }),
@@ -346,16 +396,25 @@ test("tier settings use connected visible models and retain unavailable saved ID
   )
   await page.locator('[data-section="code"]').click()
   const panel = page.locator('[data-group="subagent-model-tiers"]')
-  const light = panel.locator('[data-subagent-tier="explore-light"] select')
-  const strong = panel.locator('[data-subagent-tier="explore-strong"] select')
+  const light = panel.locator('[data-subagent-tier="explore-light"]')
+  const strong = panel.locator('[data-subagent-tier="explore-strong"]')
+  const picker = panel.locator('[data-component="model-effort-picker"]')
   const save = panel.locator('[data-action="save-subagent-models-explore"]')
   await expect(light).toBeEnabled()
-  await expect(light).toHaveValue(saved.light)
-  await expect(light.locator("option:checked")).toBeDisabled()
-  await expect(strong).toHaveValue(saved.strong)
-  await expect(panel.locator('option[value$="/hidden"]')).toHaveCount(0)
+  await expect(light).toContainText(saved.light)
+  await expect(strong).toContainText(model.name)
   await expect(save).toBeDisabled()
-  await light.selectOption("other/org/luna")
+  await light.click()
+  await expect(picker.locator('[data-model-id="hidden"]')).toHaveCount(0)
+  await picker.getByRole("searchbox").fill("other org/luna")
+  await expect(picker.locator("[data-model-id]")).toHaveCount(1)
+  await page.keyboard.press("Escape")
+  await picker.locator(".mep-provider-row").click()
+  await expect(picker.locator('[data-action="manage-models"], [data-action="connect-provider"]')).toHaveCount(0)
+  await picker.locator('.mep-fly-row[data-provider-id="other"]').click()
+  await expect(light).toContainText(saved.light)
+  await picker.locator('[data-model-id="org/luna"]').click()
+  await expect(light).toContainText("Luna")
   await expect(save).toBeEnabled()
   await expect(panel.locator('[data-tier-role="explore"] .gui-v2-settings-row-hint')).toHaveCount(0)
 })

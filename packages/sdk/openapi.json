@@ -21702,6 +21702,14 @@
                       "strong": {
                         "type": "string",
                         "maxLength": 128
+                      },
+                      "light_variant": {
+                        "type": "string",
+                        "description": "Model variant ID. \"default\" selects the model default; omit to keep existing agent behavior."
+                      },
+                      "strong_variant": {
+                        "type": "string",
+                        "description": "Model variant ID. \"default\" selects the model default; omit to keep existing agent behavior."
                       }
                     },
                     "required": ["light", "strong"],
@@ -21725,6 +21733,14 @@
                       "strong": {
                         "type": "string",
                         "maxLength": 128
+                      },
+                      "light_variant": {
+                        "type": "string",
+                        "description": "Model variant ID. \"default\" selects the model default; omit to keep existing agent behavior."
+                      },
+                      "strong_variant": {
+                        "type": "string",
+                        "description": "Model variant ID. \"default\" selects the model default; omit to keep existing agent behavior."
                       }
                     },
                     "required": ["light", "strong"],

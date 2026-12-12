@@ -134,10 +134,10 @@ test("an empty catalog preserves saved tiers and allows reverting to inheritance
   const { client } = fullClient({ config: { subagent_models: { execute } }, updates })
   mount(client)
   const panel = document.querySelector('[data-group="subagent-model-tiers"]')!
-  const light = panel.querySelector<HTMLSelectElement>('[data-subagent-tier="execute-light"] select')!
-  await waitFor(() => !!panel.querySelector('[role="status"]') && light.options.length === 2)
+  const light = panel.querySelector<HTMLButtonElement>('button[data-subagent-tier="execute-light"]')!
+  await waitFor(() => !!panel.querySelector('[role="status"]') && !!light.textContent?.includes(execute.light))
   expect(light.disabled).toBe(true)
-  expect(light.value).toBe(execute.light)
+  expect(light.textContent).toContain(execute.light)
   expect(panel.querySelector<HTMLButtonElement>('[data-action="save-subagent-models-execute"]')!.disabled).toBe(true)
   panel.querySelector<HTMLButtonElement>('[data-action="reset-subagent-models-execute"]')!.click()
   await waitFor(() => updates.length === 1)

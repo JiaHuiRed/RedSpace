@@ -1,0 +1,157 @@
+[data-group="subagent-model-tiers"] > .gui-v2-settings-rows > .gui-v2-settings-note {
+  padding: 12px 16px;
+}
+
+.gui-v2-settings-row.tier-role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+  min-width: 0;
+}
+.tier-role > header,
+.tier-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tier-role > header strong {
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+}
+.tier-unsaved {
+  color: var(--v2-workbench-brand);
+  font-size: var(--v2-type-meta);
+}
+.tier-actions {
+  margin-inline-start: auto;
+}
+.tier-actions .gui-v2-settings-button[data-tone="primary"]:hover {
+  background: var(--v2-text-text-base);
+  opacity: 0.88;
+}
+.tier-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr));
+  gap: 12px;
+}
+.tier-choice {
+  min-width: 0;
+}
+.tier-choice > span,
+.tier-title small {
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}
+.tier-choice > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 52px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  text-align: start;
+  color: inherit;
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  border-radius: var(--v2-radius-control);
+  border: 1px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-base);
+  cursor: pointer;
+}
+.tier-choice > button:disabled {
+  cursor: default;
+  color: var(--v2-text-text-muted);
+}
+.tier-choice > button:hover:not(:disabled),
+.tier-choice:has(:popover-open) > button {
+  border-color: var(--v2-border-border-strong);
+  background: var(--v2-background-bg-layer-02);
+}
+.tier-choice > button [data-component="provider-icon"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.tier-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.tier-title > *,
+.tier-choice > button strong,
+.tier-popover .mep-search-provider {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tier-choice > button strong {
+  font-size: var(--v2-type-meta);
+  font-weight: 600;
+  max-width: 30%;
+}
+
+/* 原生 popover 在设置 dialog 之上，不受滚动区、玻璃背景或圆角裁剪。 */
+.tier-popover {
+  --picker-width: min(360px, 100vw - 24px);
+  --picker-height: min(360px, 100dvh - 24px);
+  width: var(--picker-width);
+  padding: 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-background-bg-base);
+  box-shadow: var(--v2-elevation-floating);
+  color: var(--v2-text-text-base);
+  overflow: visible;
+}
+@supports (left: anchor(left)) {
+  .tier-popover {
+    margin: 0;
+    inset: auto;
+    left: clamp(12px, anchor(left), 100vw - var(--picker-width) - 12px);
+    top: clamp(12px, anchor(bottom) + 8px, 100dvh - var(--picker-height) - 12px);
+  }
+}
+.tier-popover [data-component="model-effort-picker"] {
+  /* 与锚点共用同一高度预算，扣掉上下内距和边框，仅模型列表滚动。 */
+  max-height: calc(var(--picker-height) - 18px);
+}
+.tier-popover .mep-flyout {
+  max-height: min(312px, 100dvh - 48px);
+}
+.tier-popover .mep-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  margin: 4px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-muted);
+}
+.tier-popover .mep-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+.tier-popover .mep-search:focus-within {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+.tier-popover .mep-search input:focus-visible {
+  outline: none;
+}
+.tier-popover .mep-search-provider {
+  max-width: 45%;
+  margin-inline-start: auto;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}

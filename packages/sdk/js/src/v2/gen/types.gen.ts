@@ -2218,12 +2218,28 @@ export type Config = {
       | {
           light: string
           strong: string
+          /**
+           * Model variant ID. "default" selects the model default; omit to keep existing agent behavior.
+           */
+          light_variant?: string
+          /**
+           * Model variant ID. "default" selects the model default; omit to keep existing agent behavior.
+           */
+          strong_variant?: string
         }
       | "inherit"
     execute?:
       | {
           light: string
           strong: string
+          /**
+           * Model variant ID. "default" selects the model default; omit to keep existing agent behavior.
+           */
+          light_variant?: string
+          /**
+           * Model variant ID. "default" selects the model default; omit to keep existing agent behavior.
+           */
+          strong_variant?: string
         }
       | "inherit"
   }

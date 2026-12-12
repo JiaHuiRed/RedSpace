@@ -547,6 +547,29 @@
 .gui-v2-settings-group[data-group="agents"] .gui-v2-settings-rows {
   max-height: 320px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 让列表滚动，而不是把含多行说明的 flex 子项压回最小行高。 */
+.gui-v2-settings-row[data-agent] {
+  flex: none;
+  min-height: 0;
+  gap: 8px 16px;
+  padding: 12px 16px;
+}
+.gui-v2-settings-row[data-agent] .gui-v2-settings-row-copy {
+  flex: 1 1 14em;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.gui-v2-settings-row[data-agent] .gui-v2-settings-row-label {
+  font-weight: 600;
+}
+.gui-v2-settings-row[data-agent] .gui-v2-settings-row-control {
+  flex: none;
+}
+.gui-v2-settings-row[data-agent] .gui-v2-settings-row-control:empty {
+  display: none;
 }
 
 .gui-v2-settings-row {

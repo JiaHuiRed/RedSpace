@@ -20,6 +20,7 @@ import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
+import { settingsCodeT } from "./workspace-settings-code.strings"
 import { SettingsService } from "./workspace-settings-service"
 import { settingsServiceT } from "./workspace-settings-service.strings"
 import { SettingsKeys } from "./workspace-settings-keys"
@@ -117,6 +118,7 @@ type DesktopUpdates = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesk
 export function WorkspaceSettings(
   props: DesktopUpdates & {
     client?: OpencodeClient
+    serverKey?: string
     // MCP 的即时连接作用于某个目录的运行实例；不传时走服务端默认实例。
     directory?: string
     // 应用版本：版本变化且开关开启时展示「新功能」。
@@ -176,6 +178,7 @@ export function WorkspaceSettings(
                 checkDesktopUpdate={props.checkDesktopUpdate}
                 installDesktopUpdate={props.installDesktopUpdate}
                 client={props.client}
+                serverKey={props.serverKey}
                 directory={props.directory}
                 servers={props.servers}
                 connectIntent={connectIntent()}
@@ -386,6 +389,7 @@ function SettingsDialog(
   props: DesktopUpdates & {
     section: WorkspaceSettingsSection
     client?: OpencodeClient
+    serverKey?: string
     directory?: string
     servers?: SettingsServersProps
     connectIntent: boolean
@@ -441,6 +445,7 @@ function SettingsDialog(
     row("models", language.t("settings.models.title"), "可见性 隐藏 visibility")
     for (const key of ["soul", "identity", "user", "memory"] as const) row("files", t(`settings.files.${key}`))
     row("code", t("settings.code.agents"), "agent 智能体")
+    row("code", settingsCodeT("tiers.title"), "explore execute subagent effort 双模型 推理强度")
     row("code", t("settings.code.permissions"))
     for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
     row("code", t("settings.code.mcp"), "MCP")
@@ -639,7 +644,7 @@ function SettingsDialog(
               </Match>
               <Match when={props.section === "code"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                  {(client) => <SettingsCode client={client} directory={props.directory} />}
+                  {(client) => <SettingsCode client={client} serverKey={props.serverKey} directory={props.directory} />}
                 </Show>
               </Match>
               <Match when={props.section === "service"}>

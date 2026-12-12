@@ -11,20 +11,18 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import { createStore } from "solid-js/store"
 import {
   ModelEffortPickerView,
-  type ModelEffortPickerLabels,
-  type PickerModel,
+  type PickerModelKey,
   type PickerProvider,
 } from "@/components/model-effort-picker-view"
 import { recordRecentModel } from "@/utils/model-picker"
 import type { SessionFeed } from "./session-feed"
-import { modelHidden, readModelVisibility } from "./session-model-preferences"
+import { type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
 import "./session-model.css"
 
-export type ModelSelection = { providerID: string; modelID: string }
-type CatalogModel = PickerModel & { variants: string[] }
+export type ModelSelection = PickerModelKey
 const modelKey = (model: ModelSelection) => JSON.stringify([model.providerID, model.modelID])
 const MODEL_EFFORT_LIMIT = 100
 
@@ -83,18 +81,6 @@ function pickerLayer(load?: () => void) {
   }
 }
 
-function recentModels(key: string | undefined): ModelSelection[] {
-  if (!key) return []
-  try {
-    const items: unknown = JSON.parse(localStorage.getItem(key) ?? "[]")
-    return Array.isArray(items)
-      ? items.filter((m) => m && typeof m.providerID === "string" && typeof m.modelID === "string")
-      : []
-  } catch {
-    return []
-  }
-}
-
 export function SessionModelPicker(props: {
   client: OpencodeClient
   directory: string
@@ -106,7 +92,7 @@ export function SessionModelPicker(props: {
   /** 已挂会话的同一路 feed：额度随 provider.quota.updated 真实更新，不用另开连接。 */
   feed?: SessionFeed
 }) {
-  const recentKey = props.serverKey && `RedCode.gui-v2.models.recent:${props.serverKey}`
+  const recentKey = recentModelsKey(props.serverKey)
   const effortKey = props.restoreRecent && props.serverKey
     ? `RedCode.gui-v2.models.effort.v1:${props.serverKey}`
     : undefined
@@ -158,22 +144,6 @@ export function SessionModelPicker(props: {
   const quotaProviderName = () =>
     state.providers.find((provider) => provider.id === state.model?.providerID)?.name ?? t("reader.modelDefault")
   const quotaTitle = () => sessionModelT("quota.title", { provider: quotaProviderName() })
-  const labels = (): ModelEffortPickerLabels => ({
-    recommended: sessionModelT("provider.recommended"),
-    custom: sessionModelT("provider.custom"),
-    recent: sessionModelT("section.recent"),
-    allProviders: sessionModelT("section.allProviders"),
-    manage: sessionModelT("action.manage"),
-    connect: sessionModelT("action.connect"),
-    selectTitle: sessionModelT("title.select"),
-    models: sessionModelT("section.models"),
-    empty: sessionModelT("section.empty"),
-    defaultModel: sessionModelT("action.default"),
-    effort: sessionModelT("effort.label"),
-    variantTitle: sessionModelT("effort.title"),
-    free: sessionModelT("tag.free"),
-    latest: sessionModelT("tag.latest"),
-  })
 
   function restoreEffort(model: ModelSelection, current?: string, initial?: string) {
     const supported = state.models.find((item) => item.providerID === model.providerID && item.id === model.modelID)
@@ -238,36 +208,14 @@ export function SessionModelPicker(props: {
     const generation = ++catalogGeneration
     setState("status", "loading")
     try {
-      const [{ data }, visibility] = await Promise.all([
-        props.client.config.providers(
-          { directory: props.directory },
-          { throwOnError: true, signal: controller.signal },
-        ),
-        readModelVisibility(),
-      ])
+      const { providers, models, defaults } = await readModelCatalog(props.client, props.directory, controller.signal)
       if (controller.signal.aborted || generation !== catalogGeneration) return
-      const providers: PickerProvider[] = []
-      const models: CatalogModel[] = []
-      for (const provider of data.providers) {
-        const choices = Object.values(provider.models)
-          .filter((model) => !modelHidden(visibility, provider.id, model.id))
-          .map((model) => ({
-            providerID: provider.id,
-            id: model.id,
-            name: model.name || model.id,
-            cost: model.cost,
-            variants: Object.keys(model.variants ?? {}),
-          }))
-        if (!choices.length) continue
-        providers.push({ id: provider.id, name: provider.name, source: provider.source })
-        models.push(...choices)
-      }
       setState({ status: "ready", providers, models })
       if (props.restoreRecent && !state.model) {
         const recent = state.recent.find((item) =>
           models.some((model) => model.providerID === item.providerID && model.id === item.modelID),
         )
-        const initial = models.find((model) => data.default?.[model.providerID] === model.id) ?? models[0]
+        const initial = models.find((model) => defaults?.[model.providerID] === model.id) ?? models[0]
         const model = recent ?? (initial && { providerID: initial.providerID, modelID: initial.id })
         if (model) {
           const variant = restoreEffort(model)
@@ -357,7 +305,7 @@ export function SessionModelPicker(props: {
     >
       <summary
         data-action="choose-model"
-        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? labels().selectTitle : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
+        aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
         onMouseEnter={() => {
           setQuotaHint(true)
           void loadQuota()
@@ -372,7 +320,7 @@ export function SessionModelPicker(props: {
         <Show when={state.model} fallback={<Icon name="providers" />}>
           {(model) => <ProviderIcon id={model().providerID} role="img" aria-hidden />}
         </Show>
-        <span class="gui-v2-model-name">{state.model?.modelID ?? (props.restoreRecent ? labels().selectTitle : t("reader.modelDefault"))}</span>
+        <span class="gui-v2-model-name">{state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}</span>
         <Show when={state.variant && state.variant !== "default"}>
           <span class="gui-v2-model-variant" data-effort-tone={tone()}>
             {state.variant}
@@ -414,7 +362,7 @@ export function SessionModelPicker(props: {
                     unselectedLabel: t("reader.effortDefault"),
                   }}
                   onEffortReset={() => setEffort("default")}
-                  labels={labels}
+                  labels={pickerLabels}
                 >
                   <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
                 </ModelEffortPickerView>

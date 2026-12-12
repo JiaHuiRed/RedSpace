@@ -841,8 +841,8 @@ export const TaskTool = Tool.define(
 
       const previous =
         params.task_id && next.name === "execute" ? yield* resumedTaskModel(nextSession, sessions) : undefined
-      const model =
-        choice?.model ?? previous ?? next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID }
+      const selected = choice ?? previous
+      const model = selected?.model ?? next.model ?? { modelID: msg.info.modelID, providerID: msg.info.providerID }
       let effectiveModel = model
       let switched = false
       const metadata = {
@@ -873,13 +873,18 @@ export const TaskTool = Tool.define(
         // task 层不能再按整个子代理寿命计时，否则长任务会在正常推进时被误杀。
         // 决策：docs/notes/implemented/bug-fix/2026-09-09-subagent-request-watchdog.md
         const parts = yield* ops.resolvePromptParts(params.prompt)
-        const runWithModel = (useModel: { modelID: ModelID; providerID: ProviderID }, promptID: MessageID) =>
+        const runWithModel = (
+          useModel: { modelID: ModelID; providerID: ProviderID },
+          variant: string | undefined,
+          promptID: MessageID,
+        ) =>
           runSteerableTask(
             { sessionID: nextSession.id, parentSessionID: ctx.sessionID, ops, sessions, parentInstance },
             ops.prompt({
               messageID: promptID,
               sessionID: nextSession.id,
               model: useModel,
+              variant,
               agent: next.name,
               tools: {
                 ...(next.permission.some((rule) => rule.permission === "todowrite") ? {} : { todowrite: false }),
@@ -896,7 +901,7 @@ export const TaskTool = Tool.define(
         if (alternative) yield* Effect.addFinalizer(() => pending.notify ?? Effect.void)
         // The dispatch request finishes immediately for a background job. Only the job owns its cancellation.
         const signal = runInBackground ? yield* Effect.abortSignal : ctx.abort
-        const first = runWithModel(model, promptID)
+        const first = runWithModel(model, selected?.variant, promptID)
         let result = yield* (alternative ? first.pipe(Effect.provideService(Session.PendingQuotaFallback, pending)) : first)
         if (alternative && isInitialQuotaRefusal(result, promptID)) {
           // No prior assistant turn, steering, or tool output may be replayed.
@@ -916,7 +921,7 @@ export const TaskTool = Tool.define(
               yield* ctx.metadata({ title: params.description, metadata: finalMetadata() })
             }
             pending.notify = undefined
-            result = yield* runWithModel(effectiveModel, MessageID.ascending())
+            result = yield* runWithModel(alternative.model, alternative.variant, MessageID.ascending())
           }
         }
         // 261108 Red 子代理失败必须传播（审计 RC-P1-02）：此前只取最后一段文本，

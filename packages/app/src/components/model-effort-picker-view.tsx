@@ -54,7 +54,9 @@ export interface ModelEffortPickerViewProps {
   onModelSelect: (model: PickerModelKey) => void
   /** 默认模型行（仅 Chat 首页），提交 undefined 表示回到服务端默认；不给就不渲染。 */
   onReset?: () => void
-  onManage: () => void
+  onManage?: () => void
+  /** 搜索所有可见供应商；不传时保留输入框原有的紧凑列表。 */
+  searchLabel?: string
   /** 连接新供应商的入口；不给就不渲染该行（Chat 首页走设置弹窗时传打开设置）。 */
   onConnect?: () => void
   effort: {
@@ -84,6 +86,7 @@ export interface ModelEffortPickerViewProps {
  */
 export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
   const [browse, setBrowse] = createSignal("")
+  const [query, setQuery] = createSignal("")
   const [flyout, setFlyout] = createSignal(false)
   // 261121 Red 方案③：飞出层固定贴右侧、宽 248px——弹层靠近屏幕右缘（分屏/窄窗/
   // 125% 缩放）时子层整个出界，最后一个供应商选不到。现在打开时量一次：右侧放得下
@@ -157,6 +160,7 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
 
   // 选供应商：只换浏览态不提交模型；子层/面板供应商视图收起，焦点移到模型列表。
   const chooseProvider = (id: string) => {
+    setQuery("")
     setBrowse(id)
     setFlyout(false)
     setPanelProviders(false)
@@ -165,13 +169,26 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
   }
 
   const browsed = () => providers().find((p) => p.id === browse())
+  const names = createMemo(() => new Map(providers().map((p) => [p.id, p.name])))
+  const searching = () => !!query().trim()
   const browseModels = createMemo(() => {
+    if (searching()) {
+      const words = query().trim().toLowerCase().split(/\s+/)
+      return props.models().filter((model) => {
+        const text = `${names().get(model.providerID)} ${model.providerID}/${model.id} ${model.name}`.toLowerCase()
+        return words.every((word) => text.includes(word))
+      })
+    }
     const providerID = browse()
     if (!providerID) return []
     const visible = props.models().filter((model) => model.providerID === providerID)
     return recentModelsFirst([...visible], props.recent(), providerID, props.currentModel())
   })
   const current = () => props.currentModel()
+  const selectModel = (model: PickerModel) => {
+    setQuery("")
+    props.onModelSelect({ providerID: model.providerID, modelID: model.id })
+  }
 
   const providerTag = (provider: PickerProvider) => {
     if (provider.id === "redcode" || provider.id === "redcode-go") return props.labels().recommended
@@ -232,36 +249,40 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
         <p class="mep-fly-label">{props.labels().allProviders}</p>
         <For each={rest()}>{flyRow}</For>
       </Show>
-      <div class="mep-fly-manage">
-        <button
-          type="button"
-          class="mep-fly-row"
-          data-action="manage-models"
-          onClick={() => {
-            setFlyout(false)
-            setPanelProviders(false)
-            props.onManage()
-          }}
-        >
-          <Icon name="sliders" size="small" class="shrink-0" />
-          <span class="p-name">{props.labels().manage}</span>
-        </button>
-        <Show when={props.onConnect}>
-          <button
-            type="button"
-            class="mep-fly-row"
-            data-action="connect-provider"
-            onClick={() => {
-              setFlyout(false)
-              setPanelProviders(false)
-              props.onConnect?.()
-            }}
-          >
-            <Icon name="plus-small" size="small" class="shrink-0" />
-            <span class="p-name">{props.labels().connect}</span>
-          </button>
-        </Show>
-      </div>
+      <Show when={props.onManage || props.onConnect}>
+        <div class="mep-fly-manage">
+          <Show when={props.onManage}>
+            <button
+              type="button"
+              class="mep-fly-row"
+              data-action="manage-models"
+              onClick={() => {
+                setFlyout(false)
+                setPanelProviders(false)
+                props.onManage?.()
+              }}
+            >
+              <Icon name="sliders" size="small" class="shrink-0" />
+              <span class="p-name">{props.labels().manage}</span>
+            </button>
+          </Show>
+          <Show when={props.onConnect}>
+            <button
+              type="button"
+              class="mep-fly-row"
+              data-action="connect-provider"
+              onClick={() => {
+                setFlyout(false)
+                setPanelProviders(false)
+                props.onConnect?.()
+              }}
+            >
+              <Icon name="plus-small" size="small" class="shrink-0" />
+              <span class="p-name">{props.labels().connect}</span>
+            </button>
+          </Show>
+        </div>
+      </Show>
     </>
   )
 
@@ -274,6 +295,7 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
         onMouseLeave={leave}
         onKeyDown={(event) => {
           if (event.key === "Escape" && (flyout() || panelProviders())) {
+            event.preventDefault()
             event.stopPropagation()
             setFlyout(false)
             setPanelProviders(false)
@@ -317,7 +339,33 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
         fallback={
           <>
             <div class="mep-divider" />
-            <p class="mep-section-label">{props.labels().models}</p>
+            <Show when={props.searchLabel} fallback={<p class="mep-section-label">{props.labels().models}</p>}>
+              {(label) => (
+                <label class="mep-search">
+                  <Icon name="magnifying-glass" size="small" />
+                  <input
+                    type="search"
+                    aria-label={label()}
+                    placeholder={label()}
+                    value={query()}
+                    onInput={(event) => {
+                      setQuery(event.currentTarget.value)
+                      if (modelListRef) modelListRef.scrollTop = 0
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.isComposing) return
+                      const first = browseModels()[0]
+                      if (event.key === "Escape" && query()) setQuery("")
+                      else if (event.key === "Enter" && first) selectModel(first)
+                      else if (event.key === "ArrowDown") modelListRef?.querySelector("button")?.focus()
+                      else return
+                      event.preventDefault()
+                      event.stopPropagation()
+                    }}
+                  />
+                </label>
+              )}
+            </Show>
             <div class="mep-model-list" data-slot="session-model" ref={modelListRef} tabindex="-1">
               <For each={browseModels()}>
                 {(model) => (
@@ -326,9 +374,12 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
                     class="mep-model-row"
                     data-provider-id={model.providerID}
                     data-model-id={model.id}
-                    onClick={() => props.onModelSelect({ providerID: model.providerID, modelID: model.id })}
+                    onClick={() => selectModel(model)}
                   >
                     <span class="m-name">{model.name}</span>
+                    <Show when={searching()}>
+                      <span class="mep-search-provider">{names().get(model.providerID)}</span>
+                    </Show>
                     <span class="mep-row-tags">
                       <Show when={isFreeModel(model.providerID, model.cost)}>
                         <Tag>{props.labels().free}</Tag>

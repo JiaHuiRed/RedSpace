@@ -124,7 +124,7 @@ export function SettingsInput(props: {
 export function SettingsButton(props: {
   children: JSX.Element
   action: string
-  tone?: "default" | "quiet" | "danger"
+  tone?: "default" | "quiet" | "danger" | "primary"
   disabled?: boolean
   onClick: () => void
 }) {

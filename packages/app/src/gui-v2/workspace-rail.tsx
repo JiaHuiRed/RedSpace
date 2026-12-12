@@ -582,6 +582,7 @@ function RailBody(props: RailProps) {
           checkDesktopUpdate={props.checkDesktopUpdate}
           installDesktopUpdate={props.installDesktopUpdate}
           client={props.client}
+          serverKey={props.serverKey}
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}

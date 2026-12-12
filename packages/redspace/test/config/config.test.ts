@@ -469,6 +469,43 @@ it.effect("updates global agent config and omits keys set back to their default"
   ),
 )
 
+for (const name of ["redcode.json", "redcode.jsonc"] as const)
+  it.effect(`writes and resets subagent tier variants in ${name}`, () => {
+    const explore = { light: "test/explore-light", strong: "test/explore-strong" }
+    const execute = { light: "test/execute-light", strong: "test/execute-strong" }
+    return withGlobalConfig({ name, config: { subagent_models: { explore, execute } } }, ({ dir }) =>
+      Effect.gen(function* () {
+        const file = path.join(dir, name)
+        const read = () => AppFileSystem.use.readFileString(file).pipe(Effect.map((text) => ConfigParse.jsonc(text, file)))
+        yield* writeConfigEffect(
+          dir,
+          { subagent_models: { execute: { ...execute, light_variant: "high" } } },
+          "config.json",
+        )
+        expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute })
+
+        const tuned = { ...execute, light_variant: "low", strong_variant: "high" }
+        yield* Config.use.updateGlobal({ subagent_models: { execute: tuned } })
+        expect(yield* read()).toMatchObject({ subagent_models: { explore, execute: tuned } })
+        expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute: tuned })
+
+        const reset = { ...execute, light: "test/replacement", strong_variant: "default" }
+        yield* Config.use.updateGlobal({ subagent_models: { execute: reset } })
+        const written = yield* AppFileSystem.use.readFileString(file)
+        expect(written).not.toContain('"light_variant"')
+        expect(yield* read()).toMatchObject({ subagent_models: { explore, execute: reset } })
+        expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute: reset })
+
+        yield* Config.use.updateGlobal({ subagent_models: { execute: "inherit" } })
+        expect(yield* read()).toMatchObject({ subagent_models: { explore, execute: "inherit" } })
+        expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute: "inherit" })
+
+        yield* Config.use.updateGlobal({ subagent_models: { execute } })
+        expect((yield* Config.use.getGlobal()).subagent_models).toEqual({ explore, execute })
+      }),
+    )
+  })
+
 // 261031 Red 权限面板：把某个工具改回「继承」时前端传空对象（REST 请求体传不了 undefined），
 // 由 updateGlobal 在落盘前翻成删键；同一次 patch 里其它规则必须保留。
 it.effect("writes permission rules and drops a tool set back to inherit", () =>

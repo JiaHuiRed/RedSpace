@@ -66,7 +66,10 @@ const DEP_INSTALL_RETRY_COOLDOWN_MS = 10 * 60 * 1000
 // Custom merge function that concatenates array fields instead of replacing them
 // Keep remeda's deep conditional merge type out of hot config-loading paths; TS profiling showed it dominates here.
 function mergeConfig(target: Info, source: Info): Info {
-  return mergeDeep(target, source) as Info
+  const merged = mergeDeep(target, source) as Info
+  // Each role supplies a complete pair. Inherit other roles, not variants attached to an older pair.
+  if (source.subagent_models) merged.subagent_models = { ...target.subagent_models, ...source.subagent_models }
+  return merged
 }
 
 function mergeConfigConcatArrays(target: Info, source: Info): Info {
@@ -552,7 +555,8 @@ function globalConfigFile() {
 function patchJsonc(input: string, patch: unknown, path: string[] = [], replace = false): string {
   // MCP 表单中的字典是完整值：{} 清空，移除一行不能被深合并恢复。
   const mcpDictionary = path.length === 3 && path[0] === "mcp" && ["environment", "headers"].includes(path[2])
-  if (!isRecord(patch) || mcpDictionary || replace) {
+  const subagentPair = path.length === 2 && path[0] === "subagent_models"
+  if (!isRecord(patch) || mcpDictionary || subagentPair || replace) {
     const edits = modify(input, path, patch, {
       formattingOptions: {
         insertSpaces: true,
@@ -1182,7 +1186,7 @@ export const layer = Layer.effect(
         : path.join(ctx.directory, "config.json")
       const existing = yield* loadFile(file)
       yield* fs
-        .writeFileStringAtomic(file, JSON.stringify(mergeDeep(writable(existing), writable(config)), null, 2))
+        .writeFileStringAtomic(file, JSON.stringify(mergeConfig(writable(existing), writable(config)), null, 2))
         .pipe(Effect.orDie)
     })
 
@@ -1199,7 +1203,7 @@ export const layer = Layer.effect(
       let changed: boolean
       if (!file.endsWith(".jsonc")) {
         const existing = ConfigParse.schema(Info, ConfigParse.jsonc(before, file), file)
-        const merged = mergeDeep(writable(existing), patch)
+        const merged = mergeConfig(writable(existing), patch)
         // JSON 与 JSONC 使用相同的字典替换语义，其余未编辑高级字段仍保留。
         for (const [name, value] of Object.entries(patch.mcp ?? {})) {
           const entry = merged.mcp?.[name]
