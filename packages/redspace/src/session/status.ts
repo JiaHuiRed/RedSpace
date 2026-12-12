@@ -3,7 +3,7 @@ import { Bus } from "@/bus"
 import { InstanceState } from "@/effect/instance-state"
 import { SessionID } from "./schema"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
-import { Clock, Effect, Layer, Context, Schema } from "effect"
+import { Clock, Effect, Layer, Context, Schema, ScopedCache } from "effect"
 
 export const Info = Schema.Union([
   Schema.Struct({
@@ -58,6 +58,7 @@ export const Event = {
 export interface Interface {
   readonly get: (sessionID: SessionID) => Effect.Effect<Info>
   readonly list: () => Effect.Effect<Map<SessionID, Info>>
+  readonly listActive: () => Effect.Effect<Array<{ directory: string; sessionID: SessionID; type: "busy" | "retry" }>>
   readonly set: (sessionID: SessionID, status: Info) => Effect.Effect<void>
 }
 
@@ -81,6 +82,14 @@ export const layer = Layer.effect(
       return new Map(yield* InstanceState.get(state))
     })
 
+    // Inspect live instances only. An ordinary directory lookup boots projects and their plugins.
+    const listActive = Effect.fn("SessionStatus.listActive")(function* () {
+      const entries = yield* ScopedCache.entries(state.cache)
+      return entries.flatMap(([directory, statuses]) =>
+        [...statuses].flatMap(([sessionID, { type }]) => type === "idle" ? [] : [{ directory, sessionID, type }]),
+      )
+    })
+
   const set = Effect.fn("SessionStatus.set")(function* (sessionID: SessionID, status: Info) {
     const data = yield* InstanceState.get(state)
     if (status.type === "idle") {
@@ -102,7 +111,7 @@ export const layer = Layer.effect(
     data.set(sessionID, stamped)
   })
 
-    return Service.of({ get, list, set })
+    return Service.of({ get, list, listActive, set })
   }),
 )
 

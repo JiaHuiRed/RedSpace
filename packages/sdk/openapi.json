@@ -262,6 +262,111 @@
         ]
       }
     },
+    "/global/session-activity": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.sessionActivity",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Active session states and pending request IDs by directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "statuses": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "directory": {
+                            "type": "string"
+                          },
+                          "sessionID": {
+                            "type": "string",
+                            "pattern": "^ses"
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": ["busy", "retry"]
+                          }
+                        },
+                        "required": ["directory", "sessionID", "type"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "permissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "directory": {
+                            "type": "string"
+                          },
+                          "sessionID": {
+                            "type": "string",
+                            "pattern": "^ses"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^per"
+                          }
+                        },
+                        "required": ["directory", "sessionID", "id"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "questions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "directory": {
+                            "type": "string"
+                          },
+                          "sessionID": {
+                            "type": "string",
+                            "pattern": "^ses"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^que"
+                          }
+                        },
+                        "required": ["directory", "sessionID", "id"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["statuses", "permissions", "questions"],
+                  "additionalProperties": false,
+                  "description": "Active session states and pending request IDs by directory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Read this server's active sessions and pending requests without starting directory instances.",
+        "summary": "Get live session activity",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.global.sessionActivity({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/event": {
       "get": {
         "tags": ["global"],

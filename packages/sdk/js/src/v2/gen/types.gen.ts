@@ -5683,6 +5683,47 @@ export type GlobalHealthResponses = {
 
 export type GlobalHealthResponse = GlobalHealthResponses[keyof GlobalHealthResponses]
 
+export type GlobalSessionActivityData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/session-activity"
+}
+
+export type GlobalSessionActivityErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalSessionActivityError = GlobalSessionActivityErrors[keyof GlobalSessionActivityErrors]
+
+export type GlobalSessionActivityResponses = {
+  /**
+   * Active session states and pending request IDs by directory
+   */
+  200: {
+    statuses: Array<{
+      directory: string
+      sessionID: string
+      type: "busy" | "retry"
+    }>
+    permissions: Array<{
+      directory: string
+      sessionID: string
+      id: string
+    }>
+    questions: Array<{
+      directory: string
+      sessionID: string
+      id: string
+    }>
+  }
+}
+
+export type GlobalSessionActivityResponse = GlobalSessionActivityResponses[keyof GlobalSessionActivityResponses]
+
 export type GlobalEventData = {
   body?: never
   path?: never

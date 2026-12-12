@@ -5,6 +5,9 @@ import { ConfigServer } from "@/config/server"
 import { EffectBridge } from "@/effect/bridge"
 import { Bus } from "@/bus"
 import { Installation } from "@/installation"
+import { Permission } from "@/permission"
+import { Question } from "@/question"
+import { SessionStatus } from "@/session/status"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 import * as Log from "@redcode-ai/core/util/log"
@@ -62,6 +65,9 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
   Effect.gen(function* () {
     const config = yield* Config.Service
     const installation = yield* Installation.Service
+    const statuses = yield* SessionStatus.Service
+    const permissions = yield* Permission.Service
+    const questions = yield* Question.Service
     const bridge = yield* EffectBridge.make()
 
     const health = Effect.fn("GlobalHttpApi.health")(function* () {
@@ -160,6 +166,13 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
 
     return handlers
       .handle("health", health)
+      .handle("sessionActivity", () =>
+        Effect.all({
+          statuses: statuses.listActive(),
+          permissions: permissions.listPendingIDs(),
+          questions: questions.listPendingIDs(),
+        }),
+      )
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)

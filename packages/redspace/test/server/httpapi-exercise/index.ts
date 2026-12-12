@@ -155,6 +155,15 @@ const scenarios: Scenario[] = [
       check(body.healthy === true, "server should report healthy")
     }),
   http.protected
+    .get("/global/session-activity", "global.sessionActivity")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      array(body.statuses)
+      array(body.permissions)
+      array(body.questions)
+    }),
+  http.protected
     .get("/global/event", "global.event")
     .global()
     .stream()

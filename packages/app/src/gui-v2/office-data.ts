@@ -1,9 +1,14 @@
-import type { Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
+import type { GlobalSessionActivityResponse, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
+import { pathKey } from "@/utils/path-key"
 import type { AttentionRequests } from "./workbench-home-data"
 
 type SoulSummary = { id: string; name: string; displayName: string }
 export type OfficeDesk = { id: string; name: string; color: string; variant: number }
 export type OfficeState = "pending" | "busy" | "retry" | "idle" | "unknown"
+export type OfficeActivity = {
+  statuses: Record<string, Pick<SessionStatus, "type">>
+  attention: AttentionRequests
+}
 
 const colors = ["#ded3fc", "#80d8c0", "#f2b878", "#f1a7c2", "#a6c6fa", "#d2de8d"]
 
@@ -24,9 +29,26 @@ export function deskFor(session: Session, codeIDs: ReadonlySet<string>): string 
 
 export const stateOrder: Record<OfficeState, number> = { pending: 0, busy: 1, retry: 2, idle: 3, unknown: 4 }
 
+export function activityByDirectory(snapshot: GlobalSessionActivityResponse) {
+  const groups = new Map<string, OfficeActivity>()
+  function group(directory: string): OfficeActivity {
+    const key = pathKey(directory)
+    const existing = groups.get(key)
+    if (existing) return existing
+    const activity = { statuses: {}, attention: { permissions: {}, questions: {} } }
+    groups.set(key, activity)
+    return activity
+  }
+  for (const { directory, sessionID, type } of snapshot.statuses) group(directory).statuses[sessionID] = { type }
+  for (const kind of ["permissions", "questions"] as const) {
+    for (const { directory, sessionID, id } of snapshot[kind]) group(directory).attention[kind][id] = sessionID
+  }
+  return groups
+}
+
 export function officeState(
   id: string,
-  statuses: Record<string, SessionStatus>,
+  statuses: OfficeActivity["statuses"],
   attention: AttentionRequests,
   fresh: boolean,
 ): OfficeState {

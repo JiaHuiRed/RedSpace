@@ -22,6 +22,93 @@ function silentWav() {
   return wav
 }
 
+test("Office shows the roster before the snapshot and reopens without waking inactive projects", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = (request, init) => {
+      const url = new URL(request instanceof Request ? request.url : request, location.href)
+      if (url.pathname !== "/global/event") return original(request, init)
+      return Promise.resolve(new Response(new ReadableStream({
+        start(controller) {
+          const emit = (event: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+          Object.assign(window, { officeEmit: emit })
+          emit({ payload: { type: "server.connected", properties: {} } })
+        },
+      }), { headers: { "Content-Type": "text/event-stream" } }))
+    }
+  })
+  const other = { ...fixture.project, id: "proj_live", worktree: "D:/Live", sandboxes: ["D:/Live-side"] }
+  const cold = Array.from({ length: 32 }, (_, i) => ({ ...fixture.project, id: `proj_${i}`, worktree: `D:/Cold/${i}` }))
+  const first = { ...fixture.sessions[0]!, soul: "one", title: "在跑的任务" }
+  const second = {
+    ...fixture.sessions[1]!, soul: "two", directory: other.sandboxes[0]!, projectID: other.id, title: "工作树任务",
+  }
+  await mockRedCodeServer(page, { ...fixture, sessions: [first, second], pageMessages })
+  await page.route((url) => url.pathname === "/project", (r) => r.fulfill({ json: [fixture.project, ...cold, other] }))
+  await page.route((url) => url.pathname === "/soul", (r) =>
+    r.fulfill({ json: ["one", "two", "three"].map((id) => ({ id, name: id, displayName: id, commitPrefix: "" })) }),
+  )
+  const coldRequests: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.searchParams.get("directory")?.startsWith("D:/Cold/")) coldRequests.push(url.pathname)
+  })
+  let reads = 0
+  let release!: () => void
+  const gate = () => new Promise<void>((resolve) => { release = resolve })
+  let pending = gate()
+  await page.route((url) => url.pathname === "/global/session-activity", async (r) => {
+    const read = ++reads
+    if (read === 3) return r.fulfill({ status: 503, json: {} })
+    await pending
+    await r.fulfill({ json: {
+      statuses: [{ directory: first.directory, sessionID: first.id, type: "busy" }],
+      permissions: [],
+      questions: [{ directory: "D:\\Live-side", sessionID: second.id, id: "que_wait" }],
+    } })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${first.id}`)
+  await page.locator("article").first().waitFor()
+  const trigger = page.locator("[data-action=office]")
+  const office = page.getByRole("dialog", { name: "办公室" })
+  const sync = office.locator(".office-toolbar [role=status]")
+  const desk = office.locator('[data-soul-id="one"]')
+  await trigger.click()
+  await expect(office.locator(".office-desk")).toHaveCount(3)
+  await expect(desk).toHaveAttribute("data-state", "unknown")
+  await expect(sync).toContainText("同步中")
+  release()
+  await expect(sync).toContainText("已同步")
+  await expect(desk).toHaveAttribute("data-state", "busy")
+  await expect(office.locator('[data-soul-id="two"]')).toHaveAttribute("data-state", "pending")
+  await page.keyboard.press("Escape")
+  await expect(office).toHaveCount(0)
+
+  pending = gate()
+  await trigger.click()
+  await expect.poll(() => reads).toBe(2)
+  await desk.click()
+  await expect(office.getByText(first.title)).toBeVisible()
+  await expect(office.locator('[data-state="idle"]')).toHaveCount(0)
+  // The task ends while the old snapshot is in flight. Its reply must not resurrect the task.
+  await page.evaluate(({ directory, id }) => {
+    const emit = (window as Window & { officeEmit: (event: unknown) => void }).officeEmit
+    emit({ directory, payload: { type: "session.idle", properties: { sessionID: id } } })
+  }, first)
+  release()
+  await expect(sync).toContainText("已同步")
+  await expect(desk).toHaveAttribute("data-state", "idle")
+  await expect(office.getByText(first.title)).toHaveCount(0)
+  await office.locator('[data-soul-id="two"]').click()
+  await expect(office.getByRole("link", { name: /工作树任务/ })).toHaveAttribute("href", `#code/${other.id}/${second.id}`)
+  await office.locator('[data-action="office-refresh"]').click()
+  await expect(sync).toContainText("部分数据未同步")
+  await expect(office.locator('[data-state="unknown"]')).toHaveCount(3)
+  await expect(office.getByRole("link", { name: /工作树任务/ })).toContainText("未同步")
+  expect(reads).toBe(3)
+  expect(coldRequests).toEqual([])
+})
+
 test("Office shares one event transport, links verified sessions, and keeps keyboard focus", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -87,7 +174,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
       id: "ses_chat",
       mode: "chat",
       companionID,
-      soul: "yuqi",
+      soul: "karina",
       directory: chatDirectory,
       title: "小厨房排班",
     },
@@ -148,19 +235,17 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     [projectDirectory]: { ses_cross: { type: "busy" } },
     [otherWorktree]: { ses_workspace: { type: "busy" } },
   }
-  const statusReads: string[] = []
-  await page.route((url) => url.pathname === "/session/status", (route) => {
-    const directory = new URL(route.request().url()).searchParams.get("directory") ?? ""
-    statusReads.push(directory)
-    return route.fulfill({ json: statuses[directory] ?? {} })
+  let activityReads = 0
+  await page.route((url) => url.pathname === "/global/session-activity", (route) => {
+    activityReads++
+    return route.fulfill({ json: {
+      statuses: Object.entries(statuses).flatMap(([directory, rows]) =>
+        Object.entries(rows).map(([sessionID, status]) => ({ directory, sessionID, ...status })),
+      ),
+      permissions: [{ directory: worktree, id: "per_test", sessionID: "ses_child" }],
+      questions: [],
+    } })
   })
-  await page.route((url) => url.pathname === "/permission", (route) =>
-    route.fulfill({
-      json: new URL(route.request().url()).searchParams.get("directory") === worktree
-        ? [{ id: "per_test", sessionID: "ses_child" }]
-        : [],
-    }),
-  )
   const music = info.outputPath("music")
   await mkdir(music, { recursive: true })
   await writeFile(join(music, "01 Office.wav"), silentWav())
@@ -179,7 +264,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   const office = page.getByRole("dialog", { name: "办公室" })
   await expect(office).toBeVisible()
   await expect(office.getByRole("button", { name: "关闭办公室" })).toBeFocused()
-  await expect(office.locator(".office-desk")).toHaveCount(5)
+  await expect(office.locator(".office-desk")).toHaveCount(6)
   const zhiwei = office.getByRole("button", { name: /知微/ })
   await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
   const studio = office.getByRole("button", { name: /美术工坊/ })
@@ -219,16 +304,16 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await emitStatus("ses_new_busy", "idle")
   await expect(studio).toHaveAttribute("data-state", "idle")
 
-  await expect(office.getByRole("button", { name: /敏敏/ })).toHaveCount(0)
+  // A Chat companion with the same ID neither removes nor occupies the Code desk.
+  await expect(office.getByRole("button", { name: /敏敏/ })).toHaveAttribute("data-state", "idle")
   await expect(office.locator('.office-desk[data-soul-id="other"]')).toContainText("空闲")
   await expect(zhiwei.locator('svg[data-office-worker="dragon"]')).toBeVisible()
-  await expect(office.locator(".office-desk svg[data-office-worker]")).toHaveCount(5)
+  await expect(office.locator(".office-desk svg[data-office-worker]")).toHaveCount(6)
   await expect(office.locator('.office-desk[data-soul-id="studio"] .office-worker-eyes')).toHaveCSS("animation-name", "none")
   await expect(office.getByRole("button", { name: /构建工程师/ })).toContainText("2 条工作中")
-  expect(statusReads).toContain(projectDirectory)
-  expect(statusReads).toContain(otherWorktree)
+  expect(activityReads).toBe(2)
   await page.setViewportSize({ width: 390, height: 740 })
-  await expect(office.locator(".office-desk")).toHaveCount(5)
+  await expect(office.locator(".office-desk")).toHaveCount(6)
   expect(await office.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
   await page.setViewportSize({ width: 1280, height: 800 })
   await zhiwei.click()

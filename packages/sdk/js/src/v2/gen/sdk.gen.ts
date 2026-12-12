@@ -118,6 +118,8 @@ import type {
   GlobalReminderCreateResponses,
   GlobalReminderListErrors,
   GlobalReminderListResponses,
+  GlobalSessionActivityErrors,
+  GlobalSessionActivityResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
   InstanceDisposeErrors,
@@ -789,6 +791,19 @@ export class Global extends HeyApiClient {
       url: "/global/health",
       ...options,
     })
+  }
+
+  /**
+   * Get live session activity
+   *
+   * Read this server's active sessions and pending requests without starting directory instances.
+   */
+  public sessionActivity<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<
+      GlobalSessionActivityResponses,
+      GlobalSessionActivityErrors,
+      ThrowOnError
+    >({ url: "/global/session-activity", ...options })
   }
 
   /**

@@ -1,7 +1,16 @@
-import type { Event, OpencodeClient, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
+import type { Event, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { deskFor, officeDesks, officeState, stateOrder, type OfficeDesk, type OfficeState } from "./office-data"
+import {
+  activityByDirectory,
+  deskFor,
+  officeDesks,
+  officeState,
+  stateOrder,
+  type OfficeActivity,
+  type OfficeDesk,
+  type OfficeState,
+} from "./office-data"
 import { OfficeWorker } from "./office-worker"
 import { codeSoulRoster } from "./code-soul-roster"
 import type { WorkspaceEventSource } from "./session-event-source"
@@ -14,7 +23,6 @@ import {
   sessionBelongs,
   sessionOwnerMatches,
   usableDirectory,
-  type AttentionRequests,
 } from "./workbench-home-data"
 import { workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import { buildWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
@@ -22,13 +30,19 @@ import "./office-preview.css"
 
 type ProjectScope = Pick<WorkspaceEntry, "id" | "title" | "directory" | "sandboxes">
 type Scope = { id: string; title: string; directory: string; chat: boolean }
-type Slice = {
+type Slice = OfficeActivity & {
   rows: Session[]
   roots: Record<string, string>
   ignored: ReadonlySet<string>
-  statuses: Record<string, SessionStatus>
-  attention: AttentionRequests
   ready: boolean
+}
+type OfficeData = {
+  scopes: Scope[]
+  slices: Map<string, Slice>
+  desks: OfficeDesk[]
+  rosterOK: boolean
+  catalogOK: boolean
+  companionsOK: boolean
 }
 type Entry = { row: Session; owner: Scope; state: OfficeState; desk: string | null; active: boolean; running: boolean }
 type Props = {
@@ -71,12 +85,41 @@ function empty(): Slice {
   return { rows: [], roots: {}, ignored: new Set(), statuses: {}, attention: { permissions: {}, questions: {} }, ready: false }
 }
 
-function activeIDs(slice: Pick<Slice, "statuses" | "attention">) {
+function activeIDs(slice: OfficeActivity) {
   return new Set([
     ...Object.keys(slice.statuses).filter((id) => slice.statuses[id]?.type !== "idle"),
     ...Object.values(slice.attention.permissions),
     ...Object.values(slice.attention.questions),
   ])
+}
+
+// Closing the dialog releases its listener and requests. Keep just the last visible
+// tasks for this connection, never the optional history or a claim that anyone is idle.
+const previousOffice = new WeakMap<OpencodeClient, OfficeData>()
+
+function offline(snapshot?: OfficeData): OfficeData {
+  const slices = new Map<string, Slice>()
+  for (const [key, slice] of snapshot?.slices ?? []) {
+    const roots = new Set([...activeIDs(slice)].map((id) => slice.roots[id] ?? id))
+    if (roots.size) slices.set(key, { ...slice, rows: slice.rows.filter((row) => roots.has(row.id)), ready: false })
+  }
+  return {
+    scopes: snapshot?.scopes ?? [],
+    slices,
+    desks: snapshot?.desks ?? [],
+    rosterOK: false,
+    catalogOK: false,
+    companionsOK: false,
+  }
+}
+
+async function loadActivity(client: OpencodeClient, signal: AbortSignal) {
+  const { response, data } = await client.global.sessionActivity({ signal, throwOnError: false })
+  // Older remote servers may serve their SPA for an unknown GET. A transient
+  // failure on a current server must not fan out into requests to every project.
+  if (response.status === 404 || (response.ok && response.headers.get("content-type")?.includes("text/html")))
+    return "legacy"
+  if (response.ok && data) return activityByDirectory(data)
 }
 
 function needsRoot(slice: Slice, id: string) {
@@ -98,21 +141,7 @@ export default function OfficePreview(props: Props) {
   const [refresh, setRefresh] = createSignal<() => void>()
   const [loading, setLoading] = createSignal(true)
   const [includeIdle, setIncludeIdle] = createSignal(false)
-  const [data, setData] = createSignal<{
-    scopes: Scope[]
-    slices: Map<string, Slice>
-    desks: OfficeDesk[]
-    rosterOK: boolean
-    catalogOK: boolean
-    companionsOK: boolean
-  }>({
-    scopes: [],
-    slices: new Map(),
-    desks: [],
-    rosterOK: false,
-    catalogOK: false,
-    companionsOK: false,
-  })
+  const [data, setData] = createSignal<OfficeData>(offline())
 
   onMount(() => dialog.showModal())
   onCleanup(() => {
@@ -127,11 +156,12 @@ export default function OfficePreview(props: Props) {
     let run: AbortController | undefined
     const fetching = new Map<string, AbortSignal>()
     let queued: { event: Event; directory?: string }[] | undefined
-    setData({ scopes: [], slices: new Map(), desks: [], rosterOK: false, catalogOK: false, companionsOK: false })
     if (!sdk || !source) {
+      setData(offline())
       setLoading(false)
       return
     }
+    setData(previousOffice.get(sdk) ?? offline())
     // null: positively excluded from the scope. undefined (or a failed request):
     // identity unknown, so the activity must still count against idle certainty.
     async function resolveRoot(owner: Scope, id: string, signal: AbortSignal): Promise<Session | null | undefined> {
@@ -169,14 +199,18 @@ export default function OfficePreview(props: Props) {
       const activeClient = sdk
       void (async () => {
         const options = { signal: controller.signal, throwOnError: true } as const
-        const [profiles, souls, catalog] = await Promise.all([
+        const [profiles, catalog, activity, rosterOK] = await Promise.all([
           sdk.companion.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
-          sdk.soul.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
           loadWorkspaceCatalog(sdk, controller.signal).catch(() => undefined),
+          loadActivity(sdk, controller.signal).catch(() => undefined),
+          sdk.soul.list(options).then(({ data: souls }) => {
+            if (!owns() || !Array.isArray(souls)) return false
+            const desks = officeDesks(codeSoulRoster(souls))
+            setData((old) => ({ ...old, desks }))
+            return true
+          }).catch(() => false),
         ])
         if (!owns()) return
-        // `soul.list` is the Code roster; companion profiles only add Chat scopes.
-        const roster = souls ? officeDesks(codeSoulRoster(souls)) : undefined
         const code = catalog
           ? codeScopes(catalog, catalog.some((entry) => entry.id === current?.id) ? current : undefined)
           : [...new Map([...data().scopes.filter((scope) => !scope.chat), ...codeScopes([], current)]
@@ -187,22 +221,26 @@ export default function OfficePreview(props: Props) {
             .filter((p) => p.id && p.directory)
             .map((p) => ({ id: p.id, title: p.name, directory: p.directory, chat: true })),
         ]
-        // Only hydrate verified live rows by default. Scope snapshots run in
-        // small batches; one directory's status is shared if it has multiple owners.
+        // A successful global snapshot is exhaustive: an absent directory has no live tasks.
         const signal = controller.signal
-        const snapshots = new Map<string, Promise<[Record<string, SessionStatus>, AttentionRequests]>>()
+        const snapshots = new Map<string, Promise<OfficeActivity>>()
         function snapshot(directory: string) {
           const key = pathKey(directory)
+          if (activity !== "legacy") return activity?.get(key) ?? empty()
           const existing = snapshots.get(key)
           if (existing) return existing
-          const promise = Promise.all([loadHomeStatuses(activeClient, directory, signal), loadHomeAttention(activeClient, directory, signal)])
+          const promise = Promise.all([
+            loadHomeStatuses(activeClient, directory, signal),
+            loadHomeAttention(activeClient, directory, signal),
+          ]).then(([statuses, attention]) => ({ statuses, attention }))
           snapshots.set(key, promise)
           return promise
         }
         async function loadScope(owner: Scope): Promise<[string, Slice]> {
           const key = scopeKey(owner)
+          if (!activity) return [key, { ...(data().slices.get(key) ?? empty()), ready: false }]
           try {
-            const [all, [statuses, attention]] = await Promise.all([
+            const [all, { statuses, attention }] = await Promise.all([
               showIdle ? loadHomeSessions(
                 activeClient,
                 { directory: owner.directory, projectID: owner.id, chat: owner.chat, archived: false },
@@ -238,9 +276,9 @@ export default function OfficePreview(props: Props) {
         setData((old) => ({
           scopes,
           slices: new Map(items),
-          desks: roster ?? old.desks,
-          rosterOK: roster !== undefined,
-          catalogOK: catalog !== undefined,
+          desks: old.desks,
+          rosterOK,
+          catalogOK: catalog !== undefined && activity !== undefined,
           companionsOK: profiles !== undefined,
         }))
         setLoading(false)
@@ -396,6 +434,7 @@ export default function OfficePreview(props: Props) {
     setRefresh(() => load)
     load()
     onCleanup(() => {
+      previousOffice.set(sdk, offline(untrack(data)))
       setRefresh(undefined)
       lifetime.abort()
       run?.abort()
@@ -417,7 +456,7 @@ export default function OfficePreview(props: Props) {
       .flatMap((owner): Entry[] => {
         const slice = slices.get(scopeKey(owner))
         if (!slice) return []
-        const statuses: Record<string, SessionStatus> = {}
+        const statuses: OfficeActivity["statuses"] = {}
         for (const [id, status] of Object.entries(slice.statuses)) {
           const root = slice.roots[id] ?? id
           if (!statuses[root] || statuses[root].type === "idle" || status.type === "busy") statuses[root] = status
@@ -443,7 +482,7 @@ export default function OfficePreview(props: Props) {
   })
   const codeReady = createMemo(() => {
     const { rosterOK, catalogOK, scopes, slices } = data()
-    return rosterOK && catalogOK && scopes.every((scope) => scope.chat || scopeReady(slices.get(scopeKey(scope))))
+    return !loading() && rosterOK && catalogOK && scopes.every((scope) => scope.chat || scopeReady(slices.get(scopeKey(scope))))
   })
   const ready = createMemo(() => {
     const { companionsOK, scopes, slices } = data()

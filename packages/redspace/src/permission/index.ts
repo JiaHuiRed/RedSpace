@@ -9,7 +9,7 @@ import { Database } from "@/storage/db"
 import { eq } from "drizzle-orm"
 import * as Log from "@redcode-ai/core/util/log"
 import { Wildcard } from "@redcode-ai/core/util/wildcard"
-import { Deferred, Effect, Layer, Schema, Context, Option } from "effect"
+import { Deferred, Effect, Layer, Schema, Context, Option, ScopedCache } from "effect"
 import os from "os"
 import { PermissionV2 } from "@redcode-ai/core/permission"
 import { PermissionID } from "./schema"
@@ -139,6 +139,7 @@ export interface Interface {
   readonly ask: (input: AskInput) => Effect.Effect<void, Error>
   readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
+  readonly listPendingIDs: () => Effect.Effect<Array<{ directory: string; sessionID: SessionID; id: PermissionID }>>
 }
 
 interface PendingEntry {
@@ -354,7 +355,14 @@ export const layer = Layer.effect(
       return Array.from(pending.values(), (item) => item.info)
     })
 
-    return Service.of({ ask, reply, list })
+    const listPendingIDs = Effect.fn("Permission.listPendingIDs")(function* () {
+      const entries = yield* ScopedCache.entries(state.cache)
+      return entries.flatMap(([directory, { pending }]) =>
+        Array.from(pending, ([id, { info }]) => ({ directory, sessionID: info.sessionID, id })),
+      )
+    })
+
+    return Service.of({ ask, reply, list, listPendingIDs })
   }),
 )
 

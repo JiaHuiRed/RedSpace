@@ -1,6 +1,9 @@
 import { Reminder } from "@/reminder/reminder"
 import { Config } from "@/config/config"
 import { BusEvent } from "@/bus/bus-event"
+import { PermissionID } from "@/permission/schema"
+import { QuestionID } from "@/question/schema"
+import { SessionID } from "@/session/schema"
 import { SyncEvent } from "@/sync"
 import "@/server/event"
 import { Schema } from "effect"
@@ -11,6 +14,13 @@ import { described } from "./metadata"
 const GlobalHealth = Schema.Struct({
   healthy: Schema.Literal(true),
   version: Schema.String,
+})
+
+const activityOwner = { directory: Schema.String, sessionID: SessionID }
+const SessionActivity = Schema.Struct({
+  statuses: Schema.Array(Schema.Struct({ ...activityOwner, type: Schema.Literals(["busy", "retry"]) })),
+  permissions: Schema.Array(Schema.Struct({ ...activityOwner, id: PermissionID })),
+  questions: Schema.Array(Schema.Struct({ ...activityOwner, id: QuestionID })),
 })
 
 const GlobalEventSchema = Schema.Struct({
@@ -37,6 +47,7 @@ const GlobalUpgradeResult = Schema.Union([
 
 export const GlobalPaths = {
   health: "/global/health",
+  sessionActivity: "/global/session-activity",
   event: "/global/event",
   config: "/global/config",
   dispose: "/global/dispose",
@@ -53,6 +64,15 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.health",
           summary: "Get health",
           description: "Get health information about the RedCode server.",
+        }),
+      ),
+      HttpApiEndpoint.get("sessionActivity", GlobalPaths.sessionActivity, {
+        success: described(SessionActivity, "Active session states and pending request IDs by directory"),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.sessionActivity",
+          summary: "Get live session activity",
+          description: "Read this server's active sessions and pending requests without starting directory instances.",
         }),
       ),
       HttpApiEndpoint.get("event", GlobalPaths.event, {

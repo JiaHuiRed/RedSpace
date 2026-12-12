@@ -1,4 +1,4 @@
-import { Deferred, Effect, Layer, Schema, Context } from "effect"
+import { Deferred, Effect, Layer, Schema, Context, ScopedCache } from "effect"
 import { Bus } from "@/bus"
 import { BusEvent } from "@/bus/bus-event"
 import { GlobalBus } from "@/bus/global"
@@ -141,6 +141,7 @@ export interface Interface {
   }) => Effect.Effect<void, NotFoundError>
   readonly reject: (requestID: QuestionID) => Effect.Effect<void, NotFoundError>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
+  readonly listPendingIDs: () => Effect.Effect<Array<{ directory: string; sessionID: SessionID; id: QuestionID }>>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/Question") {}
@@ -275,7 +276,15 @@ export const layer = Layer.effect(
       return Array.from(merged.values())
     })
 
-    return Service.of({ ask, reply, reject, list })
+    // Unlike list(), keep every request under its owning directory, without copying the question.
+    const listPendingIDs = Effect.fn("Question.listPendingIDs")(function* () {
+      const entries = yield* ScopedCache.entries(state.cache)
+      return entries.flatMap(([directory, { pending }]) =>
+        Array.from(pending, ([id, { info }]) => ({ directory, sessionID: info.sessionID, id })),
+      )
+    })
+
+    return Service.of({ ask, reply, reject, list, listPendingIDs })
   }),
 )
 
