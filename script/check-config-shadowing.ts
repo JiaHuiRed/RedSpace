@@ -106,6 +106,24 @@ for (const key of seedDiff) {
 }
 if (seedDiff.length === 0) console.log("  (none)")
 
+// 工程页把个人偏好写回 jsonc。只登记实际设置的字段，不放行整个配置段或缺失的模板键。
+if (seedDiff.includes("shell") && typeof main.shell === "string") {
+  LOCAL_OVERRIDES.set("shell", "终端 Shell 路径取决于本机安装位置，模板保留通用命令")
+}
+const routing = main["shellRouting.agentDefault"]
+if (routing === "git-bash" || routing === "powershell" || routing === "legacy") {
+  LOCAL_OVERRIDES.set("shellRouting.agentDefault", "Windows 代理按本机可用的 Shell 选路")
+}
+for (const role of ["explore", "execute"]) {
+  const key = `subagent_models.${role}`
+  if (main[key] === "inherit") LOCAL_OVERRIDES.set(key, "工程页恢复继承时按角色写入 inherit")
+  if (typeof main[`${key}.light`] !== "string" || typeof main[`${key}.strong`] !== "string") continue
+  for (const field of ["light", "strong", "light_variant", "strong_variant"]) {
+    const path = `${key}.${field}`
+    if (typeof main[path] === "string") LOCAL_OVERRIDES.set(path, "模型档位和推理强度取决于个人账号可用的模型")
+  }
+}
+
 // 261111 Red 判定：key 集合双向相等 + 值逐条一致，未登记即失败。
 const jsoncOnly = Object.keys(main)
   .filter((key) => !(key in seed) && !LOCAL_OVERRIDES.has(key))
