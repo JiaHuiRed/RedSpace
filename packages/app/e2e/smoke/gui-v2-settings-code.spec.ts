@@ -302,6 +302,51 @@ test("agent descriptions stay inside their own rows at large text sizes and narr
   }
 })
 
+test("subagent menus stay next to their own button when settings scroll or resize", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route((url) => url.port === PORT && url.pathname === "/agent", (route) =>
+    json(route, Array.from({ length: 12 }, (_, i) => ({ name: `agent-${i}`, mode: "subagent" }))),
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  // 模拟支持 anchor() 语法但未解析出调用按钮的浏览器。
+  await page.addStyleTag({ content: ".tier-popover { position-anchor: --missing }" })
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const menu = page.locator(".tier-popover:popover-open")
+  const search = menu.getByRole("searchbox")
+  const content = page.locator(".gui-v2-settings-content")
+  for (const tier of ["explore-light", "execute-strong"]) {
+    await page.setViewportSize({ width: 1600, height: 960 })
+    const button = page.locator(`[data-subagent-tier="${tier}"]`)
+    await button.evaluate((el) => el.scrollIntoView({ block: "center" }))
+    await button.click()
+    await expect(search).toBeFocused()
+    const anchored = async () => {
+      const anchor = (await button.boundingBox())!
+      const box = (await menu.boundingBox())!
+      const gap = Math.max(box.y - anchor.y - anchor.height, anchor.y - box.y - box.height)
+      return Math.abs(box.x - anchor.x) < 2 && gap >= 6 && gap <= 10
+    }
+    await expect.poll(anchored).toBe(true)
+    await content.evaluate((el) => el.scrollBy(0, -48))
+    await expect.poll(anchored).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await expect.poll(anchored).toBe(true)
+    await expect(menu).toBeInViewport({ ratio: 1 })
+    await search.fill("opus")
+    await expect.poll(anchored).toBe(true)
+    expect((await menu.boundingBox())!.y).toBeLessThan((await button.boundingBox())!.y)
+    await search.press("Escape")
+    await expect(search).toHaveValue("")
+    await page.keyboard.press("Escape")
+    await expect(button).toBeFocused()
+  }
+  await page.locator('[data-subagent-tier="execute-strong"]').click()
+  await expect(menu).toBeVisible()
+  await content.evaluate((el) => el.scrollTo(0, 0))
+  await expect(menu).toHaveCount(0)
+})
+
 test("subagent tiers share the composer picker, save effort per model and reset", async ({ page }) => {
   const provider = structuredClone(fixture.provider)
   const models = provider.all[0]!.models

@@ -2,7 +2,7 @@ import type { Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ProviderIcon } from "@redcode-ai/ui/provider-icon"
 import { availableEffortSteps } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
-import { createMemo, createResource, createSignal, createUniqueId, For, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js"
 import { ModelEffortPickerView, type PickerModelKey } from "@/components/model-effort-picker-view"
 import { pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { t } from "./strings"
@@ -162,11 +162,50 @@ function TierPicker(props: {
     const model = props.model
     if (model) props.onChange(`${model.providerID}/${model.id}`, variant)
   }
+  let trigger!: HTMLButtonElement
   let panel!: HTMLDivElement
+  createEffect(() => {
+    if (!open()) return
+    // 原生弹层在顶层，直接用视口坐标，避免设置页的滚动偏移再次作用到锚点。
+    const content = trigger.closest(".gui-v2-settings-content")
+    const edge = 12
+    const gap = 8
+    const maxHeight = 360
+    const fit = (value: number, limit: number) => Math.max(edge, Math.min(value, limit - edge))
+    const place = () => {
+      const anchor = trigger.getBoundingClientRect()
+      const bounds = content?.getBoundingClientRect()
+      if (bounds && (anchor.bottom <= bounds.top || anchor.top >= bounds.bottom)) {
+        panel.hidePopover()
+        return
+      }
+      const { width, height } = panel.getBoundingClientRect()
+      // 用完整菜单决定方向，避免搜索结果变少时弹层突然翻到另一侧。
+      const above = anchor.top - gap - edge
+      const below = window.innerHeight - anchor.bottom - gap - edge
+      const up = below < maxHeight && above > below
+      const top = up ? anchor.top - height - gap : anchor.bottom + gap
+      panel.style.setProperty("--picker-height", `${Math.min(maxHeight, up ? above : below)}px`)
+      panel.style.left = `${fit(anchor.left, window.innerWidth - width)}px`
+      panel.style.top = `${fit(top, window.innerHeight - height)}px`
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(trigger)
+    observer.observe(panel)
+    content?.addEventListener("scroll", place)
+    window.addEventListener("resize", place)
+    onCleanup(() => {
+      observer.disconnect()
+      content?.removeEventListener("scroll", place)
+      window.removeEventListener("resize", place)
+    })
+  })
   return (
     <div class="tier-choice">
       <span>{tier()}</span>
       <button
+        ref={trigger}
         type="button"
         popovertarget={id}
         data-subagent-tier={`${props.role}-${props.tier}`}

@@ -97,9 +97,10 @@
 
 /* 原生 popover 在设置 dialog 之上，不受滚动区、玻璃背景或圆角裁剪。 */
 .tier-popover {
-  --picker-width: min(360px, 100vw - 24px);
-  --picker-height: min(360px, 100dvh - 24px);
-  width: var(--picker-width);
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(360px, 100vw - 24px);
   padding: 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
@@ -108,17 +109,12 @@
   color: var(--v2-text-text-base);
   overflow: visible;
 }
-@supports (left: anchor(left)) {
-  .tier-popover {
-    margin: 0;
-    inset: auto;
-    left: clamp(12px, anchor(left), 100vw - var(--picker-width) - 12px);
-    top: clamp(12px, anchor(bottom) + 8px, 100dvh - var(--picker-height) - 12px);
-  }
+.tier-popover:empty {
+  visibility: hidden;
 }
 .tier-popover [data-component="model-effort-picker"] {
-  /* 与锚点共用同一高度预算，扣掉上下内距和边框，仅模型列表滚动。 */
-  max-height: calc(var(--picker-height) - 18px);
+  /* 给搜索框、模型行和强度滑杆留出可用高度，仅模型列表滚动。 */
+  max-height: calc(min(100dvh - 24px, max(280px, var(--picker-height, 360px))) - 18px);
 }
 .tier-popover .mep-flyout {
   max-height: min(312px, 100dvh - 48px);
