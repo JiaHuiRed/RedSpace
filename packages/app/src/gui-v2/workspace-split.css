@@ -64,6 +64,9 @@
   border: 0;
   background: transparent;
 }
+.gui-v2-side-title button[data-action="reveal-image"] + button {
+  margin-inline-start: 0;
+}
 .gui-v2-side > [data-component="resize-handle"] {
   z-index: 3;
   position: absolute;

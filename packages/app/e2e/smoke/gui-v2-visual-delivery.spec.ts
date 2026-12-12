@@ -87,6 +87,57 @@ test("explicit local previews use lazy thumbnail requests; original is opened on
   expect(reads.at(-1)).toEqual(["docs/Visual/after.jpg", null])
 })
 
+test("absolute image links in a saved reply preview the original from the matching project only on click", async ({
+  page,
+}, info) => {
+  const items = structuredClone(pageMessages(session.id, 2).items)
+  const final = items.at(-1)!
+  final.parts = [{
+    id: "prt_image_links", sessionID: session.id, messageID: final.info.id, type: "text",
+    text: `[查看十二张实机效果图](F:/Game/Art/docs/sky%20rain.webp)\n\n[查看实际对白](${fixture.directory}/.redcode/temp/dialog.png)`,
+  }]
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items }) })
+  const other = { ...fixture.project, id: "proj_art", worktree: "F:\\Game\\Art" }
+  await page.route((url) => url.pathname === "/project", (r) => r.fulfill({ json: [fixture.project, other] }))
+  const reads: (string | null)[][] = []
+  const images = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 2160
+    canvas.height = 1620
+    const ctx = canvas.getContext("2d")!
+    for (let i = 0; i < 12; i++) {
+      ctx.fillStyle = `hsl(${190 + i * 8} 65% ${45 + i * 2}%)`
+      ctx.fillRect(i % 3 * 720, Math.floor(i / 3) * 405, 716, 401)
+    }
+    const webp = canvas.toDataURL("image/webp").split(",")[1]
+    canvas.width = 320
+    canvas.height = 180
+    ctx.fillRect(0, 0, 320, 180)
+    return { webp, png: canvas.toDataURL().split(",")[1] }
+  })
+  await page.route((url) => url.pathname === "/file/content", (r) => {
+    const query = new URL(r.request().url()).searchParams
+    reads.push([query.get("directory"), query.get("path"), query.get("variant")])
+    const format = query.get("path")?.endsWith(".webp") ? "webp" : "png"
+    return r.fulfill({ json: { type: "text", encoding: "base64", mimeType: `image/${format}`, content: images[format] } })
+  })
+  await page.goto(route)
+  const link = page.getByText("查看十二张实机效果图", { exact: true })
+  const preview = page.locator('.gui-v2-side [data-slot="file-image"] img')
+  await expect(link).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  expect(reads).toEqual([])
+  await link.click()
+  await expect(preview).toBeVisible()
+  await expect.poll(() => preview.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(2160)
+  expect(reads).toEqual([[other.worktree, "docs/sky rain.webp", null]])
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("absolute-image.png") })
+  await page.getByRole("link", { name: "查看实际对白" }).press("Enter")
+  await expect.poll(() => preview.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(320)
+  expect(reads.at(-1)).toEqual([fixture.directory, ".redcode/temp/dialog.png", null])
+  expect(new URL(page.url()).hash).toBe(route.slice(route.indexOf("#")))
+})
+
 test("freezing preserves the selected frame, annotation appends to draft, then compare uses a new frame", async ({
   page,
 }, info) => {

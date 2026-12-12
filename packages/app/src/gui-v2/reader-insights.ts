@@ -32,14 +32,6 @@ import type { SessionFeedRow } from "./session-feed"
 
 export type ReaderCostCurrency = "USD" | "CNY"
 
-export type ReaderCacheStep = {
-  messageID: string
-  read: number
-  miss: number
-  write: number
-  percent?: number
-}
-
 /** 当轮/当步的实时窗口指标；累计账本不从这里取。 */
 export type ReaderContextView = {
   message?: AssistantMessage
@@ -53,10 +45,7 @@ export type ReaderContextView = {
   usage?: number
   firstChunkMs?: number
   decodeRate?: number
-  /** 最近一轮请求的缓存命中率（不是已加载子集的累计命中率）。 */
-  turnHitPct?: number
   stalled: boolean
-  lastCache?: ReaderCacheStep
   costCurrency: ReaderCostCurrency
 }
 
@@ -70,7 +59,7 @@ export type ReaderCumulativeUsage = {
   tokens: { session?: number; subagent?: number; total?: number }
   subagentsKnown: boolean
   cost?: ReaderCost
-  cache: { read?: number; write?: number; miss?: number }
+  cache?: { read: number; miss: number; percent?: number }
 }
 
 export type ReaderCost = {
@@ -179,31 +168,9 @@ export function readerContextView(rows: readonly SessionFeedRow[], providers: Pr
     usage: context?.usage ?? undefined,
     firstChunkMs: context?.firstChunkMs ?? undefined,
     decodeRate: context?.decodeRate ?? undefined,
-    turnHitPct: context?.turnHitPct ?? undefined,
     stalled: context?.stalled ?? false,
-    lastCache: readerLastCache(rows),
     costCurrency: metrics.costCurrency,
   }
-}
-
-/** 最近一条有缓存记账的 assistant step。累计命中率不适合作为“上次请求”的显示。 */
-export function readerLastCache(rows: readonly SessionFeedRow[]): ReaderCacheStep | undefined {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const info = rows[i]?.info
-    if (!info || info.role !== "assistant") continue
-    const read = info.tokens.cache.read ?? 0
-    const miss = info.tokens.cache.miss ?? info.tokens.input ?? 0
-    const write = info.tokens.cache.write ?? 0
-    if (read + miss + write <= 0) continue
-    return {
-      messageID: info.id,
-      read,
-      miss,
-      write,
-      percent: cacheHitPercent({ read, miss, write }, 2) ?? undefined,
-    }
-  }
-  return undefined
 }
 
 /**
@@ -215,7 +182,10 @@ export function readerCumulativeUsage(
   children: readonly Session[] | undefined,
   fallbackCurrency: ReaderCostCurrency = "USD",
 ): ReaderCumulativeUsage {
-  const sessionTokens = session?.tokens ? tokenTotal(session.tokens) : undefined
+  const tokens = session?.tokens
+  const sessionTokens = tokens ? tokenTotal(tokens) : undefined
+  // TUI Hit/Miss：会话行的 input 不含写入；写入同样未命中，计入未命中总数一次。
+  const cache = tokens && { read: tokens.cache.read, miss: tokens.input, write: tokens.cache.write }
   const subagentsKnown = children !== undefined
   const totals = subagentsKnown
     ? sessionTokenTotals(sessionTokens, children)
@@ -228,10 +198,10 @@ export function readerCumulativeUsage(
     },
     subagentsKnown,
     cost: readerCost(session, children, fallbackCurrency),
-    cache: {
-      read: session?.tokens?.cache.read,
-      write: session?.tokens?.cache.write,
-      miss: session?.tokens?.cache.miss,
+    cache: cache && {
+      read: cache.read,
+      miss: cache.miss + cache.write,
+      percent: cache.read > 0 ? cacheHitPercent(cache, 2) : undefined,
     },
   }
 }
@@ -463,6 +433,18 @@ export function readerTurnStats(turn: ReaderTurn): ReaderTurnStats {
     tools: turn.tools.length,
     model: turn.model?.modelID,
   }
+}
+
+/** Conn 按本轮所有请求的输入量加权，不能平均单次百分比。 */
+export function readerTurnCacheHit(turn: ReaderTurn | undefined) {
+  if (!turn) return
+  const totals = { read: 0, miss: 0, write: 0 }
+  for (const { tokens } of turn.assistants) {
+    totals.read += tokens.cache.read
+    totals.miss += tokens.cache.miss ?? tokens.input
+    totals.write += tokens.cache.write
+  }
+  return cacheHitPercent(totals, 2)
 }
 
 /** Only show a turn subtotal when every nonzero recorded step has a known currency.

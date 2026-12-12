@@ -136,6 +136,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   desktopPet?: DesktopPetBridge
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
+  revealPath?: (path: string) => Promise<void>
   browseServer?: boolean
   pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
@@ -1292,6 +1293,8 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <SessionTabDock.Provider value={sessionTabDock}>
         <WorkspaceSplit
           pathForSelectedFile={props.pathForSelectedFile}
+          projects={mode() === "code" ? items() : undefined}
+          revealPath={props.revealPath}
           client={client()}
           serverKey={props.serverKey}
           directory={

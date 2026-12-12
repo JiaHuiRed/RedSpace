@@ -4,9 +4,9 @@ import { render } from "solid-js/web"
 import * as realFeed from "./session-feed"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { SessionReader } from "./session-reader"
-import { WorkspaceInspector } from "./workspace-split"
+import { WorkspaceInspector, WorkspaceSplit } from "./workspace-split"
 import type { TurnDeliverable } from "./turn-deliverables"
-import { previewTargetFromLink } from "./deliverable-preview-target"
+import { localImageTarget, previewTargetFromLink } from "./deliverable-preview-target"
 import { TurnDeliverablesPanel } from "./turn-deliverables-panel"
 
 const cleanups: Array<() => void> = []
@@ -257,4 +257,51 @@ test("assistant links only preview supported files within this workspace", () =>
     "/private.png", "file:///D:/work/private.txt", "D:/other/note.txt", "#heading", "bad%ZZ.txt", "out.zip"]) {
     expect(previewTargetFromLink(dir, href)).toBeUndefined()
   }
+})
+
+test("drive image links use registered roots, not a sibling prefix or a directory chosen by the message", () => {
+  const project = { id: "art", title: "Art", detail: "", directory: "F:\\Game\\Art", sandboxes: ["G:/sandbox"] }
+  const projects = [project, { ...project, id: "global", directory: "F:/" }]
+  const target = (href: string) => localImageTarget(readerDirectory, href, projects)
+  expect(target("f:/game/ART/docs/sky%20rain.webp#preview")).toEqual({
+    kind: "file", directory: project.directory, path: "docs/sky rain.webp", absolute: "f:\\game\\ART\\docs\\sky rain.webp",
+  })
+  expect(target("G:%5Csandbox%5C图.png")).toMatchObject({ kind: "file", directory: "G:/sandbox", path: "图.png" })
+  expect(target("F:/Game/Artist/sky.png")).toEqual({ kind: "reveal", absolute: "F:\\Game\\Artist\\sky.png" })
+  for (const href of ["F://host/p.png", "F:/Game/Art/%2e%2e/p.png", "F:/bad%zz.png", "F:/nul%00.png",
+    "F:/test.exe:stream.png", "F:/test.exe", "file:///F:/image.png", "//host/image.png", "https://example.org/p.png"]) {
+    expect(target(href)).toBeUndefined()
+  }
+})
+
+test("unknown drive images reveal the file only on click and report failed reveals", async () => {
+  const feed = readerFeed()
+  feed.rows[1]!.parts = [{
+    type: "text", id: "part_drive", sessionID: readerSession, messageID: "msg_assistant",
+    text: "![image](E:/elsewhere/sky%20rain.webp)\n\n[missing](E:/elsewhere/gone.png)\n\n[project](./image.png)",
+  }]
+  using feedFactory = spyOn(realFeed, "createSessionFeed").mockImplementationOnce(() => feed)
+  const revealPath = vi.fn(async (path: string) => {
+    if (path.endsWith("gone.png")) throw new Error("missing")
+  })
+  const client = readerClient()
+  Object.assign(client, { file: { read: async () => ({ data: { type: "binary", content: "" } }) } })
+  const root = document.createElement("div")
+  document.body.append(root)
+  cleanups.push(render(() => (
+    <WorkspaceSplit client={client} serverKey="desktop:local" scope={readerSession} preserve={(fn) => fn()} revealPath={revealPath}>
+      <SessionReader client={client} directory={readerDirectory} sessionID={readerSession} serverKey="desktop:local" mode="code" />
+    </WorkspaceSplit>
+  ), root))
+  const links = () => root.querySelectorAll<HTMLAnchorElement>("[data-markdown] a[data-local-image]")
+  await waitFor(() => links().length === 2, "drive image links")
+  expect(revealPath).not.toHaveBeenCalled()
+  links()[0]!.click()
+  expect(revealPath).toHaveBeenCalledWith("E:\\elsewhere\\sky rain.webp")
+  expect(root.querySelector('[data-component="workspace-file-preview"]')).toBeNull()
+  links()[1]!.click()
+  await waitFor(() => !!root.querySelector('[data-markdown] [role="alert"]')?.textContent?.includes("gone.png"), "reveal error")
+  root.querySelector<HTMLAnchorElement>('[data-markdown] a[href="./image.png"]')!.click()
+  expect(root.querySelector('[data-markdown] [role="alert"]')).toBeNull()
+  expect(root.querySelector('[data-component="workspace-file-preview"]')).not.toBeNull()
 })

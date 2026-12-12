@@ -11,6 +11,7 @@ export const WorkspaceInspector = createContext<{
   visualHtml?(directory: string, target: HtmlPreviewTarget): void
   registerVisualDraft?(target: { directory: string; sessionID: string }, add: (note: WebQaNote) => boolean): () => void
   file?(directory: string, path: string, line?: number): void
+  localImage?(directory: string, href: string): Promise<boolean>
   openReviewSource?(directory: string, target: SourceLocation & { lineText: string }, restore: () => void): void
   navigate?(directory: string, target: SourceLocation, origin: SourceLocation): void
   construction?(directory: string, sessionID: string): void

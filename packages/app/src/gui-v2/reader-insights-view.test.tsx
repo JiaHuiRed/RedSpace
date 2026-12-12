@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type {
   AssistantMessage,
+  Event as SessionEvent,
   Goal,
   Message,
   OpencodeClient,
@@ -410,6 +411,70 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
     expect(view.root.querySelector('[data-slot="plan-capsule"]')).toBeNull()
     ;(view.root.querySelector('[data-tab="plan"]') as HTMLButtonElement).click()
     expect(view.root.querySelector('[data-slot="plan-panel"]')).not.toBeNull()
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("cache hit and expanded counters follow the session ledger, even without a session.updated after a step", async () => {
+  const ledger = (read: number) => session({
+    tokens: { input: 700, output: 2_000, reasoning: 100, cache: { read, write: 300 } },
+  })
+  const reads: AbortSignal[] = []
+  const fake = client({
+    session: {
+      children: async () => ({ data: [ledger(50_000)] }),
+      get: async (_: unknown, options: { signal: AbortSignal }) => {
+        reads.push(options.signal)
+        return { data: ledger(9_000) }
+      },
+    },
+  })
+  let emit!: (event: SessionEvent) => void
+  const feed = {
+    rows: [
+      user("msg_user", "go"),
+      assistant({ id: "asst_1", parentID: "msg_user", read: 26_624, miss: 94_628 }),
+      assistant({ id: "asst_2", parentID: "msg_user", read: 121_600, miss: 4_281 }),
+      assistant({ id: "asst_latest", parentID: "msg_user", read: 125_952, miss: 2_247 }),
+    ],
+    subscribe: (listener: typeof emit) => {
+      emit = listener
+      return () => {}
+    },
+  }
+  const view = mount(() => (
+    <ReaderCapsules client={fake} directory={directory} sessionID={sessionID} feed={feed} session={ledger(4_000)} />
+  ))
+  try {
+    openCapsules(view.root)
+    const rate = () => view.root.querySelector('[data-slot="cache-hit"]')!
+    const counts = () => Array.from(rate().closest("details")!.querySelectorAll(".reader-insight-detail-line"), (line) =>
+      line.lastElementChild?.textContent,
+    )
+    expect(rate().textContent).toBe("80%")
+    expect(counts()).toEqual(["73.05%", "4,000", "1,000"])
+    const finish = (id: string) => emit({
+      type: "message.part.updated", properties: { part: { type: "step-finish", sessionID: id } },
+    } as SessionEvent)
+    finish("ses_other")
+    expect(reads).toHaveLength(0)
+    finish(sessionID)
+    await waitFor(() => rate().textContent === "90%", "post-step ledger")
+    expect(counts()).toEqual(["73.05%", "9,000", "1,000"])
+    view.root.querySelector<HTMLButtonElement>('[data-tab="plan"]')!.click()
+    finish(sessionID)
+    finish(sessionID)
+    expect(reads).toHaveLength(1)
+    view.root.querySelector<HTMLButtonElement>('[data-tab="context"]')!.click()
+    expect(reads).toHaveLength(2)
+    emit({ type: "session.updated", properties: { info: session({ tokens: undefined }) } } as SessionEvent)
+    expect(reads[1]?.aborted).toBe(true)
+    await Promise.resolve()
+    expect(rate().getAttribute("data-empty")).toBe("true")
+    expect(rate().textContent).not.toContain("98.25%")
+    expect(counts()).toEqual(["73.05%", "—", "—"])
   } finally {
     view.dispose()
     view.root.remove()

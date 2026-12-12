@@ -14,6 +14,8 @@ import {
 } from "solid-js"
 import type { SessionEventSource } from "./session-feed"
 import type { HtmlPreviewTarget } from "./html-preview-path"
+import { localImageTarget } from "./deliverable-preview-target"
+import type { WorkspaceEntry } from "./workspace-sessions"
 import { guiV2Locale, t } from "./strings"
 import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
@@ -45,7 +47,15 @@ type Pane =
   | { kind: "construction"; directory: string; sessionID: string }
   | { kind: "flight" }
   | { kind: "background" }
-type FilePane = { kind: "file"; directory: string; path: string; line?: number; column?: number; expectedLine?: string }
+type FilePane = {
+  kind: "file"
+  directory: string
+  path: string
+  line?: number
+  column?: number
+  expectedLine?: string
+  absolute?: string
+}
 type BackTarget = FilePane | { kind: "review"; restore: () => void; previous?: Pane }
 
 const labels = {
@@ -95,6 +105,8 @@ export function WorkspaceSplit(props: {
   client?: OpencodeClient
   serverKey: string
   directory?: string
+  projects?: readonly WorkspaceEntry[]
+  revealPath?: (path: string) => Promise<void>
   scope: string
   pathForSelectedFile?: (file: File) => string
   networkGeneration?: number
@@ -249,6 +261,17 @@ export function WorkspaceSplit(props: {
           return () => setVisualDraft((current) => current === draft ? undefined : current)
         },
         file: (directory, path, line) => show({ kind: "file", directory, path, line }),
+        localImage: async (directory, href) => {
+          const target = localImageTarget(directory, href, props.projects ?? [])
+          if (!target) return false
+          if (target.kind === "file") {
+            show(target)
+            return true
+          }
+          if (!props.revealPath) return false
+          await props.revealPath(target.absolute)
+          return true
+        },
         openReviewSource: (directory, { path, line, lineText }, restore) =>
           show({ kind: "file", directory, path, line, expectedLine: lineText }, [{ kind: "review", restore, previous: pane() }]),
         navigate: (directory, target: SourceLocation, origin: SourceLocation) => {
@@ -338,6 +361,29 @@ export function WorkspaceSplit(props: {
                     <h2>{labels.file}</h2>
                     <Show when={target.column}>
                       <small class="gui-v2-source-coordinate">{target.line}:{target.column}</small>
+                    </Show>
+                    <Show when={props.revealPath && target.absolute} keyed>
+                      {(path) => {
+                        const [failed, setFailed] = createSignal(false)
+                        return (
+                          <>
+                            <Show when={failed()}><span role="alert">{t("catalog.openError")}</span></Show>
+                            <button
+                              type="button"
+                              class="gui-v2-button"
+                              data-action="reveal-image"
+                              aria-label={t("companion.openFolder")}
+                              data-v2-tooltip={`${t("companion.openFolder")} · ${path}`}
+                              onClick={() => {
+                                setFailed(false)
+                                void props.revealPath?.(path).catch(() => setFailed(true))
+                              }}
+                            >
+                              <Icon name="folder" />
+                            </button>
+                          </>
+                        )
+                      }}
                     </Show>
                     <Show when={back().length}>
                       <button type="button" class="gui-v2-button gui-v2-source-back" aria-label={backLabel()} data-v2-tooltip={backLabel()}

@@ -8,9 +8,9 @@ import {
   loadReaderProviders,
   readerCumulativeUsage,
   readerContextView,
-  readerLastCache,
   readerQuotaPeak,
   readerQuotaWindows,
+  readerTurnCacheHit,
   readerTurnCost,
   readerTurnEndingAt,
   readerTurnStats,
@@ -243,14 +243,6 @@ test("the context ring uses the last recorded window/limit, not the cumulative t
   expect(view.usage).toBe(50)
   expect(view.firstChunkMs).toBe(500)
   expect(view.decodeRate).toBe(50)
-  expect(view.turnHitPct).toBe(90)
-  expect(view.lastCache).toEqual({
-    messageID: "asst_new",
-    read: 90_000,
-    miss: 10_000,
-    write: 0,
-    percent: 90,
-  })
 })
 
 test("cumulative usage comes from the session ledger and reports unknown subagents explicitly", () => {
@@ -291,6 +283,7 @@ test("cumulative usage comes from the session ledger and reports unknown subagen
   const missing = readerCumulativeUsage(undefined, undefined, "USD")
   expect(missing.tokens).toEqual({ session: undefined, subagent: undefined, total: undefined })
   expect(missing.cost?.unknownSubagents).toBe(true)
+  expect(missing.cache).toBeUndefined()
 })
 
 test("quota helpers pick the peak window and expose real window rows", () => {
@@ -305,21 +298,18 @@ test("quota helpers pick the peak window and expose real window rows", () => {
   expect(readerQuotaWindows(quota as never).map((row) => row.key)).toEqual(["primary", "secondary"])
 })
 
-test("the last cache step only reads recorded assistant counters", () => {
-  const rows = [
-    assistant({ id: "asst_no_cache", parentID: "msg", created: 1, completed: 2, input: 0 }),
-    assistant({
-      id: "asst_cache",
-      parentID: "msg",
-      created: 3,
-      completed: 4,
-      input: 50,
-      read: 450,
-      miss: 50,
-      write: 0,
-    }),
-  ]
-  expect(readerLastCache(rows)?.percent).toBe(90)
+test("Conn weights this turn's steps by token count and excludes interleaved steps of other turns", () => {
+  const turns = buildReaderTurns([
+    user("first", 1),
+    user("second", 2),
+    assistant({ id: "a", parentID: "second", created: 3, read: 50, input: 40, write: 10 }),
+    assistant({ id: "b", parentID: "first", created: 4, read: 4_000 }),
+    assistant({ id: "c", parentID: "second", created: 5, read: 810, miss: 90 }),
+    assistant({ id: "pending", parentID: "second", created: 6 }),
+  ])
+  expect(readerTurnCacheHit(turns.at(-1))).toBe(86)
+  expect(readerTurnCacheHit(buildReaderTurns([user("empty", 7)])[0])).toBeUndefined()
+  expect(readerTurnCacheHit(undefined)).toBeUndefined()
 })
 
 test("provider catalog is reused inside its TTL and failures are retried", async () => {

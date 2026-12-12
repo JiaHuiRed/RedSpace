@@ -27,6 +27,7 @@ import {
   readerQuotaTone,
   readerQuotaWindows,
   readerRows,
+  readerTurnCacheHit,
   readerTurnCost,
   type ReaderContextView,
   type ReaderCost,
@@ -60,7 +61,7 @@ const weatherTokens = (tokens: number | undefined) => tokens === undefined ? rea
   : tokens >= 1_000 ? numbers.format(Math.round(tokens / 1_000)) + "k"
   : numbers.format(tokens)
 
-type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected">
+type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected"> & Partial<Pick<SessionFeed, "newer">>
 
 export type ReaderContextUsageProps = {
   client: OpencodeClient
@@ -810,6 +811,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   }, { defer: true }))
   const [providers, setProviders] = createSignal<Provider[]>()
   const [sessionInfo, setSessionInfo] = createSignal<Session | undefined>(props.session)
+  const [ledgerDirty, setLedgerDirty] = createSignal(false, { equals: false })
   const [children, setChildren] = createSignal<readonly Session[] | undefined>(undefined)
   const [quotas, setQuotas] = createSignal<readonly ProviderQuota[]>([])
   const [todos, setTodos] = createSignal<readonly Todo[]>([])
@@ -840,9 +842,26 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const context = createMemo(() => readerContextView(rows(), providers()))
   const cumulative = createMemo(() => readerCumulativeUsage(sessionInfo(), children(), context().costCurrency))
   const turns = createReaderTurns(rows)
+  const conn = createMemo(() => props.feed?.newer ? undefined : readerTurnCacheHit(turns().at(-1)))
   const planVisible = () => readerGoalVisible(goal()) || todos().length > 0
   const quotaPeak = createMemo(() => readerQuotaPeak(quotas()))
   createEffect(() => setSessionInfo(props.session))
+
+  // step-finish 已经记账，但文件快照没变时不一定有 session.updated。
+  // 只给可见的上下文页补读会话行；下次记账、推送新行或收起面板都会撤销旧读。
+  createEffect(() => {
+    if (!open() || tab() !== "context" || !ledgerDirty()) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    void safeRead(() => props.client.session.get(
+      { sessionID: props.sessionID, directory: props.directory },
+      { signal: request.signal, throwOnError: true },
+    )).then((result) => {
+      if (request.signal.aborted || result?.data?.id !== props.sessionID) return
+      setSessionInfo(result.data)
+      setLedgerDirty(false)
+    })
+  })
 
   async function loadChildren(force = false) {
     if (childrenLoading) return
@@ -943,9 +962,19 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     void loadPlan()
     if (!props.feed) return
     const off = props.feed.subscribe((event) => {
+      if (event.type === "message.part.updated") {
+        const part = event.properties.part
+        if (part.sessionID === props.sessionID && part.type === "step-finish") setLedgerDirty(true)
+        return
+      }
+      if (event.type === "message.branches.switched" && event.properties.sessionID === props.sessionID) {
+        setLedgerDirty(true)
+        return
+      }
       if (event.type === "session.updated") {
         const info = event.properties.info
         if (info.id === props.sessionID) {
+          setLedgerDirty(false)
           setSessionInfo(info)
           return
         }
@@ -980,6 +1009,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     })
     onCleanup(off)
     const offConnected = props.feed.subscribeConnected?.(() => {
+      setLedgerDirty(true)
       void loadQuota(true)
       void loadPlan(true)
       void loadChildren(true)
@@ -1113,42 +1143,22 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     )
   }
 
-  const cacheDetails = () => {
-    const last = context().lastCache
-    return (
-      <div class="reader-insight-list">
-        <Show
-          when={last}
-          fallback={<p class="reader-insight-empty">{readerText("cache.missing")}</p>}
-        >
-          {(step) => (
-            <>
-              <div class="reader-insight-detail-line">
-                <span>{readerText("cache.read")}</span>
-                <span>{formatter.number(step().read)}</span>
-              </div>
-              <div class="reader-insight-detail-line">
-                <span>{readerText("cache.miss")}</span>
-                <span>{formatter.number(step().miss)}</span>
-              </div>
-              <div class="reader-insight-detail-line">
-                <span>{readerText("cache.write")}</span>
-                <span>{formatter.number(step().write)}</span>
-              </div>
-              <Show when={cumulative().cache.read !== undefined || cumulative().cache.write !== undefined}>
-                <div class="reader-insight-detail-line">
-                  <span>{readerText("cache.cumulative")}</span>
-                  <span>
-                    {formatter.number(cumulative().cache.read ?? 0)} / {formatter.number(cumulative().cache.write ?? 0)}
-                  </span>
-                </div>
-              </Show>
-            </>
-          )}
-        </Show>
+  const cacheDetails = () => (
+    <div class="reader-insight-list">
+      <div class="reader-insight-detail-line">
+        <span>{readerText("cache.conn")}</span>
+        <span data-slot="cache-conn">{formatter.percent(conn())}</span>
       </div>
-    )
-  }
+      <div class="reader-insight-detail-line">
+        <span>{readerText("cache.read")}</span>
+        <span>{formatter.number(cumulative().cache?.read)}</span>
+      </div>
+      <div class="reader-insight-detail-line">
+        <span>{readerText("cache.miss")}</span>
+        <span>{formatter.number(cumulative().cache?.miss)}</span>
+      </div>
+    </div>
+  )
 
   const quotaValue = () => (quotaPeak() === undefined ? readerText("none") : `${readerQuotaPercent(quotaPeak()!)}%`)
 
@@ -1202,12 +1212,8 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       />
       <InsightRow
         label={readerText("cache.hit")}
-        value={
-          (context().turnHitPct ?? context().lastCache?.percent) === undefined
-            ? readerText("none")
-            : formatter.percent(context().turnHitPct ?? context().lastCache?.percent)
-        }
-        empty={(context().turnHitPct ?? context().lastCache?.percent) === undefined}
+        value={formatter.percent(cumulative().cache?.percent)}
+        empty={cumulative().cache?.percent === undefined}
         slot="cache-hit"
         details={cacheDetails()}
       />

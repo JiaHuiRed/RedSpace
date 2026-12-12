@@ -16,6 +16,7 @@ import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
+import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
 import { childSessionID } from "./child-session-id"
@@ -135,24 +136,39 @@ function streaming(info: Message) {
   return info.role === "assistant" && typeof (info as AssistantMessage).time.completed !== "number"
 }
 
-function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean; partID?: string }) {
-  const [image, setImage] = createSignal<{ href: string; alt: string }>()
-  // deferMedia 的解析器把图片产成 a[data-image-preview]；这里只接管点击，正文里不会有 <img>。
-  const previewable = (event: MouseEvent) => {
+function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean; partID?: string; directory?: string }) {
+  const inspector = useContext(WorkspaceInspector)
+  const [preview, setPreview] = createStore<{ image?: { href: string; alt: string }; unavailable?: string }>({})
+  let request = 0
+  // deferMedia keeps image references inert until a click.
+  const previewable = async (event: MouseEvent) => {
     const target = event.target
     if (!(target instanceof Element)) return
-    const anchor = target.closest("a[data-image-preview]")
+    const anchor = target.closest("a")
     if (!(anchor instanceof HTMLAnchorElement)) return
+    // A workspace-relative link may already have opened the inspector in the capture phase.
+    const id = ++request
+    setPreview("unavailable", undefined)
+    if (event.defaultPrevented) return
+    const local = anchor.dataset.localImage
+    if (local) {
+      event.preventDefault()
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      // Only assistant prose has a directory. Never give tool output (e.g. webfetch) a local opener.
+      const opened = props.directory && (await inspector?.localImage?.(props.directory, local).catch(() => false))
+      if (id === request && !opened) setPreview("unavailable", local)
+      return
+    }
+    if (!anchor.hasAttribute("data-image-preview")) return
     let url: URL
     try {
       url = new URL(anchor.getAttribute("href") ?? "", location.href)
     } catch {
-      // 非法 URL 不接管点击，保留浏览器默认行为。
       return
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") return
     event.preventDefault()
-    setImage({ href: url.toString(), alt: anchor.dataset.imageAlt ?? "" })
+    setPreview("image", { href: url.toString(), alt: anchor.dataset.imageAlt ?? "" })
   }
 
   return (
@@ -164,7 +180,10 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       onClick={previewable}
     >
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
-      <Show when={image()}>
+      <Show when={preview.unavailable}>
+        {(path) => <p role="alert">{text("previewFailed")} <code>{path()}</code></p>}
+      </Show>
+      <Show when={preview.image}>
         {(current) => (
           <figure class="session-content-preview" data-slot="image-preview">
             {/* 只在用户点击引用后加载；no-referrer 不把页面地址带给远端。 */}
@@ -176,7 +195,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
               referrerpolicy="no-referrer"
               class="session-content-preview-image"
             />
-            <button type="button" class="session-content-preview-close" onClick={() => setImage(undefined)}>
+            <button type="button" class="session-content-preview-close" onClick={() => setPreview("image", undefined)}>
               {text("previewClose")}
             </button>
           </figure>
@@ -640,6 +659,7 @@ function PartBlock(props: {
             props.info.role === "assistant" ? (
               <MarkdownText
                 partID={part.id}
+                directory={props.directory}
                 text={part.text}
                 cacheKey={`text:${part.id}`}
                 streaming={streaming(props.info)}

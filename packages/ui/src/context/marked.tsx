@@ -169,6 +169,15 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       linkify: true,
     })
     md.use(taskLists, { enabled: false, label: false })
+    // A drive letter looks like a URL scheme to the sanitizer. Keep the destination
+    // as inert data for the reader's click handler, never as a navigable file URL.
+    const imageExtension = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i
+    function localImageLink(href: string) {
+      if (!deferMedia || !props.workspaceImageLinks || !/^[a-z]:(?:\/|%5c)/i.test(href)) return
+      if (!imageExtension.test(href.split(/[?#]/, 1)[0])) return
+      const path = md.utils.escapeHtml(href)
+      return `<a href="#" data-local-image="${path}" title="${path}">`
+    }
     if (deferMedia) {
       const renderInlineCode = md.renderer.rules.code_inline!
       md.renderer.rules.code_inline = (tokens, index, options, env, self) => {
@@ -191,7 +200,9 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
         const src = token.attrGet("src") ?? ""
         const alt = md.utils.escapeHtml(self.renderInlineAsText(token.children ?? [], options, env))
         if (!/^https?:\/\//i.test(src)) {
-          if (props.workspaceImageLinks && /^(?![\\/])[^:#?]+\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(src)) {
+          const local = localImageLink(src)
+          if (local) return `${local}${alt || md.utils.escapeHtml(src)}</a>`
+          if (props.workspaceImageLinks && /^(?![\\/])[^:#?]+$/.test(src) && imageExtension.test(src)) {
             return `<a href="${md.utils.escapeHtml(src)}" data-workspace-image="true">${alt || md.utils.escapeHtml(src)}</a>`
           }
           return alt
@@ -216,6 +227,8 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
     md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
       const token = tokens[idx]
+      const local = localImageLink(token.attrGet("href") ?? "")
+      if (local) return local
       token.attrJoin("class", "external-link")
       token.attrSet("target", "_blank")
       token.attrSet("rel", "noopener noreferrer")

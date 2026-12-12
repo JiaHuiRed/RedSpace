@@ -281,6 +281,7 @@ function App() {
           subscribeDesktopMenu={(receive) => window.api.onMenuCommand?.(receive) ?? (() => {})}
           chooseDirectory={chooseDirectory}
           openProjectDirectory={active()?.type === "http" ? undefined : window.api.openPath}
+          revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}
