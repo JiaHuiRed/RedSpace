@@ -2,6 +2,77 @@ import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
+test("light Yuqi tints turn outputs and the composer without tinting dark glass", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 850 })
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await page.addInitScript(() => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><linearGradient id="sky" x2="1" y2="1"><stop stop-color="#ffe1e9"/><stop offset=".6" stop-color="#b9c6f4"/><stop offset="1" stop-color="#ffccd8"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h800v500H0z"/><circle cx="670" cy="400" r="120" fill="#635392" opacity=".5"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
+  const [user, reply] = fixture.messages[fixture.sourceID]!
+  const files = ["docs/春日手记.md", "CHANGELOG.md", "src/reader/theme.ts", "src/styles/glass.css"]
+  const parts = files.map((path, i) => ({
+    id: `prt_glass_${i}`, sessionID: fixture.sourceID, messageID: reply!.info.id,
+    type: "tool", tool: "write", callID: `call_glass_${i}`,
+    state: {
+      status: "completed", title: path, input: { filePath: path }, output: "done",
+      metadata: { filepath: path, exists: i > 0 }, time: { start: 1700000001100, end: 1700000001200 },
+    },
+  }))
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [
+    { ...user!, parts: [{ ...user!.parts[0]!, text: "帮我整理一下春日手记和阅读页的配色。" }] },
+    { ...reply!, parts: [...parts, { ...reply!.parts[0]!, type: "text", text: "手记和配色都整理好了。" }] },
+  ] }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const outputs = page.locator('[data-component="turn-deliverables"]')
+  const composer = page.locator(".session-reader-composer")
+  const draft = composer.locator("textarea")
+  await expect(outputs.locator("article")).toHaveCount(files.length)
+  await draft.fill("把标题里的春天也留下来。")
+  const capture = async (name: string) => {
+    if (process.env.REDCODE_E2E_CAPTURE_GLASS === "1")
+      await page.screenshot({ path: info.outputPath(`${name}.png`), animations: "disabled" })
+  }
+  await capture("yuqi-light")
+  await expect(outputs).toHaveCSS("backdrop-filter", /v2-liquid-capsule/)
+  await expect(composer).toHaveCSS("backdrop-filter", /v2-liquid-composer/)
+  const tint = () => composer.evaluate((el) => getComputedStyle(el).backgroundImage.split(", linear-gradient(")[0])
+  const light = await tint()
+  expect(light).toContain("linear-gradient(145deg")
+  expect(await outputs.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain(light)
+  await page.setViewportSize({ width: 390, height: 1050 })
+  await expect(draft).toBeFocused()
+  const collapse = page.locator('[data-action="collapse-capsules"]')
+  if (await collapse.isVisible()) await collapse.click()
+  await expect(outputs).toBeInViewport()
+  await expect(outputs.locator("article").last()).toBeInViewport()
+  for (const surface of [composer, outputs]) {
+    expect(await surface.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await capture("yuqi-narrow")
+  await page.setViewportSize({ width: 1920, height: 850 })
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  await expect(outputs).toHaveCSS("background-image", "none")
+  expect(await tint()).not.toBe(light)
+  await expect(draft).toHaveValue("把标题里的春天也留下来。")
+  await capture("yuqi-dark")
+  const cd = await page.context().newCDPSession(page)
+  await cd.send("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: "light" },
+    { name: "prefers-reduced-transparency", value: "reduce" },
+  ] })
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
+  for (const surface of [composer, outputs]) {
+    await expect(surface).toHaveCSS("backdrop-filter", "none")
+    await expect(surface).toHaveCSS("background-image", "none")
+  }
+})
+
 test("Yuqi wallpaper is visible through the shell surfaces without changing island tint", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 870 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })

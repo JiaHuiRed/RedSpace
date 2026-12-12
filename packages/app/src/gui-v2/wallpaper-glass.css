@@ -17,7 +17,7 @@
       background-size: cover;
     }
 
-    /* In light Yuqi, keep dark wallpaper hues out of the large reading surfaces. */
+    /* The sidebar keeps its neutral porcelain surface. */
     :root[data-theme="yuqi"][data-color-scheme="light"] [data-component="gui-v2"][data-wallpaper] {
       --v2-yuqi-light-porcelain: color-mix(in srgb, #fffbff 95%, transparent);
     }
@@ -63,7 +63,6 @@
       backdrop-filter: blur(18px);
     }
 
-    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer,
     .gui-v2-main[data-wallpaper] :is(
       .workbench-home-compose .session-reader-composer,
       .workbench-home-usage-panel,
@@ -78,10 +77,21 @@
       backdrop-filter: blur(18px);
     }
 
-    :root[data-theme="yuqi"][data-color-scheme="light"]
-      .gui-v2-main[data-wallpaper] :is(.workbench-home-compose, [data-component="session-reader"])
-      .session-reader-composer {
-      background: var(--v2-yuqi-light-porcelain);
+    /* A lighter wash of the capsule bar's accent across the larger reading surfaces. */
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper]
+      :is(.session-reader-composer, .gui-v2-turn-deliverables) {
+      background:
+        linear-gradient(
+          145deg,
+          color-mix(in srgb, var(--v2-theme-accent) 10%, #fffe),
+          color-mix(in srgb, var(--v2-theme-accent) 21%, #fffd)
+        ) padding-box,
+        var(--liquid-border, none) border-box;
+    }
+
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper]
+      :is(.gui-v2-turn-deliverable, .gui-v2-turn-deliverable-compact) {
+      background: #fffa;
     }
 
     /* Keep the permission text and action buttons opaque over the frosted card. */

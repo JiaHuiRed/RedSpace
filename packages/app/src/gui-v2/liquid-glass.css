@@ -10,7 +10,8 @@
       .reader-context-weather,
       .reader-capsules-panel,
       .session-reader-composer
-    ) {
+    ),
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
       --liquid-edge: light-dark(#fffe, #fff5);
       --liquid-tint: color-mix(in srgb, var(--v2-theme-accent) 28%, transparent);
       --liquid-seam: light-dark(#fff8, #fff1);
@@ -37,9 +38,13 @@
     }
 
     [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .reader-capsules-panel {
+      background: linear-gradient(var(--v2-glass-overlay) 0 0) padding-box, var(--liquid-border) border-box;
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .reader-capsules-panel,
+    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
       --liquid-edge: light-dark(#fff9, #fff3);
       --liquid-tint: color-mix(in srgb, var(--v2-theme-accent) 16%, transparent);
-      background: linear-gradient(var(--v2-glass-overlay) 0 0) padding-box, var(--liquid-border) border-box;
       backdrop-filter: blur(15px) saturate(112%) url("#v2-liquid-capsule");
       box-shadow: var(--liquid-shine), var(--v2-elevation-floating);
     }
@@ -52,8 +57,8 @@
     }
 
     [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .session-reader-composer {
-      --liquid-input-top: var(--v2-yuqi-light-porcelain, color-mix(in srgb, var(--v2-background-bg-layer-02) 83%, transparent));
-      --liquid-input-bottom: var(--v2-yuqi-light-porcelain, color-mix(in srgb, var(--v2-background-bg-layer-02) 72%, transparent));
+      --liquid-input-top: color-mix(in srgb, var(--v2-background-bg-layer-02) 83%, transparent);
+      --liquid-input-bottom: color-mix(in srgb, var(--v2-background-bg-layer-02) 72%, transparent);
       background: linear-gradient(110deg, var(--liquid-input-top), var(--liquid-input-bottom)) padding-box, var(--liquid-border) border-box;
       backdrop-filter: blur(10px) saturate(124%) url("#v2-liquid-composer");
       box-shadow: var(--liquid-shine), var(--v2-elevation-raised);
