@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { DesktopPetBridge, DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
+import { removePersisted } from "@/utils/persist"
 import { GuiV2Shell } from "./index"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
 
@@ -495,6 +497,92 @@ function openStream(url: URL) {
     { headers: { "Content-Type": "text/event-stream" } },
   )
 }
+
+function desktopPet() {
+  const updates: Array<DesktopPetSnapshot | null> = []
+  const closed = new Set<() => void>()
+  let activations = 0
+  const bridge: DesktopPetBridge = {
+    activate: () => activations++,
+    update: async (snapshot) => {
+      updates.push(structuredClone(snapshot))
+      return true
+    },
+    onClosed: (listener) => {
+      closed.add(listener)
+      return () => closed.delete(listener)
+    },
+  }
+  return { bridge, updates, closed, activations: () => activations, latest: () => updates.at(-1) }
+}
+
+test("desktop pet publishes before connecting, then follows the reader on the shared stream", async () => {
+  const pet = desktopPet()
+  const connection = Promise.withResolvers<ReturnType<typeof clientFor>>()
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+  cleanups.push(render(() => (
+    <GuiV2Shell desktopPet={pet.bridge} connect={() => connection.promise} serverKey={serverKey} />
+  ), document.body))
+  await waitFor(() => pet.latest()?.kind === "idle")
+  expect(pet.activations()).toBeGreaterThan(0)
+  expect(document.querySelector(".pet-layer")).toBeNull()
+  connection.resolve(clientFor((url) => {
+    if (url.pathname === "/global/event")
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller) } }), {
+        headers: { "Content-Type": "text/event-stream" },
+      })
+    if (url.pathname === "/project") return Response.json([project])
+    if (url.pathname === "/session") return Response.json(sessions)
+    if (url.pathname === "/session/ses_alpha") return Response.json(sessions[0])
+    if (url.pathname === "/session/status") return Response.json({ ses_alpha: { type: "busy" } })
+    return emptyFallback(url)
+  }))
+  go("#code/proj_nav/ses_alpha")
+  await waitFor(() => !!document.querySelector('textarea[data-slot="draft"]') && pet.latest()?.kind === "thinking")
+  expect(streams).toHaveLength(1)
+  const send = (type: string, properties: unknown) => {
+    const event = { directory: project.worktree, payload: { type, properties } }
+    streams[0]!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+  }
+  const count = pet.activations()
+  for (const close of pet.closed) close()
+  send("permission.asked", { id: "per_beta", sessionID: "ses_beta", permission: "edit", patterns: [], always: [], metadata: {} })
+  send("message.part.updated", { part: { type: "tool", tool: "edit", sessionID: "ses_alpha", state: { status: "running" } } })
+  await waitFor(() => pet.latest()?.kind === "coding")
+  expect(Object.keys(pet.latest()!).sort()).toEqual(["behavior", "kind", "outfit"])
+  expect(pet.activations()).toBe(count)
+  expect(document.querySelector(".pet-layer")).toBeNull()
+  go("#code/proj_nav/new")
+  await waitFor(() => pet.activations() > count && pet.latest()?.kind === "permission")
+  cleanups.pop()!()
+  expect(pet.closed.size).toBe(0)
+  expect(pet.latest()).toBeNull()
+})
+
+test("the saved desktop pet opt-out suppresses startup until re-enabled in General", async () => {
+  // localStorage.clear() alone leaves the persistence layer's fallback cache intact.
+  cleanups.push(() => removePersisted({ key: "settings.v3" }))
+  localStorage.setItem("settings.v3", JSON.stringify({ general: { petEnabled: false, petBehavior: { coffeeChance: 0 } } }))
+  const pet = desktopPet()
+  const client = clientFor((url) => url.pathname === "/global/event" ? openStream(url) : emptyFallback(url))
+  cleanups.push(render(() => (
+    <GuiV2Shell desktopPet={pet.bridge} connect={async () => client} serverKey={serverKey} />
+  ), document.body))
+  await waitFor(() => pet.latest() === null)
+  expect(pet.updates).toEqual([null])
+  expect(pet.activations()).toBe(0)
+  window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: { section: "general" } }))
+  const toggle = () => document.querySelector<HTMLInputElement>('[data-action="settings-desktop-pet"]')!
+  await waitFor(() => !!toggle())
+  expect(toggle().checked).toBe(false)
+  toggle().click()
+  await waitFor(() => pet.latest()?.kind === "idle")
+  expect(pet.latest()?.behavior.coffeeChance).toBe(0)
+  expect(pet.activations()).toBeGreaterThan(0)
+  toggle().click()
+  await waitFor(() => pet.latest() === null)
+  expect(JSON.parse(localStorage.getItem("settings.v3")!).general.petEnabled).toBe(false)
+})
 
 function panelState() {
   return document.querySelector("main .gui-v2-panel")?.getAttribute("data-state")

@@ -96,6 +96,7 @@ test("appearance and providers are available from Settings, not separate rail co
   const dialog = document.querySelector<HTMLDialogElement>("dialog.gui-v2-settings")
   expect(dialog?.open).toBe(true)
   expect(dialog?.querySelector('[data-section="general"]')?.getAttribute("aria-current")).toBe("page")
+  expect(dialog?.querySelector('[data-action="settings-desktop-pet"]')).toBeNull()
   expect(dialog?.querySelector('[data-section="appearance"]')).not.toBeNull()
   expect(dialog?.querySelector('[data-section="providers"]')).not.toBeNull()
 })

@@ -4,9 +4,11 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { ThemeProvider, useTheme } from "@redcode-ai/ui/theme/context"
 import { useLanguage } from "@/context/language"
 import { SettingsProvider, useSettings } from "@/context/settings"
+import { PetLayer } from "@/pet/pet-layer"
 import { resolveSoulAvatar } from "@/utils/soul-avatar"
 import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
-import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, useContext } from "solid-js"
+import { WorkspacePetContext } from "./workspace-pet"
 import {
   setWorkspaceAppearanceState,
   setWorkspaceLastSoul,
@@ -127,6 +129,7 @@ export function WorkspaceSettings(
   },
 ) {
   setWorkspaceKeybinds("loading")
+  const pet = useContext(WorkspacePetContext)
   onCleanup(() => setWorkspaceKeybinds(undefined))
   const [section, setSection] = createSignal<WorkspaceSettingsSection>()
   const [connectIntent, setConnectIntent] = createSignal(false)
@@ -156,6 +159,15 @@ export function WorkspaceSettings(
       <SettingsProvider>
         <ThemeProvider defaultTheme="oc-2">
           <SettingsBridge />
+          {pet && (
+            <PetLayer
+              bridge={pet.bridge}
+              events={pet.events()}
+              sessionID={pet.sessionID()}
+              directory={props.directory}
+              snapshot={pet.snapshot(props.directory)}
+            />
+          )}
           <ReleaseHighlights version={props.appVersion} />
           <Show when={section()}>
             {(current) => (
@@ -376,6 +388,7 @@ function SettingsDialog(
   },
 ) {
   const language = useLanguage()
+  const pet = useContext(WorkspacePetContext)
   const closeTip = createV2Tooltip({ label: () => language.t("common.close"), placement: "top" })
   const [query, setQuery] = createSignal("")
   let content!: HTMLElement
@@ -403,6 +416,7 @@ function SettingsDialog(
     }
     row("general", language.t("settings.general.row.displayName.title"), "昵称 名字 name nickname")
     row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
+    if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 桌宠 desktop pet")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
     if (props.checkDesktopUpdate) {
       row("general", t("desktop.update.check"), "更新 update")
@@ -697,6 +711,7 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
 function GeneralSection(props: { desktop: boolean }) {
   const language = useLanguage()
   const settings = useSettings()
+  const pet = useContext(WorkspacePetContext)
   const { notifications } = settings
   const [error, setError] = createSignal<string>()
   let fileInput: HTMLInputElement | undefined
@@ -803,6 +818,20 @@ function GeneralSection(props: { desktop: boolean }) {
         </SettingsGroup>
       </Show>
       <SettingsGroup>
+        <Show when={pet}>
+          <SettingsRow
+            label={language.t("settings.general.row.petEnabled.title")}
+            hint={language.t("settings.general.row.petEnabled.description")}
+          >
+            <input
+              type="checkbox"
+              data-action="settings-desktop-pet"
+              aria-label={language.t("settings.general.row.petEnabled.title")}
+              checked={settings.general.petEnabled()}
+              onChange={(e) => settings.general.setPetEnabled(e.currentTarget.checked)}
+            />
+          </SettingsRow>
+        </Show>
         <SettingsRow label={language.t("settings.general.row.releaseNotes.title")} hint={language.t("settings.general.row.releaseNotes.description")}>
           <input
             type="checkbox"

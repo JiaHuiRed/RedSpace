@@ -1,9 +1,7 @@
 import { Show, createEffect, createMemo, on, onCleanup, untrack } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { Portal } from "solid-js/web"
-import { pathKey } from "@/utils/path-key"
-import { petState } from "@redcode-ai/ui/pet-store"
-import { DEFAULT_OUTFIT, outfitFor, resolvePet, resolveSessionPet, type PetDisplay } from "@redcode-ai/ui/pet-state"
+import { DEFAULT_OUTFIT, type PetDisplay } from "@redcode-ai/ui/pet-state"
 import {
   advancePetPresentation,
   clampPetPixels,
@@ -28,26 +26,13 @@ export type { DesktopPetBridge, DesktopPetLayout, DesktopPetSnapshot } from "@re
 /**
  * Pet Layer — 赤（Q 版）的 GUI 常驻视觉层。
  *
- * 状态来源：pet-store（引擎事件归一化）。本组件只做表现层：
- * 1s tick 驱动 flash 过期与 stale 回落、按状态渲染图与台词、hover 关闭钮。
+ * PetLayer 或原生桌宠窗口提供状态。这里负责姿态、台词、鼠标交互和闲时动作。
  * 动画克制原则（设计文档 #15）：默认 Level 0 静默，只有 permission/waiting/终态有常驻台词。
- *
- * 260929 Red 两处修（第三方审计复检）：
- *   ① 开关挪进 settings.general.petEnabled——旧实现自持 Persist.global("pet") 键，
- *      × 写 false 后整层消失且全仓没有第二个入口能开回来；现在设置页可管。
- *    ② tick 从 onMount 改为 createEffect 门控——关宠后 interval 随之清理，
- *      不再每秒空转 setNow → resolvePet。
  *
  * 261006 Red V0.2（参考 crosspet 的本地台词池与闲时动作）：
  *   台词从每态一句固定文案换成 pet-lines.ts 的随机池——必说姿态进态即说、
  *   干活姿态概率 + 冷却低频碎碎念；新增 idle 闲时动作调度（咖啡用收编的
  *   02-idle-coffee.png），任何工作态立即让位。
- *
- * 261118 Red 桌面原生窗拆分：
- *   表现层收成纯 props 的 PetView（桌面渲染进程没有 settings/server-sync 上下文），
- *   本组件保留会话快照与开关，只在 platform.desktopPet 存在时把
- *   {kind, outfit, behavior} 推给主进程；原生窗确认接管后卸掉内联 DOM。
- *   接口契约见 src/pet/desktop-pet.ts。
  */
 
 // 素材在 public/pet/ 下按状态命名；onError 回落 hamster.png 兜底（缺图不裂图）
@@ -95,7 +80,7 @@ export type PetViewProps = {
 
 /**
  * 261118 Red 纯表现层：赤的姿态/台词/交互，不读 settings 或 server-sync。
- * 浏览器由 PetLayer 喂会话快照；桌面原生窗由主进程快照重建 display。
+ * 内联兜底由 PetLayer 喂会话快照，桌面原生窗由主进程快照重建 display。
  */
 export function PetView(props: PetViewProps) {
   const [view, setView] = createStore({
@@ -537,8 +522,3 @@ export function PetView(props: PetViewProps) {
     </Show>
   )
 }
-
-/**
- * 浏览器内联桌宠：会话快照（server-sync）、开关与位置持久化由本组件持有，
- * 表现全部交给 PetView。桌面平台存在 desktopPet 桥时，快照推给原生窗并在确认接管后卸掉内联 DOM。
- */
