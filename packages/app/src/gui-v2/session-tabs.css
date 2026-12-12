@@ -484,6 +484,13 @@
   .gui-v2-session-fan-all { margin-block-end: 0; }
 }
 
+/* Short laptop windows have room beside the tabs, but very little below them. */
+@container gui-v2-split (901px <= width < 1200px) {
+  .gui-v2-split:not([data-pane]) .session-reader-stage > [data-component="reader-capsules"] {
+    grid-row: 1 / -1;
+  }
+}
+
 @container gui-v2-split (width >= 1200px) {
   [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) {
     --session-tabs-inline-size: min(234px, 28%);

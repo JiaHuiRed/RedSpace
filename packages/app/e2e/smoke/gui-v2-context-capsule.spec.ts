@@ -25,8 +25,12 @@ test("the context capsule copies the exact session ID and loads the actual conte
   const capsule = page.locator('[data-component="reader-capsules"]')
   const panel = capsule.locator('[data-slot="capsules-panel"]')
   const contextPane = capsule.locator('[data-slot="context-panel"]')
-  const session = contextPane.locator('[data-slot="context-session-id"]')
-  await expect(session.locator("code")).toHaveText(fixture.sourceID)
+  const sessionInfo = contextPane.locator('details[data-slot="context-session-info"]')
+  const sessionSummary = sessionInfo.locator("summary")
+  const session = sessionInfo.locator('[data-slot="context-session-id"]')
+  await expect(sessionSummary).toHaveText("会话信息")
+  await expect(sessionInfo).not.toHaveAttribute("open", "")
+  await expect(session.locator("code")).toBeHidden()
   await expect(contextPane.getByRole("button", { name: "复制工作目录" })).toHaveCount(0)
   await expect(contextPane.locator('[data-slot="context-model"], [data-slot="context-window"]')).toHaveCount(0)
   await expect(contextPane.locator('[data-slot="cumulative-total"]')).toBeVisible()
@@ -47,6 +51,21 @@ test("the context capsule copies the exact session ID and loads the actual conte
   expect(reads).toBe(1)
   await summary.click()
 
+  await sessionSummary.press("Enter")
+  await expect(session.locator("code")).toBeVisible()
+  await expect(session.locator("code")).toHaveText(fixture.sourceID)
+  await expect(sessionInfo.locator(".reader-insight-detail-line > span:first-child")).toHaveText([
+    "会话 ID", "创建时间", "最近活跃时间",
+  ])
+  const headers = contextPane.locator(":scope > details > summary, :scope > .reader-insight-row")
+  await expect(headers).toHaveCount(7)
+  const fills = await headers.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor))
+  expect(new Set(fills).size).toBe(1)
+  expect(fills[0]).not.toBe("rgba(0, 0, 0, 0)")
+  const timestamps = fixture.sessions.find(({ id }) => id === fixture.sourceID)!.time
+  await expect(sessionInfo.locator('[data-slot="context-session-created"] time')).toHaveAttribute("datetime", new Date(timestamps.created).toISOString())
+  const latest = fixture.messages[fixture.sourceID]!.at(-1)!.info.time as { completed: number }
+  await expect(sessionInfo.locator('[data-slot="context-session-active"] time')).toHaveAttribute("datetime", new Date(latest.completed).toISOString())
   await session.getByRole("button", { name: "复制会话 ID" }).press("Enter")
   await expect(session.getByRole("status")).toHaveText("已复制")
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(fixture.sourceID)
@@ -54,7 +73,12 @@ test("the context capsule copies the exact session ID and loads the actual conte
   await page.setViewportSize({ width: 1100, height: 670 })
   const entry = capsule.locator('[data-action="open-capsules"]')
   if (await entry.isVisible()) await entry.click()
-  await expect(session.getByRole("button")).toBeInViewport()
+  if (await sessionInfo.getAttribute("open") === null) await sessionSummary.click()
+  await expect(session.getByRole("button")).toBeInViewport({ ratio: 1 })
+  await expect(sessionInfo.locator('[data-slot="context-session-active"] time')).toBeInViewport({ ratio: 1 })
+  if (process.env.REDCODE_E2E_CAPTURE_CONTEXT === "1") {
+    await panel.screenshot({ path: info.outputPath("capsule-session-info.png"), animations: "disabled" })
+  }
   const scroll = capsule.getByRole("tabpanel")
   expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
 })

@@ -10,6 +10,7 @@ import type {
   ToolPart,
 } from "@redcode-ai/sdk/v2/client"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, useContext, type JSX } from "solid-js"
@@ -543,6 +544,7 @@ function InsightRow(props: {
   empty?: boolean
   slot?: string
   details?: JSX.Element
+  detailsSlot?: string
   onToggle?: (open: boolean) => void
 }) {
   const summary = () => (
@@ -570,6 +572,7 @@ function InsightRow(props: {
       <details
         class="reader-insight"
         classList={{ "reader-insight--primary": !!props.primary }}
+        data-slot={props.detailsSlot}
         onToggle={(event) => props.onToggle?.(event.currentTarget.open)}
       >
         <summary>
@@ -685,6 +688,44 @@ function CopySessionID(props: { value: string }) {
         {currentResult() ? readerText(currentResult()!.ok ? "context.copied" : "context.copyFailed") : ""}
       </span>
     </span>
+  )
+}
+
+function ContextSessionInfo(props: { sessionID: string; created?: number; active: number }) {
+  return (
+    <InsightRow
+      label={readerText("context.sessionInfo")}
+      value=""
+      detailsSlot="context-session-info"
+      details={
+        <div class="reader-insight-list reader-context-session-info">
+          <div class="reader-insight-detail-line">
+            <span>{readerText("context.sessionID")}</span>
+            <span data-slot="context-session-id"><CopySessionID value={props.sessionID} /></span>
+          </div>
+          <For each={["created", "active"] as const}>
+            {(key) => {
+              const date = createMemo(() => {
+                const value = props[key]
+                if (typeof value !== "number" || value <= 0) return
+                const date = new Date(value)
+                if (Number.isFinite(date.getTime())) return date
+              })
+              return (
+                <div class="reader-insight-detail-line">
+                  <span>{readerText(key === "created" ? "context.created" : "context.lastActivity")}</span>
+                  <span data-slot={`context-session-${key}`} data-empty={date() ? undefined : "true"}>
+                    <Show when={date()} fallback={readerText("none")}>
+                      {(time) => <time dateTime={time().toISOString()}>{formatter.time(time().getTime())}</time>}
+                    </Show>
+                  </span>
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      }
+    />
   )
 }
 
@@ -1066,6 +1107,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   }
   const reviewSummary = () => sessionInfo()?.summary
   const reviewFiles = () => reviewSummary()?.files ?? 0
+  // A search or history window must not roll back the last known activity at the live tail.
+  const lastActivity = createMemo<number>((previous) => props.feed?.newer ? previous : rows().reduce(
+    (at, row) => Math.max(at, messageActivityTime(row.info, row.parts)), 0,
+  ), 0)
 
   const quotaDetails = () => (
     <div class="reader-insight-list">
@@ -1197,10 +1242,10 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
 
   const contextTab = () => (
     <div class="reader-capsule-section" data-slot="context-panel">
-      <InsightRow
-        label={readerText("context.sessionID")}
-        value={<CopySessionID value={props.sessionID} />}
-        slot="context-session-id"
+      <ContextSessionInfo
+        sessionID={props.sessionID}
+        created={sessionInfo()?.id === props.sessionID ? sessionInfo()?.time.created : undefined}
+        active={lastActivity()}
       />
       <ContextComposition client={props.client} directory={props.directory} sessionID={props.sessionID} rows={rows()} />
       <InsightRow
@@ -1393,18 +1438,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
             <For each={pluginValues()!}>{(name) => <li class="reader-insight-detail-line">{name}</li>}</For>
           </ul>
         </Show>
-        <div class="reader-insight-row">
-          <span class="reader-insight-label">{readerText("status.created")}</span>
-          <span class="reader-insight-value">
-            {sessionInfo()?.time.created ? formatter.time(sessionInfo()!.time.created) : readerText("none")}
-          </span>
-        </div>
-        <div class="reader-insight-row">
-          <span class="reader-insight-label">{readerText("status.updated")}</span>
-          <span class="reader-insight-value">
-            {sessionInfo()?.time.updated ? formatter.time(sessionInfo()!.time.updated) : readerText("none")}
-          </span>
-        </div>
         <p class="reader-insight-note">{readerText("status.note")}</p>
       </div>
     )

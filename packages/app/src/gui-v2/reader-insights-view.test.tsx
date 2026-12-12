@@ -12,10 +12,13 @@ import type {
   Todo,
   UserMessage,
 } from "@redcode-ai/sdk/v2/client"
+import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { buildReaderTurns } from "./reader-insights"
 import type { SessionFeedRow } from "./session-feed"
+import { guiV2Locale } from "./strings"
 
 const directory = "D:/gui-v2-view-test"
 const sessionID = "ses_view_test"
@@ -294,6 +297,78 @@ test("a catalog-changed event refreshes the visible window limit", async () => {
     window.dispatchEvent(new Event("gui-v2:catalog-changed"))
     await waitFor(() => trigger.getAttribute("data-limit") === "400000", "refreshed limit")
     expect(trigger.getAttribute("data-usage")).toBe("25")
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
+test("session information starts collapsed and follows conversation activity, not metadata or history pages", () => {
+  const created = 1_700_000_000_000
+  const updated = created + 60_000
+  const [rows, setRows] = createSignal<SessionFeedRow[]>([])
+  const [newer, setNewer] = createSignal(false)
+  let emit!: (event: SessionEvent) => void
+  const feed = {
+    get rows() { return rows() },
+    get newer() { return newer() },
+    subscribe(listener: typeof emit) {
+      emit = listener
+      return () => {}
+    },
+    subscribeConnected: () => () => {},
+  }
+  const view = mount(() => (
+    <ReaderCapsules
+      client={client()}
+      directory={directory}
+      sessionID={sessionID}
+      feed={feed}
+      session={session({ time: { created } })}
+    />
+  ))
+  try {
+    openCapsules(view.root)
+    const section = view.root.querySelector<HTMLDetailsElement>('details[data-slot="context-session-info"]')!
+    expect(section.parentElement?.firstElementChild).toBe(section)
+    expect(section.open).toBe(false)
+    expect(section.querySelector("summary")?.textContent).toBe("Session information")
+    section.open = true
+    const id = section.querySelector('[data-slot="context-session-id"] code')
+    const timestamps = () => [...section.querySelectorAll("time")].map((time) => time.dateTime)
+    const lastActivity = section.querySelector('[data-slot="context-session-active"]')!
+    expect(id?.textContent).toBe(sessionID)
+    expect(timestamps()).toEqual([new Date(created).toISOString()])
+    expect(lastActivity.textContent).toBe("None yet")
+    expect(lastActivity.getAttribute("data-empty")).toBe("true")
+
+    emit({
+      id: "evt_metadata",
+      type: "session.updated",
+      properties: { sessionID, info: session({ time: { created, updated: updated + 100_000 } }) },
+    })
+    expect(lastActivity.textContent).toBe("None yet")
+    const prompt = user("msg_visible", "hello", created + 1_000)
+    const reply = assistant({ id: "msg_reply", parentID: "msg_visible", created: created + 2_000, completed: updated })
+    const summary = assistant({ id: "msg_summary", parentID: "msg_visible", completed: updated + 10_000 })
+    const hidden = user("msg_hidden", "internal", updated + 20_000)
+    Object.assign(summary.info, { summary: true })
+    Object.assign(hidden.parts[0]!, { synthetic: true })
+    setRows([prompt, reply, summary, hidden])
+    expect(timestamps()).toEqual([new Date(created).toISOString(), new Date(updated).toISOString()])
+    expect(lastActivity.textContent).toBe(createSessionContextFormatter(guiV2Locale).time(updated))
+    expect(lastActivity.hasAttribute("data-empty")).toBe(false)
+    expect(section.open).toBe(true)
+
+    setNewer(true)
+    setRows([prompt])
+    expect(timestamps().at(-1)).toBe(new Date(updated).toISOString())
+    setNewer(false)
+    expect(timestamps().at(-1)).toBe(new Date(created + 1_000).toISOString())
+    setRows([])
+    emit({ id: "evt_missing", type: "session.updated", properties: { sessionID, info: session({ time: { created: 0 } }) } })
+    expect(timestamps()).toEqual([])
+    expect(section.querySelectorAll('[data-empty="true"]')).toHaveLength(2)
   } finally {
     view.dispose()
     view.root.remove()

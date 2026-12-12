@@ -591,10 +591,6 @@
   display: none;
 }
 
-.reader-insight > summary:hover {
-  background: var(--v2-overlay-simple-overlay-hover);
-}
-
 .reader-insight-label {
   min-width: 0;
   color: var(--v2-text-text-muted);
@@ -1162,29 +1158,32 @@ details[data-component="reader-turn-stats"][open] > summary::after {
   outline-offset: -2px;
 }
 
+[data-slot="context-panel"] > .reader-insight-row,
 .reader-insight > summary {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) minmax(0, auto);
   align-items: center;
   gap: 5px;
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--v2-background-bg-layer-02) 55%, transparent);
+  border: 1px solid var(--v2-border-border-muted);
+  background: var(--v2-workbench-brand-wash);
+}
+
+[data-slot="context-panel"] > .reader-insight-row > .reader-insight-label {
+  grid-column: 2;
+}
+
+.reader-insight > summary:hover {
+  border-color: var(--v2-border-border-strong);
 }
 
 .reader-insight-chevron {
   display: grid;
   place-items: center;
-  color: var(--v2-text-text-muted);
-}
-
-.reader-insight[open] > summary {
-  border-color: var(--v2-border-border-muted);
-  background: var(--v2-workbench-brand-wash);
+  color: var(--v2-workbench-brand);
 }
 
 .reader-insight[open] > summary .reader-insight-chevron {
   transform: rotate(90deg);
-  color: var(--v2-workbench-brand);
 }
 
 .reader-insight-details {
@@ -1195,7 +1194,7 @@ details[data-component="reader-turn-stats"][open] > summary::after {
   background: color-mix(in srgb, var(--v2-background-bg-layer-02) 70%, transparent);
 }
 
-.reader-capsule-section > .reader-insight-row {
+[data-slot="status-panel"] > .reader-insight-row {
   padding-inline-start: 28px;
 }
 
@@ -1208,14 +1207,19 @@ details[data-component="reader-turn-stats"][open] > summary::after {
   max-height: min(460px, 64dvh);
 }
 
-
-.reader-insight-row:has(.reader-context-id) {
-  align-items: center;
-  padding-inline-end: 6px;
+.reader-context-session-info .reader-insight-detail-line {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: start;
 }
 
-.reader-insight-row:has(.reader-context-id) > .reader-insight-label {
-  flex: none;
+.reader-context-session-info .reader-insight-detail-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reader-context-session-info .reader-insight-detail-line > span[data-empty="true"] {
+  color: var(--v2-text-text-faint);
 }
 
 .reader-context-id {

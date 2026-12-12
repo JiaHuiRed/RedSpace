@@ -1,6 +1,7 @@
 import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
 import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import { createEffect, createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
@@ -46,14 +47,8 @@ function formatTime(ts: number): string {
 
 export function SidebarActivity(props: { api: TuiPluginApi; sessionID: string }) {
   const latest = createMemo(() => props.api.state.session.messages(props.sessionID).reduce((at, message) => {
-    if (message.role === "user") {
-      const visible = props.api.state.part(message.id).some((part) =>
-        part.type !== "compaction" && (part.type !== "text" || (!part.synthetic && !part.ignored)),
-      )
-      return visible ? Math.max(at, message.time.created) : at
-    }
-    if (message.summary) return at
-    return Math.max(at, message.time.completed ?? message.time.firstChunk ?? message.time.created)
+    const parts = message.role === "user" ? props.api.state.part(message.id) : []
+    return Math.max(at, messageActivityTime(message, parts))
   }, 0))
 
   const [age, setAge] = createSignal("")
