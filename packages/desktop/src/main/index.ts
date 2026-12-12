@@ -12,6 +12,7 @@ import type { Event, ProcessMetric } from "electron"
 import { app, BrowserWindow, dialog, Menu, nativeTheme, shell, Tray } from "electron"
 
 import contextMenu from "electron-context-menu"
+import { imageSaveMenu } from "./image-save-menu"
 import { CHANNEL, desktopAppId, QUIT_CONFIRM_DISABLED_KEY, UPDATER_ENABLED } from "./constants"
 import type { InitStep, ServerReadyData, SqliteMigrationProgress, WslConfig } from "../preload/types"
 import { checkAppExists, resolveAppPath, wslPath, wslPathMany } from "./apps"
@@ -516,13 +517,12 @@ const main = Effect.gen(function* () {
 
   // 260624 Red 原生右键菜单中文化（仅图片/视频触发）
   contextMenu({
-    showSaveImageAs: true,
+    prepend: imageSaveMenu,
     showLookUpSelection: false,
     showSearchWithGoogle: false,
     showSelectAll: false,
     shouldShowMenu: (_, params) => params.mediaType === "image" || params.mediaType === "video",
     labels: {
-      saveImageAs: "图片另存为…",
       copyImage: "复制图片",
       copyImageAddress: "复制图片地址",
       saveLinkAs: "链接另存为…",

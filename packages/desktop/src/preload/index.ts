@@ -1,6 +1,29 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
 
+// Keep the clicked element in its own frame, not a second copy of a multi-MB
+// data URL in the main process. The native download dialog still owns the path.
+let contextImage: WeakRef<HTMLImageElement> | undefined
+window.addEventListener(
+  "contextmenu",
+  (event) => {
+    if (!event.isTrusted) return
+    const target = event.composedPath()[0]
+    contextImage = target instanceof HTMLImageElement ? new WeakRef(target) : undefined
+  },
+  true,
+)
+ipcRenderer.on("save-context-image", () => {
+  const image = contextImage?.deref()
+  contextImage = undefined
+  if (!image || !/^(data:image\/|blob:)/i.test(image.currentSrc)) return
+  const link = document.createElement("a")
+  link.href = image.currentSrc
+  const name = image.alt.split(/[\\/]/).pop() ?? ""
+  link.download = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(name) ? name : ""
+  link.click()
+})
+
 const api: ElectronAPI = {
   appVersion: process.env.npm_package_version ?? "unknown",
   desktopPet: {
