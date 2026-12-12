@@ -4,6 +4,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
 import { OAUTH_DUMMY_KEY } from "../auth"
 import * as ProviderQuota from "../provider/quota"
+import { gptAtLeast } from "../provider/gpt-version"
 import { requestImage } from "../provider/image-wire"
 import os from "os"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -39,11 +40,8 @@ const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000
 // 哥哥拍板用门槛省掉每次补录（B 方案）。已知取舍：若后端对某个新 6.x 不支持，列表会显示但选中报
 // 400 —— 接受这个风险，真出现再针对该型号单独加排除。无版本号的 gpt-reserve / codex-auto-review
 // 仍过滤（与旧白名单一致）。
-const GPT_MAJOR_RE = /(?:^|\/)gpt-(\d+)(?:[.-]|$)/
-
 function isModelAllowed(apiId: string): boolean {
-  const major = GPT_MAJOR_RE.exec(apiId)?.[1]
-  return major !== undefined && Number(major) >= 6
+  return gptAtLeast(apiId, 6)
 }
 
 // 261012 Red x-codex-turn-state 粘性路由令牌（对齐 Codex 官方 harness，codex-rs/core/src/client.rs:289）：

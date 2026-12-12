@@ -5,6 +5,7 @@ import { Permission } from "@/permission"
 import type { Agent } from "@/agent/agent"
 import type { MessageV2 } from "../message-v2"
 import type { Provider } from "@/provider/provider"
+import { gptAtLeast } from "@/provider/gpt-version"
 import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "../system"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
@@ -56,12 +57,8 @@ export type Prepared = {
 const mergeOptions = (target: Record<string, any>, source: Record<string, any> | undefined): Record<string, any> =>
   mergeDeep(target, source ?? {}) as Record<string, any>
 
-// 261119 Red GPT-6.2 系的顶层 instructions 不在缓存断点内（实测每轮约 21.7k 全量未命中），
-// 同一串指令应作为 input 首条 developer 消息发送。只对 6.2 系分流：6.1 在订阅端点全命中，
-// 不能跟着换位置。决策与 A/B 判据见
+// GPT-6.2 起将固定指令放进可缓存的 input 前缀；6.1 及以前保留顶层 instructions。
 // docs/notes/proposed/feature/2026-11-19-instructions-developer-prefix.md
-const DEVELOPER_INSTRUCTIONS_MODEL_RE = /(?:^|\/)gpt-6\.2(?:[.-]|$)/
-
 export function usesDeveloperInstructions(input: {
   readonly model: Provider.Model
   readonly provider: Provider.Info
@@ -72,7 +69,7 @@ export function usesDeveloperInstructions(input: {
     input.provider.id === "openai" &&
     input.auth?.type === "oauth" &&
     input.flags.experimentalInstructionsDeveloper &&
-    DEVELOPER_INSTRUCTIONS_MODEL_RE.test(input.model.api.id)
+    gptAtLeast(input.model.api.id, 6, 2)
   )
 }
 
@@ -113,8 +110,8 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
       })
   const options = mergeOptions(mergeOptions(mergeOptions(base, input.model.options), input.agent.options), variant)
   if (developerInstructions) {
-    // 261119 Red developer 模式下顶层 instructions 必须省略，否则同一串指令会发两份；
-    // systemMessageMode 显式置 developer，避免模型 id 解析不到 reasoning 时退回 system 角色。
+    // Like the legacy assignment, replace inherited model/agent/variant options before chat.params.
+    delete options.instructions
     options.systemMessageMode = "developer"
   } else if (isOpenaiOauth) options.instructions = system.join("\n")
 

@@ -13,7 +13,7 @@ import { ProviderID, ModelID } from "../../src/provider/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import type { Plugin } from "@/plugin"
 
-// 261119 Red GPT-6.2 instructions developer 前缀试验的发送形状。
+// GPT-6.2 及以上的固定指令投递形状。
 // 决策与 A/B 判据：docs/notes/proposed/feature/2026-11-19-instructions-developer-prefix.md
 
 function testModel(apiId: string): Provider.Model {
@@ -140,15 +140,35 @@ describe("session.llm.request developer instructions", () => {
     expect(prepared.messages.at(-1)).toEqual({ role: "user", content: "Hello" })
   })
 
-  test("matches the model family by api id, not by display id", async () => {
-    const value = input({ flag: true })
+  test("replaces inherited instructions only once even when a model sets its own options", async () => {
+    const value = input({ flag: true, apiId: "gpt-6.3-astra" })
+    const model = { ...value.model, options: { instructions: "stale model option", systemMessageMode: "remove" } }
+    const prepared = await run({ ...value, model })
+    expect(prepared.params.options.instructions).toBeUndefined()
+    expect(prepared.params.options.systemMessageMode).toBe("developer")
+    expect(prepared.messages[0].content).toContain("BASE INSTRUCTIONS")
+    expect(model.options.instructions).toBe("stale model option")
+  })
+
+  test.each([
+    ["gpt-6.1-sol", "gpt-6.3-astra", true],
+    ["gpt-6.3-astra", "gpt-6.1-sol", false],
+    ["alias", "openai/gpt-6.2-astra", true],
+    ["alias", "gpt-6.10", true],
+    ["alias", "gpt-7-sol", true],
+    ["alias", "gpt-6-astra", false],
+    ["alias", "gpt-5.99", false],
+    ["alias", "not-gpt-6.3", false],
+    ["alias", "gpt-6.3x", false],
+  ] as const)("display %s, wire %s: developer=%s", async (display, apiId, enabled) => {
+    const value = input({ flag: true, apiId: display })
     const prepared = await run({
       ...value,
-      model: { ...value.model, api: { ...value.model.api, id: "gpt-6.2-astra" } },
+      model: { ...value.model, api: { ...value.model.api, id: apiId } },
     })
 
-    expect(prepared.params.options.systemMessageMode).toBe("developer")
-    expect(prepared.params.options.instructions).toBeUndefined()
+    expect(prepared.params.options.systemMessageMode === "developer").toBe(enabled)
+    expect(prepared.params.options.instructions === undefined).toBe(enabled)
   })
 })
 
@@ -179,6 +199,33 @@ async function wireBody(prepared: Awaited<ReturnType<typeof run>>, apiId = "gpt-
 }
 
 describe("session.llm.request developer instructions wire shape", () => {
+  test.each(["gpt-6.2-astra", "gpt-6.3-astra"])("%s keeps one byte-identical prefix across turns", async (apiId) => {
+    const legacy = await wireBody(await run(input({ apiId, flag: false })), apiId)
+    const first = await wireBody(await run(input({ apiId, flag: true })), apiId)
+    const next = await wireBody(await run(input({
+      apiId,
+      flag: true,
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hello again" },
+        { role: "user", content: "Continue" },
+      ],
+    })), apiId)
+    expect(legacy.instructions).toContain("BASE INSTRUCTIONS")
+    expect(first.instructions).toBeUndefined()
+    expect(first.input).toEqual([{ role: "developer", content: legacy.instructions }, ...legacy.input])
+    expect(next.instructions).toBeUndefined()
+    expect(next.input.slice(0, first.input.length)).toEqual(first.input)
+    expect(next.input.map((entry: { role: string }) => entry.role)).toEqual(["developer", "user", "assistant", "user"])
+  })
+
+  test("6.1 Sol stays on top-level instructions", async () => {
+    const apiId = "gpt-6.1-sol"
+    const body = await wireBody(await run(input({ apiId, flag: true })), apiId)
+    expect(body.instructions).toContain("BASE INSTRUCTIONS")
+    expect(body.input[0].role).toBe("user")
+  })
+
   test("sends the system text as the first input item and omits instructions", async () => {
     const body = await wireBody(await run(input({ flag: true })))
 
