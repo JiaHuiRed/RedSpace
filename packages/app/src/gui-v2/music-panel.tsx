@@ -1,5 +1,6 @@
 import { Icon } from "@redcode-ai/ui/icon"
 import { onMount, createMemo, createSignal, onCleanup, For, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { guiV2Locale } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { playModes, type MusicPlayer } from "./music-player"
@@ -7,12 +8,18 @@ import "./music-panel.css"
 
 const messages = {
   zh: {
-    music: "本地音乐",
+    music: "音乐",
     toMusic: "切换到音乐",
     toSessions: "切换到会话",
     add: "添加音乐目录",
-    empty: "选一个音乐目录",
-    hint: "包含子目录中的 MP3、FLAC、WAV 等音频。",
+    empty: "选择音乐来源",
+    hint: "可以选本地目录，也可以粘贴含公开音频的网页链接。",
+    link: "粘贴音频或网页链接",
+    linkPlay: "播放链接",
+    linking: "正在读取…",
+    removeLink: "移除链接",
+    invalidLink: "请输入有效的 HTTP 或 HTTPS 链接。",
+    linkError: "未找到可播放的音频。若网页需要登录或限制读取，请改用音频直链。",
     queue: "播放队列",
     folders: "音乐目录",
     remove: "移除目录",
@@ -37,12 +44,18 @@ const messages = {
     loading: "正在读取目录…",
   },
   en: {
-    music: "Local music",
+    music: "Music",
     toMusic: "Switch to music",
     toSessions: "Switch to sessions",
     add: "Add music folder",
-    empty: "Choose a music folder",
-    hint: "Includes MP3, FLAC, WAV and other audio in subfolders.",
+    empty: "Choose a music source",
+    hint: "Use a local folder, an audio URL or a page with public audio.",
+    link: "Paste an audio or page URL",
+    linkPlay: "Play link",
+    linking: "Checking…",
+    removeLink: "Remove link",
+    invalidLink: "Enter a valid HTTP or HTTPS URL.",
+    linkError: "No playable audio found. If the site requires sign-in or restricts access, use a direct audio URL.",
     queue: "Play queue",
     folders: "Music folders",
     remove: "Remove folder",
@@ -67,12 +80,18 @@ const messages = {
     loading: "Reading folders…",
   },
   ja: {
-    music: "ローカル音楽",
+    music: "音楽",
     toMusic: "音楽に切り替える",
     toSessions: "会話に切り替える",
     add: "音楽フォルダーを追加",
-    empty: "音楽フォルダーを選択",
-    hint: "サブフォルダーの MP3、FLAC、WAV なども対象です。",
+    empty: "音楽のソースを選択",
+    hint: "ローカルフォルダー、音声の直リンク、音声を公開しているページに対応。",
+    link: "音声またはページの URL を貼り付け",
+    linkPlay: "リンクを再生",
+    linking: "確認中…",
+    removeLink: "リンクを削除",
+    invalidLink: "有効な HTTP または HTTPS の URL を入力してください。",
+    linkError: "再生できる音声がありません。ログインが必要な場合やアクセスが制限されている場合は、音声の直リンクをお使いください。",
     queue: "再生キュー",
     folders: "音楽フォルダー",
     remove: "フォルダーを外す",
@@ -173,12 +192,12 @@ function clock(seconds: number) {
 export function MusicPanel(props: { player: MusicPlayer }) {
   const p = props.player,
     l = musicLabels
-  const [query, setQuery] = createSignal("")
-  const [limit, setLimit] = createSignal(32)
+  const [form, setForm] = createStore({ query: "", limit: 32, link: "" })
+  onCleanup(p.cancelLink)
   const results = createMemo(() => {
-    const needle = query().trim().toLowerCase()
+    const needle = form.query.trim().toLowerCase()
     return needle
-      ? p.tracks().filter((track) => (track.folder.name + "/" + track.path).toLowerCase().includes(needle))
+      ? p.tracks().filter((track) => (track.source + "/" + track.path).toLowerCase().includes(needle))
       : p.tracks()
   })
   const busy = () => p.state.loading || p.state.picking
@@ -188,7 +207,7 @@ export function MusicPanel(props: { player: MusicPlayer }) {
   const pathTip = createV2Tooltip({
     label: () => {
       const track = p.current()
-      return track ? track.folder.name + "/" + track.path : ""
+      return track ? track.source + "/" + track.path : ""
     },
   })
   const modeTip = createV2Tooltip({ label: () => l[p.state.mode] })
@@ -198,6 +217,11 @@ export function MusicPanel(props: { player: MusicPlayer }) {
   const volumeTip = createV2Tooltip({ label: () => l.volume })
   function add() {
     void p.add()
+  }
+  async function playLink(event: SubmitEvent) {
+    event.preventDefault()
+    if (!form.link.trim() || p.state.linking) return
+    if (await p.addLink(form.link)) setForm({ link: "", query: "", limit: 32 })
   }
   return (
     <div class="music-panel" data-slot="music-panel" aria-label={l.music}>
@@ -224,7 +248,7 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                   {track().title}
                 </strong>
                 <small {...pathTip.trigger}>
-                  {[track().folder.name, ...track().path.split("/").slice(0, -1)].join(" / ")}
+                  {[track().source, ...track().path.split("/").slice(0, -1)].join(" / ")}
                 </small>
               </div>
             </div>
@@ -312,39 +336,49 @@ export function MusicPanel(props: { player: MusicPlayer }) {
                   type="search"
                   aria-label={l.filter}
                   placeholder={l.filter}
-                  value={query()}
-                  onInput={(e) => {
-                    setQuery(e.currentTarget.value)
-                    setLimit(32)
-                  }}
+                  value={form.query}
+                  onInput={(e) => setForm({ query: e.currentTarget.value, limit: 32 })}
                 />
               </label>
             </Show>
             <div class="music-queue" aria-label={l.queue}>
-              <For each={results().slice(0, limit())}>
+              <For each={results().slice(0, form.limit)}>
                 {(row, i) => {
-                  const rowTip = createV2Tooltip({ label: () => row.folder.name + "/" + row.path })
+                  const rowTip = createV2Tooltip({ label: () => row.source + "/" + row.path })
                   return (
-                    <button
-                      type="button"
-                      class="music-row"
-                      data-action="music-track"
-                      aria-current={track().id === row.id ? "true" : undefined}
-                      {...rowTip.trigger}
-                      onClick={() => p.play(row)}
-                    >
-                      <small>{track().id === row.id ? "♪" : String(i() + 1).padStart(2, "0")}</small>
-                      <span>{row.title}</span>
+                    <div class="music-entry">
+                      <button
+                        type="button"
+                        class="music-row"
+                        data-action="music-track"
+                        aria-current={track().id === row.id ? "true" : undefined}
+                        {...rowTip.trigger}
+                        onClick={() => p.play(row)}
+                      >
+                        <small>{track().id === row.id ? "♪" : String(i() + 1).padStart(2, "0")}</small>
+                        <span>{row.title}</span>
+                      </button>
+                      <Show when={!row.folderID}>
+                        <button
+                          type="button"
+                          data-action="music-remove-link"
+                          aria-label={`${l.removeLink} · ${row.title}`}
+                          data-v2-tooltip={l.removeLink}
+                          onClick={() => void p.remove(row.id)}
+                        >
+                          <Icon name="close-small" size="small" />
+                        </button>
+                      </Show>
                       {rowTip.tooltip()}
-                    </button>
+                    </div>
                   )
                 }}
               </For>
               <Show when={!results().length}>
                 <p role="status">{l.noMatches}</p>
               </Show>
-              <Show when={results().length > limit()}>
-                <button class="music-more" type="button" onClick={() => setLimit((n) => n + 32)}>
+              <Show when={results().length > form.limit}>
+                <button class="music-more" type="button" onClick={() => setForm("limit", (n) => n + 32)}>
                   {l.more}
                 </button>
               </Show>
@@ -352,6 +386,24 @@ export function MusicPanel(props: { player: MusicPlayer }) {
           </>
         )}
       </Show>
+      <form class="workbench-island-search music-link" onSubmit={playLink} noValidate>
+        <Icon name="link" size="small" />
+        <input
+          type="url"
+          aria-label={l.link}
+          placeholder={l.link}
+          autocomplete="off"
+          spellcheck={false}
+          value={form.link}
+          onInput={(e) => {
+            p.cancelLink()
+            setForm("link", e.currentTarget.value)
+          }}
+        />
+        <button type="submit" data-action="music-link-play" disabled={!form.link.trim() || p.state.linking}>
+          {p.state.linking ? l.linking : l.linkPlay}
+        </button>
+      </form>
       <Show when={p.state.folders.length}>
         <details class="music-folders">
           <summary>

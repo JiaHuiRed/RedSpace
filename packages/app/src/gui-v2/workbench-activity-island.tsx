@@ -224,9 +224,9 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   function toggleMusic(fromRail = false) {
     const player = props.music
     if (!player) return
-    // In a new Chat window the rail is also the first way to choose a folder.
-    const firstFolder = fromRail && !player.state.view && !player.current()
-    if (musicMode() && !firstFolder) {
+    // A new Chat window already shows the music caption; the rail opens the source choices.
+    const firstOpen = fromRail && !player.state.view && !player.current()
+    if (musicMode() && !firstOpen) {
       close()
       player.setView("sessions")
       return
@@ -236,10 +236,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     if (fromRail && document.activeElement instanceof HTMLElement) returnTo = document.activeElement
     show("music")
     pinned = "music"
-    if (fromRail) {
-      triggers.get("music")?.focus({ preventScroll: true })
-      void player.fromRail()
-    }
+    if (fromRail) triggers.get("music")?.focus({ preventScroll: true })
   }
 
   onMount(() => {
@@ -501,6 +498,11 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             class="workbench-island-popover"
             data-pane={selected() === "music" ? "music" : "sessions"}
             aria-label={needle() ? labels.search : label(selected())}
+            onFocusIn={() => {
+              if (selected() !== "music") return
+              cancelClose()
+              pinned = "music"
+            }}
           >
             <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>
             <Show when={selected() === "approvals"}>

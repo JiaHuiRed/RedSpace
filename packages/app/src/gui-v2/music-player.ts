@@ -1,14 +1,14 @@
 import { createEffect, createSignal, createMemo, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { musicMime, type MusicFolder, type MusicLibrary } from "./music-files"
-
+import { musicURL, resolveMusicLink } from "./music-link"
 import { decodeLyrics, lyricAt, lyricKey, lyricLimit, parseLyrics, type LyricLine } from "./music-lyrics"
 
 export const playModes = ["order", "repeat", "one", "shuffle"] as const
 export type PlayMode = (typeof playModes)[number]
 type TrackFile = { path: string; url?: string; file?: File; lyrics?: string; lyricFile?: File }
 type Folder = Omit<MusicFolder, "tracks"> & { tracks: TrackFile[] }
-type Track = TrackFile & { id: string; title: string; folder: Folder }
+type Track = TrackFile & { id: string; title: string; source: string; folderID?: string }
 const prefsKey = "RedSpace.gui-v2.music.v1"
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 function savedPrefs() {
@@ -23,6 +23,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
   const prefs = savedPrefs()
   const [state, set] = createStore({
     folders: [] as Folder[],
+    links: [] as Track[],
     view: undefined as "sessions" | "music" | undefined,
     id: typeof prefs.id === "string" ? prefs.id : "",
     mode: (playModes.includes(prefs.mode) ? prefs.mode : "repeat") as PlayMode,
@@ -33,20 +34,23 @@ export function createMusicPlayer(library?: MusicLibrary) {
     pending: false,
     loading: false,
     picking: false,
-    error: undefined as "readError" | "playError" | undefined,
+    linking: false,
+    error: undefined as "readError" | "playError" | "invalidLink" | "linkError" | undefined,
   })
-  const tracks = createMemo<Track[]>(() =>
+  const localTracks = createMemo<Track[]>(() =>
     state.folders.flatMap((folder) =>
       folder.tracks
         .map((file) => ({
           ...file,
           id: folder.id + "/" + file.path,
           title: (file.path.split("/").pop() ?? file.path).replace(/\.[^.]+$/, ""),
-          folder,
+          source: folder.name,
+          folderID: folder.id,
         }))
         .sort((a, b) => collator.compare(a.path, b.path)),
     ),
   )
+  const tracks = createMemo(() => localTracks().concat(state.links))
   const current = createMemo(() => tracks().find((track) => track.id === state.id) ?? tracks()[0])
   const [lines, setLines] = createSignal<LyricLine[]>([])
   const lyric = createMemo(() => lyricAt(lines(), state.elapsed))
@@ -79,19 +83,24 @@ export function createMusicPlayer(library?: MusicLibrary) {
   let disposed = false
   let loaded = false
   let initialRead: Promise<void> | undefined
+  let linkRequest: AbortController | undefined
+  let linkID = 0
   let bag: string[] = []
   let history: string[] = []
   let resumeAt = Number.isFinite(prefs.elapsed) && prefs.elapsed > 0 ? (prefs.elapsed as number) : 0
 
   function save() {
     try {
+      // Signed URLs are temporary. Neither the link nor its playback position
+      // belongs to the next window's local library.
+      const remote = state.links.some((track) => track.id === state.id)
       localStorage.setItem(
         prefsKey,
         JSON.stringify({
-          id: state.id,
+          id: remote ? "" : state.id,
           mode: state.mode,
           volume: state.volume,
-          elapsed: loadedID ? media?.currentTime || 0 : resumeAt,
+          elapsed: remote ? 0 : loadedID ? media?.currentTime || 0 : resumeAt,
         }),
       )
     } catch {
@@ -99,6 +108,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
     }
   }
   function release() {
+    cancelLink()
     ++generation
     loadedID = undefined
     if (media?.hasAttribute("src")) {
@@ -189,21 +199,68 @@ export function createMusicPlayer(library?: MusicLibrary) {
       tracks: audio,
     })
   }
-  async function fromRail() {
-    if (library) await load()
-    if (!disposed && !state.folders.length && !state.error) await add()
+  function cancelLink() {
+    linkRequest?.abort()
+    linkRequest = undefined
+    set("linking", false)
+    if (state.error === "invalidLink" || state.error === "linkError") set("error", undefined)
+  }
+  async function addLink(value: string) {
+    cancelLink()
+    const input = musicURL(value)
+    if (!input) {
+      set("error", "invalidLink")
+      return false
+    }
+    const request = new AbortController()
+    linkRequest = request
+    set({ linking: true, error: undefined })
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
+    const url = await resolveMusicLink(input, signal).catch(() => undefined)
+    if (request.signal.aborted) return false
+    linkRequest = undefined
+    set("linking", false)
+    if (!url) {
+      set("error", "linkError")
+      return false
+    }
+    let track = state.links.find((item) => item.url === url.href)
+    if (!track) {
+      const name = url.pathname.split("/").pop() || url.hostname
+      let path = name
+      try {
+        path = decodeURIComponent(name)
+      } catch {
+        // A usable URL may contain a literal percent sign.
+      }
+      track = {
+        id: `link-${++linkID}`,
+        url: url.href,
+        source: url.host,
+        path,
+        title: musicMime(path) ? path.replace(/\.[^.]+$/, "") : path,
+      }
+      set("links", state.links.length, track)
+    }
+    bag = []
+    history = []
+    void play(track)
+    return true
   }
   async function remove(id: string) {
     try {
-      if (library) await library.remove(id)
+      const link = state.links.some((track) => track.id === id)
+      if (library && !link) await library.remove(id)
       if (disposed) return
-      if (current()?.folder.id === id) {
+      const track = current()
+      if ((track?.folderID ?? track?.id) === id) {
         release()
         set("id", "")
         resumeAt = 0
         save()
       }
-      set("folders", (rows) => rows.filter((folder) => folder.id !== id))
+      if (link) set("links", (rows) => rows.filter((item) => item.id !== id))
+      else set("folders", (rows) => rows.filter((folder) => folder.id !== id))
       bag = []
       set("error", undefined)
     } catch {
@@ -213,6 +270,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
 
   async function play(track = current(), restart = false) {
     if (!track || !media) return
+    cancelLink()
     if (loadedID !== track.id) {
       const resume = state.id === track.id ? resumeAt : 0
       release()
@@ -233,6 +291,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
     }
   }
   function toggle() {
+    cancelLink()
     if (state.playing || state.pending) {
       ++generation
       media?.pause()
@@ -344,7 +403,8 @@ export function createMusicPlayer(library?: MusicLibrary) {
     setView: (value: "sessions" | "music") => set("view", value),
     load,
     add,
-    fromRail,
+    addLink,
+    cancelLink,
     importFiles,
     remove,
     play: select,

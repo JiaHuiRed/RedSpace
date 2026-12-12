@@ -242,7 +242,7 @@ describe("HttpApi UI fallback", () => {
   it.live("loads upstream shell for legacy navigation without forwarding its URL ticket", () =>
     Effect.gen(function* () {
       const urls: string[] = []
-      for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/v1/d29ya3NwYWNl/session/ses_old"]) {
+      for (const path of ["/chat", "/d29ya3NwYWNl/session/ses_old", "/d29ya3NwYWNl/session/"]) {
         const server = uiApp({
           password: "secret",
           username: "redcode",
@@ -407,7 +407,9 @@ describe("HttpApi UI fallback", () => {
       expect(csp).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`)
       expect(csp).toContain("connect-src * data:")
       expect(csp.match(/img-src [^;]+/)?.[0]).toContain("blob:")
-      expect(csp.match(/media-src [^;]+/)?.[0]).toContain("blob:")
+      expect(csp.match(/media-src [^;]+/)?.[0]?.split(" ")).toEqual(
+        expect.arrayContaining(["'self'", "blob:", "https:", "http:"]),
+      )
     }),
   )
 

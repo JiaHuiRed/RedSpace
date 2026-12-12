@@ -184,8 +184,17 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.music-entry {
+  display: flex;
+  gap: 4px;
+}
+.music-entry [data-action="music-remove-link"] {
+  width: 28px;
+  color: var(--v2-text-text-muted);
+}
 .music-panel .music-row {
-  width: 100%;
+  min-width: 0;
+  flex: 1;
   justify-content: flex-start;
   min-height: 31px;
   text-align: start;
@@ -207,6 +216,28 @@
 }
 .music-row[aria-current="true"] small {
   color: inherit;
+}
+.music-panel .music-link {
+  margin: 8px 0 0;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+}
+.music-panel .music-link:focus-within {
+  border-color: var(--v2-border-border-focus);
+}
+.music-panel .music-link input:focus-visible {
+  outline: none;
+}
+.music-link button {
+  min-height: 28px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.music-link button:enabled {
+  background: var(--v2-workbench-action);
+  color: var(--v2-text-text-inverse);
 }
 .music-folders {
   border-top: 1px solid var(--v2-border-border-muted);
@@ -270,11 +301,13 @@
   height: 19px;
   flex: none;
 }
-@media (max-height: 570px) {
-  .workbench-island-popover:has(.music-panel) {
-    max-height: calc(100dvh - 78px);
-    overflow: auto;
-  }
+/* The music popup can span the whole width, including the rail (z-index 8). */
+.gui-v2-header:has(.workbench-island[data-open="music"]) {
+  z-index: 9;
+}
+.workbench-island-popover:has(.music-panel) {
+  max-height: calc(100dvh - 88px);
+  overflow: auto;
 }
 .workbench-island-bar .music-caption-button {
   min-width: 0;
