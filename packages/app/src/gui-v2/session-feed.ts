@@ -21,6 +21,7 @@ import { message as cleanMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { createEventSource, type SessionEventSource } from "./session-event-source"
+import { responseStatus, retryableRead } from "./session-error"
 import { sessionWindowCache } from "./session-window-cache"
 export type { SessionEventSource } from "./session-event-source"
 
@@ -44,6 +45,7 @@ const LATEST_LIMIT = 200
 // 定位窗口与首屏同量级：目标前 20 条 + 目标 + 其后 19 条（共 40 条）。
 const AROUND_SIDE = INITIAL_LIMIT / 2
 const FLUSH_MS = 16
+const CATCH_UP_RETRY_MS = [500, 1000]
 
 // 与 directory-sync 的 display store 保持同一份可见内容契约：patch/step 标记不进行。
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
@@ -136,9 +138,8 @@ const abortError = () => new DOMException("superseded", "AbortError")
 // 会话/消息行彻底不存在是 404。SDK 的 throwOnError 把 HTTP 状态放在 error.cause.status；
 // 定位只需要保持原窗口，不把「目标没了」当网络故障上抛。
 const isMissingMessageError = (error: unknown) => {
-  if (typeof error !== "object" || error === null) return false
-  const cause = (error as { cause?: { status?: unknown } }).cause
-  return cause?.status === 400 || cause?.status === 404
+  const status = responseStatus(error)
+  return status === 400 || status === 404
 }
 
 function sessionErrorMessage(error: NonNullable<EventSessionError["properties"]["error"]>) {
@@ -195,7 +196,8 @@ export function createSessionFeed(
   let busySince: number | undefined
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let olderPromise: Promise<void> | undefined
-  let catchUpRun: { controller: AbortController } | undefined
+  let catchUpRun: AbortController | undefined
+  let catchUpTimer: ReturnType<typeof setTimeout> | undefined
   let catchUpQueued = false
   // 整窗意图代次（回最新/定位共用）：排队中的旧意图被后一次点击取代后必须作废，
   // 不能自行替换窗口。
@@ -222,7 +224,6 @@ export function createSessionFeed(
 
   const releaseWindow = holdMessageWindow(directory, sessionID)
   const lifetime = new AbortController()
-  const readControllers = new Set<AbortController>()
   const windowReads = createReadSlot()
   const olderReads = createReadSlot()
   const eventBatch = createEventBatch()
@@ -233,14 +234,6 @@ export function createSessionFeed(
 
   const capLimit = () => messageWindowLimit(directory, sessionID, INACTIVE_MESSAGES_PER_SESSION)
   const rowIndexes = createMemo(() => new Map(state.rows.map((row, index) => [row.info.id, index])))
-
-  const trackRead = (controller: AbortController) => {
-    readControllers.add(controller)
-    return controller
-  }
-  const untrackRead = (controller: AbortController) => {
-    readControllers.delete(controller)
-  }
 
   const beginAuthoritative = () => {
     authoritative++
@@ -490,6 +483,7 @@ export function createSessionFeed(
       case "session.deleted": {
         if (payload.properties.sessionID !== sessionID) return
         deleted = true
+        cancelCatchUp()
         cacheValid = false
         if (cacheScope) sessionWindowCache.forget(cacheScope)
         return
@@ -692,7 +686,7 @@ export function createSessionFeed(
 
   // 所有权威窗口读取共用一个读槽；journal 快照和显式回底部互相驱逐，旧响应不能落盘。
   const snapshotWindow = async (mode: "replace" | "merge", active: () => boolean, shared?: ReturnType<typeof windowReads.begin>) => {
-    const lease = shared ?? windowReads.begin()
+    const lease = shared ?? windowReads.begin(journalSignal)
     beginAuthoritative()
     try {
       flush()
@@ -835,41 +829,54 @@ export function createSessionFeed(
     },
   })
 
-  const requestCatchUp = () => {
-    if (disposed) return
+  const clearCatchUpTimer = () => {
+    if (catchUpTimer !== undefined) clearTimeout(catchUpTimer)
+    catchUpTimer = undefined
+  }
+
+  const cancelCatchUp = () => {
+    clearCatchUpTimer()
+    catchUpRun?.abort()
+  }
+
+  // 退避不占用串行读槽。重连、手动刷新或新窗口意图优先，仍从最后成功的水位开始。
+  const requestCatchUp = async (attempt = 0) => {
+    if (disposed || deleted) return
+    clearCatchUpTimer()
     if (catchUpRun) {
       catchUpQueued = true
       return
     }
-    void pumpCatchUp()
-  }
-
-  const pumpCatchUp = async () => {
-    while (!disposed) {
-      const controller = trackRead(new AbortController())
-      const run = { controller }
-      catchUpRun = run
-      try {
-        await exclusive(async () => {
-          if (disposed) return
-          beginAuthoritative()
-          journalSignal = controller.signal
-          try {
-            const result = await journal.catchup(() => !disposed && catchUpRun === run && !controller.signal.aborted)
-            if (result && result.status !== "cancelled") cacheValid = true
-          } finally {
-            journalSignal = undefined
-            endAuthoritative()
-          }
-        })
-      } catch (error) {
-        if (!disposed && !isAbortError(error) && !hasSnapshot) setState("status", "error")
-      } finally {
-        untrackRead(controller)
-        if (catchUpRun === run) catchUpRun = undefined
+    const controller = new AbortController()
+    catchUpRun = controller
+    const active = () => catchUpRun === controller && !controller.signal.aborted
+    try {
+      await exclusive(async () => {
+        if (!active()) return
+        beginAuthoritative()
+        journalSignal = controller.signal
+        try {
+          const result = await journal.catchup(active)
+          if (result.status !== "cancelled" && active()) cacheValid = true
+        } finally {
+          journalSignal = undefined
+          endAuthoritative()
+        }
+      })
+    } catch (error) {
+      if (!active() || isAbortError(error)) return
+      // 一条消息读取失败时取消同批仍在途的读取，不能把迟到结果写入下一轮。
+      controller.abort()
+      if (!hasSnapshot) setState("status", "error")
+      else if (!catchUpQueued && attempt < CATCH_UP_RETRY_MS.length && retryableRead(error)) {
+        catchUpTimer = setTimeout(() => requestCatchUp(attempt + 1), CATCH_UP_RETRY_MS[attempt])
       }
-      if (!catchUpQueued || disposed) return
-      catchUpQueued = false
+    } finally {
+      catchUpRun = undefined
+      if (catchUpQueued) {
+        catchUpQueued = false
+        requestCatchUp()
+      }
     }
   }
 
@@ -945,7 +952,7 @@ export function createSessionFeed(
 
     const intent = ++windowIntent
     olderReads.abort()
-    catchUpRun?.controller.abort()
+    cancelCatchUp()
     windowReads.abort()
     const lease = windowReads.begin(signal)
 
@@ -991,7 +998,7 @@ export function createSessionFeed(
     // 迟到的响应不能越过这次意图；只有成功替换当前意图的窗口才 resolve。
     const intent = ++windowIntent
     olderReads.abort()
-    catchUpRun?.controller.abort()
+    cancelCatchUp()
     windowReads.abort()
     return exclusive(async () => {
       // 同一批排队里的旧意图已被后一次“回最新/定位”取代，不能再替换窗口。
@@ -1041,10 +1048,14 @@ export function createSessionFeed(
   }
 
   const source = options?.source ?? createEventSource(client, options?.networkGeneration)
+  let connected = false
   const unlisten = source.listen(directory, (event) => {
     eventBatch.push(directory, event)
     schedule()
   }, () => {
+    // Keep the first watermark and window together. Later connections supersede stalled reads.
+    if (connected) cancelCatchUp()
+    connected = true
     requestCatchUp()
     for (const listener of [...connectionSubscribers]) listener()
   })
@@ -1071,9 +1082,7 @@ export function createSessionFeed(
     unlisten()
     olderReads.abort()
     windowReads.abort()
-    catchUpRun?.controller.abort()
-    for (const controller of readControllers) controller.abort()
-    readControllers.clear()
+    cancelCatchUp()
     eventBatch.done()
     subscribers.clear()
     connectionSubscribers.clear()
@@ -1091,7 +1100,7 @@ export function createSessionFeed(
       if (cacheScope) sessionWindowCache.forget(cacheScope)
       windowReads.abort()
       olderReads.abort()
-      catchUpRun?.controller.abort()
+      cancelCatchUp()
       retry()
     }, { defer: true }))
   }

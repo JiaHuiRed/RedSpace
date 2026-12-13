@@ -41,9 +41,9 @@ export type IslandSessions = {
   onToggle: (session: Session, archived: boolean) => Promise<void>
 }
 
-export type IslandApproval = { id: string; href: string; sessionID: string; title: string }
+export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean }
 type Tab = Collection | "music" | "approvals" | "clipboard"
-export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; clipboard?: IslandClipboard; mode?: "code" | "chat"; approvals?: readonly IslandApproval[] }) {
+export function ActivityIsland(props: { sessions?: IslandSessions; music?: MusicPlayer; clipboard?: IslandClipboard; mode?: "code" | "chat"; approvals?: readonly IslandApproval[]; currentSessionID?: string }) {
   const sessions = () => props.sessions!
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
@@ -71,10 +71,13 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
 
   const label = (group: Tab) =>
     group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+  // Keep current-session requests in the subscription. They become visible on navigation
+  // without being treated as new events or reopening a dismissed panel.
+  const approvals = createMemo(() => (props.approvals ?? []).filter((row) => row.sessionID !== props.currentSessionID))
   const approvalSessions = createMemo(() => {
     const seen = new Set<string>()
-    return (props.approvals ?? []).filter((row) => {
-      if (seen.has(row.href)) return false
+    return approvals().filter((row) => {
+      if (seen.size >= 40 || seen.has(row.href)) return false
       seen.add(row.href)
       return true
     })
@@ -149,14 +152,16 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
     target?.focus({ preventScroll: true })
     returningFocus = false
   }
+  createEffect(on(() => approvals().length, (count) => {
+    if (!count && open() === "approvals") close(root?.contains(document.activeElement))
+  }))
   createEffect(on(
     () => props.approvals,
     (rows, previous) => {
-      if (!rows?.length) {
-        if (open() === "approvals") close(root?.contains(document.activeElement))
-        return
-      }
-      if (!document.hasFocus() || !rows.some((row) => !previous?.some((prior) => prior.id === row.id))) return
+      const latest = rows?.[0]
+      if (!latest || latest.historical || latest.sessionID === props.currentSessionID) return
+      if (!document.hasFocus() || previous?.some((row) => row.id === latest.id)) return
+      if ((open() === "music" || open() === "clipboard") && panel?.contains(document.activeElement)) return
       show("approvals")
       pinned = "approvals"
     },
@@ -337,14 +342,14 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
           aria-expanded={!!open()}
           onClick={() => {
             if (open()) return close()
-            const first = props.approvals?.length ? "approvals" : musicMode() ? "music" : "working"
+            const first = approvals().length ? "approvals" : musicMode() ? "music" : "working"
             show(first)
             pinned = first
           }}
         >
           <SealIcon aria-hidden="true" />
         </button>
-        <Show when={props.approvals?.length}>
+        <Show when={approvals().length}>
           <button
             type="button"
             data-island-tab="approvals"
@@ -366,7 +371,7 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
             }}
           >
             <span>{approvalLabel}</span>
-            <b>{props.approvals?.length}</b>
+            <b>{approvals().length}</b>
           </button>
         </Show>
         <Show when={musicMode() && props.music}>

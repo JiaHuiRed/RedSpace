@@ -162,3 +162,175 @@ test("a loop-stop error keeps the error sound but no error notification", async 
   expect(presented).toEqual([])
   off()
 })
+
+const atlas = { directory: "D:/Atlas", id: "ses_atlas", projectID: "proj_a", title: "Atlas" } as Session
+const request = { directory: atlas.directory, id: "per_atlas", sessionID: atlas.id }
+const snapshot = (permissions: typeof request[], status = 200) => ({
+  response: new Response("", { status }), data: { statuses: [], permissions, questions: [] },
+})
+
+function approvals(
+  load: () => Promise<ReturnType<typeof snapshot>>,
+  get: (signal: AbortSignal) => Promise<{ data?: Session }> = async () => ({ data: atlas }),
+) {
+  let emit!: (event: Event, directory: string) => void
+  let connect!: (signal?: AbortSignal) => void
+  let disconnect!: () => void
+  const rows = new Map<string, Session>()
+  const notices: string[] = []
+  const sounds: string[] = []
+  const restored: string[] = []
+  let reads = 0
+  const client = {
+    global: { sessionActivity: load },
+    session: { get: (_: unknown, { signal }: { signal: AbortSignal }) => { reads++; return get(signal) } },
+  } as unknown as OpencodeClient
+  workspaceSettingsActions.soundFor = () => "sound"
+  workspaceSettingsActions.playSound = (id) => sounds.push(id)
+  const off = subscribeTaskNotifications(client, {
+    listen: () => () => {},
+    listenGlobal(onEvent, connected, disconnected) {
+      emit = onEvent
+      connect = connected
+      disconnect = disconnected ?? (() => {})
+      return () => {}
+    },
+  }, () => true, (kind) => notices.push(kind), {
+    sounds: () => true,
+    asked(key: string, session: Session, historical?: boolean) {
+      rows.set(key, session)
+      if (historical) restored.push(key)
+    },
+    replied: (key) => rows.delete(key),
+    reset: () => rows.clear(),
+  })
+  return {
+    rows, notices, restored, sounds, connect, disconnect, off, reads: () => reads,
+    ask: (id = request.id) => emit({ type: "permission.asked", properties: { id, sessionID: atlas.id } } as Event, atlas.directory),
+    reply: (id = request.id) => emit({ type: "permission.replied", properties: { requestID: id, sessionID: atlas.id } } as Event, "D:\\Atlas\\"),
+    remove: () => emit({ type: "session.deleted", properties: { sessionID: atlas.id } } as Event, atlas.directory),
+  }
+}
+
+test("approval reconnect retains the same pending request silently and removes an offline reply", async () => {
+  let pending = [request]
+  const app = approvals(async () => snapshot(pending))
+  try {
+    app.ask()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(1)
+    app.disconnect()
+    app.connect()
+    app.ask()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(1)
+    expect(app.notices).toEqual(["approval"])
+    expect(app.sounds).toEqual(["sound"])
+    expect(app.reads()).toBe(1)
+    pending = []
+    app.connect()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(0)
+  } finally { app.off() }
+})
+
+test("approval reconnect recovers missed IDs once per session without a sound, popup or replay", async () => {
+  const app = approvals(async () => snapshot([request, { ...request, id: "per_second" }]))
+  try {
+    app.connect()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(2)
+    expect(app.restored).toHaveLength(2)
+    app.ask()
+    app.reply()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(1)
+    expect(app.reads()).toBe(1)
+    expect(app.notices).toHaveLength(0)
+    expect(app.sounds).toHaveLength(0)
+  } finally { app.off() }
+})
+
+test("approval deletion cancels late details even when the client ignores abort", async () => {
+  const wait = Promise.withResolvers<{ data: Session }>()
+  const app = approvals(async () => snapshot([]), () => wait.promise)
+  try {
+    app.ask()
+    app.remove()
+    wait.resolve({ data: atlas })
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(0)
+    expect(app.notices).toHaveLength(0)
+    expect(app.sounds).toHaveLength(0)
+  } finally { app.off() }
+})
+
+test("approval snapshot cannot restore a live reply, remove a new request or replace a newer generation", async () => {
+  const older = Promise.withResolvers<ReturnType<typeof snapshot>>()
+  const latest = Promise.withResolvers<ReturnType<typeof snapshot>>()
+  let calls = 0
+  const app = approvals(() => ++calls === 1 ? older.promise : latest.promise)
+  try {
+    app.connect()
+    app.connect()
+    app.reply()
+    app.ask("per_live")
+    latest.resolve(snapshot([request, { ...request, id: "per_missing" }]))
+    await Bun.sleep(0)
+    older.resolve(snapshot([]))
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(2)
+    expect(app.restored).toHaveLength(1)
+    expect(app.notices).toEqual(["approval"])
+    app.reply("per_missing")
+    app.reply("per_live")
+    expect(app.rows.size).toBe(0)
+  } finally { app.off() }
+})
+
+test("approval snapshot failure is not an empty list and never fans out to other directories", async () => {
+  const app = approvals(async () => snapshot([], 403))
+  try {
+    app.ask()
+    await Bun.sleep(0)
+    app.connect()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(1)
+    expect(app.reads()).toBe(1)
+    app.reply()
+    expect(app.rows.size).toBe(0)
+  } finally { app.off() }
+})
+
+test("approval backfill never links a foreign session or an unresolved detail after disconnect", async () => {
+  const wait = Promise.withResolvers<{ data: Session }>()
+  let read = 0
+  const app = approvals(async () => snapshot([request]), async () =>
+    ++read === 1 ? { data: { ...atlas, directory: "D:/Atlas-other" } } : wait.promise,
+  )
+  try {
+    app.connect()
+    await Bun.sleep(0)
+    expect(app.rows.size).toBe(0)
+    app.connect()
+    await Bun.sleep(0)
+    app.disconnect()
+    wait.resolve({ data: atlas })
+    await Bun.sleep(0)
+    expect(app.reads()).toBe(2)
+    expect(app.rows.size).toBe(0)
+  } finally { app.off() }
+})
+
+test("approval snapshot retries a transient failure without re-opening the shared stream", async () => {
+  let calls = 0
+  const app = approvals(async () => ++calls === 1 ? snapshot([], 503) : snapshot([request]))
+  try {
+    app.connect()
+    await Bun.sleep(550)
+    expect(calls).toBe(2)
+    expect(app.rows.size).toBe(1)
+    expect(app.sounds).toHaveLength(0)
+    expect(app.notices).toHaveLength(0)
+  } finally { app.off() }
+})

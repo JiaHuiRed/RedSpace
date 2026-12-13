@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { openV2RailTool } from "../utils/v2-rail"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -78,9 +79,46 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await panel.getByRole("link").click()
   await expect(page).toHaveURL(new RegExp(`#code/${other.id}/${session.id}$`))
   await expect(panel).toHaveCount(0)
+  await expect(alertTab).toHaveCount(0)
+  // The active session hides its own badge. Switching away reveals it without a second alert.
+  await page.evaluate((hash) => { location.hash = hash }, active)
+  await expect(alertTab).toHaveAttribute("aria-expanded", "false")
+  await expect(draft).toHaveValue("手上的草稿不丢。")
   await reply("approval_other")
   await expect(alertTab).toHaveCount(0)
 
+  // A reconnect restores missed approvals as badges. An offline reply retires them.
+  let permissions = [{ directory: session.directory, id: "per_missed", sessionID: session.id }]
+  await page.route((url) => url.pathname === "/global/session-activity", (route) =>
+    route.fulfill({ json: { permissions, questions: [], statuses: [] } }),
+  )
+  await draft.focus()
+  await emit("global", "server.connected", {})
+  await expect(alertTab).toHaveAttribute("aria-expanded", "false")
+  await expect(alertTab.locator("b")).toHaveText("1")
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue("手上的草稿不丢。")
+  await ask("per_missed")
+  await alertTab.click()
+  await expect(panel.getByRole("link")).toHaveCount(1)
+  await expect(approvalLink).toBeVisible()
+  await page.keyboard.press("Escape")
+  permissions = []
+  await emit("global", "server.connected", {})
+  await expect(alertTab).toHaveCount(0)
+
+  await page.evaluate((hash) => { location.hash = hash }, `#code/${other.id}/${session.id}`)
+  await expect(page.locator("main h1")).toHaveText(session.title)
+  // An incoming approval must not unmount an editor in the music panel.
+  await openV2RailTool(page, "music")
+  const address = page.locator('.music-panel input[type="url"]')
+  await address.fill("https://media.example/unfinished")
+  await ask("approval_music", fixture.sessions[0]!)
+  await expect(alertTab).toHaveAttribute("aria-expanded", "false")
+  await expect(address).toBeFocused()
+  await expect(address).toHaveValue("https://media.example/unfinished")
+  await reply("approval_music", fixture.sessions[0]!)
+  await page.keyboard.press("Escape")
   // Background requests remain discoverable without opening the in-app panel.
   await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }))
   await ask("approval_background", fixture.sessions[0]!)

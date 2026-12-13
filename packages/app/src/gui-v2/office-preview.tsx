@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { pathKey } from "@/utils/path-key"
 import {
   activityByDirectory,
+  readSessionActivity,
   deskFor,
   officeDesks,
   officeState,
@@ -113,15 +114,6 @@ function offline(snapshot?: OfficeData): OfficeData {
   }
 }
 
-async function loadActivity(client: OpencodeClient, signal: AbortSignal) {
-  const { response, data } = await client.global.sessionActivity({ signal, throwOnError: false })
-  // Older remote servers may serve their SPA for an unknown GET. A transient
-  // failure on a current server must not fan out into requests to every project.
-  if (response.status === 404 || (response.ok && response.headers.get("content-type")?.includes("text/html")))
-    return "legacy"
-  if (response.ok && data) return activityByDirectory(data)
-}
-
 function needsRoot(slice: Slice, id: string) {
   return !slice.ignored.has(id) && !slice.rows.some((row) => row.id === (slice.roots[id] ?? id))
 }
@@ -186,7 +178,7 @@ export default function OfficePreview(props: Props) {
       }
     }
 
-    function load() {
+    function load(connection?: AbortSignal) {
       if (!sdk || lifetime.signal.aborted) return
       run?.abort()
       setLoading(true)
@@ -202,7 +194,9 @@ export default function OfficePreview(props: Props) {
         const [profiles, catalog, activity, rosterOK] = await Promise.all([
           sdk.companion.list(options).then((r) => Array.isArray(r.data) ? r.data : undefined).catch(() => undefined),
           loadWorkspaceCatalog(sdk, controller.signal).catch(() => undefined),
-          loadActivity(sdk, controller.signal).catch(() => undefined),
+          readSessionActivity(sdk, connection ?? controller.signal, !!connection)
+            .then((data) => data && data !== "legacy" ? activityByDirectory(data) : data)
+            .catch(() => undefined),
           sdk.soul.list(options).then(({ data: souls }) => {
             if (!owns() || !Array.isArray(souls)) return false
             const desks = officeDesks(codeSoulRoster(souls))

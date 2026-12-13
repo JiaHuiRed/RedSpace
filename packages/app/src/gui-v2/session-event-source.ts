@@ -6,6 +6,8 @@ import { SSE_MAX_RETRY_ATTEMPTS } from "@/utils/sse-log"
 const STREAM_YIELD_MS = 8
 const RECONNECT_BASE_MS = 256
 const RECONNECT_MAX_MS = 2000
+// /global/event sends a frame every 10s. Match global-sdk's allowance for long sidecar stalls.
+const HEARTBEAT_TIMEOUT_MS = 90_000
 
 export type SessionEventSource = {
   listen(directory: string, event: (value: Event) => void, connected: () => void): () => void
@@ -14,7 +16,8 @@ export type SessionEventSource = {
 export type WorkspaceEventSource = SessionEventSource & {
   listenGlobal(
     event: (value: Event, directory?: string) => void,
-    connected: () => void,
+    // One shared signal per connection, aborted before subscribers see a disconnect.
+    connected: (signal?: AbortSignal) => void,
     disconnected?: () => void,
   ): () => void
 }
@@ -23,66 +26,98 @@ export type WorkspaceEventSource = SessionEventSource & {
 export function createEventSource(client: OpencodeClient, generation?: () => number | undefined): WorkspaceEventSource {
   type Observer = { event(value: Event): void; connected(): void }
   const directories = new Map<string, Set<Observer>>()
-  type GlobalObserver = { event(value: Event, directory?: string): void; connected(): void; disconnected?(): void }
+  type GlobalObserver = {
+    event(value: Event, directory?: string): void
+    connected(signal?: AbortSignal): void
+    disconnected?(): void
+  }
   const global = new Set<GlobalObserver>()
   let transport: AbortController | undefined
+  let timer: ReturnType<typeof setTimeout>
+  let delay = RECONNECT_BASE_MS
+  let lastFrame = 0
+
+  function disconnected() {
+    for (const listener of global) listener.disconnected?.()
+  }
   function start() {
     if (transport || (!directories.size && !global.size)) return
-    transport = new AbortController()
-    void run(transport.signal)
+    const attempt = new AbortController()
+    transport = attempt
+    const { signal } = attempt
+    lastFrame = Date.now()
+
+    // A stuck iterator need not finish for its replacement to start. Keep ownership during
+    // backoff so adding another listener cannot open a second stream.
+    function retry() {
+      if (signal.aborted) return
+      clearTimeout(timer)
+      attempt.abort()
+      if (transport !== attempt) return
+      timer = setTimeout(() => {
+        if (transport !== attempt) return
+        transport = undefined
+        start()
+      }, delay)
+      delay = Math.min(delay * 2, RECONNECT_MAX_MS)
+      disconnected()
+    }
+
+    // On busy streams only update a timestamp per frame, never churn one timer per delta.
+    function check() {
+      if (signal.aborted) return
+      const elapsed = Math.max(0, Date.now() - lastFrame)
+      if (elapsed >= HEARTBEAT_TIMEOUT_MS) return retry()
+      clearTimeout(timer)
+      timer = setTimeout(check, HEARTBEAT_TIMEOUT_MS - elapsed)
+    }
+    if (typeof window !== "undefined") {
+      document.addEventListener("visibilitychange", check, { signal })
+      window.addEventListener("online", check, { signal })
+      window.addEventListener("pageshow", check, { signal })
+    }
+    check()
+    void run(signal).then(retry, retry)
   }
   function stop() {
-    transport?.abort()
+    clearTimeout(timer)
+    delay = RECONNECT_BASE_MS
+    const current = transport
     transport = undefined
-    for (const listener of global) listener.disconnected?.()
+    if (!current || current.signal.aborted) return
+    current.abort()
+    disconnected()
   }
   function idle() {
     if (!directories.size && !global.size) stop()
   }
   async function run(signal: AbortSignal) {
-    let delay = RECONNECT_BASE_MS
-    while (!signal.aborted) {
-      const attempt = new AbortController()
-      const abort = () => attempt.abort()
-      signal.addEventListener("abort", abort)
-      try {
-        const events = await client.global.event({
-          headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
-          signal: attempt.signal,
-          sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
-        })
-        let sliceStart: number | undefined
-        for await (const event of events.stream) {
-          if (signal.aborted) break
-          const now = performance.now()
-          sliceStart ??= now
-          if (now - sliceStart >= STREAM_YIELD_MS) {
-            await new Promise<void>((resume) => setTimeout(resume, 0))
-            if (signal.aborted) break
-            sliceStart = performance.now()
-          }
-          if (event.payload.type === "server.connected") {
-            for (const group of directories.values()) for (const listener of group) listener.connected()
-            for (const listener of global) listener.connected()
-            delay = RECONNECT_BASE_MS
-            continue
-          }
-          const group = directories.get(pathKey(event.directory ?? "global"))
-          delay = RECONNECT_BASE_MS
-          if (group) for (const listener of group) listener.event(event.payload as Event)
-          for (const listener of global) listener.event(event.payload as Event, event.directory)
-        }
-      } catch {
-        // A failed SSE iterator retries unless the owner disposed or replaced this transport.
-        if (signal.aborted) break
-      } finally {
-        signal.removeEventListener("abort", abort)
-        attempt.abort()
+    const events = await client.global.event({
+      headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
+      signal,
+      sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
+    })
+    if (signal.aborted) return
+    let sliceStart: number | undefined
+    for await (const event of events.stream) {
+      if (signal.aborted) return
+      lastFrame = Date.now()
+      delay = RECONNECT_BASE_MS
+      const now = performance.now()
+      sliceStart ??= now
+      if (now - sliceStart >= STREAM_YIELD_MS) {
+        await new Promise<void>((resume) => setTimeout(resume, 0))
+        if (signal.aborted) return
+        sliceStart = performance.now()
       }
-      if (signal.aborted) break
-      for (const listener of global) listener.disconnected?.()
-      await new Promise<void>((resume) => setTimeout(resume, delay))
-      delay = Math.min(delay * 2, RECONNECT_MAX_MS)
+      if (event.payload.type === "server.connected") {
+        for (const group of directories.values()) for (const listener of group) listener.connected()
+        for (const listener of global) listener.connected(signal)
+        continue
+      }
+      const group = directories.get(pathKey(event.directory ?? "global"))
+      if (group) for (const listener of group) listener.event(event.payload as Event)
+      for (const listener of global) listener.event(event.payload as Event, event.directory)
     }
   }
   if (generation) {
