@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
+import * as fs from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -22,18 +24,14 @@ async function signWindows(configuration: { path: string }) {
   }
 
   try {
-    await execFileAsync(
-      "pwsh",
-      [
-        "-NoLogo",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        `Set-AuthenticodeSignature -FilePath "${configuration.path}" -Certificate (Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert)[0] -TimestampServer http://timestamp.digicert.com -HashAlgorithm SHA256 -Force`,
-      ],
-      { stdio: "pipe" },
-    )
+    await execFileAsync("pwsh", [
+      "-NoLogo",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Command",
+      `Set-AuthenticodeSignature -FilePath "${configuration.path}" -Certificate (Get-ChildItem Cert:\\CurrentUser\\My -CodeSigningCert)[0] -TimestampServer http://timestamp.digicert.com -HashAlgorithm SHA256 -Force`,
+    ])
   } catch {
     // self-signed cert signing failed, still continue
   }
@@ -55,28 +53,50 @@ const getBase = (): Configuration => ({
     buildResources: "resources",
   },
   afterAllArtifactBuild: async (context) => {
-    if (channel === "prod") return []
-    const fs = await import("node:fs/promises")
+    const windows = [...context.platformToTargets.keys()].some((platform) => platform.nodeName === "win32")
+    if (channel === "prod" || !windows) return []
+
     const src = path.join(context.outDir, "win-unpacked")
     const dst = path.join(context.outDir, "win")
-    if (src === dst) return []
+    // electron-builder 可能仍持有 win-unpacked 的句柄。先复制到同盘临时目录，完整后再切换。
+    const next = await fs.mkdtemp(path.join(context.outDir, ".win-"))
+    const previous = `${next}.old`
+    const cleanup = (dir: string) =>
+      fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((error) => {
+        console.warn(`[afterAllArtifactBuild] 无法清理 ${dir}:`, error)
+      })
+    let moved = false
     try {
-      await fs.rm(dst, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
-      await fs.cp(src, dst, { recursive: true })
-      await fs.rm(src, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
-    } catch (e) {
-      console.error("[afterAllArtifactBuild] win-unpacked → win rename failed:", e)
-      throw e
+      await fs.cp(src, next, { recursive: true })
+      if (existsSync(dst)) {
+        try {
+          // Windows 允许重命名含运行中 EXE 的目录，但不允许以读写方式打开该 EXE。
+          for (const name of await fs.readdir(dst)) {
+            if (!name.toLowerCase().endsWith(".exe")) continue
+            const file = await fs.open(path.join(dst, name), "r+")
+            await file.close()
+          }
+          await fs.rename(dst, previous)
+          moved = true
+        } catch (cause) {
+          throw new Error(
+            `无法替换 ${dst}。请从托盘退出桌面版，关闭使用桌宠的 TUI，并检查残留的 crashpad-handler 进程。新包保留在 ${src}，解除占用后可重跑 bun run package。`,
+            { cause },
+          )
+        }
+      }
+      await fs.rename(next, dst)
+    } catch (error) {
+      if (moved) await fs.rename(previous, dst)
+      await cleanup(next)
+      throw error
     }
+    if (moved) await cleanup(previous)
+    await cleanup(src)
     return []
   },
   files: ["out/**/*", "resources/**/*"],
   extraResources: [
-    {
-      from: "native/",
-      to: "native/",
-      filter: ["index.js", "index.d.ts", "build/Release/mac_window.node", "swift-build/**"],
-    },
     {
       from: "resources/icons",
       to: "icons",
@@ -85,6 +105,13 @@ const getBase = (): Configuration => ({
   mac: {
     category: "public.app-category.developer-tools",
     icon: `resources/icons/icon.icns`,
+    extraResources: [
+      {
+        from: "native/",
+        to: "native/",
+        filter: ["index.js", "index.d.ts", "build/Release/mac_window.node", "swift-build/**"],
+      },
+    ],
     hardenedRuntime: true,
     gatekeeperAssess: false,
     entitlements: "resources/entitlements.plist",
@@ -114,7 +141,7 @@ const getBase = (): Configuration => ({
   },
 })
 
-function getConfig() {
+function getConfig(): Configuration {
   const base = getBase()
 
   switch (channel) {
