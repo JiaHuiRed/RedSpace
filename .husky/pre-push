@@ -21,13 +21,15 @@ if (process.versions.bun !== expectedBunVersion) {
 # 261128 Red 两条门禁按实际推送范围收紧：只有相关面变化才付两次独立进程与模块加载。
 # 拿不到 upstream（新分支/首次推送）时保守全跑，不漏检。
 push_base=$(git rev-parse -q --verify '@{u}^{commit}' || true)
-if [ -n "$push_base" ]; then
-  push_files=$(git diff --name-only "$push_base" HEAD)
-else
-  push_files=''
+# OpenAPI 和覆盖检查都需要检查实际的 HTTP 入口与场景。无上游或范围为空时仍全跑。
+if [ -n "$push_base" ] && git diff --quiet "$push_base" HEAD; then
+  push_base=''
 fi
-api_scope='^(packages/redspace/src/config/|packages/redspace/src/session/status\.ts|packages/sdk/|script/check-openapi-drift\.ts|script/httpapi-exercise\.ts|script/generate\.ts|package\.json)'
-coverage_scope='^(packages/redspace/src/server/routes/instance/httpapi/|script/httpapi-exercise\.ts|script/check-openapi-drift\.ts)'
+push_touches() {
+  [ -z "$push_base" ] || ! git diff --no-renames --quiet "$push_base" HEAD -- \
+    script/check-openapi-drift.ts packages/redspace/script/httpapi-exercise.ts \
+    packages/redspace/test/server/httpapi-exercise/ "$@"
+}
 # 子进程超时不变量：秒级文本扫描，放在 typecheck 前面，坏了立刻知道
 bun run script/check-subprocess-timeout.ts
 # 261013 Red 工具描述源码预算：递归计 UTF-8 字节，超 32KiB 失败，不做运行时截断。
@@ -36,7 +38,7 @@ bun run check:tool-description-budget
 bun run script/check-control-bytes.ts
 # OpenAPI 生成物不变量：改了 config schema 却忘记重跑生成物，本地全绿、推上去才在 CI 红。
 # 脚本自己无副作用（见其头注释）。261128 只在 schema/SDK/检查器面变化时跑。
-if [ -z "$push_files" ] || printf '%s\n' "$push_files" | grep -qE "$api_scope"; then
+if push_touches packages/redspace/src/config/ packages/redspace/src/session/status.ts packages/sdk/ script/generate.ts package.json; then
   bun run check:openapi-drift
 fi
 # 261111 Red seed 漂移门禁：jsonc 与 seed 必须同步（key 集合 + 值，未登记即失败）。
@@ -48,7 +50,7 @@ bun run check:config-shadowing
 # 261116 Red httpapi 路由覆盖门禁：新增端点忘了写 exercise 场景，原来只能等 nightly
 # coverage 模式报 missing。coverage 只做路由↔场景对账、不执行场景；但启动前已加载
 # 服务器、会话、项目、数据库和测试夹具等模块。261128 只在 API/检查器面变化时跑。
-if [ -z "$push_files" ] || printf '%s\n' "$push_files" | grep -qE "$coverage_scope"; then
+if push_touches packages/redspace/src/server/routes/instance/httpapi/; then
   (cd packages/redspace && bun run script/httpapi-exercise.ts --mode coverage --fail-on-missing --fail-on-skip)
 fi
 # 261013 Red 全仓 typecheck 移出 pre-push：tsgo 崩溃回退 tsc 时是分钟级，每次 push 都付

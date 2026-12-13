@@ -9,11 +9,13 @@ const projectRoot = path.resolve(import.meta.dir, "..")
 const scriptPath = path.join(projectRoot, "script", "check-injection-registry.ts")
 const scratchRoot = path.join(projectRoot, ".redcode", "temp")
 
+// Git 默认会把非 ASCII 路径转义。所有模式都应按暂存区的原路径匹配。
+const source = "src/提示.ts"
 const GOOD_REGISTRY = `{
   "items": [
     {
       "id": "test-anchor",
-      "file": "src/prompt.ts",
+      "file": "${source}",
       "match": "TOKEN_ANCHOR",
       "channel": "prefix",
       "cap": "bounded-by:test",
@@ -62,10 +64,11 @@ beforeAll(async () => {
   await mkdir(path.join(fixtureRoot, "src"), { recursive: true })
   await mkdir(path.join(fixtureRoot, "docs"), { recursive: true })
   await mkdir(path.join(fixtureRoot, "packages", "redspace", "src", "session"), { recursive: true })
-  await writeFile(path.join(fixtureRoot, "src", "prompt.ts"), PROMPT)
+  await writeFile(path.join(fixtureRoot, source), PROMPT)
   await writeFile(path.join(fixtureRoot, SESSION_PROMPT_REL), "// no system.push in fixture\n")
   await writeFile(path.join(fixtureRoot, "docs", "injection-registry.jsonc"), GOOD_REGISTRY)
   git(["init", "-q"])
+  git(["config", "core.quotePath", "true"])
   git(["config", "user.email", "gate@test"])
   git(["config", "user.name", "gate-test"])
   git(["add", "-A"])
@@ -95,7 +98,7 @@ test("同一暂存文件只读一次，仍检查第二个锚点", async () => {
   expect(r.exitCode).toBe(1)
   expect(r.stdout.toString()).toContain("[second] 锚点失效")
   const events = (await Bun.file(trace).text()).trim().split("\n").map((line) => JSON.parse(line))
-  const reads = events.filter((e) => e.event === "start" && e.argv[1] === "show" && e.argv[2] === ":src/prompt.ts")
+  const reads = events.filter((e) => e.event === "start" && e.argv[1] === "show" && e.argv[2] === ":" + source)
   expect(reads).toHaveLength(1)
 })
 
@@ -124,7 +127,7 @@ test("RC-A05 反向假通过：登记表暂存新锚点、源码只改工作区�
   git(["add", "docs/injection-registry.jsonc"])
   // ② 源码加了 NEW_ANCHOR 但**不暂存**——contentFor 若回退读工作区就会假通过，
   //    提交后锚点失效（index 登记表 × 工作区源码 的错配组合）
-  await writeFile(path.join(fixtureRoot, "src", "prompt.ts"), PROMPT.replace("TOKEN_ANCHOR", "NEW_ANCHOR"))
+  await writeFile(path.join(fixtureRoot, source), PROMPT.replace("TOKEN_ANCHOR", "NEW_ANCHOR"))
 
   const r = runGate()
   expect(r.exitCode).toBe(1)
@@ -132,41 +135,41 @@ test("RC-A05 反向假通过：登记表暂存新锚点、源码只改工作区�
 
   // 复位
   git(["checkout", "-q", "HEAD", "--", "docs/injection-registry.jsonc"])
-  git(["checkout", "-q", "HEAD", "--", "src/prompt.ts"])
+  git(["checkout", "-q", "HEAD", "--", source])
   expect(runGate().exitCode).toBe(0)
 })
 
 test("staged 删除登记面文件时红，不留静默缺口", async () => {
-  git(["rm", "-q", "src/prompt.ts"])
+  git(["rm", "-q", source])
   const r = runGate()
   expect(r.exitCode).toBe(1)
   expect(r.stdout.toString()).toContain("file 不存在")
   // 复位
-  git(["checkout", "-q", "HEAD", "--", "src/prompt.ts"])
+  git(["checkout", "-q", "HEAD", "--", source])
 })
 
 // 261120 Red 假阳性消除：登记项文件里改动远离注入锚点时不该要求四问。
 test("commit-msg 模式：改动远离锚点放行，不要求四问", async () => {
   // 基线 40 行、锚点在第 1 行；只改最后一行（第 40 行），距锚点 39 行——应放行。
-  await writeFile(path.join(fixtureRoot, "src", "prompt.ts"), PROMPT.replace("const line38 = 38", "const line38 = 38 // touched"))
-  git(["add", "src/prompt.ts"])
+  await writeFile(path.join(fixtureRoot, source), PROMPT.replace("const line38 = 38", "const line38 = 38 // touched"))
+  git(["add", source])
   const r = await runGateMsg("chore: 远离锚点的普通改动")
   expect(r.exitCode).toBe(0)
 
   // 复位
-  git(["checkout", "-q", "HEAD", "--", "src/prompt.ts"])
+  git(["checkout", "-q", "HEAD", "--", source])
 })
 
 test("commit-msg 模式：改动命中锚点要求四问", async () => {
   // 直接改锚点所在行。
-  await writeFile(path.join(fixtureRoot, "src", "prompt.ts"), PROMPT.replace("TOKEN_ANCHOR", "TOKEN_ANCHOR_CHANGED"))
-  git(["add", "src/prompt.ts"])
+  await writeFile(path.join(fixtureRoot, source), PROMPT.replace("TOKEN_ANCHOR", "TOKEN_ANCHOR_CHANGED"))
+  git(["add", source])
   const r = await runGateMsg("chore: 改了锚点附近的文本")
   expect(r.exitCode).toBe(1)
   expect(r.stdout).toContain("模型可见四问")
 
   // 复位
-  git(["checkout", "-q", "HEAD", "--", "src/prompt.ts"])
+  git(["checkout", "-q", "HEAD", "--", source])
 })
 
 test("commit-msg 模式：登记表/中枢文件改动一律要求四问", async () => {

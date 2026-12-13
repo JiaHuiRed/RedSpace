@@ -161,11 +161,14 @@ function changedNearAnchor(file: string, anchors: string[]): boolean {
     .flatMap((a) => lines.map((line, i) => (line.includes(a) ? i + 1 : -1)).filter((n) => n > 0))
   if (anchorLines.length === 0) return true // 锚点找不到（登记已失效）也保守要求四问
 
-  const diff = Bun.spawnSync(["git", "diff", "--cached", "-U0", "--", file], { cwd: root }).stdout.toString()
+  const diff = Bun.spawnSync(["git", "--literal-pathspecs", "diff", "--cached", "--no-renames", "-U0", "--", file], {
+    cwd: root,
+  })
+  if (diff.exitCode !== 0) fail([`无法读取暂存变更 ${file}`, diff.stderr.toString()])
   // hunk 头形如 @@ -a,b +c,d @@；c 是本段新侧起始行号。逐行遍历：遇 hunk 头重置 current，
   // "+" 行占新侧行号后递增，"-" 行不占新侧，-U0 无上下文行。
   let current = 0
-  for (const line of diff.split(/\r?\n/)) {
+  for (const line of diff.stdout.toString().split(/\r?\n/)) {
     const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
     if (hunk) {
       current = Number(hunk[1])
@@ -184,23 +187,19 @@ function changedNearAnchor(file: string, anchors: string[]): boolean {
 }
 
 function commitMsg(msgFile: string) {
-  const staged = Bun.spawnSync(["git", "diff", "--cached", "--name-only"], { cwd: root }).stdout.toString().split(/\r?\n/)
-  const rows = loadRegistry()
+  // Git 默认会转义中文文件名。用原始路径，并让改名两端都参与检查。
+  const changes = Bun.spawnSync(["git", "diff", "--cached", "--no-renames", "--name-only", "-z"], { cwd: root })
+  if (changes.exitCode !== 0) fail(["无法读取暂存区", changes.stderr.toString()])
   const anchorsByFile = new Map<string, string[]>()
-  const registryFiles = new Set<string>()
-  for (const row of rows) {
-    registryFiles.add(row.file)
+  for (const row of loadRegistry()) {
     const list = anchorsByFile.get(row.file) ?? []
     list.push(row.match)
     anchorsByFile.set(row.file, list)
   }
-  registryFiles.add(REGISTRY)
-  registryFiles.add(PROMPT_TS)
 
-  // 中枢改动一律要求四问；登记项文件仅当改动靠近锚点时才要求。
-  const central: string[] = staged.filter((f) => f === REGISTRY || f === PROMPT_TS)
-  const nearAnchors = staged.filter((f) => registryFiles.has(f) && !central.includes(f) && changedNearAnchor(f, anchorsByFile.get(f) ?? []))
-  const hit = [...central, ...nearAnchors]
+  const hit = changes.stdout.toString().split("\0").filter((file) =>
+    file === REGISTRY || file === PROMPT_TS || changedNearAnchor(file, anchorsByFile.get(file) ?? []),
+  )
   if (hit.length === 0) process.exit(0)
   const msg = readFileSync(msgFile, "utf8")
   if (!msg.includes("四问")) {
