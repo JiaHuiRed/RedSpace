@@ -5,6 +5,8 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
+import { messageFileTarget } from "./deliverable-preview-target"
+import { WorkspaceInspector } from "./workspace-inspector"
 import { setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
 
 const directory = "D:/gui-v2-content-test"
@@ -36,14 +38,16 @@ type Mounted = {
   setRow: (next: SessionFeedRow) => void
 }
 
-function mount(initial: SessionFeedRow, client: OpencodeClient = emptyClient()): Mounted {
+function mount(initial: SessionFeedRow, client: OpencodeClient = emptyClient(), inspector?: typeof WorkspaceInspector.defaultValue): Mounted {
   const root = document.createElement("div")
   document.body.append(root)
   const [current, setCurrent] = createSignal(initial)
   const dispose = render(
     () => (
-      <MarkedProvider deferMedia>
-        <SessionMessageContent row={current()} client={client} directory={directory} sessionID={sessionID} />
+      <MarkedProvider deferMedia workspaceImageLinks>
+        <WorkspaceInspector.Provider value={inspector}>
+          <SessionMessageContent row={current()} client={client} directory={directory} sessionID={sessionID} />
+        </WorkspaceInspector.Provider>
       </MarkedProvider>
     ),
     root,
@@ -80,6 +84,76 @@ test("assistant text renders sanitized markdown, fenced code and its copy contro
     expect(view.root.querySelectorAll("img").length).toBe(0)
     // 旧阅读器测试的契约：正文 class 仍然是 .session-reader-text。
     expect(view.root.querySelector(".session-reader-text")).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("assistant executable links require confirmation of the actual workspace path", async () => {
+  for (const href of ["../x.exe", "%2e%2e%5cx.exe", "//host/x.exe", "C:/x.exe", "https://host/x.exe", "a.exe?x"]) {
+    expect(messageFileTarget(directory, href)).toBeUndefined()
+  }
+  expect(messageFileTarget(directory, "./dist/My%20Video.EXE")).toEqual({ kind: "run", path: "dist/My Video.EXE" })
+  expect(messageFileTarget(directory, "a.cmd")?.kind).toBe("file")
+  const host: NonNullable<typeof WorkspaceInspector.defaultValue> = { html() {}, child() {} }
+  const view = mount(row(base("exe", "assistant"), [textPart("exe", "exe-link", "[打开新版 RedVideo.exe](dist/RedVideo.exe)")]), emptyClient(), host)
+  const confirm = window.confirm
+  const opened: string[] = []
+  const path = "D:\\gui-v2-content-test\\dist\\RedVideo.exe"
+  try {
+    await waitFor(() => !!view.root.querySelector("a"), "executable link")
+    const link = view.root.querySelector("a")!
+    const click = () => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    host.openPath = async (value) => { opened.push(value) }
+    window.confirm = () => false
+    expect(click()).toBe(false)
+    expect(opened).toEqual([])
+    window.confirm = (message) => !!message?.endsWith(path)
+    click()
+    expect(opened).toEqual([path])
+    host.openPath = async () => { throw new Error("missing") }
+    click()
+    await waitFor(() => !!view.root.querySelector('[role="alert"]')?.textContent?.includes(path), "launch failure")
+    delete host.openPath
+    click()
+    expect(view.root.querySelector('[role="alert"]')?.textContent).toContain(path)
+  } finally {
+    window.confirm = confirm
+    view.dispose()
+  }
+})
+
+test("message links route documents, source lines and unknown files without launching scripts", async () => {
+  const source = "[PDF](D:/gui-v2-content-test/a%20b.pdf) [source](src/app.ts:42) [link](a.lnk) [folder](dist/) [outside](../x.exe)"
+  const actions: string[] = []
+  const view = mount(row(base("links", "assistant"), [textPart("links", "paths", source)]), emptyClient(), {
+    html() {}, child() {},
+    file: (_, path, line) => actions.push(`${path}:${line}`),
+    openPath: async (path) => { actions.push(`open ${path}`) },
+    revealPath: async (path) => { actions.push(`show ${path}`) },
+  })
+  try {
+    await waitFor(() => view.root.querySelectorAll("a").length === 5, "local links")
+    for (const link of view.root.querySelectorAll("a")) link.click()
+    expect(actions).toEqual(["open D:\\gui-v2-content-test\\a b.pdf", "src/app.ts:42", "show D:\\gui-v2-content-test\\a.lnk", "show D:\\gui-v2-content-test\\dist"])
+    expect(view.root.querySelector('[role="alert"]')?.textContent).toContain("../x.exe")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("fragment links scroll within their own message or show a missing target", async () => {
+  const source = "[跳转](#build-notes) [失效](#missing)\n\n## Build Notes"
+  const view = mount(row(base("toc", "assistant"), [textPart("toc", "toc-content", source)]))
+  try {
+    await waitFor(() => !!view.root.querySelector("h2"), "message heading")
+    let scrolled = false
+    view.root.querySelector("h2")!.scrollIntoView = () => { scrolled = true }
+    const links = view.root.querySelectorAll("a")
+    links[0]!.click()
+    expect(scrolled).toBe(true)
+    links[1]!.click()
+    expect(view.root.querySelector('[role="alert"]')?.textContent).toContain("#missing")
   } finally {
     view.dispose()
   }

@@ -137,6 +137,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
   revealPath?: (path: string) => Promise<void>
+  openPath?: (path: string) => Promise<void>
   browseServer?: boolean
   pathForSelectedFile?: (file: File) => string
   writeAttachment?: AttachmentWriter
@@ -1302,6 +1303,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           pathForSelectedFile={props.pathForSelectedFile}
           projects={mode() === "code" ? items() : undefined}
           revealPath={props.revealPath}
+          openPath={props.openPath}
           client={client()}
           serverKey={props.serverKey}
           directory={

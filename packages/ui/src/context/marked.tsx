@@ -233,8 +233,14 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
     md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
       const token = tokens[idx]
-      const local = localImageLink(token.attrGet("href") ?? "")
+      const href = token.attrGet("href") ?? ""
+      const local = localImageLink(href)
       if (local) return local
+      // Preserve drive paths and source locations as inert data, not URL schemes.
+      if (deferMedia && props.workspaceImageLinks && (/^[a-z]:(?:\/|%5c)/i.test(href) || /^[^:]+:\d+(?::\d+)?$/.test(href))) {
+        const path = md.utils.escapeHtml(href)
+        return `<a href="#" data-workspace-path="${path}" title="${path}">`
+      }
       token.attrJoin("class", "external-link")
       token.attrSet("target", "_blank")
       token.attrSet("rel", "noopener noreferrer")

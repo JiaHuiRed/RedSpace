@@ -107,6 +107,7 @@ export function WorkspaceSplit(props: {
   directory?: string
   projects?: readonly WorkspaceEntry[]
   revealPath?: (path: string) => Promise<void>
+  openPath?: (path: string) => Promise<void>
   scope: string
   pathForSelectedFile?: (file: File) => string
   networkGeneration?: number
@@ -253,6 +254,8 @@ export function WorkspaceSplit(props: {
     <WorkspaceInspector.Provider
       value={{
         backgroundJobs,
+        get openPath() { return props.openPath },
+        get revealPath() { return props.revealPath },
         html: (directory, target) => show({ kind: "html", directory, target }),
         visualHtml: (directory, target) => {
           if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "html", directory, target })

@@ -2393,7 +2393,7 @@ export function SessionReader(props: SessionReaderProps) {
       openHtml(target.target)
     } else if (target?.kind === "file" && inspector?.file) {
       event.preventDefault()
-      inspector.file(props.directory, target.path)
+      inspector.file(props.directory, target.path, Number(href.match(/#L(\d+)/)?.[1]) || undefined)
     }
   }
   const soulPicker = () => (

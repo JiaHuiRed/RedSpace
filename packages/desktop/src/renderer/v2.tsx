@@ -282,6 +282,7 @@ function App() {
           chooseDirectory={chooseDirectory}
           openProjectDirectory={active()?.type === "http" ? undefined : window.api.openPath}
           revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
+          openPath={active()?.type === "http" ? undefined : window.api.openPath}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}

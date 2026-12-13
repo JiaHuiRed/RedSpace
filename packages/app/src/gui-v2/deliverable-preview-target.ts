@@ -36,6 +36,37 @@ export function previewTargetFromLink(directory: string, href: string) {
   }
 }
 
+const systemDocument = /\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp|epub|mp[34]|m4[av]|wav|ogg|flac|aac|opus|mov|avi|mkv|webm|wmv|zip|7z|rar|tar|gz)$/i
+
+// Click-only fallback after the reader's preview handler. Never pass arbitrary
+// extensions (shortcuts, installers, scripts) to the OS file association.
+export function messageFileTarget(directory: string, href: string) {
+  if (!directory || !href || href.startsWith("#") || href.includes("?")) return
+  try {
+    const [raw, fragment] = href.split("#")
+    const windows = isWindowsRoot(directory)
+    const decoded = decodeURIComponent(raw!)
+    const source = (windows ? decoded.replaceAll("\\", "/") : decoded).replace(/^\.\//, "")
+    const location = source.match(/:(\d+)(?::\d+)?$/)
+    const line = Number(location?.[1] ?? fragment?.match(/^L(\d+)/)?.[1]) || undefined
+    const file = location ? source.slice(0, location.index) : source
+    const local = windows ? file.replace(/^[a-z]:\//i, "") : file.replace(/^\//, "")
+    const parts = local.replace(/\/$/, "").split("/")
+    if (parts.some((part) => !part || /[<>:"|?*\\\x00-\x1f\u202a-\u202e\u2066-\u2069]|[. ]$/.test(part))) return
+    const path = workspaceRelativePath(file, directory)
+    if (!path) return
+    const preview = deliverablePreviewTarget(directory, path)
+    if (preview?.kind === "file") return { ...preview, line }
+    if (preview) return preview
+    if (location || fragment !== undefined) return
+    if (!file.endsWith("/") && windows && /\.exe$/i.test(path)) return { kind: "run" as const, path }
+    if (!file.endsWith("/") && systemDocument.test(path)) return { kind: "open" as const, path }
+    return { kind: "reveal" as const, path }
+  } catch {
+    return
+  }
+}
+
 // Click only: never use a directory supplied by Markdown as a new SDK workspace.
 // The automatic thumbnail collector must keep using previewTargetFromLink.
 export function localImageTarget(directory: string, href: string, projects: readonly WorkspaceEntry[]) {

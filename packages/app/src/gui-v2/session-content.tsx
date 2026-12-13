@@ -21,6 +21,8 @@ import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
 import { childSessionID } from "./child-session-id"
 import { toolHtmlPreviewTargets } from "./html-preview-path"
+import { messageFileTarget } from "./deliverable-preview-target"
+import { deliverableAbsolutePath } from "./turn-deliverables-panel"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
 import { TurnUsage } from "./turn-usage"
@@ -38,6 +40,9 @@ const local = {
     original: "View original",
     originalFailed: "Could not load the original image.",
     previewFailed: "Preview unavailable.",
+    run: "Run this local application? Only run software you trust.",
+    failed: "Could not open this link:",
+    desktop: "Local desktop connection required:",
     previewClose: "Close preview",
     profile: "Edit your profile",
     elapsed: "Elapsed",
@@ -55,6 +60,9 @@ const local = {
     original: "查看原图",
     originalFailed: "原图加载失败。",
     previewFailed: "无法加载预览。",
+    run: "要运行这个本地应用吗？请只运行你信任的程序。",
+    failed: "无法打开链接：",
+    desktop: "请在桌面端连接本机后打开：",
     previewClose: "关闭预览",
     profile: "编辑我的头像和显示名",
     elapsed: "耗时",
@@ -72,6 +80,9 @@ const local = {
     original: "元画像を表示",
     originalFailed: "元画像を読み込めませんでした。",
     previewFailed: "プレビューを読み込めませんでした。",
+    run: "このローカルアプリを実行しますか？信頼できるプログラムのみ実行してください。",
+    failed: "リンクを開けません：",
+    desktop: "デスクトップ版でローカル接続が必要です：",
     previewClose: "プレビューを閉じる",
     profile: "プロフィールを編集",
     elapsed: "経過時間",
@@ -136,9 +147,24 @@ function streaming(info: Message) {
   return info.role === "assistant" && typeof (info as AssistantMessage).time.completed !== "number"
 }
 
+function messageHeading(anchor: Element, href: string) {
+  let slug: string
+  try {
+    slug = decodeURIComponent(href.slice(1)).toLowerCase()
+  } catch {
+    return
+  }
+  const body = anchor.closest("[data-markdown]")
+  if (!slug || !body) return
+  return Array.from(body.querySelectorAll("h1,h2,h3,h4,h5,h6")).find((heading) => {
+    const title = heading.textContent?.trim().toLowerCase()
+    return title === slug || title?.replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-") === slug
+  })
+}
+
 function MarkdownText(props: { text: string; cacheKey: string; streaming: boolean; partID?: string; directory?: string }) {
   const inspector = useContext(WorkspaceInspector)
-  const [preview, setPreview] = createStore<{ image?: { href: string; alt: string }; unavailable?: string }>({})
+  const [preview, setPreview] = createStore<{ image?: { href: string; alt: string }; unavailable?: string; launchError?: string }>({})
   let request = 0
   // deferMedia keeps image references inert until a click.
   const previewable = async (event: MouseEvent) => {
@@ -149,7 +175,31 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
     // A workspace-relative link may already have opened the inspector in the capture phase.
     const id = ++request
     setPreview("unavailable", undefined)
+    setPreview("launchError", undefined)
     if (event.defaultPrevented) return
+    const href = anchor.dataset.workspacePath ?? anchor.getAttribute("href") ?? ""
+    if (!anchor.dataset.localImage && !/^(?:https?:\/\/|mailto:)/i.test(href)) {
+      event.preventDefault()
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      const heading = href.startsWith("#") && messageHeading(anchor, href)
+      if (heading) return heading.scrollIntoView({ block: "start" })
+      const directory = props.directory
+      const file = directory && messageFileTarget(directory, href)
+      if (!directory || !file) return setPreview("launchError", `${text("failed")} ${href || anchor.textContent}`)
+      if (file.kind === "file" && inspector?.file) return inspector.file(directory, file.path, file.line)
+      if (file.kind === "html" && inspector) return inspector.html(directory, file.target)
+      if (file.kind === "file" || file.kind === "html") return setPreview("unavailable", href)
+      const path = deliverableAbsolutePath(directory, file.path)
+      const open = file.kind === "reveal" ? inspector?.revealPath : inspector?.openPath
+      if (!open) return setPreview("launchError", `${text("desktop")} ${path}`)
+      if (file.kind === "run" && !window.confirm(`${text("run")}\n\n${path}`)) return
+      try {
+        await open(path)
+      } catch {
+        if (id === request) setPreview("launchError", `${text("failed")} ${path}`)
+      }
+      return
+    }
     const local = anchor.dataset.localImage
     if (local) {
       event.preventDefault()
@@ -180,6 +230,7 @@ function MarkdownText(props: { text: string; cacheKey: string; streaming: boolea
       onClick={previewable}
     >
       <Markdown text={props.text} cacheKey={props.cacheKey} streaming={props.streaming} />
+      <Show when={preview.launchError}>{(error) => <p role="alert">{error()}</p>}</Show>
       <Show when={preview.unavailable}>
         {(path) => <p role="alert">{text("previewFailed")} <code>{path()}</code></p>}
       </Show>
