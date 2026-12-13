@@ -218,6 +218,41 @@ test("V2 virtual reader keeps a reading anchor across capped prepend and reveals
   await expect(tail).toBeInViewport()
 })
 
+test("the turn rail only fetches in a wide, unsplit reader and reuses its current outline", async ({ page }) => {
+  const fixture = createRenderingBaseline("manyTurns")
+  const { sessionID, expected } = fixture.sample
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await mockRedCodeServer(page, fixture)
+  let reads = 0
+  await page.route((url) => url.pathname === `/session/${sessionID}/outline`, (route) => {
+    reads++
+    const entries = [expected.firstUserID, expected.lastUserID].map((messageID, i) => ({
+      messageID, turn: i + 1, prompt: `Marker ${i + 1}`,
+    }))
+    return route.fulfill({ json: { sessionID, entries }, headers: { "access-control-allow-origin": "*" } })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+  await expect(page.locator(viewportSelector).getByText(expected.tailText, { exact: true })).toBeInViewport()
+  const split = page.locator(".gui-v2-split")
+  const gutter = await split.evaluate((el) => window.innerWidth - el.clientWidth)
+  await page.locator('[data-action="rail-flight"]').click()
+  await expect(split).toHaveAttribute("data-pane", "flight")
+  await page.setViewportSize({ width: gutter + 1560, height: 900 })
+  await expect.poll(() => split.evaluate((el) => el.clientWidth)).toBe(1560)
+  await page.setViewportSize({ width: gutter + 1559, height: 900 })
+  await page.locator('[data-action="close-side-pane"]').click()
+  await expect(page.locator(".gui-v2-side")).toHaveCount(0)
+  expect(reads).toBe(0)
+  await page.setViewportSize({ width: gutter + 1560, height: 900 })
+  const rail = page.locator('[data-component="session-turn-rail"]')
+  await expect(rail).toBeVisible()
+  await page.locator('[data-action="rail-flight"]').click()
+  await expect(rail).toBeHidden()
+  await page.locator('[data-action="close-side-pane"]').click()
+  await expect(rail).toBeVisible()
+  expect(reads).toBe(1)
+})
+
 test("turn rail anchors uneven virtual rows through measurement and releases them to wheel scrolling", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
   await page.emulateMedia({ colorScheme: "light" })

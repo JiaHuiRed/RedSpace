@@ -87,13 +87,3 @@
   background: var(--v2-background-bg-base);
   font-size: var(--v2-type-secondary);
 }
-
-@container gui-v2-split (width < 1560px) {
-  [data-component="session-turn-rail"] {
-    display: none;
-  }
-}
-
-.gui-v2-split[data-pane] [data-component="session-turn-rail"] {
-  display: none;
-}

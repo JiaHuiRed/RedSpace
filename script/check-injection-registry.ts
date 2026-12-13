@@ -50,8 +50,8 @@ function fail(lines: string[]): never {
   process.exit(1)
 }
 
-function loadRegistry(): Row[] {
-  const text = contentFor(REGISTRY)
+function loadRegistry(read = contentFor): Row[] {
+  const text = read(REGISTRY)
   if (text === undefined) fail([`${REGISTRY} 不在待提交快照（index）中——staged 删除或从未 add`])
   // 261024 Red RC-A01 ParseError[] 才是 parse 的签名；unknown[] 在 CI typecheck 直接红
   const errors: ParseError[] = []
@@ -71,7 +71,17 @@ function contentFor(path: string): string | undefined {
 
 // --- 默认模式：登记表静态校验 ---
 function validate() {
-  const items = loadRegistry()
+  // 只复用本轮成功读取的 index 内容，失败时后续登记项仍逐次尝试。
+  const sources = new Map<string, string>()
+  function read(path: string) {
+    const cached = sources.get(path)
+    if (cached !== undefined) return cached
+    const text = contentFor(path)
+    if (text !== undefined) sources.set(path, text)
+    return text
+  }
+
+  const items = loadRegistry(read)
   const problems: string[] = []
   const seen = new Set<string>()
 
@@ -85,7 +95,7 @@ function validate() {
     seen.add(row.id)
     if (!CHANNELS.has(row.channel)) problems.push(`${head} channel 非法：${row.channel}`)
     // ① 锚点有效（staged 文件验 index 版本，防「工作区修好、暂存还是坏的」假通过）
-    const source = contentFor(row.file)
+    const source = read(row.file)
     if (source === undefined) {
       problems.push(`${head} file 不存在：${row.file}`)
       continue
@@ -94,7 +104,7 @@ function validate() {
   }
 
   // ② prompt.ts 的 system.push 回链双向核对
-  const promptText = contentFor(PROMPT_TS)
+  const promptText = read(PROMPT_TS)
   if (promptText === undefined) fail([`${PROMPT_TS} 读取失败（staged 删除或工作区缺失）——登记面文件不能没有它`])
   const promptLines = promptText.split(/\r?\n/)
   const backlinks = new Set<string>()

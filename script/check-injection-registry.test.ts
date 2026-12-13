@@ -38,10 +38,10 @@ function git(args: string[]) {
   return r.stdout.toString()
 }
 
-function runGate() {
+function runGate(env: Record<string, string> = {}) {
   return Bun.spawnSync(["bun", "run", scriptPath], {
     cwd: fixtureRoot,
-    env: { ...process.env, NODE_ENV: "test", RC_GATE_TEST_ROOT: fixtureRoot },
+    env: { ...process.env, ...env, NODE_ENV: "test", RC_GATE_TEST_ROOT: fixtureRoot },
   })
 }
 
@@ -57,6 +57,7 @@ async function runGateMsg(message: string) {
 }
 
 beforeAll(async () => {
+  await mkdir(scratchRoot, { recursive: true })
   fixtureRoot = await mkdtemp(path.join(scratchRoot, "injection-gate-test-"))
   await mkdir(path.join(fixtureRoot, "src"), { recursive: true })
   await mkdir(path.join(fixtureRoot, "docs"), { recursive: true })
@@ -79,6 +80,23 @@ test("干净基线：staged=HEAD=工作区 一致时通过", () => {
   const r = runGate()
   expect(r.exitCode).toBe(0)
   expect(r.stdout.toString()).toContain("1 个登记项")
+})
+
+test("同一暂存文件只读一次，仍检查第二个锚点", async () => {
+  const file = "docs/injection-registry.jsonc"
+  const trace = path.join(fixtureRoot, ".git", "trace.jsonl")
+  const [row] = JSON.parse(GOOD_REGISTRY).items
+  const items = [row, { ...row, id: "second", match: "GONE_ANCHOR" }]
+  await writeFile(path.join(fixtureRoot, file), JSON.stringify({ items }))
+  git(["add", file])
+  const r = runGate({ GIT_TRACE2_EVENT: trace })
+  git(["checkout", "-q", "HEAD", "--", file])
+
+  expect(r.exitCode).toBe(1)
+  expect(r.stdout.toString()).toContain("[second] 锚点失效")
+  const events = (await Bun.file(trace).text()).trim().split("\n").map((line) => JSON.parse(line))
+  const reads = events.filter((e) => e.event === "start" && e.argv[1] === "show" && e.argv[2] === ":src/prompt.ts")
+  expect(reads).toHaveLength(1)
 })
 
 test("RC-A05 部分暂存假通过：工作区修好但 index 是坏的，必须红", async () => {
