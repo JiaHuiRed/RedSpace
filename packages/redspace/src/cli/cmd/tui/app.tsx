@@ -73,7 +73,7 @@ import { TuiPluginRuntime } from "@/cli/cmd/tui/plugin/runtime"
 import { createTuiApi } from "@/cli/cmd/tui/plugin/api"
 import type { RouteMap } from "@/cli/cmd/tui/plugin/api"
 import { createTuiAttention } from "@/cli/cmd/tui/attention"
-import { PetSource } from "@/cli/cmd/tui/pet-source"
+import { createPetClient, PetSource } from "@/cli/cmd/tui/pet-source"
 import { FormatError, FormatUnknownError } from "@/cli/error"
 import { CommandPaletteDialog } from "./component/command-palette"
 import {
@@ -266,13 +266,14 @@ function ProjectHost(props: {
 }) {
   const navigation = useProjectNavigation()!
   const connection = useSDK()
+  const pet = createPetClient()
   // 261110 Red 只保留一条事件通道；卸载项目视图不取消原目录已经接受的请求。
   const events: EventSource = {
     subscribe: async (handler) => connection.event.on("event", handler),
   }
   return (
     <Show when={navigation.current()} keyed>
-      {(scope) => <ProjectScreen scope={scope} connection={connection} events={events} {...props} />}
+      {(scope) => <ProjectScreen scope={scope} connection={connection} events={events} pet={pet} {...props} />}
     </Show>
   )
 }
@@ -280,6 +281,7 @@ function ProjectHost(props: {
 function ProjectScreen(props: {
   scope: ProjectScope
   connection: ReturnType<typeof useSDK>
+  pet: ReturnType<typeof createPetClient>
   events: EventSource
   mode: "dark" | "light"
   configure: (config: TuiConfig.Resolved) => void
@@ -302,6 +304,7 @@ function ProjectScreen(props: {
           >
             <ProjectProvider workspace={props.scope.view.workspace}>
               <SyncProvider disabled={navigation.enabled && !props.scope.directory}>
+                <PetSource client={props.pet} />
                 <ThemeProvider mode={props.mode}>
                   <LocalProvider>
                     <PromptStashProvider>
@@ -1110,8 +1113,6 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       <Show when={Flag.REDCODE_SHOW_TTFD}>
         <TimeToFirstDraw />
       </Show>
-      {/* 261119 Red TUI 桌宠来源：win32 才激活，渲染 null，不占布局 */}
-      <PetSource />
       <Show when={ready()}>
         <box flexGrow={1} minHeight={0} flexDirection="column">
           <Switch>

@@ -112,6 +112,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
     ++generation
     loadedID = undefined
     if (media?.hasAttribute("src")) {
+      media.onended = media.onerror = null
       media.pause()
       media.removeAttribute("src")
       media.load()
@@ -268,7 +269,10 @@ export function createMusicPlayer(library?: MusicLibrary) {
     }
   }
 
-  async function play(track = current(), restart = false) {
+  function playError() {
+    set({ playing: false, pending: false, error: "playError" })
+  }
+  async function play(track = current(), restart = false, skipped?: Set<string>) {
     if (!track || !media) return
     cancelLink()
     if (loadedID !== track.id) {
@@ -281,11 +285,29 @@ export function createMusicPlayer(library?: MusicLibrary) {
     }
     if (restart || media.ended) media.currentTime = 0
     const run = ++generation
+    // A media error can also reject play(). Only the first failure owns the next step.
+    function fail(unavailable: boolean) {
+      if (run !== generation) return
+      const failed = ++generation
+      if (!unavailable || !skipped || state.mode === "one") return playError()
+      skipped.add(track.id)
+      set({ playing: false, pending: true })
+      queueMicrotask(() => {
+        if (failed === generation) step(1, true, skipped)
+      })
+    }
+    media.onended = () => {
+      if (run === generation && media?.ended) step(1, true)
+    }
+    media.onerror = () => {
+      if (media?.error) fail(media.error.code !== media.error.MEDIA_ERR_ABORTED)
+    }
     set({ pending: true, error: undefined })
     try {
       await media.play()
-    } catch {
-      if (run === generation && !disposed) set({ playing: false, error: "playError" })
+    } catch (error) {
+      const name = error instanceof Error ? error.name : undefined
+      fail(name !== "AbortError" && name !== "NotAllowedError" && name !== "SecurityError")
     } finally {
       if (run === generation && !disposed) set("pending", false)
     }
@@ -299,13 +321,14 @@ export function createMusicPlayer(library?: MusicLibrary) {
       save()
     } else void play()
   }
-  function step(direction: number, ended = false) {
+  function step(direction: number, ended = false, skipped?: Set<string>) {
     const queue = tracks()
     const active = current()
     if (!active || !queue.length) return
     if (ended && state.mode === "one") return void play(active, true)
     const index = queue.findIndex((track) => track.id === active.id)
     if (ended && state.mode === "order" && index === queue.length - 1) {
+      if (skipped) return playError()
       set({ playing: false, pending: false })
       resumeAt = 0
       if (media) media.currentTime = 0
@@ -322,7 +345,7 @@ export function createMusicPlayer(library?: MusicLibrary) {
         bag.push(active.id)
       } else {
         if (!bag.length) {
-          bag = queue.filter((track) => track.id !== active.id).map((track) => track.id)
+          bag = queue.filter((track) => track.id !== active.id && !skipped?.has(track.id)).map((track) => track.id)
           for (let i = bag.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1))
             ;[bag[i], bag[j]] = [bag[j], bag[i]]
@@ -330,10 +353,11 @@ export function createMusicPlayer(library?: MusicLibrary) {
         }
         const id = bag.pop()
         next = queue.find((track) => track.id === id) ?? next
-        history = [...history.slice(1 - queue.length), active.id]
+        if (!skipped) history = [...history.slice(1 - queue.length), active.id]
       }
     }
-    void play(next, true)
+    if (skipped?.has(next.id)) return playError()
+    void play(next, true, ended ? skipped ?? new Set() : undefined)
   }
   function select(track: Track) {
     if (track.id === loadedID) return toggle()
@@ -371,19 +395,15 @@ export function createMusicPlayer(library?: MusicLibrary) {
       if (loadedID) set("elapsed", node.currentTime)
     }
     node.onplaying = () => {
-      if (loadedID && !node.paused) set({ playing: true, pending: false })
+      if (!loadedID || node.paused) return
+      if (!state.playing && !state.pending) return node.pause()
+      set({ playing: true, pending: false })
     }
     node.onpause = () => {
       if (node.paused) {
         set("playing", false)
         if (loadedID) save()
       }
-    }
-    node.onended = () => {
-      if (loadedID && node.ended) step(1, true)
-    }
-    node.onerror = () => {
-      if (loadedID && node.error) set({ playing: false, pending: false, error: "playError" })
     }
   }
   onMount(() => {

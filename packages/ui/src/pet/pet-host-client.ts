@@ -71,6 +71,11 @@ export function createPetHostClient(deps: {
     if (connection === stale) connection = undefined
   }
 
+  function release(host: PetHostFile) {
+    // 宿主退出时请求可能失败，已连接的来源还有 SSE 断连兜底。
+    void request(host, "/v1/pet/release", { type: "release", sourceID }, RELEASE_TIMEOUT_MS).catch(() => {})
+  }
+
   function handleEventStream(host: PetHostFile, conn: Connection) {
     void (async () => {
       const res = await fetchImpl(`http://127.0.0.1:${host.port}/v1/pet/events?sourceID=${sourceID}`, {
@@ -113,10 +118,11 @@ export function createPetHostClient(deps: {
     const res = await request(host, "/v1/pet/activate", { type: "activate", sourceID, generation: conn.generation }).catch(
       () => undefined,
     )
-    if (res?.ok) pendingActivate = false
+    if (res?.ok && connection === conn) pendingActivate = false
   }
 
   async function openConnection(host: PetHostFile): Promise<boolean> {
+    if (disposed) return false
     const conn: Connection = { abort: new AbortController(), generation: ++generation }
     const register = await request(host, "/v1/pet/register", {
       type: "register",
@@ -126,6 +132,11 @@ export function createPetHostClient(deps: {
     })
     if (!register.ok) {
       deps.log("pet host register failed", { status: register.status })
+      return false
+    }
+    // 退出时的 release 可能先于 register 到达。补发到原宿主，不能再挂流或接管。
+    if (disposed) {
+      release(host)
       return false
     }
     connection = conn
@@ -146,7 +157,7 @@ export function createPetHostClient(deps: {
     }
     // 宿主未运行或不应答：有 spawn 登记就拉起（detached，GUI 退出不影响宿主），轮询登记文件
     const install = validatePetInstallFile(readJson(PET_HOST_INSTALL_FILE))
-    if (!install) return false
+    if (disposed || !install) return false
     if (running) {
       try {
         process.kill(running.pid, 0)
@@ -187,42 +198,40 @@ export function createPetHostClient(deps: {
   return {
     async push(snapshot: DesktopPetSnapshot | null): Promise<boolean> {
       if (disposed) return false
+      // 序号按调用顺序分配，连接期间切项目后，旧快照不能反过来覆盖新项目。
+      const current = ++sequence
       const ok = await ensureConnected()
       const host = ok ? validatePetHostFile(readJson(PET_HOST_FILE)) : undefined
       const conn = connection
       if (!ok || !host || !conn) return false
+      if (current !== sequence) return true
       try {
         const res = await request(host, "/v1/pet/update", {
           type: "snapshot",
           sourceID,
           generation: conn.generation,
-          sequence: ++sequence,
+          sequence: current,
           snapshot,
         })
-        if (!res.ok) {
-          // 代次/序号被宿主拒绝 = 连接已过期：断开重连走下一轮
-          conn.abort.abort()
-          dropConnection(conn)
-          return false
-        }
-        return true
+        if (res.ok) return true
       } catch (error) {
         deps.log("pet host push failed", { error: String(error) })
+      }
+      // 迟到的旧序号会被宿主拒绝，不应断开更新后的来源。
+      if (current === sequence) {
         conn.abort.abort()
         dropConnection(conn)
-        return false
       }
+      return false
     },
 
     activate() {
       if (disposed) return
       pendingActivate = true
-      void (async () => {
-        const ok = await ensureConnected()
-        const host = ok ? validatePetHostFile(readJson(PET_HOST_FILE)) : undefined
-        const conn = connection
-        if (host && conn) await sendActivate(host, conn)
-      })()
+      // 首次激活由 openConnection 补发一次。再次发送可能抢回已切到 GUI 的桌宠。
+      if (!connection) return void ensureConnected()
+      const host = validatePetHostFile(readJson(PET_HOST_FILE))
+      if (host) void sendActivate(host, connection)
     },
 
     onClosed(listener: () => void) {
@@ -237,11 +246,7 @@ export function createPetHostClient(deps: {
       const conn = connection
       conn?.abort.abort()
       connection = undefined
-      if (host) {
-        void request(host, "/v1/pet/release", { type: "release", sourceID }, RELEASE_TIMEOUT_MS).catch(() => {
-          // 释放失败只可能是宿主已退出：宿主会按 SSE 断连自行释放，无需补救
-        })
-      }
+      if (host) release(host)
     },
   }
 }

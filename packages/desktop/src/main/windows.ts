@@ -13,6 +13,7 @@ import { getStore } from "./store"
 import { createMusicLibrary, musicScheme, type MusicRoot } from "./music-library"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { windowDisplayState } from "./window-display-state"
+import { createRecoveryDialog } from "./window-recovery"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -268,49 +269,14 @@ function wireNavigationPolicy(win: BrowserWindow) {
 }
 
 function wireWindowRecovery(win: BrowserWindow, name: string) {
-  let showing = false
   const sampler = createUnresponsiveSampler(win, name)
-
-  const handle = async (button: string | undefined, wait: boolean) => {
-    if (button === "Export Logs") {
-      const sampling = sampler.stopAndFlush()
-      await exportDebugLogs().catch((error) => writeLog("main", "failed to export debug logs", { error }, "error"))
-      if (wait && sampling) sampler.start()
-      return true
-    }
-    if (button === "Relaunch") {
-      sampler.stopAndFlush()
-      relaunchHandler()
-      return false
-    }
-    if (button === "Quit") {
-      sampler.stopAndFlush()
-      app.quit()
-    }
-    return false
-  }
-
-  const show = async (message: string, detail: string, wait: boolean) => {
-    if (showing || win.isDestroyed()) return
-    showing = true
-    try {
-      while (!win.isDestroyed()) {
-        const buttons = wait ? ["Relaunch", "Export Logs", "Keep Waiting"] : ["Relaunch", "Export Logs", "Quit"]
-        const result = await dialog.showMessageBox(win, {
-          type: "warning",
-          buttons,
-          defaultId: 0,
-          cancelId: 2,
-          message,
-          detail,
-        })
-        if (await handle(buttons[result.response], wait)) continue
-        return
-      }
-    } finally {
-      showing = false
-    }
-  }
+  const show = createRecoveryDialog(win, sampler, {
+    ask: (options) => dialog.showMessageBox(win, options),
+    exportLogs: exportDebugLogs,
+    relaunch: () => relaunchHandler(),
+    quit: () => app.quit(),
+    onError: (error) => writeLog("window", "window recovery failed", { window: name, error }, "error"),
+  })
 
   const failed = (
     event: string,
@@ -345,7 +311,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
       validatedURL,
     })
     void show(
-      "RedCode failed to load",
+      "RedSpace 窗口加载失败",
       [
         `Window: ${name}`,
         `URL: ${validatedURL}`,
@@ -380,7 +346,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
       currentURL: win.webContents.getURL(),
     })
     void show(
-      "RedCode window terminated unexpectedly",
+      "RedSpace 窗口意外终止",
       [
         `Window: ${name}`,
         `Reason: ${details.reason}`,
@@ -396,7 +362,7 @@ function wireWindowRecovery(win: BrowserWindow, name: string) {
     writeLog("window", "renderer unresponsive", { window: name, currentURL: win.webContents.getURL() }, "error")
     writeResourceSnapshot("renderer-unresponsive", name)
     sampler.start()
-    void show("RedCode is not responding", "You can relaunch the app, open the logs, or keep waiting.", true)
+    void show("RedSpace 窗口暂时无响应", "可继续等待窗口恢复，或导出日志排查原因。", true)
   })
   win.on("responsive", () => {
     writeLog("window", "renderer responsive", { window: name, currentURL: win.webContents.getURL() }, "error")

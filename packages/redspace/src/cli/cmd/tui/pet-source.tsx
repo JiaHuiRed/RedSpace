@@ -1,7 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import * as Log from "@redcode-ai/core/util/log"
-import { createPetHostClient } from "@redcode-ai/ui/pet-host-client"
+import { createPetHostClient, type PetHostClient } from "@redcode-ai/ui/pet-host-client"
 import { resolvePetBehavior } from "@redcode-ai/ui/pet-lines"
 import {
   applyDirectoryPetEvent,
@@ -17,12 +17,8 @@ import { useRoute } from "./context/route"
 import { useSDK } from "./context/sdk"
 import { useSync } from "./context/sync"
 
-// 261119 Red TUI 作为桌宠宿主的来源（kind: "tui"）：
-//   事件馈送与快照规则复用共享层（@redcode-ai/ui/pet-*），不复制 GUI 的口径；
-//   显式激活 = TUI 启动 / 工作区切换（本组件随 scope 重挂）/ 会话切换（route 变化）；
-//   客户端随组件实例创建——scope 重挂会换 sourceID 并显式 activate 接管，旧实例随之释放；
-//   正常退出靠 SSE 断连由宿主兜底释放（与终端被杀同路径）。桌面版未安装时 push 恒 false、
-//   只按快照变化各留一条日志，不阻断 TUI。决策 → docs/notes/proposed/feature/2026-11-18-tui-shared-desktop-pet.md
+// ProjectHost 持有一个来源，项目切换只重挂事件订阅、计时器和当前会话快照。
+// 正常卸载显式释放，进程意外退出时由宿主通过 SSE 断连兜底。
 const log = Log.create({ service: "tui.pet" })
 
 const behavior = resolvePetBehavior()
@@ -42,15 +38,22 @@ function feedPetEvent(event: PetEvent, directory: string) {
   setPetStore(produce((draft) => applyDirectoryPetEvent(draft, event, directory, now)))
 }
 
-export function PetSource() {
-  if (process.platform !== "win32") return null
-  const sdk = useSDK()
-  const sync = useSync()
-  const route = useRoute()
+export function createPetClient() {
+  if (process.platform !== "win32") return
   const client = createPetHostClient({
     kind: "tui",
     log: (message, fields) => log.error(message, fields),
   })
+  onCleanup(client.dispose)
+  return client
+}
+
+export function PetSource(props: { client?: PetHostClient }) {
+  const client = props.client
+  if (!client) return null
+  const sdk = useSDK()
+  const sync = useSync()
+  const route = useRoute()
 
   // 与 GUI PetLayer 相同的 1s tick：驱动 flash 过期与 stale 回落
   const [now, setNow] = createSignal(Date.now())
