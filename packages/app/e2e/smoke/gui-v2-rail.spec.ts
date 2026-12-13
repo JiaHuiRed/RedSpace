@@ -316,3 +316,44 @@ test("the collapsed rail keeps one keyboard-accessible tools group above setting
   await modal.locator('[data-section="providers"]').click()
   await expect(modal.locator('[data-slot="settings-providers"]')).toBeVisible()
 })
+
+test("background reads and actions stay in the selected worktree without polling other projects", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 840 })
+  const other = { ...fixture.project, id: "proj_side", worktree: "D:/Side", sandboxes: ["D:/Side-tree"] }
+  const target = other.sandboxes[0]!
+  const reads: string[] = []
+  const cancelled: string[] = []
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(api("/project"), (route) => route.fulfill({ json: [fixture.project, other] }))
+  await page.route(api("/background"), (route) => {
+    const dir = new URL(route.request().url()).searchParams.get("directory") ?? "Z:/Server"
+    reads.push(dir)
+    return route.fulfill({ json: [{ id: "same", title: dir, type: "task", startedAt: 1,
+      status: cancelled.includes(dir) ? "cancelled" : "running" }] })
+  })
+  await page.route(api("/pty"), (route) => {
+    reads.push(new URL(route.request().url()).searchParams.get("directory") ?? "Z:/Server")
+    return route.fulfill({ json: [] })
+  })
+  await page.route(api("/background/same/cancel"), (route) => {
+    cancelled.push(new URL(route.request().url()).searchParams.get("directory") ?? "Z:/Server")
+    return route.fulfill({ json: { cancelled: ["same"] } })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const editor = page.locator('main textarea[data-slot="draft"]')
+  await editor.fill("留在原项目")
+  if (await toggle(page).getAttribute("aria-expanded") !== "true") await toggle(page).click()
+  await page.locator('#gui-v2-rail-tools-title ~ [data-action="rail-background"]').click()
+  const pane = page.locator(".global-background")
+  await expect(pane.locator("strong")).toHaveText(fixture.directory)
+  await expect(pane.locator("select")).toHaveValue(fixture.directory)
+  await pane.locator("select").selectOption(target)
+  await expect(pane.locator("strong")).toHaveText(target)
+  await pane.locator('[data-action="background-stop-job"]').click()
+  await expect(pane.locator('[data-status="cancelled"]')).toBeVisible()
+  await pane.locator("select").selectOption(fixture.directory)
+  await expect(pane.locator('[data-status="running"] strong')).toHaveText(fixture.directory)
+  expect(cancelled).toEqual([target])
+  expect([...new Set(reads)]).toEqual([fixture.directory, target])
+  await expect(editor).toHaveValue("留在原项目")
+})

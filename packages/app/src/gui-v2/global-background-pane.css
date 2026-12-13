@@ -29,6 +29,7 @@
 }
 
 .global-background-row {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -76,4 +77,24 @@
   border-radius: var(--v2-radius-control);
   font-family: ui-monospace, "Cascadia Mono", monospace;
   font-size: var(--v2-type-secondary);
+}
+
+.global-background-source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--v2-text-text-muted);
+  font: var(--v2-type-secondary);
+}
+
+.global-background-source select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  color: var(--v2-text-text-base);
+  background: var(--v2-surface-row);
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  font: inherit;
+  text-overflow: ellipsis;
 }

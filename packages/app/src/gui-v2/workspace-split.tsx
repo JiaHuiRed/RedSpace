@@ -15,7 +15,7 @@ import {
 import type { SessionEventSource } from "./session-feed"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { localImageTarget } from "./deliverable-preview-target"
-import type { WorkspaceEntry } from "./workspace-sessions"
+import { workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
 import { guiV2Locale, t } from "./strings"
 import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
@@ -484,9 +484,14 @@ export function WorkspaceSplit(props: {
               <Show when={activeBackground()}>
                 <GlobalBackgroundPane
                   client={props.client!}
-                  onOpenSession={(directory, sessionID) => {
+                  directory={props.directory}
+                  projects={props.projects}
+                  onOpenSession={(session) => {
+                    const chat = session.mode === "chat"
+                    const owner = chat ? session.companionID : session.projectID
+                    if (!owner) return
                     close()
-                    props.onOpenSession?.(directory, sessionID)
+                    location.hash = workspaceHref(chat ? "chat" : "code", owner, session.id)
                   }}
                 />
               </Show>
