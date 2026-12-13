@@ -1,5 +1,3 @@
-import type { FileContent } from "@redcode-ai/sdk/v2"
-
 export type FileSelection = {
   startLine: number
   startChar: number
@@ -12,21 +10,6 @@ export type SelectedLineRange = {
   end: number
   side?: "additions" | "deletions"
   endSide?: "additions" | "deletions"
-}
-
-export type FileViewState = {
-  scrollTop?: number
-  scrollLeft?: number
-  selectedLines?: SelectedLineRange | null
-}
-
-export type FileState = {
-  path: string
-  name: string
-  loaded?: boolean
-  loading?: boolean
-  error?: string
-  content?: FileContent
 }
 
 export function selectionFromLines(range: SelectedLineRange): FileSelection {

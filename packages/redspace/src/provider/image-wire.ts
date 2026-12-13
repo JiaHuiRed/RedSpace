@@ -16,7 +16,7 @@ import { completeImageMime } from "@/util/media"
 
 const PREFIX = "image wire: "
 
-/** 单张解码后图片上限；与 GUI 原图预览上限一致（packages/app/src/context/file/content-cache.ts）。 */
+/** 限制单张图片解码后的字节数。 */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
 /** 线协议响应体上限：MAX_IMAGE_BYTES 经 base64 膨胀约 4/3 后仍需容纳 JSON 外壳。 */

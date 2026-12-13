@@ -4,7 +4,7 @@ import { checksum } from "@redcode-ai/core/util/encode"
 import { useSessionParams } from "@/context/session-params"
 import { batch, createEffect, createMemo, createRoot, getOwner, onCleanup, untrack } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
-import type { FileSelection } from "@/context/file"
+import type { FileSelection } from "@/context/file/types"
 import { useLanguage } from "@/context/language"
 import { Persist, persisted } from "@/utils/persist"
 import {

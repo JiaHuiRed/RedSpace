@@ -1,5 +1,5 @@
 import type { Part } from "@redcode-ai/sdk/v2/client"
-import type { FileSelection } from "@/context/file"
+import type { FileSelection } from "@/context/file/types"
 
 export type ReviewRevision = { source: "worktree" | "session" | "branch"; side: "additions" | "deletions" }
 

@@ -1,8 +1,4 @@
-import { onCleanup, onMount } from "solid-js"
-import { showToast } from "@redcode-ai/ui/toast"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import type { useGlobalSDK } from "@/context/global-sdk"
-import type { usePlatform } from "@/context/platform"
 
 export function pollReminderNotifications(
   api: OpencodeClient["global"]["reminder"],
@@ -30,26 +26,4 @@ export function pollReminderNotifications(
     controller.abort()
     clearTimeout(timer)
   }
-}
-
-export function createReminderNotifications(input: {
-  sdk: ReturnType<typeof useGlobalSDK>
-  platform: ReturnType<typeof usePlatform>
-  title: () => string
-  open: () => void
-}) {
-  onMount(() => {
-    onCleanup(
-      pollReminderNotifications(input.sdk.client.global.reminder, async (text) => {
-        const title = input.title()
-        const notified = document.hidden && (await input.platform.notify(title, text).catch(() => false)) === true
-        if (!notified)
-          showToast({
-            title,
-            description: text,
-            actions: [{ label: title, onClick: input.open }],
-          })
-      }),
-    )
-  })
 }

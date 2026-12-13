@@ -13,8 +13,6 @@ export const popularProviders = [
 export const isFreeModel = (providerID: string, cost: { input: number } | undefined) =>
   providerID === "redcode" && (!cost || cost.input === 0)
 
-type RecentModelItem = { recent?: boolean }
-
 /** 全量选择对话框把可见的最近模型排在前面。旧存档可能含重复的最近记录。 */
 export function mergeRecentItems<T>(recents: T[], models: T[], key: (item: T) => string): T[] {
   const seen = new Set<string>()
@@ -26,23 +24,6 @@ export function mergeRecentItems<T>(recents: T[], models: T[], key: (item: T) =>
     out.push(item)
   }
   return [...out, ...models.filter((model) => !seen.has(key(model)))]
-}
-
-/** 分组排序：最近使用恒排最前，其余按常用供应商清单的顺序排。 */
-export function sortGroupsRecentFirst<T extends RecentModelItem>(
-  providerID: (item: T) => string,
-): (a: { items: T[] }, b: { items: T[] }) => number {
-  return (a, b) => {
-    const aRecent = a.items[0]?.recent === true
-    const bRecent = b.items[0]?.recent === true
-    if (aRecent && !bRecent) return -1
-    if (!aRecent && bRecent) return 1
-    const aID = providerID(a.items[0]!)
-    const bID = providerID(b.items[0]!)
-    if (popularProviders.includes(aID) && !popularProviders.includes(bID)) return -1
-    if (!popularProviders.includes(aID) && popularProviders.includes(bID)) return 1
-    return popularProviders.indexOf(aID) - popularProviders.indexOf(bID)
-  }
 }
 
 export const RECENT_LIMIT = 5

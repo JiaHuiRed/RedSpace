@@ -60,14 +60,7 @@ export function workspaceLocation(hash: string): Location {
 // 覆盖启动默认的 deep link。无效或手改坏的链接按首页处理，不能就地跳转。
 export function workspaceLink(hash: string): WorkspaceLink {
   const location = workspaceLocation(hash)
-  const [name, ...ids] = hash.slice(1).split("/")
-  if (name !== location.mode || ids.length > 2 || ids.some((id) => !id)) return { location, explicit: false }
-  try {
-    ids.map(decodeURIComponent)
-  } catch {
-    return { location, explicit: false }
-  }
-  return { location, explicit: ids.length > 0 }
+  return { location, explicit: location.ownerID !== undefined }
 }
 
 const CHAT_RECENT_PAGE_SIZE = 10
