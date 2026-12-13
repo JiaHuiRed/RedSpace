@@ -2488,7 +2488,7 @@ describe("ProviderTransform.unsupportedParts - 附件落盘", () => {
     const out = ProviderTransform.message(msgs, model, {})
     const text = (out[0]!.content as any[]).find((part: any) => part.type === "text")?.text ?? ""
 
-    const match = text.match(/read this file: (.+)$/)
+    const match = text.match(/The file is on disk at (.+)$/)
     expect(match).not.toBeNull()
     const filepath = match![1]!
     expect(existsSync(filepath)).toBe(true)

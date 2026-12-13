@@ -47,7 +47,7 @@ test("home drafts keep their selected Souls while sharing the connection roster"
   await expect(soul).toContainText("青竹")
   await go(1)
   await expect(soul).toContainText("镜湖")
-  expect(calls).toEqual({ souls: 1, companions: 1 })
+  expect(calls).toEqual({ souls: 1, companions: 0 })
   if (process.env.REDCODE_E2E_CAPTURE_SOUL_ROSTER === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-切换工作区-Soul.png"), animations: "disabled" })
   }
