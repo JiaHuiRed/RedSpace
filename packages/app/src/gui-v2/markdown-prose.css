@@ -2,7 +2,6 @@
 
 /* One V2 typography surface for Markdown in transcripts and file previews. */
 .gui-v2-markdown-prose {
-  white-space: normal;
   --text-strong: var(--v2-text-text-base);
   --color-background-stronger: var(--v2-background-bg-layer-01);
 }
@@ -13,6 +12,8 @@
   color: var(--v2-text-text-base);
   font-size: var(--v2-type-reading);
   line-height: 1.75;
+  /* 纯文本行使用 pre-wrap，Markdown 的块间换行不应再占一行。 */
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -99,18 +100,21 @@
   border-top: 1px solid var(--v2-border-border-muted);
 }
 
-.gui-v2-markdown-prose [data-component="markdown"] table {
-  display: block;
+.gui-v2-markdown-prose [data-slot="markdown-table"] {
   max-width: 100%;
   margin: 10px 0;
-  border-collapse: collapse;
   overflow-x: auto;
+}
+
+.gui-v2-markdown-prose [data-component="markdown"] table {
+  border-collapse: collapse;
+  overflow-wrap: normal;
   font-size: var(--v2-type-ui);
 }
 
 .gui-v2-markdown-prose [data-component="markdown"] th,
 .gui-v2-markdown-prose [data-component="markdown"] td {
-  padding: 6px 10px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--v2-border-border-muted);
   text-align: left;
   vertical-align: top;
@@ -218,7 +222,7 @@
 
 /* Documents benefit from stronger table structure than inline answers. Keep numeric
    GFM column alignments as supplied by the parser and scroll wide tables in the preview. */
-.gui-v2-file-preview-body [data-component="markdown"] table {
+.gui-v2-file-preview-body [data-slot="markdown-table"] {
   width: max-content;
   margin-block: 14px 20px;
   border: 1px solid var(--v2-border-border-muted);

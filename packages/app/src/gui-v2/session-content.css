@@ -4,7 +4,6 @@
  * 只作用于 session-reader 内部，避免和 gui-v2.css / V1 样式互相覆盖。
  */
 
-/* markdown 容器不能继承 .session-reader-text 的 pre-wrap：软换行会变成可见断行。 */
 .gui-v2-byline-avatar {
   display: inline-grid;
   flex: none;

@@ -169,6 +169,12 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       linkify: true,
     })
     md.use(taskLists, { enabled: false, label: false })
+    // Scroll each table independently without breaking the shared column layout of thead and tbody.
+    md.renderer.rules.table_open = (tokens, index, options, _env, self) =>
+      `<div data-slot="markdown-table">${self.renderToken(tokens, index, options)}`
+    md.renderer.rules.table_close = (tokens, index, options, _env, self) =>
+      `${self.renderToken(tokens, index, options)}</div>\n`
+
     // A drive letter looks like a URL scheme to the sanitizer. Keep the destination
     // as inert data for the reader's click handler, never as a navigable file URL.
     const imageExtension = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i

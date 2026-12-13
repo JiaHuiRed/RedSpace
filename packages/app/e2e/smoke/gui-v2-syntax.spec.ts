@@ -2,6 +2,45 @@ import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+test("assistant Markdown tables share column widths across the header and body", async ({ page }, info) => {
+  const [user, assistant] = fixture.messages[fixture.sourceID]!
+  const text = [
+    "| 子代理 | 轻量 | 更强 | 未指定（默认轻量） |",
+    "| --- | --- | --- | --- |",
+    "| explore | 1 | 2 | 8 |",
+    "| execute | 1 | 3 | 0 |",
+    "",
+    "| 角色 | 轻量 | 更强 |",
+    "| --- | --- | --- |",
+    "| explore | 搜索引用、梳理调用链、收集资料 | 架构分析、复杂根因排查、深度代码审查 |",
+    "| execute | 明确方案的局部修改、机械重构、补测试 | 复杂逻辑实现、并发问题修复、跨模块重构 |",
+  ].join("\n")
+  const row = {
+    info: assistant!.info,
+    parts: [{ id: "prt_tables", messageID: assistant!.info.id, sessionID: fixture.sourceID, type: "text", text }],
+  }
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [user, row] }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const prose = page.locator('[data-markdown][data-part-id="prt_tables"]')
+  const tables = prose.locator("table")
+  await expect(tables).toHaveCount(2)
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 1050 })
+    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light", reducedMotion: "reduce" })
+    const collapse = page.locator('[data-action="collapse-capsules"]')
+    if (width === 390 && await collapse.isVisible()) await collapse.click()
+    await expect(tables.last()).toBeVisible()
+    for (const table of await tables.all()) {
+      const [header, ...rows] = await table.evaluate((el: HTMLTableElement) =>
+        Array.from(el.rows, (row) => Array.from(row.cells, (cell) => [cell.offsetLeft, cell.offsetWidth])),
+      )
+      expect(rows).toEqual([header, header])
+    }
+    expect(await prose.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await prose.screenshot({ path: info.outputPath(`tables-${width}.png`), animations: "disabled" })
+  }
+})
+
 test("finished Markdown, tool JSON and numbered reads use syntax colors while logs stay plain", async ({ page }, info) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   const [user, assistant] = fixture.messages[fixture.sourceID]!
