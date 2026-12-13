@@ -167,3 +167,42 @@ describe("companion dream clock", () => {
     expect(dreamStatus(id).onlineMs).toBe(HOUR)
   })
 })
+
+for (const gap of [0, 1]) {
+  test(`claims the newest exchange even when messages are ${gap} ms apart and never falls back to older material`, () => {
+    const id = enabled("dream-latest-" + gap)
+    const source = { companionID: id, sessionID: "ses_latest", createdAt: Date.now() }
+    try {
+      recordDreamActivity({ ...source, messageID: "msg_b", createdAt: source.createdAt + gap })
+      recordDreamActivity({ ...source, messageID: "msg_a" })
+      advanceDreamTime(MIN_ONLINE_MS)
+      const claim = claimDream(source.createdAt + gap)
+      expect(claim?.messageID).toBe("msg_b")
+      finishDream(claim!, "unavailable")
+      advanceDreamTime(MIN_ONLINE_MS)
+      expect(claimDream(source.createdAt + ATTEMPT_WINDOW_MS)).toBeUndefined()
+    } finally {
+      configureDream(id, null)
+    }
+  })
+}
+
+test("keeps the oldest waiting conversation first without consuming another conversation", () => {
+  const id = enabled("dream-order")
+  const base = Date.now()
+  try {
+    for (const [offset, sessionID] of ["ses_first", "ses_other", "ses_first"].entries()) {
+      recordDreamActivity({ companionID: id, sessionID, messageID: "msg_" + offset, createdAt: base + offset })
+    }
+    advanceDreamTime(MIN_ONLINE_MS)
+    const first = claimDream(base + 3)!
+    expect([first.sessionID, first.messageID]).toEqual(["ses_first", "msg_2"])
+    finishDream(first, "unavailable")
+    advanceDreamTime(MIN_ONLINE_MS)
+    const second = claimDream(base + 4)!
+    expect([second.sessionID, second.messageID]).toEqual(["ses_other", "msg_1"])
+    finishDream(second, "empty")
+  } finally {
+    configureDream(id, null)
+  }
+})

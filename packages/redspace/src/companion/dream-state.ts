@@ -4,7 +4,7 @@
 // consumption commit together before the model call; isDreamCurrent fences the result afterwards.
 // Decisions: docs/notes/proposed/architecture/2026-11-19-companion-heartbeat-dreams.md
 import { randomUUID } from "node:crypto"
-import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, exists, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 import * as Database from "@/storage/db"
 import { DreamAttemptTable, DreamSourceTable, DreamStateTable } from "./dream-state.sql"
 
@@ -318,20 +318,27 @@ export function claimDream(now: number): DreamClaim | undefined {
             .get()
           if (active) continue
 
+          // Keep the oldest waiting conversation first. Within it, use the latest accepted
+          // exchange in the same (created, id) order as MessageV2.page and prepare().
+          const pending = and(
+            eq(DreamSourceTable.companion_id, row.companion_id),
+            eq(DreamSourceTable.consumed, 0),
+            row.last_attempt_at == null ? undefined : gt(DreamSourceTable.created_at, row.last_attempt_at),
+          )
+          const nextSession = db
+            .select({ session_id: DreamSourceTable.session_id })
+            .from(DreamSourceTable)
+            .where(pending)
+            .orderBy(asc(DreamSourceTable.created_at), asc(DreamSourceTable.message_id))
+            .limit(1)
           const source = db
             .select({
               session_id: DreamSourceTable.session_id,
               message_id: DreamSourceTable.message_id,
             })
             .from(DreamSourceTable)
-            .where(
-              and(
-                eq(DreamSourceTable.companion_id, row.companion_id),
-                eq(DreamSourceTable.consumed, 0),
-                row.last_attempt_at == null ? undefined : gt(DreamSourceTable.created_at, row.last_attempt_at),
-              ),
-            )
-            .orderBy(asc(DreamSourceTable.created_at), asc(DreamSourceTable.message_id))
+            .where(and(pending, eq(DreamSourceTable.session_id, nextSession)))
+            .orderBy(desc(DreamSourceTable.created_at), desc(DreamSourceTable.message_id))
             .limit(1)
             .get()
           if (!source) continue
@@ -352,19 +359,14 @@ export function claimDream(now: number): DreamClaim | undefined {
             .get()
           if (!reserved) continue
 
+          // Older material from this conversation is superseded even if no request is sent.
+          // The immediate transaction prevents a new message from joining this set mid-claim.
           const consumed = db
             .update(DreamSourceTable)
             .set({ consumed: 1 })
-            .where(
-              and(
-                eq(DreamSourceTable.companion_id, row.companion_id),
-                eq(DreamSourceTable.message_id, source.message_id),
-                eq(DreamSourceTable.consumed, 0),
-              ),
-            )
-            .returning({ message_id: DreamSourceTable.message_id })
-            .get()
-          if (!consumed) throw new ClaimConflict()
+            .where(and(pending, eq(DreamSourceTable.session_id, source.session_id)))
+            .run()
+          if (!consumed.changes) throw new ClaimConflict()
 
           const runID = randomUUID()
           db.insert(DreamAttemptTable)
