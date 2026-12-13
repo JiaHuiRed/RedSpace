@@ -14,6 +14,7 @@ import { render } from "solid-js/web"
 import * as realFeed from "./session-feed"
 import type { SessionFeed, SessionFeedError, SessionFeedRow } from "./session-feed"
 import { readerDraftKey, readerUnconfirmedKey, SessionReader, type SessionReaderProps } from "./session-reader"
+import { SessionTurnRail } from "./session-turn-rail"
 import { clearSessionViews, sessionView } from "./session-view"
 import {
   newDraftAttemptKey,
@@ -873,6 +874,49 @@ test("reopening an off-window anchor reads its neighborhood without walking from
     }
   } finally {
     geometry()
+  }
+})
+
+test("the hidden turn rail cancels stale reads and resumes only the latest unfinished revision", async () => {
+  const [visible, show] = createSignal(false)
+  const [revision, change] = createSignal("a")
+  const calls: { signal: AbortSignal; finish: (label: string) => void }[] = []
+  const client = {
+    session: {
+      outline: (_: unknown, { signal }: { signal: AbortSignal }) => new Promise((resolve) => {
+        const finish = (label: string) => resolve({
+          data: { sessionID, entries: [1, 2].map((turn) => ({ messageID: label + turn, turn, prompt: label })) },
+        })
+        calls.push({ signal, finish })
+      }),
+    },
+  } as unknown as OpencodeClient
+  const root = document.createElement("div")
+  const dispose = render(() => (
+    <SessionTurnRail client={client} sessionID={sessionID} visible={visible()} revision={revision()} onJump={async () => true} />
+  ), root)
+  try {
+    change("b")
+    expect(calls).toHaveLength(0)
+    show(true)
+    expect(calls).toHaveLength(1)
+    show(false)
+    expect(calls[0]!.signal.aborted).toBe(true)
+    change("c")
+    change("d")
+    expect(calls).toHaveLength(1)
+    show(true)
+    expect(calls).toHaveLength(2)
+    calls[1]!.finish("latest")
+    await waitFor(() => !!root.querySelector('[data-message-id="latest1"]'), "latest outline")
+    calls[0]!.finish("stale")
+    await Promise.resolve()
+    expect(root.querySelector('[data-message-id="stale1"]')).toBeNull()
+    show(false)
+    show(true)
+    expect(calls).toHaveLength(2)
+  } finally {
+    dispose()
   }
 })
 

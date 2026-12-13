@@ -12,6 +12,7 @@ const copy = {
 export function SessionTurnRail(props: {
   client: OpencodeClient
   sessionID: string
+  visible: boolean
   revision: string
   onJump: (messageID: string) => Promise<boolean | undefined>
 }) {
@@ -19,17 +20,22 @@ export function SessionTurnRail(props: {
   const [active, setActive] = createSignal<string>()
   const [jumping, setJumping] = createSignal<string>()
   const [failed, setFailed] = createSignal(false)
+  let loaded: { client: OpencodeClient; sessionID: string; revision: string } | undefined
   let navigation = 0
 
   createEffect(() => {
-    const { client, sessionID } = props
-    void props.revision
+    // Hiding cancels the in-flight read. Only a completed revision can be reused on return.
+    if (!props.visible) return
+    const { client, sessionID, revision } = props
+    if (loaded?.client === client && loaded.sessionID === sessionID && loaded.revision === revision) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     void (async () => {
       try {
         const { data } = await client.session.outline({ sessionID }, { signal: request.signal, throwOnError: true })
-        if (!request.signal.aborted && data.sessionID === sessionID) setEntries(data.entries)
+        if (request.signal.aborted || data.sessionID !== sessionID) return
+        loaded = { client, sessionID, revision }
+        setEntries(data.entries)
       } catch {
         // Keep the current outline on a transient failure; the transcript still works without it.
       }
@@ -51,7 +57,7 @@ export function SessionTurnRail(props: {
 
   return (
     <Show when={entries().length > 1}>
-      <nav data-component="session-turn-rail" aria-label={copy.label}>
+      <nav data-component="session-turn-rail" aria-label={copy.label} hidden={!props.visible}>
         <div class="session-turn-rail-list">
           <For each={entries()}>
             {(entry) => {

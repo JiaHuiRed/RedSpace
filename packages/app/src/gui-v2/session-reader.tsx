@@ -160,6 +160,7 @@ type PendingDraftRoute = { target: DraftSession; attempt: SendAttempt; persisted
 const ATTEMPT_ABANDONED = Symbol("draft-attempt-abandoned")
 
 const AT_BOTTOM_PX = 24
+const TURN_RAIL_MIN_WIDTH = 1560
 // 滚动停下这么久后记一次锚行；卸载前再补一次。
 const ANCHOR_MS = 150
 // 一次性发送对应的本地键由 session-draft 统一构造，V1 导入读取同一份形状。
@@ -373,6 +374,7 @@ export function SessionReader(props: SessionReaderProps) {
     feed.newer ? previous : (turns().at(-1)?.user.id ?? previous),
   )
   const [outlineBranch, setOutlineBranch] = createSignal(0)
+  const [railFits, setRailFits] = createSignal(false)
   const endings = createMemo(
     () =>
       new Map(
@@ -2284,10 +2286,16 @@ export function SessionReader(props: SessionReaderProps) {
     if (!element) return
     const reader = element.closest<HTMLElement>('[data-component="session-reader"]')
     const main = liveSessionID ? reader?.closest("main") : undefined
+    const split = liveSessionID ? reader?.closest<HTMLElement>(".gui-v2-split") : undefined
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver((entries) => {
+            // The rail uses the full split container, not the capped transcript width.
+            if (split) {
+              const box = entries.find((entry) => entry.target === split)
+              if (box) setRailFits(box.contentRect.width >= TURN_RAIL_MIN_WIDTH)
+            }
             // Use the transcript's usable width even when the inspector or a native scrollbar takes space.
             if (reader && main && entries.some((entry) => entry.target === element || entry.target === main)) {
               reader.style.setProperty("--session-reader-compose-width", element.clientWidth + "px")
@@ -2321,6 +2329,8 @@ export function SessionReader(props: SessionReaderProps) {
             lastTop = element.scrollTop
           })
     observer?.observe(element)
+    if (split && observer) observer.observe(split)
+    else if (liveSessionID) setRailFits(!split || split.clientWidth >= TURN_RAIL_MIN_WIDTH)
     if (main) observer?.observe(main)
     if (content) observer?.observe(content)
     const onPageHide = () => {
@@ -2431,6 +2441,7 @@ export function SessionReader(props: SessionReaderProps) {
             <SessionTurnRail
               client={props.client}
               sessionID={sessionID()}
+              visible={railFits() && !inspector?.isOpen?.()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
             />
