@@ -1,9 +1,9 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
-test("a fresh cross-workspace approval opens the island without moving editor focus", async ({ page }, info) => {
+async function setup(page: Page, desktop = false) {
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.addInitScript(() => {
     localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
@@ -25,10 +25,22 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   const other = { ...fixture.project, id: "proj_atlas", name: "Atlas", worktree: "D:/Examples/Atlas" }
   const session = { ...fixture.sessions[1]!, projectID: other.id, directory: other.worktree, title: "检查 Atlas 的文档" }
   await mockRedCodeServer(page, { ...fixture, sessions: [fixture.sessions[0]!, session], pageMessages })
-  await page.route((url) => url.port === "4096" && url.pathname === "/project", (route) =>
-    route.fulfill({ json: [fixture.project, other] }),
-  )
-  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  let reads = 0
+  await page.route((url) => url.port === "4096" && url.pathname === "/project", (route) => {
+    reads++
+    // In the desktop case another window opens Atlas after this window's first catalog read.
+    return route.fulfill({ json: desktop && reads === 1 ? [fixture.project] : [fixture.project, other] })
+  })
+  if (desktop) {
+    await page.route("**/verify-v2-host.html", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+      }),
+    )
+  }
+  const active = `#code/${fixture.project.id}/${fixture.sourceID}`
+  await page.goto((desktop ? "/verify-v2-host.html" : "/v2.html") + active)
   await page.waitForFunction(() => Object.hasOwn(window, "emitApprovalTestEvent"))
   const emit = async (directory: string, type: string, properties: unknown) =>
     page.evaluate(({ directory, type, properties }) => {
@@ -40,8 +52,12 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   const reply = (id: string, row = session) =>
     emit(row.directory, "permission.replied", { requestID: id, sessionID: row.id, reply: "once" })
 
+  return { ask, reply, emit, active, session, other, reads: () => reads }
+}
+
+test("a fresh cross-workspace approval opens the island without moving editor focus", async ({ page }, info) => {
+  const { ask, reply, emit, active, session, other } = await setup(page)
   // Keep two workspace conversations open while an approval arrives.
-  const active = `#code/${fixture.project.id}/${fixture.sourceID}`
   await page.evaluate((hash) => { location.hash = hash }, `#code/${other.id}/${session.id}`)
   await expect(page.locator("main h1")).toHaveText(session.title)
   await page.evaluate((hash) => { location.hash = hash }, active)
@@ -127,4 +143,34 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await expect(panel.getByRole("link")).toHaveCount(1)
   await reply("approval_background", fixture.sessions[0]!)
   await expect(panel).toHaveCount(0)
+})
+
+test("a background notification opens a new project and returning to a known one keeps the draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
+    Object.assign(window, {
+      notifyTask: async (_title: string, _text: string, open: () => void) => {
+        Object.assign(window, { clickNotification: open })
+        return true
+      },
+    })
+  })
+  const { ask, session, reads } = await setup(page, true)
+  const draft = page.locator('textarea[data-slot="draft"]')
+  await draft.fill("手上的草稿不丢。")
+  const open = async (id: string, row: typeof session) => {
+    await ask(id, row)
+    await page.waitForFunction(() => Object.hasOwn(window, "clickNotification"))
+    await page.evaluate(() => {
+      const host = window as Window & { clickNotification?: () => void }
+      host.clickNotification?.()
+      delete host.clickNotification
+    })
+    await expect(page.locator("main h1")).toHaveText(row.title)
+  }
+  await open("approval_new", session)
+  expect(reads()).toBe(2)
+  await open("approval_known", fixture.sessions[0]!)
+  await expect(draft).toHaveValue("手上的草稿不丢。")
+  expect(reads()).toBe(2)
 })

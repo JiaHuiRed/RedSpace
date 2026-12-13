@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { checksum } from "@redcode-ai/core/util/encode"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Portal } from "solid-js/web"
 import { t } from "./strings"
@@ -76,6 +77,19 @@ export function SessionTabs(props: {
     setPreview(undefined)
     setAll(false)
   }, { defer: true }))
+  const tints = createMemo(() => {
+    const tabs = props.tabs
+    const slots = new Map<SessionTab, number>()
+    // A card can appear with either of its two neighbours on each side, including across the wrap.
+    // Five hues leave a free choice even when all four already have a colour.
+    for (const [i, tab] of tabs.entries()) {
+      const nearby = [-2, -1, 1, 2].map((step) => slots.get(tabs[(i + step + tabs.length) % tabs.length]!))
+      let slot = parseInt(checksum(key(tab))!, 36) % 5
+      while (nearby.includes(slot)) slot = (slot + 2) % 5
+      slots.set(tab, slot)
+    }
+    return slots
+  })
   const fan = createMemo(() => {
     const tabs = props.tabs
     const selected = tabs.findIndex((tab) => key(tab) === preview())
@@ -188,6 +202,7 @@ export function SessionTabs(props: {
       <a
         ref={(node) => { if (!p.side) featured = node }}
         class={p.side ? "gui-v2-session-fan-wing" : "gui-v2-session-fan-front"}
+        style={{ "--fan-hue": String(tints().get(p.tab)! * 72) }}
         data-fan-side={p.side}
         data-fan-tab={p.side ? undefined : p.tab.sessionID}
         href={workspaceHref("code", p.tab.ownerID, p.tab.sessionID)}

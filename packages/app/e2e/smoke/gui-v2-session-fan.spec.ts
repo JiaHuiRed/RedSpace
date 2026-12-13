@@ -56,6 +56,15 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   await expect(left.getByText(projects[0]!.name)).toBeVisible()
   await expect(right.getByText(rows[2]!.title)).toBeVisible()
   await expect(right.getByText(projects[2]!.name)).toBeVisible()
+  const tints = () => card.locator(".gui-v2-session-fan a").evaluateAll((links) =>
+    links.map((link) => getComputedStyle(link, "::before").backgroundImage),
+  )
+  const original = await tints()
+  expect(new Set(original).size).toBe(3)
+  expect(original).not.toContain("none")
+  await card.evaluate((node) => node.style.setProperty("--v2-theme-accent", "#019781"))
+  expect(await tints()).not.toEqual(original)
+  await card.evaluate((node) => node.style.removeProperty("--v2-theme-accent"))
   // Both lines sit inside the visible part of each card, including at large font sizes.
   const checkNeighbours = async () => {
     for (const link of [left, right]) {
@@ -115,6 +124,7 @@ test("cards navigate directly, arrows only preview, and the full list stays reac
   await expect(front).toHaveText(/场景校验/)
   await expect(left.getByText(rows[1]!.title)).toBeVisible()
   await expect(right.getByText(rows[0]!.title)).toBeVisible()
+  expect(await tints()).toEqual([original[1], original[2], original[0]])
   await expect(page.locator("main h1")).toHaveText(rows[1]!.title)
   await expect(front).toBeFocused()
   await expect(card.getByText("点击卡片进入")).toBeVisible()

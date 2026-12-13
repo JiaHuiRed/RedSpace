@@ -49,13 +49,9 @@ export const notifyDesktop = async ({
   notification.onclick = () => {
     void (async () => {
       try {
-        // 260930 Red 保证恢复/聚焦 IPC 失败时仍路由到会话。
-        await Promise.resolve()
-          .then(() => api.showWindow())
-          .catch(() => undefined)
-        await Promise.resolve()
-          .then(() => api.setWindowFocus())
-          .catch(() => undefined)
+        // 顺序发出恢复、聚焦请求，路由不等 IPC 回执，避免迟到的点击覆盖用户后续切换。
+        void Promise.try(() => api.showWindow()).catch(() => undefined)
+        void Promise.try(() => api.setWindowFocus()).catch(() => undefined)
         if (href !== undefined) await handleNotificationClick(href)
       } finally {
         notification.close()

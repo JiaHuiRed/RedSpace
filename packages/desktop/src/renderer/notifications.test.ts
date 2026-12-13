@@ -134,9 +134,31 @@ describe("notifyDesktop", () => {
     expect(harness.notification?.closed).toBe(true)
   })
 
-  test("routes and closes even when restore and focus IPC calls reject", async () => {
+  for (const method of ["showWindow", "setWindowFocus"] as const) {
+    test(`routes and closes once without waiting for a late ${method} reply`, async () => {
+      const harness = makeNotificationHarness()
+      const reply = Promise.withResolvers<void>()
+      const api = harness.dependencies.api
+      const invoke = api[method]
+      api[method] = () => {
+        void invoke()
+        return reply.promise
+      }
+      await notifyDesktop(harness.dependencies)
+
+      harness.notification?.onclick?.call(harness.notification as Notification, new Event("click"))
+      await Bun.sleep(0)
+      const expected = ["flash:true", "create", "show", "focus", "route:/session/exact-session", "close"]
+      expect(harness.calls).toEqual(expected)
+      reply.resolve()
+      await Bun.sleep(0)
+      expect(harness.calls).toEqual(expected)
+    })
+  }
+
+  test("routes and closes even when restore throws and focus rejects", async () => {
     const harness = makeNotificationHarness()
-    harness.dependencies.api.showWindow = async () => {
+    harness.dependencies.api.showWindow = () => {
       harness.calls.push("show")
       throw new Error("restore failed")
     }

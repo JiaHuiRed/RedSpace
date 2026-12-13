@@ -32,6 +32,7 @@
 /* Only the blank edge of each neighbour slides under the front card.
    Each link paints its own card, so text and hit area move together. */
 .gui-v2-session-fan {
+  --fan-meta: color-mix(in srgb, var(--v2-text-text-muted) 65%, var(--v2-text-text-base));
   isolation: isolate;
   display: flex;
   flex-direction: column;
@@ -50,6 +51,8 @@
 
 .gui-v2-session-fan-front,
 .gui-v2-session-fan-wing {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -59,6 +62,24 @@
   color: var(--v2-text-text-base);
   text-decoration: none;
   box-shadow: var(--v2-elevation-raised);
+}
+
+/* Leave the theme's solid or glass fill intact and tint only the surface below the text. */
+@media (forced-colors: none) {
+  .gui-v2-session-fan:has([data-fan-side]) a::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    --fan-tint: oklch(from var(--v2-theme-accent) 0.69 0.16 calc(h + var(--fan-hue)));
+    background: linear-gradient(
+      140deg,
+      color-mix(in srgb, var(--fan-tint) 18%, transparent),
+      color-mix(in srgb, var(--fan-tint) 8%, transparent)
+    );
+  }
 }
 
 .gui-v2-session-fan-front {
@@ -77,7 +98,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  color: var(--v2-text-text-muted);
+  color: var(--fan-meta);
   font-size: var(--v2-type-meta);
 }
 
@@ -97,7 +118,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: var(--v2-text-text-muted);
+  color: var(--fan-meta);
   font-size: var(--v2-type-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -162,7 +183,7 @@
 
 .gui-v2-session-fan small {
   font-size: var(--v2-type-meta);
-  color: var(--v2-text-text-muted);
+  color: var(--fan-meta);
 }
 
 .gui-v2-session-fan-wing strong {

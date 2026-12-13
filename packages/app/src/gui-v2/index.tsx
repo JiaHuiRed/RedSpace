@@ -838,6 +838,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     }),
   )
 
+  function openExternalWorkspace(sdk: OpencodeClient, href: string) {
+    const target = workspaceLink(href).location
+    location.hash = href
+    // 其他窗口可能刚打开新项目或创建伙伴。跨模式由 applyLocation 刷新，同模式只补缺失的目录。
+    if (mode() === target.mode && target.ownerID && !items().some((entry) => entry.id === target.ownerID)) {
+      startLoad(sdk)
+    }
+  }
+
   const [pendingDeepLinks, setPendingDeepLinks] = createSignal<string[]>([])
   let linkRequest: AbortController | undefined
   createEffect(
@@ -878,8 +887,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             )
               writeDraftText(key, target.prompt)
           }
-          location.hash = href
-          if (mode() === "code" && !items().some((entry) => entry.id === data.id)) startLoad(sdk)
+          openExternalWorkspace(sdk, href)
         } catch {
           if (ownsLink()) setLinkError(true)
         }
@@ -914,7 +922,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             const href = workspaceHref(session.companionID ? "chat" : "code", ownerID, session.id)
             void props
               .notifyTask?.(t(`desktop.notify.${kind}`), session.title, () => {
-                if (!disposed && client() === sdk) location.hash = href
+                if (!disposed && client() === sdk) openExternalWorkspace(sdk, href)
               })
               .catch(() => undefined)
           },
