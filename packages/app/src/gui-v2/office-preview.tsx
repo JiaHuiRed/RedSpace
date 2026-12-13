@@ -18,9 +18,8 @@ import type { WorkspaceEventSource } from "./session-event-source"
 import {
   compareSessions,
   directoryName,
-  loadHomeAttention,
+  loadDirectoryActivity,
   loadHomeSessions,
-  loadHomeStatuses,
   sessionBelongs,
   sessionOwnerMatches,
   usableDirectory,
@@ -223,10 +222,7 @@ export default function OfficePreview(props: Props) {
           if (activity !== "legacy") return activity?.get(key) ?? empty()
           const existing = snapshots.get(key)
           if (existing) return existing
-          const promise = Promise.all([
-            loadHomeStatuses(activeClient, directory, signal),
-            loadHomeAttention(activeClient, directory, signal),
-          ]).then(([statuses, attention]) => ({ statuses, attention }))
+          const promise = loadDirectoryActivity(activeClient, directory, signal)
           snapshots.set(key, promise)
           return promise
         }

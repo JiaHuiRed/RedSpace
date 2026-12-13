@@ -263,6 +263,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
     audio.evaluate((el: HTMLAudioElement) => ({ source: el.currentSrc, time: el.currentTime, paused: el.paused }))
   await expect.poll(async () => (await musicState()).time).toBeGreaterThan(0)
   const initialMusic = await musicState()
+  // The shell's connection and the multi-worktree island each read once at startup.
+  await expect.poll(() => activityReads).toBe(2)
+  const beforeOffice = activityReads
   const trigger = page.locator("[data-action=office]")
   await trigger.click()
   const office = page.getByRole("dialog", { name: "办公室" })
@@ -315,7 +318,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office.locator(".office-desk svg[data-office-worker]")).toHaveCount(6)
   await expect(office.locator('.office-desk[data-soul-id="studio"] .office-worker-eyes')).toHaveCSS("animation-name", "none")
   await expect(office.getByRole("button", { name: /构建工程师/ })).toContainText("2 条工作中")
-  expect(activityReads).toBe(3) // shell startup, Office open, manual refresh
+  expect(activityReads).toBe(beforeOffice + 2) // Office open and manual refresh
   await page.setViewportSize({ width: 390, height: 740 })
   await expect(office.locator(".office-desk")).toHaveCount(6)
   expect(await office.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -395,7 +398,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await page.evaluate(() => (window as Window & { officeDisconnect?: () => void }).officeDisconnect?.())
   await expect(zhiwei).toContainText("未同步", { timeout: 2_000 })
   await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
-  expect(activityReads).toBe(4) // a single reconnect snapshot for both subscribers
+  expect(activityReads).toBe(beforeOffice + 3) // one reconnect read for all three subscribers
   // Code roster changes are reflected without changing the set of office cameras.
   await studio.click()
   await expect(studio).toHaveAttribute("aria-pressed", "true")

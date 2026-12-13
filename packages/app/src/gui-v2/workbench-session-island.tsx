@@ -4,7 +4,6 @@ import type {
   PermissionRequest,
   QuestionRequest,
   Session,
-  SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -16,9 +15,8 @@ import {
   ISLAND_PAGE_SIZE,
   compareSessions,
   laneBuckets,
-  loadHomeAttention,
+  loadDirectoryActivity,
   loadIslandPage,
-  loadHomeStatuses,
   pendingReason,
   removeHomeSession,
   sessionBelongs,
@@ -33,6 +31,7 @@ import {
 import { createEventSource, type WorkspaceEventSource } from "./session-event-source"
 import { setSessionArchived } from "./session-archive"
 import { guiV2Locale } from "./strings"
+import { activityByDirectory, readSessionActivity, type OfficeActivity } from "./office-data"
 import { responseStatus } from "./session-error"
 
 type LivePhase = Exclude<CollectionPhase, "unloaded">
@@ -55,6 +54,9 @@ export function WorkbenchSessionIsland(
   const scope = createMemo(() => {
     const { client, directory, projectID } = props
     if (client && directory && projectID) return { client, directory, projectID }
+  }, undefined, {
+    // Resolving the home draft can re-publish the same scope. Keep its in-flight page.
+    equals: (a, b) => a?.client === b?.client && a?.directory === b?.directory && a?.projectID === b?.projectID,
   })
   return (
     <>
@@ -94,7 +96,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     limit: ISLAND_PAGE_SIZE,
     archiveLimit: ISLAND_PAGE_SIZE,
     archivePhase: "unloaded" as CollectionPhase,
-    statuses: {} as Record<string, SessionStatus>,
+    statuses: {} as OfficeActivity["statuses"],
     parents: {} as Record<string, string>,
     // requestID → sessionID：同一会话可挂着多条请求，答一条只删那一条。
     permissionRequests: {} as Record<string, string>,
@@ -162,7 +164,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
   }
 
   const rootStatuses = createMemo(() => {
-    const next: Record<string, SessionStatus> = {}
+    const next: OfficeActivity["statuses"] = {}
     for (const [id, status] of Object.entries(store.statuses)) {
       if (status.type !== "idle") next[rootOf(id)] = status
     }
@@ -232,7 +234,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
   // status snapshots arrive, unclassified rows stay in a neutral pending group.
   // Coalesce events by entity while reads are pending, then replay after each
   // snapshot so an older response can never overwrite a newer live update.
-  function startLoad(options: { preserve?: boolean } = {}) {
+  function startLoad(options: { preserve?: boolean; connection?: AbortSignal } = {}) {
     const { client, directory, projectID } = props
     if (!directory || !projectID) {
       setStore({
@@ -258,10 +260,14 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     }
     active = run
     const owns = () => active === run && !controller.signal.aborted
+    const actors = new Map<string, string>()
     const replay = () => {
       for (const { event, directory: scope } of run.events.values()) applyEvent(event, scope)
       run.done = run.rowsDone && run.auxiliaryDone
-      if (run.done) run.events.clear()
+      if (!run.done) return
+      run.events.clear()
+      // A fast activity read can precede the page. Resolve only actors still missing from it.
+      for (const [id, scope] of actors) rememberLineage(id, scope)
     }
     const confirmedRows = options.preserve
       ? Object.fromEntries(store.rows.filter(confirmed).map((row) => [row.id, row.time.updated]))
@@ -286,40 +292,50 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       },
       (error: unknown) => {
         if (!owns()) return
-        if (responseStatus(error) === 401) {
-          controller.abort()
-          run.events.clear()
-          props.onUnauthorized?.()
-          return
-        }
+        if (responseStatus(error) === 401) return unauthorized()
         run.rowsDone = true
         if (!(options.preserve && store.rows.length)) setStore("phase", "error")
         replay()
       },
     )
 
-    void Promise.all(
-      directories().map(async (scope) => {
-        try {
-          const [statuses, attention] = await Promise.all([
-            loadHomeStatuses(client, scope, controller.signal),
-            loadHomeAttention(client, scope, controller.signal),
-          ])
-          return { scope, statuses, attention }
-        } catch (error) {
-          if (owns() && pathKey(scope) === pathKey(directory) && responseStatus(error) === 401) {
-            controller.abort()
-            run.events.clear()
-            props.onUnauthorized?.()
-          }
-          return undefined
+    async function activity(): Promise<((OfficeActivity & { scope: string }) | undefined)[]> {
+      const paths = directories()
+      const connection = options.connection
+      // One-directory reads stay local. Never wake every worktree on an outage or access denial.
+      if (paths.length > 1 && typeof client.global?.sessionActivity === "function") {
+        const snapshot = await readSessionActivity(client, connection ?? controller.signal, !!connection)
+        if (!owns() || !snapshot || connection?.aborted) return [undefined]
+        if (snapshot !== "legacy") {
+          const groups = activityByDirectory(snapshot)
+          return paths.flatMap((scope) => {
+            const group = groups.get(pathKey(scope))
+            return group ? [{ scope, ...group }] : []
+          })
         }
-      }),
-    ).then((extra) => {
+      }
+      return Promise.all(paths.map(async (scope) => {
+        try {
+          return { scope, ...await loadDirectoryActivity(client, scope, controller.signal) }
+        } catch (error) {
+          if (pathKey(scope) === pathKey(directory) && responseStatus(error) === 401) unauthorized()
+        }
+      }))
+    }
+    function unauthorized() {
       if (!owns()) return
-      const statuses: Record<string, SessionStatus> = {}
+      controller.abort()
+      run.events.clear()
+      props.onUnauthorized?.()
+    }
+
+    void activity().catch((error) => {
+      if (responseStatus(error) === 401) unauthorized()
+      return [undefined]
+    }).then((extra) => {
+      if (!owns()) return
+      const statuses: OfficeActivity["statuses"] = {}
       const attention: AttentionRequests = { permissions: {}, questions: {} }
-      const actors = new Map<string, string>()
       for (const result of extra) {
         if (!result) continue
         for (const [id, status] of Object.entries(result.statuses)) {
@@ -343,7 +359,6 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
         setStore("questionRequests", reconcile(attention.questions))
         replay()
       })
-      for (const [id, scope] of actors) rememberLineage(id, scope)
     })
   }
 
@@ -511,7 +526,11 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
             (event, directory) => {
               if (HOME_EVENT_TYPES.has(event.type)) handleEvent(event, directory)
             },
-            () => handleEvent("connected"),
+            (connection) => {
+              // The subscription can become ready after the first page was fetched.
+              startLoad({ preserve: true, connection })
+              if (store.archivePhase !== "unloaded") loadArchives(true)
+            },
           ),
         )
       },
@@ -556,13 +575,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
     }
   }
 
-  function handleEvent(event: Event | "connected", directory?: string) {
-    if (event === "connected") {
-      // 快照先于订阅完成也可能丢事件；首连和重连都做一次订阅后的权威补拉。
-      startLoad({ preserve: true })
-      if (store.archivePhase !== "unloaded") loadArchives(true)
-      return
-    }
+  function handleEvent(event: Event, directory?: string) {
     if (
       directory &&
       event.type !== "session.created" &&

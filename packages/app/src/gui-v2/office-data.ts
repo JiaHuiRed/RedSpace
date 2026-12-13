@@ -30,7 +30,7 @@ export function deskFor(session: Session, codeIDs: ReadonlySet<string>): string 
 
 export const stateOrder: Record<OfficeState, number> = { pending: 0, busy: 1, retry: 2, idle: 3, unknown: 4 }
 
-// The shell and an open Office receive the same signal on server.connected.
+// Notifications, Office and the workbench receive one signal on server.connected.
 // Share only the in-flight read. A manual refresh and a new connection get fresh signals.
 const activityReads = new WeakMap<AbortSignal, Promise<GlobalSessionActivityResponse | "legacy" | undefined>>()
 
@@ -44,7 +44,7 @@ export function readSessionActivity(client: OpencodeClient, signal: AbortSignal,
     if (response.status === 404 || (response.ok && response.headers.get("content-type")?.includes("text/html")))
       return "legacy" as const
     if (!response.ok) throw new Error("Session activity unavailable", { cause: response })
-    if (data && Array.isArray(data.permissions)) return data
+    if (data && Array.isArray(data.permissions) && Array.isArray(data.questions) && Array.isArray(data.statuses)) return data
   }).finally(() => activityReads.delete(signal))
   activityReads.set(signal, read)
   return read

@@ -882,3 +882,98 @@ test("a reconnect keeps known rows stable but newly discovered rows await fresh 
   hoverTab("working")
   expect(document.querySelector('[data-collection="working"] [data-session-id="ses_discovered"]')).not.toBeNull()
 })
+
+const sibling = "D:/linked"
+function multiTree(client: OpencodeClient, onUnauthorized?: () => void) {
+  cleanups.push(render(() => <WorkbenchSessionIsland
+    preload client={client} projectID={projectID} directory={directory}
+    directories={[directory, sibling, "D:\\linked\\"]} onUnauthorized={onUnauthorized}
+  />, document.body))
+}
+
+test("worktree activity uses one snapshot, checks child ownership and replays a newer answer", async () => {
+  const root = session("root", "Root")
+  const retry = session("retry", "Retry")
+  const { client, calls, stream } = createIslandClient({ sessions: [root, retry] })
+  const gate = Promise.withResolvers<void>()
+  const details: string[] = []
+  let reads = 0
+  Object.assign(client.global, { sessionActivity: async () => {
+    reads++
+    await gate.promise
+    return { response: new Response(), data: {
+      statuses: [
+        { directory, sessionID: retry.id, type: "retry" },
+        { directory: "D:/foreign", sessionID: "outside", type: "busy" },
+        { directory: sibling, sessionID: "otherProject", type: "busy" },
+      ],
+      permissions: [{ directory: "D:\\linked", sessionID: "child", id: "permit" }],
+      questions: [{ directory: sibling, sessionID: "child", id: "ask" }],
+    } }
+  } })
+  Object.assign(client.session, { get: async (input: { directory: string; sessionID: string }) => {
+    details.push(input.directory.replaceAll("\\", "/").replace(/\/$/, "") + "/" + input.sessionID)
+    return { data: session(input.sessionID, "Child", {
+      directory: sibling, parentID: root.id, projectID: input.sessionID === "child" ? projectID : "elsewhere",
+    }) }
+  } })
+  multiTree(client)
+  hoverTab("working")
+  await waitFor(() => calls.list.length === 1)
+  expect(reads).toBe(1)
+  await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="root"]'))
+  stream.push({ type: "permission.replied", id: "answer", properties: {
+    requestID: "permit", sessionID: "child", reply: "once",
+  } } as SdkEvent, sibling)
+  await Bun.sleep(5)
+  gate.resolve()
+  await waitFor(() => statusOf("root") === labels.awaitingAnswer)
+  expect(statusOf("retry")).toBe(labels.retrying)
+  expect(details.sort()).toEqual([sibling + "/child", sibling + "/otherProject"])
+  expect(calls.status.length + calls.permission.length + calls.question.length).toBe(0)
+  stream.push({ type: "question.rejected", id: "rejected", properties: { requestID: "ask", sessionID: "child" } } as SdkEvent, sibling)
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+})
+
+for (const code of [404, 200]) {
+  test(`worktree activity falls back only for an old server (${code}) and deduplicates paths`, async () => {
+    const { client, calls } = createIslandClient({ sessions: [session("live", "Task")], statuses: { live: { type: "busy" } } })
+    Object.assign(client.global, { sessionActivity: async () => ({
+      response: new Response("", { status: code, headers: { "content-type": "text/html" } }),
+    }) })
+    multiTree(client)
+    await waitFor(() => islandTab("working").querySelector("b")?.textContent === "1")
+    for (const reads of [calls.status, calls.permission, calls.question]) expect(reads.length).toBe(2)
+  })
+}
+
+for (const code of [401, 403, 503, 200]) {
+  test(`worktree activity does not fan out or declare idle on a failed or incomplete snapshot (${code})`, async () => {
+    const { client, calls } = createIslandClient({ sessions: [session("active", "Task")] })
+    let unauth = 0
+    let reads = 0
+    Object.assign(client.global, { sessionActivity: async () => {
+      reads++
+      return { response: new Response("", { status: code }), data: { permissions: [] } }
+    } })
+    multiTree(client, () => unauth++)
+    hoverTab("working")
+    expect(calls.status.length + calls.permission.length + calls.question.length).toBe(0)
+    await waitFor(() => !!unauth || !!document.querySelector('[data-action="island-retry-pending"]'))
+    expect(reads).toBe(1)
+    expect(unauth).toBe(code === 401 ? 1 : 0)
+    expect(calls.status.length + calls.permission.length + calls.question.length).toBe(0)
+    if (!unauth) expect(islandTab("idle").querySelector("b")?.textContent).toBe("…")
+  })
+}
+
+test("worktree activity keeps the current page when the home target republishes an identical scope", async () => {
+  const { client, calls } = createIslandClient({ sessions: [session("live", "Task")] })
+  const [scope, set] = createSignal({ client, directory, projectID })
+  cleanups.push(render(() => <WorkbenchSessionIsland client={scope().client} directory={scope().directory} projectID={scope().projectID} preload />, document.body))
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "1")
+  set({ client, directory, projectID })
+  await Bun.sleep(5)
+  expect(calls.list).toHaveLength(1)
+  expect(calls.status).toHaveLength(1)
+})

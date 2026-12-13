@@ -140,7 +140,7 @@ export function pendingReason(sessionID: string, pending: PendingSessions) {
 
 export function laneBuckets(
   rows: readonly Session[],
-  statuses: Readonly<Record<string, SessionStatus>>,
+  statuses: Readonly<Record<string, Pick<SessionStatus, "type">>>,
   attention: PendingSessions,
 ) {
   const waiting: Session[] = []
@@ -211,18 +211,16 @@ export async function loadIslandPage(
   }
 }
 
-export async function loadHomeStatuses(client: OpencodeClient, directory: string, signal: AbortSignal) {
-  const result = await client.session.status({ directory }, { signal, throwOnError: true })
-  return statusMapOf(result.data)
-}
-
-export async function loadHomeAttention(client: OpencodeClient, directory: string, signal: AbortSignal) {
+export async function loadDirectoryActivity(client: OpencodeClient, directory: string, signal: AbortSignal) {
   const options = { signal, throwOnError: true } as const
-  const [permissions, questions] = await Promise.all([
+  const [statuses, permissions, questions] = await Promise.all([
+    client.session.status({ directory }, options),
     client.permission.list({ directory }, options),
     client.question.list({ directory }, options),
   ])
-  return attentionRequests(permissions.data ?? [], questions.data ?? [])
+  if (!statuses.data || typeof statuses.data !== "object" || Array.isArray(statuses.data) ||
+    !Array.isArray(permissions.data) || !Array.isArray(questions.data)) throw new Error("Invalid directory activity")
+  return { statuses: statusMapOf(statuses.data), attention: attentionRequests(permissions.data, questions.data) }
 }
 
 export async function loadHomeUsage(
