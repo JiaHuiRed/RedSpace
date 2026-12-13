@@ -12,12 +12,9 @@
 
 ## 决策
 
-- `test/server/openapi-contract.test.ts` 调真实 CLI `generate`，结构比较 committed
-  OpenAPI；子进程有 25 秒上限。既有脚本继续负责逐字节检查，不改 CI、hook 或测试 lane。
-- 同一测试把 committed spec 经实际 `@hey-api/openapi-ts` 生成到隔离临时目录，
-  应用正式构建同款 SSE 补丁，再按 SDK 包的 Prettier 版本和仓库配置格式化。
-  全部生成 TypeScript 文件按路径与内容比较，缺失、多余、字段、端点与 transport
-  变化都能报错；测试不改 committed 文件。
+- Turbo 的核心测试先执行 `check:openapi-drift`，核对服务 CLI 和提交的 OpenAPI。通过 `test:inputs` 跟踪工作区依赖的源码变化，保留插件编译。App、UI 和核心测试不再依赖写回 SDK 源码的构建。
+- `test/server/openapi-contract.test.ts` 在临时目录生成 SDK，按发布构建使用的规则格式化，再按文件清单和内容比较，缺失、多余或字段变更都会失败。独立运行这个测试时需另运行 `bun run check:openapi-drift` 才覆盖前一段。
+- 只有显式发布生成会改写受检产物。清空 SDK 的 dist 后强制重编译，防止旧增量状态让第二次构建成功却没有文件。定向负对照和回退见[第八战](../../../plans/2026-12-13-redspace-v1.2.0.md#sdk-生成与校验)。
 - 正式构建和测试共享 `packages/sdk/js/script/codegen.ts` 的生成选项及 SSE 补丁，
   不在测试里复刻一套配置。正式构建的后续 scoped Prettier、tsc 和临时 spec 清理不变。
 - 每轮都跑正负对照：真实产物应一致；字段类型漂移、端点 URL 漂移、缺失/多余文件、
