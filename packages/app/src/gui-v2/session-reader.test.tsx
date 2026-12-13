@@ -24,6 +24,7 @@ import {
   newDraftSessionKey,
   newDraftTextKey,
   newDraftWorktreeKey,
+  readDraftFiles,
   readDraftWorktree,
   readStoredSend,
   writeDraftFiles,
@@ -2228,6 +2229,133 @@ test("a first send that asks for a new worktree creates it once and starts the s
   }
 })
 
+for (const [destination, attachment] of [
+  ["sibling worktree", "image"],
+  ["sibling worktree", "@file"],
+  ["sibling worktree", "pending image"],
+  ["file write fails", "image"],
+  ["upload fails", "image"],
+  ["same directory", "image"],
+  ["same directory", "@file"],
+  ["existing text", "image"],
+  ["existing file", "@file"],
+  ["existing comment", "image"],
+] as const) {
+  test(`first receipt keeps the next draft together with its ${attachment} (${destination})`, async () => {
+    resetDraftBucket()
+    const bucket = draftBucket()
+    const createWorktree = destination === "sibling worktree"
+    const directory = createWorktree ? `${draftDirectory}-wt` : draftDirectory
+    const id = "ses_next_draft"
+    const target = readerDraftKey(serverKey, directory, id)
+    const targetFiles = `${target}:files`
+    const comments = `${target}:comments`
+    const receipt = Promise.withResolvers<DraftLookup>()
+    const upload = Promise.withResolvers<void>()
+    const draft = makeDraftClient({
+      worktree: () => ({ data: { directory } }),
+      create: (payload) => ({ ...makeDraftSession(id, payload), directory: payload.directory! }),
+      lookup: () => receipt.promise,
+    })
+    Object.assign(draft.client, { find: { files: async () => ({ data: ["src/app.ts"] }) } })
+    const view = await mountDraft(draft.client, {
+      createWorktree,
+      writeAttachment: async (folder, name) => {
+        if (destination === "upload fails") throw new Error("upload failed")
+        if (attachment === "pending image") await upload.promise
+        return `${folder}/.attachments/${name}`
+      },
+    })
+    const confirm = async () => {
+      receipt.resolve(storedDraftUser(draft.prompts[0]!))
+      await waitFor(() => sendButton(view.root).dataset.state !== "sending", "first receipt confirmed")
+    }
+    const kept = () => view.root.querySelector('[data-slot="next-draft-kept"]')
+    try {
+      typeDraft(view.root, "first")
+      sendButton(view.root).click()
+      await waitFor(() => draft.prompts.length === 1, "first prompt awaiting receipt")
+      const previous = {
+        text: destination === "existing text" ? "already here" : "",
+        files: destination === "existing file" ? [draftAttachment()] : [],
+      }
+      writeDraftText(target, previous.text)
+      writeDraftFiles(targetFiles, previous.files)
+      if (destination === "existing comment") {
+        localStorage.setItem(comments, JSON.stringify([{
+          id: "note", path: "app.ts", source: "session", side: "additions", start: 1, end: 1, preview: "", comment: "keep",
+        }]))
+      }
+      const savedComments = localStorage.getItem(comments)
+      const image = attachment !== "@file"
+      const field = typeDraft(view.root, image ? "review this image" : "review @sr")
+      if (image) {
+        const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "screen.png", { type: "image/png" })
+        const drop = new Event("drop", { bubbles: true, cancelable: true })
+        Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } })
+        field.dispatchEvent(drop)
+      } else {
+        await waitFor(() => !!view.root.querySelector('[data-item-id="src/app.ts"]'), "file candidate")
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+        expect(field.value).toBe("review @src/app.ts")
+      }
+      const text = field.value
+      if (attachment === "pending image") {
+        await confirm()
+        expect(view.created).toHaveLength(0)
+        expect(kept()).toBeNull()
+        expect(localStorage.getItem(target)).toBeNull()
+        upload.resolve()
+      }
+      const failed = destination === "upload fails"
+      const attachmentSlot = failed ? '[data-slot="attachment-error"]' : '[data-slot="attachment"]'
+      await waitFor(() => !!view.root.querySelector(attachmentSlot) || !!view.created.length, "next draft attachment")
+      const next = { text, files: readDraftFiles(newDraftFilesKey(bucket), draftDirectory) }
+      expect(next.files.map((file) => file.filename)).toEqual(failed ? [] : [image ? "screen.png" : "app.ts"])
+      if (createWorktree) expect(readDraftFiles(newDraftFilesKey(bucket), directory)).toEqual([])
+      if (destination === "file write fails") {
+        using writes = rejectStorageWrites(targetFiles)
+        await confirm()
+        expect(writes.rejected).toContain(targetFiles)
+        expect(localStorage.getItem(target)).toBeNull()
+      } else if (attachment !== "pending image") await confirm()
+      const moved = destination === "same directory"
+      if (moved) expect(kept()).toBeNull()
+      else {
+        expect(view.created).toHaveLength(0)
+        expect(kept()).not.toBeNull()
+        expect(draftField(view.root).value).toBe(next.text)
+        if (failed) expect(view.root.querySelector(attachmentSlot)).not.toBeNull()
+        else expect(view.root.querySelector(attachmentSlot)?.getAttribute("data-id")).toBe(next.files[0]!.id)
+        view.root.querySelector<HTMLButtonElement>('[data-action="open-created-session"]')!.click()
+      }
+      expect(view.created.map((session) => session.id)).toEqual([id])
+      expect(draft.creates).toHaveLength(1)
+      expect(draft.prompts).toHaveLength(1)
+      expect(localStorage.getItem(newDraftAttemptKey(bucket))).toBeNull()
+      expect(localStorage.getItem(comments)).toBe(savedComments)
+      window.dispatchEvent(new Event("pagehide"))
+      // 直接检查原始记录，避免目录校验把错放的附件过滤掉，误判为目标为空。
+      const stored = (text: string, files: string) => ({
+        text: localStorage.getItem(text) ?? "",
+        files: JSON.parse(localStorage.getItem(files) ?? "[]"),
+      })
+      expect({
+        source: stored(newDraftTextKey(bucket), newDraftFilesKey(bucket)),
+        target: stored(target, targetFiles),
+      }).toEqual({ source: moved ? { text: "", files: [] } : next, target: moved ? next : previous })
+    } finally {
+      upload.resolve()
+      receipt.resolve(undefined)
+      view.dispose()
+      localStorage.removeItem(target)
+      localStorage.removeItem(targetFiles)
+      localStorage.removeItem(comments)
+      resetDraftBucket()
+    }
+  })
+}
+
 test("a remounted draft looks up the receipt in the prepared worktree without resending", async () => {
   resetDraftBucket()
   const directory = `${draftDirectory}-wt`
@@ -2574,20 +2702,23 @@ test("a Chat draft creates with the companion and never passes a Soul", async ()
   }
 })
 
-function rejectStorageWrites() {
+function rejectStorageWrites(onlyKey?: string) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!
   const storage = localStorage
+  const rejected: string[] = []
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
       getItem: (key: string) => storage.getItem(key),
       removeItem: (key: string) => storage.removeItem(key),
-      setItem() {
+      setItem(key: string, value: string) {
+        if (onlyKey !== undefined && onlyKey !== key) return storage.setItem(key, value)
+        rejected.push(key)
         throw new DOMException("full", "QuotaExceededError")
       },
     },
   })
-  return { [Symbol.dispose]: () => Object.defineProperty(globalThis, "localStorage", original) }
+  return { rejected, [Symbol.dispose]: () => Object.defineProperty(globalThis, "localStorage", original) }
 }
 
 test("a mounted draft can still finish its authorized send when storage rejects writes", async () => {
@@ -3983,5 +4114,165 @@ test("web paste restores small image and PDF attachments and sends them as data 
   } finally {
     second.dispose()
     resetReaderStorage()
+  }
+})
+
+for (const discard of [false, true]) {
+  test(`window-only first send survives remount before create (${discard ? "discard" : "confirm"})`, async () => {
+    resetDraftBucket()
+    const bucket = draftBucket()
+    const key = newDraftAttemptKey(bucket)
+    const create = Promise.withResolvers<Session>()
+    let accepted: PromptPayload | undefined
+    const draft = makeDraftClient({
+      create: () => create.promise,
+      prompt: (payload) => { accepted = payload },
+      lookup: (id) => accepted?.messageID === id ? storedDraftUser(accepted) : undefined,
+    })
+    using deny = rejectStorageWrites()
+    const first = await mountDraft(draft.client)
+    typeDraft(first.root, "before create")
+    sendButton(first.root).click()
+    await waitFor(() => draft.creates.length === 1, "creation in progress")
+    first.dispose()
+    const second = await mountDraft(draft.client)
+    try {
+      const copy = second.root.querySelector('[data-slot="unconfirmed"]')?.textContent
+      const warning = !!second.root.querySelector('[data-slot="send-window-only"]')
+      expect(localStorage.getItem(key)).toBeNull()
+      if (discard) second.root.querySelector<HTMLButtonElement>('[data-action="discard-send"]')?.click()
+      typeDraft(second.root, "next sentence")
+      create.resolve(makeDraftSession("ses_window", {}))
+      await sleep(50)
+      expect(draft.prompts).toHaveLength(discard ? 0 : 1)
+      expect(copy).toContain("before create")
+      expect(warning).toBe(true)
+      expect(second.root.querySelector('[data-slot="unconfirmed"], [data-slot="send-error"]')).toBeNull()
+      expect(draftField(second.root).value).toBe("next sentence")
+      expect(second.created).toHaveLength(0)
+      expect(draft.creates).toHaveLength(1)
+    } finally {
+      second.dispose()
+      writeStoredSend(key, undefined)
+      writeDraftSession(bucket, undefined)
+      writeDraftText(newDraftTextKey(bucket), "")
+    }
+  })
+}
+
+for (const reject of [false, true]) {
+  test(`window-only existing send updates its remounted reader without feed (${reject ? "reject" : "confirm"})`, async () => {
+    resetReaderStorage()
+    const key = readerUnconfirmedKey(serverKey, directory, sessionID)
+    const gate = Promise.withResolvers<void>()
+    let accepted: PromptPayload | undefined
+    const { client, prompts } = sendClient({
+      prompt: async (payload) => {
+        await gate.promise
+        if (reject) throw new Error("rejected", { cause: { status: 400 } })
+        accepted = payload
+      },
+      lookup: (id) => accepted?.messageID === id ? storedDraftUser(accepted) : undefined,
+    })
+    using deny = rejectStorageWrites()
+    const first = await mount(fakeFeed({ rows: [] }), client)
+    typeDraft(first.root, "sent once")
+    sendButton(first.root).click()
+    await waitFor(() => prompts.length === 1, "submitted")
+    first.dispose()
+    const second = await mount(fakeFeed({ rows: [] }), client)
+    try {
+      typeDraft(second.root, "keep me")
+      expect(localStorage.getItem(key)).toBeNull()
+      expect(second.root.querySelector('[data-slot="unconfirmed"]')?.textContent).toContain("sent once")
+      expect(sendButton(second.root).disabled).toBe(true)
+      gate.resolve()
+      await waitFor(() => !second.root.querySelector('[data-state="pending"][data-slot="unconfirmed"]'), "settled")
+      expect(draftField(second.root).value).toBe("keep me")
+      if (reject) {
+        expect(second.root.querySelector('[data-state="failed"][data-slot="unconfirmed"]')?.textContent).toContain("sent once")
+        typeDraft(second.root, "")
+        second.root.querySelector<HTMLButtonElement>('[data-action="recover-send"]')!.click()
+        expect(draftField(second.root).value).toBe("sent once")
+      } else {
+        expect(second.root.querySelector('[data-slot="unconfirmed"], [data-slot="send-error"]')).toBeNull()
+        expect(sendButton(second.root).disabled).toBe(false)
+      }
+      expect(prompts).toHaveLength(1)
+    } finally {
+      gate.resolve()
+      second.dispose()
+      writeStoredSend(key, undefined)
+      writeDraftText(readerDraftKey(serverKey, directory, sessionID), "")
+    }
+  })
+}
+
+test("a full recovery window keeps the editor and does not dispatch or evict an earlier send", async () => {
+  resetReaderStorage()
+  const keys = Array.from({ length: 32 }, (_, i) => readerUnconfirmedKey(serverKey, directory, "ses_full_" + i))
+  const { client, prompts } = sendClient({})
+  const view = await mount(fakeFeed({ rows: [] }), client)
+  try {
+    using deny = rejectStorageWrites()
+    for (const [i, key] of keys.entries()) {
+      const send = { text: "original", messageID: "msg_" + i, partID: "prt_" + i, status: "pending" as const }
+      expect(writeStoredSend(key, send, true)).toBe(true)
+    }
+    typeDraft(view.root, "do not lose")
+    sendButton(view.root).click()
+    expect(draftField(view.root).value).toBe("do not lose")
+    expect(view.root.querySelector('[data-slot="send-error"]')?.textContent).toContain("Nothing was sent")
+    expect(prompts).toHaveLength(0)
+    expect(keys.every((key) => readStoredSend(key, directory)?.text === "original")).toBe(true)
+  } finally {
+    view.dispose()
+    for (const key of keys) writeStoredSend(key, undefined)
+    writeStoredSend(readerUnconfirmedKey(serverKey, directory, sessionID), undefined)
+    writeDraftText(readerDraftKey(serverKey, directory, sessionID), "")
+  }
+})
+
+test("a window-only first send reuses its worktree and prepared session after an explicit retry", async () => {
+  resetDraftBucket()
+  const bucket = draftBucket()
+  const folder = draftDirectory + "-window"
+  let accepted: PromptPayload | undefined
+  const draft = makeDraftClient({
+    worktree: () => ({ data: { directory: folder } }),
+    create: (payload) => ({ ...makeDraftSession("ses_window_retry", payload), directory: folder }),
+    prompt: (payload) => {
+      if (draft.prompts.length === 1) throw new Error("rejected", { cause: { status: 400 } })
+      accepted = payload
+    },
+    lookup: (id) => accepted?.messageID === id ? storedDraftUser(accepted) : undefined,
+  })
+  using deny = rejectStorageWrites()
+  const first = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    typeDraft(first.root, "retry by hand")
+    sendButton(first.root).click()
+    await waitFor(() => !!first.root.querySelector('[data-slot="send-error"]'), "rejected")
+    expect(draftField(first.root).value).toBe("retry by hand")
+  } finally {
+    first.dispose()
+  }
+  const second = await mountDraft(draft.client, { createWorktree: true })
+  try {
+    expect(draftField(second.root).value).toBe("retry by hand")
+    expect(draft.prompts).toHaveLength(1)
+    sendButton(second.root).click()
+    await waitFor(() => second.created.length === 1, "retry confirmed")
+    expect(draft.prompts).toHaveLength(2)
+    expect(draft.prompts[1]!.messageID).not.toBe(draft.prompts[0]!.messageID)
+    expect(draft.gets).toEqual(["ses_window_retry"])
+    expect(draft.creates).toHaveLength(1)
+    expect(draft.worktrees).toHaveLength(1)
+    expect(readDraftWorktree(bucket)).toBeUndefined()
+  } finally {
+    second.dispose()
+    writeStoredSend(newDraftAttemptKey(bucket), undefined)
+    writeDraftSession(bucket, undefined)
+    writeDraftText(newDraftTextKey(bucket), "")
   }
 })

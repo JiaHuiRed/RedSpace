@@ -1,6 +1,6 @@
 import { readReviewComments, type ReviewComment } from "./review-comments"
 import { pathKey } from "@/utils/path-key"
-import { readDraftValue, writeDraftValue } from "./draft-storage"
+import { keepWindowSend, readDraftValue, windowDraftKeys, windowSend, writeDraftValue } from "./draft-storage"
 import { boundComposerFiles, readComposerFiles, type ComposerFile } from "./composer-files"
 
 // V2 新建会话在真实首发前只是本地草稿：
@@ -100,10 +100,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function readStoredSend(key: string, directory: string): StoredSend | undefined {
   try {
-    if (typeof localStorage === "undefined") return
-    const raw = localStorage.getItem(key)
-    if (!raw) return
-    const value: unknown = JSON.parse(raw)
+    const local = windowSend(key)
+    const value: unknown = local ? local.send : JSON.parse(readDraftValue(key) || "null")
     if (!isRecord(value)) return
     if (typeof value.text !== "string" || typeof value.messageID !== "string" || typeof value.partID !== "string")
       return
@@ -122,20 +120,14 @@ export function readStoredSend(key: string, directory: string): StoredSend | und
   }
 }
 
-export function writeStoredSend(key: string, value: StoredSend | undefined) {
-  try {
-    if (typeof localStorage === "undefined") return false
-    if (value) {
-      // 未确认槽也是 localStorage：超过有界保存上限的 data URL 一律不写，
-      // 保持内存副本用于当窗发送，返回 false 让调用方按“未持久化”处理。
-      if (boundComposerFiles(value.files ?? []).dropped > 0) return false
-      localStorage.setItem(key, JSON.stringify(value))
-    } else localStorage.removeItem(key)
-    return true
-  } catch {
-    // 存储失败只影响刷新取回，不影响本次发送。
-    return false
-  }
+// 仅原地发送可回退到本窗口。跨会话搬运必须写盘成功，失败时目标不能留下副本。
+export function writeStoredSend(key: string, value: StoredSend | undefined, allowWindow = false) {
+  if (!value) return writeDraftValue(key, "", true)
+  const oversized = boundComposerFiles(value.files ?? []).dropped > 0
+  if (oversized && !allowWindow) return false
+  if (windowSend(key)?.replaced) return false
+  if (!oversized && writeDraftValue(key, JSON.stringify(value), false)) return true
+  return allowWindow && keepWindowSend(key, value)
 }
 
 // 同一文档里已挂载的同桶读者靠这条广播刷新内存态。监听方只读自己的桶，
@@ -176,8 +168,7 @@ function draftSession(value: unknown): DraftSession | undefined {
 
 export function readDraftSession(bucket: string): DraftSession | undefined {
   try {
-    if (typeof localStorage === "undefined") return
-    const raw = localStorage.getItem(newDraftSessionKey(bucket))
+    const raw = readDraftValue(newDraftSessionKey(bucket))
     return raw ? draftSession(JSON.parse(raw)) : undefined
   } catch {
     // 损坏的会话引用最多导致下一次首发另建会话，不影响继续输入。
@@ -186,13 +177,7 @@ export function readDraftSession(bucket: string): DraftSession | undefined {
 }
 
 export function writeDraftSession(bucket: string, value: DraftSession | undefined) {
-  try {
-    if (typeof localStorage === "undefined") return
-    if (value) localStorage.setItem(newDraftSessionKey(bucket), JSON.stringify(value))
-    else localStorage.removeItem(newDraftSessionKey(bucket))
-  } catch {
-    // 只影响重试复用同一条会话；不影响发送本身。
-  }
+  writeDraftValue(newDraftSessionKey(bucket), value ? JSON.stringify(value) : "", "tracked")
 }
 
 export function readDraftSoul(bucket: string): string | undefined {
@@ -217,23 +202,12 @@ export function writeDraftSoul(bucket: string, soul: string | undefined) {
 
 /** 首发要求新建工作树时已创建的目录；重试复用它，不再建第二个工作树。 */
 export function readDraftWorktree(bucket: string): string | undefined {
-  try {
-    if (typeof localStorage === "undefined") return
-    const value = localStorage.getItem(newDraftWorktreeKey(bucket))
-    return value && value.trim() ? value : undefined
-  } catch {
-    return
-  }
+  const value = readDraftValue(newDraftWorktreeKey(bucket))
+  return value.trim() ? value : undefined
 }
 
 export function writeDraftWorktree(bucket: string, directory: string | undefined) {
-  try {
-    if (typeof localStorage === "undefined") return
-    if (directory) localStorage.setItem(newDraftWorktreeKey(bucket), directory)
-    else localStorage.removeItem(newDraftWorktreeKey(bucket))
-  } catch {
-    // 写不进去只影响重试是否复用同一工作树；发送本身不受影响。
-  }
+  writeDraftValue(newDraftWorktreeKey(bucket), directory ?? "", "tracked")
 }
 
 function draftIdentity(value: unknown): DraftIdentity | undefined {
@@ -318,12 +292,18 @@ function localDraftKey(key: string): LocalDraftKey | undefined {
 
 /** 当前 server/目录下仍有本地内容的旧会话 ID；只读 V2 自己的草稿键。 */
 export function localSessionDrafts(serverKey: string, directory: string, project = false): string[] {
-  if (typeof localStorage === "undefined") return []
   const expected = pathKey(directory)
   const ids = new Set<string>()
-  for (let index = 0; index < localStorage.length; index++) {
-    const key = localStorage.key(index)
-    if (!key) continue
+  const keys = new Set(windowDraftKeys())
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index)
+      if (key) keys.add(key)
+    }
+  } catch {
+    // 禁用本地存储时仍能找回本窗口未确认的会话。
+  }
+  for (const key of keys) {
     const entry = localDraftKey(key)
     if (!entry || entry.serverKey !== serverKey) continue
     if (
@@ -331,14 +311,16 @@ export function localSessionDrafts(serverKey: string, directory: string, project
       !(project && (expected === "/" || entry.directory.startsWith(`${expected.replace(/\/$/, "")}/`)))
     )
       continue
-    const value = localStorage.getItem(key)
+    if (entry.kind === "send") {
+      if (windowSend(key) || readStoredSend(key, entry.directory)) ids.add(entry.sessionID)
+      continue
+    }
+    const value = readDraftValue(key)
     if (!value) continue
     if (entry.kind === "files") {
       if (readComposerFiles(value, entry.directory).length === 0) continue
     } else if (entry.kind === "comments") {
       if (!readReviewComments(value).length) continue
-    } else if (entry.kind === "send") {
-      if (!readStoredSend(key, entry.directory)) continue
     } else if (!value.trim()) continue
     ids.add(entry.sessionID)
   }

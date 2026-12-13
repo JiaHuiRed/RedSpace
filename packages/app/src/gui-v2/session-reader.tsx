@@ -70,7 +70,6 @@ import {
   newDraftTextKey,
   notifyDraftChange,
   onDraftChange,
-  readDraftFiles,
   readDraftIdentity,
   readDraftSession,
   readDraftSoul,
@@ -89,9 +88,10 @@ import {
   type DraftSession,
   type StoredSend,
 } from "./session-draft"
-import { readPersistedDraftValue } from "./draft-storage"
+import { windowSend } from "./draft-storage"
 import {
   boundComposerFiles,
+  type ComposerFile,
   ComposerFilesButton,
   createComposerFiles,
   readComposerFiles,
@@ -154,7 +154,7 @@ type SendAttempt = Omit<StoredSend, "status">
 type SendSelection = { model?: ModelSelection; variant?: string; agent?: string; delivery?: "steer" | "queue" }
 
 // 等附件落盘后再收尾时保留当时的持久身份，附件写完再复核一次写权限。
-type PendingDraftRoute = { target: DraftSession; attempt: SendAttempt; persisted: boolean }
+type PendingDraftRoute = { target: DraftSession; attempt: SendAttempt }
 
 // 旧发送被明确放弃或同桶已开始下一次发送后，迟到的 create/get 结果只能留在原命令里。
 const ATTEMPT_ABANDONED = Symbol("draft-attempt-abandoned")
@@ -428,6 +428,7 @@ export function SessionReader(props: SessionReaderProps) {
   const unconfirmedKey = liveSessionID
     ? readerUnconfirmedKey(props.serverKey, props.directory, liveSessionID)
     : newDraftAttemptKey(bucket!)
+  const changeKey = bucket ?? unconfirmedKey
   const attachmentsKey = liveSessionID ? `${draftKey}:files` : newDraftFilesKey(bucket!)
   const notes =
     liveSessionID && props.mode === "code"
@@ -623,6 +624,7 @@ export function SessionReader(props: SessionReaderProps) {
       : props.soul,
   )
   const [prepared, setPrepared] = createSignal<DraftSession | undefined>(storedSession)
+  const [keptDestination, setKeptDestination] = createSignal<DraftSession>()
   // 首条消息已确认但下一稿还在上传：等上传落盘再搬进目标会话，避免转路由时丢文件。
   const [pendingRoute, setPendingRoute] = createSignal<PendingDraftRoute | undefined>()
   const [running, setRunning] = createSignal(false)
@@ -1097,10 +1099,10 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function clearUnconfirmed(attempt: SendAttempt) {
-    const stored = readUnconfirmed(unconfirmedKey, props.directory)
+    const stored = windowSend(unconfirmedKey)?.send ?? readUnconfirmed(unconfirmedKey, props.directory)
     if (sameAttempt(stored, attempt)) {
       writeUnconfirmed(unconfirmedKey, undefined)
-      if (bucket) notifyDraftChange(bucket)
+      notifyDraftChange(changeKey)
     }
     setUnconfirmed((current) => sameAttempt(current, attempt) ? undefined : current)
   }
@@ -1459,15 +1461,12 @@ export function SessionReader(props: SessionReaderProps) {
     const current = readUnconfirmed(unconfirmedKey, props.directory)
     if (!current || !sameAttempt(current, stored)) return
     if (found) {
-      if (props.draft && target) completeDraft(target, stored, true)
-      else {
-        writeUnconfirmed(unconfirmedKey, undefined)
-        setUnconfirmed(undefined)
-      }
+      if (props.draft && target) completeDraft(target, stored)
+      else clearUnconfirmed(stored)
       return
     }
     setUnconfirmed(current)
-    setSendError(t("reader.sendUnknown"))
+    setSendError(current.status === "failed" ? t("reader.sendError") : t("reader.sendUnknown"))
   }
 
   // Soul 在草稿里只是本地选择；已有会话或已 prepared 的会话以服务端事实为准。
@@ -1493,6 +1492,11 @@ export function SessionReader(props: SessionReaderProps) {
     rememberIdentity({ ...identity(), agent: next })
   }
 
+  function filesFit(files: readonly ComposerFile[], directory: string) {
+    const restored = readComposerFiles(files, directory)
+    return restored.length === files.length && restored.every((file, index) => file.id === files[index]?.id)
+  }
+
   // 未确认的首发若已拿到会话 ID，用户可显式打开会话继续对账；不自动跳转、不重发。
   function openPrepared() {
     const target = prepared()
@@ -1504,7 +1508,8 @@ export function SessionReader(props: SessionReaderProps) {
       const existing = readUnconfirmed(key, target.directory)
       // 目标槽已有别的 attempt 时不覆盖也不丢本地副本；本次只导航。
       if (!existing || sameAttempt(existing, stored)) {
-        if (!existing && !writeUnconfirmed(key, stored)) {
+        const saved = existing && !windowSend(key)
+        if (!filesFit(stored.files ?? [], target.directory) || (!saved && !writeUnconfirmed(key, stored))) {
           setSendError(t("reader.transferFailed"))
           return
         }
@@ -1514,28 +1519,28 @@ export function SessionReader(props: SessionReaderProps) {
     props.draft?.onCreated(target)
   }
 
-  // 磁盘槽里的 attempt 是迟到结果唯一的持久身份：空槽表示已被明确放弃或由别处收尾。
-  // 只有发送时确实没写进存储（隐私模式等）时，原位发送才不依赖这份身份。
-  function ownsAttempt(attempt: SendAttempt, persisted: boolean) {
-    const stored = readUnconfirmed(unconfirmedKey, props.directory)
-    if (stored) return sameAttempt(stored, attempt)
-    return !persisted && !disposed && sameAttempt(unconfirmed(), attempt)
+  // 原实例卸载后仍按同一份记录对账。用户取回、放弃或换稿后，旧实例不再拥有发送权。
+  function ownsAttempt(attempt: SendAttempt) {
+    const local = windowSend(unconfirmedKey)
+    if (local) return !local.replaced && sameAttempt(local.send, attempt)
+    return sameAttempt(readUnconfirmed(unconfirmedKey, props.directory), attempt)
   }
 
   function settleSendError(
-    input: { attempt: SendAttempt; persisted: boolean; version: number },
+    input: { attempt: SendAttempt; version: number },
     postAccepted: boolean,
     error: unknown,
     detail = errorDetail(error),
   ) {
     // 最后一次对账期间可能已收到回执、撤回消息或换稿。
-    if (!ownsAttempt(input.attempt, input.persisted)) return
+    if (!ownsAttempt(input.attempt)) return
     const rejected = rejectedSend(postAccepted, responseStatus(error))
     if (rejected) {
       const failed: UnconfirmedSend = { ...input.attempt, status: "failed" }
-      if (input.persisted) writeUnconfirmed(unconfirmedKey, failed)
-      setUnconfirmed(failed)
-      if (!disposed && draftVersion === input.version) recoverAttempt(input.attempt)
+      if (disposed || draftVersion !== input.version || !recoverAttempt(input.attempt)) {
+        writeUnconfirmed(unconfirmedKey, failed, true)
+        notifyDraftChange(changeKey)
+      }
     }
     if (disposed) return
     const message = rejected ? t("reader.sendError") : t("reader.sendUnknown")
@@ -1543,11 +1548,35 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   // 写 prepared/Soul 和收尾还要求桶里没有属于另一条会话的 prepared，防止旧完成覆盖新发送。
-  function ownsBucket(target: DraftSession, attempt: SendAttempt, persisted: boolean) {
-    if (!ownsAttempt(attempt, persisted)) return false
+  function matchesPrepared(target: DraftSession) {
     if (!bucket) return true
     const current = preparedForBucket(bucket, props.draft!)
     return !current || current.id === target.id
+  }
+
+  // 先以目标阅读器的规则验证整稿。源槽留到两项都写成，第二项失败时撤回刚写的正文。
+  function moveNextDraft(target: DraftSession) {
+    if (attachments.error()) return false
+    const next = draftElement?.value ?? draft
+    const files = attachments.files()
+    if (!next && !files.length) return true
+    const key = readerDraftKey(props.serverKey, target.directory, target.id)
+    const fileKey = `${key}:files`
+    if (readDraft(key) || readDraft(fileKey) || readDraft(`${key}:comments`)) return false
+    if (boundComposerFiles(files).dropped || !filesFit(files, target.directory)) return false
+    if (next && !writeDraft(key, next, false)) return false
+    if (files.length && !writeDraftFiles(fileKey, files, false)) {
+      if (next) writeDraft(key, "")
+      return false
+    }
+    if (next) {
+      writeDraft(draftKey, "")
+      draft = ""
+      draftDirty = false
+      clearDraftTimer()
+    }
+    if (files.length) attachments.replace([])
+    return true
   }
 
   // 确认后的收尾：清槽、把下一稿带进新会话，再交给宿主导航。上传未完成时先等它落盘。
@@ -1564,42 +1593,25 @@ export function SessionReader(props: SessionReaderProps) {
     }
     setPrepared(undefined)
     if (disposed || props.draft?.isCurrent?.() === false) return
-    // 目标会话的全新草稿槽为空时才搬运；已有内容不覆盖，留在本草稿桶等下次新建恢复。
-    const next = draftElement?.value ?? draft
-    const targetDraftKey = readerDraftKey(props.serverKey, target.directory, target.id)
-    const targetFilesKey = `${targetDraftKey}:files`
-    const moveText = next.trim().length > 0 && !readDraft(targetDraftKey)
-    const nextFiles = attachments.files()
-    const restorable = boundComposerFiles(nextFiles)
-    const moveFiles =
-      nextFiles.length > 0 && restorable.dropped === 0 && readDraftFiles(targetFilesKey, target.directory).length === 0
-    if (moveText && writeDraft(targetDraftKey, next, false)) {
-      writeDraft(draftKey, "")
-      draft = ""
-      draftDirty = false
-      clearDraftTimer()
-    }
-    if (moveFiles) {
-      // 源槽和目标槽存的是同一份 data URL；先撤源槽再写目标，避免两份同时占配额。
-      // 目标写失败时把可恢复的那部分写回源槽，绝不把附件列表搬成缺件的半份。
-      writeDraftFiles(attachmentsKey, [], false)
-      if (writeDraftFiles(targetFilesKey, restorable.files, false)) attachments.replace([])
-      else writeDraftFiles(attachmentsKey, restorable.files, true)
+    if (!moveNextDraft(target)) {
+      flushDraft()
+      setKeptDestination(target)
+      return
     }
     props.draft?.onCreated(target)
   }
 
-  function completeDraft(target: DraftSession, attempt: SendAttempt, persisted: boolean) {
+  function completeDraft(target: DraftSession, attempt: SendAttempt) {
     // 被放弃/被新一轮接替：迟到结果不能写桶、交 prompt 或导航。
-    if (!ownsAttempt(attempt, persisted)) return
+    if (!ownsAttempt(attempt)) return
     // 槽仍是这次 attempt，但同桶 prepared 已属于别的会话：只清自己的槽，不动新桶。
-    if (!ownsBucket(target, attempt, persisted)) {
+    if (!matchesPrepared(target)) {
       clearUnconfirmed(attempt)
       return
     }
     if (attachments.busy()) {
       // 下一稿的附件还在写盘：先留在草稿页，完成后自动搬进新会话再转路由。
-      setPendingRoute({ target, attempt, persisted })
+      setPendingRoute({ target, attempt })
       return
     }
     finishDraft(target, attempt)
@@ -1610,7 +1622,7 @@ export function SessionReader(props: SessionReaderProps) {
     const pending = pendingRoute()
     if (!pending || attachments.busy() || disposed) return
     setPendingRoute(undefined)
-    completeDraft(pending.target, pending.attempt, pending.persisted)
+    completeDraft(pending.target, pending.attempt)
   })
 
   async function deliverDraft(input: {
@@ -1621,15 +1633,13 @@ export function SessionReader(props: SessionReaderProps) {
     version: number
     // 点击发送那一刻的 Soul 选择；create 往返期间再改选择不能影响这次首发。
     soul: string | undefined
-    // 发送时这份 attempt 是否真的写进了磁盘槽；存储失败时原位发送仍要继续。
-    persisted: boolean
   }) {
     const draft = props.draft!
     let target = prepared()
     // 会话真正落在的目录：首发要求新建工作树时是新目录，其余情况就是草稿目录。
     let directory = target?.directory ?? input.directory
     let postAccepted = false
-    const owns = () => ownsAttempt(input.attempt, input.persisted)
+    const owns = () => ownsAttempt(input.attempt)
     // 身份一旦被放弃或接替，迟到的 create/get 结果不得再写桶、交 prompt 或跳转。
     const abandon = () => {
       target = undefined
@@ -1659,10 +1669,10 @@ export function SessionReader(props: SessionReaderProps) {
             )
             if (!existing.data) {
               if (existing.response?.status === 404) {
-                if (!ownsBucket(target, input.attempt, input.persisted)) abandon()
+                if (!owns() || !matchesPrepared(target)) abandon()
                 if (bucket) {
                   writeDraftSession(bucket, undefined)
-                  if (input.persisted) notifyDraftChange(bucket)
+                  notifyDraftChange(bucket)
                 }
                 setPrepared(undefined)
                 target = undefined
@@ -1675,14 +1685,14 @@ export function SessionReader(props: SessionReaderProps) {
               throw new Error(t("sessions.createError"))
             } else {
               const next = draftSessionOf(existing.data)
-              if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
+              if (!owns() || !matchesPrepared(next)) abandon()
               target = next
               directory = next.directory
               setPrepared(next)
               if (bucket) writeDraftSession(bucket, next)
               setSoul(next.soul)
               if (bucket) writeDraftSoul(bucket, next.soul)
-              if (bucket && input.persisted) notifyDraftChange(bucket)
+              if (bucket) notifyDraftChange(bucket)
             }
           }
           if (!target) {
@@ -1711,14 +1721,14 @@ export function SessionReader(props: SessionReaderProps) {
             )
             if (!draftSessionBelongs(data, draft, directory)) throw new Error(t("sessions.createError"))
             const next = draftSessionOf(data)
-            if (!ownsBucket(next, input.attempt, input.persisted)) abandon()
+            if (!owns() || !matchesPrepared(next)) abandon()
             target = next
             if (bucket) writeDraftSession(bucket, target)
             setPrepared(target)
             // 会话一旦创建，Soul 已经是服务端事实；界面改为锁定显示，不再接受本地改选。
             setSoul(target.soul)
             if (bucket) writeDraftSoul(bucket, target.soul)
-            if (bucket && input.persisted) notifyDraftChange(bucket)
+            if (bucket) notifyDraftChange(bucket)
           }
           await input.client.session.promptAsync(
             {
@@ -1738,7 +1748,7 @@ export function SessionReader(props: SessionReaderProps) {
         // 草稿没有会话 feed；确认走 1s 一次的稳定 part 查询，HTTP 204 本身不算确认。
         subscribe: () => () => {},
       })
-      if (target) completeDraft(target, input.attempt, input.persisted)
+      if (target) completeDraft(target, input.attempt)
     } catch (error) {
       if (error === ATTEMPT_ABANDONED || !owns()) return
       // 网络不确定只按稳定 ID 对账一次；绝不自动重发。
@@ -1746,7 +1756,7 @@ export function SessionReader(props: SessionReaderProps) {
         ? await messageExists(input.client, directory, target.id, input.attempt).catch(() => false)
         : false
       if (confirmed && target) {
-        completeDraft(target, input.attempt, input.persisted)
+        completeDraft(target, input.attempt)
         return
       }
       settleSendError(input, postAccepted, error)
@@ -1761,7 +1771,6 @@ export function SessionReader(props: SessionReaderProps) {
     selection: SendSelection
     version: number
     interrupt: boolean
-    persisted: boolean
   }) {
     const errorBaseline = feed.lastError?.id
     let postAccepted = false
@@ -2119,9 +2128,13 @@ export function SessionReader(props: SessionReaderProps) {
     followSubmission(interrupt || !running())
     const version = takeDraft()
     const pending: UnconfirmedSend = { ...attempt, status: "pending" }
-    const persisted = writeUnconfirmed(unconfirmedKey, pending)
-    setUnconfirmed(pending)
-    if (bucket && persisted) notifyDraftChange(bucket)
+    if (!writeUnconfirmed(unconfirmedKey, pending, true)) {
+      restoreIntoDraft(attempt)
+      setSendError(t("reader.windowFull"))
+      return
+    }
+    setKeptDestination(undefined)
+    notifyDraftChange(changeKey)
 
     inFlight = true
     setSending(true)
@@ -2130,8 +2143,8 @@ export function SessionReader(props: SessionReaderProps) {
 
     try {
       if (props.draft)
-        await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend, persisted })
-      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt, persisted })
+        await deliverDraft({ client, directory, attempt, selection, version, soul: soulAtSend })
+      else await deliverExisting({ client, directory, sessionID: liveSessionID!, attempt, selection, version, interrupt })
     } finally {
       inFlight = false
       setInterrupting(false)
@@ -2242,16 +2255,20 @@ export function SessionReader(props: SessionReaderProps) {
     // 上次未确认的发送单独存着；刷新后按稳定 ID 对账一次，失败/未知都交给显式操作。
     const stored = readUnconfirmed(unconfirmedKey, props.directory)
     if (stored) void reconcileUnconfirmed(stored)
-    // 同桶重挂的读者只跟随磁盘事实解锁/接管 prepared：不重新取数、不重发。
-    if (bucket && props.draft)
-      onCleanup(
-        onDraftChange(bucket, () => {
-          setUnconfirmed(readUnconfirmed(unconfirmedKey, props.directory))
-          const next = preparedForBucket(bucket, props.draft!)
-          setPrepared(next)
-          if (next) setSoul(next.soul)
-        }),
-      )
+    // 只跟随本窗口同一份记录，不额外发起对账请求或重发。
+    onCleanup(
+      onDraftChange(changeKey, () => {
+        const previous = unconfirmed()
+        const current = readUnconfirmed(unconfirmedKey, props.directory)
+        setUnconfirmed(current)
+        if (previous && !current) setSendError(null)
+        if (current?.status === "failed") setSendError(t("reader.sendError"))
+        if (!bucket || !props.draft) return
+        const next = preparedForBucket(bucket, props.draft)
+        setPrepared(next)
+        if (next) setSoul(next.soul)
+      }),
+    )
     // 侧栏只在用户显式开合时调用 hold；change() 同步排版后，本组件是唯一改 scrollTop 的地方。
     if (reflow) {
       const release = reflow((change) => {
@@ -2933,6 +2950,27 @@ export function SessionReader(props: SessionReaderProps) {
               <button type="button" class="gui-v2-button" data-action="open-draft-session" onClick={openPrepared}>
                 {t("reader.openSession")}
               </button>
+            </div>
+          </Show>
+          <Show when={keptDestination()}>
+            {(target) => (
+              <div class="session-reader-unconfirmed" data-slot="next-draft-kept">
+                <p class="session-reader-unconfirmed-label" role="status">{t("reader.nextDraftKept")}</p>
+                <button
+                  type="button"
+                  class="gui-v2-button"
+                  data-action="open-created-session"
+                  disabled={attachments.busy() || boundComposerFiles(attachments.files()).dropped > 0}
+                  onClick={() => props.draft?.onCreated(target())}
+                >
+                  {t("reader.openSession")}
+                </button>
+              </div>
+            )}
+          </Show>
+          <Show when={unconfirmed() && windowSend(unconfirmedKey)}>
+            <div class="session-reader-unconfirmed" data-slot="send-window-only" role="status">
+              {t("reader.windowOnly")}
             </div>
           </Show>
           <Show when={unconfirmed()}>
