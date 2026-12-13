@@ -1084,7 +1084,10 @@ test("watched session patches are reused on A to B to A and invalidated by summa
     }
     return Response.json({ branch: "main", default_branch: "main" })
   })
-  cleanups.push(render(() => <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} />, document.body))
+  const draft = createReviewDraft("patch-reread", async () => [])
+  cleanups.push(render(() => (
+    <TestPanel kind="changes" client={client} directory={directory} sessionID="ses_one" eventSource={watched.source} review={draft} />
+  ), document.body))
   const text = () => document.querySelector<HTMLElement>('[data-slot="diff"]')
   toggle().click()
   switchScope("session")
@@ -1103,10 +1106,18 @@ test("watched session patches are reused on A to B to A and invalidated by summa
   await waitFor(() => text()?.scrollTop === 43)
   expect(reads).toEqual(["a.ts", "b.ts"])
 
+  text()!.querySelector<HTMLButtonElement>('[data-side="additions"][data-line="1"]')!.click()
+  const editor = document.querySelector(".gui-v2-review-editor")
+  expect(editor).not.toBeNull()
+  watched.push({ id: "unchanged", type: "session.diff", properties: { sessionID: "ses_one", diff: [] } })
+  await waitFor(() => reads.length === 3)
+  await Bun.sleep(10)
+  expect(document.querySelector(".gui-v2-review-editor") === editor).toBe(true)
   revision = 2
   watched.push({ id: "summary", type: "session.diff", properties: { sessionID: "ses_one", diff: [] } })
   await waitFor(() => text()?.textContent?.includes("a.ts revision 2") === true)
   expect(text()!.scrollTop).toBe(43)
+  expect(document.querySelector(".gui-v2-review-editor")).toBeNull()
   revision = 3
   document.querySelector<HTMLButtonElement>('[data-action="project-panel-refresh-changes"]')!.click()
   await waitFor(() => text()?.textContent?.includes("a.ts revision 3") === true)
@@ -1161,4 +1172,74 @@ test("the real review capsule keeps its selected file and page across closing an
   await waitFor(() => range().includes("1201–1204"))
   expect(patchReads).toBe(1)
   expect(mounts).toBe(1)
+})
+
+test("a collapsed folder changed by a watcher reloads only on expansion and ignores its old listing", async () => {
+  const watched = watchedWorkspace()
+  const stale = Promise.withResolvers<Response>()
+  const calls: string[] = []
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname !== "/file") return Response.json([])
+    const path = url.searchParams.get("path") ?? ""
+    calls.push(path)
+    if (!path) return Response.json([node("src", "src", "directory")])
+    if (calls.filter((value) => value === "src").length === 1) return stale.promise
+    return Response.json([node("new.ts", "src/new.ts", "file")])
+  })
+  cleanups.push(render(() => (
+    <ProjectPanel kind="files" open client={client} directory={directory} sessionID="ses" eventSource={watched.source} />
+  ), document.body))
+  const folder = () => row("project-panel-dir", "src")
+  await waitFor(() => !!folder())
+  folder()!.click()
+  await waitFor(() => calls.length === 2)
+  folder()!.click()
+  watched.push({ id: "replaced", type: "file.watcher.updated", properties: { file: "src\\new.ts", event: "add" } })
+  await waitFor(() => calls.length >= 3)
+  expect(calls).toEqual(["", "src", ""])
+  stale.resolve(Response.json([node("old.ts", "src/old.ts", "file")]))
+  await Bun.sleep(10)
+  folder()!.click()
+  await waitFor(() => !!row("project-panel-file", "src/new.ts") || !!row("project-panel-file", "src/old.ts"))
+  expect(!!row("project-panel-file", "src/old.ts")).toBe(false)
+  expect(!!row("project-panel-file", "src/new.ts")).toBe(true)
+  expect(calls).toEqual(["", "src", "", "src"])
+})
+
+test("an identical reread preserves the source comment range but a changed file replaces it", async () => {
+  const watched = watchedWorkspace()
+  const refresh = Promise.withResolvers<Response>()
+  let reads = 0
+  const text = "one\ntwo\nthree"
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/file") return Response.json([node("a.ts", "a.ts", "file")])
+    if (url.pathname !== "/file/content") return Response.json([])
+    if (++reads === 2) return refresh.promise
+    return Response.json({ type: "text", content: reads === 1 ? text : "changed" })
+  })
+  const draft = createReviewDraft("reread", async () => [])
+  cleanups.push(render(() => (
+    <ProjectPanel kind="files" open client={client} directory={directory} sessionID="ses" eventSource={watched.source} review={draft} />
+  ), document.body))
+  await waitFor(() => !!row("project-panel-file", "a.ts"))
+  row("project-panel-file", "a.ts")!.click()
+  const line = (n: number) => document.querySelector<HTMLButtonElement>(`[data-line="${n}"]`)
+  const editor = () => document.querySelector(".gui-v2-review-editor")
+  await waitFor(() => !!line(3))
+  line(2)!.click()
+  const selected = editor()
+  expect(selected?.getAttribute("aria-label")).toBe("a.ts:2")
+  watched.disconnect()
+  await waitFor(() => reads === 2)
+  expect(editor() === selected).toBe(true)
+  refresh.resolve(Response.json({ type: "text", content: text }))
+  await Bun.sleep(10)
+  expect(editor() === selected).toBe(true)
+  line(3)!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
+  expect(editor()?.getAttribute("aria-label")).toBe("a.ts:2–3")
+  watched.push({ id: "edited", type: "file.edited", properties: { file: "a.ts" } })
+  await waitFor(() => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("changed") === true)
+  expect(editor()).toBeNull()
 })

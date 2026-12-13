@@ -212,7 +212,8 @@ function SelectedPatch(
   },
 ) {
   const [attempt, setAttempt] = createSignal(0)
-  const [patch, setPatch] = createSignal<{ content: string } | "error">()
+  // 同一文件以补丁文本作为更新依据，重复读取相同文本不重建正在编辑的批注。
+  const [patch, setPatch] = createSignal<string | null>() // undefined 首次加载，null 读取失败
   createEffect(() => {
     const retry = attempt()
     props.revision
@@ -222,15 +223,15 @@ function SelectedPatch(
     const source = props.source
     const version = props.cache.version
     if (props.source !== "session" && props.inline !== undefined) {
-      setPatch({ content: props.inline })
+      setPatch(props.inline)
       return
     }
     const cached = props.reusable && !retry ? props.cache.patch(source, file) : undefined
     if (cached !== undefined) {
-      setPatch({ content: cached })
+      setPatch(cached)
       return
     }
-    setPatch(undefined)
+    setPatch((value) => value ?? undefined)
 
     const options = { signal: controller.signal, throwOnError: true } as const
     const request =
@@ -242,16 +243,16 @@ function SelectedPatch(
         if (controller.signal.aborted || props.cache.version !== version) return
         const content = result.data.find((item) => item.file === file)?.patch ?? ""
         props.cache.savePatch(source, file, content)
-        setPatch({ content })
+        setPatch(content)
       },
       () => {
-        if (!controller.signal.aborted) setPatch("error")
+        if (!controller.signal.aborted) setPatch(null)
       },
     )
   })
   const loaded = () => {
-    const value = patch()
-    return typeof value === "object" ? value : undefined
+    const content = patch()
+    return content == null ? undefined : { content }
   }
   return (
     <Switch
@@ -261,7 +262,7 @@ function SelectedPatch(
         </p>
       }
     >
-      <Match when={patch() === "error"}>
+      <Match when={patch() === null}>
         <div class="gui-v2-project-state" role="alert">
           {projectT("changes.error")}
           <button type="button" class="gui-v2-button" onClick={() => setAttempt((n) => n + 1)}>
@@ -477,7 +478,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   // 面板自己拥有全部请求：关闭、切换会话/目录、卸载都 abort；迟到响应再按目标与序号丢弃。
   let controller = new AbortController()
   let disposed = false
-  const dirSeq = new Map<string, number>()
+  const dirRequests = new Map<string, symbol>()
   let fileSeq = 0
   let changesSeq = 0
   let vcsSeq = 0
@@ -491,12 +492,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function loadDir(path: string) {
     const signal = controller.signal
-    const seq = (dirSeq.get(path) ?? 0) + 1
-    dirSeq.set(path, seq)
+    const request = Symbol()
+    dirRequests.set(path, request)
     setState("tree", path, { status: "loading", entries: state.tree[path]?.entries ?? [] })
     void props.client.file.list({ directory: props.directory, path }, { signal, throwOnError: true }).then(
       (result) => {
-        if (!owns(signal) || dirSeq.get(path) !== seq) return
+        if (!owns(signal) || dirRequests.get(path) !== request) return
         const entries = result.data ?? []
         setState("tree", path, { status: "ready", entries })
         for (const node of entries) {
@@ -504,7 +505,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
         }
       },
       () => {
-        if (!owns(signal) || dirSeq.get(path) !== seq) return
+        if (!owns(signal) || dirRequests.get(path) !== request) return
         setState("tree", path, { status: "error", entries: [] })
       },
     )
@@ -519,16 +520,27 @@ export function ProjectPanel(props: ProjectPanelProps) {
       setState("file", { status: "ready", path, content: cached })
       return
     }
-    setState("file", { status: "loading", path, content: undefined })
+    // 焦点恢复、重连或无关文件变动也会触发重读。正文未变时保留编辑器和行范围。
+    const previous = force && state.file.path === path && state.file.status === "ready" ? state.file.content : undefined
+    if (!previous) setState("file", { status: "loading", path, content: undefined })
     void props.client.file.read({ directory: props.directory, path }, { signal, throwOnError: true }).then(
       (result) => {
         if (!owns(signal) || seq !== fileSeq || cache.version !== version) return
-        cache.saveFile(path, result.data)
-        setState("file", { status: "ready", path, content: result.data })
+        const next = result.data
+        cache.saveFile(path, next)
+        if (
+          previous &&
+          previous.type === next.type &&
+          previous.encoding === next.encoding &&
+          previous.truncated === next.truncated &&
+          previous.mimeType === next.mimeType &&
+          previous.content === next.content
+        ) return
+        setState("file", { status: "ready", path, content: next })
       },
       () => {
         if (!owns(signal) || seq !== fileSeq || cache.version !== version) return
-        setState("file", { status: "error", path })
+        setState("file", { status: "error", path, content: undefined })
       },
     )
   }
@@ -555,11 +567,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
         // 用户在刷新期间也能切换文件，以提交时的选择为准。
         const selected = state.changes.selected
         batch(() => {
-          setState("changes", {
-            status: "ready",
-            items,
-            selected: items.some((item) => item.file === selected) ? selected : undefined,
-          })
+          setState("changes", "items", reconcile(items, { key: "file" }))
+          setState("changes", "status", "ready")
+          if (!items.some((item) => item.file === selected)) setState("changes", "selected", undefined)
           setRevision((value) => value + 1)
         })
       },
@@ -577,7 +587,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   // 关闭面板只放下重内容（目录、正文、变更列表）；tab、来源、展开与选中是轻量位置，
   // 留给下次打开。换了目录或会话才连位置一起清。
   function releaseContent() {
-    dirSeq.clear()
+    dirRequests.clear()
     fileSeq++
     changesSeq++
     setState("tree", reconcile({}))
@@ -688,11 +698,18 @@ export function ProjectPanel(props: ProjectPanelProps) {
   createEffect(() => props.registerReview?.(openReview))
   onCleanup(() => props.registerReview?.(() => {}))
 
-  // 刷新已加载的分支：根目录和所有已展开且加载过的目录重新取，未展开的不动。
+  // 折叠目录只丢弃旧列表和在途请求的所有权，重新展开时再取，防止同名替换后显示旧文件。
   function refreshTree() {
     cache.invalidate()
-    for (const path of Object.keys(state.tree)) if (!path || state.expanded[path]) loadDir(path)
-    if (!state.tree[""]) loadDir("")
+    loadDir("")
+    for (const path of Object.keys(state.tree)) {
+      if (!path) continue
+      if (state.expanded[path]) loadDir(path)
+      else {
+        dirRequests.delete(path)
+        setState("tree", path, undefined)
+      }
+    }
     if (state.file.path) readFile(state.file.path, true)
   }
 
