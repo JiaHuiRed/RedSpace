@@ -1,8 +1,10 @@
 import { expect, test, vi, afterEach } from "bun:test"
-import { createSignal } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { render } from "solid-js/web"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { GlobalBackgroundPane } from "./global-background-pane"
+import { WorkspaceInspector, type BackgroundView } from "./workspace-inspector"
+import { SessionBackground } from "./session-background"
 
 const job = {
   id: "job_1",
@@ -258,4 +260,72 @@ test("scoped background shows a missing result and keeps unconfirmed terminal re
   await advance()
   await advance(2000)
   expect(view.host.querySelector('[role="alert"]')).not.toBeNull()
+})
+
+test("the session badge shares the side pane poll only for its own client and directory", async () => {
+  vi.useFakeTimers()
+  const { client, reads } = paneClient()
+  const other = paneClient()
+  const [dir, move] = createSignal("D:\\A")
+  const [pane, show] = createSignal(true)
+  const [sdk, change] = createSignal(client)
+  const host = document.createElement("div")
+  document.body.append(host)
+  const dispose = render(() => (
+    <WorkspaceInspector.Provider value={{ backgroundJobs: createSignal<BackgroundView>(), html() {}, child() {} }}>
+      <SessionBackground client={client} directory="D:/A" sessionID={job.sessionID} busy />
+      <Show when={pane()}><GlobalBackgroundPane client={sdk()} directory={dir()} /></Show>
+    </WorkspaceInspector.Provider>
+  ), host)
+  cleanup = () => { dispose(); host.remove() }
+  await advance()
+  expect(host.querySelector(".reader-background-count")?.textContent).toBe("1")
+  reads.length = 0
+  await advance(2000)
+  expect(reads).toHaveLength(2) // one shared job list and one terminal list
+  move("D:/B")
+  await advance()
+  reads.length = 0
+  await advance(2000)
+  expect(reads).toHaveLength(3)
+  change(other.client)
+  move("D:/A")
+  await advance()
+  reads.length = other.reads.length = 0
+  await advance(2000)
+  expect([reads.length, other.reads.length]).toEqual([1, 2])
+  change(client)
+  await advance()
+  show(false)
+  await advance()
+  reads.length = 0
+  await advance(2000)
+  expect(reads).toEqual([{ directory: "D:/A" }])
+})
+
+test("a busy session alone stops reading while hidden and immediately reconciles on return", async () => {
+  vi.useFakeTimers()
+  const { client, reads } = paneClient()
+  const descriptor = Object.getOwnPropertyDescriptor(document, "hidden")
+  const visibility = (hidden: boolean) => {
+    Object.defineProperty(document, "hidden", { value: hidden, configurable: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+  }
+  const host = document.createElement("div")
+  document.body.append(host)
+  const dispose = render(() => <SessionBackground client={client} directory="D:/A" sessionID={job.sessionID} busy />, host)
+  cleanup = () => {
+    dispose()
+    host.remove()
+    if (descriptor) Object.defineProperty(document, "hidden", descriptor)
+    else Reflect.deleteProperty(document, "hidden")
+  }
+  await advance()
+  reads.length = 0
+  visibility(true)
+  await advance(60_000)
+  expect(reads).toHaveLength(0)
+  visibility(false)
+  await advance()
+  expect(reads).toHaveLength(1)
 })

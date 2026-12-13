@@ -1,9 +1,10 @@
-import { createComputed, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createComputed, createMemo, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { BackgroundListResponse, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { pathKey } from "@/utils/path-key"
 import { isAbsoluteServerPath, isServerRoot } from "./server-directory-picker"
 import type { WorkspaceEntry } from "./workspace-sessions"
+import { WorkspaceInspector } from "./workspace-inspector"
 import { guiV2Locale } from "./strings"
 import "./global-background-pane.css"
 
@@ -184,6 +185,14 @@ function DirectoryTasks(props: { client: OpencodeClient; directory: string; onOp
   const { client, directory } = props
   const jobs = listing((signal) => client.background.list({ directory }, { signal, throwOnError: true }))
   const terminals = listing((signal) => client.pty.list({ directory }, { signal, throwOnError: true }))
+  // Publish the existing list only while this directory is mounted in this split.
+  const publish = useContext(WorkspaceInspector)?.backgroundJobs?.[1]
+  if (publish) {
+    const view = { client, directory, state: jobs.state }
+    publish(view)
+    // Let a replacement pane publish or the reader unmount before restarting its own poll.
+    onCleanup(() => queueMicrotask(() => publish((current) => current === view ? undefined : current)))
+  }
   const lifetime = new AbortController()
   const [ui, set] = createStore<{
     busy?: string

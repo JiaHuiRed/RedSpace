@@ -21,7 +21,7 @@ import { WorkspaceFilePreview } from "./workspace-file-view"
 import { createWebQaLive } from "./webqa-live"
 import { WebQaAnnotation, type WebQaNote } from "./webqa-annotation"
 import "./visual-delivery.css"
-import { WorkspaceInspector, type ChildTarget, type SourceLocation } from "./workspace-inspector"
+import { WorkspaceInspector, type BackgroundView, type ChildTarget, type SourceLocation } from "./workspace-inspector"
 import { ConstructionSite, constructionLabel } from "./construction-site"
 import { navT } from "./source-navigation"
 import "./workspace-split.css"
@@ -117,6 +117,7 @@ export function WorkspaceSplit(props: {
   onRailInspectorChange?: (kind?: RailInspector) => void
   preserve(change: () => void): void
 }) {
+  const backgroundJobs = createSignal<BackgroundView>()
   const [pane, setPane] = createSignal<Pane>()
   const [back, setBack] = createSignal<BackTarget[]>([])
   const [share, setShare] = createSignal(0.48)
@@ -251,6 +252,7 @@ export function WorkspaceSplit(props: {
   return (
     <WorkspaceInspector.Provider
       value={{
+        backgroundJobs,
         html: (directory, target) => show({ kind: "html", directory, target }),
         visualHtml: (directory, target) => {
           if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "html", directory, target })

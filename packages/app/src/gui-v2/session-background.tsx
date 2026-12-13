@@ -4,7 +4,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContex
 import type { SessionEventSource } from "./session-feed"
 import { guiV2Locale } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
-import { WorkspaceInspector } from "./workspace-split"
+import { pathKey } from "@/utils/path-key"
+import { WorkspaceInspector } from "./workspace-inspector"
 
 const copy = {
   en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent", quotaFallback: "Switched after quota exhaustion" },
@@ -26,11 +27,35 @@ export function SessionBackground(props: {
   const [failed, setFailed] = createSignal(false)
   const running = () => jobs()?.filter((job) => job.status === "running").length ?? 0
   const live = createMemo(() => open() || props.busy || running() > 0)
+  const [visible, setVisible] = createSignal(!document.hidden)
+  const visibility = () => setVisible(!document.hidden)
+  document.addEventListener("visibilitychange", visibility)
+  onCleanup(() => document.removeEventListener("visibilitychange", visibility))
+  const related = (rows: BackgroundListResponse) => rows.filter((job) =>
+    job.parentSessionID === props.sessionID || (!job.parentSessionID && job.sessionID === props.sessionID),
+  )
+  const shared = createMemo(() => {
+    const view = inspector?.backgroundJobs?.[0]()
+    if (view?.client === props.client && pathKey(view.directory) === pathKey(props.directory)) return view.state
+  })
   let firstRead = true
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
 
   createEffect(() => {
+    if (!visible()) {
+      firstRead = true
+      return
+    }
+    // The side pane already polls this directory. Reuse its stop/refresh ordering
+    // and never inherit another client's results or the terminal working directory.
+    const list = shared()
+    if (list) {
+      firstRead = true
+      if (list.status === "ready") setJobs(related(list.rows))
+      setFailed(list.status === "failed")
+      return
+    }
     // Seed the badge on entry (children can outlive a quiet parent). Keep
     // polling only while the panel or one of this session's tasks is active.
     const active = live()
@@ -48,9 +73,7 @@ export function SessionBackground(props: {
         })
         if (!controller.signal.aborted) {
           if (!Array.isArray(result.data)) throw new Error("Invalid background task list")
-          setJobs(result.data.filter((job) =>
-            job.parentSessionID === props.sessionID || (!job.parentSessionID && job.sessionID === props.sessionID),
-          ))
+          setJobs(related(result.data))
           setFailed(false)
         }
       } catch {
