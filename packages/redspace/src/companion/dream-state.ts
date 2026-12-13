@@ -4,7 +4,7 @@
 // consumption commit together before the model call; isDreamCurrent fences the result afterwards.
 // Decisions: docs/notes/proposed/architecture/2026-11-19-companion-heartbeat-dreams.md
 import { randomUUID } from "node:crypto"
-import { and, asc, eq, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
+import { and, asc, eq, exists, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 import * as Database from "@/storage/db"
 import { DreamAttemptTable, DreamSourceTable, DreamStateTable } from "./dream-state.sql"
 
@@ -100,16 +100,13 @@ function invalidate(id: string) {
   }
 }
 
-// Cheap read used by the owner's idle loop: no write lock and no counter progress while dreams are off.
-export function hasDreamsEnabled(): boolean {
-  return Database.use(
-    (db) =>
-      db
-        .select({ companion_id: DreamStateTable.companion_id })
-        .from(DreamStateTable)
-        .where(and(isNotNull(DreamStateTable.provider_id), isNotNull(DreamStateTable.model_id)))
-        .limit(1)
-        .get() !== undefined,
+const enrolled = and(isNotNull(DreamStateTable.provider_id), isNotNull(DreamStateTable.model_id))
+
+function due(now: number, delta = 0) {
+  return and(
+    gte(DreamStateTable.online_ms, MIN_ONLINE_MS - delta),
+    gte(DreamStateTable.idle_ms, REST_IDLE_MS - delta),
+    or(isNull(DreamStateTable.last_attempt_at), lte(DreamStateTable.last_attempt_at, now - ATTEMPT_WINDOW_MS)),
   )
 }
 
@@ -254,20 +251,39 @@ export function recordDreamActivity(input: {
   if (accepted) invalidate(input.companionID)
 }
 
-// The owner supplies the measured online delta. Wall time is never used to advance idle here.
-export function advanceDreamTime(deltaMs: number): void {
+// The enrollment read also tells the owner whether this measured delta can make anyone due.
+// SQLite max() returns null for no enrolled companions, so we never take a write lock while off.
+export function advanceDreamTime(deltaMs: number): boolean {
   const delta = onlineDelta(deltaMs)
-  if (delta === 0 || !hasDreamsEnabled()) return
-  Database.use((db) =>
-    db
-      .update(DreamStateTable)
-      .set({
-        online_ms: sql`${DreamStateTable.online_ms} + ${delta}`,
-        idle_ms: sql`${DreamStateTable.idle_ms} + ${delta}`,
-      })
-      .where(and(isNotNull(DreamStateTable.provider_id), isNotNull(DreamStateTable.model_id)))
-      .run(),
-  )
+  return Database.use((db) => {
+    // Probe the pending-source index only for due companions. A quiet day without material
+    // must not open an empty immediate transaction at every tick.
+    const waiting = db
+      .select({ id: DreamSourceTable.message_id })
+      .from(DreamSourceTable)
+      .where(and(
+        eq(DreamSourceTable.companion_id, DreamStateTable.companion_id),
+        eq(DreamSourceTable.consumed, 0),
+        or(isNull(DreamStateTable.last_attempt_at), gt(DreamSourceTable.created_at, DreamStateTable.last_attempt_at)),
+      ))
+    const ready = sql<number | null>`max(case when ${due(Date.now(), delta)} then ${exists(waiting)} else 0 end)`
+    const clock = db
+      .select({ ready })
+      .from(DreamStateTable)
+      .where(enrolled)
+      .get()
+    if (clock?.ready == null) return false
+    if (delta) {
+      db.update(DreamStateTable)
+        .set({
+          online_ms: sql`${DreamStateTable.online_ms} + ${delta}`,
+          idle_ms: sql`${DreamStateTable.idle_ms} + ${delta}`,
+        })
+        .where(enrolled)
+        .run()
+    }
+    return clock.ready === 1
+  })
 }
 
 export function claimDream(now: number): DreamClaim | undefined {
@@ -275,7 +291,6 @@ export function claimDream(now: number): DreamClaim | undefined {
   try {
     return Database.transaction(
       (db) => {
-        const cutoff = wall - ATTEMPT_WINDOW_MS
         const candidates = db
           .select({
             companion_id: DreamStateTable.companion_id,
@@ -284,15 +299,7 @@ export function claimDream(now: number): DreamClaim | undefined {
             last_attempt_at: DreamStateTable.last_attempt_at,
           })
           .from(DreamStateTable)
-          .where(
-            and(
-              isNotNull(DreamStateTable.provider_id),
-              isNotNull(DreamStateTable.model_id),
-              gte(DreamStateTable.online_ms, MIN_ONLINE_MS),
-              gte(DreamStateTable.idle_ms, REST_IDLE_MS),
-              or(isNull(DreamStateTable.last_attempt_at), lte(DreamStateTable.last_attempt_at, cutoff)),
-            ),
-          )
+          .where(and(enrolled, due(wall)))
           .orderBy(asc(DreamStateTable.companion_id))
           .all()
 
@@ -338,9 +345,7 @@ export function claimDream(now: number): DreamClaim | undefined {
                 eq(DreamStateTable.companion_id, row.companion_id),
                 eq(DreamStateTable.provider_id, row.provider_id),
                 eq(DreamStateTable.model_id, row.model_id),
-                gte(DreamStateTable.online_ms, MIN_ONLINE_MS),
-                gte(DreamStateTable.idle_ms, REST_IDLE_MS),
-                or(isNull(DreamStateTable.last_attempt_at), lte(DreamStateTable.last_attempt_at, cutoff)),
+                due(wall),
               ),
             )
             .returning({ companion_id: DreamStateTable.companion_id })

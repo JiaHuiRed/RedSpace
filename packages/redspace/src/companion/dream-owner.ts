@@ -11,7 +11,6 @@ import {
   advanceDreamTime,
   claimDream,
   finishDream,
-  hasDreamsEnabled,
   interruptDreams,
   onDreamInvalidation,
 } from "./dream-state"
@@ -42,46 +41,39 @@ export function startDesktopDreams(initiallySuspended = false): DreamOwner {
   // stays recorded, so an aborted dream is reported as interrupted rather than charged and retried.
   const unsubscribe = onDreamInvalidation((id) => inFlight.get(id)?.abort())
 
-  const pump = () => {
-    if (pumping || stopped || suspended || !hasDreamsEnabled()) return
-    pumping = (async () => {
-      try {
-        while (!stopped && !suspended) {
-          const claim = claimDream(Date.now())
-          if (!claim) return
-          const controller = new AbortController()
-          inFlight.set(claim.id, controller)
-          const outcome = await runDream(claim, controller.signal).catch((error: unknown): DreamOutcome => {
-            log.error("dream failed", { companionID: claim.id, runID: claim.runID, error: String(error) })
-            return { result: "failed" as const } satisfies DreamOutcome
-          })
-          inFlight.delete(claim.id)
-          finishDream(claim, outcome.result, outcome.usage)
-          log.info("dream finished", {
-            companionID: claim.id,
-            runID: claim.runID,
-            result: outcome.result,
-            input: outcome.usage?.input,
-            output: outcome.usage?.output,
-          })
-        }
-      } finally {
-        pumping = undefined
-      }
-    })().catch((error: unknown) => {
-      // A database hiccup must never escape the interval callback and take the whole sidecar down.
-      log.error("dream pump failed", { error: String(error) })
-    })
+  const pump = async () => {
+    while (!stopped && !suspended) {
+      const claim = claimDream(Date.now())
+      if (!claim) return
+      const controller = new AbortController()
+      inFlight.set(claim.id, controller)
+      const outcome = await runDream(claim, controller.signal).catch((error: unknown): DreamOutcome => {
+        log.error("dream failed", { companionID: claim.id, runID: claim.runID, error: String(error) })
+        return { result: "failed" as const } satisfies DreamOutcome
+      })
+      inFlight.delete(claim.id)
+      finishDream(claim, outcome.result, outcome.usage)
+      log.info("dream finished", {
+        companionID: claim.id,
+        runID: claim.runID,
+        result: outcome.result,
+        input: outcome.usage?.input,
+        output: outcome.usage?.output,
+      })
+    }
   }
 
   const tick = () => {
-    if (stopped) return
+    if (stopped || suspended) return
     const now = performance.now()
     const delta = now - last
     last = now
     try {
-      if (!suspended && delta > 0) advanceDreamTime(Math.min(delta, MAX_DELTA_MS))
-      pump()
+      if (!advanceDreamTime(Math.min(delta, MAX_DELTA_MS)) || pumping) return
+      // An empty claim can return before the first await. Release only after assignment.
+      pumping = pump()
+        .catch((error: unknown) => log.error("dream pump failed", { error: String(error) }))
+        .finally(() => { pumping = undefined })
     } catch (error) {
       log.error("dream clock tick failed", { error: String(error) })
     }
@@ -91,6 +83,7 @@ export function startDesktopDreams(initiallySuspended = false): DreamOwner {
     try {
       // Single attempt, no waiting: another live owner (or a TUI side) means this one stays passive.
       lease = await Flock.tryAcquire(OWNER_KEY)
+      if (stopped) return
       if (!lease) {
         log.info("dream owner already held; not scheduling dreams in this process")
         return
