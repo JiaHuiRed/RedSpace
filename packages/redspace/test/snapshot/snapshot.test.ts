@@ -889,6 +889,24 @@ it.instance(
 )
 
 it.instance(
+  "diffFull keeps stats for oversized text and uses decoded length for multibyte patches",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const limit = 256 * 1024
+    yield* write(fwd(tmp.path, "big.txt"), "x".repeat(limit))
+    const before = yield* snapshot.track()
+    yield* write(fwd(tmp.path, "big.txt"), "y")
+    yield* write(fwd(tmp.path, "valid.txt"), "界".repeat(limit))
+    const after = yield* snapshot.track()
+    const diffs = yield* snapshot.diffFull(before!, after!)
+    expect(diffs[0]).toEqual({ file: "big.txt", patch: "", status: "modified", additions: 1, deletions: 1 })
+    expect(diffs[1].patch).toContain("+" + "界".repeat(limit))
+  }),
+  { git: true },
+)
+
+it.instance(
   "diffFull preserves git diff order across batch boundaries",
   Effect.gen(function* () {
     const tmp = yield* bootstrap()

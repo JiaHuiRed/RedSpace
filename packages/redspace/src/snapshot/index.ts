@@ -1,4 +1,4 @@
-import { Cause, Duration, Effect, Layer, Schedule, Schema, Context } from "effect"
+import { Cause, Duration, Effect, Layer, Schedule, Schema, Context, Sink } from "effect"
 import { createKeyedLock } from "@/util/keyed-lock"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { formatPatch, structuredPatch } from "diff"
@@ -11,6 +11,7 @@ import { Hash } from "@redcode-ai/core/util/hash"
 import { Config } from "@/config/config"
 import { Global } from "@redcode-ai/core/global"
 import * as Log from "@redcode-ai/core/util/log"
+import { batchReader, MAX_DIFF_CHARS } from "./batch"
 
 export const Patch = Schema.Struct({
   hash: Schema.String,
@@ -737,10 +738,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                         { file: row.file, side: "after", ref: `${to}:${row.file}` } satisfies Ref,
                       ]
                     })
-                    if (!refs.length) return new Map<string, { before: string; after: string }>()
-
+                    if (!refs.length) return new Map<string, [string, string]>()
+                    const reader = batchReader(refs)
+                    // 在 AppProcess 拼接 stdout 前逐块消费，保留原来的超时和 stderr 诊断。
+                    const stdout = Sink.forEach((chunk: Uint8Array) => Effect.sync(() => reader.write(chunk))).pipe(
+                      Sink.as(new Uint8Array()),
+                    )
                     const batch = yield* appProcess.run(
                       ChildProcess.make("git", [...cfg, ...args(["cat-file", "--batch"])], {
+                        stdout,
                         cwd: state.directory,
                         extendEnv: true,
                       }),
@@ -753,68 +759,12 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                       })
                       return
                     }
-                    const out = batch.stdout
-
-                    const fail = (msg: string, extra?: Record<string, string>) => {
-                      log.info(msg, { ...extra, refs: refs.length })
-                      return undefined
-                    }
-
-                    const map = new Map<string, { before: string; after: string }>()
-                    const dec = new TextDecoder()
-                    let i = 0
-                    for (const ref of refs) {
-                      let end = i
-                      while (end < out.length && out[end] !== 10) end += 1
-                      if (end >= out.length) {
-                        return fail(
-                          "git cat-file --batch returned a truncated header during snapshot diff, falling back to per-file git show",
-                        )
-                      }
-
-                      const head = dec.decode(out.slice(i, end))
-                      i = end + 1
-                      const hit = map.get(ref.file) ?? { before: "", after: "" }
-                      if (head.endsWith(" missing")) {
-                        map.set(ref.file, hit)
-                        continue
-                      }
-
-                      const match = head.match(/^[0-9a-f]+ blob (\d+)$/)
-                      if (!match) {
-                        return fail(
-                          "git cat-file --batch returned an unexpected header during snapshot diff, falling back to per-file git show",
-                          { head },
-                        )
-                      }
-
-                      const size = Number(match[1])
-                      if (!Number.isInteger(size) || size < 0 || i + size >= out.length || out[i + size] !== 10) {
-                        return fail(
-                          "git cat-file --batch returned truncated content during snapshot diff, falling back to per-file git show",
-                          { head },
-                        )
-                      }
-
-                      const text = dec.decode(out.slice(i, i + size))
-                      if (ref.side === "before") hit.before = text
-                      if (ref.side === "after") hit.after = text
-                      map.set(ref.file, hit)
-                      i += size + 1
-                    }
-
-                    if (i !== out.length) {
-                      return fail(
-                        "git cat-file --batch returned trailing data during snapshot diff, falling back to per-file git show",
-                      )
-                    }
-
-                    return map
+                    const files = reader.result()
+                    if (!files) log.info("malformed git cat-file batch, falling back to git show", { refs: refs.length })
+                    return files
                   },
                   Effect.scoped,
-                  Effect.catch(() =>
-                    Effect.succeed<Map<string, { before: string; after: string }> | undefined>(undefined),
-                  ),
+                  Effect.catch(() => Effect.succeed(undefined)),
                 )
 
                 const result: FileDiff[] = []
@@ -891,10 +841,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                 const step = 100
                 // 260709 Red 防 Myers diff 爆炸：大文件跳过全量 patch（add/del 计数仍来自 git numstat），
                 // 小文件也加 timeout 兜底，避免病态编辑距离冻死事件循环（采样分析器实测此处曾卡 59s）。
-                const MAX_DIFF_BYTES = 256 * 1024
                 const DIFF_TIMEOUT_MS = 2000
                 const patch = (file: string, before: string, after: string) => {
-                  if (before.length + after.length > MAX_DIFF_BYTES) return ""
+                  if (before.length + after.length > MAX_DIFF_CHARS) return ""
                   const sp = structuredPatch(file, file, before, after, "", "", {
                     context: Number.MAX_SAFE_INTEGER,
                     timeout: DIFF_TIMEOUT_MS,
@@ -907,11 +856,10 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                   const text = yield* load(run)
 
                   for (const row of run) {
-                    const hit = text?.get(row.file) ?? { before: "", after: "" }
-                    const [before, after] = row.binary ? ["", ""] : text ? [hit.before, hit.after] : yield* show(row)
+                    const pair = text ? text.get(row.file) : yield* show(row)
                     result.push({
                       file: row.file,
-                      patch: row.binary ? "" : patch(row.file, before, after),
+                      patch: !row.binary && pair ? patch(row.file, pair[0], pair[1]) : "",
                       additions: row.additions,
                       deletions: row.deletions,
                       status: row.status,
