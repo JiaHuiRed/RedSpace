@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, test, vi } from "bun:test"
 import type {
   Event,
   OpencodeClient,
@@ -629,6 +629,99 @@ test("reconnect recovers pending requests without duplicates and never revives a
   } finally {
     view.dispose()
   }
+})
+
+async function advanceRefresh(ms = 0) {
+  vi.advanceTimersByTime(ms)
+  for (let i = 0; i < 24; i++) await Promise.resolve()
+}
+
+for (const failed of ["permissionList", "questionList", "status"] as const) {
+  test(`reconnect retries only the failed ${failed} read after a 503`, async () => {
+    const feed = createFeed()
+    const { client, calls, handlers } = createClient()
+    const view = mount(client, feed.feed)
+    try {
+      vi.useFakeTimers()
+      await advanceRefresh()
+      function read<T>(kind: string, data: T) {
+        if (kind === failed && calls[failed].length === 2) throw new Error("unavailable", { cause: { status: 503 } })
+        return { data }
+      }
+      handlers.permissionList = async () => read("permissionList", [permission("per_missed")])
+      handlers.questionList = async () => read("questionList", [question("q_missed")])
+      handlers.status = async () => read("status", { [sessionID]: { type: "busy" as const, since: 1 } })
+      feed.connect()
+      await advanceRefresh()
+      await advanceRefresh(499)
+      expect(calls[failed]).toHaveLength(2)
+      await advanceRefresh(1)
+      await advanceRefresh(10_000)
+      expect(card(view.root, "permission", "per_missed")).not.toBeNull()
+      expect(card(view.root, "question", "q_missed")).not.toBeNull()
+      expect(action(view.root, "stop-session")).not.toBeNull()
+      expect(view.root.querySelector('[data-slot="controls-error"]')).toBeNull()
+      for (const name of ["permissionList", "questionList", "status"] as const) {
+        expect(calls[name]).toHaveLength(name === failed ? 3 : 2)
+      }
+      expect([...calls.permissionReply, ...calls.questionReply, ...calls.questionReject, ...calls.abort]).toHaveLength(0)
+    } finally {
+      view.dispose()
+      vi.useRealTimers()
+    }
+  })
+}
+
+test("a newer connection invalidates outstanding control reads even if the transport ignores abort", async () => {
+  const feed = createFeed()
+  const { client, calls, handlers } = createClient()
+  const old = deferred<{ data: PermissionRequest[] }>()
+  const latest = deferred<{ data: PermissionRequest[] }>()
+  const view = mount(client, feed.feed)
+  try {
+    vi.useFakeTimers()
+    await advanceRefresh()
+    handlers.permissionList = () => calls.permissionList.length === 2 ? old.promise : latest.promise
+    feed.connect()
+    feed.connect()
+    old.resolve({ data: [permission("per_stale")] })
+    await advanceRefresh()
+    expect(!!card(view.root, "permission", "per_stale")).toBe(false)
+    latest.resolve({ data: [permission("per_fresh")] })
+    await advanceRefresh()
+    expect(card(view.root, "permission", "per_fresh")).not.toBeNull()
+  } finally {
+    view.dispose()
+    vi.useRealTimers()
+  }
+})
+
+test("reconnect bounds transient retries, skips denied reads and cancels delayed reads on disposal", async () => {
+  const feed = createFeed()
+  const { client, calls, handlers } = createClient()
+  const view = mount(client, feed.feed)
+  vi.useFakeTimers()
+  try {
+    await advanceRefresh()
+    handlers.permissionList = async () => { throw new Error("denied", { cause: { status: 403 } }) }
+    handlers.questionList = async () => ({ data: [question("q_ok")] })
+    handlers.status = async () => { throw new Error("unavailable", { cause: { status: 503 } }) }
+    feed.connect()
+    await advanceRefresh()
+    expect(card(view.root, "question", "q_ok")).not.toBeNull()
+    expect(view.root.querySelector('[data-slot="controls-error"]')).not.toBeNull()
+    for (const ms of [500, 1_000, 10_000]) await advanceRefresh(ms)
+    expect(calls.permissionList).toHaveLength(2)
+    expect(calls.questionList).toHaveLength(2)
+    expect(calls.status).toHaveLength(4)
+    feed.connect()
+    await advanceRefresh()
+  } finally {
+    view.dispose()
+    await advanceRefresh(10_000)
+    vi.useRealTimers()
+  }
+  expect(calls.status).toHaveLength(5)
 })
 
 test("an ask that arrives while a slower list snapshot is in flight survives the older snapshot", async () => {

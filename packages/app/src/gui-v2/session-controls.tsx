@@ -9,6 +9,7 @@ import type {
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
+import { readOnConnect } from "./session-error"
 import type { SessionFeed } from "./session-feed"
 import { WorkspacePetContext } from "./workspace-pet"
 import type { SessionControlsKey } from "./session-controls.strings"
@@ -95,11 +96,8 @@ export function SessionControls(props: SessionControlsProps) {
   const ownership = new Map<string, boolean>()
   const ownershipJobs = new Map<string, Promise<boolean | undefined>>()
   let ownershipAbort = new AbortController()
-  let refreshRun = 0
-  let refreshActive = false
-  let refreshQueued = false
+  let refreshQueued: "manual" | "connected" | undefined
   let listController: AbortController | undefined
-  let listGeneration = 0
   let stopGeneration = 0
   let stopController: AbortController | undefined
   let lastRunning: boolean | undefined
@@ -212,12 +210,11 @@ export function SessionControls(props: SessionControlsProps) {
     applyStatus(next)
   }
 
-  async function fetchStatus(identity: Identity, signal: AbortSignal) {
+  async function fetchStatus(identity: Identity, signal: AbortSignal, reconnect = false) {
     const read = ++statusRead
     const revision = statusRevision
-    const result = await identity.client.session.status(
-      { directory: identity.directory },
-      { signal, throwOnError: true },
+    const result = await readOnConnect(signal, reconnect, () =>
+      identity.client.session.status({ directory: identity.directory }, { signal, throwOnError: true }),
     )
     if (!current(identity) || signal.aborted) return
     if (read !== statusRead || revision !== statusRevision) return
@@ -361,85 +358,63 @@ export function SessionControls(props: SessionControlsProps) {
     return owned
   }
 
-  async function loadRequests(identity: Identity, signal: AbortSignal, generation: number) {
+  async function loadRequests(kind: RequestKind, identity: Identity, signal: AbortSignal, reconnect: boolean) {
     const snapshotRevision = revision
-    const [permissionPage, questionPage] = await Promise.all([
-      identity.client.permission.list({ directory: identity.directory }, { signal, throwOnError: true }),
-      identity.client.question.list({ directory: identity.directory }, { signal, throwOnError: true }),
-    ])
-    if (!current(identity) || signal.aborted || generation !== listGeneration) return
-    // 权威待答列表已拿到：目录内不在列表里的请求视为已完成、拒绝或失效。
-    // 这一步同时覆盖离页期间结束的请求，新组件首次拉取就会清掉它们留下的草稿。
-    // 快照开始后才到达的 ask 不在旧列表里，仍属于有效请求，必须保留。
-    const keep = new Set<string>()
-    for (const [id, added] of addedAt) if (added > snapshotRevision) keep.add(id)
-    pruneQuestionDrafts(
-      identity.serverKey,
-      identity.directory,
-      new Set((questionPage.data ?? []).map((item) => item.id)),
-      keep,
-    )
-    const [permissionItems, questionItems] = await Promise.all([
-      ownedItems(permissionPage.data ?? [], identity, signal),
-      ownedItems(questionPage.data ?? [], identity, signal),
-    ])
-    if (!current(identity) || signal.aborted || generation !== listGeneration) return
-    applySnapshot("permission", permissionItems, snapshotRevision)
-    applySnapshot("question", questionItems, snapshotRevision)
-  }
-
-  async function loadStatus(identity: Identity, signal: AbortSignal) {
-    try {
-      await fetchStatus(identity, signal)
-    } catch {
-      // 状态读取失败不制造控制面错误；事件与下次建连仍会校正。
+    const params = { directory: identity.directory }
+    const options = { signal, throwOnError: true } as const
+    const page = kind === "permission"
+      ? await readOnConnect(signal, reconnect, () => identity.client.permission.list(params, options))
+      : await readOnConnect(signal, reconnect, () => identity.client.question.list(params, options))
+    if (!current(identity) || signal.aborted) return
+    const items: (PermissionRequest | QuestionRequest)[] = page.data ?? []
+    // 只有问题列表本身读取成功才清旧草稿。请求开始后到达的 ask 仍然有效。
+    if (kind === "question") {
+      const keep = new Set<string>()
+      for (const [id, added] of addedAt) if (added > snapshotRevision) keep.add(id)
+      pruneQuestionDrafts(identity.serverKey, identity.directory, new Set(items.map((item) => item.id)), keep)
     }
+    const verified = await ownedItems(items, identity, signal)
+    if (current(identity) && !signal.aborted) applySnapshot(kind, verified, snapshotRevision)
   }
 
-  async function runRefresh() {
-    const run = ++refreshRun
-    refreshActive = true
+  async function runRefresh(reconnect: boolean) {
     const identity = capture()
     const controller = new AbortController()
-    listController?.abort()
     listController = controller
-    const generation = ++listGeneration
-    const isCurrentRun = () => current(identity) && run === refreshRun && !controller.signal.aborted
-
+    const { signal } = controller
     try {
-      const list = loadRequests(identity, controller.signal, generation).then(
-        () => {
-          if (isCurrentRun()) setListError(false)
-        },
-        () => {
-          if (isCurrentRun()) setListError(true)
-        },
-      )
-      await Promise.all([list, loadStatus(identity, controller.signal)])
+      // 各自读取并应用，权限接口退避或失败不挡住提问。状态失败沿用已有状态。
+      const lists = Promise.allSettled([
+        loadRequests("permission", identity, signal, reconnect),
+        loadRequests("question", identity, signal, reconnect),
+      ]).then((results) => {
+        if (current(identity) && !signal.aborted) setListError(results.some((result) => result.status === "rejected"))
+      })
+      await Promise.all([lists, fetchStatus(identity, signal, reconnect).catch(() => undefined)])
     } finally {
-      if (listController === controller) listController = undefined
-      if (run === refreshRun) {
-        refreshActive = false
-        if (refreshQueued) {
-          refreshQueued = false
-          requestRefresh()
-        }
+      if (listController === controller) {
+        listController = undefined
+        const next = refreshQueued
+        refreshQueued = undefined
+        if (next) requestRefresh(next)
       }
     }
   }
 
-  function requestRefresh() {
+  function requestRefresh(reason: "manual" | "connected" = "manual") {
     if (disposed) return
-    if (refreshActive) {
-      refreshQueued = true
+    if (listController) {
+      // 同时只跑一批。新连接使旧快照失效，后续连续通知合为一次读取。
+      if (reason === "connected") listController.abort()
+      if (!refreshQueued || reason === "connected") refreshQueued = reason
       return
     }
-    void runRefresh()
+    void runRefresh(reason === "connected")
   }
 
   function reset() {
     disposed = false
-    listGeneration++
+    refreshQueued = undefined
     listController?.abort()
     listController = undefined
     ownershipAbort.abort()
@@ -573,9 +548,7 @@ export function SessionControls(props: SessionControlsProps) {
       () => props.feed,
       (feed) => {
         const offEvent = feed.subscribe(onEvent)
-        const offConnected = feed.subscribeConnected?.(() => {
-          if (!disposed) requestRefresh()
-        })
+        const offConnected = feed.subscribeConnected?.(() => requestRefresh("connected"))
         onCleanup(() => {
           offEvent()
           offConnected?.()
@@ -607,7 +580,7 @@ export function SessionControls(props: SessionControlsProps) {
   reset()
   onCleanup(() => {
     disposed = true
-    listGeneration++
+    refreshQueued = undefined
     listController?.abort()
     listController = undefined
     ownershipAbort.abort()

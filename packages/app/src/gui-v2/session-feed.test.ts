@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test, vi } from "bun:test"
 import type { Event, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { clearMessageWindow } from "@/context/message-window"
@@ -543,6 +543,195 @@ describe("createSessionFeed", () => {
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
 
     harness.dispose()
+  })
+
+  for (const failAt of ["changes", "message"] as const) {
+    test(`reconnect retry after one 503 at ${failAt} reuses the last confirmed cursor without a new connection`, async () => {
+      const journal = createJournal()
+      journal.advance()
+      const first = { info: message("ses_feed", "msg_1", "user", 100), parts: [] }
+      const missed = { info: message("ses_feed", "msg_2", "assistant", 200), parts: [] }
+      let failed = false
+      function failOnce(at: string) {
+        if (failed || at !== failAt) return
+        failed = true
+        throw new Error("unavailable", { cause: { status: 503 } })
+      }
+      const harness = setup({
+        changes: (query) => {
+          if (query.after !== "-1") failOnce("changes")
+          return journal.page(query)
+        },
+        messages: async () => page([first]),
+        message: () => {
+          failOnce("message")
+          return missed
+        },
+      })
+      let connectedCount = 0
+      harness.feed.subscribeConnected?.(() => connectedCount++)
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        vi.useFakeTimers()
+        journal.push("msg_2")
+        harness.stream()!.push("global", connected())
+        await settleMicrotasks()
+        expect(failed).toBe(true)
+        vi.advanceTimersByTime(499)
+        await settleMicrotasks()
+        expect(harness.calls.changes).toHaveLength(2)
+        expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+        vi.advanceTimersByTime(1)
+        await settleMicrotasks()
+        expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+        vi.advanceTimersByTime(10_000)
+        await settleMicrotasks()
+        expect(harness.calls.changes.map((call) => call.after)).toEqual(["-1", "1", "1"])
+        expect(harness.calls.single).toHaveLength(failAt === "message" ? 2 : 1)
+        expect(harness.calls.messages).toHaveLength(1)
+        expect(harness.calls.events).toHaveLength(1)
+        expect(connectedCount).toBe(1)
+      } finally {
+        harness.dispose()
+        vi.useRealTimers()
+      }
+    })
+  }
+
+  test("reconnect retry cancels sibling reads and preserves live edits while replaying the failed batch", async () => {
+    const journal = createJournal()
+    const first = {
+      info: message("ses_feed", "msg_1", "assistant", 100),
+      parts: [textPart("ses_feed", "msg_1", "prt_1", "A")],
+    }
+    const repeat = Promise.withResolvers<Row>()
+    let sibling: AbortSignal | undefined
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([first]),
+      message: (id, signal) => {
+        if (id === "msg_2") {
+          if (!sibling?.aborted) throw new Error("unavailable", { cause: { status: 503 } })
+          return { info: message("ses_feed", "msg_2", "user", 200), parts: [] }
+        }
+        if (sibling) return repeat.promise
+        sibling = signal
+        return rejectOnAbort(signal)
+      },
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      vi.useFakeTimers()
+      journal.push("msg_1")
+      journal.push("msg_2")
+      harness.stream()!.push("global", connected())
+      await settleMicrotasks()
+      expect(sibling?.aborted).toBe(true)
+      vi.advanceTimersByTime(500)
+      await settleMicrotasks()
+      expect(harness.calls.single).toEqual(["msg_1", "msg_2", "msg_1", "msg_2"])
+      harness.stream()!.push("/gui-v2/session-feed", partDelta("msg_1", "prt_1", "B"))
+      await settleMicrotasks()
+      vi.advanceTimersByTime(1)
+      await settleMicrotasks()
+      repeat.resolve(first)
+      await settleMicrotasks()
+      expect(harness.feed.rows[0]?.parts[0]).toMatchObject({ text: "AB" })
+      expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1", "msg_2"])
+    } finally {
+      harness.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  for (const status of [503, 403]) {
+    test(`reconnect retry has a bounded budget for HTTP ${status} and preserves the previous snapshot`, async () => {
+      const journal = createJournal()
+      const harness = setup({
+        changes: (query) => {
+          if (query.after !== "-1") throw new Error("failed", { cause: { status } })
+          return journal.page(query)
+        },
+        messages: async () => page([{ info: message("ses_feed", "msg_1", "user", 100), parts: [] }]),
+      })
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        vi.useFakeTimers()
+        harness.stream()!.push("global", connected())
+        await settleMicrotasks()
+        for (const ms of [500, 1000, 2000, 10_000]) {
+          vi.advanceTimersByTime(ms)
+          await settleMicrotasks()
+        }
+        expect(harness.calls.changes.slice(1)).toHaveLength(status === 503 ? 3 : 1)
+        expect(harness.feed.status).toBe("ready")
+        expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
+      } finally {
+        harness.dispose()
+        vi.useRealTimers()
+      }
+    })
+  }
+
+  test("a fresh reconnect supersedes a delayed reconnect retry and disposal cancels the next retry", async () => {
+    const journal = createJournal()
+    let connect!: () => void
+    const harness = setup({
+      changes: (query) => {
+        if (query.after !== "-1") throw new TypeError("Failed to fetch")
+        return journal.page(query)
+      },
+      messages: async () => page([]),
+    }, { source: { listen: (_, __, connected) => { connect = connected; return () => {} } } })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      vi.useFakeTimers()
+      connect()
+      await settleMicrotasks()
+      vi.advanceTimersByTime(250)
+      connect()
+      await settleMicrotasks()
+      expect(harness.calls.changes).toHaveLength(3)
+      vi.advanceTimersByTime(250)
+      await settleMicrotasks()
+      expect(harness.calls.changes).toHaveLength(3)
+      vi.advanceTimersByTime(250)
+      await settleMicrotasks()
+      expect(harness.calls.changes).toHaveLength(4)
+      harness.dispose()
+      vi.advanceTimersByTime(10_000)
+      await settleMicrotasks()
+      expect(harness.calls.changes).toHaveLength(4)
+    } finally {
+      harness.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  test("reconnect retry replaces a stalled message read from the previous connection", async () => {
+    const journal = createJournal()
+    let stalled: AbortSignal | undefined
+    const harness = setup({
+      changes: (query) => journal.page(query),
+      messages: async () => page([]),
+      message: (id, signal) => {
+        if (stalled) return { info: message("ses_feed", id, "user", 100), parts: [] }
+        stalled = signal
+        return rejectOnAbort(signal)
+      },
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      journal.push("msg_1")
+      harness.stream()!.push("global", connected())
+      await waitFor(() => !!stalled)
+      harness.stream()!.push("global", connected())
+      await waitFor(() => stalled?.aborted === true)
+      await waitFor(() => harness.feed.rows.length === 1)
+      expect(harness.calls.changes.map((query) => query.after)).toEqual(["-1", "0", "0"])
+    } finally {
+      harness.dispose()
+    }
   })
 
   test("notifies connection subscribers on the first stream and every reconnect, and stops after unsubscribe", async () => {
