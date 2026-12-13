@@ -306,6 +306,8 @@ describe("tool.task", () => {
         const registry = yield* ToolRegistry.Service
         const task = (yield* registry.tools({ ...ref, agent: caller })).find((tool) => tool.id === TaskTool.id)!
         expect(task.description).toContain("light=fast/luna (default), strong=deep/terra")
+        expect(task.description).toContain("light for well-specified local edits")
+        expect(task.description).not.toContain("architecture analysis")
         expect(task.description).not.toContain("private/hidden")
         expect(JSON.stringify(task.jsonSchema ?? ToolJsonSchema.fromSchema(task.parameters))).toContain("model_tier")
       }),
