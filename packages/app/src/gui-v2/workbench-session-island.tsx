@@ -78,6 +78,7 @@ export function WorkbenchSessionIsland(
         clipboard={props.clipboard}
         sessions={sessions()}
         approvals={props.approvals}
+        currentSessionID={props.currentSessionID}
       />
     </>
   )

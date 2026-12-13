@@ -1,4 +1,7 @@
 import type { Event, OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
+import { pathKey } from "@/utils/path-key"
+import { readOnConnect } from "./session-error"
+import { readSessionActivity } from "./office-data"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { workspaceSettingsActions, type WorkspaceSoundKind } from "./workspace-settings-state"
 
@@ -50,21 +53,97 @@ export function subscribeTaskNotifications(
   enabled: (kind: Kind) => boolean,
   present: (kind: Kind, session: Session) => void,
   inApp?: {
-    asked: (key: string, session: Session) => void
+    asked: (key: string, session: Session, historical?: boolean) => void
     replied: (key: string) => void
-    deleted: (sessionID: string) => void
     reset: () => void
     sounds: () => boolean
   },
 ) {
   const lifetime = new AbortController()
   const seen = new Set<string>()
-  const pending = new Map<string, AbortController>()
+  const pending = new Map<string, { owner: string; request: AbortController }>()
+  const shown = new Map<string, string>()
+  const keyOf = (directory: string, id: string) => pathKey(directory) + "\n" + id
+  let sync: { controller: AbortController; touched: Set<string>; deleted: Set<string> } | undefined
+
+  function remember(key: string) {
+    if (seen.has(key)) return
+    if (seen.size >= 128) seen.delete(seen.values().next().value!)
+    seen.add(key)
+  }
+
+  function remove(key: string) {
+    pending.get(key)?.request.abort()
+    pending.delete(key)
+    if (shown.delete(key)) inApp?.replied(key)
+  }
+
+  function disconnected() {
+    sync?.controller.abort()
+    sync = undefined
+    for (const { request } of pending.values()) request.abort()
+    pending.clear()
+    // Keep the last known badges until a successful snapshot proves a request is gone.
+  }
+
+  async function restore(connection?: AbortSignal) {
+    if (!inApp || lifetime.signal.aborted) return
+    sync?.controller.abort()
+    const run = { controller: new AbortController(), touched: new Set<string>(), deleted: new Set<string>() }
+    sync = run
+    const signal = run.controller.signal
+    const current = () => !signal.aborted && !connection?.aborted
+    try {
+      const data = await readSessionActivity(client, connection ?? signal, true)
+      if (!current() || !data || data === "legacy") return
+      const active = new Set<string>()
+      const missing = new Map<string, { directory: string; sessionID: string; keys: string[] }>()
+      for (const { directory, sessionID, id } of data.permissions) {
+        if (!directory || directory === "global" || !id || !sessionID) continue
+        const key = keyOf(directory, id)
+        const owner = keyOf(directory, sessionID)
+        if (run.touched.has(key) || run.deleted.has(owner) || active.has(key)) continue
+        active.add(key)
+        if (shown.get(key) === owner || pending.get(key)?.owner === owner) continue
+        const group = missing.get(owner) ?? { directory, sessionID, keys: [] }
+        group.keys.push(key)
+        missing.set(owner, group)
+      }
+      for (const key of shown.keys()) if (!active.has(key) && !run.touched.has(key)) remove(key)
+
+      // Only look up sessions with missed approvals. Never wake every project or replay a sound.
+      for (const [owner, { directory, sessionID, keys }] of missing) {
+        if (!current()) return
+        if (run.deleted.has(owner)) continue
+        const detail = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+        const row = await readOnConnect(detail, true, () =>
+          client.session.get({ directory, sessionID }, { signal: detail, throwOnError: true }),
+        ).then(({ data }) => data).catch(() => undefined)
+        if (!current()) return
+        if (detail.aborted || run.deleted.has(owner) || !row || row.id !== sessionID || !row.directory ||
+          pathKey(row.directory) !== pathKey(directory) || row.time?.archived != null) continue
+        for (const key of keys) {
+          if (run.touched.has(key)) continue
+          remember(key)
+          shown.set(key, owner)
+          inApp.asked(key, row, true)
+        }
+      }
+    } catch {
+      // Offline, unsupported or unauthorized does not mean an empty list.
+    } finally {
+      if (sync === run) sync = undefined
+    }
+  }
+
   const release = source.listenGlobal(
     (event, directory) => {
-      if (!directory || directory === "global") return
+      if (!directory || directory === "global" || lifetime.signal.aborted) return
       if (event.type === "session.deleted") {
-        inApp?.deleted(event.properties.sessionID)
+        const owner = keyOf(directory, event.properties.sessionID)
+        sync?.deleted.add(owner)
+        for (const [key, job] of pending) if (job.owner === owner) remove(key)
+        for (const [key, value] of shown) if (value === owner) remove(key)
         return
       }
       if (
@@ -72,10 +151,10 @@ export function subscribeTaskNotifications(
         event.type === "question.replied" ||
         event.type === "question.rejected"
       ) {
-        const key = directory + "\n" + event.properties.requestID
-        pending.get(key)?.abort()
-        pending.delete(key)
-        if (event.type === "permission.replied") inApp?.replied(key)
+        const key = keyOf(directory, event.properties.requestID)
+        sync?.touched.add(key)
+        remember(key)
+        remove(key)
         return
       }
       const kind = notificationKind(event)
@@ -91,21 +170,18 @@ export function subscribeTaskNotifications(
       const sessionID = properties.sessionID
       if (typeof sessionID !== "string" || !sessionID) return
       const question = event.type === "permission.asked" || event.type === "question.asked"
-      const key = directory + "\n" + (question ? event.properties.id : event.id)
-      if (seen.has(key)) return
-      if (seen.size >= 128) seen.delete(seen.values().next().value!)
-      seen.add(key)
+      const key = keyOf(directory, question ? event.properties.id : event.id)
+      if (seen.has(key) || pending.has(key) || shown.has(key)) return
+      remember(key)
+      if (inAppApproval) sync?.touched.add(key)
+      const owner = keyOf(directory, sessionID)
       const request = new AbortController()
-      if (question) pending.set(key, request)
+      if (question) pending.set(key, { owner, request })
+      const signal = AbortSignal.any([lifetime.signal, request.signal, AbortSignal.timeout(5000)])
       void client.session
-        .get(
-          { directory, sessionID },
-          {
-            signal: AbortSignal.any([lifetime.signal, request.signal, AbortSignal.timeout(5000)]),
-          },
-        )
+        .get({ directory, sessionID }, { signal })
         .then(({ data }) => {
-          if (request.signal.aborted || lifetime.signal.aborted) return
+          if (signal.aborted) return
           if (!data) {
             // V1 plays the error and permission sounds even when the session row
             // is unavailable (it only suppresses a known child session); the
@@ -113,20 +189,28 @@ export function subscribeTaskNotifications(
             if (channel !== "agent") playChannel(channel)
             return
           }
+          if (data.id !== sessionID || (data.directory && pathKey(data.directory) !== pathKey(directory))) return
           if (data.parentID && !question) return
           playChannel(channel)
-          inAppApproval?.asked(key, data)
+          if (inAppApproval && data.directory && data.time?.archived == null) {
+            shown.set(key, owner)
+            inAppApproval.asked(key, data)
+          }
           if (!kind || !enabled(kind)) return
           present(kind, data)
         })
         .catch(() => undefined)
-        .finally(() => pending.delete(key))
+        .finally(() => {
+          if (pending.get(key)?.request === request) pending.delete(key)
+        })
     },
-    () => inApp?.reset(),
+    (connection) => void restore(connection),
+    disconnected,
   )
   return () => {
     lifetime.abort()
-    pending.clear()
+    disconnected()
+    shown.clear()
     inApp?.reset()
     release()
   }

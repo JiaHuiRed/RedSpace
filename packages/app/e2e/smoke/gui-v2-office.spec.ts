@@ -59,7 +59,9 @@ test("Office shows the roster before the snapshot and reopens without waking ina
   let pending = gate()
   await page.route((url) => url.pathname === "/global/session-activity", async (r) => {
     const read = ++reads
-    if (read === 3) return r.fulfill({ status: 503, json: {} })
+    // The shell takes one approval snapshot at startup. Opening Office later needs a fresh read.
+    if (read === 1) return r.fulfill({ json: { statuses: [], permissions: [], questions: [] } })
+    if (read === 4) return r.fulfill({ status: 503, json: {} })
     await pending
     await r.fulfill({ json: {
       statuses: [{ directory: first.directory, sessionID: first.id, type: "busy" }],
@@ -69,6 +71,7 @@ test("Office shows the roster before the snapshot and reopens without waking ina
   })
   await page.goto(`/v2.html#code/${fixture.project.id}/${first.id}`)
   await page.locator("article").first().waitFor()
+  await expect.poll(() => reads).toBe(1)
   const trigger = page.locator("[data-action=office]")
   const office = page.getByRole("dialog", { name: "办公室" })
   const sync = office.locator(".office-toolbar [role=status]")
@@ -86,7 +89,7 @@ test("Office shows the roster before the snapshot and reopens without waking ina
 
   pending = gate()
   await trigger.click()
-  await expect.poll(() => reads).toBe(2)
+  await expect.poll(() => reads).toBe(3)
   await desk.click()
   await expect(office.getByText(first.title)).toBeVisible()
   await expect(office.locator('[data-state="idle"]')).toHaveCount(0)
@@ -105,7 +108,7 @@ test("Office shows the roster before the snapshot and reopens without waking ina
   await expect(sync).toContainText("部分数据未同步")
   await expect(office.locator('[data-state="unknown"]')).toHaveCount(3)
   await expect(office.getByRole("link", { name: /工作树任务/ })).toContainText("未同步")
-  expect(reads).toBe(3)
+  expect(reads).toBe(4)
   expect(coldRequests).toEqual([])
 })
 
@@ -250,8 +253,9 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await mkdir(music, { recursive: true })
   await writeFile(join(music, "01 Office.wav"), silentWav())
   await page.goto("/v2.html#code")
-  const choose = page.waitForEvent("filechooser")
   await openV2RailTool(page, "music")
+  const choose = page.waitForEvent("filechooser")
+  await page.locator('[data-action="music-add"]').click()
   await (await choose).setFiles(music)
   await page.locator("[data-action=music-play]").click()
   const audio = page.locator("audio[data-slot=music-audio]")
@@ -311,7 +315,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await expect(office.locator(".office-desk svg[data-office-worker]")).toHaveCount(6)
   await expect(office.locator('.office-desk[data-soul-id="studio"] .office-worker-eyes')).toHaveCSS("animation-name", "none")
   await expect(office.getByRole("button", { name: /构建工程师/ })).toContainText("2 条工作中")
-  expect(activityReads).toBe(2)
+  expect(activityReads).toBe(3) // shell startup, Office open, manual refresh
   await page.setViewportSize({ width: 390, height: 740 })
   await expect(office.locator(".office-desk")).toHaveCount(6)
   expect(await office.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -391,6 +395,7 @@ test("Office shares one event transport, links verified sessions, and keeps keyb
   await page.evaluate(() => (window as Window & { officeDisconnect?: () => void }).officeDisconnect?.())
   await expect(zhiwei).toContainText("未同步", { timeout: 2_000 })
   await expect(zhiwei).toContainText("1 条待确认 · 2 条工作中")
+  expect(activityReads).toBe(4) // a single reconnect snapshot for both subscribers
   // Code roster changes are reflected without changing the set of office cameras.
   await studio.click()
   await expect(studio).toHaveAttribute("aria-pressed", "true")

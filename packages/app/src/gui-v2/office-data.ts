@@ -1,4 +1,5 @@
-import type { GlobalSessionActivityResponse, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
+import type { GlobalSessionActivityResponse, OpencodeClient, Session, SessionStatus } from "@redcode-ai/sdk/v2/client"
+import { readOnConnect } from "./session-error"
 import { pathKey } from "@/utils/path-key"
 import type { AttentionRequests } from "./workbench-home-data"
 
@@ -28,6 +29,26 @@ export function deskFor(session: Session, codeIDs: ReadonlySet<string>): string 
 }
 
 export const stateOrder: Record<OfficeState, number> = { pending: 0, busy: 1, retry: 2, idle: 3, unknown: 4 }
+
+// The shell and an open Office receive the same signal on server.connected.
+// Share only the in-flight read. A manual refresh and a new connection get fresh signals.
+const activityReads = new WeakMap<AbortSignal, Promise<GlobalSessionActivityResponse | "legacy" | undefined>>()
+
+export function readSessionActivity(client: OpencodeClient, signal: AbortSignal, connected: boolean) {
+  const pending = activityReads.get(signal)
+  if (pending) return pending
+  const request = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+  const read = readOnConnect(request, connected, async () => {
+    const { response, data } = await client.global.sessionActivity({ signal: request, throwOnError: false })
+    // Older remote servers may serve their SPA for an unknown GET.
+    if (response.status === 404 || (response.ok && response.headers.get("content-type")?.includes("text/html")))
+      return "legacy" as const
+    if (!response.ok) throw new Error("Session activity unavailable", { cause: response })
+    if (data && Array.isArray(data.permissions)) return data
+  }).finally(() => activityReads.delete(signal))
+  activityReads.set(signal, read)
+  return read
+}
 
 export function activityByDirectory(snapshot: GlobalSessionActivityResponse) {
   const groups = new Map<string, OfficeActivity>()

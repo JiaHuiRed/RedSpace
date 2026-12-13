@@ -919,17 +919,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               .catch(() => undefined)
           },
           {
-            asked: (id, session) => {
+            asked: (id, session, historical) => {
               const owner = session.companionID ?? session.projectID
-              if (!owner || route().sessionID === session.id) return
+              if (!owner) return
               const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
               setIslandApprovals((rows) => [
-                { id, href, sessionID: session.id, title: session.title },
-                ...rows.filter((row) => row.id !== id).slice(0, 39),
+                { id, href, sessionID: session.id, title: session.title, historical },
+                ...rows.filter((row) => row.id !== id),
               ])
             },
             replied: (id) => setIslandApprovals((rows) => rows.filter((row) => row.id !== id)),
-            deleted: (sessionID) => setIslandApprovals((rows) => rows.filter((row) => row.sessionID !== sessionID)),
             reset: () => setIslandApprovals([]),
             sounds: () => !!props.notifyTask,
           },
