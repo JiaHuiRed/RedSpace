@@ -1,32 +1,84 @@
-// Failed disk writes stay usable across reader remounts in this window. Do not claim
-// these fallback values are durable: a process exit still requires a successful disk write.
-const volatileDrafts = new Map<string, string>()
+import type { StoredSend } from "./session-draft"
 
-export function readDraftValue(key: string) {
-  if (volatileDrafts.has(key)) return volatileDrafts.get(key) ?? ""
-  return readPersistedDraftValue(key)
+// Keep one fallback per existing draft key. For an in-flight send keep the original
+// snapshot so polling an ID never serializes or parses a large inline attachment.
+type WindowSend = { send: StoredSend; length: number; previous?: string; replaced?: boolean }
+type WindowValue = { value: string; previous?: string }
+const volatileDrafts = new Map<string, WindowValue | WindowSend>()
+
+function diskValue(key: string) {
+  try {
+    return localStorage.getItem(key) ?? ""
+  } catch {
+    // An inaccessible store is different from an empty slot.
+    return undefined
+  }
 }
 
 export function readPersistedDraftValue(key: string) {
-  try {
-    if (typeof localStorage !== "undefined") return localStorage.getItem(key) ?? ""
-  } catch {
-    // Storage may be disabled.
-  }
-  return ""
+  return diskValue(key) ?? ""
 }
 
-export function writeDraftValue(key: string, value: string, fallback: boolean) {
+export function readDraftValue(key: string) {
+  const local = volatileDrafts.get(key)
+  if (!local) return readPersistedDraftValue(key)
+  if ("send" in local) return JSON.stringify(local.send)
+  if (local.previous === undefined) return local.value
+  const current = diskValue(key)
+  if (current === undefined || current === local.previous) return local.value
+  volatileDrafts.delete(key)
+  return current
+}
+
+export function windowDraftKeys() {
+  return volatileDrafts.keys()
+}
+
+export function windowSend(key: string) {
+  const local = volatileDrafts.get(key)
+  if (!local || !("send" in local)) return
+  const current = diskValue(key)
+  // A competing disk write revokes the old request's ownership. Its only copy
+  // stays available for explicit recovery or discard, even if disk clears later.
+  if (current !== undefined && current !== (local.previous ?? "")) local.replaced = true
+  return local
+}
+
+// The budget accommodates a full 20 MiB prompt after base64 expansion. Never
+// evict another unresolved message to admit a new one.
+export function keepWindowSend(key: string, send: StoredSend) {
+  const files = send.files?.map(({ dataUrl, ...file }) => file)
+  const length = JSON.stringify({ ...send, files }).length +
+    (send.files?.reduce((total, file) => total + (file.dataUrl?.length ?? 0), 0) ?? 0)
+  let total = length
+  let count = 1
+  for (const [id, item] of volatileDrafts) {
+    if (id === key || !("send" in item)) continue
+    count++
+    total += item.length
+  }
+  if (count > 32 || total > 32 * 1024 * 1024) return false
+  volatileDrafts.set(key, { send, length, previous: diskValue(key) })
+  return true
+}
+
+export function writeDraftValue(key: string, value: string, fallback: boolean | "tracked") {
+  if (windowSend(key)?.replaced) {
+    if (!value) volatileDrafts.delete(key)
+    return false
+  }
   try {
-    if (typeof localStorage !== "undefined") {
-      if (value) localStorage.setItem(key, value)
-      else localStorage.removeItem(key)
-      volatileDrafts.delete(key)
-      return true
-    }
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+    volatileDrafts.delete(key)
+    return true
   } catch {
     // Leave recovery to the source slot during a cross-session transfer.
   }
-  if (fallback) volatileDrafts.set(key, value)
+  if (fallback) {
+    const previous = !value || fallback === "tracked" ? diskValue(key) : undefined
+    if (value || previous) volatileDrafts.set(key, { value, previous })
+    else volatileDrafts.delete(key)
+  }
   return false
 }

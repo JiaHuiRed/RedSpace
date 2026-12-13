@@ -165,6 +165,8 @@ test("storage rejection keeps the local draft, and a failed transfer leaves the 
   const source = newDraftTextKey("storage-rejection-test")
   const target = newDraftTextKey("storage-rejection-target")
   writeDraftText(source, "original")
+  const bucket = newDraftKey(server, mode, "retry-owner", directory)
+  const prepared = { id: "ses_first", directory, projectID: "retry-owner", mode }
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")!
   const storage = localStorage
   Object.defineProperty(globalThis, "localStorage", {
@@ -179,9 +181,14 @@ test("storage rejection keeps the local draft, and a failed transfer leaves the 
     expect(readDraftText(source)).toBe("newest")
     expect(writeDraftText(target, "newest", false)).toBe(false)
     expect(readDraftText(target)).toBe("")
+    writeDraftSession(bucket, prepared)
+    expect(readDraftSession(bucket)).toEqual(prepared)
+    storage.setItem(newDraftSessionKey(bucket), JSON.stringify({ ...prepared, id: "ses_newer" }))
+    expect(readDraftSession(bucket)?.id).toBe("ses_newer")
   } finally {
     Object.defineProperty(globalThis, "localStorage", original)
     writeDraftText(source, "")
+    writeDraftSession(bucket, undefined)
   }
 })
 
@@ -226,4 +233,29 @@ test("oversized web data URLs never reach localStorage, and a transfer is all-or
     writeStoredSend(attemptKey, { text: "", messageID: "msg_web", partID: "prt_huge1", status: "pending", files: [huge] }),
   ).toBe(false)
   expect(localStorage.getItem(attemptKey)).toBeNull()
+})
+
+test("a large inline send stays in its own window, is discoverable, and cannot be transferred to disk", () => {
+  reset()
+  const key = readerUnconfirmedKey(server, directory, "ses_big")
+  const size = MAX_WEB_PERSIST_BYTES + 2
+  const image = { ...webAttachment("prt_big1", size), dataUrl: "data:image/png;base64," + "AAAA".repeat(size / 3) }
+  const copy = { text: "original", messageID: "msg_big", partID: image.id, status: "pending" as const, files: [image] }
+  try {
+    expect(writeStoredSend(key, copy, true)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(localSessionDrafts(server, directory)).toEqual(["ses_big"])
+    expect(localSessionDrafts("other", directory)).toEqual([])
+    expect(readStoredSend(key, directory)?.files?.[0]?.dataUrl === image.dataUrl).toBe(true)
+    const target = readerUnconfirmedKey(server, directory, "ses_dest")
+    expect(writeStoredSend(target, copy)).toBe(false)
+    expect(readStoredSend(target, directory)).toBeUndefined()
+    // A later disk writer must neither evict the window copy nor get erased by its cleanup.
+    localStorage.setItem(key, JSON.stringify({ ...copy, files: [], messageID: "msg_other", partID: "prt_other" }))
+    expect(readStoredSend(key, directory)?.messageID).toBe("msg_big")
+    writeStoredSend(key, undefined)
+    expect(readStoredSend(key, directory)?.messageID).toBe("msg_other")
+  } finally {
+    writeStoredSend(key, undefined)
+  }
 })
