@@ -253,6 +253,11 @@ SQLite 结构化查询使用原生工具 `sqlite_query`。在源码环境中，�
 | **su-prememory**     | 本机记忆库。模板提供 `list-memories` 分页审计条目，召回可用 `sqlite_query`。写入规则见[索引化与双写](#62-索引化与双写) | 本地记忆库与服务依赖 |
 | **mcp-process-mgmt** | 管理交互式/长驻 shell 会话（REPL、dev server 等需要 stdin 的进程）                                            | —                    |
 
+用 `pty_spawn` 启动开发服务器后，可调用 `pty_wait` 并传入 `pattern: "Local:|failed"`。它会检查尚未读取的启动日志和后续完整行，忽略 ANSI 颜色码。返回的 `reason` 区分 `matched`、`exited` 和 `timeout`。匹配到地址后，用 WebQA 打开实际页面验证。匹配到错误时，查看命中行和相关日志。
+
+- 带 `pattern` 默认等 10 秒，重复等待从上次命中行之后继续，预览最多 4 KiB。省略 `pattern` 仍默认等进程退出 30 秒。`timeout` 的单位为毫秒。
+- 等待不会消耗 `pty_read` 的日志。增量读默认每次 200 行，`has_more` 为真时继续读即可。显式传入 `offset` 按当前缓冲区内从 0 开始的原始行号分页，不推进增量游标。`dropped_lines` 表示增量读取前已有多少未读行被滚动移出缓冲区。
+
 ### 4.5 添加自己的 MCP
 
 ```jsonc

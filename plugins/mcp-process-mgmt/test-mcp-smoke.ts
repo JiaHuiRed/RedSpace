@@ -1,6 +1,7 @@
 // MCP 协议级冒烟：连真实 server，验证 pty 工具全链路
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import assert from "node:assert/strict"
 
 const transport = new StdioClientTransport({
   command: "bun",
@@ -27,10 +28,12 @@ const diag = await client.callTool({ name: "pty_read", arguments: { session_id, 
 const diagText = JSON.parse((diag.content as Array<{ type: string; text: string }>)[0].text)
 console.log(`[diag raw] ${JSON.stringify(diagText.output.slice(0, 200))}`)
 
-// pty_write + pty_read 交互
+// pty_write + pty_wait + pty_read 交互
 const writeResp = await client.callTool({ name: "pty_write", arguments: { session_id, data: "6*7\r\n" } })
 console.log(`[write resp] ${JSON.stringify(writeResp)}`)
-await new Promise((r) => setTimeout(r, 800))
+const wait = await client.callTool({ name: "pty_wait", arguments: { session_id, pattern: "42", timeout: 3000 } })
+const result = JSON.parse((wait.content as Array<{ type: string; text: string }>)[0].text)
+console.log(`[wait] reason=${result.reason} cursor=${result.cursor}`)
 const readRaw = await client.callTool({
   name: "pty_read",
   arguments: { session_id, limit: 40, strip_ansi: false, offset: 0 },
@@ -53,4 +56,9 @@ const kill = await client.callTool({ name: "pty_kill", arguments: { session_id, 
 console.log(`[kill] ${(kill.content as Array<{ type: string; text: string }>)[0].text}`)
 
 await client.close()
+assert.equal(result.reason, "matched")
+assert.equal(result.exited, false)
+assert.ok(parsed.output.includes("42"))
+assert.equal(parsed.has_more, false)
+assert.equal(parsed.next_offset, parsed.total_lines)
 console.log("[done] MCP smoke passed")

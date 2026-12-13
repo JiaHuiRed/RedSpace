@@ -18,70 +18,67 @@ const ptyManager = new PtyManager()
 const TOOLS = [
   {
     name: "start_process",
-    description: "Start a shell command in a new process. Returns a session ID for subsequent I/O.",
+    description:
+      "Run shell command in a pipe session (omit for interactive shell). Returns session_id. Timeout ms, default 30000.",
     inputSchema: {
       type: "object",
       properties: {
-        command: {
-          type: "string",
-          description: "Shell command to run (optional — omit to start an interactive shell)",
-        },
-        cwd: { type: "string", description: "Working directory (optional)" },
-        timeout: { type: "number", description: "Timeout in ms (default 30000)" },
+        command: { type: "string" },
+        cwd: { type: "string" },
+        timeout: { type: "number" },
       },
       required: [],
     },
   },
   {
     name: "list_processes",
-    description: "List all active (and recently finished) process sessions.",
+    description: "List running and recent pipe sessions.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "read_process_output",
-    description: "Read output from a process session, with optional offset/limit for pagination.",
+    description: "Read pipe output by character offset and limit (default last 2000).",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "Session ID from start_process" },
-        offset: { type: "number", description: "Character offset to read from" },
-        limit: { type: "number", description: "Max characters to return (default 2000)" },
+        session_id: { type: "string" },
+        offset: { type: "number" },
+        limit: { type: "number" },
       },
       required: ["session_id"],
     },
   },
   {
     name: "send_input",
-    description: "Send text to a running process's stdin.",
+    description: "Write to pipe session stdin.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "Session ID" },
-        input: { type: "string", description: "Text to write to stdin" },
+        session_id: { type: "string" },
+        input: { type: "string" },
       },
       required: ["session_id", "input"],
     },
   },
   {
     name: "wait_for_prompt",
-    description:
-      "Wait for a REPL prompt or process completion. Use after send_input to wait for the process to be ready for more input.",
+    description: "Wait for REPL prompt or exit after input. Timeout ms, default 10000.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "Session ID" },
-        timeout: { type: "number", description: "Max wait time in ms (default 10000)" },
+        session_id: { type: "string" },
+        timeout: { type: "number" },
       },
       required: ["session_id"],
     },
   },
   {
     name: "stop_process",
-    description: "Force-terminate a process session.",
+    description: "Force-stop a pipe session.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "Session ID" },
+        session_id: { type: "string" },
       },
       required: ["session_id"],
     },
@@ -89,29 +86,29 @@ const TOOLS = [
   {
     name: "pty_spawn",
     description:
-      "Spawn a command in a real PTY (pseudo-terminal). Use for interactive programs (REPL, dev servers, full-screen TUI). Returns a session ID for subsequent I/O. Note: REPL input needs \\r\\n on Windows (real Enter semantics).",
+      "Run executable directly in PTY (REPL/TUI/dev server), no shell. Returns session_id. Default 100×30. Windows REPL Enter: \\r\\n.",
     inputSchema: {
       type: "object",
       properties: {
-        command: { type: "string", description: "Executable to run (do NOT wrap in a shell)" },
-        args: { type: "array", items: { type: "string" }, description: "Arguments (optional)" },
-        cwd: { type: "string", description: "Working directory (optional)" },
-        title: { type: "string", description: "Session title (optional)" },
-        cols: { type: "number", description: "Terminal columns (default 100)" },
-        rows: { type: "number", description: "Terminal rows (default 30)" },
-        timeoutSeconds: { type: "number", description: "Auto-kill after N seconds (optional)" },
+        command: { type: "string" },
+        args: { type: "array", items: { type: "string" } },
+        cwd: { type: "string" },
+        title: { type: "string" },
+        cols: { type: "number" },
+        rows: { type: "number" },
+        timeoutSeconds: { type: "number", description: "Auto-kill after N seconds" },
       },
       required: ["command"],
     },
   },
   {
     name: "pty_write",
-    description: "Send input to a PTY session. Escape sequences supported: \\x03 (Ctrl+C), \\x1b (ESC), etc.",
+    description: "Send PTY text or escapes like \\x03 for Ctrl+C.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "PTY session ID from pty_spawn" },
-        data: { type: "string", description: "Text/escape sequences to write" },
+        session_id: { type: "string" },
+        data: { type: "string" },
       },
       required: ["session_id", "data"],
     },
@@ -119,28 +116,28 @@ const TOOLS = [
   {
     name: "pty_read",
     description:
-      "Read PTY output with line-based pagination. Without offset: incremental read — returns only new output since the last read (cursor advances). With offset: paged read of the full buffer (cursor untouched). Optional regex filter and ANSI stripping (default on).",
+      "Read PTY lines (default 200). Omit offset to continue, or page by zero-based raw line without advancing. Optional regex, ANSI stripped by default.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "PTY session ID" },
-        offset: { type: "number", description: "Line offset for paged read (default: incremental from last read)" },
-        limit: { type: "number", description: "Max lines to return (default 200)" },
-        pattern: { type: "string", description: "Regex to filter lines (optional)" },
-        ignoreCase: { type: "boolean", description: "Case-insensitive regex (default false)" },
-        strip_ansi: { type: "boolean", description: "Strip ANSI escape sequences (default true)" },
+        session_id: { type: "string" },
+        offset: { type: "number" },
+        limit: { type: "number" },
+        pattern: { type: "string" },
+        ignoreCase: { type: "boolean" },
+        strip_ansi: { type: "boolean" },
       },
       required: ["session_id"],
     },
   },
   {
     name: "pty_kill",
-    description: "Terminate a PTY session. cleanup=true also removes it from the session list.",
+    description: "Terminate PTY. cleanup=true also forgets session.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "PTY session ID" },
-        cleanup: { type: "boolean", description: "Remove session after kill (default false)" },
+        session_id: { type: "string" },
+        cleanup: { type: "boolean" },
       },
       required: ["session_id"],
     },
@@ -148,32 +145,33 @@ const TOOLS = [
   {
     name: "pty_wait",
     description:
-      "Wait for a PTY process to exit (or timeout), returning output produced while waiting. Use after long-running tasks instead of polling.",
+      "Wait for PTY exit (30000 ms) or regex on unread/new complete lines (10000 ms, ANSI stripped). Returns match, exit or timeout. Preserves pty_read cursor.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "PTY session ID" },
-        timeout: { type: "number", description: "Max wait in ms (default 30000)" },
+        session_id: { type: "string" },
+        timeout: { type: "number" },
+        pattern: { type: "string" },
       },
       required: ["session_id"],
     },
   },
   {
     name: "pty_resize",
-    description: "Resize a PTY session (for full-screen programs like vim, top).",
+    description: "Resize PTY in columns and rows.",
     inputSchema: {
       type: "object",
       properties: {
-        session_id: { type: "string", description: "PTY session ID" },
-        cols: { type: "number", description: "Columns" },
-        rows: { type: "number", description: "Rows" },
+        session_id: { type: "string" },
+        cols: { type: "number" },
+        rows: { type: "number" },
       },
       required: ["session_id", "cols", "rows"],
     },
   },
   {
     name: "pty_list",
-    description: "List all PTY sessions with status.",
+    description: "List PTYs with status.",
     inputSchema: { type: "object", properties: {} },
   },
 ]
@@ -183,7 +181,7 @@ const TOOLS = [
 function setupHandlers(srv: Server): void {
   srv.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
 
-  srv.setRequestHandler(CallToolRequestSchema, async (request: any) => {
+  srv.setRequestHandler(CallToolRequestSchema, async (request: any, { signal }) => {
     const { name, arguments: args } = request.params
 
     try {
@@ -311,6 +309,9 @@ function setupHandlers(srv: Server): void {
                 text: JSON.stringify({
                   output: result.output,
                   offset: result.offset,
+                  next_offset: result.nextOffset,
+                  has_more: result.nextOffset < result.totalLines,
+                  dropped_lines: result.droppedLines,
                   total_lines: result.totalLines,
                   matched: result.matched,
                   exited: result.exited,
@@ -330,14 +331,17 @@ function setupHandlers(srv: Server): void {
         }
 
         case "pty_wait": {
-          const { session_id, timeout } = args as { session_id: string; timeout?: number }
-          const result = await ptyManager.wait(session_id, { timeout })
+          const { session_id, timeout, pattern } = args as { session_id: string; timeout?: number; pattern?: string }
+          const result = await ptyManager.wait(session_id, { timeout, pattern, signal })
           return {
             content: [
               {
                 type: "text",
                 text: JSON.stringify({
                   output: result.output,
+                  reason: result.reason,
+                  cursor: result.cursor,
+                  truncated: result.truncated,
                   exited: result.exited,
                   exit_code: result.exitCode,
                   ok: result.ok,

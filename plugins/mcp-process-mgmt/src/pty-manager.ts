@@ -6,7 +6,7 @@
 
 import { spawn, type IPty } from "bun-pty"
 import { randomUUID } from "node:crypto"
-import { PTY_MAX_BUFFER_LINES } from "./config"
+import { DEFAULT_COMMAND_TIMEOUT, PTY_MAX_BUFFER_LINES } from "./config"
 
 export interface PtySession {
   id: string
@@ -20,8 +20,12 @@ export interface PtySession {
   lines: string[]
   /** 未完成行（chunk 尾部无换行的残段，跨 chunk 拼接） */
   pendingLine: string
-  /** 增量读游标：无 offset 的 read 从此行号起返回新输出，读后推进 */
+  /** 内部游标用累计行号，避免滚动后失效。对外 offset 仍从当前缓冲区的第 0 行起算。 */
+  firstLine: number
   readCursor: number
+  /** 条件等待独立记住上次命中位置，不消费 read 的日志。 */
+  waitCursor: number
+  waiters: Set<() => void>
   exited: boolean
   exitCode: number | null
   error?: string
@@ -50,6 +54,8 @@ export interface PtyReadOptions {
 export interface PtyReadResult {
   output: string
   offset: number
+  nextOffset: number
+  droppedLines: number
   totalLines: number
   matched: number
   exited: boolean
@@ -58,6 +64,9 @@ export interface PtyReadResult {
 
 export interface PtyWaitResult {
   output: string
+  reason: "matched" | "exited" | "timeout"
+  cursor: number
+  truncated: boolean
   exited: boolean
   exitCode: number | null
   ok: boolean
@@ -74,6 +83,26 @@ function stripAnsiSeq(line: string): string {
     .replace(/\u001b\][^\u0007]*\u0007/g, "") // OSC: ESC ] ... BEL
     .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "") // CSI: ESC [ ... letter
     .replace(/\u001b[()][0-9A-B]/g, "") // charset select
+}
+
+// 条件等待只回传命中行或最近几行诊断，完整日志仍可用 pty_read 读取。
+const WAIT_PREVIEW_BYTES = 4096
+
+function waitPreview(text: string, matchIndex?: number) {
+  if (Buffer.byteLength(text) <= WAIT_PREVIEW_BYTES) return { output: text, truncated: false }
+  if (matchIndex === undefined) {
+    // 诊断保留结尾，跳过截断点处不完整的 UTF-8 字符。
+    const tail = Buffer.from(text.slice(-WAIT_PREVIEW_BYTES))
+    let start = tail.length - WAIT_PREVIEW_BYTES
+    while ((tail[start] & 0xc0) === 0x80) start++
+    return { output: tail.toString("utf8", start), truncated: true }
+  }
+  // 命中行保留匹配点前后的文本。Buffer.write 不会写入半个 UTF-8 字符。
+  let start = Math.max(0, matchIndex - 128)
+  if (text.charCodeAt(start) >= 0xdc00 && text.charCodeAt(start) <= 0xdfff) start--
+  const buffer = Buffer.alloc(WAIT_PREVIEW_BYTES)
+  const length = buffer.write(text.slice(start))
+  return { output: buffer.toString("utf8", 0, length), truncated: true }
 }
 
 export class PtyManager {
@@ -113,22 +142,16 @@ export class PtyManager {
       startTime: Date.now(),
       lines: [],
       pendingLine: "",
+      firstLine: 0,
       readCursor: 0,
+      waitCursor: 0,
+      waiters: new Set(),
       exited: false,
       exitCode: null,
     }
 
     pty.onData((chunk) => this.handleData(session, chunk))
-    pty.onExit(({ exitCode }) => {
-      session.exited = true
-      session.exitCode = exitCode
-      // 收尾：把残留的未完成行落进 buffer
-      if (session.pendingLine) {
-        session.lines.push(session.pendingLine)
-        session.pendingLine = ""
-        this.trimLines(session)
-      }
-    })
+    pty.onExit(({ exitCode }) => this.finishSession(session, exitCode))
 
     if (options.timeoutSeconds && options.timeoutSeconds > 0) {
       session.timeoutTimer = setTimeout(() => {
@@ -159,62 +182,104 @@ export class PtyManager {
 
   read(sessionId: string, options: PtyReadOptions = {}): PtyReadResult {
     const session = this.require(sessionId)
-
-    // 无显式 offset = 增量读（从上次游标起），读后游标推进到扫描末尾；
-    // 有显式 offset = 分页读，不动游标。
-    const startIdx = options.offset ?? session.readCursor
-
-    const stripAnsi = options.stripAnsi ?? true
-    const lines = stripAnsi ? session.lines.map(stripAnsiSeq) : session.lines
-    const scanned = lines.slice(startIdx)
-    const regex = options.pattern ? new RegExp(options.pattern, options.ignoreCase ? "i" : "") : null
-    const matched = regex ? scanned.filter((line) => regex.test(line)) : scanned
-    const totalLines = session.lines.length
-    const matchedTotal = matched.length
-
+    const { lines, firstLine, readCursor } = session
+    const offset = options.offset ?? Math.max(0, readCursor - firstLine)
     const limit = options.limit ?? 200
-    const offset = options.offset ?? 0
-    const page = matched.slice(offset, offset + limit)
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer")
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("limit must be a positive integer")
 
-    if (options.offset === undefined) {
-      session.readCursor = startIdx + scanned.length
+    // offset 与游标都指向原始行。过滤时保留 matched 总数，下一页从第一个未返回的匹配行起读。
+    const regex = options.pattern ? new RegExp(options.pattern, options.ignoreCase ? "i" : "") : null
+    const page: string[] = []
+    const end = regex ? lines.length : Math.min(lines.length, offset + limit)
+    let matched = 0
+    let nextOffset = end
+    for (let i = offset; i < end; i++) {
+      const line = options.stripAnsi === false ? lines[i] : stripAnsiSeq(lines[i])
+      if (regex && !regex.test(line)) continue
+      matched++
+      if (matched <= limit) page.push(line)
+      else if (matched === limit + 1) nextOffset = i
     }
+    if (options.offset === undefined) session.readCursor = firstLine + nextOffset
 
     return {
       output: page.join("\n"),
       offset,
-      totalLines,
-      matched: matchedTotal,
+      nextOffset,
+      droppedLines: options.offset === undefined ? Math.max(0, firstLine - readCursor) : 0,
+      totalLines: lines.length,
+      matched: regex ? matched : Math.max(0, lines.length - offset),
       exited: session.exited,
       exitCode: session.exitCode,
     }
   }
 
-  /** 等待进程退出（或超时），返回等待期间的增量输出。替代轮询；MCP 协议下 server 无法主动 push。 */
-  async wait(sessionId: string, options: { timeout?: number } = {}): Promise<PtyWaitResult> {
+  /** 默认等待退出；传 pattern 时也检查启动期间已写入、尚未读过的完整行。 */
+  async wait(
+    sessionId: string,
+    options: { timeout?: number; pattern?: string; signal?: AbortSignal } = {},
+  ): Promise<PtyWaitResult> {
     const session = this.require(sessionId)
-    const timeout = options.timeout ?? 30_000
-    const startLine = session.lines.length
-    const deadline = Date.now() + timeout
+    const { pattern, signal } = options
+    // 条件等待须在 MCP 默认的 30s 请求期限前返回诊断。纯退出等待沿用原默认值。
+    const timeout = options.timeout ?? (pattern ? 10_000 : DEFAULT_COMMAND_TIMEOUT)
+    if (!Number.isFinite(timeout) || timeout < 0 || timeout > 2_147_483_647) throw new Error("Invalid timeout in ms")
+    if (pattern !== undefined && (typeof pattern !== "string" || !pattern))
+      throw new Error("Expected non-empty pattern")
+    const regex = pattern ? new RegExp(pattern) : null
+    const start = regex ? Math.max(session.readCursor, session.waitCursor) : session.firstLine + session.lines.length
+    let next = start
+    signal?.throwIfAborted()
 
-    while (Date.now() < deadline) {
-      if (session.exited) {
-        return {
-          output: session.lines.slice(startLine).join("\n"),
-          exited: true,
-          exitCode: session.exitCode,
-          ok: true,
-        }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => finish("timeout"), timeout)
+      const cleanup = () => {
+        clearTimeout(timer)
+        session.waiters.delete(check)
+        signal?.removeEventListener("abort", cancel)
       }
-      await this.sleep(100)
-    }
-
-    return {
-      output: session.lines.slice(startLine).join("\n"),
-      exited: session.exited,
-      exitCode: session.exitCode,
-      ok: session.exited,
-    }
+      const cancel = () => {
+        cleanup()
+        reject(signal?.reason)
+      }
+      const finish = (reason: PtyWaitResult["reason"], match?: RegExpExecArray) => {
+        cleanup()
+        const { firstLine, lines, exited, exitCode } = session
+        const from = Math.max(0, start - firstLine)
+        const tail = Math.max(from, lines.length - 10)
+        const preview = match
+          ? waitPreview(match.input, match.index)
+          : regex
+            ? waitPreview(lines.slice(tail).map(stripAnsiSeq).join("\n"))
+            : { output: lines.slice(from).join("\n"), truncated: false }
+        resolve({
+          reason,
+          output: preview.output,
+          truncated: preview.truncated || start < firstLine || (!!regex && !match && tail > from),
+          cursor: match ? next - firstLine : lines.length,
+          exited,
+          exitCode,
+          ok: regex ? reason === "matched" : exited,
+        })
+      }
+      const check = () => {
+        if (regex) {
+          next = Math.max(next, session.firstLine)
+          while (next < session.firstLine + session.lines.length) {
+            const match = regex.exec(stripAnsiSeq(session.lines[next - session.firstLine]))
+            next++
+            if (!match) continue
+            session.waitCursor = Math.max(session.waitCursor, next)
+            return finish("matched", match)
+          }
+        }
+        if (session.exited) finish("exited")
+      }
+      session.waiters.add(check)
+      signal?.addEventListener("abort", cancel, { once: true })
+      check()
+    })
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
@@ -269,21 +334,37 @@ export class PtyManager {
     const parts = combined.split(/\r\n|\n/)
     // 最后一段无换行 → 留给下一个 chunk
     session.pendingLine = parts.pop() ?? ""
+    if (!parts.length) return
     for (const part of parts) {
       session.lines.push(part.replace(/\r$/, ""))
     }
-    this.trimLines(session)
+    this.publish(session)
   }
 
-  private trimLines(session: PtySession): void {
-    if (session.lines.length > PTY_MAX_BUFFER_LINES) {
-      session.lines.splice(0, session.lines.length - PTY_MAX_BUFFER_LINES)
+  private publish(session: PtySession): void {
+    const excess = session.lines.length - PTY_MAX_BUFFER_LINES
+    if (excess > 0) {
+      session.lines.splice(0, excess)
+      session.firstLine += excess
     }
+    for (const check of session.waiters) check()
+  }
+
+  private finishSession(session: PtySession, exitCode: number | null): void {
+    if (session.exited) return
+    if (session.timeoutTimer) clearTimeout(session.timeoutTimer)
+    session.exited = true
+    session.exitCode = exitCode
+    if (session.pendingLine) {
+      session.lines.push(session.pendingLine)
+      session.pendingLine = ""
+    }
+    this.publish(session)
   }
 
   private killSession(session: PtySession): { exited: boolean; exitCode: number | null } {
-    if (session.timeoutTimer) clearTimeout(session.timeoutTimer)
     if (!session.exited) {
+      this.finishSession(session, null)
       try {
         session.pty.kill()
       } catch {
@@ -298,8 +379,6 @@ export class PtyManager {
           // best-effort
         }
       }
-      session.exited = true
-      session.exitCode = null
     }
     return { exited: true, exitCode: session.exitCode }
   }

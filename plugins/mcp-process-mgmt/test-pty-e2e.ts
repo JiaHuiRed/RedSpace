@@ -3,6 +3,7 @@
  * 覆盖：spawn/write/read（CRLF 交互）/pattern 过滤/wait 退出/\x03 转义/kill。
  */
 
+import { PTY_MAX_BUFFER_LINES } from "./src/config"
 import { PtyManager } from "./src/pty-manager"
 
 let passed = 0
@@ -75,20 +76,21 @@ async function testPattern() {
     [
       "-e",
       `
-    for (let i = 0; i < 50; i++) console.log(i % 2 === 0 ? 'INFO line ' + i : 'ERROR line ' + i)
+    for (let i = 0; i < 50; i++) console.log('\\x1b[32m' + (i % 2 === 0 ? 'INFO line ' : 'ERROR line ') + i + '\\x1b[0m')
   `,
     ],
     { title: "pattern" },
   )
   await m.wait(sessionId, { timeout: 10_000 })
 
-  const errors = m.read(sessionId, { pattern: "ERROR", limit: 100 })
+  const errors = m.read(sessionId, { pattern: "error", ignoreCase: true, limit: 2 })
   check(
     "过滤后全是 ERROR 行",
     errors.output.split("\n").every((l) => l.startsWith("ERROR")),
     errors.output.slice(0, 100),
   )
   check("匹配 25 行", errors.matched === 25, String(errors.matched))
+  check("匹配按原始行续读", errors.output === "ERROR line 1\nERROR line 3" && errors.nextOffset === 5)
 
   const page = m.read(sessionId, { offset: 0, limit: 5 })
   check(
@@ -99,6 +101,8 @@ async function testPattern() {
 
   const raw = m.read(sessionId, { stripAnsi: false, limit: 1, offset: 0 })
   check("strip_ansi=false 保留原始 ANSI", raw.output.includes("\u001b["), JSON.stringify(raw.output.slice(0, 40)))
+  const rest = m.read(sessionId, { pattern: "ERROR" })
+  check("显式分页不改变过滤游标", rest.matched === 23 && rest.output.startsWith("ERROR line 5\n"))
   m.kill(sessionId, true)
 }
 
@@ -124,6 +128,11 @@ async function testChineseAndRolling() {
   check("中文输出正常", all.output.includes("中文测试：你好世界"), all.output.slice(0, 80))
   check("5000 行全量读出", all.totalLines >= 5002, String(all.totalLines))
   check("尾部 marker 存在", all.output.includes("TAIL_MARKER"), all.output.slice(-60))
+  const first = m.read(sessionId)
+  const sample = m.read(sessionId, { offset: 200, limit: 3 })
+  const second = m.read(sessionId)
+  check("默认页连续，不跳过第 201 行", first.nextOffset === 200 && second.output.startsWith("line199\nline200\n"))
+  check("指定 offset 只偏移一次", sample.output === "line199\nline200\nline201")
   m.kill(sessionId, true)
 }
 
@@ -145,13 +154,66 @@ async function testTimeout() {
 async function testSessionRetention() {
   console.log("== 6. exit 后会话保留 ==")
   const m = new PtyManager()
-  const { sessionId } = await m.spawnPty("node", ["-e", "console.log('FINAL_OUTPUT')"], { title: "retain" })
+  const { sessionId } = await m.spawnPty("node", ["-e", "console.log('文'.repeat(1600) + 'FINAL_OUTPUT')"], {
+    title: "retain",
+    cols: 4096,
+  })
   await m.wait(sessionId, { timeout: 10_000 })
   check("exited 后仍可读", m.list().length === 1, JSON.stringify(m.list()))
+  const preview = await m.wait(sessionId, { pattern: "missing" })
+  check(
+    "诊断按字节保留中文日志尾部",
+    preview.truncated &&
+      Buffer.byteLength(preview.output) <= 4096 &&
+      preview.output.includes("FINAL_OUTPUT") &&
+      !preview.output.includes("�"),
+  )
+  const match = await m.wait(sessionId, { pattern: "FINAL_OUTPUT" })
+  check("超长行保留命中位置", match.reason === "matched" && match.output.includes("FINAL_OUTPUT"))
   const result = m.read(sessionId, { limit: 10 })
-  check("最终输出可读", result.output.includes("FINAL_OUTPUT"), result.output)
+  check("最终输出可读", result.output.includes("FINAL_OUTPUT") && Buffer.byteLength(result.output) > 4096)
   m.kill(sessionId, true)
   check("cleanup 后移除", m.list().length === 0)
+}
+
+// -- 测试 7: 等待输出不消费日志，滚动后两个游标仍然可用 -----------------
+async function testWaitPattern() {
+  console.log("== 7. 条件等待与滚动 ==")
+  const m = new PtyManager()
+  const { sessionId } = await m.spawnPty(
+    "node",
+    [
+      "-e",
+      `
+    console.log('\\x1b[32mLocal: 5174\\x1b[0m')
+    process.stdin.once('data', () => {
+      process.stdin.pause()
+      console.log('log\\n'.repeat(${PTY_MAX_BUFFER_LINES}) + 'Local: 5175')
+      process.stdout.write('FINAL')
+    })
+  `,
+    ],
+    { timeoutSeconds: 15 },
+  )
+  try {
+    const ready = await m.wait(sessionId, { pattern: "^Local:|failed", timeout: 3000 })
+    check("启动日志可命中且进程仍在运行", ready.reason === "matched" && ready.output === "Local: 5174" && !ready.exited)
+    const again = await m.wait(sessionId, { pattern: "Local:", timeout: 30 })
+    check("重复等待不命中旧行", again.reason === "timeout" && !again.ok)
+    check("命中和超时均不消费 read", m.read(sessionId).output.includes("Local: 5174"))
+    const next = m.wait(sessionId, { pattern: "Local:", timeout: 10000 })
+    m.write(sessionId, "go\r\n")
+    const changed = await next
+    check("滚动后收到下一次信号", changed.reason === "matched" && changed.output === "Local: 5175")
+    const last = await m.wait(sessionId, { pattern: "FINAL", timeout: 3000 })
+    check("无换行的末行在退出时命中", last.reason === "matched" && last.exited)
+    const tail = m.read(sessionId, { pattern: "Local:|FINAL" })
+    check("缓冲区滚动不阻塞续读并提示淘汰行数", tail.droppedLines > 0 && tail.output.includes("Local: 5175\nFINAL"))
+    const ended = await m.wait(sessionId, { pattern: "unseen" })
+    check("提前退出与匹配区分", ended.reason === "exited" && !ended.ok && ended.exitCode === 0)
+  } finally {
+    m.kill(sessionId, true)
+  }
 }
 
 // -- runner ----------------------------------------------------------------
@@ -162,6 +224,7 @@ await testPattern()
 await testChineseAndRolling()
 await testTimeout()
 await testSessionRetention()
+await testWaitPattern()
 
 console.log(`\n结果: ${passed} passed, ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)
