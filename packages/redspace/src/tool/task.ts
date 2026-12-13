@@ -35,6 +35,23 @@ import {
 } from "./task-runtime"
 import * as Log from "@redcode-ai/core/util/log"
 
+const DEFAULT_SUBAGENT_DEPTH = 1
+// 提示只用它判断能否建议派发。执行时仍从库里重读，再独立核实深度。
+export const canStartSubagent = Effect.fnUntraced(function* (
+  sessions: Pick<Session.Interface, "get">,
+  parent: Session.Info,
+  limit = DEFAULT_SUBAGENT_DEPTH,
+) {
+  if (limit === 0) return false
+  let current = parent
+  let depth = 0
+  while (current.parentID) {
+    if (++depth >= limit) return false
+    current = yield* sessions.get(current.parentID)
+  }
+  return true
+})
+
 export interface TaskPromptOps {
   cancel(sessionID: SessionID): Effect.Effect<void>
   resolvePromptParts(template: string): Effect.Effect<SessionPrompt.PromptInput["parts"]>
@@ -652,20 +669,11 @@ export const TaskTool = Tool.define(
 
       // 沿 parentID 链上溯算嵌套深度，超限直接拒绝——放在权限询问之前，别先弹窗再报错
       const parent = yield* sessions.get(ctx.sessionID)
-      {
-        let current = parent
-        let depth = 0
-        while (current.parentID) {
-          depth++
-          current = yield* sessions.get(current.parentID)
-        }
-        if (depth >= (cfg.subagent_depth ?? 1)) {
-          return yield* Effect.fail(
-            new Error(
-              `Subagent depth limit reached (${cfg.subagent_depth ?? 1}). Increase "subagent_depth" to allow nested subagents.`,
-            ),
-          )
-        }
+      const limit = cfg.subagent_depth ?? DEFAULT_SUBAGENT_DEPTH
+      if (!(yield* canStartSubagent(sessions, parent, limit))) {
+        return yield* Effect.fail(
+          new Error(`Subagent depth limit reached (${limit}). Increase "subagent_depth" to allow nested subagents.`),
+        )
       }
 
       if (isExplore && params.task_id !== undefined) {

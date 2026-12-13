@@ -60,17 +60,18 @@ import { Tool } from "@/tool/tool"
 import { Permission } from "@/permission"
 import { SessionStatus } from "./status"
 import { LLM } from "./llm"
+import { LLMRequestPrep } from "./llm/request"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Truncate } from "@/tool/truncate"
 import { Image } from "@/image/image"
 import { decodeDataUrl } from "@/util/data-url"
-import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Types } from "effect"
+import { Cause, Effect, Exit, Latch, Layer, Option, Scope, Context, Schema, Struct, Types } from "effect"
 import * as EffectLogger from "@redcode-ai/core/effect/logger"
 import { InstanceState } from "@/effect/instance-state"
 import { InstanceRef, IsolationBoundaryRef } from "@/effect/instance-ref"
 import { InstanceStore } from "@/project/instance-store"
 import { Worktree } from "@/worktree"
-import { TaskTool, type TaskPromptOps } from "@/tool/task"
+import { canStartSubagent, TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -154,6 +155,8 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 // check after one of these completes so native compaction doesn't double-fire on that
 // stale count; if the plugin's compression wasn't enough, the next real check catches it.
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
+const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
+const GUIDANCE_TOOLS = ["task", "goal_done", "companion_memory", "session_query", ...DCP_TOOLS]
 
 const log = Log.create({ service: "session.prompt" })
 // 261120 Red 伙伴 AGENTS 的用户覆盖文件：存在且非空时替代内置那份（仍是唯一一份）。
@@ -2483,18 +2486,16 @@ export const layer = Layer.effect(
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
           // injection-registry: work-rules
           if (!personalChat && stepSettings.session.parentID) system.push(WORK_RULES)
+          const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
+          // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
+          const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
           // 260929 Red 收窄到 step-3.x：铁律本是 step-3.7-flash 实测坑（无视 compress nudge
           // 不调用 compress）；step-5-preview 指令遵循已跟上，1M 窗口 + DCP 新线
           // （min 140k / max 220k）下不需要 MUST 级压迫，absoluteNudge 16k 收益档兜底。
           if (
             (model.providerID === "stepfun" || model.id.toLowerCase().includes("step")) &&
             !model.id.toLowerCase().includes("step-5") &&
-            sortedTools.compress &&
-            switches.compress !== false &&
-            !Permission.disabled(
-              ["compress"],
-              Permission.merge(agent.permission, stepSettings.session.permission ?? []),
-            ).has("compress")
+            visible.compress
           ) {
             // injection-registry: anchor-compress-step
             system.push(
@@ -2551,13 +2552,35 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 临时失败当成永久阻塞。推进语义不变（authorized progress 内继续干、干完独立活）。
           const activeGoal = yield* goal.get(sessionID)
           if (activeGoal?.status === "active") {
+            // 工具名为 goal_done，执行时另外检查 goal 权限。ask 仍可走正常确认。
+            const finish = visible.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
             // injection-registry: active-goal
             system.push(
-              `▸ ACTIVE GOAL (pinned by the user — keep working toward it; call goal_done when finished):
+              `▸ ACTIVE GOAL (pinned by the user — keep working toward it${finish ? "; call goal_done when finished" : ""}):
  <goal>${activeGoal.text}</goal>
  Keep working toward the active goal while authorized progress is possible. Report a blocker when it is established and requires user input, access, or an external change. Finish independent work that remains possible; resume when the blocking condition changes.`,
             )
           }
+          // 模型的读图能力和本轮可派发的任务是两件事。附件占位只记落盘路径，派发提示只在这里给。
+          const supportsImage = model.capabilities.input.image
+          const explore =
+            !supportsImage &&
+            visible.task &&
+            Permission.evaluate("task", "explore", rules).action !== "deny" &&
+            (yield* canStartSubagent(sessions, stepSettings.session, nativeConfig.subagent_depth).pipe(
+              Effect.catch(() => Effect.succeed(false)),
+            ))
+              ? yield* agents.get("explore")
+              : undefined
+          const guidance = supportsImage
+            ? "Read attached images directly."
+            : explore && explore.mode !== "primary"
+              ? "If needed and available, dispatch a multimodal subagent (task tool, `explore` agent) with the image's absolute path."
+              : "If image details are needed, ask for a description or suggest a model with image input."
+          // injection-registry: vision-capability
+          system.push(
+            `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
+          )
           // 260629 Red inject per-session canary marker for prompt-injection detection.
           // If it ever appears in model output, terminate the session.
           // 260722 Red reworded after a real false-positive: the old "Session marker: X" phrasing
@@ -2567,19 +2590,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // treating info-shaped text as info. Making the "never repeat this" instruction explicit
           // should cut false positives while making a genuine leak (repeated *despite* the explicit
           // instruction) a stronger signal, not a weaker one.
-          // 260802 Red inject current model's image capability so the model has a hard
-          // authoritative fact instead of relying on skill hints. When true, the model must
-          // not route user-attached images anywhere else — it can see them directly.
-          // 260807 哥哥拍板：本地 vision MCP 整体退役，识图统一走多模态子代理。本地
-          // minicpm 精度有上限、还要占显存和 Ollama 宿主内存；派子代理看一次图只要几分钱，
-          // 成本不构成理由。这条是权威事实，模型不该再去找任何 vision_* 工具。
-          // Stable per model: text only changes when the model changes (which busts prefix anyway).
-          // injection-registry: vision-capability
-          system.push(
-            `▸ VISION CAPABILITY (authoritative): current model image input support = ${
-              model.capabilities.input.image ? "true" : "false"
-            }. If true, you can see user-attached images directly — just look at them. If false, dispatch a multimodal subagent (task tool, \`explore\` agent) with the image's absolute path and have it read the file and describe what you need; there is no vision MCP tool — never look for one.`,
-          )
           const canaryToken = getCanary(sessionID)
           // injection-registry: canary-marker
           system.push(
@@ -2589,8 +2599,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           // 压缩提醒永远不会出现，说明就是每轮 ~87tok 的死文本。判据用工具表里的 DCP
           // 外置压缩/检索工具（与 native-context.ts 的退役名单同口径），不读配置——
           // 工具表才是插件是否实际生效的真信号，配置声明可能加载失败或被遮蔽。
-          const dcpToolNames = new Set(["compress", "compress-range", "compress-message", "dcp_read", "dcp_search"])
-          if (Object.keys(sortedTools).some((name) => dcpToolNames.has(name))) {
+          if (DCP_TOOLS.some((name) => visible[name])) {
             // injection-registry: dcp-metadata-tags
             system.push(
               `DCP metadata tags (` +
@@ -2643,9 +2652,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             yield* settleCommitment(ownership)
             const recalled = yield* companionContinuity({
               companions, sessions, session: stepSettings.session, history: msgs, user: lastUser,
-              rules: Permission.merge(agent.permission, stepSettings.session.permission ?? []),
-              diary: !!sortedTools.companion_memory && lastUser.tools?.companion_memory !== false,
-              historyTool: !!sortedTools.session_query && lastUser.tools?.session_query !== false,
+              rules,
+              diary: !!visible.companion_memory,
+              historyTool: !!visible.session_query,
             }).pipe(Effect.timeout("400 millis"), Effect.catch(() => Effect.succeed(undefined)))
             personalRecall = { userID: lastUser.id, text: recalled }
             const companionID = stepSettings.session.companionID

@@ -17,10 +17,10 @@ const MIN_CONTINUE_INTERVAL_MS = 30_000 // 260801 Red 距上次续跑至少 30s
 const DEFAULT_TOKEN_BUDGET = 200_000 // 260801 Red 未配置 goal_token_budget 时的默认预算
 
 const steering = (text: string) =>
-  `[自动续跑] 会话空闲，但你仍钉着目标：<goal>${text}</goal>。请继续推进这个目标；若已完成，调用 goal_done 结束；若目标有变，调用 goal_set 更新。`
+  `[自动续跑] 会话空闲，但你仍钉着目标：<goal>${text}</goal>。请继续推进。完成后报告结果，目标有变时说明变化。`
 
 const budgetFinish = (budget: number) =>
-  `[自动续跑] 目标 token 预算已用尽（${budget} tokens），goal 已标记 budget_limited。请总结当前进度与剩余工作，然后调用 goal_clear 或给用户一个收尾回复。`
+  `[自动续跑] 目标 token 预算已用尽（${budget} tokens），goal 已标记 budget_limited。请向用户总结当前进度与剩余工作。`
 
 export interface Interface {
   readonly maybeContinue: (sessionID: SessionID) => Effect.Effect<void>

@@ -69,8 +69,10 @@ it.live("parent steering records do not pause goal continuation; real user input
               }),
           }),
           Layer.mock(SessionPrompt.Service, {
-            prompt: () =>
+            prompt: (input) =>
               Effect.sync(() => {
+                expect(JSON.stringify(input.parts)).toContain("<goal>original goal</goal>")
+                expect(JSON.stringify(input.parts)).not.toMatch(/goal_(done|set|clear)/)
                 prompts++
                 const next = message("goal continuation")
                 messages.push(next)

@@ -163,7 +163,7 @@ export const prepare = Effect.fn("LLMRequestPrep.prepare")(function* (input: Pre
     },
   )
 
-  const tools = resolveTools(input)
+  const tools = resolveTools(input.tools, Permission.merge(input.agent.permission, input.permission ?? []), input.user.tools)
   if (
     input.model.providerID.includes("github-copilot") &&
     Object.keys(tools).length === 0 &&
@@ -251,12 +251,10 @@ export function codexTurnKey(input: {
     .digest("hex")
 }
 
-function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "permission" | "user">) {
-  const disabled = Permission.disabled(
-    Object.keys(input.tools),
-    Permission.merge(input.agent.permission, input.permission ?? []),
-  )
-  return Record.filter(input.tools, (_, k) => input.user.tools?.[k] !== false && !disabled.has(k))
+// 提示与最终出站共用本轮开关和权限过滤。这里不授予权限，具体操作仍由工具执行时核实。
+export function resolveTools(tools: Prepared["tools"], rules: Permission.Ruleset, switches: MessageV2.User["tools"]) {
+  const disabled = Permission.disabled(Object.keys(tools), rules)
+  return Record.filter(tools, (_, name) => switches?.[name] !== false && !disabled.has(name))
 }
 
 export function hasToolCalls(messages: ModelMessage[]): boolean {

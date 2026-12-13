@@ -255,6 +255,7 @@ const blockingProcessor = Layer.succeed(
 )
 
 function makePrompt(input?: {
+  enableGoalTools?: boolean
   processor?: "blocking"
   image?: Layer.Layer<Image.Service>
   filesystem?: Layer.Layer<AppFileSystem.Service>
@@ -296,7 +297,7 @@ function makePrompt(input?: {
     Layer.provide(Reference.defaultLayer),
     Layer.provide(Ripgrep.defaultLayer),
     Layer.provide(Format.defaultLayer),
-    Layer.provide(RuntimeFlags.layer({})),
+    Layer.provide(RuntimeFlags.layer({ enableGoalTools: input?.enableGoalTools ?? false })),
     Layer.provideMerge(todo),
     Layer.provideMerge(goal),
     Layer.provideMerge(question),
@@ -339,6 +340,7 @@ function makePrompt(input?: {
 }
 
 function makeHttp(input?: {
+  enableGoalTools?: boolean
   processor?: "blocking"
   image?: Layer.Layer<Image.Service>
   filesystem?: Layer.Layer<AppFileSystem.Service>
@@ -1856,6 +1858,112 @@ const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
 
+for (const enableGoalTools of [false, true]) {
+  const suite = testEffect(makeHttp({ enableGoalTools }))
+  suite.instance(`goal and image guidance follow the wire tools (goal tools: ${enableGoalTools})`, () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => {
+        const config = providerCfg(url)
+        const provider = config.provider.test
+        const vision = { ...provider.models["test-model"], id: "vision", attachment: true }
+        return {
+          ...config,
+          provider: {
+            test: {
+              ...provider,
+              models: {
+                ...provider.models,
+                vision: { ...vision, modalities: { input: ["text", "image"], output: ["text"] } },
+              },
+            },
+          },
+        }
+      })
+      const sessions = yield* Session.Service
+      const prompt = yield* SessionPrompt.Service
+      const goal = yield* Goal.Service
+      const send = Effect.fnUntraced(function* (row: Session.Info, tools?: Record<string, boolean>, image = false) {
+        yield* goal.set({ sessionID: row.id, text: "Inspect the logo" })
+        yield* llm.text("Received.")
+        yield* prompt.prompt({
+          sessionID: row.id,
+          model: image ? { ...ref, modelID: ModelID.make("vision") } : ref,
+          agent: "build",
+          tools,
+          parts: [
+            { type: "text", text: "Describe the shape." },
+            {
+              type: "file",
+              mime: "image/png",
+              filename: "logo.png",
+              url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
+            },
+          ],
+        })
+        const body = wireBody((yield* llm.hits).at(-1)!)
+        const system = String(body.messages[0].content)
+        const user = JSON.stringify(body.messages.at(-1))
+        const names = body.tools?.map((tool) => tool.function?.name) ?? []
+        expect(system).toContain("<goal>Inspect the logo</goal>")
+        expect(system).toContain(`image input support = ${image}`)
+        expect(user.includes("redcode-vision-")).toBe(!image)
+        expect(user).not.toContain("Dispatch a multimodal subagent")
+        return {
+          task: names.includes("task"),
+          goal: names.includes("goal_done"),
+          delegate: system.includes("multimodal subagent"),
+          finish: system.includes("call goal_done"),
+        }
+      })
+      const main = yield* sessions.create({ title: "Goal and vision" })
+      const child = yield* sessions.create({ title: "Child", parentID: main.id })
+      const allowed = { task: true, goal: enableGoalTools, delegate: true, finish: enableGoalTools }
+      const hidden = { task: false, goal: false, delegate: false, finish: false }
+      const disabled = { task: false, goal_done: false }
+      expect(yield* send(main)).toEqual(allowed)
+      expect(yield* send(main, disabled)).toEqual(hidden)
+      expect(yield* send(main, undefined, true)).toEqual({ ...allowed, delegate: false })
+      expect(yield* send(child, disabled)).toEqual(hidden)
+      expect(yield* send(child)).toEqual({ ...allowed, delegate: false }) // Default nesting limit.
+      const denied = yield* sessions.create({
+        title: "Denied",
+        permission: [
+          { permission: "task", pattern: "*", action: "deny" },
+          { permission: "goal_done", pattern: "*", action: "deny" },
+        ],
+      })
+      expect(yield* send(denied, { task: true, goal_done: true })).toEqual(hidden)
+      for (const action of ["deny", "ask"] as const) {
+        const scoped = yield* sessions.create({
+          title: action,
+          permission: [
+            { permission: "task", pattern: "explore", action },
+            { permission: "goal", pattern: "*", action },
+          ],
+        })
+        expect(yield* send(scoped)).toEqual(action === "ask" ? allowed : { ...allowed, delegate: false, finish: false })
+      }
+    }),
+  )
+}
+
+it.instance("an absent explore role cannot be used for an image even when task is present", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), agent: { explore: { disable: true } } }))
+    const chat = yield* (yield* Session.Service).create({ title: "Explore disabled" })
+    yield* llm.text("Received.")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      model: ref,
+      parts: [{ type: "text", text: "Can you see images?" }],
+    })
+    const body = wireBody((yield* llm.hits).at(-1)!)
+    expect(toolDescription(body, "task")).toBeDefined()
+    expect(body.messages[0].content).toContain("ask for a description")
+    expect(body.messages[0].content).not.toContain("multimodal subagent")
+  }),
+)
+
 for (const installed of [false, true])
   it.instance(`Step compression guidance follows the wire tool list (compress installed: ${installed})`, () =>
     Effect.gen(function* () {
@@ -1905,6 +2013,7 @@ for (const installed of [false, true])
         const body = wireBody((yield* llm.hits).at(-1)!)
         expect(toolDescription(body, "compress") === "Compress closed ranges").toBe(expectedTool)
         expect(JSON.stringify(body.messages).includes("▸ CONTEXT COMPRESSION (MUST follow")).toBe(expectedPrompt)
+        expect(JSON.stringify(body.messages).includes("DCP metadata tags (")).toBe(expectedTool)
       }
     }),
   )

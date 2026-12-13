@@ -1685,6 +1685,7 @@ describe("ProviderTransform.message - archive attachment placeholder", () => {
     expect(placeholder.type).toBe("text")
     expect(placeholder.text).toContain('"bundle.zip"')
     expect(placeholder.text).toContain("arc_abc.zip")
+    expect(placeholder.text).not.toContain("dispatch a subagent")
     expect(placeholder.text).not.toContain("file://")
     expect(placeholder.text.startsWith("ERROR: Cannot read")).toBe(true)
   })
@@ -1714,6 +1715,7 @@ describe("ProviderTransform.message - archive attachment placeholder", () => {
     expect(placeholder.type).toBe("text")
     expect(placeholder.text).toContain('"bundle.zip"')
     expect(placeholder.text).toContain("arc_abc.zip")
+    expect(placeholder.text).not.toContain("dispatch a subagent")
     expect(placeholder.text.startsWith("ERROR: Cannot read")).toBe(true)
   })
 

@@ -659,7 +659,7 @@ function unsupportedParts(msgs: ModelMessage[], model: Provider.Model): ModelMes
           const name = filename ? `"${filename}"` : "archive"
           return {
             type: "text" as const,
-            text: `ERROR: Cannot read ${name} (archive attachments are not sent inline). The file is on disk at ${archiveDiskPath(rawData)} — dispatch a subagent with shell access to list or extract it.`,
+            text: `ERROR: Cannot read ${name} (archive attachments are not sent inline). The file is on disk at ${archiveDiskPath(rawData)}. Listing or extracting it requires shell access.`,
           }
         }
         return part
@@ -671,10 +671,9 @@ function unsupportedParts(msgs: ModelMessage[], model: Provider.Model): ModelMes
       // 260808 Red：文案必须跟着"有没有落盘成功"走。原来无条件写 "…at the path below"
       // 再拼一个可能为空的 pathHint —— 落盘失败时就成了"让我读下面的路径"但下面什么都没有，
       // 模型只能自己去 prompt-history.jsonl 里刨 base64 手动解码（实测发生过，慢且脆）。
-      // 另：原文案是 "Use vision_analyze_image tool."，而 vision MCP 已于 96c7da9 整体退役，
-      // 指的是个不存在的工具；现统一指向多模态子代理，与 prompt.ts 的权威注入口径一致。
+      // 历史附件逐轮重放，避免在这里硬编码本轮可能不可用的任务工具。派发条件见 session/prompt.ts。
       const instruction = savedPath
-        ? `Dispatch a multimodal subagent (task tool, \`explore\` agent) and have it read this file: ${savedPath}`
+        ? `The file is on disk at ${savedPath}`
         : `Ask the user to re-send it as a file path, or switch to a model with ${modality} input — the attachment could not be written to disk, so there is no path to read.`
       return {
         type: "text" as const,
