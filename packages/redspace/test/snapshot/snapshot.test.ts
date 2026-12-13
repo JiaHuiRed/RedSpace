@@ -330,7 +330,7 @@ it.instance(
   { git: true },
 )
 
-it.instance.skip(
+it.instance(
   "unicode filenames modification and restore",
   Effect.gen(function* () {
     const tmp = yield* bootstrap()
@@ -349,6 +349,121 @@ it.instance.skip(
     yield* snapshot.revert([patch])
     expect(yield* readText(chineseFile)).toBe("original chinese")
     expect(yield* readText(cyrillicFile)).toBe("original cyrillic")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "finish and revert keep both sides of a renamed empty file",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const old = fwd(tmp.path, "empty-old.txt")
+    const next = fwd(tmp.path, "empty-new.txt")
+    yield* write(old, "")
+    const before = yield* snapshot.track()
+    yield* Effect.promise(() => fs.rename(old, next))
+    const { patch } = yield* snapshot.finish(before)
+    expect(patch!.files).toEqual([next, old])
+    yield* snapshot.revert([patch!])
+    expect(yield* readText(old)).toBe("")
+    expect(yield* exists(next)).toBe(false)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "snapshots retain whitespace and literal characters in paths",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const names = [" leading.txt", "folder/[ab].txt", "z trailing "]
+    if (process.platform === "win32") names.pop()
+    else names.push("tab\tand\nline.txt")
+    for (const name of names) yield* write(fwd(tmp.path, name), "original")
+    const before = yield* snapshot.track()
+    for (const name of names) yield* write(fwd(tmp.path, name), "changed")
+    const { hash, patch } = yield* snapshot.finish(before)
+    expect(patch!.files.sort()).toEqual(names.map((name) => fwd(tmp.path, name)).sort())
+    yield* snapshot.revert([patch!])
+    for (const name of names) expect(yield* readText(fwd(tmp.path, name))).toBe("original")
+    const diffs = yield* snapshot.diffFull(before!, hash!)
+    expect(diffs.map((d) => d.file).sort()).toEqual(names.sort())
+    for (const diff of diffs) expect(diff.patch).toContain("+changed")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "revert uses the first patch for a literal file without touching other paths",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    const file = fwd(tmp.path, "[ab].txt")
+    const other = fwd(tmp.path, "a.txt")
+    const outside = fwd(yield* scopedGitTmpdir(), "outside.txt")
+    yield* write(file, "one")
+    const first = yield* snapshot.track()
+    yield* write(file, "two")
+    const second = yield* snapshot.track()
+    yield* write(file, "three")
+    yield* write(other, "unrelated")
+    yield* write(outside, "outside")
+    yield* snapshot.revert([
+      { hash: first!, files: [file, outside] },
+      { hash: second!, files: [file] },
+    ])
+    expect(yield* readText(file)).toBe("one")
+    expect(yield* readText(other)).toBe("unrelated")
+    expect(yield* readText(outside)).toBe("outside")
+    yield* snapshot.checkoutFiles(second!, [file, outside])
+    expect(yield* readText(file)).toBe("two")
+    expect(yield* readText(other)).toBe("unrelated")
+    expect(yield* readText(outside)).toBe("outside")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "snapshot deletion leaves files behind a replaced parent symlink untouched",
+  withTrackedSnapshot(({ tmp, snapshot, before }) =>
+    Effect.gen(function* () {
+      const outside = yield* scopedGitTmpdir()
+      const target = fwd(outside, "file.txt")
+      const dir = fwd(tmp.path, "dir")
+      const file = fwd(dir, "file.txt")
+      const other = fwd(tmp.path, "other.txt")
+      yield* write(target, "outside")
+      yield* write(file, "new")
+      yield* write(other, "new")
+      const patch = yield* snapshot.patch(before)
+      yield* rm(dir)
+      yield* Effect.promise(() => fs.symlink(outside, dir, process.platform === "win32" ? "junction" : "dir"))
+      yield* snapshot.revert([patch])
+      expect(yield* exists(other)).toBe(false)
+      expect(yield* readText(target)).toBe("outside")
+      yield* snapshot.checkoutFiles(before, [file])
+      expect(yield* readText(target)).toBe("outside")
+      yield* snapshot.revert([{ hash: before, files: [dir] }])
+      expect(yield* exists(dir)).toBe(false)
+      expect(yield* readText(target)).toBe("outside")
+    }),
+  ),
+  { git: true },
+)
+
+it.instance(
+  "a missing tree is not proof that a file should be removed",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* snapshot.track()
+    const file = fwd(tmp.path, "a.txt")
+    const hash = "0000000000000000000000000000000000000000"
+    yield* snapshot.revert([{ hash, files: [file] }])
+    expect(yield* readText(file)).toBe(tmp.extra.aContent)
+    yield* snapshot.checkoutFiles(hash, [file])
+    expect(yield* readText(file)).toBe(tmp.extra.aContent)
   }),
   { git: true },
 )

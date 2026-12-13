@@ -49,6 +49,8 @@ const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
 const cfg = ["-c", "core.autocrlf=false", ...core]
 const quote = [...cfg, "-c", "core.quotepath=false"]
+const literal = [...core, "--literal-pathspecs"]
+const gitPath = (file: string) => path.sep === "\\" ? file.replaceAll("\\", "/") : file
 interface GitResult {
   readonly code: ChildProcessSpawner.ExitCode
   readonly text: string
@@ -193,7 +195,6 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
 
           const exists = (file: string) => fs.exists(file).pipe(Effect.orDie)
           const read = (file: string) => fs.readFileString(file).pipe(Effect.catch(() => Effect.succeed("")))
-          const remove = (file: string) => fs.remove(file).pipe(Effect.catch(() => Effect.void))
           const indexAvailable = Effect.fnUntraced(function* (op: string) {
             if (!(yield* exists(path.join(state.gitdir, "index.lock")))) return true
             log.warn("snapshot index is locked — skipping op, session continues without snapshot", {
@@ -394,21 +395,16 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
 
           /** 相对某棵 tree 的改动文件，已滤掉源仓 gitignore 命中的。**索引须已刷新。** */
           const diffCached = Effect.fnUntraced(function* (hash: string) {
+            // 按原路径回滚需要同时记录重命名前后的文件，且不能裁掉文件名里的空白。
             const result = yield* git(
-              [...quote, ...args(["diff", "--cached", "--no-ext-diff", "--name-only", hash, "--", "."])],
-              {
-                cwd: state.directory,
-              },
+              [...cfg, ...args(["diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "-z", hash, "--", "."])],
+              { cwd: state.directory },
             )
             if (result.code !== 0) {
               log.warn("failed to get diff", { hash, exitCode: result.code })
               return { hash, files: [] as string[] }
             }
-            const files = result.text
-              .trim()
-              .split("\n")
-              .map((x) => x.trim())
-              .filter(Boolean)
+            const files = result.text.split("\0").filter(Boolean)
 
             // Hide ignored-file removals from the user-facing patch output.
             const ignored = yield* ignore(files)
@@ -417,7 +413,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
               hash,
               files: files
                 .filter((item) => !ignored.has(item))
-                .map((x) => path.join(state.worktree, x).replaceAll("\\", "/")),
+                .map((x) => gitPath(path.join(state.worktree, x))),
             }
           })
 
@@ -508,40 +504,54 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
             )
           })
 
+          // 只按工作树内的字面路径恢复。多轮修改同一文件时，最早的快照优先。
+          const restoreOps = (patches: Patch[]) => {
+            const ops = new Map<string, { hash: string; file: string; rel: string }>()
+            for (const { hash, files } of patches) {
+              for (const file of files) {
+                const rel = gitPath(path.relative(state.worktree, file))
+                if (!rel || path.isAbsolute(rel) || rel === ".." || rel.startsWith("../") || ops.has(rel)) continue
+                ops.set(rel, { hash, file, rel })
+              }
+            }
+            return [...ops.values()]
+          }
+
+          // 父目录在快照后可能被换成链接。只核实父目录，末段若是链接仍可安全删除链接本身。
+          const remove = Effect.fnUntraced(
+            function* (rel: string) {
+              const root = yield* fs.realPath(state.worktree)
+              const file = path.join(root, rel)
+              const parent = path.dirname(file)
+              if (parent !== root && path.relative(parent, yield* fs.realPath(parent))) {
+                log.warn("snapshot parent changed, keeping file", { file })
+                return
+              }
+              yield* fs.remove(file)
+            },
+            Effect.catch(() => Effect.void),
+          )
+
+          const single = Effect.fnUntraced(function* (op: ReturnType<typeof restoreOps>[number]) {
+            const result = yield* git([...literal, ...args(["checkout", op.hash, "--", op.rel])], {
+              cwd: state.worktree,
+            })
+            if (result.code === 0) return
+            const tree = yield* git([...literal, ...args(["ls-tree", "--name-only", "-z", op.hash, "--", op.rel])], {
+              cwd: state.worktree,
+            })
+            // 快照已被清理、读取超时和 checkout 出错都不能证明文件原先不存在。
+            if (tree.code !== 0 || tree.text) {
+              log.warn("snapshot checkout failed, keeping file", { file: op.file, hash: op.hash })
+              return
+            }
+            yield* remove(op.rel)
+          })
+
           const revert = Effect.fnUntraced(function* (patches: Patch[]) {
             return yield* locked(
               Effect.gen(function* () {
-                const ops: { hash: string; file: string; rel: string }[] = []
-                const seen = new Set<string>()
-                for (const item of patches) {
-                  for (const file of item.files) {
-                    if (seen.has(file)) continue
-                    seen.add(file)
-                    ops.push({
-                      hash: item.hash,
-                      file,
-                      rel: path.relative(state.worktree, file).replaceAll("\\", "/"),
-                    })
-                  }
-                }
-
-                const single = Effect.fnUntraced(function* (op: (typeof ops)[number]) {
-                  log.info("reverting", { file: op.file, hash: op.hash })
-                  const result = yield* git([...core, ...args(["checkout", op.hash, "--", op.file])], {
-                    cwd: state.worktree,
-                  })
-                  if (result.code === 0) return
-                  const tree = yield* git([...core, ...args(["ls-tree", op.hash, "--", op.rel])], {
-                    cwd: state.worktree,
-                  })
-                  if (tree.code === 0 && tree.text.trim()) {
-                    log.info("file existed in snapshot but checkout failed, keeping", { file: op.file, hash: op.hash })
-                    return
-                  }
-                  log.info("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                  yield* remove(op.file)
-                })
-
+                const ops = restoreOps(patches)
                 const clash = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
 
                 for (let i = 0; i < ops.length;) {
@@ -564,7 +574,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                   }
 
                   const tree = yield* git(
-                    [...core, ...args(["ls-tree", "--name-only", first.hash, "--", ...run.map((item) => item.rel)])],
+                    [...literal, ...args(["ls-tree", "--name-only", "-z", first.hash, "--", ...run.map((item) => item.rel)])],
                     {
                       cwd: state.worktree,
                     },
@@ -582,18 +592,12 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                     continue
                   }
 
-                  const have = new Set(
-                    tree.text
-                      .trim()
-                      .split("\n")
-                      .map((item) => item.trim())
-                      .filter(Boolean),
-                  )
+                  const have = new Set(tree.text.split("\0").filter(Boolean))
                   const list = run.filter((item) => have.has(item.rel))
                   if (list.length) {
                     log.info("reverting", { hash: first.hash, files: list.length })
                     const result = yield* git(
-                      [...core, ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)])],
+                      [...literal, ...args(["checkout", first.hash, "--", ...list.map((item) => item.rel)])],
                       {
                         cwd: state.worktree,
                       },
@@ -613,8 +617,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
 
                   for (const op of run) {
                     if (have.has(op.rel)) continue
-                    log.info("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                    yield* remove(op.file)
+                    yield* remove(op.rel)
                   }
 
                   i = j
@@ -628,34 +631,16 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
           //   到目标分支的末态 tree。只动给定文件,不做全树 restore——工作区里用户
           //   改过的其他文件不受影响(note「只恢复消息对应的 patch,不做 git 级回滚」)。
           const checkoutFiles = Effect.fnUntraced(function* (hash: string, files: string[]) {
-            if (files.length === 0) return
+            const ops = restoreOps([{ hash, files }])
+            if (!ops.length) return
             return yield* locked(
               Effect.gen(function* () {
-                log.info("checkout files", { hash, files: files.length })
-                const result = yield* git([...core, ...args(["checkout", hash, "--", ...files])], {
+                const result = yield* git([...literal, ...args(["checkout", hash, "--", ...ops.map((op) => op.rel)])], {
                   cwd: state.worktree,
                 })
                 if (result.code === 0) return
-                log.info("batched checkout failed, falling back to per-file", {
-                  hash,
-                  files: files.length,
-                  stderr: result.stderr,
-                })
-                // git checkout <tree> -- <paths> 会在任一路径不在该 tree 时整体失败
-                // (该分支删过的文件):逐文件处理,不在末态 tree 的删除。
-                for (const file of files) {
-                  const rel = path.relative(state.worktree, file).replaceAll("\\", "/")
-                  const single = yield* git([...core, ...args(["checkout", hash, "--", file])], {
-                    cwd: state.worktree,
-                  })
-                  if (single.code === 0) continue
-                  const tree = yield* git([...core, ...args(["ls-tree", hash, "--", rel])], {
-                    cwd: state.worktree,
-                  })
-                  if (tree.code === 0 && tree.text.trim()) continue
-                  log.info("file did not exist in target tree, deleting", { file })
-                  yield* remove(file)
-                }
+                // 任一文件不存在会让整次 checkout 失败，逐个核实后再处理。
+                for (const op of ops) yield* single(op)
               }),
             )
           })
@@ -727,7 +712,8 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                 const load = Effect.fnUntraced(
                   function* (rows: Row[]) {
                     const refs = rows.flatMap((row) => {
-                      if (row.binary) return []
+                      // cat-file 的旧版协议按换行分隔请求，特殊路径单独走原来的 git show。
+                      if (row.binary || row.file.includes("\n")) return []
                       if (row.status === "added")
                         return [{ file: row.file, side: "after", ref: `${to}:${row.file}` } satisfies Ref]
                       if (row.status === "deleted") {
@@ -771,7 +757,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                 const status = new Map<string, "added" | "deleted" | "modified">()
 
                 const statuses = yield* git(
-                  [...quote, ...args(["diff", "--no-ext-diff", "--name-status", "--no-renames", from, to, "--", "."])],
+                  [...cfg, ...args(["diff", "--no-ext-diff", "--name-status", "--no-renames", "-z", from, to, "--", "."])],
                   { cwd: state.directory },
                 )
                 if (statuses.code !== 0) {
@@ -785,15 +771,16 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                   return yield* new DiffError({ from, to, exitCode: statuses.code, stderr: statuses.stderr })
                 }
 
-                for (const line of statuses.text.trim().split("\n")) {
-                  if (!line) continue
-                  const [code, file] = line.split("\t")
+                const fields = statuses.text.split("\0")
+                for (let i = 0; i + 1 < fields.length; i += 2) {
+                  const code = fields[i]
+                  const file = fields[i + 1]
                   if (!code || !file) continue
                   status.set(file, code.startsWith("A") ? "added" : code.startsWith("D") ? "deleted" : "modified")
                 }
 
                 const numstat = yield* git(
-                  [...quote, ...args(["diff", "--no-ext-diff", "--no-renames", "--numstat", from, to, "--", "."])],
+                  [...cfg, ...args(["diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", from, to, "--", "."])],
                   {
                     cwd: state.directory,
                   },
@@ -810,11 +797,11 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                 }
 
                 const rows = numstat.text
-                  .trim()
-                  .split("\n")
+                  .split("\0")
                   .filter(Boolean)
                   .flatMap((line) => {
-                    const [adds, dels, file] = line.split("\t")
+                    const [adds, dels, ...name] = line.split("\t")
+                    const file = name.join("\t")
                     if (!file) return []
                     const binary = adds === "-" && dels === "-"
                     const additions = binary ? 0 : parseInt(adds)
@@ -856,7 +843,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | AppProce
                   const text = yield* load(run)
 
                   for (const row of run) {
-                    const pair = text ? text.get(row.file) : yield* show(row)
+                    const pair = text && !row.file.includes("\n") ? text.get(row.file) : yield* show(row)
                     result.push({
                       file: row.file,
                       patch: !row.binary && pair ? patch(row.file, pair[0], pair[1]) : "",
