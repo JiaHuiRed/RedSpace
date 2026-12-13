@@ -119,8 +119,9 @@ const tokenTotal = (tokens: TokenAggregate) =>
  * 失败不缓存，下一次组件挂载或打开浮层会重试。
  */
 const PROVIDER_CATALOG_TTL_MS = 60_000
-type CatalogEntry = { promise: Promise<Provider[] | undefined>; at: number; settled: boolean }
-const providerCatalogs = new WeakMap<OpencodeClient, Map<string, CatalogEntry>>()
+type CatalogEntry = { promise: Promise<Provider[] | undefined>; expiresAt: number }
+type CatalogCache = { entries: Map<string, CatalogEntry>; nextExpiry: number }
+const providerCatalogs = new WeakMap<OpencodeClient, CatalogCache>()
 
 export function loadReaderProviders(
   client: OpencodeClient,
@@ -128,25 +129,39 @@ export function loadReaderProviders(
   force = false,
 ): Promise<Provider[] | undefined> {
   const key = pathKey(directory)
-  const cached = providerCatalogs.get(client) ?? new Map<string, CatalogEntry>()
-  providerCatalogs.set(client, cached)
-  const existing = cached.get(key)
-  if (!force && existing && (!existing.settled || Date.now() - existing.at < PROVIDER_CATALOG_TTL_MS)) {
-    return existing.promise
+  let cache = providerCatalogs.get(client)
+  if (!cache) {
+    cache = { entries: new Map(), nextExpiry: Infinity }
+    providerCatalogs.set(client, cache)
   }
-  const entry: CatalogEntry = { promise: Promise.resolve(undefined), at: Date.now(), settled: false }
-  entry.promise = Promise.resolve()
-    .then(() => client.config.providers({ directory }, { throwOnError: true }))
-    .then((result) => {
-      entry.settled = true
-      entry.at = Date.now()
-      return result.data?.providers
-    })
-    .catch(() => {
-      if (cached.get(key) === entry) cached.delete(key)
-      return undefined
-    })
-  cached.set(key, entry)
+  const now = Date.now()
+  const { entries } = cache
+  // 仅在首个目录到期后顺带清扫。尚在请求的条目始终可复用，完成后才开始计算 TTL。
+  if (now >= cache.nextExpiry) {
+    cache.nextExpiry = Infinity
+    for (const [path, item] of entries) {
+      if (item.expiresAt <= now) entries.delete(path)
+      else cache.nextExpiry = Math.min(cache.nextExpiry, item.expiresAt)
+    }
+  }
+  const existing = entries.get(key)
+  if (!force && existing) return existing.promise
+
+  const entry: CatalogEntry = {
+    expiresAt: Infinity,
+    promise: Promise.resolve()
+      .then(() => client.config.providers({ directory }, { throwOnError: true }))
+      .then((result) => {
+        entry.expiresAt = Date.now() + PROVIDER_CATALOG_TTL_MS
+        cache.nextExpiry = Math.min(cache.nextExpiry, entry.expiresAt)
+        return result.data?.providers
+      })
+      .catch(() => {
+        if (entries.get(key) === entry) entries.delete(key)
+        return undefined
+      }),
+  }
+  entries.set(key, entry)
   return entry.promise
 }
 

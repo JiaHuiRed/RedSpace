@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { AssistantMessage, Part, Provider, Session, ToolPart, UserMessage } from "@redcode-ai/sdk/v2/client"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
@@ -338,6 +338,45 @@ test("provider catalog is reused inside its TTL and failures are retried", async
   expect(await loadReaderProviders(failingClient, directory)).toBeUndefined()
   expect(await loadReaderProviders(failingClient, directory)).toBeUndefined()
   expect(failing).toBe(2)
+})
+
+test("expired catalogs do not return after loading another worktree and adjusting the clock", async () => {
+  using clock = spyOn(Date, "now").mockReturnValue(0)
+  let calls = 0
+  const client = {
+    config: { providers: async () => ({ data: { providers: [provider(++calls)] } }) },
+  } as unknown as OpencodeClient
+  const original = await loadReaderProviders(client, directory)
+  clock.mockReturnValue(30_000)
+  const recent = await loadReaderProviders(client, "D:/other")
+  clock.mockReturnValue(60_000)
+  expect(await loadReaderProviders(client, "D:/other")).toBe(recent)
+  // 校时回拨一秒，已过期的目录不能再次命中，刚读完的目录仍可复用。
+  clock.mockReturnValue(59_000)
+  expect(await loadReaderProviders(client, directory)).not.toBe(original)
+  expect(await loadReaderProviders(client, "D:/other")).toBe(recent)
+  clock.mockReturnValue(90_000)
+  expect(await loadReaderProviders(client, "D:/other")).not.toBe(recent)
+  expect(calls).toBe(4)
+})
+
+test("catalog cleanup keeps a slow read shared and a forced refresh supersedes its late failure", async () => {
+  using clock = spyOn(Date, "now").mockReturnValue(0)
+  const slow = Promise.withResolvers<never>()
+  let calls = 0
+  const client = {
+    config: { providers: async () => ++calls === 1 ? slow.promise : { data: { providers: [provider(calls)] } } },
+  } as unknown as OpencodeClient
+  const pending = loadReaderProviders(client, directory)
+  await loadReaderProviders(client, "D:/old")
+  clock.mockReturnValue(36_000_000)
+  await loadReaderProviders(client, "D:/new")
+  expect(loadReaderProviders(client, directory)).toBe(pending)
+  const changed = await loadReaderProviders(client, directory, true)
+  slow.reject(new Error("offline"))
+  expect(await pending).toBeUndefined()
+  expect(await loadReaderProviders(client, directory)).toBe(changed)
+  expect(calls).toBe(4)
 })
 
 test("turn cost keeps the recorded currencies separate and never guesses a missing model", () => {
