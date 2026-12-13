@@ -2,6 +2,15 @@ import { describe, expect, test } from "bun:test"
 import { mergeConfigText, parseConfig } from "../../../../script/merge-home-config"
 
 describe("mergeConfigText", () => {
+  test("the shipped template disables retired providers only when the user has no override", async () => {
+    const template = await Bun.file(new URL("../../../../seed/redcode.home.jsonc", import.meta.url)).text()
+    const defaults = mergeConfigText("{}", template)
+    expect(parseConfig(defaults).disabled_providers).toEqual(["opencode", "scnet-token-plan"])
+    expect(mergeConfigText(defaults, template)).toBe(defaults)
+    expect(parseConfig(mergeConfigText('{"disabled_providers":[]}', template)).disabled_providers).toEqual([])
+    expect(parseConfig(mergeConfigText("{}", template, { disabled_providers: [] }))).not.toHaveProperty("disabled_providers")
+  })
+
   test("adds missing keys without touching existing comments", () => {
     const raw = `{
   // keep this note

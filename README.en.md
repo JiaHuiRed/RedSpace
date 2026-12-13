@@ -5,7 +5,7 @@
 [![Version](https://badgen.net/badge/Version/1.1.8/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
-[![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
+[![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
 [![License](https://badgen.net/badge/License/MIT/grey)](LICENSE)
 
 RedSpace is an AI workspace for project work, with one backend and one configuration shared by the terminal and the desktop app. It does not lock you to a model vendor: connect your own API or run a local model.
@@ -19,11 +19,11 @@ RedSpace is an AI workspace for project work, with one backend and one configura
 
 Download `RedSpace-Setup-<version>-win-x64.exe` for the release you want from [Releases](https://github.com/JiaHuiRed/RedSpace/releases). After installing, open Settings → Providers to connect a model, then pick a project folder in Code. Soul and Chat companions can be set up later.
 
-User data lives in `%USERPROFILE%\.redcode`: configuration, Souls, skills, memory, and the session database. Keep API keys in your machine's `redcode.local.jsonc` and out of Git.
+The Windows release keeps configuration, Souls, skills, memory, and sessions in `%USERPROFILE%\.redspace`. Store keys locally in `redspace.local.jsonc`. Source builds use `%USERPROFILE%\.redcode` and `redcode.local.jsonc`. Keep keys out of Git and sync services.
 
 ### From source
 
-Source development on Windows 10 or 11 needs Git, Node.js 24, and Bun.
+Source development on Windows 10 or 11 needs Git, Node.js 24, and Bun 1.4.5. Windows build scripts check the version and build the application. Run `script/sync-home.bat` separately to update built-in resources in your development profile. Back up local edits to built-in files before syncing.
 
 ```bash
 git clone https://github.com/JiaHuiRed/RedSpace.git

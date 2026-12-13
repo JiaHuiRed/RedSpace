@@ -2,6 +2,7 @@ import { afterEach, expect } from "bun:test"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { Global } from "@redcode-ai/core/global"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { bootstrap as cliBootstrap } from "../../src/cli/bootstrap"
@@ -73,6 +74,17 @@ it.live("InstanceStore.provide runs InstanceBootstrap before effect", () =>
     yield* store.provide({ directory: tmp.directory }, Effect.succeed("ok"))
 
     expect(existsSync(tmp.marker)).toBe(true)
+  }),
+)
+
+it.live("opening a project does not copy its seed skills into the global profile", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped({ git: true })
+    const file = path.join("skill", "project-seed-only", "SKILL.md")
+    yield* Effect.promise(() => Bun.write(path.join(directory, "seed", file), "project-only"))
+    const store = yield* InstanceStore.Service
+    yield* store.provide({ directory }, Effect.void)
+    expect(existsSync(path.join(Global.Path.config, file))).toBe(false)
   }),
 )
 

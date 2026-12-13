@@ -1,5 +1,5 @@
 @echo off
-call "%~dp0..\..\script\sync-home.bat"
+call bun "%~dp0..\..\script\check-version-consistency.ts"
 if %errorlevel% neq 0 (
     pause
     exit /b %errorlevel%

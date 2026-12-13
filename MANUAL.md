@@ -2,7 +2,7 @@
 
 第一次使用，先[启动应用](#1-快速启动)，再[接入模型](#21-添加-ai-模型)。如果已有伙伴档案，见[导入 Chat 个人档案](#65-redspace-chat-个人档案)。
 
-手册中的 `~` 指当前用户的主目录。命令行支持 `redspace` 和兼容名 `redcode`；配置目录仍是 `~/.redcode/`。
+手册中的 `~` 指当前用户的主目录。命令行支持 `redspace` 和兼容名 `redcode`。下文路径示例默认采用源码环境的 `~/.redcode/`。正式 Windows 安装版使用 `~/.redspace/`，配置文件名为 `redspace.jsonc` 和 `redspace.local.jsonc`，项目目录也用 `.redspace/`。两套数据独立，安装和构建都不迁移个人文件。
 
 ---
 
@@ -26,7 +26,7 @@
 ### 前置要求
 
 - Windows 10/11（其他平台未经测试）
-- 安装版不需要开发环境；从源码运行需要 Git、Node.js 24 和 [Bun](https://bun.sh) 1.3.14
+- 安装版不需要开发环境；从源码运行需要 Git、Node.js 24 和 [Bun](https://bun.sh) 1.4.5
 
 ### 安装版
 
@@ -53,7 +53,7 @@ bun install
 
 需要独立的终端程序或桌面安装包时，从仓库根目录选择下面对应的一组命令。
 
-Windows 也可以双击 [TUI 构建脚本](packages/redspace/build.bat)或[桌面打包脚本](packages/desktop/build-and-package.bat)。两者都会先把 `seed/` 中的共享资源同步到 `~/.redcode/`（技能与命令按 seed 镜像覆盖同名文件，见 [9.1](#91-内置-skill)）；TUI 脚本还会跳过内嵌 Web UI。如果不希望同步本机配置，使用下面的命令。
+Windows 也可以双击 [TUI 构建脚本](packages/redspace/build.bat)或[桌面打包脚本](packages/desktop/build-and-package.bat)。两者都会先检查版本一致性，构建时不再镜像个人目录。TUI 脚本还会跳过内嵌 Web UI。
 
 ```bash
 # TUI：单文件 exe（Windows x64），可在没有 Bun 环境的机器上运行
@@ -73,15 +73,17 @@ TUI 的编译产物名为 `redcode.exe`。只复制这个文件时，后面的 C
 
 ### 启动后发生了什么
 
-第一次启动时，系统自动：
+正式安装版从安装目录读取随包技能，个人配置在 `~/.redspace/`。以下是源码环境和非独立安装的终端程序首次启动时的行为。
 
 1. 创建 `~/.redcode/` 目录（存放全局配置和记忆），以及 `souls/` 子目录（`memory/` 只作归档，不再写入）
 2. 补齐 `souls/karina.md`、`souls/yuqi.md` 与 `MEMORY.md` 的缺省模板——模板**编译时内嵌在二进制里**，已有文件与自定义正文不覆盖；旧 `Tsoul.md` / `Gsoul.md` 迁移时保留原文件与正文
-3. 从可找到的 `seed/skill/` 播种技能到 `~/.redcode/skill/`（只补不覆盖）。先查当前目录，再查可执行文件上一级的 `seed/skill/`；单独复制 exe 不保证附带这些文件，缺失时会记录警告，技能也可自行安装
+3. 在运行中的 RedSpace 源码仓库根目录启动时可从仓库 `seed/skill/` 补齐缺少的技能。终端也会查找可执行文件上一级的 `seed/skill/`。已有同名目录保留原样。普通项目内的 `seed/skill/` 不会复制到个人目录，项目技能仍放在项目配置目录里。
 4. 加载配置、MCP 服务器与 skill 技能
 5. 启动 TUI/GUI 界面
 
-`seed/command/` 里的 slash 命令不会在启动时自动装载。要从 seed 同步内置技能与命令，跑 `script/sync-home.bat`：它把 13 个内置技能目录和 12 个命令镜像覆盖到 `~/.redcode/`（seed 是唯一权威），同时合并配置模板并同步脚本；自建技能与私有命令不受影响。它也会覆盖你对同名内置技能或命令的本地修改，改它们请去 `seed/` 改。
+更新开发环境里的内置资源，请单独运行 `script/sync-home.bat`。它会补充缺少的配置键，镜像 13 个内置技能和 12 个命令，同步 SQLite 工具和脚本。启动时不会自动装入 `seed/command/`。
+
+**同步前备份对同名内置文件的修改。** 同步会覆盖同名内置资源，清理上次清单里已退役的名称，并镜像脚本目录。只在个人目录创建、未被内置清单接管的技能和命令会保留。只想更新脚本可用 `script/sync-home-scripts.bat`。
 
 界面打开后，如果还没有可用模型，按 [2.1 添加 AI 模型](#21-添加-ai-模型) 配好再发第一条消息。
 
@@ -235,7 +237,7 @@ MCP（Model Context Protocol）让 AI 按需要接入外部工具。
 | **markitdown** | 二进制文档转 Markdown：`.docx`/`.xlsx`/`.pptx`/`.pdf` 等 read 读不了的文件用它提取文本 | —          |
 | **fff**        | 高性能文件查找/grep（`fff_find_files`/`fff_grep`/`fff_multi_grep`）                    | —          |
 
-SQLite 结构化查询使用原生工具 `sqlite_query`，不是 MCP 服务器；源码构建时由同步脚本把 `seed/tool/sqlite.ts` 播种到 `~/.redcode/tool/`。
+SQLite 结构化查询使用原生工具 `sqlite_query`。在源码环境中，运行 `script/sync-home.bat` 才会把 `seed/tool/sqlite.ts` 同步到 `~/.redcode/tool/`。
 
 ### 4.3 网络与视觉
 
@@ -391,7 +393,7 @@ TUI 与 GUI 连接同一个后端、使用同一个本机数据目录时，读�
 - 旧 AGENTS、技能和机制文件仅保留为来源或可读资料；旧渠道 token、设备密钥、网关认证、绝对路径和运行任务不被激活。导入时还会从同一 OpenClaw 身份的 JSONL 中提取可识别的用户/伙伴文本，保存为带来源信息的派生资料供按需检索；原始 JSONL 不会还原为可继续的完整旧会话，工具载荷也不导入。轨迹、梦境、心跳和 cron 调度仍未接入。导入成功不等于完整旧运行时迁移完成。
 - Chat 不因全局 Code 自动分享配置而被自动公开；显式分享仍沿用现有功能。个人档案与来源文件不应加入项目代码仓库。
 
-当前 CLI 主名 `redspace`，`redcode` 与 `~/.redcode/` 路径保留用于兼容既有安装。
+当前 CLI 主名为 `redspace`，兼容名 `redcode` 仍可用。源码环境使用 `~/.redcode/`，正式安装版使用 `~/.redspace/`。
 
 ---
 
@@ -618,7 +620,7 @@ Skill 是扩展 AI 行为的机制——本质上是注入给 AI 的指令文件
 | **security-audit**           | 面向代码库、API、CLI 与服务的安全审查和漏洞排查，按请求强度分级执行      | "安全审计""漏洞审查""渗透测试" |
 | **visual-prototype**         | 先做可编辑的 HTML 视觉原型，再按稿实现                                   | "做个 HTML""开个网页""照这份 HTML 做" |
 
-上表中的技能随仓库分发，完整文件在 [seed/skill/](seed/skill/)，seed 是唯一权威。首次启动找到种子目录时，程序会把缺少的技能复制到 `~/.redcode/skill/`；`script/sync-home.bat` 会进一步按 seed 镜像覆盖同名技能目录（包括删除 seed 里已删的文件）。要改这些内置技能，改 `seed/` 下的文件再同步，不要直接改 home 副本。
+上表是源码仓库的[内置技能](seed/skill/)清单。首次补齐和手动同步的区别见[启动后发生了什么](#启动后发生了什么)。正式安装版目前随包提供 memory 和 frontend-design。
 
 下面这些只存在于维护者本机的 `~/.redcode/skill/`，**不在仓库里**，克隆的人不会有——举例说明个人库可以怎么扩展（**不是全量清单**，个人库随维护者习惯持续增删）：
 

@@ -5,7 +5,7 @@
 [![版本](https://badgen.net/badge/版本/1.1.8/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
-[![Bun](https://badgen.net/badge/Bun/1.3.x/fb6e19)](https://bun.sh)
+[![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
 [![许可证](https://badgen.net/badge/许可证/MIT/grey)](LICENSE)
 
 RedSpace 是一个面向项目工作的 AI 工作区，终端和桌面共用同一套后端和配置。它不绑定模型服务：接自己的云端 API，或者跑本地模型。
@@ -19,11 +19,11 @@ RedSpace 是一个面向项目工作的 AI 工作区，终端和桌面共用同�
 
 到 [Releases](https://github.com/JiaHuiRed/RedSpace/releases) 下载对应版本的 `RedSpace-Setup-<版本>-win-x64.exe`。安装后打开「设置 → 提供商」接入模型，再在 Code 里选项目文件夹。Soul 和 Chat 伙伴都可以以后再配。
 
-用户数据保存在 `%USERPROFILE%\.redcode`：配置、Soul、技能、记忆和会话库都在这里。API 密钥放本机的 `redcode.local.jsonc`，不要提交或同步。
+正式安装版的配置、Soul、技能、记忆和会话库保存在 `%USERPROFILE%\.redspace`。API 密钥放在本机的 `redspace.local.jsonc`。源码环境沿用 `%USERPROFILE%\.redcode` 与 `redcode.local.jsonc`。两个目录独立，密钥不要提交或同步。
 
 ### 从源码启动
 
-Windows 10/11 的开发环境需要 Git、Node.js 24 和 Bun。
+Windows 10/11 的开发环境需要 Git、Node.js 24 和 Bun 1.4.5。Windows 构建脚本只做版本核验和构建。要更新个人目录里的内置资源，先阅读[同步说明](MANUAL.md#启动后发生了什么)。
 
 ```bash
 git clone https://github.com/JiaHuiRed/RedSpace.git

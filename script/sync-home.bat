@@ -1,5 +1,5 @@
 @echo off
-rem Shared home sync: called by packages/redspace/build.bat and packages/desktop/build-and-package.bat
+rem Explicit home sync. Building or packaging does not run this script.
 rem Now only syncs community/shared files. Personal files (souls/memory/MEMORY.md) live in ~/.redcode/
 rem and come from the user's private redcode-private repo.
 rem 260805 source dir renamed .opencode -> seed: it was never loaded as project config
@@ -17,11 +17,11 @@ call bun run script/merge-home-config.ts
 if errorlevel 1 exit /b 1
 
 rem global skills: 261208 authority splits by name. The 13 built-in skills moved to this
-rem repo's seed (the private repo no longer tracks them), so for those names home is a build
+rem repo's seed (the private repo no longer tracks them), so for those names home is a sync
 rem artifact: mirror every seed skill directory over its home counterpart, including files
 rem deleted from seed. Skills that live only in home (bump-version, config-edit, new-project,
 rem officecli, redgd, run-redcode, technical-documentation) are untouched. Edit a built-in
-rem skill in seed and run this script; editing the home copy loses on the next build.
+rem skill in seed and run this script; editing the home copy loses on the next sync.
 if not exist "%USERPROFILE%\.redcode\skill" mkdir "%USERPROFILE%\.redcode\skill" >nul 2>&1
 if errorlevel 1 exit /b 1
 if exist "seed\skill" (

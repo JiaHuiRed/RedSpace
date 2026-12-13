@@ -103,11 +103,10 @@
     // 已移除/下沉：chrome-devtools（绝对路径，见本地层，日常用 WebQA 需要时手动开）、
     // github（261024 退役：读侧走原生 github 工具 packages/redspace/src/tool/github.ts，写侧用 gh 命令行）。
   },
-  // 保留空数组不删键：merge-home-config 是 deepMergeUserWins，删掉会被当"缺键"补回来。
+  // 退役的提供商不再自动发现。已有个人配置（包括显式空数组）仍优先。
   // opencode（260917 到期）：免费层按客户端指纹 403，接入=冒充官方客户端，不做；
   // 显式禁用防 models.dev 自动发现复活。
- "disabled_providers": ["opencode", "scnet-token-plan"],
-  "disabled_providers": ["opencode"],
+  "disabled_providers": ["opencode", "scnet-token-plan"],
   // small_model 与 provider.ollama 在本地层（按各机显存挑）；放这里会被 merge-home-config 当"缺键"补回。
   // 261010 Red 原生压缩替代 DCP compress；颜色预警不执行旧 prune。
   "compaction": {

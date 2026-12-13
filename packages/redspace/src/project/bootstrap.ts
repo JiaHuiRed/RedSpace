@@ -83,59 +83,28 @@ export const layer = Layer.effect(
             if (content) yield* fs.writeFileString(dest, content)
           }).pipe(Effect.catchCause(Effect.logWarning)),
         )
-        // 260613 Red Seed skills from .opencode/skill/ to ~/.redcode/skill/ (skip existing)
-        // 260805 Red 改整目录递归拷贝 + 逐个 skill 隔离错误：原先非递归 readdir 把
-        // references/ 子目录当文件读，抛错被外层 catchCause 整段吞掉，字母序排在
-        // red-scribe 之后的 skill 全部不播种（实测 13 个只落 7 个，静默无提示）。
+        // 只有运行中的 RedSpace 源码仓库或可执行文件随附的技能能补到个人目录。
+        // 普通工作区的扩展由项目配置发现，不能因打开工程就影响其他项目。
         yield* Effect.gen(function* () {
-          // 260805 源目录 .opencode -> seed（本仓的暂存/种子目录改名，见 script/sync-home.bat）
-          //
-          // 260828 cc 原来只试 `ctx.directory/seed/skill` —— 那是**当前项目目录**，不是安装目录。
-          // 在 RedCode 仓库之外启动时这个路径必然不存在，于是直接 `return`，全局 skill 一个都不播，
-          // 而且**一声不响**。同一类病见底本修正七（读盘 vs 内联）。
-          //
-          // 现在按候选顺序找，并且找不到时打一条 warning 而不是静默早退。注意真正的长期修法是把
-          // seed/skill 随发布包一起发（今天只有 script/sync-home.bat 在**构建机**上拷过去），
-          // 那是构建系统的事，这里先把「失败可见」拿到手。
-          const destSkillDir = path.join(redcodeHome, "skill")
-          const candidates = [
-            path.join(ctx.directory, "seed", "skill"),
-            // 编译产物：<dist>/bin/redcode.exe -> <dist>/seed/skill
-            path.join(path.dirname(process.execPath), "..", "seed", "skill"),
-          ]
-          let srcSkillDir: string | undefined
-          for (const candidate of candidates) {
-            if (yield* fs.existsSafe(candidate)) {
-              srcSkillDir = candidate
-              break
-            }
-          }
-          if (!srcSkillDir) {
-            const destExists = yield* fs.existsSafe(destSkillDir)
-            // 目标目录已经有东西（构建机上 sync-home.bat 拷过）就不用吵
-            if (!destExists)
-              yield* Effect.logWarning(`skill seeding skipped: no seed/skill found (tried ${candidates.join(", ")})`)
+          const dest = path.join(redcodeHome, "skill")
+          const modulePath = path.relative(ctx.directory, import.meta.dirname)
+          const source = path.join(ctx.directory, "seed", "skill")
+          const adjacent = path.resolve(path.dirname(process.execPath), "../seed/skill")
+          const ownCheckout = modulePath === path.join("packages", "redspace", "src", "project") ||
+            modulePath === path.join("packages", "redspace", "dist", "node")
+          const root = ownCheckout && (yield* fs.isDir(source)) ? source : adjacent
+          if (!(yield* fs.isDir(root))) {
+            if (!(yield* fs.existsSafe(dest))) yield* Effect.logWarning("skill seeding skipped: no bundled seed/skill")
             return
           }
-          yield* fs.ensureDir(destSkillDir)
-          const entries = yield* Effect.tryPromise(() =>
-            import("fs/promises").then((fsp) => fsp.readdir(srcSkillDir, { withFileTypes: true })),
-          )
-          yield* Effect.forEach(
-            entries.filter((entry) => entry.isDirectory()),
-            (entry) =>
-              Effect.gen(function* () {
-                const destDir = path.join(destSkillDir, entry.name)
-                const exists = yield* fs.existsSafe(destDir)
-                if (exists) return
-                yield* Effect.tryPromise(() =>
-                  import("fs/promises").then((fsp) =>
-                    fsp.cp(path.join(srcSkillDir, entry.name), destDir, { recursive: true }),
-                  ),
-                )
-              }).pipe(Effect.catchCause(Effect.logWarning)),
-            { discard: true },
-          )
+          yield* fs.ensureDir(dest)
+          const entries = yield* fs.readDirectoryEntries(root)
+          for (const entry of entries) {
+            if (entry.type !== "directory") continue
+            const target = path.join(dest, entry.name)
+            if (yield* fs.existsSafe(target)) continue
+            yield* fs.copy(path.join(root, entry.name), target).pipe(Effect.catchCause(Effect.logWarning))
+          }
         }).pipe(Effect.catchCause(Effect.logWarning))
       }
       // 260611 Red project-level .redcode/ auto-init with empty MEMORY.md
