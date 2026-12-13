@@ -440,7 +440,7 @@ describe("session HttpApi", () => {
               ids.push(row.id)
             }
             // Both page boundaries split the same timestamp. Exercise the opaque cursors returned by the API.
-            const sorted = [ids[0], ...ids.slice(1, -1).sort(), ids.at(-1)]
+            const sorted = ids.slice(0, 1).concat(ids.slice(1, -1).sort(), ids.slice(-1))
             const expected = order === "asc" ? sorted : sorted.toReversed()
             const route = messages ? `/api/session/${owner.id}/message` : "/api/session"
             const initial = messages ? `order=${order}` : `order=${order}&search=match`
