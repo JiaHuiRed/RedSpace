@@ -1,32 +1,15 @@
-import type { TuiPlugin } from "@redcode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
-import { SessionSwitcherDialog } from "./dialog"
-
-const id = "internal:session-switcher"
-
-const tui: TuiPlugin = async (api) => {
-  api.keymap.registerLayer({
-    priority: 1000,
-    commands: [
-      {
-        name: "session.list",
-        title: "Switch session",
-        category: "Session",
-        namespace: "palette",
-        suggested: () => api.state.session.count() > 0,
-        slashName: "sessions",
-        slashAliases: ["resume", "continue"],
-        run() {
-          api.ui.dialog.replace(() => <SessionSwitcherDialog />)
-        },
-      },
-    ],
-  })
-}
+import { DialogSessionList } from "../../component/dialog-session-list"
 
 const plugin: InternalTuiPlugin = {
-  id,
-  tui,
+  id: "internal:session-switcher",
+  async tui(api) {
+    api.slots.register<{ session_switcher: {} }>({
+      slots: {
+        session_switcher: () => <DialogSessionList preview />,
+      },
+    })
+  },
 }
 
 export default plugin

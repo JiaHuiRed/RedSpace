@@ -1,5 +1,5 @@
-import { useDialog } from "@tui/ui/dialog"
-import { DialogSelect } from "@tui/ui/dialog-select"
+import { useDialog, type DialogContext } from "@tui/ui/dialog"
+import { DialogSelect, type DialogSelectRef } from "@tui/ui/dialog-select"
 import { useRoute } from "@tui/context/route"
 import { useSync } from "@tui/context/sync"
 import { createMemo, createResource, createSignal, onMount, type JSX } from "solid-js"
@@ -19,8 +19,28 @@ import { DialogSessionDeleteFailed } from "./dialog-session-delete-failed"
 import { WorkspaceLabel } from "./workspace-label"
 import { useCommandShortcut } from "../keymap"
 import { sessionsForMode } from "../companion"
+import { Slot } from "../plugin/slots"
+import { SessionPreviewPane } from "../feature-plugins/session/preview-pane"
+import { relativeTime } from "../feature-plugins/session/util"
 
-export function DialogSessionList() {
+export function sessionListCommand(dialog: DialogContext, suggested: boolean) {
+  return {
+    name: "session.list",
+    title: "切换会话",
+    category: "Session",
+    suggested,
+    slashName: "sessions",
+    slashAliases: ["resume", "continue"],
+    run: () =>
+      dialog.replace(() => (
+        <Slot name="session_switcher" mode="single_winner">
+          <DialogSessionList />
+        </Slot>
+      )),
+  }
+}
+
+export function DialogSessionList(props: { preview?: boolean }) {
   const dialog = useDialog()
   const route = useRoute()
   const sync = useSync()
@@ -45,18 +65,27 @@ export function DialogSessionList() {
   )
 
   const currentSessionID = createMemo(() => (route.data.type === "session" ? route.data.sessionID : undefined))
-  const companionID = createMemo(() =>
-    route.data.type === "home"
-      ? route.data.companionID
-      : route.data.type === "session"
-        ? sync.session.get(route.data.sessionID)?.companionID
-        : undefined,
-  )
-  const sessions = createMemo(() => sessionsForMode(searchResults() ?? sync.data.session, companionID()))
+  const owner = createMemo<{ companionID?: string } | undefined>(() => {
+    if (route.data.type === "home") return route.data
+    if (route.data.type !== "session") return {}
+    const current = sync.session.get(route.data.sessionID)
+    if (current?.mode === "chat" && !current.companionID) return
+    return current
+  })
+  const companionID = () => owner()?.companionID
+  // 全局查询也按当前模式和伙伴筛选。身份未到达时不能把会话当成 Code 提前预览。
+  const roots = (rows: typeof sync.data.session) =>
+    owner() ? sessionsForMode(rows, companionID()).filter((row) => row.parentID === undefined) : []
+  const browsing = createMemo(() => roots(sync.data.session))
+  const sessions = createMemo(() => {
+    const result = searchResults()
+    return result ? roots(result) : browsing()
+  })
+  const sessionMap = createMemo(() => new Map(sessions().map((row) => [row.id, row])))
 
   function recover(session: NonNullable<ReturnType<typeof sessions>[number]>) {
     const workspace = project.workspace.get(session.workspaceID!)
-    const list = () => dialog.replace(() => <DialogSessionList />)
+    const list = () => dialog.replace(() => <DialogSessionList preview={props.preview} />)
     const warp = async (selection: WorkspaceSelection) => {
       const workspaceID = await (async () => {
         if (selection.type === "none") return null
@@ -136,14 +165,11 @@ export function DialogSessionList() {
   }
 
   function orderByRecency(sessionsList: NonNullable<ReturnType<typeof sessions>>) {
-    return sessionsList
-      .filter((x) => x.parentID === undefined)
-      .toSorted((a, b) => b.time.updated - a.time.updated)
-      .map((x) => x.id)
+    return sessionsList.toSorted((a, b) => b.time.updated - a.time.updated).map((x) => x.id)
   }
 
   const browseOrder = createMemo<string[]>((previous) => {
-    const current = new Set(orderByRecency(sessionsForMode(sync.data.session, companionID())))
+    const current = new Set(orderByRecency(browsing()))
     const retained = previous.filter((id) => current.delete(id))
     return [...retained, ...current]
   }, [])
@@ -161,26 +187,22 @@ export function DialogSessionList() {
 
   const options = createMemo(() => {
     const today = new Date().toDateString()
-    const sessionMap = new Map(
-      sessions()
-        .filter((x) => x.parentID === undefined)
-        .map((x) => [x.id, x]),
-    )
+    const rows = sessionMap()
+    const displayOrder = searchResults() ? orderByRecency(sessions()) : browseOrder()
 
-    const searchResult = searchResults()
-    const displayOrder = searchResult ? orderByRecency(searchResult) : browseOrder()
-
-    const pinned = local.session.pinned().filter((id) => sessionMap.has(id))
+    const pinned = local.session.pinned().filter((id) => rows.has(id))
     const pinnedSet = new Set(pinned)
     const slotByID = new Map<string, number>(local.session.slots().map((id, i) => [id, i + 1]))
 
     function buildOption(id: string, category: string) {
-      const x = sessionMap.get(id)
+      const x = rows.get(id)
       if (!x) return undefined
       const workspace = x.workspaceID ? project.workspace.get(x.workspaceID) : undefined
 
       let footer: JSX.Element | string = ""
-      if (Flag.REDCODE_EXPERIMENTAL_WORKSPACES) {
+      if (props.preview) {
+        footer = relativeTime(x.time.updated)
+      } else if (Flag.REDCODE_EXPERIMENTAL_WORKSPACES) {
         if (x.workspaceID) {
           footer = workspace ? (
             <WorkspaceLabel
@@ -206,7 +228,11 @@ export function DialogSessionList() {
           ? () => <text fg={theme.accent}>{slot}</text>
           : undefined
       return {
-        title: isDeleting ? `Press ${deleteHint()} again to confirm` : x.title,
+        title: isDeleting
+          ? `再次按 ${deleteHint()} 确认删除`
+          : props.preview && workspace?.type === "worktree"
+            ? `⎇ ${x.title}`
+            : x.title,
         bg: isDeleting ? theme.error : undefined,
         value: x.id,
         category,
@@ -218,7 +244,7 @@ export function DialogSessionList() {
     const remaining = displayOrder
       .filter((id) => !pinnedSet.has(id))
       .map((id) => {
-        const x = sessionMap.get(id)
+        const x = rows.get(id)
         if (!x) return undefined
         const label = new Date(x.time.updated).toDateString()
         return buildOption(id, label === today ? "Today" : label)
@@ -229,12 +255,17 @@ export function DialogSessionList() {
   })
 
   onMount(() => {
-    dialog.setSize("large")
+    dialog.setSize(props.preview ? "xlarge" : "large")
   })
 
-  return (
+  let select: DialogSelectRef<string> | undefined
+  const list = (
     <DialogSelect
-      title={companionID() ? `Chat · ${local.companion.label(companionID())} · 会话` : "Code · 会话"}
+      ref={(value) => (select = value)}
+      selectedKey={(option) => option.value}
+      title={
+        !owner() ? "会话" : companionID() ? `Chat · ${local.companion.label(companionID())} · 会话` : "Code · 会话"
+      }
       options={options()}
       skipFilter={true}
       current={currentSessionID()}
@@ -262,26 +293,12 @@ export function DialogSessionList() {
           title: "删除",
           onTrigger: async (option) => {
             if (toDelete() === option.value) {
-              const session = sessions().find((item) => item.id === option.value)
+              const session = sessionMap().get(option.value)
               const status = session?.workspaceID ? project.workspace.status(session.workspaceID) : undefined
 
               try {
-                const result = await sdk.client.session.delete({
-                  sessionID: option.value,
-                })
-                if (result.error) {
-                  if (session?.workspaceID) {
-                    recover(session)
-                  } else {
-                    toast.show({
-                      variant: "error",
-                      title: "删除会话失败",
-                      message: errorMessage(result.error),
-                    })
-                  }
-                  setToDelete(undefined)
-                  return
-                }
+                const result = await sdk.client.session.delete({ sessionID: option.value })
+                if (result.error) throw result.error
               } catch (err) {
                 if (session?.workspaceID) {
                   recover(session)
@@ -315,6 +332,18 @@ export function DialogSessionList() {
       ]}
       footerHints={quickSwitchFooterHints()}
     />
+  )
+  if (!props.preview) return list
+  return (
+    <box flexDirection="row" width="100%">
+      <box flexBasis={68} flexShrink={0}>
+        {list}
+      </box>
+      <box width={1} flexShrink={0} border={["left"]} borderColor={theme.borderSubtle} />
+      <box flexGrow={1} flexShrink={1} flexDirection="column">
+        <SessionPreviewPane session={sessionMap().get(select?.selected?.value ?? "")} />
+      </box>
+    </box>
   )
 }
 

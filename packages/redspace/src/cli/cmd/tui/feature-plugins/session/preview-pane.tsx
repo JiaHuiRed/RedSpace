@@ -1,4 +1,4 @@
-import { createResource, Show, createMemo, createSignal, onMount, type Accessor, type JSX } from "solid-js"
+import { createResource, Show, createMemo, createSignal, createEffect, type JSX } from "solid-js"
 import { TextAttributes, type RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { debounce, leadingAndTrailing } from "@solid-primitives/scheduled"
@@ -12,14 +12,7 @@ import { extractMessageMarkdown, extractMessageText, formatDiffSummary, relative
 
 type WithParts = { info: Message; parts: Part[] }
 
-type Sdk = ReturnType<typeof useSDK>
 type Sync = ReturnType<typeof useSync>
-
-const messageCache = new Map<string, Promise<WithParts[]>>()
-
-function cacheKey(sessionID: string, version: number) {
-  return `${sessionID}:${version}`
-}
 
 function hydrateFromSync(sync: Sync, sessionID: string): WithParts[] | undefined {
   const infos = sync.data.message[sessionID]
@@ -27,96 +20,61 @@ function hydrateFromSync(sync: Sync, sessionID: string): WithParts[] | undefined
   return infos.map((info) => ({ info, parts: sync.data.part[info.id] ?? [] }))
 }
 
-function loadMessages(sdk: Sdk, sessionID: string, version: number): Promise<WithParts[]> {
-  const key = cacheKey(sessionID, version)
-  const cached = messageCache.get(key)
-  if (cached) return cached
-
-  const promise = sdk.client.session
-    .messages({ sessionID, limit: 50 })
-    .then((res) => {
-      if (res.error) messageCache.delete(key)
-      return (res.data as WithParts[] | undefined) ?? []
-    })
-    .catch(() => {
-      messageCache.delete(key)
-      return [] as WithParts[]
-    })
-  messageCache.set(key, promise)
-  return promise
-}
-
-export function prefetchPreviews(sdk: Sdk, sync: Sync, sessionIDs: readonly string[]) {
-  for (const id of sessionIDs) {
-    const version = sync.data.session.find((session) => session.id === id)?.time.updated ?? 0
-    if (!hydrateFromSync(sync, id)) loadMessages(sdk, id, version).catch(() => {})
-  }
-}
-
-export function createLeadingTrailingSignal<T>(initial: T, ms: number): [Accessor<T>, (v: T) => void, (v: T) => void] {
-  const [get, set] = createSignal(initial)
-  const setNow = (v: T) => set(() => v)
-  const schedule = leadingAndTrailing(debounce, setNow, ms)
-  return [get, setNow, schedule]
-}
-
-export function SessionPreviewPane(props: {
-  sessionID: Accessor<string | undefined>
-  session?: Accessor<SdkSession | undefined>
-}) {
+export function SessionPreviewPane(props: { session?: SdkSession }) {
   const { theme } = useTheme()
   const sdk = useSDK()
   const sync = useSync()
   const dimensions = useTerminalDimensions()
-
   const maxHeight = createMemo(() => Math.max(8, Math.floor(dimensions().height / 2) - 4))
-  const session = createMemo(() => {
-    const provided = props.session?.()
-    if (provided) return provided
-    const id = props.sessionID()
-    if (!id) return undefined
-    return sync.data.session.find((s) => s.id === id)
+  const session = createMemo(() => props.session)
+  const [focus, setFocus] = createSignal<string>()
+  const follow = leadingAndTrailing(debounce, (id: string) => setFocus(id), 150)
+  createEffect(() => {
+    const id = session()?.id
+    if (id) follow(id)
   })
 
   const status = createMemo(() => {
-    const id = props.sessionID()
+    const id = session()?.id
     if (!id) return undefined
     return sync.data.session_status?.[id]?.type
   })
 
-  onMount(() => {
-    const top = sync.data.session
-      .filter((s) => s.parentID === undefined)
-      .slice()
-      .sort((a, b) => b.time.updated - a.time.updated)
-      .slice(0, 5)
-      .map((s) => s.id)
-    prefetchPreviews(sdk, sync, top)
-  })
-
   const syncedMessages = createMemo(() => {
-    const id = props.sessionID()
+    const id = session()?.id
     if (!id) return undefined
     return hydrateFromSync(sync, id)
   })
 
   const syncedDiff = createMemo(() => {
-    const id = props.sessionID()
+    const id = session()?.id
     if (!id) return undefined
     const diff = sync.data.session_diff[id]
     return diff && diff.length > 0 ? (diff as SnapshotFileDiff[]) : undefined
   })
 
+  // 不预取未选中的会话。返回同一行时复用本次弹窗读到的最新版本，关闭即释放。
+  const cache = new Map<string, { version: number; messages: WithParts[] }>()
   const [fetchedMessages] = createResource(
     () => {
-      const id = props.sessionID()
-      if (!id || syncedMessages()) return undefined
-      return { sessionID: id, version: session()?.time.updated ?? 0 }
+      const row = session()
+      if (!row || row.id !== focus() || syncedMessages()) return
+      return { sessionID: row.id, version: row.time.updated }
     },
-    async (input) => loadMessages(sdk, input.sessionID, input.version),
+    async ({ sessionID, version }) => {
+      const hit = cache.get(sessionID)
+      if (hit?.version === version) return hit.messages
+      const result = await sdk.client.session.messages({ sessionID, limit: 50 }).catch(() => undefined)
+      if (!result?.data) return []
+      if (session()?.id === sessionID && session()?.time.updated === version) {
+        cache.set(sessionID, { version, messages: result.data })
+      }
+      return result.data
+    },
   )
 
-  const messages = createMemo(() => syncedMessages() ?? fetchedMessages() ?? [])
+  const loading = createMemo(() => !syncedMessages() && (session()?.id !== focus() || fetchedMessages.loading))
+  const messages = createMemo(() => syncedMessages() ?? (loading() ? [] : fetchedMessages() ?? []))
   const diff = createMemo(() => syncedDiff() ?? [])
 
   const diffSummary = createMemo(() => {
@@ -145,8 +103,6 @@ export function SessionPreviewPane(props: {
       : sorted.findLast((item) => messageRole(item) === "assistant")
     return { user, assistant }
   })
-
-  const loading = createMemo(() => fetchedMessages.loading && !exchange())
 
   const statusLabel = createMemo(() => {
     const s = status()

@@ -48,7 +48,7 @@ import { DialogThemeList } from "@tui/component/dialog-theme-list"
 import { DialogHelp } from "./ui/dialog-help"
 import { DialogAgent } from "@tui/component/dialog-agent"
 import { DialogBackground } from "@tui/component/dialog-background"
-import { DialogSessionList } from "@tui/component/dialog-session-list"
+import { sessionListCommand } from "@tui/component/dialog-session-list"
 import { DialogConsoleOrg } from "@tui/component/dialog-console-org"
 import { ThemeProvider, useTheme } from "@tui/context/theme"
 import { Home } from "@tui/routes/home"
@@ -617,17 +617,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
           dialog.replace(() => <DialogBackground />)
         },
       },
-      {
-        name: "session.list",
-        title: "切换会话",
-        category: "Session",
-        suggested: sync.data.session.length > 0,
-        slashName: "sessions",
-        slashAliases: ["resume", "continue"],
-        run: () => {
-          dialog.replace(() => <DialogSessionList />)
-        },
-      },
+      sessionListCommand(dialog, sync.data.session.length > 0),
       {
         name: "session.new",
         title: "新建会话",

@@ -377,7 +377,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       return filtered()
     },
     get selected() {
-      return filtered()[store.selected]
+      return selected()
     },
   }
   props.ref?.(ref)
