@@ -15,7 +15,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   border: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: inherit;
   padding: 6px;
   border-radius: var(--v2-radius-card);
@@ -127,7 +127,7 @@
   border-radius: var(--v2-radius-control);
   border: 1px solid var(--v2-border-border-muted);
   color: inherit;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   width: 100%;
   box-sizing: border-box;
   resize: vertical;

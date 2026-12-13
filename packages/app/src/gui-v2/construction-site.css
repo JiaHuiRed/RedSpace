@@ -10,7 +10,7 @@
   padding: 16px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 .gui-v2-construction-empty p { margin: 6px 0 0; color: var(--v2-text-text-muted); }
 .gui-v2-construction-files,
@@ -31,7 +31,7 @@
 }
 .gui-v2-construction-view button[aria-pressed="true"],
 .gui-v2-construction-files button[aria-pressed="true"] {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   border-color: var(--v2-border-border-focus);
 }
 .gui-v2-construction-view span { margin-inline-start: auto; color: var(--v2-text-text-muted); }

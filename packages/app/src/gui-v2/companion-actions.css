@@ -78,7 +78,7 @@
   padding: 14px;
   gap: 10px;
   color: var(--v2-text-text-base);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   overscroll-behavior: contain;
 }
 
@@ -115,7 +115,7 @@
   gap: 5px;
 }
 .gui-v2-companion-edit button {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   border: 1px solid var(--v2-border-border-muted);
 }
 .gui-v2-companion-edit button[type="submit"]:enabled {

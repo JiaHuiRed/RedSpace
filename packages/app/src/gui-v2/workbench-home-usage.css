@@ -110,7 +110,7 @@
 }
 
 .workbench-home-icon-button:hover {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: var(--v2-text-text-base);
 }
 
@@ -137,7 +137,7 @@
 .workbench-home-usage-skeleton span {
   height: 16px;
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   animation: workbench-home-pulse 1.6s ease-in-out infinite;
 }
 
@@ -389,7 +389,7 @@
 }
 
 .workbench-home-usage-compact:hover {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 
 .workbench-home-usage-compact b {

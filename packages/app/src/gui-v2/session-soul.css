@@ -20,7 +20,7 @@
   padding: 3px 10px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-ui);
@@ -65,7 +65,7 @@
   height: 18px;
   overflow: hidden;
   border-radius: 50%;
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: var(--v2-text-text-muted);
   font-size: var(--v2-type-meta);
   font-weight: 600;

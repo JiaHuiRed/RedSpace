@@ -16,7 +16,7 @@
   max-width: 100%;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   box-shadow: var(--v2-elevation-raised);
 }
 
@@ -94,7 +94,7 @@
   padding: 42px 8px 8px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
   transform-origin: 20px 16px;

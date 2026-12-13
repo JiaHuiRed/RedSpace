@@ -25,14 +25,14 @@
   padding: 12px 15px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
-  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 91%, var(--v2-background-bg-base));
+  background: color-mix(in srgb, var(--v2-surface-panel) 91%, var(--v2-background-bg-base));
   box-shadow: var(--v2-elevation-raised);
   transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease, background-color 160ms ease;
 }
 
 .gui-v2-companion-recents-cards .gui-v2-item[data-session-id] .gui-v2-row-link:is(:hover, :focus-visible) {
   border-color: var(--v2-border-border-focus);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   box-shadow: var(--v2-elevation-floating);
 }
 

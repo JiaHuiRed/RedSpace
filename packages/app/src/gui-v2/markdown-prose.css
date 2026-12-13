@@ -3,7 +3,7 @@
 /* One V2 typography surface for Markdown in transcripts and file previews. */
 .gui-v2-markdown-prose {
   --text-strong: var(--v2-text-text-base);
-  --color-background-stronger: var(--v2-background-bg-layer-01);
+  --color-background-stronger: var(--v2-surface-panel);
 }
 
 .gui-v2-markdown-prose [data-component="markdown"] {
@@ -150,7 +150,7 @@
   margin: 10px 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   overflow-x: auto;
 }
 
@@ -176,7 +176,7 @@
   padding: 3px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: var(--v2-text-text-muted);
   cursor: pointer;
   opacity: 0;
@@ -240,11 +240,11 @@
 .gui-v2-file-preview-body [data-component="markdown"] [align="center"] { text-align: center; }
 
 .gui-v2-file-preview-body [data-component="markdown"] thead {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 
 .gui-v2-file-preview-body [data-component="markdown"] tbody tr:nth-child(even) {
-  background: color-mix(in srgb, var(--v2-background-bg-layer-02) 55%, transparent);
+  background: color-mix(in srgb, var(--v2-surface-inset) 55%, transparent);
 }
 
 .gui-v2-file-preview-body [data-component="markdown"] tbody tr:last-child td {

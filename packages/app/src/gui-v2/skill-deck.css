@@ -26,7 +26,7 @@
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-popover);
   box-shadow: var(--v2-elevation-floating);
   overflow-y: auto;
 }
@@ -37,7 +37,7 @@
   padding: 4px 9px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -67,8 +67,8 @@
 
 .gui-v2-skill-deck-filter[aria-pressed="true"] {
   border-color: var(--v2-border-border-focus);
-  background: var(--v2-background-bg-layer-03);
-  color: var(--v2-text-text-strong);
+  background: var(--v2-surface-active);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-skill-deck-loaded,
@@ -93,7 +93,7 @@
   padding: 7px 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-row);
 }
 
 .gui-v2-skill-deck-copy {
@@ -108,7 +108,7 @@
   text-overflow: ellipsis;
   font-size: var(--v2-type-secondary);
   font-weight: 600;
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-skill-deck-copy p {
@@ -134,7 +134,7 @@
   padding: 2px 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-meta);
@@ -147,12 +147,12 @@
 
 .gui-v2-skill-deck-insert {
   border-color: var(--v2-border-border-focus);
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-skill-deck-star:hover,
 .gui-v2-skill-deck-insert:hover:not(:disabled) {
-  background: var(--v2-background-bg-layer-03);
+  background: var(--v2-surface-active);
 }
 
 .gui-v2-skill-deck-insert:disabled {

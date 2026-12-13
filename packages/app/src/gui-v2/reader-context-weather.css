@@ -17,7 +17,7 @@
 
 .reader-weather-brief {
   --usage-ink: var(--v2-text-text-base);
-  --usage-soft: color-mix(in srgb, var(--usage-ink) 83%, var(--v2-background-bg-layer-02));
+  --usage-soft: color-mix(in srgb, var(--usage-ink) 83%, var(--v2-surface-inset));
   --usage-plot: color-mix(in srgb, var(--v2-theme-accent) 73%, var(--usage-ink));
   --usage-grid: color-mix(in srgb, var(--usage-ink) 15%, transparent);
   display: grid;
@@ -28,8 +28,8 @@
   background:
     radial-gradient(ellipse at 92% 12%, color-mix(in srgb, var(--v2-theme-accent) 24%, transparent), transparent 73%),
     linear-gradient(154deg,
-      color-mix(in srgb, var(--v2-theme-accent) 10%, var(--v2-background-bg-layer-01)),
-      color-mix(in srgb, var(--v2-theme-accent) 25%, var(--v2-background-bg-layer-02)));
+      color-mix(in srgb, var(--v2-theme-accent) 10%, var(--v2-surface-panel)),
+      color-mix(in srgb, var(--v2-theme-accent) 25%, var(--v2-surface-inset)));
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--v2-theme-accent) 27%, transparent),
     0 10px 24px -16px color-mix(in srgb, var(--v2-theme-accent) 45%, transparent);

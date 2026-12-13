@@ -126,7 +126,7 @@
   align-content: start;
   padding: 8px;
   overflow: hidden;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-muted);
 }
 

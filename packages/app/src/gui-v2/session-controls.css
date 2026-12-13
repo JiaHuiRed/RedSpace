@@ -48,7 +48,7 @@
   padding: 10px 12px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 
 .session-controls-head {
@@ -108,7 +108,7 @@
 .session-controls-pattern {
   padding: 1px 6px;
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
   color: var(--v2-text-text-muted);
   font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);

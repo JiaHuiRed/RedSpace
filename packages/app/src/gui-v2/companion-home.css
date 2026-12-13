@@ -19,7 +19,7 @@
   background:
     radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--house-cool) 17%, transparent), transparent 56%),
     radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--house-warm) 18%, transparent), transparent 61%),
-    var(--v2-background-bg-layer-01);
+    var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-raised);
 }

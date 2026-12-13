@@ -19,7 +19,7 @@
   overflow: hidden;
   border: 1px solid var(--v2-border-border-base, rgba(127, 127, 127, 0.3));
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01, var(--v2-background-bg-base, #fff));
+  background: var(--v2-surface-panel, var(--v2-background-bg-base, #fff));
   box-shadow: var(--v2-elevation-floating, 0 18px 48px rgba(0, 0, 0, 0.28));
   outline: none;
 }
@@ -136,7 +136,7 @@
 .gui-v2-release-media {
   flex: 1 1 45%;
   min-width: 0;
-  background: var(--v2-background-bg-layer-02, var(--v2-background-bg-base, #f5f5f5));
+  background: var(--v2-surface-inset);
 }
 
 .gui-v2-release-media img,

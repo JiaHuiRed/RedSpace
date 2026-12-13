@@ -6,7 +6,7 @@
 .gui-v2-settings :is(.reminder-form, .reminder-list) {
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 .gui-v2-settings-model-group {
   overflow: hidden;
@@ -18,7 +18,7 @@
   gap: 12px;
   padding: 11px 16px;
   border-bottom: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 .gui-v2-settings-model-group h3 {
   display: flex;
@@ -62,7 +62,7 @@
   gap: 12px;
   min-height: 44px;
   padding: 9px 16px;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   font-size: var(--v2-type-secondary);
   overflow-wrap: anywhere;
   cursor: pointer;
@@ -71,7 +71,7 @@
   grid-column: 1 / -1;
 }
 .gui-v2-settings-check:hover {
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 .gui-v2-settings .gui-v2-settings-check input[type="checkbox"] {
   appearance: none;

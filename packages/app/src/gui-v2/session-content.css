@@ -14,7 +14,7 @@
   padding: 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: 50%;
-  background: var(--v2-workbench-brand-wash, var(--v2-background-bg-layer-02));
+  background: var(--v2-workbench-brand-wash, var(--v2-surface-inset));
   color: var(--v2-workbench-brand, var(--v2-text-text-base));
   font-size: var(--v2-type-meta);
   font-weight: 600;

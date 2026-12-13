@@ -14,7 +14,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
 }
 
 .gui-v2-servers-row + .gui-v2-servers-row {
@@ -124,7 +124,7 @@
   padding: 14px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
 }
 
 .gui-v2-servers-form h3 {

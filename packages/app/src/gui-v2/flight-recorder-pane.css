@@ -11,7 +11,7 @@
 .gui-v2-flight-recorder-body {
   --rec-card: var(--v2-background-bg-base);
   --rec-line: var(--v2-border-border-base);
-  --rec-soft: var(--v2-background-bg-layer-01);
+  --rec-soft: var(--v2-surface-panel);
   --rec-muted: var(--v2-text-text-muted);
   --rec-steps: light-dark(#a64257, #ed97a9);
   --rec-requests: light-dark(#257369, #78c7b5);
@@ -46,7 +46,7 @@
   :is(.text-text-weak, .text-text-weaker) { color: var(--rec-muted); }
   :is(.text-text-base, .text-text-strong) { color: var(--v2-text-text-base); }
   .border-border-base { border-color: var(--rec-line); }
-  .bg-surface-weak { background: var(--v2-background-bg-layer-02); }
+  .bg-surface-weak { background: var(--v2-surface-inset); }
   .bg-surface-base { background: var(--rec-card); }
 
   button, input, summary { font: inherit; color: inherit; }
@@ -251,4 +251,4 @@
 }
 .recorder-select [role="listbox"] { max-height: 220px; overflow: auto; padding: 0; margin: 0; list-style: none; }
 .recorder-select [role="option"] { display: flex; align-items: center; gap: 8px; padding: 5px 8px; cursor: pointer; overflow-wrap: anywhere; }
-.recorder-select [role="option"][data-highlighted] { background: var(--v2-background-bg-layer-02); border-radius: var(--v2-radius-badge); }
+.recorder-select [role="option"][data-highlighted] { background: var(--v2-surface-inset); border-radius: var(--v2-radius-badge); }

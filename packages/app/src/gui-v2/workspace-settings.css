@@ -43,7 +43,7 @@
 }
 .gui-v2-scheme-strip button[aria-pressed="true"] {
   border-color: var(--v2-border-border-base);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
 }
 .gui-v2-scheme-strip button:focus-visible {
@@ -71,7 +71,7 @@
   padding: 0;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-overlay);
 }
@@ -219,7 +219,7 @@
   padding: 5px 8px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background-color: var(--v2-background-bg-layer-01);
+  background-color: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -255,7 +255,7 @@
   padding: 6px 9px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-ui);
@@ -579,7 +579,7 @@
   gap: 16px;
   min-height: 48px;
   padding: 10px 15px;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 
 .gui-v2-settings-row + .gui-v2-settings-row {
@@ -645,7 +645,7 @@
   gap: 8px;
   min-height: 48px;
   padding: 10px 15px;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   cursor: pointer;
   list-style: none;
 }
@@ -751,7 +751,7 @@
 .gui-v2-settings-button[data-tone="primary"] {
   border-color: transparent;
   background: var(--v2-text-text-base);
-  color: var(--v2-background-bg-layer-01);
+  color: var(--v2-surface-panel);
   font-weight: 600;
 }
 
@@ -775,7 +775,7 @@
   padding: 4px 8px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: inherit;
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -790,7 +790,7 @@
   border: 1px solid var(--v2-border-border-base);
   border-bottom-width: 2px;
   border-radius: var(--v2-radius-badge);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   font-family: ui-monospace, monospace;
   font-size: var(--v2-type-meta);
 }
@@ -900,7 +900,7 @@
   padding: 26px 18px 18px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   transition:
     transform 180ms ease,
     box-shadow 180ms ease,
@@ -1051,7 +1051,7 @@
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-muted);
 }
 
@@ -1111,7 +1111,7 @@
   padding: 9px 12px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-ui);
@@ -1148,7 +1148,7 @@
   padding: 5px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -1212,7 +1212,7 @@
   background:
     linear-gradient(var(--settings-sample-accent), var(--settings-sample-accent)) 5px 6px / 4px 4px no-repeat,
     repeating-linear-gradient(180deg, var(--v2-border-border-base) 0 2px, transparent 2px 7px) 5px 17px / calc(100% - 10px) 20px no-repeat,
-    var(--v2-background-bg-layer-02);
+    var(--v2-surface-inset);
 }
 
 .gui-v2-theme-sample b {
@@ -1221,7 +1221,7 @@
   background:
     linear-gradient(var(--v2-border-border-base), var(--v2-border-border-base)) 6px 7px / 60% 3px no-repeat,
     linear-gradient(var(--v2-border-border-muted), var(--v2-border-border-muted)) 6px 15px / 44% 2px no-repeat,
-    var(--v2-background-bg-layer-01);
+    var(--v2-surface-panel);
 }
 
 .gui-v2-theme-sample em {
@@ -1288,7 +1288,7 @@
   cursor: default;
 }
 .gui-v2-settings select option {
-  background-color: var(--v2-background-bg-layer-01);
+  background-color: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
 }
 
@@ -1303,7 +1303,7 @@
   margin: 0;
   border: 1px solid var(--v2-border-border-strong);
   border-radius: var(--v2-radius-badge);
-  background-color: var(--v2-background-bg-layer-01);
+  background-color: var(--v2-surface-panel);
   background-position: center;
   background-repeat: no-repeat;
   background-size: 12px 12px;
@@ -1349,7 +1349,7 @@
   width: 14px;
   height: 14px;
   margin-top: -5px;
-  border: 2px solid var(--v2-background-bg-layer-01);
+  border: 2px solid var(--v2-surface-panel);
   border-radius: 50%;
   corner-shape: round;
   background: var(--v2-background-bg-accent);
@@ -1363,7 +1363,7 @@
 .gui-v2-settings input[type="range"]::-moz-range-thumb {
   width: 10px;
   height: 10px;
-  border: 2px solid var(--v2-background-bg-layer-01);
+  border: 2px solid var(--v2-surface-panel);
   border-radius: 50%;
   background: var(--v2-background-bg-accent);
 }
@@ -1443,7 +1443,7 @@
    padding: 4px;
    border: 1px solid var(--v2-border-border-base);
    border-radius: var(--v2-radius-card);
-   background: var(--v2-background-bg-layer-02);
+   background: var(--v2-surface-popover);
    color: var(--v2-text-text-base);
    box-shadow: var(--v2-elevation-floating);
    font: inherit;

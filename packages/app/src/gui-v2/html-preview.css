@@ -9,7 +9,7 @@
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 
 .gui-v2-htmlpreview-head {
@@ -28,7 +28,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-bottom: 0;
   border-radius: var(--v2-radius-control) var(--v2-radius-control) 0 0;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 .gui-v2-htmlpreview-tab h2 {
   min-width: 0;

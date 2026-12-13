@@ -19,7 +19,7 @@
   min-height: 0;
   padding: 16px 12px 16px 16px;
   border-right: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-popover);
 }
 
 [data-component="project-panel-shell"][data-sidebar] [data-component="project-panel"] {
@@ -78,7 +78,7 @@
   overflow: hidden;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 
 [data-component="project-panel-shell"][data-embedded] {
@@ -754,7 +754,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   --text-strong: var(--v2-text-text-base);
   --text-weak: var(--v2-text-text-muted);
   --surface-base: var(--v2-background-bg-base);
-  --surface-raised-stronger-non-alpha: var(--v2-background-bg-layer-01);
+  --surface-raised-stronger-non-alpha: var(--v2-surface-panel);
   --border-base: var(--v2-border-border-base);
   --radius-md: 5px;
   --font-family-sans: system-ui, sans-serif;
@@ -792,7 +792,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   place-items: center;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: var(--v2-text-text-muted);
   cursor: pointer;
 }
@@ -818,7 +818,7 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
   margin: 4px 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
   color: var(--v2-text-text-base);
   font-size: var(--v2-type-secondary);
 }

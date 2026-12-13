@@ -17,7 +17,7 @@
   padding: 4px 8px;
   border: 0;
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -48,7 +48,7 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
   padding: 7px 9px;
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: inherit;
   font: inherit;
 }
@@ -64,7 +64,7 @@
   padding: 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-row);
   cursor: grab;
   content-visibility: auto;
   contain-intrinsic-size: auto 110px;
@@ -101,7 +101,7 @@
   max-height: 125px;
   margin: 7px auto;
   object-fit: contain;
-  border-radius: 5px;
+  border-radius: var(--v2-radius-badge);
 }
 .island-clipboard-panel .island-clipboard-source {
   display: block;
@@ -138,7 +138,7 @@
   position: fixed;
   z-index: 80;
   border: 1px solid var(--v2-border-border-base);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
   font-size: var(--v2-type-secondary);
@@ -155,7 +155,7 @@
   padding: 12px 18px;
   border: 1px solid var(--v2-border-border-focus);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   box-shadow: var(--v2-elevation-floating);
   white-space: nowrap;
   font-size: var(--v2-type-secondary);

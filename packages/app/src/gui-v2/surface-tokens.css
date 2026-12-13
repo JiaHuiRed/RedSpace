@@ -1,0 +1,58 @@
+/* Solid surfaces must cover whatever scrolls beneath them. Nested cards and
+   rows can share a translucent fill without changing their solid defaults. */
+:root {
+  --v2-surface-panel: var(--v2-background-bg-layer-01);
+  --v2-surface-inset: var(--v2-background-bg-layer-02);
+  --v2-surface-popover: var(--v2-background-bg-layer-02);
+  --v2-surface-active: var(--v2-background-bg-layer-03);
+  --v2-surface-card: var(--v2-glass-inset, var(--v2-surface-inset));
+  --v2-surface-row: var(--v2-glass-inset, var(--v2-surface-panel));
+  --v2-surface-raised: var(--v2-surface-card);
+}
+
+/* Raised file tiles keep the theme's brighter solid fill in light mode. */
+:root[data-color-scheme="light"] {
+  --v2-surface-raised: var(--v2-glass-inset, var(--background-strong, var(--v2-surface-panel)));
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    /* Tooltips and menus can be portalled outside the shell. Only the mounted
+       workspace decides whether its wallpaper palette is active. */
+    :root:has([data-component="gui-v2"][data-wallpaper]) {
+      --v2-glass-neutral: light-dark(#f6f3f5, #232127);
+      --v2-glass-pigment: color-mix(in srgb, var(--v2-glass-neutral) 83%, var(--v2-surface-inset));
+      --v2-glass-ambient: color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
+      --v2-glass-panel: color-mix(in srgb, var(--v2-glass-pigment) 78%, transparent);
+      --v2-glass-card: color-mix(in srgb, var(--v2-glass-pigment) 72%, transparent);
+      --v2-glass-highlight: color-mix(in srgb, var(--v2-glass-pigment) 83%, transparent);
+      --v2-glass-overlay: color-mix(in srgb, var(--v2-glass-pigment) 91%, transparent);
+      --v2-composer-fill: linear-gradient(var(--v2-glass-panel) 0 0);
+      @supports (backdrop-filter: url("#v2-liquid-panel")) {
+        --v2-composer-fill: linear-gradient(
+          110deg,
+          color-mix(in srgb, var(--v2-surface-inset) 83%, transparent),
+          color-mix(in srgb, var(--v2-surface-inset) 72%, transparent)
+        );
+      }
+    }
+
+    :root[data-theme="yuqi"][data-color-scheme="light"]:has([data-component="gui-v2"][data-wallpaper]) {
+      --v2-surface-panel: color-mix(in srgb, var(--v2-theme-accent) 3%, white);
+      --v2-surface-inset: color-mix(in srgb, var(--v2-theme-accent) 8%, white);
+      --v2-surface-popover: color-mix(in srgb, var(--v2-theme-accent) 5%, white);
+      --v2-surface-active: color-mix(in srgb, var(--v2-theme-accent) 18%, white);
+      --v2-home-card: var(--v2-surface-panel);
+      --v2-home-soft: var(--v2-surface-inset);
+      --v2-glass-pigment: var(--v2-surface-inset);
+      --v2-glass-overlay: color-mix(in srgb, var(--v2-glass-pigment) 96%, transparent);
+      --v2-glass-inset: #fffa;
+      --v2-glass-rail: color-mix(in srgb, #fffbff 95%, transparent);
+      --v2-composer-fill: linear-gradient(
+        145deg,
+        color-mix(in srgb, var(--v2-theme-accent) 10%, #fffe),
+        color-mix(in srgb, var(--v2-theme-accent) 21%, #fffd)
+      );
+    }
+  }
+}

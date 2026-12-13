@@ -25,7 +25,7 @@
 .gui-v2-debug-bar-toggle:hover,
 .gui-v2-debug-bar[open] > .gui-v2-debug-bar-toggle {
   border-color: var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 
 .gui-v2-debug-bar-toggle:focus-visible {
@@ -93,7 +93,7 @@
 }
 
 .gui-v2-debug-bar-cell.is-bad .gui-v2-debug-bar-value {
-  color: var(--v2-text-text-critical);
+  color: var(--v2-state-fg-danger);
 }
 
 .gui-v2-debug-bar-cell.is-dim .gui-v2-debug-bar-value {

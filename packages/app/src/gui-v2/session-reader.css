@@ -114,7 +114,7 @@
   padding: 4px 10px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-popover);
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-muted);
   font-size: var(--v2-type-meta);
@@ -292,7 +292,7 @@
 .session-reader-fold[data-slot="reasoning"] {
   overflow: clip;
   border: 1px solid var(--v2-border-border-muted);
-  background-color: var(--v2-background-bg-layer-01);
+  background-color: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
 }
 
@@ -728,7 +728,7 @@
     .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer,
     :root[data-theme="yuqi"][data-color-scheme="dark"] .gui-v2-main[data-workspace="code"][data-reader][data-wallpaper]
       .session-reader-row[data-role="user"] > .session-reader-row-body {
-      background: color-mix(in srgb, var(--v2-background-bg-layer-02) 78%, transparent);
+      background: color-mix(in srgb, var(--v2-surface-inset) 78%, transparent);
       backdrop-filter: blur(18px) saturate(120%);
     }
   }
@@ -788,7 +788,7 @@
   padding: 3px 9px;
   border-radius: var(--v2-radius-pill);
   border: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   list-style: none;
 }
@@ -799,7 +799,7 @@
 .gui-v2-model-picker > summary:hover,
 .gui-v2-model-picker[open] > summary {
   border-color: var(--v2-border-border-strong);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 .gui-v2-model-picker > summary::after {
   content: "";
@@ -856,7 +856,7 @@
   padding: 8px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 .gui-v2-model-picker .gui-v2-choice-popover {
   width: min(230px, calc(100vw - 72px));
@@ -882,7 +882,7 @@
   cursor: pointer;
 }
 .gui-v2-choice-list button[aria-pressed="true"] {
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
 }
 .gui-v2-choice-list button:hover {
   background: var(--v2-overlay-simple-overlay-hover);
@@ -980,7 +980,7 @@
   padding: 6px 9px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   font: inherit;
   font-size: var(--v2-type-secondary);
@@ -1024,7 +1024,7 @@
   cursor: default;
   opacity: 1;
   border-color: var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-muted);
 }
 
@@ -1427,7 +1427,7 @@
   padding: 4px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   box-shadow: var(--v2-elevation-floating);
 }
 
@@ -1477,7 +1477,7 @@
   padding: 18px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-overlay);
 }

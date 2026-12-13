@@ -4,22 +4,11 @@
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
     [data-component="gui-v2"][data-wallpaper] {
-      --v2-glass-neutral: light-dark(#f6f3f5, #232127);
-      --v2-glass-pigment: color-mix(in srgb, var(--v2-glass-neutral) 83%, var(--v2-background-bg-layer-02));
-      --v2-glass-panel: color-mix(in srgb, var(--v2-glass-pigment) 78%, transparent);
-      --v2-glass-card: color-mix(in srgb, var(--v2-glass-pigment) 72%, transparent);
-      --v2-glass-highlight: color-mix(in srgb, var(--v2-glass-pigment) 83%, transparent);
-      --v2-glass-overlay: color-mix(in srgb, var(--v2-glass-pigment) 91%, transparent);
       background-image:
         linear-gradient(color-mix(in srgb, var(--v2-background-bg-base) var(--workbench-veil), transparent) 0 0),
         var(--workbench-wallpaper);
       background-position: center;
       background-size: cover;
-    }
-
-    /* The sidebar keeps its neutral porcelain surface. */
-    :root[data-theme="yuqi"][data-color-scheme="light"] [data-component="gui-v2"][data-wallpaper] {
-      --v2-yuqi-light-porcelain: color-mix(in srgb, #fffbff 95%, transparent);
     }
 
     .gui-v2-main[data-wallpaper],
@@ -59,7 +48,7 @@
       /* Paint the reserved border pixel instead of exposing the wallpaper at docked panes. */
       inset: 0 0 -1px;
       pointer-events: none;
-      background: color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
+      background: var(--v2-glass-ambient);
       backdrop-filter: blur(18px);
     }
 
@@ -73,15 +62,6 @@
     ) {
       background: var(--v2-glass-panel);
       backdrop-filter: blur(18px);
-    }
-
-    /* A lighter wash of the capsule bar's accent across the larger reading surfaces. */
-    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] {
-      --v2-composer-fill: linear-gradient(
-        145deg,
-        color-mix(in srgb, var(--v2-theme-accent) 10%, #fffe),
-        color-mix(in srgb, var(--v2-theme-accent) 21%, #fffd)
-      );
     }
 
     /* Paint only the visible card or compact control, never its empty wrapper. */
@@ -98,7 +78,7 @@
       .workbench-home-usage-compact:not(:hover),
       .workbench-home-context :is(.workbench-home-trigger, .gui-v2-soul-trigger):not([aria-expanded="true"], :hover)
     ) {
-      background: var(--v2-composer-fill, linear-gradient(var(--v2-glass-panel) 0 0)) padding-box,
+      background: var(--v2-composer-fill) padding-box,
         var(--liquid-border, none) border-box;
       backdrop-filter: blur(18px);
       @supports (backdrop-filter: url("#v2-liquid-panel")) {
@@ -108,11 +88,6 @@
 
     :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper] .gui-v2-turn-deliverables {
       background: var(--v2-composer-fill) padding-box, var(--liquid-border, none) border-box;
-    }
-
-    :root[data-theme="yuqi"][data-color-scheme="light"] .gui-v2-main[data-wallpaper]
-      :is(.gui-v2-turn-deliverable, .gui-v2-turn-deliverable-compact) {
-      background: #fffa;
     }
 
     /* Keep the permission text and action buttons opaque over the frosted card. */
@@ -140,7 +115,7 @@
     .gui-v2-main[data-wallpaper] .gui-v2-companion-room .gui-v2-catalog-entry {
       background:
         radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--room-accent) 23%, transparent), transparent 62%),
-        color-mix(in srgb, var(--v2-glass-pigment) 66%, transparent);
+        var(--v2-glass-ambient);
     }
 
     .gui-v2-main[data-wallpaper] .gui-v2-companion-recents-cards .gui-v2-item[data-session-id] .gui-v2-row-link {
@@ -186,7 +161,7 @@
       .gui-v2-settings-search,
       .gui-v2-theme-card:not([aria-pressed="true"])
     ) {
-      background-color: var(--v2-glass-panel);
+      background-color: var(--v2-glass-inset, var(--v2-glass-panel));
     }
 
     /* Small controls already sit over a main surface; a tint is enough here. */

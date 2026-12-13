@@ -10,7 +10,7 @@
   padding: 12px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-base);
   text-align: left;
 }
@@ -26,7 +26,7 @@
   margin: 0;
   font-size: var(--v2-type-ui);
   font-weight: 600;
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverables-header p {
@@ -58,13 +58,8 @@
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
   overflow: hidden;
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-raised);
   transition: border-color 120ms ease;
-}
-
-/* 浅色文件卡用主题本身的亮底，不把灰色层叠在外层毛玻璃上。 */
-:root[data-color-scheme="light"] :is(.gui-v2-turn-deliverable, .gui-v2-turn-deliverable-compact) {
-  background: var(--background-strong, var(--v2-background-bg-layer-01));
 }
 
 /* document 是最常见的交付物类型：沿用基础中性强调色，不再用蓝色链接色。
@@ -136,7 +131,7 @@
   text-overflow: ellipsis;
   font-size: var(--v2-type-ui);
   font-weight: 600;
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverable-path {
@@ -179,7 +174,7 @@
 
 .gui-v2-turn-deliverable-footer button:hover,
 .gui-v2-turn-deliverables-pagination button:hover {
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverables-footer {
@@ -221,7 +216,7 @@
   text-overflow: ellipsis;
   font-size: var(--v2-type-ui);
   font-weight: 600;
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverable-compact-action {
@@ -257,7 +252,7 @@
 }
 
 .gui-v2-turn-deliverable-compact-source:hover {
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
 }
 
 .gui-v2-turn-deliverables-feedback {

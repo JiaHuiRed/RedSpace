@@ -12,8 +12,8 @@
   --text-weak: var(--v2-text-text-muted);
   --chat-hover: var(--v2-overlay-simple-overlay-hover);
   --surface-base-hover: var(--v2-overlay-simple-overlay-hover);
-  --surface-raised-stronger-non-alpha: var(--v2-background-bg-layer-01);
-  --surface-raised-base: var(--v2-background-bg-layer-01);
+  --surface-raised-stronger-non-alpha: var(--v2-surface-panel);
+  --surface-raised-base: var(--v2-surface-panel);
   --border-focus: var(--v2-border-border-focus);
   --border-weak-base: var(--v2-border-border-muted);
   --border-strong-base: var(--v2-border-border-strong);

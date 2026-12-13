@@ -3,16 +3,16 @@ import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 import { openSettings } from "./gui-v2-settings.fixture"
 
-async function followsSurface(element: Locator) {
+async function followsSurface(element: Locator, token = "--v2-background-bg-layer-01") {
   await expect(element).toBeVisible()
-  expect(await element.evaluate((node) => {
+  expect(await element.evaluate((node, token) => {
     const sample = document.createElement("span")
-    sample.style.background = "var(--v2-background-bg-layer-01)"
+    sample.style.background = `var(${token})`
     node.append(sample)
     const color = getComputedStyle(sample).backgroundColor
     sample.remove()
     return color !== "rgba(0, 0, 0, 0)" && getComputedStyle(node).backgroundColor === color
-  })).toBe(true)
+  }, token)).toBe(true)
 }
 
 test("the home keeps its original banner, composer and expanded usage side by side", async ({ page }, info) => {
@@ -95,7 +95,7 @@ test("session cards follow the composer across themes while reasoning follows th
   if (process.env.REDCODE_E2E_CAPTURE_FAN === "1") {
     await page.locator(".gui-v2-session-tabs-panel").screenshot({ path: info.outputPath("yuqi-cards.png") })
   }
-  await followsSurface(reasoning)
+  await followsSurface(reasoning, "--v2-surface-panel")
   await page.emulateMedia({ colorScheme: "dark" })
   await expect(html).toHaveAttribute("data-color-scheme", "dark")
   await expect(right).toHaveCSS("background-image", yuqi)

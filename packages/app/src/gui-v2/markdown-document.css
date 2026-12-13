@@ -24,7 +24,7 @@
   min-width: 0;
   padding: 18px 10px 14px 14px;
   border-left: 1px solid var(--v2-border-border-muted);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   overflow: hidden;
 }
 

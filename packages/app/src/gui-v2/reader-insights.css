@@ -174,7 +174,7 @@
 .reader-accessory-button:hover,
 .reader-accessory-button[aria-expanded="true"] {
   border-color: var(--v2-border-border-strong);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-inset);
 }
 
 .reader-accessory-button:focus-visible {
@@ -405,7 +405,7 @@
   padding: 4px 9px 4px 5px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-glass-panel, var(--v2-background-bg-layer-01));
+  background: var(--v2-glass-panel, var(--v2-surface-panel));
   box-shadow: var(--v2-elevation-raised);
   color: var(--v2-text-text-base);
   font: inherit;
@@ -420,7 +420,7 @@
 
 .reader-capsules-entry:hover {
   border-color: var(--v2-border-border-strong);
-  background: var(--v2-glass-highlight, var(--v2-background-bg-layer-02));
+  background: var(--v2-glass-highlight, var(--v2-surface-inset));
 }
 
 .reader-capsules-entry-icon {
@@ -781,7 +781,7 @@
   padding: 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-muted);
   font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: var(--v2-type-meta);
@@ -850,7 +850,7 @@
   padding: 7px 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-row);
 }
 
 .reader-plan-goal-head {
@@ -1045,7 +1045,7 @@ details[data-component="reader-turn-stats"][open] > summary::after {
   padding: 6px 8px;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   list-style: none;
 }
 
@@ -1191,7 +1191,7 @@ details[data-component="reader-turn-stats"][open] > summary::after {
   padding: 6px 8px;
   border-inline-start: 2px solid color-mix(in srgb, var(--v2-workbench-brand) 62%, var(--v2-border-border-muted));
   border-radius: 0 var(--v2-radius-control) var(--v2-radius-control) 0;
-  background: color-mix(in srgb, var(--v2-background-bg-layer-02) 70%, transparent);
+  background: var(--v2-glass-inset, color-mix(in srgb, var(--v2-surface-inset) 70%, transparent));
 }
 
 [data-slot="status-panel"] > .reader-insight-row {

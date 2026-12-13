@@ -8,7 +8,7 @@
 
 .gui-v2-turn-verification h3 {
   font-size: var(--v2-type-ui);
-  color: var(--v2-text-text-strong);
+  color: var(--v2-text-text-base);
   font-weight: 600;
   margin: 0 0 3px;
 }
@@ -18,7 +18,7 @@
   min-width: 0;
   border: 1px solid var(--v2-border-border-muted);
   border-radius: var(--v2-radius-card);
-  background: var(--v2-background-bg-layer-02);
+  background: var(--v2-surface-card);
   font-size: var(--v2-type-meta);
 }
 
@@ -38,7 +38,7 @@
 .gui-v2-verification-result {
   padding: 2px 6px;
   border-radius: var(--v2-radius-pill);
-  background: var(--v2-background-bg-layer-01);
+  background: var(--v2-surface-panel);
   color: var(--v2-text-text-muted);
 }
 
