@@ -9,10 +9,7 @@ import path from "path"
 
 import { generateSdk } from "./codegen"
 
-// 261117 Red 共享引擎目录已迁到 packages/redspace（0.19.1，旧引擎目录已删）。
-// 旧路径字面量被 layout 检查禁止出现在任何源码（含注释），故不写出。
-// 这里必须指向真实存在的目录，否则 $.cwd() 抛 "No such file or directory"，SDK 构建失败；
-// 它是 test 任务的前置依赖，CI 上 unit 作业会在跑测试前整体中止。
+// 显式构建会覆写受跟踪源码。Turbo 测试只跟踪依赖包输入，契约测试在临时目录生成对照。
 const redcode = path.resolve(dir, "../../redspace")
 
 await $`bun dev generate > ${dir}/openapi.json`.cwd(redcode)
@@ -22,5 +19,6 @@ await generateSdk("./openapi.json", "./src/v2/gen")
 await $`bun prettier --write src/gen`
 await $`bun prettier --write src/v2`
 await $`rm -rf dist`
-await $`bun tsc`
+// 清空 dist 后强制重新编译，旧 tsbuildinfo 可能让 tsc 跳过所有输出。
+await $`bun tsc --build --force`
 await $`rm openapi.json`

@@ -8,12 +8,8 @@ import { tmpdir } from "../fixture/fixture"
 const specFile = fileURLToPath(new URL("../../../sdk/openapi.json", import.meta.url))
 const generated = fileURLToPath(new URL("../../../sdk/js/src/v2/gen/", import.meta.url))
 
-async function sources(directory: string) {
-  const result = new Map<string, string>()
-  for await (const file of new Bun.Glob("**/*.ts").scan(directory)) {
-    result.set(file.replaceAll("\\", "/"), await Bun.file(path.join(directory, file)).text())
-  }
-  return result
+function files(directory: string) {
+  return Array.from(new Bun.Glob("**/*.ts").scanSync(directory), (file) => file.replaceAll("\\", "/")).sort()
 }
 
 describe("API / OpenAPI / generated SDK contract", () => {
@@ -21,13 +17,14 @@ describe("API / OpenAPI / generated SDK contract", () => {
     await using tmp = await tmpdir({ bare: true })
     const output = path.join(tmp.path, "gen")
     await generateSdk(specFile, output)
-    const expected = await sources(output)
-    for (const [file, source] of expected) {
+    const expected = files(output)
+    expect(expected).toContain("sdk.gen.ts")
+    expect(files(generated)).toEqual(expected)
+    for (const file of expected) {
       const filepath = path.join(generated, file)
-      expected.set(file, await formatSdkSource(source, filepath))
+      const source = await Bun.file(path.join(output, file)).text()
+      expect(await Bun.file(filepath).text(), `SDK drift in ${file}`).toBe(await formatSdkSource(source, filepath))
     }
-    expect(expected.has("sdk.gen.ts")).toBe(true)
-    expect(await sources(generated)).toEqual(expected)
   })
 
   test("both generated config updates send the config argument as the JSON body", async () => {
@@ -52,5 +49,4 @@ describe("API / OpenAPI / generated SDK contract", () => {
       { path: "/global/config", body: config },
     ])
   })
-
 })

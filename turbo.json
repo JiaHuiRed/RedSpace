@@ -8,8 +8,16 @@
       "dependsOn": [],
       "outputs": ["dist/**"]
     },
+    "test:inputs": {
+      "dependsOn": ["^test:inputs"]
+    },
+    "//#check:openapi-drift": {
+      "dependsOn": ["redcode#test:inputs"],
+      "inputs": ["script/check-openapi-drift.ts", "packages/sdk/openapi.json"],
+      "outputs": []
+    },
     "redcode#test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["//#check:openapi-drift", "@redcode-ai/plugin#build"],
       "outputs": [],
       "passThroughEnv": ["*"]
     },
@@ -18,25 +26,25 @@
       "passThroughEnv": ["*"]
     },
     "redcode#test:ci": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["//#check:openapi-drift", "@redcode-ai/plugin#build"],
       "outputs": [".artifacts/unit/junit.xml"],
       "passThroughEnv": ["*"]
     },
     "@redcode-ai/app#test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^test:inputs"],
       "outputs": []
     },
     "@redcode-ai/app#test:ci": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^test:inputs"],
       "outputs": [".artifacts/unit/junit.xml"],
       "passThroughEnv": ["*"]
     },
     "@redcode-ai/ui#test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^test:inputs"],
       "outputs": []
     },
     "@redcode-ai/ui#test:ci": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["^test:inputs"],
       "outputs": [".artifacts/unit/junit.xml"],
       "passThroughEnv": ["*"]
     }
