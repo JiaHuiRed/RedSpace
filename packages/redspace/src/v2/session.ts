@@ -77,6 +77,29 @@ export class MessageDecodeError extends Schema.TaggedError<MessageDecodeError>()
   messageID: SessionMessage.ID,
 }) {}
 
+type PageInput<ID> = {
+  limit?: number
+  order?: "asc" | "desc"
+  cursor?: { id: ID; time: number; direction: "previous" | "next" }
+}
+
+function pageOrder(
+  { order = "desc", cursor }: PageInput<SessionID | SessionMessage.ID>,
+  time: typeof SessionTable.time_updated | typeof SessionMessageTable.time_created,
+  id: typeof SessionTable.id | typeof SessionMessageTable.id,
+) {
+  // Read the nearest rows first, then return them in the order requested by the caller.
+  const previous = cursor?.direction === "previous"
+  const ascending = previous ? order === "desc" : order === "asc"
+  const sort = ascending ? asc : desc
+  const after = ascending ? gt : lt
+  return {
+    previous,
+    order: [sort(time), sort(id)],
+    boundary: cursor && or(after(time, cursor.time), and(eq(time, cursor.time), after(id, cursor.id))),
+  }
+}
+
 export interface Interface {
   readonly create: (input?: {
     agent?: string
@@ -85,31 +108,19 @@ export interface Interface {
     workspaceID?: WorkspaceID
   }) => Effect.Effect<Info>
   readonly get: (sessionID: SessionID) => Effect.Effect<Info, NotFoundError>
-  readonly list: (input: {
-    limit?: number
-    order?: "asc" | "desc"
-    directory?: string
-    path?: string
-    workspaceID?: WorkspaceID
-    roots?: boolean
-    start?: number
-    search?: string
-    cursor?: {
-      id: SessionID
-      time: number
-      direction: "previous" | "next"
-    }
-  }) => Effect.Effect<Info[], never>
-  readonly messages: (input: {
-    sessionID: SessionID
-    limit?: number
-    order?: "asc" | "desc"
-    cursor?: {
-      id: SessionMessage.ID
-      time: number
-      direction: "previous" | "next"
-    }
-  }) => Effect.Effect<SessionMessage.Message[], NotFoundError | MessageDecodeError>
+  readonly list: (
+    input: PageInput<SessionID> & {
+      directory?: string
+      path?: string
+      workspaceID?: WorkspaceID
+      roots?: boolean
+      start?: number
+      search?: string
+    },
+  ) => Effect.Effect<Info[], never>
+  readonly messages: (
+    input: PageInput<SessionMessage.ID> & { sessionID: SessionID },
+  ) => Effect.Effect<SessionMessage.Message[], NotFoundError | MessageDecodeError>
   readonly context: (
     sessionID: SessionID,
   ) => Effect.Effect<SessionMessage.Message[], NotFoundError | MessageDecodeError>
@@ -197,85 +208,36 @@ export const layer = Layer.effect(
         return fromRow(row)
       }),
       list: Effect.fn("V2Session.list")(function* (input) {
-        const direction = input.cursor?.direction ?? "next"
-        let order = input.order ?? "desc"
-        // This is a load bearing sort, desktop relies on this
-        const sortColumn = SessionTable.time_updated
-        // Query the adjacent rows in reverse, then flip them back into the requested order below.
-        if (direction === "previous" && order === "asc") order = "desc"
-        if (direction === "previous" && order === "desc") order = "asc"
+        const page = pageOrder(input, SessionTable.time_updated, SessionTable.id)
         const conditions: SQL[] = []
         if (input.directory) conditions.push(eq(SessionTable.directory, input.directory))
         if (input.path)
           conditions.push(or(eq(SessionTable.path, input.path), like(SessionTable.path, `${input.path}/%`))!)
         if (input.workspaceID) conditions.push(eq(SessionTable.workspace_id, input.workspaceID))
         if (input.roots) conditions.push(isNull(SessionTable.parent_id))
-        if (input.start) conditions.push(gte(sortColumn, input.start))
+        if (input.start) conditions.push(gte(SessionTable.time_updated, input.start))
         if (input.search) conditions.push(like(SessionTable.title, `%${input.search}%`))
-        if (input.cursor) {
-          conditions.push(
-            order === "asc"
-              ? or(
-                  gt(sortColumn, input.cursor.time),
-                  and(eq(sortColumn, input.cursor.time), gt(SessionTable.id, input.cursor.id)),
-                )!
-              : or(
-                  lt(sortColumn, input.cursor.time),
-                  and(eq(sortColumn, input.cursor.time), lt(SessionTable.id, input.cursor.id)),
-                )!,
-          )
-        }
+        if (page.boundary) conditions.push(page.boundary)
         const query = Database.Client()
           .select()
           .from(SessionTable)
           .where(conditions.length > 0 ? and(...conditions) : undefined)
-          .orderBy(
-            order === "asc" ? asc(sortColumn) : desc(sortColumn),
-            order === "asc" ? asc(SessionTable.id) : desc(SessionTable.id),
-          )
+          .orderBy(...page.order)
 
         const rows = input.limit === undefined ? query.all() : query.limit(input.limit).all()
-        return (direction === "previous" ? rows.toReversed() : rows).map((row) => fromRow(row))
+        return (page.previous ? rows.toReversed() : rows).map(fromRow)
       }),
       messages: Effect.fn("V2Session.messages")(function* (input) {
         yield* result.get(input.sessionID)
-        const direction = input.cursor?.direction ?? "next"
-        let order = input.order ?? "desc"
-        // Query the adjacent rows in reverse, then flip them back into the requested order below.
-        if (direction === "previous" && order === "asc") order = "desc"
-        if (direction === "previous" && order === "desc") order = "asc"
-        const boundary = input.cursor
-          ? order === "asc"
-            ? or(
-                gt(SessionMessageTable.time_created, input.cursor.time),
-                and(
-                  eq(SessionMessageTable.time_created, input.cursor.time),
-                  gt(SessionMessageTable.id, input.cursor.id),
-                ),
-              )
-            : or(
-                lt(SessionMessageTable.time_created, input.cursor.time),
-                and(
-                  eq(SessionMessageTable.time_created, input.cursor.time),
-                  lt(SessionMessageTable.id, input.cursor.id),
-                ),
-              )
-          : undefined
-        const where = boundary
-          ? and(eq(SessionMessageTable.session_id, input.sessionID), boundary)
-          : eq(SessionMessageTable.session_id, input.sessionID)
-
+        const page = pageOrder(input, SessionMessageTable.time_created, SessionMessageTable.id)
         const rows = Database.use((db) => {
           const query = db
             .select()
             .from(SessionMessageTable)
-            .where(where)
-            .orderBy(
-              order === "asc" ? asc(SessionMessageTable.time_created) : desc(SessionMessageTable.time_created),
-              order === "asc" ? asc(SessionMessageTable.id) : desc(SessionMessageTable.id),
-            )
+            .where(and(eq(SessionMessageTable.session_id, input.sessionID), page.boundary))
+            .orderBy(...page.order)
           const rows = input.limit === undefined ? query.all() : query.limit(input.limit).all()
-          return direction === "previous" ? rows.toReversed() : rows
+          return page.previous ? rows.toReversed() : rows
         })
         return yield* Effect.forEach(rows, (row) => decode(row))
       }),

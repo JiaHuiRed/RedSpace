@@ -141,6 +141,7 @@ const insertLegacyAssistantMessage = (sessionID: SessionIDType, time = 1) =>
         ])
         .run(),
     )
+    return message.id
   })
 
 const insertCorruptV2Message = (sessionID: SessionIDType, time = 1) =>
@@ -416,6 +417,50 @@ describe("session HttpApi", () => {
     { git: true, config: { formatter: false, lsp: false } },
   )
 
+  for (const resource of ["sessions", "messages"]) {
+    for (const order of ["asc", "desc"]) {
+      it.instance(
+        `round trips v2 ${resource} in ${order} order across equal timestamps`,
+        () =>
+          Effect.gen(function* () {
+            const test = yield* TestInstance
+            const headers = { "x-redcode-directory": test.directory }
+            const owner = yield* createSession({ title: "outside the search" })
+            const messages = resource === "messages"
+            const ids: string[] = []
+            for (const time of [1, 2, 2, 2, 2, 3]) {
+              if (messages) {
+                ids.push(yield* insertLegacyAssistantMessage(owner.id, time))
+                continue
+              }
+              const row = yield* createSession({ title: "match" })
+              Database.use((db) =>
+                db.update(SessionTable).set({ time_updated: time }).where(eq(SessionTable.id, row.id)).run(),
+              )
+              ids.push(row.id)
+            }
+            // Both page boundaries split the same timestamp. Exercise the opaque cursors returned by the API.
+            const sorted = [ids[0], ...ids.slice(1, -1).sort(), ids.at(-1)]
+            const expected = order === "asc" ? sorted : sorted.toReversed()
+            const route = messages ? `/api/session/${owner.id}/message` : "/api/session"
+            const initial = messages ? `order=${order}` : `order=${order}&search=match`
+            type Page = { items: { id: string }[]; cursor: { previous: string; next: string } }
+            const page = (cursor?: string) =>
+              requestJson<Page>(`${route}?limit=2&${cursor ? `cursor=${cursor}` : initial}`, { headers })
+            const first = yield* page()
+            const middle = yield* page(first.cursor.next)
+            const last = yield* page(middle.cursor.next)
+            expect([...first.items, ...middle.items, ...last.items].map((row) => row.id)).toEqual(expected)
+            expect((yield* page(last.cursor.previous)).items).toEqual(middle.items)
+            expect((yield* page(middle.cursor.previous)).items).toEqual(first.items)
+            expect((yield* page(first.cursor.previous)).items).toEqual([])
+            expect((yield* page(last.cursor.next)).items).toEqual([])
+          }),
+        { git: true, config: { formatter: false, lsp: false } },
+      )
+    }
+  }
+
   it.instance(
     "returns v2 public request errors for cursor and workspace query failures",
     () =>
@@ -452,6 +497,17 @@ describe("session HttpApi", () => {
           _tag: "InvalidCursorError",
           message: "Cursor does not match requested directory or workspace",
         })
+
+        const workspace = yield* createLocalWorkspace({
+          projectID: session.projectID,
+          type: "session-cursor-workspace",
+          directory: path.join(test.directory, ".workspace-local"),
+        })
+        const mismatchedWorkspace = yield* request(`/api/session?cursor=${sessionCursor}&workspace=${workspace.id}`, {
+          headers,
+        })
+        expect(mismatchedWorkspace.status).toBe(400)
+        expect(yield* responseJson(mismatchedWorkspace)).toMatchObject({ _tag: "InvalidCursorError" })
 
         const invalidWorkspace = yield* request(`/api/session?workspace=bad`, { headers })
         expect(invalidWorkspace.status).toBe(400)
