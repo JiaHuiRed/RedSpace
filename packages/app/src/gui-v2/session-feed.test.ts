@@ -1585,6 +1585,104 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  for (const [count, following, deleted, first, last, newer] of [
+    [398, false, false, "msg_001", "msg_402", false],
+    [399, false, false, "msg_001", "msg_401", true],
+    [400, false, false, "msg_001", "msg_400", true],
+    [399, false, true, "msg_001", "msg_402", false],
+    [399, true, false, "msg_002", "msg_402", false],
+  ] as const) {
+    test(`journal burst at ${count} rows, following=${following}, late deletion=${deleted}`, async () => {
+      const journal = createJournal()
+      const history = fullHistory().slice(0, count)
+      const rows = new Map(history.map((row) => [row.info.id, row]))
+      const harness = setup({
+        changes: (query) => journal.page(query),
+        messages: async () => page(history),
+        message: (id) => rows.get(id),
+      }, { following: () => following })
+      try {
+        await waitFor(() => harness.feed.status === "ready")
+        const anchor = harness.feed.rows[0]
+        // Marker order is independent of message order. A late deletion frees a slot in this batch.
+        for (const id of ["msg_402", "msg_401"]) {
+          rows.set(id, { info: message("ses_feed", id, "assistant", 600), parts: [] })
+          journal.push(id)
+        }
+        if (deleted) {
+          rows.delete("msg_200")
+          journal.push("msg_200")
+        }
+        harness.stream()!.push("/gui-v2/session-feed", connected())
+        await waitFor(() => harness.calls.single.length === (deleted ? 3 : 2))
+        await settleMicrotasks()
+        expect(harness.feed.rows).toHaveLength(400)
+        expect(harness.feed.rows[0]?.info.id).toBe(first)
+        if (!following) expect(harness.feed.rows[0]).toBe(anchor)
+        expect(harness.feed.rows.at(-1)?.info.id).toBe(last)
+        expect(harness.feed.rows.some((row) => row.info.id === "msg_200")).toBe(!deleted)
+        expect(harness.feed.newer).toBe(newer)
+        expect(harness.feed.more).toBe(following)
+        expect(harness.calls.messages).toHaveLength(1)
+      } finally {
+        harness.dispose()
+      }
+    })
+  }
+
+  test("journal reset near capacity keeps the reader anchor and exposes the deferred tail", async () => {
+    const history = fullHistory()
+    const missing = history.pop()!
+    const latest = [
+      ...history,
+      { info: message("ses_feed", "msg_401", "assistant", 600), parts: [] },
+      { info: message("ses_feed", "msg_402", "assistant", 600), parts: [] },
+    ]
+    let reset = false
+    const harness = setup({
+      changes: (query) => ({ ...createJournal().page(query), reset }),
+      message: (id) => latest.find((row) => row.info.id === id),
+      messages: async (query) => {
+        const rows = reset ? latest : history
+        if (query.after) {
+          const start = rows.findIndex((row) => row.info.id === query.after) + 1
+          const end = start + query.limit!
+          return page(rows.slice(start, end), end < rows.length ? "newer" : undefined)
+        }
+        const end = query.before ? rows.findIndex((row) => row.info.id === query.before) : rows.length
+        const start = Math.max(0, end - query.limit!)
+        return page(rows.slice(start, end), start ? "older" : undefined)
+      },
+    }, { following: () => false })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      for (let i = 0; i < 5 && harness.feed.more; i++) await harness.feed.loadOlder()
+      expect(harness.feed.rows).toHaveLength(399)
+      const anchor = harness.feed.rows[0]
+      reset = true
+      harness.stream()!.push("/gui-v2/session-feed", connected())
+      await waitFor(() => harness.feed.rows.length === 400)
+      expect(harness.feed.rows[0]).toBe(anchor)
+      expect(harness.feed.rows.at(-1)?.info.id).toBe("msg_401")
+      expect(harness.feed.newer).toBe(true)
+      expect(harness.feed.more).toBe(false)
+
+      // The next reset refills the retained window with a missing row before its former last row.
+      latest.splice(399, 0, missing)
+      harness.stream()!.push("/gui-v2/session-feed", connected())
+      await waitFor(() => harness.feed.rows.some((row) => row.info.id === "msg_400"))
+      expect(harness.feed.rows[0]).toBe(anchor)
+      expect(harness.feed.rows.at(-1)?.info.id).toBe("msg_400")
+      expect(harness.feed.newer).toBe(true)
+      expect(harness.feed.more).toBe(false)
+      await harness.feed.loadLatest()
+      expect(harness.feed.rows.at(-1)?.info.id).toBe("msg_402")
+      expect(harness.feed.newer).toBe(false)
+    } finally {
+      harness.dispose()
+    }
+  })
+
   test("a journal reset snapshot while reading history does not shift a full held window", async () => {
     const journal = createJournal()
     journal.advance(1)

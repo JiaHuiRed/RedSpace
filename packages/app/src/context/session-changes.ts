@@ -24,42 +24,52 @@ export function reconcileChangedMessages(input: {
   staged: Map<string, { message: Message; parts: Part[] } | undefined>
   limit: number
   allowInsert?: boolean
+  preserveCurrent?: boolean
 }) {
   const limit = Math.max(1, input.limit)
-  const messages = [...input.current]
+  const retained = new Map(input.current.map((message) => [message.id, message]))
+  const inserted: Message[] = []
   const parts = new Map<string, Part[] | undefined>()
   let userChanged = false
   for (const id of input.ids) {
-    const index = messages.findIndex((message) => message.id === id)
+    if (parts.has(id)) continue
     const fresh = input.staged.get(id)
     if (!fresh) {
-      if (index !== -1) {
-        userChanged ||= messages[index]!.role === "user"
-        messages.splice(index, 1)
-      }
+      userChanged ||= retained.get(id)?.role === "user"
+      retained.delete(id)
       parts.set(id, undefined)
       continue
     }
     userChanged ||= fresh.message.role === "user"
-    if (index === -1) {
-      // 261009 Red 旧窗口有更新侧缺口时，在裁边之前跳过窗口外消息，不能先挤掉正在读的历史。
-      if (input.allowInsert === false) continue
-      let at = messages.findIndex((message) => compareTime(message, fresh.message) > 0)
-      if (messages.length >= limit) {
-        if (at === 0) continue
-        while (messages.length >= limit) {
-          const removed = messages.shift()
-          if (removed) parts.set(removed.id, undefined)
-        }
-        at = messages.findIndex((message) => compareTime(message, fresh.message) > 0)
-      }
-      messages.splice(at === -1 ? messages.length : at, 0, fresh.message)
-    } else {
-      messages[index] = fresh.message
-    }
+    if (retained.has(id)) retained.set(id, fresh.message)
+    else if (input.allowInsert === false) continue
+    else inserted.push(fresh.message)
     parts.set(id, fresh.parts)
   }
-  return { messages, parts, userChanged }
+
+  // 日志标记按变更顺序到达。先扣除整批删除，再按消息时间把剩余位置留给紧邻窗口的新行。
+  const messages = [...retained.values()]
+  let newer = false
+  if (input.preserveCurrent && messages.length + inserted.length > limit) {
+    const last = messages.at(-1)
+    inserted.sort(compareTime)
+    for (const item of inserted.splice(Math.max(0, limit - retained.size))) {
+      parts.delete(item.id)
+      newer ||= !last || compareTime(item, last) > 0
+    }
+  }
+  if (inserted.length) {
+    messages.push(...inserted)
+    messages.sort(compareTime)
+  }
+  const older = messages.length > limit
+  if (older) {
+    for (const item of messages.splice(0, messages.length - limit)) {
+      if (retained.has(item.id)) parts.set(item.id, undefined)
+      else parts.delete(item.id)
+    }
+  }
+  return { messages, parts, userChanged, newer, older }
 }
 
 export function removedMessageIDs(current: Message[], next: Message[]) {

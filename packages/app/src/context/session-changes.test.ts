@@ -73,15 +73,16 @@ describe("queued message cancellation", () => {
 })
 
 describe("session change journal", () => {
+  const message = (n: number): Message => ({
+    id: `m${n}`,
+    sessionID: "s",
+    role: "user",
+    time: { created: n },
+    agent: "agent",
+    model: { providerID: "p", modelID: "m" },
+  })
+
   test("newer changes cannot evict a retained old window before being filtered", () => {
-    const message = (n: number): Message => ({
-      id: `m${n}`,
-      sessionID: "s",
-      role: "user",
-      time: { created: n },
-      agent: "agent",
-      model: { providerID: "p", modelID: "m" },
-    })
     const current = Array.from({ length: 400 }, (_, n) => message(n))
     const fresh = Array.from({ length: 600 }, (_, n) => message(n + 400))
     const result = reconcileChangedMessages({
@@ -94,6 +95,23 @@ describe("session change journal", () => {
     expect(result.messages).toEqual(current)
     expect(result.parts.size).toBe(0)
     expect(result.userChanged).toBe(true)
+  })
+
+  test("a held batch frees deleted slots, deduplicates inserts and drops deferred parts", () => {
+    const result = reconcileChangedMessages({
+      current: [message(1), message(2)],
+      ids: ["m4", "m3", "m3", "m2"],
+      staged: new Map([3, 4].map((id) => [`m${id}`, { message: message(id), parts: [] }])),
+      limit: 2,
+      preserveCurrent: true,
+    })
+    expect(result.messages).toEqual([message(1), message(3)])
+    expect(result.parts.has("m2")).toBe(true)
+    expect(result.parts.get("m2")).toBeUndefined()
+    expect(result.parts.get("m3")).toEqual([])
+    expect(result.parts.has("m4")).toBe(false)
+    expect(result.newer).toBe(true)
+    expect(result.older).toBe(false)
   })
 
   test("empty-session windows cannot loop indefinitely when their cached size is zero", () => {

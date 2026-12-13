@@ -3790,7 +3790,7 @@ function directClient(options: {
   calls: DirectCall[]
   commands?: Array<{ name: string; description?: string }>
   fail?: "shell" | "command"
-  files?: (query: string) => string[]
+  files?: (query: string) => string[] | Promise<string[]>
   searches?: string[]
 }) {
   const reject = () => Promise.reject(Object.assign(new Error("server rejected"), { cause: { status: 500 } }))
@@ -3822,7 +3822,7 @@ function directClient(options: {
     find: {
       files: async (params: { query: string }) => {
         options.searches?.push(params.query)
-        return { data: options.files?.(params.query) ?? [] }
+        return { data: (await options.files?.(params.query)) ?? [] }
       },
     },
     config: { providers: async () => ({ data: { providers: [] } }) },
@@ -3928,6 +3928,113 @@ test("slash opens the command list and Enter completes it without sending", asyn
     expect(calls).toHaveLength(0)
     expect(view.root.querySelector('[data-slot="composer-completion"]')).toBeNull()
   } finally {
+    view.dispose()
+  }
+})
+
+test("completion keeps the selected command on keyup and tracks a moved caret", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client } = directClient({ calls, commands: [{ name: "init" }, { name: "index" }] })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "/in")
+    for (const type of ["keydown", "keyup"]) field.dispatchEvent(new KeyboardEvent(type, { key: "ArrowDown", bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    expect(field.value).toBe("/index ")
+    typeDraft(view.root, "/init")
+    field.setSelectionRange(3, 3)
+    field.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }))
+    expect(view.root.querySelectorAll("[data-item-id]")).toHaveLength(2)
+    expect(calls).toHaveLength(0)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("completion does not repeat a file lookup when moving between results", async () => {
+  resetReaderStorage()
+  const searches: string[] = []
+  const { client } = directClient({ calls: [], searches, files: () => ["a.ts", "b.ts"] })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "@src")
+    await waitFor(() => !!view.root.querySelector("[data-item-id]"), "suggestions")
+    vi.useFakeTimers()
+    for (const type of ["keydown", "keyup"]) field.dispatchEvent(new KeyboardEvent(type, { key: "ArrowDown", bubbles: true }))
+    vi.advanceTimersByTime(200)
+    expect(searches).toEqual(["src"])
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }))
+    expect(field.value).toBe("@b.ts")
+  } finally {
+    vi.useRealTimers()
+    view.dispose()
+  }
+})
+
+test("completion never picks an old file while a new query is pending", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client } = directClient({ calls, files: (query) => [query + ".ts"] })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "@old")
+    await waitFor(() => !!view.root.querySelector("[data-item-id]"), "old file")
+    typeDraft(view.root, "@new")
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    expect(field.value).toBe("@new")
+    expect(view.root.querySelector('[data-slot="attachment"]')).toBeNull()
+    expect(calls).toHaveLength(0)
+    await waitFor(() => !!view.root.querySelector('[data-item-id="new.ts"]'), "new file")
+  } finally {
+    view.dispose()
+  }
+})
+
+test("completion consumes Enter during a search and ignores its late reply after switching to commands", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const searches: string[] = []
+  const gate = Promise.withResolvers<string[]>()
+  const { client } = directClient({ calls, searches, commands: [{ name: "init" }], files: () => gate.promise })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "@src")
+    await waitFor(() => searches.length === 1, "pending query")
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    field.dispatchEvent(enter)
+    expect(enter.defaultPrevented).toBe(true)
+    expect(field.value).toBe("@src")
+    typeDraft(view.root, "/in")
+    gate.resolve(["late.ts"])
+    await Bun.sleep(0)
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    expect(field.value).toBe("/init ")
+    expect(calls).toHaveLength(0)
+  } finally {
+    gate.resolve([])
+    view.dispose()
+  }
+})
+
+test("completion waits for the command list before treating a slash as plain text", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client } = directClient({ calls })
+  const gate = Promise.withResolvers<void>()
+  Object.assign(client, { command: { list: async () => { await gate.promise; return { data: [{ name: "init" }] } } } })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    const field = typeDraft(view.root, "/in")
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    expect(field.value).toBe("/in")
+    gate.resolve()
+    await waitFor(() => !!view.root.querySelector('[data-item-id="init"]'), "command ready")
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    expect(field.value).toBe("/init ")
+    expect(calls).toHaveLength(0)
+  } finally {
+    gate.resolve()
     view.dispose()
   }
 })

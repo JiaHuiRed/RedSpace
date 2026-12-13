@@ -14,7 +14,6 @@ import {
   fetchRetainedMessageWindow,
   isSessionChangeNotFound,
   reconcileChangedMessages,
-  removedMessageIDs,
   type SessionChangesPage,
 } from "@/context/session-changes"
 import { message as cleanMessage } from "@/utils/diffs"
@@ -654,10 +653,15 @@ export function createSessionFeed(
       if (mode === "merge" && first && compareTime(row.info, first) < 0) next.push(row)
     }
     next.sort(byRowTime)
-    const capped = capWindow(next, "newer")
-    commitRows(capped.rows)
-    setState("more", !!page.cursor || capped.removed > 0)
-    if (mode === "replace") setState("newer", false)
+    // 上翻窗口未满时，一次快照仍可能超过剩余容量。只裁尾部，原来的更早页游标不变。
+    const reading = mode === "merge" && !following()
+    const capped = capWindow(next, reading ? "older" : "newer")
+    batch(() => {
+      commitRows(capped.rows)
+      if (reading && capped.removed) setState("newer", true)
+      else setState("more", !!page.cursor || capped.removed > 0)
+      if (mode === "replace") setState("newer", false)
+    })
   }
 
   // 保留窗口快照：从现窗口里仍存活的第一条往后读，避免把最新页跨缺口拼进来。
@@ -678,10 +682,12 @@ export function createSessionFeed(
       // 比存活锚点更老的行在服务端已不存在（保留窗口向后收缩），不能留下。
     }
     next.sort(byRowTime)
-    const capped = capWindow(next, "newer")
-    commitRows(capped.rows)
-    if (capped.removed > 0) setState("more", true)
-    setState("newer", !retained.complete)
+    // 保留页从首条存活消息向后读。并入活动行超出上限时，仍应保住这个锚点。
+    const capped = capWindow(next, "older")
+    batch(() => {
+      commitRows(capped.rows)
+      setState("newer", !retained.complete || capped.removed > 0)
+    })
   }
 
   // 所有权威窗口读取共用一个读槽；journal 快照和显式回底部互相驱逐，旧响应不能落盘。
@@ -784,48 +790,28 @@ export function createSessionFeed(
       const effective = new Map(staged)
       for (const id of effective.keys()) if (removedMessages.has(id)) effective.set(id, undefined)
       const current = state.rows
-      const last = current.at(-1)
-      // 满窗 + 用户已上翻：权威补拉也不能靠 shift 最旧行来插新尾部消息。
-      // 只更新/删除已有行，新尾部消息标 newer，等显式回底再换尾窗。
-      const reading = current.length >= capLimit() && !following()
-      const currentIDs = new Set(current.map((row) => row.info.id))
-      const tailInsert =
-        reading &&
-        messageIDs.some((id) => {
-          if (currentIDs.has(id)) return false
-          const fresh = effective.get(id)
-          return fresh !== undefined && (!last || compareTime(fresh.message, last.info) > 0)
-        })
       const updated = reconcileChangedMessages({
         current: current.map((row) => row.info),
         ids: messageIDs,
         staged: effective,
         limit: capLimit(),
-        allowInsert: !state.newer && !reading,
+        allowInsert: !state.newer,
+        preserveCurrent: !following(),
       })
       if (!isCurrent()) return
-      const currentByID = new Map(current.map((row) => [row.info.id, row]))
+      const indexes = rowIndexes()
       const next = updated.messages.map((info) => {
-        const existing = currentByID.get(info.id)
-        if (!updated.parts.has(info.id)) return existing ?? { info, parts: [] }
+        const index = indexes.get(info.id)
+        if (!updated.parts.has(info.id) && index !== undefined) return current[index]!
         const fetched = updated.parts.get(info.id)
         return { info, parts: fetched ? normalizeParts(fetched, info.id) : [] }
       })
-      const removed = removedMessageIDs(
-        current.map((row) => row.info),
-        next.map((row) => row.info),
-      )
-      commitRows(next)
-      if (tailInsert) setState("newer", true)
+      batch(() => {
+        commitRows(next)
+        if (updated.newer) setState("newer", true)
+        if (updated.older) setState("more", true)
+      })
       resetLive()
-      if (removed.length > 0 && next[0]) {
-        const before = new Map(current.map((row) => [row.info.id, row]))
-        const trimmedOlder = removed.some((id) => {
-          const row = before.get(id)
-          return row !== undefined && compareTime(row.info, next[0]!.info) < 0
-        })
-        if (trimmedOlder) setState("more", true)
-      }
     },
   })
 

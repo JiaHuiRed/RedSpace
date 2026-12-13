@@ -464,6 +464,7 @@ export function SessionReader(props: SessionReaderProps) {
     const text = clipboardText(items)
     if (text && draftElement) {
       const next = [draftElement.value.trimEnd(), text].filter(Boolean).join("\n\n")
+      setCompletion(undefined)
       draftElement.value = next
       draftElement.setSelectionRange(next.length, next.length)
       draftVersion++
@@ -499,6 +500,7 @@ export function SessionReader(props: SessionReaderProps) {
     onCleanup(inspector.registerVisualDraft({ directory: props.directory, sessionID: liveSessionID }, (note) => {
       if (!draftElement || attachments.busy() || pendingRoute()) return false
       const next = [draftElement.value.trimEnd(), note.text].filter(Boolean).join("\n\n")
+      setCompletion(undefined)
       draftElement.value = next
       draftElement.setSelectionRange(next.length, next.length)
       draftVersion++
@@ -1072,6 +1074,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   function takeDraft() {
     // 发送瞬间就释放编辑框；原文进未确认槽，确认往返期间可以继续写下一句。
+    setCompletion(undefined)
     if (draftElement) draftElement.value = ""
     writeDraft(draftKey, "")
     draft = ""
@@ -1225,6 +1228,7 @@ export function SessionReader(props: SessionReaderProps) {
   // 回滚的正文就是要改的那份：替换当前草稿里的附件与行评，避免带着错的上下文重发。
   function fillDraft(value: string) {
     if (!draftElement) return
+    setCompletion(undefined)
     draftElement.value = value
     draftVersion++
     setHasText(!!value.trim())
@@ -1827,105 +1831,83 @@ export function SessionReader(props: SessionReaderProps) {
 
   // 斜杠命令与 shell 不产生需要确认的文本 part，服务端也没有按 messageID 幂等的槽；
   // 因此它们不进未确认队列，失败只把原文放回输入框，绝不自动重试。
-  let commandList: Command[] | undefined
-  // 技能面板只收 source === "skill" 的命令；命令表异步到达，用 signal 让面板响应式刷新。
-  const [skillCommands, setSkillCommands] = createSignal<SkillCommand[]>([])
+  const [commandList, setCommandList] = createSignal<Command[]>()
+  const skillCommands = createMemo<SkillCommand[]>(() =>
+    (commandList() ?? [])
+      .filter((item) => item.source === "skill")
+      .map((item) => ({
+        id: item.name,
+        trigger: item.name,
+        title: item.name,
+        ...(item.description ? { description: item.description } : {}),
+      })),
+  )
   async function loadCommands() {
-    if (commandList) return
-    let list: Command[] = []
     try {
       const { data } = await props.client.command.list({ directory: props.directory }, { throwOnError: true })
-      list = Array.isArray(data) ? data : []
+      setCommandList(Array.isArray(data) ? data : [])
     } catch {
       // 命令表读不到只影响 / 的识别与补全，普通消息不受影响。
-      list = []
+      setCommandList([])
     }
-    commandList = list
-    setSkillCommands(
-      list
-        .filter((item) => item.source === "skill")
-        .map((item) => ({
-          id: item.name,
-          trigger: item.name,
-          title: item.name,
-          ...(item.description ? { description: item.description } : {}),
-        })),
-    )
   }
 
   function commandOf(text: string) {
-    if (!commandList?.length || !text.startsWith("/")) return
+    if (!text.startsWith("/")) return
     const [name, ...rest] = text.slice(1).split(" ")
-    if (!name || !commandList.some((item) => item.name === name)) return
+    if (!name || !commandList()?.some((item) => item.name === name)) return
     return { name, args: rest.join(" ") }
   }
 
   // ── / 命令与 @ 文件补全 ────────────────────────────────────────────
-  // 候选只影响输入框文本与发送分支；真正的权限、附件预算仍由各自入口校验。
-  const [completion, setCompletion] = createSignal<Trigger | undefined>()
-  const [completionItems, setCompletionItems] = createSignal<CompletionItem[]>([])
+  // 方向键选择候选时不移动光标。松键与单击同一位置都应保留选择和在途查询。
+  const [completion, setCompletion] = createSignal<Trigger | undefined>(undefined, {
+    equals: (a, b) => a?.kind === b?.kind && a?.end === b?.end && a?.query === b?.query,
+  })
   const [completionActive, setCompletionActive] = createSignal(0)
-  const [completionLoading, setCompletionLoading] = createSignal(false)
-  let completionGeneration = 0
-  let completionTimer: ReturnType<typeof setTimeout> | undefined
-
-  function closeCompletion() {
-    completionGeneration++
-    if (completionTimer) clearTimeout(completionTimer)
-    completionTimer = undefined
-    setCompletionItems([])
-    setCompletionActive(0)
-    setCompletionLoading(false)
-    setCompletion(undefined)
-  }
-
-  function commandItems(query: string): CompletionItem[] {
-    const needle = query.toLowerCase()
-    return (commandList ?? [])
-      .filter((item) => item.name.toLowerCase().includes(needle))
+  const [fileItems, setFileItems] = createSignal<CompletionItem[]>()
+  // undefined 表示还在等结果；只有明确的空列表才允许把未匹配的词当作正文发送。
+  const completionItems = createMemo<CompletionItem[] | undefined>(() => {
+    const trigger = completion()
+    if (!trigger) return []
+    if (trigger.kind === "mention") return fileItems()
+    const needle = trigger.query.toLowerCase()
+    return commandList()
+      ?.filter((item) => item.name.toLowerCase().includes(needle))
       .slice(0, 20)
       .map((item) => ({ id: item.name, label: `/${item.name}`, detail: item.description }))
-  }
+  })
 
   function refreshCompletion() {
-    if (!draftElement) return
-    const trigger = activeTrigger(draftElement.value, draftElement.selectionStart ?? 0)
-    if (!trigger) return closeCompletion()
-    setCompletion(trigger)
-    if (trigger.kind === "command") {
-      setCompletionLoading(false)
-      setCompletionItems(commandItems(trigger.query))
-      setCompletionActive(0)
-      return
-    }
-    // 文件搜索进后台：只在最后一次输入后 150 ms 发请求，避免每敲一个字符一次往返。
-    const generation = ++completionGeneration
-    setCompletionLoading(true)
-    if (completionTimer) clearTimeout(completionTimer)
-    completionTimer = setTimeout(() => {
-      completionTimer = undefined
-      void props.client.find
-        .files({ directory: props.directory, query: trigger.query, type: "file", limit: 20 }, { throwOnError: true })
-        .then(({ data }) => {
-          if (generation !== completionGeneration) return
-          setCompletionItems((Array.isArray(data) ? data : []).map((path: string) => ({ id: path, label: path })))
-          setCompletionActive(0)
-        })
-        .catch(() => {
-          if (generation !== completionGeneration) return
-          setCompletionItems([])
-        })
-        .finally(() => {
-          if (generation !== completionGeneration) return
-          setCompletionLoading(false)
-        })
-    }, 150)
+    if (draftElement) setCompletion(activeTrigger(draftElement.value, draftElement.selectionStart))
   }
+
+  createEffect(on(completion, (trigger) => {
+    setCompletionActive(0)
+    setFileItems(undefined)
+    if (trigger?.kind !== "mention") return
+    const request = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await props.client.find.files(
+          { directory: props.directory, query: trigger.query, type: "file", limit: 20 },
+          { throwOnError: true, signal: request.signal },
+        )
+        if (!request.signal.aborted) setFileItems((data ?? []).map((path) => ({ id: path, label: path })))
+      } catch {
+        if (!request.signal.aborted) setFileItems([])
+      }
+    }, 150)
+    onCleanup(() => {
+      clearTimeout(timer)
+      request.abort()
+    })
+  }))
 
   // 选中后光标留在原处（不提焦点到列表），继续敲参数或下一句。
   function pickCompletion(item: CompletionItem) {
     const trigger = completion()
-    if (!trigger || !draftElement) return
+    if (!trigger || !draftElement || !completionItems()?.includes(item)) return
     const next = replaceTrigger(draftElement.value, trigger, trigger.kind === "command" ? item.id : `@${item.id}`)
     // 正文保留 @path；输入框附件层决定按工作区路径引用，还是沿用文本附件展开。
     if (trigger.kind === "mention") {
@@ -1943,7 +1925,7 @@ export function SessionReader(props: SessionReaderProps) {
     draftVersion++
     setHasText(next.value.trim().length > 0)
     scheduleDraft(next.value)
-    closeCompletion()
+    setCompletion(undefined)
     draftElement.focus({ preventScroll: true })
   }
 
@@ -1952,10 +1934,15 @@ export function SessionReader(props: SessionReaderProps) {
     if (!completion()) return false
     if (event.key === "Escape") {
       event.preventDefault()
-      closeCompletion()
+      setCompletion(undefined)
       return true
     }
     const items = completionItems()
+    if (!items) {
+      if (event.key !== "Enter" || event.shiftKey) return false
+      event.preventDefault()
+      return true
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       if (!items.length) return false
       event.preventDefault()
@@ -2869,7 +2856,7 @@ export function SessionReader(props: SessionReaderProps) {
             }}
             onClick={() => refreshCompletion()}
             onKeyUp={(event) => {
-              // 光标移动后触发词会变（例如 Esc 关闭、方向键回到命令中间），只重算不弹新的。
+              if (isTypingKey(event) || composing) return
               if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") refreshCompletion()
             }}
             onKeyDown={(event) => {
@@ -2886,9 +2873,9 @@ export function SessionReader(props: SessionReaderProps) {
           <Show when={completion()}>
             <ComposerCompletion
               kind={completion()!.kind}
-              items={completionItems()}
+              items={completionItems() ?? []}
               active={completionActive()}
-              loading={completionLoading()}
+              loading={completionItems() === undefined}
               onPick={pickCompletion}
               onHover={setCompletionActive}
             />

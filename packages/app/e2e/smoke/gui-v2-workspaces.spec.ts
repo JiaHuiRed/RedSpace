@@ -79,6 +79,17 @@ test("workspace search finds a display name or checkout path and switches the ho
   await search.fill("NIGHT studio")
   await expect(results).toHaveCount(1)
   await expect(results.first()).toContainText("Night Studio")
+  // 组词的确认和取消应交给输入法，包括结束组词后单独出现的 229。
+  for (const key of ["Escape", "Enter"]) {
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      await search.dispatchEvent("keydown", { key, ...ime })
+      await expect(search).toBeFocused()
+      await expect(trigger).toContainText("Studio 1")
+    }
+  }
+  await search.press("Escape")
+  await expect(trigger).toBeFocused()
+  await trigger.click()
   await search.fill("work/checkout-35")
   await expect(results).toHaveCount(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

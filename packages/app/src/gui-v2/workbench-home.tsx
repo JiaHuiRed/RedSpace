@@ -7,6 +7,7 @@ import type { RegisterHandoff } from "./session-draft"
 import type { WorkspaceEventSource } from "./session-event-source"
 import { guiV2Locale, t } from "./strings"
 import { filterWorkspaceCatalog } from "./workspace-catalog"
+import { isTypingKey } from "./workspace-shortcuts"
 import { recentWorkspaceEntries, RECENT_PROJECTS, type WorkspaceHistory } from "./workspace-history"
 import { WorkspaceSessions, workspaceHref, type AttachmentWriter, type WorkspaceEntry } from "./workspace-sessions"
 import { WorkbenchHomeImages } from "./workbench-home-images"
@@ -211,7 +212,7 @@ export function WorkbenchHome(props: {
       if (e.target instanceof Node && !region?.contains(e.target)) close()
     }
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !region?.querySelector("dialog[open]")) close(true)
+      if (e.key === "Escape" && !e.defaultPrevented && !isTypingKey(e) && !region?.querySelector("dialog[open]")) close(true)
     }
     document.addEventListener("pointerdown", outside)
     document.addEventListener("keydown", escape)
@@ -313,7 +314,7 @@ export function WorkbenchHome(props: {
               value={query()}
               onInput={(e) => setQuery(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.isComposing && searching() && matches().length === 1) void choose(matches()[0]!)
+                if (e.key === "Enter" && !isTypingKey(e) && searching() && matches().length === 1) void choose(matches()[0]!)
               }}
             />
           </label>
