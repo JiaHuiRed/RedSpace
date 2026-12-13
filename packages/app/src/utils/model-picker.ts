@@ -1,4 +1,4 @@
-import type { ModelKey } from "@/context/models"
+export type PickerModelKey = { providerID: string; modelID: string }
 
 export const popularProviders = [
   "opencode-go",
@@ -47,8 +47,8 @@ export function sortGroupsRecentFirst<T extends RecentModelItem>(
 
 export const RECENT_LIMIT = 5
 
-/** 全局时间顺序不变，但各供应商分别淘汰自己的旧记录。沿用旧存档的 ModelKey[]。 */
-export function recordRecentModel(history: readonly ModelKey[], picked: ModelKey): ModelKey[] {
+/** 全局时间顺序不变，但各供应商分别淘汰自己的旧记录。沿用旧存档的键结构。 */
+export function recordRecentModel(history: readonly PickerModelKey[], picked: PickerModelKey): PickerModelKey[] {
   const seen = new Set([picked.modelID])
   return [
     picked,
@@ -61,7 +61,7 @@ export function recordRecentModel(history: readonly ModelKey[], picked: ModelKey
   ]
 }
 
-export function recentProviderIDs(history: readonly ModelKey[], connected: ReadonlySet<string>, current?: string) {
+export function recentProviderIDs(history: readonly PickerModelKey[], connected: ReadonlySet<string>, current?: string) {
   const ids = new Set<string>()
   if (current && connected.has(current)) ids.add(current)
   for (const { providerID } of history) {
@@ -73,9 +73,9 @@ export function recentProviderIDs(history: readonly ModelKey[], connected: Reado
 
 export function recentModelsFirst<T extends { id: string }>(
   visible: T[],
-  history: readonly ModelKey[],
+  history: readonly PickerModelKey[],
   providerID: string,
-  current?: ModelKey,
+  current?: PickerModelKey,
 ) {
   const byID = new Map(visible.map((m) => [m.id, m]))
   const picks = current?.providerID === providerID ? [current, ...history] : history

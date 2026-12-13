@@ -1,5 +1,6 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import type { ModelEffortPickerLabels, PickerModel, PickerModelKey, PickerProvider } from "@/components/model-effort-picker-view"
+import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
+import type { PickerModelKey } from "@/utils/model-picker"
 import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { sessionModelT } from "./session-model.strings"
 

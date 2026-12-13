@@ -8,7 +8,13 @@ import {
   effortStepTone,
   selectedEffortIndex,
 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
-import { isFreeModel, popularFirstProviders, recentModelsFirst, recentProviderIDs } from "@/utils/model-picker"
+import {
+  isFreeModel,
+  popularFirstProviders,
+  recentModelsFirst,
+  recentProviderIDs,
+  type PickerModelKey,
+} from "@/utils/model-picker"
 import "./model-effort-picker.css"
 
 /** 浏览态只需要供应商的展示信息，连接状态由调用方过滤好再给。 */
@@ -22,8 +28,6 @@ export type PickerModel = {
   cost?: { input: number }
   latest?: boolean
 }
-
-export type PickerModelKey = { providerID: string; modelID: string }
 
 /** 展示层不读 V1 的语言/模型全局；文案由宿主显式给出，语言切换时重新求值。 */
 export interface ModelEffortPickerLabels {
@@ -80,9 +84,7 @@ export interface ModelEffortPickerViewProps {
  * 261121 Red 统一模型选择弹层内容：供应商行（悬停出右侧飞出层，最近使用→全部供应商→
  * 管理模型）→ 当前浏览供应商的模型 → （可选）默认模型 → 思考强度滑杆。
  *
- * 261205 从 model-effort-picker.tsx 抽出：展示与状态都留在这里，数据、文案和回调全部
- * 显式接入，V1 用 useModels/useLanguage 适配，V2 用会话目录的 provider 目录适配——同一份
- * 展示实现，两个入口都能用，且 V2 不加载 V1 的全局上下文。
+ * 输入框与子代理档位共用展示层，各自提供目录、文案和选择回调。
  */
 export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
   const [browse, setBrowse] = createSignal("")

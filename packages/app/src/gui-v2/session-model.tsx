@@ -9,12 +9,8 @@ import {
 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
-import {
-  ModelEffortPickerView,
-  type PickerModelKey,
-  type PickerProvider,
-} from "@/components/model-effort-picker-view"
-import { recordRecentModel } from "@/utils/model-picker"
+import { ModelEffortPickerView, type PickerProvider } from "@/components/model-effort-picker-view"
+import { recordRecentModel, type PickerModelKey } from "@/utils/model-picker"
 import type { SessionFeed } from "./session-feed"
 import { type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { ModelQuotaPanel } from "./session-model-quota"
