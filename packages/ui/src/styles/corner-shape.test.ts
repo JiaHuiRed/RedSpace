@@ -15,6 +15,9 @@ import { join } from "node:path"
  */
 const ROOT = join(import.meta.dir, "..", "..", "..", "..")
 const PACKAGES = ["ui/src", "app/src"]
+// GUI V2 入口只加载 ui/v2 的主题，不加载含超椭圆默认值的 ui/styles。
+// 若 GUI V2 接入该默认值，此目录也必须恢复扫描。
+const GUI_V2 = join(ROOT, "packages", "app", "src", "gui-v2")
 const FULL_ROUND = /border-radius:\s*(50%|100%|9{3,}px)\s*;/g
 
 function stylesheets(dir: string): string[] {
@@ -22,6 +25,7 @@ function stylesheets(dir: string): string[] {
   for (const entry of readdirSync(dir)) {
     if (entry === "node_modules" || entry === "dist") continue
     const path = join(dir, entry)
+    if (path === GUI_V2) continue
     if (statSync(path).isDirectory()) out.push(...stylesheets(path))
     else if (entry.endsWith(".css")) out.push(path)
   }

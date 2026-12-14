@@ -1,10 +1,13 @@
 import { afterEach, expect } from "bun:test"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Cause, Effect, Exit, Layer } from "effect"
+import matter from "gray-matter"
 import path from "path"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { Agent } from "../../src/agent/agent"
+import executeDefinition from "../../src/agent/definition/execute.md" with { type: "text" }
+import exploreDefinition from "../../src/agent/definition/explore.md" with { type: "text" }
 import { Auth } from "../../src/auth"
 import { Config } from "../../src/config/config"
 import { RuntimeFlags } from "../../src/effect/runtime-flags"
@@ -224,12 +227,12 @@ it.instance("md-defined subagents carry their frontmatter", () =>
       expect(agent).toBeDefined()
       expect(agent?.mode).toBe("subagent")
       expect(agent?.native).toBe(true)
+      expect(agent?.prompt).toBeTruthy()
       expect(agent?.prompt?.startsWith("---")).toBe(false)
       expect(agent?.description).toBeTruthy()
     }
-    expect(execute?.prompt).toContain("证据足以满足需求后，选一个最小方案并冻结")
-    expect(execute?.prompt).toContain("没有新代码事实或验证失败，不重开已结束的取舍")
-    expect(execute?.prompt).toContain("检查完立即开始第一项可验证的修改")
+    expect(execute?.prompt).toBe(matter(executeDefinition).content.trim())
+    expect(explore?.prompt).toBe(matter(exploreDefinition).content.trim())
     // model 是 branded 类型（ModelID / ProviderID），toBe/toEqual 会把参数收窄成 brand —— 拼成
     // 普通字符串再比，顺便和 md 里 `model:` 那一行的写法一模一样。
     const modelOf = (agent: Agent.Info | undefined) => `${agent?.model?.providerID}/${agent?.model?.modelID}`

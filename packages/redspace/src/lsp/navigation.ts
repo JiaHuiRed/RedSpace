@@ -23,8 +23,9 @@ type Location = typeof NavigationLocation.Type
 const MAX_BYTES = 2 * 1024 * 1024
 const MAX_RESULTS = 100
 
-async function localFile(root: string, file: string) {
-  if (file === root || !AppFileSystem.contains(root, file)) return
+async function localFile(root: string, file: string, alias = root) {
+  // LSP URIs may retain the supplied workspace spelling, e.g. a Windows 8.3 path.
+  if (file === root || (!AppFileSystem.contains(root, file) && !AppFileSystem.contains(alias, file))) return
   const physical = await realpath(file).catch(() => undefined)
   if (!physical || !AppFileSystem.contains(root, physical)) return
   const info = await stat(physical).catch(() => undefined)
@@ -56,7 +57,8 @@ function location(raw: unknown) {
 export function navigate(lsp: Pick<LSP.Interface, "hasClients" | "touchFile" | "definition" | "references">, directory: string, input: Input) {
   const empty = (status: typeof NavigationResult.Type.status): typeof NavigationResult.Type => ({ status, locations: [], limited: false })
   return Effect.gen(function* () {
-    const root = yield* Effect.promise(() => realpath(directory).catch(() => undefined))
+    const alias = path.resolve(directory)
+    const root = yield* Effect.promise(() => realpath(alias).catch(() => undefined))
     if (!root || path.isAbsolute(input.path)) return empty("unavailable")
     const file = yield* Effect.promise(() => localFile(root, path.resolve(root, input.path)))
     if (!file) return empty("unavailable")
@@ -85,7 +87,7 @@ export function navigate(lsp: Pick<LSP.Interface, "hasClients" | "touchFile" | "
       for (const value of raw.slice(0, 1000)) {
         const resolved = location(value)
         if (!resolved) continue
-        if (!files.has(resolved.absolute)) files.set(resolved.absolute, localFile(root, resolved.absolute))
+        if (!files.has(resolved.absolute)) files.set(resolved.absolute, localFile(root, resolved.absolute, alias))
         const target = await files.get(resolved.absolute)
         if (!target) continue
         const relative = path.relative(root, target).split(path.sep).join("/")

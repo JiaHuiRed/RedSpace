@@ -32,6 +32,10 @@ const redcodeRoot = path.resolve(import.meta.dir, "../../")
 const cliEntry = path.join(redcodeRoot, "src/index.ts")
 
 export const testModelID = "test/test-model"
+// The first protocol response/listening line includes a fresh CLI boot.
+// Windows nightly has measured ~16s cold starts for the same entrypoint;
+// use the existing `redcode run` budget without changing cleanup deadlines.
+export const cliStartupTimeoutMs = 30_000
 
 // Wrap a Bun subprocess pipe (or any ReadableStream<Uint8Array>) as a Stream.
 // Centralizes the `evaluate` + `onError` boilerplate and tags errors with the
@@ -54,6 +58,13 @@ function forkStderrDrain(stream: ReadableStream<Uint8Array>, into: string[]) {
       Stream.runForEach((chunk) => Effect.sync(() => into.push(chunk))),
       Effect.ignore({ log: true }),
     ),
+  )
+}
+
+function stdoutFailure(message: string, proc: Bun.Subprocess, stderrChunks: string[]) {
+  return new Error(
+    `${message} (pid ${proc.pid}, exit code ${proc.exitCode}, signal ${proc.signalCode})\n` +
+      `stderr (last 2000):\n${stderrChunks.join("").slice(-2000)}`,
   )
 }
 
@@ -104,8 +115,7 @@ export type ServeOpts = SpawnOpts & {
   readonly hostname?: string
   readonly extraArgs?: string[]
   // How long to wait for the "listening on http://..." line before failing.
-  // Default 15s — startup is dominated by bun's transpile + plugin init, not
-  // the actual listen() call.
+  // Defaults to the CLI cold-start budget, not just time in listen().
   readonly readyTimeoutMs?: number
 }
 
@@ -137,7 +147,7 @@ export type AcpHandle = {
   // Resolves with the next parsed JSON-RPC line from the child's stdout.
   // Lines are buffered in a queue so multiple receives in a row won't drop
   // anything. Pair with `Effect.timeout` if a test wants a deadline.
-  readonly receive: Effect.Effect<unknown>
+  readonly receive: Effect.Effect<unknown, Error>
   // Closes stdin. ACP exits cleanly on stdin EOF; the scope finalizer also
   // calls this, so tests only need it when asserting exit behavior.
   readonly close: () => void
@@ -284,7 +294,7 @@ export function withCliFixture<A, E>(
       // (see src/cli/cmd/serve.ts):
       //   "redcode server listening on http://<host>:<port>"
       const readyRe = /listening on (http:\/\/([^\s:]+):(\d+))/
-      const readyDeferred = yield* Deferred.make<{ url: string; hostname: string; port: number }>()
+      const readyDeferred = yield* Deferred.make<{ url: string; hostname: string; port: number }, Error>()
       yield* Effect.forkScoped(
         fromBunStream("stdout", () => proc.stdout).pipe(
           Stream.decodeText(),
@@ -293,20 +303,24 @@ export function withCliFixture<A, E>(
             const m = line.match(readyRe)
             return m ? Deferred.succeed(readyDeferred, { url: m[1], hostname: m[2], port: Number(m[3]) }) : Effect.void
           }),
-          Effect.ignore({ log: true }),
+          Effect.matchEffect({
+            onSuccess: () =>
+              Deferred.fail(
+                readyDeferred,
+                stdoutFailure("redcode serve closed stdout before readiness", proc, stderrChunks),
+              ),
+            onFailure: (error) => Deferred.fail(readyDeferred, error),
+          }),
         ),
       )
 
-      const readyTimeoutMs = opts?.readyTimeoutMs ?? 15_000
+      const readyTimeoutMs = opts?.readyTimeoutMs ?? cliStartupTimeoutMs
       const match = yield* Deferred.await(readyDeferred).pipe(
         Effect.timeoutOrElse({
           duration: Duration.millis(readyTimeoutMs),
           orElse: () =>
             Effect.fail(
-              new Error(
-                `redcode serve did not become ready within ${readyTimeoutMs}ms\n` +
-                  `stderr (last 2000):\n${stderrChunks.join("").slice(-2000)}`,
-              ),
+              stdoutFailure(`redcode serve did not become ready within ${readyTimeoutMs}ms`, proc, stderrChunks),
             ),
         }),
       )
@@ -365,7 +379,7 @@ export function withCliFixture<A, E>(
       // Each ndjson line becomes one queue entry. JSON.parse failures are
       // surfaced as the raw string so a malformed protocol message doesn't
       // silently wedge the test in `receive`.
-      const responses = yield* Queue.unbounded<unknown>()
+      const responses = yield* Queue.unbounded<unknown, Error>()
       yield* Effect.forkScoped(
         fromBunStream("stdout", () => proc.stdout).pipe(
           Stream.decodeText(),
@@ -380,7 +394,10 @@ export function withCliFixture<A, E>(
             }
             return Queue.offer(responses, parsed)
           }),
-          Effect.ignore({ log: true }),
+          Effect.matchEffect({
+            onSuccess: () => Queue.fail(responses, stdoutFailure("redcode acp closed stdout", proc, stderrChunks)),
+            onFailure: (error) => Queue.fail(responses, error),
+          }),
         ),
       )
 

@@ -87,7 +87,7 @@ Format:
   insert head:
   + content at start
 
-Body lines start with \`+ \`. The TAG comes from the Read tool's output header \`[path#TAG]\`."
+Body lines start with \`+ \`. Copy the entire bracketed header from Read, including its actual file path and TAG."
 ,
       "type": "string",
     },
@@ -359,6 +359,14 @@ exports[`tool parameters JSON Schema (wire shape) task 1`] = `
       "description": "When set to "worktree", run the subagent in an isolated git worktree (separate working directory + branch). Only for parallel experimental branch work intended to be discarded: the isolated child cannot write to absolute paths in the parent workspace (by design), and its changes are not merged back — integration is the caller's job. Read-only agents such as explore reject isolation.",
       "enum": [
         "worktree",
+      ],
+      "type": "string",
+    },
+    "model_tier": {
+      "description": "For a fresh task with model tiers listed below: light for routine work, strong when deeper reasoning is needed.",
+      "enum": [
+        "light",
+        "strong",
       ],
       "type": "string",
     },

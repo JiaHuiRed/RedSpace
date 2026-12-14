@@ -852,7 +852,7 @@ export const layer: Layer.Layer<
       }
     })
 
-    const updateMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>
+    const writeMessage = <T extends MessageV2.Info>(msg: T, mode: "append" | "update"): Effect.Effect<T> =>
       Effect.gen(function* () {
         // 261114 Red 树指针合并保护：整包写者的内存副本可能没有别的写者后来
         // json_set 进来的 selectedChildID/parentID（流式 assistant 的 processor
@@ -862,6 +862,13 @@ export const layer: Layer.Layer<
         const stored = Database.use((db) =>
           db.select({ data: MessageTable.data }).from(MessageTable).where(eq(MessageTable.id, msg.id)).get(),
         )
+        // /init 可以沿用已落库的用户消息 ID。已有行只更新原位，不能把链尾接回自己或祖先。
+        // queued/pending_steer 在 claim/promote 时才接线；assistant 的 parentID 指触发它的用户。
+        const parent =
+          mode === "append" && !stored && !(msg.role === "user" && MessageV2.isPendingDelivery(msg.delivery))
+            ? resolveChainTail(msg.sessionID)
+            : undefined
+        if (parent && msg.role === "user") msg.parentID = parent.id
         if (stored) {
           const prev = stored.data as MessageV2.Info
           const mutable = msg as { selectedChildID?: MessageID; parentID?: MessageID }
@@ -874,9 +881,13 @@ export const layer: Layer.Layer<
             mutable.parentID = prevParent
           }
         }
+        // 先落带父指针的完整新行，再接尾边。写入中断最多留下孤儿行，不产生悬空指针。
         yield* sync.run(MessageV2.Event.Updated, { sessionID: msg.sessionID, info: msg })
+        if (parent) linkTail(parent.id, msg.id)
         return msg
-      }).pipe(Effect.withSpan("Session.updateMessage"))
+      }).pipe(Effect.withSpan(mode === "append" ? "Session.appendMessage" : "Session.updateMessage"))
+
+    const updateMessage = <T extends MessageV2.Info>(msg: T) => writeMessage(msg, "update")
 
     // 261031 Red 待消费消息 = queued（排队）或 pending_steer（忙碌引导）——两者都允许
     // 编辑/撤回/送达；steer 及之后的状态不可改，编辑明确冲突不悄悄改历史。
@@ -1414,30 +1425,7 @@ export const layer: Layer.Layer<
     }
 
     const appendMessage = <T extends MessageV2.Info>(msg: T): Effect.Effect<T> =>
-      appendLock(msg.sessionID)(
-        Effect.gen(function* () {
-          const delivery = (msg as Pick<MessageV2.User, "delivery">).delivery
-          // queued/pending_steer 提交时不接线（见 wireToChainTail 注释），
-          // claim/promote 在回合边界接线。assistant 不碰 parentID（触发 user
-          // 语义归调用方），只接 selectedChildID 链。
-          if (!MessageV2.isPendingDelivery(delivery)) {
-            // 261114 Red 写序修正：旧实现先接线后落库——parentID 的 json_set 打在
-            //   尚未落库的行上（0 行生效），新 user 落库即缺树父（selectVersion
-            //   会把它误认成根版本），且「链尾 sel 已指向新消息、新消息未落库」
-            //   期间崩溃留下悬空指针。改为：解析父 → parentID 带进内存副本 →
-            //   落库完整行 → 接尾边。中途崩溃最多留下「已落库但未接线」的孤儿行
-            //   （读侧不可见，下次追加按物化契约收编），不再产生悬空指针。
-            // 接线失败按缺陷炸（静默断链 = 上下文截断），不做 ignore 兜底
-            const parent = yield* Effect.sync(() => resolveChainTail(msg.sessionID))
-            if (parent && msg.role === "user") (msg as { parentID?: MessageID }).parentID = parent.id
-            yield* updateMessage(msg)
-            if (parent) yield* Effect.sync(() => linkTail(parent.id, msg.id))
-          } else {
-            yield* updateMessage(msg)
-          }
-          return msg
-        }).pipe(Effect.withSpan("Session.appendMessage")),
-      )
+      appendLock(msg.sessionID)(writeMessage(msg, "append"))
 
     const messages: Interface["messages"] = Effect.fn("Session.messages")(function* (input) {
       if (input.limit) {

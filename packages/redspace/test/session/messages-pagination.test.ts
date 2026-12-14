@@ -620,6 +620,36 @@ describe("Session.messages", () => {
     ),
   )
 
+  it.instance("reusing a user message ID never links the tail back to itself or an ancestor", () =>
+    withSession(({ session, sessionID }) =>
+      Effect.gen(function* () {
+        const first = yield* appendUser(sessionID, "first")
+        const reply = yield* appendAssistant(sessionID, first)
+        const id = yield* appendUser(sessionID, "initialize")
+        const input = {
+          id,
+          sessionID,
+          role: "user" as const,
+          time: { created: Date.now() },
+          agent: "test",
+          model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+        }
+        yield* session.appendMessage({ ...input })
+        const tail = yield* MessageV2.get({ sessionID, messageID: id })
+        expect(tail.info.parentID).toBe(reply)
+        expect(tail.info.selectedChildID).toBeUndefined()
+
+        const answer = yield* appendAssistant(sessionID, id)
+        yield* session.appendMessage({ ...input })
+        const next = yield* appendUser(sessionID, "continue")
+        const messages = yield* session.messages({ sessionID })
+        expect(messages.map((m) => m.info.id)).toEqual([first, reply, id, answer, next])
+        expect(messages[2].info.parentID).toBe(reply)
+        expect(messages[2].info.selectedChildID).toBe(answer)
+      }),
+    ),
+  )
+
   // 261114 Red 旧写入方损伤的按行修复：链尾 user 裸落库（无 parentID）但前驱 sel
   //   已指向它（旧代码先 json_set 尾边、后落库的产物）。尾边在 ⇒ 探测走快路径，
   //   此时按行补 parentID，不触发全量物化。

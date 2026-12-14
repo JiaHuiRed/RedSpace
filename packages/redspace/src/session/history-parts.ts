@@ -13,6 +13,16 @@ const active = new Map<SessionID, Set<HistoryParts>>()
 let readers = 0
 let retainedBytes = 0
 
+function dataVersion(db: ReturnType<typeof Database.Client>) {
+  const statement = db.$client.prepare<{ data_version: number }, []>("PRAGMA data_version")
+  try {
+    return statement.get()?.data_version
+  } finally {
+    // Bun 的未释放语句会在 close 后继续占用 Windows 文件；Node 由连接管理语句。
+    statement.finalize?.()
+  }
+}
+
 // Persisted parts contain only JSON values (plus optional undefined fields
 // restored on read). Keep immutable strings by reference instead of encoding
 // and reparsing large tool bodies. Plugins and Pin may mutate nested objects.
@@ -57,7 +67,7 @@ export class HistoryParts {
   begin(db: Database.TxOrDb) {
     this.enabled = false
     if (this.closed || !("$client" in db)) return
-    const current = db.$client.prepare<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
+    const current = dataVersion(db)
     if (current === undefined) return
     if (this.db !== db || this.version !== current) this.invalidate()
     this.db = db
@@ -68,7 +78,7 @@ export class HistoryParts {
   finish() {
     if (!this.enabled) return true
     this.enabled = false
-    const current = this.db?.$client.prepare<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version
+    const current = this.db && dataVersion(this.db)
     if (current !== this.version) {
       this.invalidate()
       return false

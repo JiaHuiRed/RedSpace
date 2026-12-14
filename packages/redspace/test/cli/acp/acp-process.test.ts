@@ -4,7 +4,8 @@
 // server boot → ACP agent init → stdio framing → graceful shutdown.
 import { describe, expect } from "bun:test"
 import { Duration, Effect } from "effect"
-import { cliIt } from "../../lib/cli-process"
+import { cliIt, cliStartupTimeoutMs } from "../../lib/cli-process"
+import { awaitWithTimeout } from "../../lib/effect"
 
 describe("redcode acp (subprocess)", () => {
   // Smoke test: send the `initialize` request from src/acp/README.md and
@@ -24,10 +25,12 @@ describe("redcode acp (subprocess)", () => {
           params: { protocolVersion: 1 },
         })
 
-        // Tight deadline — the response should arrive within a few seconds
-        // once startup completes. A hang means the agent never finished init,
-        // which is a real regression and not a tuning issue.
-        const response = (yield* acp.receive.pipe(Effect.timeout(Duration.seconds(10)))) as {
+        // The request is queued on stdin before the child finishes booting.
+        const response = (yield* awaitWithTimeout(
+          acp.receive,
+          `redcode acp did not respond to initialize within ${cliStartupTimeoutMs}ms`,
+          Duration.millis(cliStartupTimeoutMs),
+        )) as {
           jsonrpc: string
           id: number
           result?: { protocolVersion: number; agentCapabilities: Record<string, unknown> }
