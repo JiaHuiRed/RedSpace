@@ -102,11 +102,14 @@ describe("redcode CLI help-text snapshots", () => {
             Effect.gen(function* () {
               const result = yield* redcode.spawn([...argv, "--help"], { env: SNAPSHOT_ENV })
               if (result.exitCode !== 0) {
-                return yield* Effect.fail(`redcode ${argv.join(" ")}: exit ${result.exitCode}`)
+                return yield* Effect.fail(
+                  `redcode ${argv.join(" ")}: exit ${result.exitCode} after ${result.durationMs}ms`,
+                )
               }
               return { argv, result }
             }),
-          { concurrency: 8 },
+          // Nightly runs a second worker alongside these cold CLI processes on four Windows cores.
+          { concurrency: 2 },
         )
 
         for (const { argv, result } of results) {
