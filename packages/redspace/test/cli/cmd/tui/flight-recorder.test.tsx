@@ -123,10 +123,13 @@ async function mount(children: (api: TuiPluginApi) => JSX.Element, options: { wi
   )
   const paint = async () => {
     await app.renderOnce()
+    await app.renderer.idle()
     return app.captureCharFrame()
   }
   const until = async (check: () => boolean) => {
     const deadline = Date.now() + 5000
+    // Mouse events can schedule native output before the very first frame predicate runs.
+    await app.renderer.idle()
     while (!check()) {
       if (Date.now() > deadline) throw new Error(`Flight recorder condition timed out:\n${await paint()}`)
       await Bun.sleep(20)
