@@ -8,53 +8,66 @@
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
 [![许可证](https://badgen.net/badge/许可证/MIT/grey)](LICENSE)
 
-RedSpace 是一个面向项目工作的 AI 工作区，终端和桌面共用同一套后端和配置。它不绑定模型服务：接自己的云端 API，或者跑本地模型。
+RedSpace 是一个 AI 工作区。在 **Code** 里，你可以和编程搭档一起读代码、改文件、跑测试。想聊点别的，就切到 **Chat**，回伙伴小屋接着上次的话聊。
 
-- **Code**：在项目里让 AI 读代码、改文件、跑测试。哪些操作需要先确认由你定；技能按需加载，大任务可以派子代理或放后台。桌面工作台能看文件树、当前会话的改动和上下文构成。
-- **Chat**：和一份固定 Soul 的伙伴聊天。身份、语气和称呼写在 Soul 文件里，长期记忆按伙伴分开保存，不混进 Code 的工程记忆。
+桌面工作台和终端共用一套执行引擎。你可以接入自己的云端账号或 API，也可以连接本机运行的模型。RedSpace 不附带模型额度。
 
-## 🚀 安装
+<p align="center">
+  <a href="docs/assets/screenshot.png"><img src="docs/assets/screenshot.png" width="920" alt="RedSpace 桌面工作台。左边是项目和工具，中间选择搭档、模型与工作树，右边查看用量，顶部切换会话。"></a>
+</p>
 
-### Windows 安装包
+<p align="center">
+  <a href="#-安装与启动">安装与启动</a> · <a href="MANUAL.md">用户手册</a> · <a href="CHANGELOG.md">更新日志</a>
+</p>
 
-到 [Releases](https://github.com/JiaHuiRed/RedSpace/releases) 下载对应版本的 `RedSpace-Setup-<版本>-win-x64.exe`。安装后打开「设置 → 提供商」接入模型，再在 Code 里选项目文件夹。Soul 和 Chat 伙伴都可以以后再配。
+## 🖥 Code · 在项目里一起做事
 
-正式安装版的配置、Soul、技能、记忆和会话库保存在 `%USERPROFILE%\.redspace`。API 密钥放在本机的 `redspace.local.jsonc`。源码环境沿用 `%USERPROFILE%\.redcode` 与 `redcode.local.jsonc`。两个目录独立，密钥不要提交或同步。
+> 把首页做成一个能直接打开的 HTML 原型，样式和脚本都写在同一个文件里。先别改正式页面。
+
+在首页选好项目、搭档和模型，就可以发出第一句话。等 HTML 出现在「本轮产出」里，点开就能预览。对布局满意了，可以接着说「把这个布局用到首页，接上真实数据，再跑一遍相关测试」。
+
+- **改之前**，选 Plan 先看方案，确认涉及哪些文件。准备动手时切到 RedMind，自己决定哪些操作需要授权。
+- **进行中**，让子代理分头查代码、写测试。顶栏能看到哪些会话在工作、哪些在等你授权。想并行试两套方案，可以分别放在不同的 Git 工作树里。
+- **改完后**，在文件树旁逐行审查差异，把评论带回对话。从「本轮验证」查测试输出，挑出失败的用例重跑。接入 [WebQA](MANUAL.md#44-看网页直接在画面上说哪里要改) 后，还能在网页实况上框选问题，对照修改前后的画面。
+
+经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)。需要读 PDF、检索代码或操作浏览器时，按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。首页能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
+
+习惯用终端的话，可以直接用 `@` 选文件、用 `!` 跑命令、用 `/background` 看后台活动。[终端命令速查](MANUAL.md#8-终端与命令)
+
+## 💬 Chat · 回到伙伴小屋
+
+> 叫我小林吧。今天想和你聊聊我在写的故事，先听我讲完，别急着帮我改。
+
+每位伙伴都有自己的名字、说话方式、日记和长期记忆。新开一条会话，还是熟悉的那位伙伴。你可以从第一句问候开始，也可以[导入已有的 OpenClaw 档案](MANUAL.md#54-导入-openclaw-档案)。伙伴的日记和项目里的工程记忆分开保存。
+
+聊到故事里的角色，接好[生图服务](MANUAL.md#33-生图与改图)就可以请伙伴画出来，再接着改图。在桌面上，还能为伙伴开启[梦境日记](MANUAL.md#53-梦境日记与微信)，或把这段对话接到微信上。
+
+工作或聊天时，想听歌就打开侧栏的「音乐」，选本地目录或贴一条音频链接。还可以换上喜欢的壁纸，到「设置 → 通用」请出桌宠「赤」。
+
+## 🚀 安装与启动
 
 ### 从源码启动
 
-Windows 10/11 的开发环境需要 Git、Node.js 24 和 Bun 1.4.5。Windows 构建脚本只做版本核验和构建。要更新个人目录里的内置资源，先阅读[同步说明](MANUAL.md#启动后发生了什么)。
+Windows 10/11 下准备好 Git、Node.js 24 和 [Bun](https://bun.sh)。Bun 版本见 [package.json](package.json) 的 `packageManager`。
 
-```bash
+```powershell
 git clone https://github.com/JiaHuiRed/RedSpace.git
 cd RedSpace
 bun install
 ```
 
-在仓库根目录任选一个入口：
+在仓库根目录选一个入口。
 
-| 界面        | 启动命令              |
-| ----------- | --------------------- |
-| 终端（TUI） | `bun dev`             |
-| 桌面（GUI） | `bun run dev:desktop` |
+| 界面       | 启动命令              | 第一次使用                                                                      |
+| ---------- | --------------------- | ------------------------------------------------------------------------------- |
+| 桌面工作台 | `bun run dev:desktop` | 打开「设置 → 提供商」连接模型，再选「工作区」打开文件夹，或选「伙伴」新建伙伴。 |
+| 终端 TUI   | `bun dev`             | 用 `/connect` 接入提供商，`/models` 选择模型，`/code` 选项目，`/chat` 选伙伴。  |
 
-首次对话前按手册[添加 AI 模型](MANUAL.md#21-添加-ai-模型)。RedSpace 不附带模型额度。
+### Windows 安装包
 
-## 🖥 桌面工作台
+如果 [Releases](https://github.com/JiaHuiRed/RedSpace/releases) 的附件中有 `RedSpace-Setup-<版本>-win-x64.exe`，可以直接下载安装，无需配置开发环境。安装版使用 `%USERPROFILE%\.redspace`，源码版使用 `%USERPROFILE%\.redcode`，两边的配置和会话各自独立。
 
-桌面默认打开 V2 工作台：首页直接开始第一句话，能看用量和需要处理的会话；网页产物、子任务和上下文在对话右侧打开，可以并排看文件树和改动。V1 界面已在 1.1.2 退役。
-
-同时处理多个项目时，点任意一张会话卡片就能切换，左右箭头只翻卡预览。「后台任务」按所选项目或工作树列出任务和终端。
-
-在「音乐」里可以把本地歌曲、音频直链和网页公开的音源放进同一个播放队列。链接只在当前窗口保留。
-
-在「设置 → 工程 → [子代理模型档位](docs/notes/implemented/subagent-model-tiers.md)」里，可以给 `explore` 和 `execute` 各配轻量、更强两档模型，分别设置推理强度。主代理按任务选档，续跑时沿用上次的模型和强度。
-
-<p align="center">
-  <img src="docs/assets/screenshot.png" width="760" alt="V2 工作台：左侧导航与项目目录、中间输入区、右侧用量看板">
-</p>
-
-更多用法见[用户手册](MANUAL.md)，版本变化见[更新日志](CHANGELOG.md)。
+[接入模型](MANUAL.md#21-添加-ai-模型) · [使用本地模型](MANUAL.md#32-本地模型-ollama) · [设置权限](MANUAL.md#72-权限门控) · [自定义搭档](MANUAL.md#47-自定义-code-搭档)
 
 ## 许可
 
