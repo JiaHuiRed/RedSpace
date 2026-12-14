@@ -22,7 +22,8 @@
       isolation: isolate;
     }
 
-    .gui-v2-main:is([data-workspace="code"], [data-workspace="chat"][data-reader])[data-wallpaper]::before {
+    .gui-v2-main:is([data-workspace="code"], [data-workspace="chat"][data-reader])[data-wallpaper]::before,
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-split:is([data-pane="html"], [data-pane="webqa"]) > .gui-v2-side::before {
       content: "";
       position: absolute;
       inset: 0;
@@ -130,6 +131,21 @@
     [data-component="gui-v2"][data-wallpaper] :is(.gui-v2-side, [data-component="project-panel-shell"][data-open] [data-component="project-panel"]) {
       background: var(--v2-glass-overlay);
       backdrop-filter: blur(18px);
+    }
+
+    /* The browser shares the Code wallpaper, not the denser inspector overlay. */
+    [data-component="gui-v2"][data-wallpaper] .gui-v2-split:is([data-pane="html"], [data-pane="webqa"]) > .gui-v2-side {
+      isolation: isolate;
+      background: transparent;
+      backdrop-filter: none;
+
+      & :is(.gui-v2-webqa-stage, [data-component="html-preview-pane"], .gui-v2-htmlpreview-head) {
+        background: transparent;
+      }
+
+      & :is(.gui-v2-htmlpreview-tab, .gui-v2-htmlpreview-address) {
+        background: var(--v2-glass-panel);
+      }
     }
 
     .gui-v2-main[data-wallpaper] :is(
