@@ -1,6 +1,8 @@
+import { memoMap } from "@redcode-ai/core/effect/memo-map"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpRouter } from "effect/http"
 import { parse } from "./assertions"
+import { exerciseAuthDirectory } from "./environment"
 import { runtime, type Runtime } from "./runtime"
 import type { ActiveScenario, BackendApp, CallResult, CaptureMode, SeededContext } from "./types"
 
@@ -56,11 +58,16 @@ function app(modules: Runtime, options: CallOptions) {
     modules.HttpApiApp.routes.pipe(
       Layer.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromUnknown({ REDCODE_SERVER_PASSWORD: password, REDCODE_SERVER_USERNAME: username }),
+          ConfigProvider.fromUnknown({
+            REDCODE_SERVER_PASSWORD: password,
+            REDCODE_SERVER_USERNAME: username,
+            REDCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: process.env.REDCODE_EXPERIMENTAL_DISABLE_FILEWATCHER,
+          }),
         ),
       ),
     ),
-    { disableLogger: true },
+    // 业务请求与 disposeAllInstances 必须命中同一 InstanceStore。鉴权探针独立装配凭据。
+    { disableLogger: true, memoMap: options.auth ? undefined : memoMap },
   ).handler
   return (appCache[cacheKey] = {
     request(input: string | URL | Request, init?: RequestInit) {
@@ -89,6 +96,7 @@ function toAuthProbeRequest(scenario: ActiveScenario, credentials: "missing" | "
   const headers = {
     ...(spec.body === undefined ? {} : { "content-type": "application/json" }),
     ...spec.headers,
+    "x-redcode-directory": encodeURIComponent(exerciseAuthDirectory),
     ...(credentials === "valid" ? { authorization: basic("redcode", "secret") } : {}),
   }
   return new Request(new URL(spec.path, "http://localhost"), {

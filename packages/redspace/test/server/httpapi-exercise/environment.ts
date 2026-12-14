@@ -18,6 +18,9 @@ export const exerciseGlobalRoot =
   path.join(process.env.TMPDIR ?? os.tmpdir(), `redcode-httpapi-global-${process.pid}`)
 
 const exerciseHome = path.join(exerciseGlobalRoot, "home")
+// 鉴权探针没有业务场景的临时工程，但带凭据的 PATCH /config 仍会写工作区。
+export const exerciseAuthDirectory = path.join(exerciseGlobalRoot, "auth-project")
+mkdirSync(path.join(exerciseAuthDirectory, ".git"), { recursive: true })
 process.env.REDCODE_TEST_HOME = exerciseHome
 process.env.XDG_DATA_HOME = path.join(exerciseGlobalRoot, "data")
 process.env.XDG_CONFIG_HOME = path.join(exerciseGlobalRoot, "config")

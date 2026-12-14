@@ -202,7 +202,7 @@ function withContext<A, E>(
         return result
       }).pipe(Effect.ensuring(context.llm ? context.llm.reset : Effect.void)),
     ),
-    Effect.ensuring(scenario.reset ? resetState : Effect.void),
+    Effect.ensuring(resetState(scenario.reset)),
   )
 }
 
@@ -265,11 +265,15 @@ function fakeLlmConfig(url: string): Partial<Config.Info> {
   }
 }
 
-const resetState = Effect.promise(async () => {
-  const modules = await runtime()
-  Flag.REDCODE_SERVER_PASSWORD = original.REDCODE_SERVER_PASSWORD
-  Flag.REDCODE_SERVER_USERNAME = original.REDCODE_SERVER_USERNAME
-  await modules.disposeAllInstances()
-  await modules.resetDatabase()
-  await Bun.sleep(25)
-})
+function resetState(resetDatabase: boolean) {
+  return Effect.promise(async () => {
+    const modules = await runtime()
+    Flag.REDCODE_SERVER_PASSWORD = original.REDCODE_SERVER_PASSWORD
+    Flag.REDCODE_SERVER_USERNAME = original.REDCODE_SERVER_USERNAME
+    // preserveDatabase 只保留库，临时工程删除前仍需释放它的服务和文件句柄。
+    await modules.disposeAllInstances()
+    if (!resetDatabase) return
+    await modules.resetDatabase()
+    await Bun.sleep(25)
+  })
+}
