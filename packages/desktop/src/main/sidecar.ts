@@ -87,6 +87,7 @@ type DreamPowerCommand = { type: "dream-power"; suspended: boolean }
 type SidecarCommand = StartCommand | StopCommand | DreamPowerCommand
 
 type SidecarMessage =
+  | { type: "model-system-proxy"; id: number; origin: string }
   | { type: "sqlite"; progress: { type: "InProgress"; value: number } | { type: "Done" } }
   | { type: "ready" }
   | { type: "stopped" }
@@ -150,7 +151,35 @@ let desktopDreams: DesktopDreams | undefined
 // start 之前到达的电源事件只更新这个值，等 startDesktopDreams 构造时作为初始状态交出。
 let powerSuspended: boolean | undefined
 
+let proxyRequestID = 0
+const proxyPending = new Map<number, (proxy?: string, failed?: boolean) => void>()
+
+function resolveModelSystemProxy(origin: string): Promise<string | undefined> {
+  if (proxyPending.size >= 64) return Promise.reject(new Error("Too many pending system proxy lookups"))
+  const id = ++proxyRequestID
+  return new Promise((resolve, reject) => {
+    const settle = (proxy?: string, failed?: boolean) => {
+      clearTimeout(timer)
+      proxyPending.delete(id)
+      if (failed) reject(new Error("Unable to resolve the Windows system proxy"))
+      else resolve(proxy)
+    }
+    const timer = setTimeout(() => settle(undefined, true), 2_000)
+    proxyPending.set(id, settle)
+    try {
+      parentPort.postMessage({ type: "model-system-proxy", id, origin })
+    } catch {
+      settle(undefined, true)
+    }
+  })
+}
+
 parentPort.on("message", (event) => {
+  const result = event.data as { type?: string; id?: number; proxy?: string; failed?: boolean } | null
+  if (result?.type === "model-system-proxy-result" && typeof result.id === "number") {
+    proxyPending.get(result.id)?.(result.proxy, result.failed)
+    return
+  }
   const command = parseCommand(event.data)
   if (!command) return
   if (command.type === "stop") {
@@ -179,7 +208,9 @@ async function start(command: StartCommand) {
     useSystemCertificates()
     useEnvProxy()
     enableCompileCache(command.userDataPath)
-    const { Database, JsonMigration, Log, Server, startDesktopDreams } = await import("virtual:redcode-server")
+    const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams } = await import("virtual:redcode-server")
+    if (process.platform === "win32" && !["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
+      .some((key) => /^https?:\/\//.test(process.env[key]?.trim() ?? ""))) installDesktopProxy(resolveModelSystemProxy)
     mark("import virtual:redcode-server")
     await Log.init({ level: "WARN" })
 

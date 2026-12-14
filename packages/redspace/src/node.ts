@@ -5,6 +5,7 @@
 // 因由与踩过的坑见 util/proxy-dispatcher.ts 的文件头。
 import { installGlobalProxy } from "@/util/proxy-dispatcher"
 installGlobalProxy()
+export { installDesktopProxy } from "@/util/desktop-proxy-dispatcher"
 
 export { Config } from "@/config/config"
 export { Server } from "./server/server"

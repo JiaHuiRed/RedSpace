@@ -1,6 +1,7 @@
 import { bundledResources } from "@redcode-ai/core/profile"
 import { killSidecarTree, killSidecarTreeSync } from "./sidecar-process"
 import { waitForSidecarHealth } from "./server-health"
+import { selectModelSystemProxy } from "./model-system-proxy"
 
 // 260913 Red sidecar 进程树清理提取到 sidecar-process.ts：
 //   - 严格 PID guard（NaN / <=1 / process.pid 全拦截）
@@ -25,6 +26,7 @@ export type HealthCheck = {
 
 type SidecarMessage =
   | { type: "sqlite"; progress: SqliteMigrationProgress }
+  | { type: "model-system-proxy"; id: number; origin: string }
   | { type: "ready" }
   | { type: "stopped" }
   | { type: "error"; error: { message: string; stack?: string } }
@@ -131,6 +133,15 @@ export async function spawnLocalServer(
   // Permanent listener for runtime errors (survives cleanup after "ready")
   child.on("message", (message: SidecarMessage) => {
     if (message.type === "error") options.onStderr?.(`sidecar runtime error: ${message.error.message}`)
+    if (message.type === "model-system-proxy") {
+      const answer = (proxy: string | undefined, failed = false) => {
+        if (!exited) child.postMessage({ type: "model-system-proxy-result", id: message.id, proxy, failed })
+      }
+      void session.defaultSession.resolveProxy(message.origin)
+        .then((route) => selectModelSystemProxy(route))
+        .then((proxy) => answer(proxy), () => answer(undefined, true))
+        .catch(() => {}) // Utility process can exit while Chromium is resolving.
+    }
   })
 
   child.stdout?.on("data", (chunk: Buffer) => options.onStdout?.(chunk.toString("utf8").trimEnd()))
@@ -308,7 +319,9 @@ async function createSidecarEnv(): Promise<Record<string, string>> {
   if (process.platform === "linux") delete env.LD_PRELOAD
   // 260608 Red sidecar 是 Node，只认 HTTP(S)_PROXY 环境变量、不读系统代理；Clash 等只设系统代理 →
   // sidecar 直连卡死（npm reify @opencode-ai/plugin 拖到 ~37s，冻住首页）。把系统代理注入 env 让其走代理。
-  if (!env.HTTP_PROXY && !env.http_proxy && !env.HTTPS_PROXY && !env.https_proxy) {
+  // Windows model requests consult Chromium as they dispatch, rather than freezing
+  // the proxy that happened to be selected for the npm registry at launch.
+  if (process.platform !== "win32" && !env.HTTP_PROXY && !env.http_proxy && !env.HTTPS_PROXY && !env.https_proxy) {
     const proxy = await resolveSystemProxyUrl()
     if (proxy) {
       env.HTTP_PROXY = proxy

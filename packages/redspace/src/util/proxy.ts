@@ -10,7 +10,9 @@ export function proxyFromEnv(): string | undefined {
     const value = process.env[name]?.trim()
     if (value && /^https?:\/\//.test(value)) return value
   }
-  if (process.platform === "win32") return windowsSystemProxy()
+  // The Electron utility process routes through the live desktop resolver.
+  if (process.platform === "win32" && !(process.versions.electron && process.env.REDCODE_CLIENT === "desktop"))
+    return windowsSystemProxy()
   return undefined
 }
 
