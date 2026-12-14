@@ -182,7 +182,7 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
   await expect(usage).not.toHaveAttribute("aria-busy", "true")
   await expect(island).toHaveCSS("background-image", /radial-gradient/)
   if (capture) await page.screenshot({ path: info.outputPath("RedSpace-Yuqi-首页.png"), animations: "disabled" })
-  const wallpaperBlur = () => page.locator("main[data-wallpaper]").evaluate((el) => getComputedStyle(el, "::before").backdropFilter)
+  const wallpaperBlur = () => page.locator('[data-component="gui-v2"][data-wallpaper]').evaluate((el) => getComputedStyle(el, "::before").backdropFilter)
   if (!baseline) {
     await expect.poll(wallpaperBlur).toBe("blur(4px)")
     await expect.poll(() => header.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toContain("blur")
@@ -227,6 +227,18 @@ test("Yuqi wallpaper is visible through the shell surfaces without changing isla
     await expect(page.locator('[data-component="session-reader"]')).toBeVisible()
     await expect.poll(wallpaperBlur).toBe("blur(4px)")
     await expect(page.locator("main[data-wallpaper]")).toHaveCSS("filter", "none")
+    const rail = page.locator(".gui-v2-rail")
+    const main = page.locator(".gui-v2-main")
+    const toggleRail = page.locator('[data-action="toggle-sidebar"]')
+    for (const open of [false, true]) {
+      if (open) await toggleRail.click()
+      const [railBox, mainBox] = await Promise.all([rail.boundingBox(), main.boundingBox()])
+      expect(railBox!.x + railBox!.width).toBe(mainBox!.x)
+      await expect(rail).toHaveCSS("border-inline-end-color", "rgba(0, 0, 0, 0)")
+      await expect.poll(() => main.evaluate((el) => getComputedStyle(el, "::before").backdropFilter)).toBe("none")
+      if (capture) await page.screenshot({ path: info.outputPath(`rail-seam-${open ? "open" : "closed"}.png`), animations: "disabled" })
+    }
+    await toggleRail.click()
     const capsule = page.locator('[data-component="reader-capsules"]')
     const card = capsule.locator('[data-slot="capsules-panel"]')
     if (!(await card.isVisible())) await capsule.locator('[data-action="open-capsules"]').click()

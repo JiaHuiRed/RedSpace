@@ -16,22 +16,29 @@
       background: transparent;
     }
 
-    /* Match the Chat reader's soft wallpaper in Code without blurring the UI. */
+    /* Preserve the Code layout stacking context without filtering the UI. */
     .gui-v2-main[data-workspace="code"][data-wallpaper] {
       position: relative;
       isolation: isolate;
     }
 
-    .gui-v2-main:is([data-workspace="code"], [data-workspace="chat"][data-reader])[data-wallpaper]::before,
-    [data-component="gui-v2"][data-wallpaper] .gui-v2-split:is([data-pane="html"], [data-pane="webqa"]) > .gui-v2-side::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      pointer-events: none;
-      background: none;
-      filter: none;
-      backdrop-filter: blur(4px);
+    /* Blur once across the shell; pane-sized filters sample clipped wallpaper at their edges. */
+    [data-component="gui-v2"][data-wallpaper]:has(.gui-v2-main:is([data-workspace="code"], [data-workspace="chat"][data-reader])) {
+      position: relative;
+      isolation: isolate;
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        backdrop-filter: blur(4px);
+      }
+    }
+
+    [data-component="gui-v2"][data-wallpaper] > .gui-v2-rail {
+      border-inline-end-color: transparent;
     }
 
     [data-component="gui-v2"][data-wallpaper] > .gui-v2-header {
@@ -135,7 +142,6 @@
 
     /* The browser shares the Code wallpaper, not the denser inspector overlay. */
     [data-component="gui-v2"][data-wallpaper] .gui-v2-split:is([data-pane="html"], [data-pane="webqa"]) > .gui-v2-side {
-      isolation: isolate;
       background: transparent;
       backdrop-filter: none;
 

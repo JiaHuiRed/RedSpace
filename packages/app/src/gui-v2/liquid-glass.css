@@ -55,9 +55,6 @@
 
     [data-component="gui-v2"][data-wallpaper][data-sidebar="open"] > .gui-v2-rail::before {
       backdrop-filter: blur(18px) saturate(117%) url("#v2-liquid-rail");
-      box-shadow:
-        inset -1px 0 light-dark(#fffd, #fff5),
-        inset -10px 0 13px -12px color-mix(in srgb, var(--rail-accent) 57%, transparent);
     }
 
     [data-component="gui-v2"][data-wallpaper] .gui-v2-main[data-wallpaper] .session-reader-composer {
