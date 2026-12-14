@@ -14,6 +14,7 @@ const MAX_LINE_LENGTH = 2000
 // 上百万条（每条带整行文本），加上后面要给每个命中文件 stat 一次拿 mtime 排序，
 // stat 次数同样无上限。5000 给 mtime 排序留足候选池，又把内存和 stat 都封住。
 const MAX_MATCHES = 5000
+const SEARCH_BUDGET = { recordBytes: 256 * 1024, totalBytes: 16 * 1024 * 1024 }
 
 export const Parameters = Schema.Struct({
   pattern: Schema.String.annotate({ description: "The regex pattern to search for in file contents" }),
@@ -77,9 +78,11 @@ export const GrepTool = Tool.define(
             glob: params.include ? [params.include] : undefined,
             file,
             maxMatches: MAX_MATCHES,
+            budget: SEARCH_BUDGET,
             signal: ctx.abort,
           })
-          if (result.items.length === 0) return empty
+          const incomplete = result.oversized || result.byteLimit
+          if (!result.items.length && !incomplete) return empty
 
           const resolvedPaths = new Map<string, string>()
           const rows = result.items.map((item) => {
@@ -119,11 +122,15 @@ export const GrepTool = Tool.define(
           const limit = 100
           const truncated = matches.length > limit
           const final = truncated ? matches.slice(0, limit) : matches
-          if (final.length === 0) return empty
+          if (!final.length && !incomplete) return empty
 
           const total = matches.length
-          const found = result.capped ? `${total}+` : `${total}`
-          const output = [`Found ${found} matches${truncated ? ` (showing first ${limit})` : ""}`]
+          const found = result.capped || incomplete ? `${total}+` : `${total}`
+          const output = [
+            total
+              ? `Found ${found} matches${truncated ? ` (showing first ${limit})` : ""}`
+              : "No complete matches to display.",
+          ]
 
           let current = ""
           for (const match of final) {
@@ -151,6 +158,18 @@ export const GrepTool = Tool.define(
             )
           }
 
+          if (result.oversized) {
+            output.push(
+              "",
+              `(Skipped oversized search records above ${SEARCH_BUDGET.recordBytes / 1024} KiB. Some matching lines may be missing.)`,
+            )
+          }
+          if (result.byteLimit) {
+            output.push(
+              "",
+              `(Search output exceeded ${SEARCH_BUDGET.totalBytes / 1024 / 1024} MiB. Narrow the path or pattern to see more.)`,
+            )
+          }
           if (result.partial) {
             output.push("")
             output.push("(Some paths were inaccessible and skipped)")
@@ -160,7 +179,7 @@ export const GrepTool = Tool.define(
             title: params.pattern,
             metadata: {
               matches: total,
-              truncated,
+              truncated: truncated || !!incomplete,
               capped: result.capped,
             },
             output: output.join("\n"),

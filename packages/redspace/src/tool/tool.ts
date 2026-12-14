@@ -197,6 +197,7 @@ function wrap<Parameters extends Schema.Decoder<unknown>, Result extends Metadat
             {
               output: result.output,
               attachments: result.attachments,
+              ...(result.metadata.outputSaveFailed === true && { outputSaveFailed: true }),
               ...(typeof result.metadata.outputPath === "string" ? { outputPath: result.metadata.outputPath } : {}),
             },
             { model: ctx.extra?.model as { providerID: string } | undefined, tool: id },

@@ -110,6 +110,9 @@ export interface SearchResult {
   partial: boolean
   /** 命中数触到 maxMatches，后面的匹配没有收集 */
   capped: boolean
+  /** JSON records omitted before parsing or collection. */
+  oversized?: boolean
+  byteLimit?: boolean
 }
 
 export interface FilesInput {
@@ -129,6 +132,7 @@ export interface SearchInput {
   limit?: number
   /** 总命中数上限（跨文件）。超出后不再解析、不再驻留，但仍会把 stdout 读完 */
   maxMatches?: number
+  budget?: { recordBytes: number; totalBytes: number }
   follow?: boolean
   file?: string[]
   signal?: AbortSignal
@@ -192,6 +196,40 @@ function row(data: Row): Row {
       text: clean(data.path.text),
     },
   }
+}
+
+// rg --json embeds the whole matching line. splitLines would materialize even
+// a 245 MB record before the display cap can run. Discard through LF, continuing
+// to drain stdout so rg can exit and later small matches remain searchable.
+function records<E>(stdout: Stream.Stream<Uint8Array, E>, limit: number, skipped: () => void) {
+  const line = Buffer.allocUnsafe(limit)
+  let used = 0
+  return stdout.pipe(
+    Stream.concat(Stream.make(Uint8Array.of(10))),
+    Stream.map((chunk) => {
+      const rows: string[] = []
+      let offset = 0
+      while (offset < chunk.length) {
+        const newline = chunk.indexOf(10, offset)
+        const end = newline < 0 ? chunk.length : newline
+        const size = end - offset
+        if (used >= 0 && used + size > limit) {
+          skipped()
+          used = -1
+        }
+        if (used >= 0) {
+          line.set(chunk.subarray(offset, end), used)
+          used += size
+        }
+        if (newline < 0) break
+        if (used > 0) rows.push(line.toString("utf8", 0, used))
+        used = 0
+        offset = end + 1
+      }
+      return rows
+    }),
+    Stream.flattenIterable,
+  )
 }
 
 function parse(line: string) {
@@ -405,14 +443,25 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             const cap = input.maxMatches ?? Number.POSITIVE_INFINITY
             let matched = 0
             let capped = false
+            let oversized = false
+            let byteLimit = false
+            let remaining = input.budget?.totalBytes ?? Infinity
+            const lines = input.budget
+              ? records(handle.stdout, input.budget.recordBytes, () => {
+                  oversized = true
+                })
+              : Stream.decodeText(handle.stdout).pipe(Stream.splitLines)
 
             const [items, stderr, code] = yield* Effect.all(
               [
-                Stream.decodeText(handle.stdout).pipe(
-                  Stream.splitLines,
-                  Stream.filter((line) => line.length > 0),
-                  // 已经确认超限就别再花 JSON.parse 的钱了
-                  Stream.filter(() => !capped),
+                lines.pipe(
+                  Stream.filter((line) => {
+                    if (capped || byteLimit || !line.length) return false
+                    if (!input.budget) return true
+                    remaining -= Buffer.byteLength(line)
+                    if (remaining < 0) byteLimit = true
+                    return !byteLimit
+                  }),
                   Stream.mapEffect(parse),
                   Stream.filter((item): item is Match => item.type === "match"),
                   Stream.map((item) => row(item.data)),
@@ -439,6 +488,8 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               items: code === 1 ? [] : items,
               partial: code === 2,
               capped,
+              ...(oversized ? { oversized } : {}),
+              ...(byteLimit ? { byteLimit } : {}),
             }
           }),
         )

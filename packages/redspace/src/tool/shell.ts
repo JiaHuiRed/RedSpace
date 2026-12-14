@@ -1,7 +1,7 @@
 import { profileDirectory } from "@redcode-ai/core/profile"
 import { Effect, Fiber, Stream } from "effect"
 import os from "os"
-import { createWriteStream, mkdirSync, mkdtempSync, openSync, closeSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, openSync, closeSync, renameSync, writeFileSync } from "node:fs"
 import { spawn as nodeSpawn } from "node:child_process"
 import * as Tool from "./tool"
 import path from "path"
@@ -19,6 +19,8 @@ import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Shell } from "@/shell/shell"
 import { ShellID } from "./shell/id"
+import { ShellOutput } from "./shell/output"
+import { ShellPoll } from "./shell/poll"
 
 import * as Truncate from "./truncate"
 import { Plugin } from "@/plugin"
@@ -30,7 +32,6 @@ import { commandName, isWindowsExecutable } from "./command-name"
 
 export { Parameters } from "./shell/prompt"
 
-const MAX_METADATA_LENGTH = 30_000
 const LONG_SLEEP_SECONDS = 25
 const CWD = new Set(["cd", "chdir", "popd", "pushd", "push-location", "set-location"])
 const FILES = new Set([
@@ -201,11 +202,6 @@ type Scan = {
   patterns: Set<string>
   always: Set<string>
   destructive: boolean
-}
-
-type Chunk = {
-  text: string
-  size: number
 }
 
 // 261124 Red 前台与后台共用一套显式 metadata 形状：exit 是 number|null（后台/中断/超时
@@ -463,43 +459,6 @@ function pathArgs(list: Part[], ps: boolean, cmd = false) {
   return out
 }
 
-function preview(text: string) {
-  if (text.length <= MAX_METADATA_LENGTH) return text
-  return "...\n\n" + text.slice(-MAX_METADATA_LENGTH)
-}
-
-function tail(text: string, maxLines: number, maxBytes: number) {
-  const lines = text.split("\n")
-  if (lines.length <= maxLines && Buffer.byteLength(text, "utf-8") <= maxBytes) {
-    return {
-      text,
-      cut: false,
-    }
-  }
-
-  const out: string[] = []
-  let bytes = 0
-  for (let i = lines.length - 1; i >= 0 && out.length < maxLines; i--) {
-    const size = Buffer.byteLength(lines[i], "utf-8") + (out.length > 0 ? 1 : 0)
-    if (bytes + size > maxBytes) {
-      if (out.length === 0) {
-        const buf = Buffer.from(lines[i], "utf-8")
-        let start = buf.length - maxBytes
-        if (start < 0) start = 0
-        while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++
-        out.unshift(buf.subarray(start).toString("utf-8"))
-      }
-      break
-    }
-    out.unshift(lines[i])
-    bytes += size
-  }
-  return {
-    text: out.join("\n"),
-    cut: true,
-  }
-}
-
 const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean) {
   const tree = yield* Effect.promise(() => parser().then((p) => (ps ? p.ps : p.bash).parse(command)))
   if (!tree) throw new Error("Failed to parse command")
@@ -590,28 +549,12 @@ function backgroundArgv(shell: string, command: string) {
   return { file: shell, args: ["-c", command] }
 }
 
-// 261124 Red 每个后台作业独占目录，文件名固定，轮询侧只引用相对名：作业目录可能带空格、
-// 单引号或 Windows 的 %（cmd 会当变量展开），把绝对路径拼进命令在三种 shell 里各有各的炸法。
-const BACKGROUND_LOG = "output.log"
-const BACKGROUND_STATUS = "status.txt"
-
 function backgroundStatus(code: number | null, signal: NodeJS.Signals | null) {
   if (signal) return `signal ${signal}`
   if (code !== null) return `exit ${code}`
   return "exit unknown"
 }
 
-function backgroundPoll(shell: string) {
-  const missing = "Exit status not recorded (still running, or the RedSpace host exited first)"
-  if (Shell.ps(shell))
-    return [
-      `Get-Content -LiteralPath '${BACKGROUND_LOG}' -Tail 80;`,
-      `if (Test-Path -LiteralPath '${BACKGROUND_STATUS}') { Get-Content -LiteralPath '${BACKGROUND_STATUS}' } else { '${missing}' }`,
-    ].join(" ")
-  if (Shell.name(shell) === "cmd")
-    return `type ${BACKGROUND_LOG} & if exist ${BACKGROUND_STATUS} (type ${BACKGROUND_STATUS}) else (echo Exit status not recorded)`
-  return `tail -n 80 ${BACKGROUND_LOG}; if [ -f ${BACKGROUND_STATUS} ]; then cat ${BACKGROUND_STATUS}; else echo '${missing}'; fi`
-}
 const parser = lazy(async () => {
   const { Parser } = await import("web-tree-sitter")
   const { default: treeWasm } = await import("web-tree-sitter/tree-sitter.wasm" as string, {
@@ -795,41 +738,11 @@ export const ShellTool = Tool.define(
       ctx: Tool.Context,
     ) {
       const limits = yield* trunc.limits()
-      const keep = limits.maxBytes * 2
-      let full = ""
-      let last = ""
-      const list: Chunk[] = []
-      let used = 0
-      let file = ""
-      let sink: ReturnType<typeof createWriteStream> | undefined
-      let cut = false
+      const capture = ShellOutput.capture(limits, trunc, (output) =>
+        ctx.metadata({ metadata: { output, description: input.description } }),
+      )
       let expired = false
       let aborted = false
-
-      const closeSink = Effect.fnUntraced(function* () {
-        const stream = sink
-        if (!stream) return
-        sink = undefined
-        if (stream.destroyed || stream.closed) return
-        yield* Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              let settled = false
-              const done = () => {
-                if (settled) return
-                settled = true
-                stream.off("close", done)
-                stream.off("error", done)
-                stream.off("finish", done)
-                resolve()
-              }
-              stream.once("close", done)
-              stream.once("error", done)
-              stream.once("finish", done)
-              stream.end(done)
-            }),
-        ).pipe(Effect.catch(() => Effect.void))
-      })
 
       yield* ctx.metadata({
         metadata: {
@@ -840,57 +753,10 @@ export const ShellTool = Tool.define(
 
       const code: number | null = yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* Effect.addFinalizer(closeSink)
           const handle = yield* spawner.spawn(cmd(input.shell, input.command, input.cwd, input.env))
 
-          const reader = yield* Effect.forkDetach(
-            Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
-              const size = Buffer.byteLength(chunk, "utf-8")
-              list.push({ text: chunk, size })
-              used += size
-              while (used > keep && list.length > 1) {
-                const item = list.shift()
-                if (!item) break
-                used -= item.size
-                cut = true
-              }
-
-              last = preview(last + chunk)
-
-              if (file) {
-                sink?.write(chunk)
-              } else {
-                full += chunk
-                if (Buffer.byteLength(full, "utf-8") > limits.maxBytes) {
-                  return trunc.write(full).pipe(
-                    Effect.andThen((next) =>
-                      Effect.sync(() => {
-                        file = next
-                        cut = true
-                        sink = createWriteStream(next, { flags: "a" })
-                        full = ""
-                      }),
-                    ),
-                    Effect.andThen(
-                      ctx.metadata({
-                        metadata: {
-                          output: last,
-                          description: input.description,
-                        },
-                      }),
-                    ),
-                  )
-                }
-              }
-
-              return ctx.metadata({
-                metadata: {
-                  output: last,
-                  description: input.description,
-                },
-              })
-            }),
-          )
+          const reader = yield* Effect.forkDetach(capture.read(Stream.decodeText(handle.all)))
+          yield* Effect.addFinalizer(() => Fiber.interrupt(reader))
 
           const abort = Effect.callback<void>((resume) => {
             if (ctx.abort.aborted) return resume(Effect.void)
@@ -925,9 +791,8 @@ export const ShellTool = Tool.define(
           // 261124 Red 后台子进程继承 stdout 句柄时 pipe 不随宿主退出关闭（Start-Process
           //   实测：pwsh 已 exit，流仍被孙进程持有到它跑完）。spawn 侧已改为以 exit 收口，
           //   reader 这里同步处理：先给正常进程 1s 把管道里剩余输出读完，再中断；
-          //   forkDetach 让这个 fiber 不参与 scope 收尾，孙进程握着句柄也不会拖住工具返回。
+          //   scope 收尾会主动中断 reader，先让它刷完已收到的尾批，再生成最终记录。
           yield* Fiber.await(reader).pipe(Effect.timeout("1 second"), Effect.ignore)
-          yield* Fiber.interrupt(reader).pipe(Effect.timeout("500 millis"), Effect.ignore)
 
           return exit.kind === "exit" ? exit.code : null
         }),
@@ -935,19 +800,9 @@ export const ShellTool = Tool.define(
 
       const meta = outcomeNotes({ aborted, expired, timeout: input.timeout })
       if (code !== null && code !== 0) meta.push(`Exit code ${code}`)
-      const raw = list.map((item) => item.text).join("")
-      const end = tail(raw, limits.maxLines, limits.maxBytes)
-      if (end.cut) cut = true
-      if (!file && end.cut) {
-        file = yield* trunc.write(raw)
-      }
-
-      let output = end.text
-      if (!output) output = "(no output)"
-
-      if (cut && file) {
-        output = `...output truncated...\n\nFull output saved to: ${file}\n\n` + output
-      }
+      yield* capture.publish()
+      const captured = yield* capture.finish()
+      let output = captured.output || "(no output)"
 
       if (meta.length > 0) {
         output += "\n\n<shell_metadata>\n" + meta.join("\n") + "\n</shell_metadata>"
@@ -955,13 +810,12 @@ export const ShellTool = Tool.define(
       const result: ShellResult = {
         title: input.description,
         metadata: {
-          output: last || preview(output),
+          ...captured.metadata,
+          output: captured.metadata.output || output,
           exit: code,
           // 261010 Red 双 Shell 后实际执行者不再必然等于工具默认，GUI 与诊断需要真实选择。
           shell: Shell.name(input.shell),
           description: input.description,
-          truncated: cut,
-          ...(cut && file ? { outputPath: file } : {}),
         },
         output,
       }
@@ -993,8 +847,8 @@ export const ShellTool = Tool.define(
         }) =>
           Effect.gen(function* () {
             const jobDir = mkdtempSync(path.join(tmpDir, "background-"))
-            const logPath = path.join(jobDir, BACKGROUND_LOG)
-            const statusPath = path.join(jobDir, BACKGROUND_STATUS)
+            const logPath = path.join(jobDir, ShellPoll.LOG)
+            const statusPath = path.join(jobDir, ShellPoll.STATUS)
             const argv = backgroundArgv(input.shell, input.command)
             const exited = Promise.withResolvers<Tool.BackgroundShellExit>()
             // 261126 Red Windows 后台作业必须与宿主控制台断链：直接 spawn 会继承宿主
@@ -1070,7 +924,6 @@ export const ShellTool = Tool.define(
               return child.pid
             })
             input.trackExit?.(exited.promise)
-            const poll = backgroundPoll(input.shell)
             const result: ShellResult = {
               title: input.description,
               metadata: {
@@ -1087,11 +940,11 @@ export const ShellTool = Tool.define(
                 `log: ${logPath}`,
                 `status: ${statusPath}`,
                 "",
-                `Missing ${BACKGROUND_STATUS} means no exit was recorded, not success.`,
-                "Poll with these arguments, without restarting the job:",
+                `Missing ${ShellPoll.STATUS} means no exit was recorded, not success.`,
+                "Poll with these exact Shell tool arguments (built-in reader, no restart):",
                 `  shell: ${input.selector ?? "default"}`,
                 `  workdir: ${jobDir}`,
-                `  command: ${poll}`,
+                `  command: ${ShellPoll.COMMAND}`,
               ].join("\n"),
             }
             return result
@@ -1146,6 +999,21 @@ export const ShellTool = Tool.define(
                 }),
               )
 
+              // Resolve the built-in reader only after the normal tool and workdir permission checks.
+              if (params.command === ShellPoll.COMMAND) {
+                const result = yield* ShellPoll.read(tmpDir, cwd, ctx.sessionID, limits)
+                return {
+                  title: params.description,
+                  output: result.output,
+                  metadata: {
+                    ...result,
+                    output: ShellOutput.suffix(result.output, ShellOutput.PREVIEW_BYTES),
+                    exit: 0,
+                    shell: Shell.name(resolved),
+                    description: params.description,
+                  },
+                } satisfies ShellResult
+              }
               if (params.background) {
                 return yield* runBackground({
                   shell: resolved,

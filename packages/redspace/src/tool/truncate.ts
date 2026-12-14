@@ -36,6 +36,13 @@ export interface Attachment {
   filename?: string
 }
 
+type ResultInput = {
+  output: string
+  attachments?: Attachment[]
+  outputPath?: string
+  outputSaveFailed?: boolean
+}
+
 export interface ResultOutput<T extends Attachment = Attachment> {
   output: string
   attachments?: T[]
@@ -90,7 +97,7 @@ export interface Interface {
    * 260923 Red 决策记录：docs/notes/implemented/feature/2026-09-23-tool-result-token-budget.md
    */
  readonly result: (
-   input: { output: string; attachments?: Attachment[]; outputPath?: string },
+   input: ResultInput,
    options?: { model?: { providerID: string }; tool?: string },
    agent?: Agent.Info,
  ) => Effect.Effect<ResultOutput>
@@ -210,7 +217,7 @@ export const layer = Layer.effect(
     })
 
     const result = Effect.fn("Truncate.result")(function* (
-      input: { output: string; attachments?: Attachment[]; outputPath?: string },
+      input: ResultInput,
       options: { model?: { providerID: string }; tool?: string } = {},
       agent?: Agent.Info,
     ) {
@@ -220,7 +227,9 @@ export const layer = Layer.effect(
       if (!fitted.truncated) return { output: input.output, attachments, metadata: { truncated: false } }
 
       // 260924 Red 已由工具保存的完整输出不能用预览覆盖；新结果则先写盘再为 notice 做第二遍预算。
-      const outputPath = input.outputPath || (yield* spill(write(input.output)))
+      // A failed original write leaves only a preview. Retrying with that
+      // preview would mislabel a partial file as the complete output.
+      const outputPath = input.outputPath || (input.outputSaveFailed ? undefined : yield* spill(write(input.output)))
       const mediaPath = fitted.dropped.length > 0 ? yield* spill(writeMedia(fitted.dropped)) : undefined
 
       const saved = [

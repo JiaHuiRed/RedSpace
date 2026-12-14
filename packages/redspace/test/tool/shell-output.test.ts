@@ -1,0 +1,148 @@
+import { describe, expect } from "bun:test"
+import { Deferred, Effect, Fiber, Layer, Stream } from "effect"
+import * as TestClock from "effect/testing/TestClock"
+import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { ShellOutput } from "../../src/tool/shell/output"
+import { Truncate } from "../../src/tool/truncate"
+import { tmpdirScoped } from "../fixture/fixture"
+import { it, testEffect } from "../lib/effect"
+
+const limits = { maxBytes: 50 * 1024, maxLines: 2000 }
+const suite = testEffect(Layer.mergeAll(Truncate.defaultLayer, CrossSpawnSpawner.defaultLayer))
+
+describe("shell output", () => {
+  it.effect("publishes immediately, coalesces a burst, and stays idle until output changes", () =>
+    Effect.gen(function* () {
+      const updates: string[] = []
+      const paused = yield* Deferred.make<void>()
+      const capture = ShellOutput.capture(limits, { write: () => Effect.die("unexpected spill") }, (text) =>
+        Effect.sync(() => {
+          updates.push(text)
+        }),
+      )
+      const stream = Stream.fromIterable(["first", ...Array<string>(1024).fill(".")]).pipe(
+        Stream.concat(Stream.fromEffect(Deferred.succeed(paused, undefined).pipe(Effect.andThen(Effect.never)))),
+      )
+      const reader = yield* capture.read(stream).pipe(Effect.forkChild)
+      yield* Deferred.await(paused)
+      expect(updates).toEqual(["first"])
+      yield* TestClock.adjust("1 second")
+      expect(updates).toEqual(["first", "first" + ".".repeat(1024)])
+      yield* TestClock.adjust("3 seconds")
+      expect(updates).toHaveLength(2)
+      yield* Fiber.interrupt(reader)
+      expect((yield* capture.finish()).output).toBe(updates[1])
+    }),
+  )
+
+  suite.live("keeps one exact UTF-8 copy even after a long line followed by many tiny writes", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      const text = ["赤🔴".repeat(10_000), ...Array<string>(1000).fill("红"), "end"]
+      const capture = ShellOutput.capture({ maxBytes: 12, maxLines: 2 }, trunc, () => Effect.void)
+      yield* capture.read(Stream.fromIterable(text))
+      const result = yield* capture.finish()
+      expect(result.metadata.output).not.toContain("�")
+      expect(Buffer.byteLength(result.metadata.output)).toBeLessThanOrEqual(12)
+      expect(result.output.endsWith("红红红end")).toBe(true)
+      const file = result.metadata.outputPath
+      if (!file) throw new Error("missing shell output")
+      expect((yield* Effect.promise(() => fs.readFile(file, "utf8"))) === text.join("")).toBe(true)
+    }),
+  )
+
+  suite.live("waits for slow storage and flushes pending bytes on interruption", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const drained = yield* Deferred.make<void>()
+      const trunc = yield* Truncate.Service
+      const capture = ShellOutput.capture(
+        { maxBytes: 8, maxLines: 2 },
+        {
+          write: (text) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined)
+              yield* Deferred.await(release)
+              return yield* trunc.write(text)
+            }),
+        },
+        () => Effect.void,
+      )
+      const stream = Stream.make("long-output").pipe(
+        Stream.concat(Stream.make("tail")),
+        Stream.concat(Stream.fromEffect(Deferred.succeed(drained, undefined).pipe(Effect.andThen(Effect.never)))),
+      )
+      const reader = yield* capture.read(stream).pipe(Effect.forkChild)
+      yield* Deferred.await(started)
+      const premature = yield* Deferred.isDone(drained)
+      yield* Deferred.succeed(release, undefined)
+      yield* Deferred.await(drained)
+      yield* Fiber.interrupt(reader)
+      expect(premature).toBe(false)
+      const result = yield* capture.finish()
+      const file = result.metadata.partialOutputPath
+      expect(result.metadata.outputPath).toBeUndefined()
+      expect(result.output).toContain("Partial output saved")
+      if (!file) throw new Error("pending output lost")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("long-outputtail")
+    }),
+  )
+
+  suite.live("a failed append drains the pipe without labeling the preview as a full file", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const file = path.join(dir, "partial")
+      const trunc = yield* Truncate.Service
+      const capture = ShellOutput.capture(
+        limits,
+        {
+          write: (text) =>
+            Effect.promise(async () => {
+              await fs.writeFile(file, text)
+              await fs.rename(file, file + ".saved")
+              await fs.mkdir(file)
+              return file
+            }),
+        },
+        () => Effect.void,
+      )
+      yield* capture.read(Stream.make("x".repeat(60_000), "z".repeat(80_000), "finished"))
+      const result = yield* capture.finish()
+      expect(result.metadata.outputSaveFailed).toBe(true)
+      expect(result.metadata.outputPath).toBeUndefined()
+      expect(result.output).toContain("could not be saved")
+      expect(result.output.endsWith("finished")).toBe(true)
+      const fitted = yield* trunc.result(
+        { output: result.output, outputSaveFailed: result.metadata.outputSaveFailed },
+        { model: { providerID: "deepseek" } },
+      )
+      expect(fitted.metadata.outputPath).toBeUndefined()
+      expect(fitted.output).not.toContain("Full output saved")
+    }),
+  )
+
+  it.effect("does not retry failed storage for each output chunk", () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      const capture = ShellOutput.capture(
+        { maxBytes: 10, maxLines: 2 },
+        {
+          write: () => {
+            attempts++
+            return Effect.die(new Error("storage unavailable"))
+          },
+        },
+        () => Effect.void,
+      )
+      yield* capture.read(Stream.make("x".repeat(32), "x".repeat(90), "done"))
+      const result = yield* capture.finish()
+      expect(attempts).toBe(1)
+      expect(result.metadata.outputPath).toBeUndefined()
+      expect(result.output).toContain("could not be saved")
+      expect(result.output.endsWith("done")).toBe(true)
+    }),
+  )
+})

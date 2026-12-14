@@ -62,6 +62,7 @@ import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
 import { SyncEvent } from "@/sync"
+import { EventTable } from "@/sync/event.sql"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Snippet } from "@/session/snippet"
@@ -5466,6 +5467,46 @@ unixNoLLMServer(
       expect(tool.state.metadata.output).toContain("not found")
       yield* run.assertNotBusy(chat.id)
     }),
+  { config: cfg },
+)
+
+unixNoLLMServer(
+  "shell keeps a bounded preview and one recoverable copy of large manual output",
+  () =>
+    withSh(() =>
+      Effect.gen(function* () {
+        const { prompt, chat } = yield* boot()
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          command: "printf 'begin%0262144dend' 0",
+        })
+        const tool = completedTool(result.parts)
+        if (!tool) throw new Error("missing completed shell")
+        expect(tool.state.metadata.truncated).toBe(true)
+        expect(Buffer.byteLength(tool.state.metadata.output)).toBeLessThanOrEqual(8192)
+        expect(tool.state.output).toContain("Full output saved to:")
+        expect(tool.state.output.endsWith("end")).toBe(true)
+        expect(tool.state.output.length).toBeLessThan(Truncate.MAX_BYTES + 1024)
+        const saved = yield* Effect.promise(() => fs.readFile(tool.state.metadata.outputPath, "utf8"))
+        expect(saved === "begin" + "0".repeat(262144) + "end").toBe(true)
+        const stored = MessageV2.parts(tool.messageID).find((part) => part.id === tool.id)
+        expect(JSON.stringify(stored).length).toBeLessThan(64 * 1024)
+        // The final row alone cannot detect a regression that rewrites every prefix.
+        const events = Database.use((db) =>
+          db.select({
+            status: Database.sql<string>`json_extract(${EventTable.data}, '$.part.state.status')`,
+            size: Database.sql<number>`length(cast(${EventTable.data} as blob))`,
+          }).from(EventTable).where(Database.and(
+            Database.eq(EventTable.aggregate_id, chat.id),
+            Database.sql`json_extract(${EventTable.data}, '$.part.id') = ${tool.id}`,
+          )).all(),
+        )
+        const running = events.filter((row) => row.status === "running")
+        expect(running.length).toBeGreaterThan(1)
+        expect(running.every((row) => row.size < 10 * 1024)).toBe(true)
+      }),
+    ),
   { config: cfg },
 )
 

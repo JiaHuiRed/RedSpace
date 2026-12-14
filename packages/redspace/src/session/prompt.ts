@@ -881,6 +881,7 @@ export const layer = Layer.effect(
 
     // 260630 Red P1-b: shellImpl moved to prompt/shell.ts
     const { shellImpl } = makeShell({
+      truncate,
       sessions,
       revert,
       agents,

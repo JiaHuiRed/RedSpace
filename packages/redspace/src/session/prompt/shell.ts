@@ -14,11 +14,14 @@ import { SessionRevert } from "../revert"
 import { Config } from "@/config/config"
 import { Shell } from "@/shell/shell"
 import { ShellID } from "@/tool/shell/id"
+import { ShellOutput } from "@/tool/shell/output"
+import type { Truncate } from "@/tool/truncate"
 import { InstanceState } from "@/effect/instance-state"
 import { NamedError } from "@redcode-ai/core/util/error"
 import type { ShellInput } from "../prompt"
 
 export function makeShell(deps: {
+  truncate: Truncate.Interface
   sessions: Context.Service.Shape<typeof Session.Service>
   revert: Context.Service.Shape<typeof SessionRevert.Service>
   agents: Context.Service.Shape<typeof Agent.Service>
@@ -104,11 +107,20 @@ export function makeShell(deps: {
         const cfg = yield* config.get()
         const sh = Shell.preferred(cfg.shell)
         const args = Shell.args(sh, input.command, cwd)
-        let output = ""
+        const capture = ShellOutput.capture(yield* deps.truncate.limits(), deps.truncate, (output) =>
+          Effect.gen(function* () {
+            if (part.state.status !== "running") return
+            part.state.metadata = { output, description: "" }
+            yield* sessions.updatePart(part)
+          }),
+        )
         let aborted = false
+        let code: number | null = null
 
         const finish = Effect.uninterruptible(
           Effect.gen(function* () {
+            const captured = yield* capture.finish()
+            let output = captured.output
             if (aborted) {
               output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
             }
@@ -123,7 +135,12 @@ export function makeShell(deps: {
                 time: { ...part.state.time, end: completed },
                 input: part.state.input,
                 title: "",
-                metadata: { output, description: "" },
+                metadata: {
+                  ...captured.metadata,
+                  exit: code,
+                  description: "",
+                  ...(aborted ? { output: ShellOutput.suffix(output, ShellOutput.PREVIEW_BYTES) } : {}),
+                },
                 output,
               }
               yield* sessions.updatePart(part)
@@ -146,16 +163,8 @@ export function makeShell(deps: {
               forceKillAfter: "3 seconds",
             })
             const handle = yield* spawner.spawn(cmd)
-            yield* Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
-              Effect.gen(function* () {
-                output += chunk
-                if (part.state.status === "running") {
-                  part.state.metadata = { output, description: "" }
-                  yield* sessions.updatePart(part)
-                }
-              }),
-            )
-            yield* handle.exitCode
+            yield* capture.read(Stream.decodeText(handle.all))
+            code = yield* handle.exitCode
           }).pipe(Effect.scoped, Effect.orDie),
         ).pipe(Effect.exit)
 

@@ -59,6 +59,26 @@ const root = path.join(__dirname, "../..")
 const full = (p: string) => (process.platform === "win32" ? Filesystem.normalizePath(p) : p)
 
 describe("tool.grep", () => {
+  it.instance("reports oversized JSON records and keeps subsequent matches", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const file = path.join(directory, "large.jsonl")
+      const huge = "needle" + "x".repeat(1024 * 1024) + "\n"
+      const grep = yield* (yield* GrepTool).init()
+      const search = () => grep.execute({ path: file, pattern: "needle" }, ctx)
+      yield* Effect.promise(() => fs.writeFile(file, huge))
+      const skipped = yield* search()
+      expect(skipped.output).toContain("oversized")
+      expect(skipped.output).not.toContain("No files found")
+      expect(skipped.metadata.truncated).toBe(true)
+      yield* Effect.promise(() => fs.appendFile(file, "needle after\n"))
+      const result = yield* search()
+      expect(result.output).toContain("oversized")
+      expect(result.output).toContain("Line 2: needle after")
+      expect(result.metadata.matches).toBe(1)
+    }),
+  )
+
   it.live("basic search", () =>
     Effect.gen(function* () {
       const info = yield* GrepTool

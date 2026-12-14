@@ -1540,6 +1540,35 @@ describe("tool.shell abort", () => {
 })
 
 describe("tool.shell truncation", () => {
+  it.live("bounds progress and preserves the exact large output across chunks", () =>
+    runIn(
+      projectRoot,
+      Effect.gen(function* () {
+        const previews: string[] = []
+        const bytes = 1024 * 1024
+        const result = yield* run(
+          { command: fill("bytes", bytes), description: "Stream one long line", timeout: 10_000 },
+          {
+            ...ctx,
+            metadata: (input) =>
+              Effect.sync(() => {
+                const output = input.metadata?.output
+                if (typeof output === "string" && output) previews.push(output)
+              }),
+          },
+        )
+        mustTruncate(result)
+        expect(previews.length).toBeGreaterThan(0)
+        expect(previews.every((p) => Buffer.byteLength(p) <= 8192)).toBe(true)
+        expect(Buffer.byteLength(result.metadata.output)).toBeLessThanOrEqual(8192)
+        const file = result.metadata.outputPath
+        if (!file) throw new Error("missing shell output file")
+        const text = yield* Effect.promise(() => fs.readFile(file, "utf8"))
+        expect(text === "a".repeat(bytes)).toBe(true)
+      }),
+    ),
+  )
+
   it.live("truncates output exceeding line limit and saves the full output", () =>
     runIn(
       projectRoot,
@@ -1713,6 +1742,69 @@ const waitStatus = (file: string) =>
   )
 
 describe("tool.shell background", () => {
+  it.live("bounds repeated background polls and notices appends, truncation and replacement", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const job = yield* run({ command: "echo ready", description: "Start poll test", background: true })
+          const { status, log, shell, workdir, command } = backgroundFields(job.output)
+          expect(yield* waitStatus(status)).toBe("exit 0")
+          const poll = () => run({ command, shell, workdir, description: "Check job progress" })
+          yield* Effect.promise(() => fs.writeFile(log, "赤".repeat(100_000) + "first"))
+          const first = yield* poll()
+          expect(Buffer.byteLength(first.output)).toBeLessThan(9000)
+          expect(first.output).not.toContain("�")
+          expect(first.output).toContain("first")
+          expect(first.output).toContain("exit 0")
+          const quiet = yield* poll()
+          expect(quiet.output).not.toContain("first")
+          expect(quiet.output).toContain("exit 0")
+          yield* Effect.promise(() => fs.appendFile(log, "second"))
+          const concurrent = yield* Effect.all([poll(), poll()], { concurrency: 2 })
+          expect(concurrent.filter((result) => result.output.includes("second"))).toHaveLength(1)
+          expect(concurrent.every((result) => !result.output.includes("first"))).toBe(true)
+          yield* Effect.promise(() => fs.writeFile(log, "short"))
+          expect((yield* poll()).output).toContain("short")
+          yield* Effect.promise(() => fs.rename(log, log + ".old"))
+          yield* Effect.promise(() => fs.writeFile(log, "replacement"))
+          expect((yield* poll()).output).toContain("replacement")
+        }),
+      )
+    }),
+  )
+
+  it.live("holds a split emoji until complete and limits the tail to 80 lines", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const job = yield* run({ command: "echo ready", description: "Start UTF-8 job", background: true })
+          const { status, log, shell, workdir, command } = backgroundFields(job.output)
+          expect(yield* waitStatus(status)).toBe("exit 0")
+          const poll = () => run({ command, shell, workdir, description: "Read background progress" })
+          yield* Effect.promise(() => fs.unlink(status))
+          const emoji = Buffer.from("🔴")
+          yield* Effect.promise(() => fs.writeFile(log, Buffer.concat([Buffer.from("last"), emoji.subarray(0, 2)])))
+          const partial = yield* poll()
+          expect(partial.output).toContain("last")
+          expect(partial.output).not.toContain("�")
+          yield* Effect.promise(() => fs.appendFile(log, emoji.subarray(2)))
+          const rest = yield* poll()
+          expect(rest.output).toContain("🔴")
+          expect(rest.output).not.toContain("last")
+          yield* Effect.promise(() => fs.appendFile(log, "omitted-line\n" + "retained-line\n".repeat(80)))
+          const many = yield* poll()
+          expect(many.output).not.toContain("omitted-line")
+          expect(many.output.split("retained-line")).toHaveLength(81)
+          expect(many.output).toContain("not recorded")
+        }),
+      )
+    }),
+  )
+
   it.live(
     "returns immediately and writes output to the log",
     () =>

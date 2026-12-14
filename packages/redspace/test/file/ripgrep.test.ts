@@ -127,6 +127,21 @@ describe("file.ripgrep", () => {
     }),
   )
 
+  it.live("drains stdout when the byte budget fills before the match count", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdir((dir) => write(path.join(dir, "many.txt"), "needle\n".repeat(10_000)))
+      const result = yield* Ripgrep.use.search({
+        cwd: dir,
+        pattern: "needle",
+        budget: { recordBytes: 1024, totalBytes: 2048 },
+      })
+      expect(result.byteLimit).toBe(true)
+      expect(result.capped).toBe(false)
+      expect(result.items.length).toBeGreaterThan(0)
+      expect(result.items.length).toBeLessThan(20)
+    }),
+  )
+
   it.live("search does not flag capped when matches fit exactly", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdir((dir) => write(path.join(dir, "few.ts"), "const needle = 1\n".repeat(5)))
