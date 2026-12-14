@@ -90,7 +90,9 @@ async function testPattern() {
     errors.output.slice(0, 100),
   )
   check("匹配 25 行", errors.matched === 25, String(errors.matched))
-  check("匹配按原始行续读", errors.output === "ERROR line 1\nERROR line 3" && errors.nextOffset === 5)
+  // Windows ConPTY 会在带颜色行尾补空格；比较语义行内容，不把终端填充当回归。
+  const errorLines = errors.output.split("\n").map((line) => line.trimEnd())
+  check("匹配按原始行续读", errorLines.join("\n") === "ERROR line 1\nERROR line 3" && errors.nextOffset === 5)
 
   const page = m.read(sessionId, { offset: 0, limit: 5 })
   check(
@@ -102,7 +104,8 @@ async function testPattern() {
   const raw = m.read(sessionId, { stripAnsi: false, limit: 1, offset: 0 })
   check("strip_ansi=false 保留原始 ANSI", raw.output.includes("\u001b["), JSON.stringify(raw.output.slice(0, 40)))
   const rest = m.read(sessionId, { pattern: "ERROR" })
-  check("显式分页不改变过滤游标", rest.matched === 23 && rest.output.startsWith("ERROR line 5\n"))
+  const restLines = rest.output.split("\n").map((line) => line.trimEnd())
+  check("显式分页不改变过滤游标", rest.matched === 23 && restLines[0] === "ERROR line 5")
   m.kill(sessionId, true)
 }
 

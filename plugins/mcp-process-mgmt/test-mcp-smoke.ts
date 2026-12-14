@@ -42,10 +42,20 @@ const rawParsed = JSON.parse((readRaw.content as Array<{ type: string; text: str
 console.log(`[read raw offset0] ${JSON.stringify(rawParsed.output.slice(0, 300))}`)
 const read = await client.callTool({ name: "pty_read", arguments: { session_id, limit: 20 } })
 const readText = (read.content as Array<{ type: string; text: string }>)[0].text
-const parsed = JSON.parse(readText)
-console.log(`[read] total_lines=${parsed.total_lines} offset=${parsed.offset} matched=${parsed.matched}`)
-console.log(`[read] output=${JSON.stringify(parsed.output.slice(-60))} exited=${parsed.exited}`)
-console.log(`[check] contains '42' = ${parsed.output.includes("42")}`)
+let parsed = JSON.parse(readText)
+let combinedOutput = parsed.output
+let pages = 1
+// ConPTY 的控制行数量因平台而异；按 has_more 继续分页，验证能完整读到末行。
+while (parsed.has_more && pages < 20) {
+  const nextRead = await client.callTool({ name: "pty_read", arguments: { session_id, limit: 200 } })
+  const nextText = (nextRead.content as Array<{ type: string; text: string }>)[0].text
+  parsed = JSON.parse(nextText)
+  combinedOutput += parsed.output
+  pages++
+}
+console.log(`[read] pages=${pages} total_lines=${parsed.total_lines} offset=${parsed.offset} matched=${parsed.matched}`)
+console.log(`[read] output=${JSON.stringify(combinedOutput.slice(-60))} exited=${parsed.exited}`)
+console.log(`[check] contains '42' = ${combinedOutput.includes("42")}`)
 
 // pty_list
 const list = await client.callTool({ name: "pty_list", arguments: {} })
@@ -58,7 +68,7 @@ console.log(`[kill] ${(kill.content as Array<{ type: string; text: string }>)[0]
 await client.close()
 assert.equal(result.reason, "matched")
 assert.equal(result.exited, false)
-assert.ok(parsed.output.includes("42"))
+assert.ok(combinedOutput.includes("42"))
 assert.equal(parsed.has_more, false)
 assert.equal(parsed.next_offset, parsed.total_lines)
 console.log("[done] MCP smoke passed")
