@@ -33,6 +33,15 @@ function observer(...replies: (string | [command: string, reply: string])[]) {
   )
 }
 
+async function rejection(promise: Promise<unknown>) {
+  try {
+    await promise
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  throw new Error("预期调用失败，但它成功了")
+}
+
 describe("single-window intervention watcher", () => {
   const action = { kind: "click" as const, x: 2, y: 4, width: 100, height: 100 }
   const bounds = "0,0,100,100,17,19,VGVzdA=="
@@ -58,7 +67,7 @@ describe("single-window intervention watcher", () => {
       new AbortController().signal,
     )
     try {
-      await expect(watch.dispatch(action, bounds, undefined)).rejects.toThrow("监视失效")
+      expect(await rejection(watch.dispatch(action, bounds, undefined))).toContain("监视失效")
       expect(paused).toHaveLength(1)
     } finally {
       watch()
@@ -121,9 +130,9 @@ describe("single-window intervention watcher", () => {
     const watch = await monitorWindow(observer("ok", ["focus", "none"]), "123", () => {}, new AbortController().signal)
     try {
       for (const value of [-1, 2.5, NaN, Infinity, 8, 0xffffffff]) {
-        await expect(watch.inspect({ x: value, y: 2, width: 8, height: 8 })).rejects.toThrow("坐标无效")
+        expect(await rejection(watch.inspect({ x: value, y: 2, width: 8, height: 8 }))).toContain("坐标无效")
       }
-      await expect(watch.inspect({ x: 0, y: 0, width: 1, height: 0 })).rejects.toThrow("坐标无效")
+      expect(await rejection(watch.inspect({ x: 0, y: 0, width: 1, height: 0 }))).toContain("坐标无效")
       expect(await watch.inspect()).toBeUndefined()
     } finally {
       watch()
@@ -146,7 +155,7 @@ describe("single-window intervention watcher", () => {
         new AbortController().signal,
       )
       try {
-        await expect(watch.inspect()).rejects.toThrow("监视失效")
+        expect(await rejection(watch.inspect())).toContain("监视失效")
         expect(paused).toHaveLength(1)
       } finally {
         watch()
@@ -162,8 +171,8 @@ describe("single-window intervention watcher", () => {
       new AbortController().signal,
     )
     try {
-      await expect(watch.inspect({ x: 1, y: 2, width: 3, height: 4 })).rejects.toThrow("用户正在操作")
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
+      expect(await rejection(watch.inspect({ x: 1, y: 2, width: 3, height: 4 }))).toContain("用户正在操作")
+      expect(await rejection(watch.check())).toContain("用户正在操作")
     } finally {
       watch()
     }
@@ -174,7 +183,7 @@ describe("single-window intervention watcher", () => {
     async () => {
       const controller = new AbortController()
       try {
-        await expect(watchWindow("4294967295", () => {}, controller.signal)).rejects.toThrow("目标窗口")
+        expect(await rejection(watchWindow("4294967295", () => {}, controller.signal))).toContain("目标窗口")
       } finally {
         controller.abort()
       }
@@ -184,15 +193,15 @@ describe("single-window intervention watcher", () => {
 
   test("rejects invalid handles before starting a host process", async () => {
     for (const value of ["", "0", "011", "-1", "123\n\n", "0x55", "4294967296", "123;exit"]) {
-      await expect(watchWindow(value, () => {}, new AbortController().signal)).rejects.toThrow("无效的窗口 ID")
+      expect(await rejection(watchWindow(value, () => {}, new AbortController().signal))).toContain("无效的窗口 ID")
     }
   })
 
   test("failed initialization never grants a lease or fires an active lease callback", async () => {
     const paused: string[] = []
-    await expect(
-      monitorWindow(observer("gone"), "123", (s) => paused.push(s), new AbortController().signal),
-    ).rejects.toThrow("目标窗口")
+    expect(
+      await rejection(monitorWindow(observer("gone"), "123", (s) => paused.push(s), new AbortController().signal)),
+    ).toContain("目标窗口")
     expect(paused).toEqual([])
   })
 
@@ -206,8 +215,8 @@ describe("single-window intervention watcher", () => {
     )
     try {
       await watch.check()
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
+      expect(await rejection(watch.check())).toContain("用户正在操作")
+      expect(await rejection(watch.check())).toContain("用户正在操作")
       expect(paused).toHaveLength(1)
     } finally {
       watch()
@@ -219,7 +228,7 @@ describe("single-window intervention watcher", () => {
     const watch = await monitorWindow(observer("ok", "gone"), "123", reason.resolve, new AbortController().signal)
     try {
       expect(await reason.promise).toContain("目标窗口")
-      await expect(watch.check()).rejects.toThrow("目标窗口")
+      expect(await rejection(watch.check())).toContain("目标窗口")
     } finally {
       watch()
     }
@@ -236,7 +245,7 @@ describe("single-window intervention watcher", () => {
         200,
       )
       try {
-        await expect(watch.check()).rejects.toThrow("监视失效")
+        expect(await rejection(watch.check())).toContain("监视失效")
         expect(paused).toHaveLength(1)
       } finally {
         watch()
@@ -262,8 +271,8 @@ describe("single-window intervention watcher", () => {
     const check = watch.check()
     controller.abort()
     watch()
-    await expect(check).rejects.toThrow("已关闭")
-    await expect(watch.check()).rejects.toThrow("已关闭")
+    expect(await rejection(check)).toContain("已关闭")
+    expect(await rejection(watch.check())).toContain("已关闭")
     expect(child.killed).toBe(true)
     expect(paused).toEqual([])
   })
@@ -273,7 +282,7 @@ describe("single-window intervention watcher", () => {
     const child = observer("stall")
     const watch = monitorWindow(child, "123", () => {}, controller.signal)
     controller.abort()
-    await expect(watch).rejects.toThrow("已关闭")
+    expect(await rejection(watch)).toContain("已关闭")
     expect(child.killed).toBe(true)
   })
 })

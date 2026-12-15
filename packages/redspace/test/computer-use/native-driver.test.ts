@@ -192,7 +192,7 @@ describe("native window capture", () => {
         [System.Windows.Forms.Application]::Run($form)
       `,
         ],
-        { cwd, windowsHide: true, stdio: "pipe" },
+        { cwd, stdio: "pipe" },
       )
       const lines = createInterface({ input: fixture.stdout })
       const timer = setTimeout(() => fixture.kill(), 22_000)
