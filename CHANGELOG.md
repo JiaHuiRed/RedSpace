@@ -12,7 +12,7 @@
 
 ### [Unreleased]
 
-- **电脑操作 0.2（实验）** Windows 11 x64 本地 Code 会话可授权单个窗口，默认仅观察。后台单击需逐次确认并回传截图。顶栏、托盘或 Ctrl+Alt+F10 可暂停，恢复须重新观察，结束授权需确认。需要已安装的 DeepSeek Harness。[设置、限制与验收](docs/notes/implemented/feature/2026-12-15-computer-use-02.md)
+- **原生电脑操作 0.3（实验）** Windows 11 x64 桌面端自带单窗口截图和后台操作，无需另装 DeepSeek Harness 或 MCP 插件。Plan 仅观察，RedMind 在输入和修改前询问，Auto 可连续操作明确的普通控件。高风险操作仍需确认。降权立即生效，提权须手动批准。顶栏、托盘或 Ctrl+Alt+F10 可暂停，结束授权需二次确认。[使用方法与限制](docs/notes/implemented/feature/2026-12-15-computer-use-03.md)
 
 - **GUI 会话滚动** 鼠标放在会话左右留白处也能上下滚动正文。展开工具明细后，滚轮优先查看明细，到顶或到底再继续滚动会话，无需先折叠。
 

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { ComputerBridge, ComputerCommand, ComputerReply, ComputerState } from "@redcode-ai/core/computer-use"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ComputerAccessory, ComputerContext, ComputerControls, createComputerUse } from "./computer-use"
 
@@ -11,7 +12,13 @@ afterEach(() => {
 })
 
 const sessionID = "ses_owner"
-const target = { sessionID, label: "Window A", mode: "click", shortcut: "Ctrl+Alt+F10" } as const
+const target = {
+  sessionID,
+  label: "Window A",
+  mode: "redmind",
+  requested: "redmind",
+  shortcut: "Ctrl+Alt+F10",
+} as const
 const active: ComputerState = { ...target, phase: "active" }
 const paused: ComputerState = { ...target, phase: "paused" }
 const button = (action: string) => document.querySelector<HTMLButtonElement>(`[data-action="computer-${action}"]`)
@@ -27,9 +34,17 @@ async function select(field: string, value: string) {
   await tick()
 }
 
-function mount(command: ComputerBridge["command"], initial: ComputerState = { phase: "off" }) {
+function mount(
+  command: ComputerBridge["command"],
+  initial: ComputerState = { phase: "off" },
+  initialAgent = "redmind",
+) {
+  const [agent, setAgent] = createSignal(initialAgent)
+  const [otherAgent, setOtherAgent] = createSignal("redmind")
+  const [current, setCurrent] = createSignal(sessionID)
   const calls: ComputerCommand[] = []
   let publish!: (state: ComputerState) => void
+  let restoredAgent!: ReturnType<typeof createComputerUse>["restoredAgent"]
   dispose = render(() => {
     const computer = createComputerUse({
       subscribe(cb) {
@@ -42,15 +57,16 @@ function mount(command: ComputerBridge["command"], initial: ComputerState = { ph
         return command(input)
       },
     })
+    restoredAgent = computer.restoredAgent
     return (
       <ComputerContext.Provider value={computer}>
-        <ComputerControls computer={computer} />
-        <ComputerAccessory sessionID={sessionID} />
-        <ComputerAccessory sessionID="ses_other" />
+        <ComputerControls computer={computer} currentSessionID={current()} />
+        <ComputerAccessory sessionID={sessionID} agent={agent()} />
+        <ComputerAccessory sessionID="ses_other" agent={otherAgent()} />
       </ComputerContext.Provider>
     )
   }, document.body)
-  return { calls, publish }
+  return { calls, publish, setAgent, setOtherAgent, setCurrent, restoredAgent }
 }
 
 test("no desktop bridge exposes no computer control", () => {
@@ -58,7 +74,7 @@ test("no desktop bridge exposes no computer control", () => {
   expect(button("use")).toBeNull()
 })
 
-test("requires a window, defaults to observe, and sends only the explicit selection", async () => {
+test("requires a window and uses the current RedMind role without an independent permission picker", async () => {
   const setup: ComputerState = { phase: "setup", sessionID, shortcut: target.shortcut }
   const { calls } = mount(async (input) => {
     if (input.type === "apps") return { state: setup, choices: [{ id: "app", label: "App" }] }
@@ -68,17 +84,18 @@ test("requires a window, defaults to observe, and sends only the explicit select
   expect(calls).toEqual([])
   await click("use")
   expect(button("start")?.disabled).toBe(true)
-  expect(document.querySelector<HTMLInputElement>('input[value="observe"]')?.checked).toBe(true)
+  expect(document.querySelector('input[type="radio"]')).toBeNull()
+  expect(document.querySelector("dialog")?.textContent).toContain("RedMind")
+  expect(document.querySelector("dialog")?.textContent).toContain("50")
   expect(document.querySelector("dialog")?.textContent).toContain(target.shortcut)
   await select("app", "app")
   expect(button("start")?.disabled).toBe(true)
   await select("window", "win")
-  document.querySelector<HTMLInputElement>('input[value="click"]')!.click()
   await click("start")
   expect(calls).toEqual([
     { type: "apps", sessionID },
     { type: "windows", sessionID, appID: "app" },
-    { type: "start", sessionID, windowID: "win", mode: "click" },
+    { type: "start", sessionID, windowID: "win", mode: "redmind" },
   ])
   expect(document.querySelector("dialog")).toBeNull()
   expect(document.querySelectorAll('[data-action="computer-use"]')).toHaveLength(1)
@@ -136,9 +153,9 @@ test("cancelling an in-flight setup releases it and drops its stale result", asy
 })
 
 test("surfaces desktop errors and prevents authorization", async () => {
-  mount(async () => ({ state: { phase: "off" }, error: "DSH unavailable" }))
+  mount(async () => ({ state: { phase: "off" }, error: "Window unavailable" }))
   await click("use")
-  expect(document.querySelector('[role="alert"]')?.textContent).toBe("DSH unavailable")
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Window unavailable")
   expect(button("start")?.disabled).toBe(true)
 })
 
@@ -184,3 +201,136 @@ test("changing the selected app invalidates its previous window and Escape relea
   expect(calls.at(-1)).toEqual({ type: "close", sessionID })
   expect(document.querySelector("dialog")).toBeNull()
 })
+
+test("only the owner changes the ceiling, and raising it requires an explicit request in that session", async () => {
+  const limited: ComputerState = { ...active, requested: "auto" }
+  const { calls, setAgent, setOtherAgent, setCurrent } = mount(
+    async (input) => ({
+      state: input.type === "elevate" ? { ...limited, mode: "auto" } : limited,
+    }),
+    active,
+  )
+  setOtherAgent("plan")
+  expect(calls).toEqual([])
+  setAgent("auto")
+  expect(calls).toEqual([{ type: "mode", sessionID, mode: "auto" }])
+  await tick()
+  expect(button("manage")?.textContent).toContain("RedMind")
+  setCurrent("ses_other")
+  await click("manage")
+  expect(button("elevate")).toBeNull()
+  await click("dismiss")
+  setCurrent(sessionID)
+  await click("manage")
+  expect(button("elevate")?.textContent).toContain("Auto")
+  expect(calls).toHaveLength(1)
+  await click("elevate")
+  expect(calls.at(-1)).toEqual({ type: "elevate", sessionID, mode: "auto" })
+  expect(button("manage")?.textContent).toContain("Auto")
+  expect(button("elevate")).toBeNull()
+})
+
+test("switching while paused lowers access immediately and cannot resume or elevate", async () => {
+  const { calls, setAgent } = mount(
+    async (input) => ({
+      state: { ...paused, mode: "plan", requested: input.type === "mode" ? input.mode : "plan" },
+    }),
+    paused,
+  )
+  setAgent("plan")
+  expect(calls[0]).toEqual({ type: "mode", sessionID, mode: "plan" })
+  await tick()
+  setAgent("auto")
+  await tick()
+  await click("manage")
+  expect(button("elevate")).toBeNull()
+  expect(button("resume")).not.toBeNull()
+  expect(document.querySelector("dialog")?.textContent).toContain("Plan")
+  expect(document.querySelector("dialog")?.textContent).toContain("Auto")
+  expect(calls.map((c) => c.type)).toEqual(["mode", "mode"])
+})
+
+test("custom roles cannot set up access and switching to one drops the grant to Plan", async () => {
+  const { calls, publish, setAgent, setOtherAgent } = mount(
+    async () => ({ state: { ...active, mode: "plan", requested: "plan" } }),
+    { phase: "off" },
+    "custom",
+  )
+  setOtherAgent("my-reviewer")
+  expect(button("use")).toBeNull()
+  setAgent("build")
+  expect(button("use")).not.toBeNull()
+  publish(active)
+  expect(calls).toEqual([])
+  setAgent("custom")
+  expect(calls).toEqual([{ type: "mode", sessionID, mode: "plan" }])
+  expect(button("use")).toBeNull()
+  await tick()
+  expect(button("manage")?.textContent).toContain("Plan")
+})
+
+test("a quick reversal still sends the second role and drops the stale first reply", async () => {
+  const first = Promise.withResolvers<ComputerReply>()
+  const { calls, setAgent } = mount(
+    async (input) => (input.type === "mode" && input.mode === "auto" ? first.promise : { state: active }),
+    active,
+  )
+  setAgent("auto")
+  setAgent("redmind")
+  expect(calls).toEqual([
+    { type: "mode", sessionID, mode: "auto" },
+    { type: "mode", sessionID, mode: "redmind" },
+  ])
+  first.resolve({ state: { ...active, requested: "auto" } })
+  await tick()
+  await click("manage")
+  expect(button("elevate")).toBeNull()
+})
+
+test("a rejected mode synchronization pauses the grant and reports the error", async () => {
+  const { calls, setAgent } = mount(
+    async (input) => (input.type === "mode" ? { state: active, error: "Mode unavailable" } : { state: paused }),
+    active,
+  )
+  setAgent("plan")
+  await tick()
+  expect(calls.map((c) => c.type)).toEqual(["mode", "pause"])
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("Mode unavailable")
+  expect(button("pause")).toBeNull()
+  await click("resume")
+  expect(calls.filter((call) => call.type === "resume")).toHaveLength(0)
+})
+
+test("only the same unchanged session row restores an unsent role while the grant is live", async () => {
+  const { restoredAgent, setAgent, publish } = mount(async () => ({ state: { ...active, requested: "auto" } }), active)
+  setAgent("auto")
+  await tick()
+  expect(restoredAgent(sessionID, undefined)).toBe("auto")
+  expect(restoredAgent("ses_other", undefined)).toBeUndefined()
+  expect(restoredAgent(sessionID, "plan")).toBeUndefined()
+  publish({ phase: "off" })
+  expect(restoredAgent(sessionID, undefined)).toBeUndefined()
+})
+
+for (const [agent, mode] of [
+  ["plan", "plan"],
+  ["auto", "auto"],
+  ["build", "redmind"],
+] as const) {
+  test(`the ${agent} role starts in ${mode} with matching action limits`, async () => {
+    const { calls } = mount(
+      async ({ type }) => {
+        if (type === "start") return { state: { ...active, mode, requested: mode } }
+        return { state: { phase: "setup", sessionID }, choices: [{ id: "a", label: "Target" }] }
+      },
+      { phase: "off" },
+      agent,
+    )
+    await click("use")
+    await select("app", "a")
+    await select("window", "a")
+    expect(document.querySelector("dialog")?.textContent?.includes("50")).toBe(mode !== "plan")
+    await click("start")
+    expect(calls.at(-1)).toEqual({ type: "start", sessionID, windowID: "a", mode })
+  })
+}

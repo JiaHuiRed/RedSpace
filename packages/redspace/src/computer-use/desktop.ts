@@ -1,7 +1,7 @@
 import type { ComputerController, ComputerHost } from "@redcode-ai/core/computer-use"
 import { release } from "node:os"
 import { createController } from "./controller"
-import { openDriver } from "./dsh"
+import { openDriver } from "./native-driver"
 import { bindAccess } from "./tools"
 import { watchWindow } from "./window-watch"
 

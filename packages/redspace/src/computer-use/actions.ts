@@ -1,0 +1,133 @@
+import type { ComputerMode } from "@redcode-ai/core/computer-use"
+import type { ControlEvidence } from "./window-watch"
+import type { NativeAction } from "./native-input"
+
+export const nativeKeys = [
+  "Enter",
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+] as const
+export function validNativeText(text: string) {
+  return (
+    typeof text === "string" &&
+    text.length > 0 &&
+    text.length <= 256 &&
+    !/[\uD800-\uDFFF]/.test(text) &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)
+  )
+}
+export type Request = { observationID: string; purpose: string } & (
+  | { kind: "click"; x: number; y: number }
+  | { kind: "scroll"; x: number; y: number; delta: number }
+  | { kind: "type"; text: string }
+  | { kind: "key"; key: string }
+)
+
+export function resolveAction(req: Request, frame: { width: number; height: number }): NativeAction {
+  if (!req.purpose.trim() || req.purpose.length > 160) throw new Error("Invalid desktop action purpose")
+  switch (req.kind) {
+    case "type":
+      if (!validNativeText(req.text))
+        throw new Error("Expected 1-256 single-line characters without control codes or surrogate pairs")
+      return { kind: "type", text: req.text }
+    case "key":
+      if (!nativeKeys.some((key) => key === req.key)) throw new Error("Unsupported desktop key")
+      return { kind: "key", key: req.key }
+    case "scroll":
+    case "click": {
+      if (![req.x, req.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 999))
+        throw new Error("Invalid screenshot coordinates")
+      const { width, height } = frame
+      const point = {
+        x: Math.round((req.x * (width - 1)) / 999),
+        y: Math.round((req.y * (height - 1)) / 999),
+        width,
+        height,
+      }
+      if (req.kind === "click") return { kind: "click", ...point }
+      if (![-2, -1, 1, 2].includes(req.delta)) throw new Error("Invalid scroll amount")
+      return { kind: "scroll", ...point, delta: req.delta }
+    }
+    default:
+      throw new Error("Unsupported desktop action")
+  }
+}
+
+// Only positive, bounded UI Automation evidence can relax approval. A model's
+// description can force a question, never establish the identity of a control.
+const sensitive =
+  /删除|移除|清空|清除|重置|覆盖|撤销|购买|支付|付款|下单|转账|交易|订阅|续费|发送|分享|发布|发表|上传|提交|确认|同意|授权|登录|密码|密钥|凭证|验证码|注销|退出|安装|执行|运行|delete|remove|erase|reset|overwrite|buy|order|pay|purchase|checkout|transfer|subscribe|send|share|publish|post\b|upload|submit|confirm|approve|consent|sign[ -]?in|log[ -]?in|password|secret|token|install|execute/i
+const navigation =
+  /^(?:返回|后退|前进|上一页|下一页|首页|末页|目录|概览|预览|搜索|设置|帮助|back|forward|previous page|next page|home|overview|preview|search|settings|help)$/i
+const fields = /^(?:搜索|查找|筛选|过滤|文档标题|名称|备注|search|search box|find|filter|document title|name|notes?)$/i
+const localSettings =
+  /^(?:自动换行|显示行号|深色模式|浅色模式|显示网格|行号|word wrap|show line numbers|dark mode|light mode|show grid|line numbers)$/i
+
+export function approval(
+  mode: ComputerMode,
+  action: NativeAction,
+  evidence: ControlEvidence | undefined,
+  purpose: string,
+  title: string,
+) {
+  if (mode === "plan" || evidence?.password || evidence?.enabled === false) return "deny"
+  if (!evidence) return action.kind === "click" ? "ask" : "deny"
+  const { role, focused } = evidence
+  if ((action.kind === "type" || action.kind === "key") && !focused) return "deny"
+  if (action.kind === "type" && role !== "Edit" && role !== "Document") return "deny"
+  if (action.kind === "scroll" && !evidence.scrollID) return "deny"
+  const name = evidence.name.normalize("NFKC").trim()
+  if ([title, purpose, name].some((value) => sensitive.test(value.normalize("NFKC")))) return "ask"
+  switch (action.kind) {
+    case "scroll":
+      return "allow"
+    case "click":
+      if (["TabItem", "Button", "Hyperlink", "MenuItem"].includes(role) && navigation.test(name)) return "allow"
+      if (mode === "auto" && ["CheckBox", "RadioButton"].includes(role) && localSettings.test(name)) return "allow"
+      return "ask"
+    case "type":
+      return mode === "auto" && role === "Edit" && fields.test(name) && !sensitive.test(action.text.normalize("NFKC"))
+        ? "allow"
+        : "ask"
+    case "key":
+      // Enter can activate the window's default button, even while an edit box has focus.
+      if (mode !== "auto" || action.key === "Enter") return "ask"
+      return (role === "Edit" && fields.test(name)) || (role === "TabItem" && navigation.test(name)) ? "allow" : "ask"
+  }
+}
+
+export function sameControl(a?: ControlEvidence, b?: ControlEvidence) {
+  if (!a || !b) return a === b
+  return (
+    a.id === b.id &&
+    a.role === b.role &&
+    a.name === b.name &&
+    a.enabled === b.enabled &&
+    a.password === b.password &&
+    a.focused === b.focused &&
+    a.scrollID === b.scrollID
+  )
+}
+
+export function caption(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").slice(0, 256)
+}
+export function describe(action: NativeAction) {
+  switch (action.kind) {
+    case "type":
+      return "输入文字　" + JSON.stringify(action.text)
+    case "key":
+      return "按键　" + action.key
+    case "scroll":
+      return `向${action.delta > 0 ? "下" : "上"}滚动（${Math.abs(action.delta) === 1 ? "小幅" : "大幅"}）　(${action.x}, ${action.y})`
+    case "click":
+      return `后台左键单击　(${action.x}, ${action.y}) / ${action.width} × ${action.height}`
+  }
+}

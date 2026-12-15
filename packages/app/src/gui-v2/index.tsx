@@ -1201,7 +1201,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
-            {computer && <ComputerControls computer={computer} />}
+            {computer && <ComputerControls computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>
                 <GuiV2DebugBar />

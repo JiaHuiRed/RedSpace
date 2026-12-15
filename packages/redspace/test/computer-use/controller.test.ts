@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import type { ComputerHost, ComputerState } from "@redcode-ai/core/computer-use"
+import type { ComputerHost, ComputerMode, ComputerState } from "@redcode-ai/core/computer-use"
 import { createController } from "../../src/computer-use/controller"
+import type { NativeAction } from "../../src/computer-use/native-input"
 import type { Driver, Frame } from "../../src/computer-use/driver"
-import type { watchWindow } from "../../src/computer-use/window-watch"
+import type { ControlEvidence, watchWindow } from "../../src/computer-use/window-watch"
 import { bindAccess, computerTools } from "../../src/computer-use/tools"
 
 const sample: Frame = {
@@ -19,7 +20,18 @@ afterEach(() => {
   for (const stop of cleanup.splice(0)) stop()
 })
 
-function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; monitor?: typeof watchWindow } = {}) {
+function control(name: string, role = "Button", extra: Partial<ControlEvidence> = {}): ControlEvidence {
+  return { id: "1/2", name, role, focused: true, password: false, enabled: true, ...extra }
+}
+function rig(
+  options: {
+    ask?: ComputerHost["ask"]
+    driver?: Partial<Driver>
+    monitor?: typeof watchWindow
+    inspect?: () => ControlEvidence | undefined
+    sent?: boolean
+  } = {},
+) {
   const events: string[] = []
   let state: ComputerState = { phase: "off" }
   let clock = 0
@@ -31,10 +43,6 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
     observe: async () => {
       events.push("observe")
       return sample
-    },
-    click: async (id, bounds, x, y) => {
-      events.push(`click ${id} ${bounds} ${x} ${y}`)
-      return true
     },
     close: async () => {
       events.push("closed")
@@ -53,7 +61,7 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
           return 0
         }),
     },
-    async (_, lost) => {
+    async (lost) => {
       disconnect = lost
       return driver
     },
@@ -65,6 +73,11 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
             events.push("unwatch")
           },
           {
+            inspect: async () => options.inspect?.(),
+            dispatch: async (action: NativeAction, bounds: string) => {
+              events.push([action.kind, bounds, ...("x" in action ? [action.x, action.y] : [])].join(" "))
+              return options.sent ?? true
+            },
             check: async () => {
               events.push("checked")
             },
@@ -75,15 +88,17 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
   )
   cleanup.push(c.stop)
   const command = (type: "pause" | "resume" | "close" | "apps") => c.command({ type, sessionID })
-  const access = (turn = "first") => c.access(sessionID, turn)!
-  const start = async (mode: "click" | "observe" = "click") => {
+  const access = (turn = "first", role: ComputerMode = "auto") => c.access(sessionID, turn, role)!
+  const mode = (mode: ComputerMode) => c.command({ type: "mode", sessionID, mode })
+  const elevate = (mode: ComputerMode) => c.command({ type: "elevate", sessionID, mode })
+  const start = async (mode: ComputerMode = "redmind") => {
     await command("apps")
     await c.command({ type: "windows", sessionID, appID: "editor" })
     expect((await c.command({ type: "start", sessionID, windowID: "72", mode })).state.phase).toBe("active")
   }
   async function request() {
     const { output } = await access().run(signal)
-    return { observationID: output.split(" ")[1], x: 999, y: 999, purpose: "inspect" }
+    return { kind: "click" as const, observationID: output.split(" ")[1], x: 999, y: 999, purpose: "inspect" }
   }
   return {
     c,
@@ -91,6 +106,8 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
     command,
     access,
     start,
+    mode,
+    elevate,
     request,
     state: () => state,
     disconnect: () => disconnect(),
@@ -105,17 +122,18 @@ function rig(options: { ask?: ComputerHost["ask"]; driver?: Partial<Driver>; mon
 test("exclusive desktop setup restricts app, window, session, mode and permissions", async () => {
   const r = rig()
   cleanup.push(bindAccess(r.c.access))
-  const names = (deny?: string) => computerTools(sessionID, "first", (key) => key !== deny).map((tool) => tool.id)
+  const names = (deny?: string) =>
+    computerTools(sessionID, "first", "redmind", true, (key) => key !== deny).map((tool) => tool.id)
   expect(names()).toEqual([])
   await r.command("apps")
   expect((await r.c.command({ type: "apps", sessionID: "ses_other" })).error).toBeDefined()
   expect((await r.c.command({ type: "windows", sessionID, appID: "fake" })).error).toBeDefined()
-  expect((await r.c.command({ type: "start", sessionID, windowID: "72", mode: "click" })).error).toBeDefined()
+  expect((await r.c.command({ type: "start", sessionID, windowID: "72", mode: "redmind" })).error).toBeDefined()
   await r.command("pause")
   expect(r.state().phase).toBe("off")
-  await r.start("observe")
+  await r.start("plan")
   expect(names()).toEqual(["computer_status", "computer_observe"])
-  expect(r.c.access("ses_other", "first")).toBeUndefined()
+  expect(r.c.access("ses_other", "first", "auto")).toBeUndefined()
   expect((await r.c.command({ type: "resume", sessionID: "ses_other" })).error).toBeDefined()
   await expect(r.access().run(signal, await r.request())).rejects.toThrow()
   await r.command("close")
@@ -136,13 +154,7 @@ test("click requires a valid frame, one fresh approval and intervention check, t
   expect(result.frame).toEqual(sample)
   expect(result.output).toContain("dispatched")
   expect(result.output).not.toContain("Private")
-  expect(r.events).toEqual([
-    "observe",
-    expect.stringContaining("Private"),
-    "checked",
-    "click 72 0,0,2,1 1 0",
-    "observe",
-  ])
+  expect(r.events).toEqual(["observe", expect.stringContaining("Private"), "checked", "click 0,0,2,1 1 0", "observe"])
   await expect(r.access().run(signal, click)).rejects.toThrow("stale")
 })
 
@@ -168,7 +180,7 @@ test("pause invalidates a pending approval and cached tools even across resume a
 
 test("intervention, rejection, uncertainty and disconnect halt actions", async () => {
   for (const scenario of ["user", "reject", "uncertain", "lost"]) {
-    const r = rig({ ask: async () => (scenario === "reject" ? 1 : 0), driver: { click: async () => false } })
+    const r = rig({ ask: async () => (scenario === "reject" ? 1 : 0), sent: false })
     await r.start()
     const click = await r.request()
     if (scenario === "user") r.intervene()
@@ -186,7 +198,11 @@ test("pause while rearming watcher keeps the original grant paused", async () =>
     monitor: async () => {
       if (!first) await ready.promise
       first = false
-      return Object.assign(() => {}, { check: async () => {} })
+      return Object.assign(() => {}, {
+        check: async () => {},
+        inspect: async () => undefined,
+        dispatch: async () => true,
+      })
     },
   })
   await r.start()
@@ -242,7 +258,195 @@ test("budget counts verification frames and rejects malformed images", async () 
 
 test("a new turn cannot bypass the 40-frame authorization ceiling", async () => {
   const r = rig()
-  await r.start("observe")
+  await r.start("plan")
   for (let i = 0; i < 40; i++) await r.access(String(Math.floor(i / 8))).run(signal)
   await expect(r.access("another").run(signal)).rejects.toThrow("budget")
 })
+
+test("current mode, grant ceiling and ordinary permission rules all limit tools", async () => {
+  const r = rig()
+  cleanup.push(bindAccess(r.c.access))
+  await r.start("auto")
+  const names = (role: string, deny = "", vision = true) =>
+    computerTools(sessionID, "first", role, vision, (key) => key !== deny).map((t) => t.id)
+  expect(names("auto")).toEqual([
+    "computer_status",
+    "computer_observe",
+    "computer_click",
+    "computer_scroll",
+    "computer_type",
+    "computer_key",
+  ])
+  expect(names("auto", "computer_key")).not.toContain("computer_key")
+  expect(names("auto", "edit")).toEqual(["computer_status", "computer_observe"])
+  expect(names("auto", "", false)).toEqual([])
+  const old = r.access()
+  expect(names("plan")).toEqual(["computer_status", "computer_observe"])
+  expect(old.valid()).toBe(false)
+  expect(names("auto")).not.toContain("computer_type")
+  expect(names("custom")).toEqual([])
+  expect(names("build")).not.toContain("computer_click")
+})
+
+test("moving up requires an explicit, current, approved request even after resuming", async () => {
+  let answer = 1
+  const r = rig({ ask: async () => answer })
+  await r.start("plan")
+  const first = r.access()
+  const previous = await r.request()
+  await r.mode("auto")
+  expect(r.state()).toMatchObject({ mode: "plan", requested: "auto" })
+  expect(first.valid()).toBe(false)
+  expect((await r.elevate("redmind")).error).toBeDefined()
+  expect((await r.elevate("auto")).state.mode).toBe("plan")
+  await r.command("pause")
+  answer = 0
+  await r.mode("redmind")
+  expect((await r.elevate("redmind")).error).toBeDefined()
+  expect(r.state().phase).toBe("paused")
+  await r.command("resume")
+  expect(r.state().mode).toBe("plan")
+  await r.elevate("redmind")
+  expect(r.state().mode).toBe("redmind")
+  await expect(r.access().run(signal, previous)).rejects.toThrow("stale")
+  await r.mode("auto")
+  expect(r.state().mode).toBe("redmind")
+  await r.elevate("auto")
+  expect(r.state().mode).toBe("auto")
+  await r.mode("plan")
+  await r.mode("auto")
+  expect(r.state().mode).toBe("plan")
+})
+
+test("late elevation approval cannot survive a second switch", async () => {
+  const answer = Promise.withResolvers<number>()
+  const r = rig({ ask: () => answer.promise })
+  await r.start("redmind")
+  await r.mode("auto")
+  const pending = r.elevate("auto")
+  await r.mode("plan")
+  await r.mode("auto")
+  answer.resolve(0)
+  await pending
+  expect(r.state()).toMatchObject({ phase: "active", mode: "plan", requested: "auto" })
+})
+
+test("downgrading cancels a pending operation and does not pause the new Plan grant", async () => {
+  const started = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  const r = rig({
+    ask: (_, stop) => {
+      started.resolve()
+      expect(stop.aborted).toBe(false)
+      return answer.promise
+    },
+  })
+  await r.start("auto")
+  const click = await r.request()
+  const pending = r.access().run(signal, click)
+  await started.promise
+  await r.mode("plan")
+  answer.resolve(0)
+  await expect(pending).rejects.toThrow("Do not retry")
+  expect(r.events).toEqual(["observe", "unwatch"])
+  expect(r.state()).toMatchObject({ phase: "active", mode: "plan" })
+  expect((await r.access().run(signal)).frame).toEqual(sample)
+})
+
+test("native approvals follow the target and actual operation, not the model's risk description", async () => {
+  for (const mode of ["redmind", "auto"] as const) {
+    let evidence = control("返回")
+    let prompts = 0
+    const r = rig({
+      inspect: () => evidence,
+      ask: async () => {
+        prompts++
+        return 0
+      },
+    })
+    await r.start(mode)
+    async function act(kind: "click" | "type" | "key" | "scroll", expected: boolean, enter = false) {
+      const { observationID, x, y } = await r.request()
+      const previous = prompts
+      const action =
+        kind === "type"
+          ? ({ kind, text: "RedSpace" } as const)
+          : kind === "key"
+            ? ({ kind, key: enter ? "Enter" : "Tab" } as const)
+            : kind === "scroll"
+              ? ({ kind, x, y, delta: 2 } as const)
+              : ({ kind, x, y } as const)
+      const result = await r
+        .access(String(prompts) + kind + evidence.name)
+        .run(signal, { ...action, observationID, purpose: "normal navigation" })
+      expect(result.frame).toEqual(sample)
+      expect(prompts - previous).toBe(expected ? 1 : 0)
+    }
+    await act("click", false)
+    evidence = control("发送")
+    await act("click", true)
+    evidence = control("下一页", "Button", { scrollID: "2/3" })
+    await act("scroll", false)
+    evidence = control("深色模式", "CheckBox")
+    await act("click", mode === "redmind")
+    evidence = control("搜索", "Edit")
+    await act("type", mode === "redmind")
+    await act("key", mode === "redmind")
+    await act("key", true, true)
+    evidence = control("未知", "Edit")
+    await act("type", true)
+    await r.command("close")
+  }
+})
+
+test("focus changes, unknown destinations, disabled and password controls fail closed", async () => {
+  for (const evidence of [
+    undefined,
+    control("密码", "Edit", { password: true }),
+    control("搜索", "Edit", { focused: false }),
+    control("搜索", "Edit", { enabled: false }),
+  ]) {
+    const r = rig({ inspect: () => evidence })
+    await r.start("auto")
+    const { observationID } = await r.request()
+    const result = await r.access().run(signal, { kind: "type", text: "Hello", purpose: "Test", observationID })
+    expect(result.frame).toBeUndefined()
+    expect(r.state().phase).toBe("paused")
+    expect(r.events).toEqual(["observe", "unwatch"])
+  }
+  let target = control("搜索", "Edit")
+  const r = rig({
+    inspect: () => target,
+    ask: async () => {
+      target = { ...target, id: "5/6" }
+      return 0
+    },
+  })
+  await r.start()
+  const { observationID } = await r.request()
+  const result = await r.access().run(signal, { kind: "key", key: "Enter", purpose: "Search", observationID })
+  expect(result.output).toContain("Target changed")
+  expect(r.events).toEqual(["observe", "unwatch"])
+})
+
+test("authorization wall clock and attempt caps survive pauses and mode changes", async () => {
+  const r = rig({ inspect: () => control("返回") })
+  await r.start("auto")
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 15; j++) r.tick(10000)
+    if (i < 3) await r.access().run(signal)
+  }
+  expect(r.state().phase).toBe("off")
+  await r.start("auto")
+  for (let i = 0; i < 50;) {
+    const run = r.access(String(i)).run
+    let frame = await run(signal)
+    for (let j = 0; j < 7 && i < 50; j++, i++) {
+      const observationID = frame.output.match(/Observation ([^ ]+)/)![1]
+      frame = await run(signal, { kind: "click", observationID, x: 100, y: 100, purpose: "back" })
+      expect(frame.frame).toEqual(sample)
+    }
+  }
+  expect(r.state().phase).toBe("off")
+  expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(50)
+}, 15000)

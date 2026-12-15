@@ -1,6 +1,6 @@
 import { errorDetail, responseStatus } from "./session-error"
 import { SessionTabDock } from "./session-tab-dock"
-import { ComputerAccessory } from "./computer-use"
+import { ComputerAccessory, ComputerContext } from "./computer-use"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
@@ -613,8 +613,10 @@ export function SessionReader(props: SessionReaderProps) {
     model: props.draft ? (storedIdentity?.model ?? props.model) : props.model,
     variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
   })
+  const computer = useContext(ComputerContext)
+  const selectedAgent = liveSessionID && props.mode === "code" ? computer?.restoredAgent(liveSessionID, props.agent) : undefined
   const [agent, setAgent] = createSignal(
-    (props.draft ? (storedIdentity?.agent ?? props.agent) : props.agent) ?? (props.mode === "code" ? "redmind" : undefined),
+    (props.draft ? storedIdentity?.agent : selectedAgent) ?? props.agent ?? (props.mode === "code" ? "redmind" : undefined),
   )
   // 已创建但首条消息尚未确认的会话：失败/未知后重试复用它，不另建一条空会话。
   const storedSession = props.draft ? preparedForBucket(bucket, props.draft) : undefined
@@ -2724,7 +2726,7 @@ export function SessionReader(props: SessionReaderProps) {
               />
               <Show when={props.mode === "code"}>
                 <Show when={!props.session?.parentID}>
-                  <ComputerAccessory sessionID={liveSessionID!} />
+                  <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
                 </Show>
                 <SessionBackground
                   client={props.client}

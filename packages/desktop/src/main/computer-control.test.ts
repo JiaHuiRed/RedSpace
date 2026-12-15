@@ -52,8 +52,17 @@ describe("private computer control", () => {
     expect(validComputerCommand(apps, url.replace("ses_a", "ses_b"))).toBe(false)
     expect(validComputerCommand(apps, url.replace("#code", "#chat"))).toBe(false)
     expect(validComputerCommand({ type: "pause", sessionID }, url.replace("#code", "#chat"))).toBe(true)
-    expect(validComputerCommand({ type: "start", sessionID, mode: "click", windowID: "" }, url)).toBe(false)
+    expect(validComputerCommand({ type: "start", sessionID, mode: "redmind", windowID: "" }, url)).toBe(false)
     expect(validComputerCommand({ type: "click", sessionID } as never, url)).toBe(false)
+    for (const mode of ["plan", "redmind", "auto"] as const) {
+      expect(validComputerCommand({ type: "start", sessionID, mode, windowID: "101" }, url)).toBe(true)
+      expect(validComputerCommand({ type: "mode", sessionID, mode }, url.replace("#code", "#chat"))).toBe(true)
+      expect(validComputerCommand({ type: "elevate", sessionID, mode }, url)).toBe(true)
+      expect(validComputerCommand({ type: "elevate", sessionID, mode }, url.replace("ses_a", "ses_b"))).toBe(false)
+    }
+    for (const type of ["mode", "elevate", "start"]) {
+      expect(validComputerCommand({ type, sessionID, mode: "click", windowID: "101" } as never, url)).toBe(false)
+    }
   })
 
   test("isolates windows, sessions, state and heartbeats, including identical session IDs", async () => {
@@ -92,7 +101,7 @@ describe("private computer control", () => {
       },
     })
     expect((await windows).choices).toEqual([target])
-    const denied = await control.command(source, { type: "start", sessionID, windowID: "100", mode: "click" })
+    const denied = await control.command(source, { type: "start", sessionID, windowID: "100", mode: "redmind" })
     expect(denied.error).toBeTruthy()
     expect(requests).toHaveLength(2)
     channel.disconnect()
@@ -111,7 +120,87 @@ describe("private computer control", () => {
     reply(1, { phase: "setup", sessionID })
     expect((await pending).state.phase).toBe("off")
     expect(cleared).toEqual(["Ctrl+Alt+F10"])
-    expect(requests).toHaveLength(2)
+    expect(requests).toHaveLength(3)
+    expect(requests.at(-1)).toEqual({ type: "computer-answer", id: 42 })
+  })
+
+  test("role downgrade cancels approval, handles in-flight asks and never forwards a late affirmative", async () => {
+    const { source, control, requests, dialogs, emit, reply, channel } = fixture()
+    const pending = control.command(source, apps)
+    const active: ComputerState = { phase: "active", sessionID, mode: "auto", requested: "auto" }
+    emit({ type: "computer-state", grant: 1, state: active })
+    reply(1)
+    await pending
+    emit({ type: "computer-ask", id: 30, grant: 1, request: ask })
+    const downgrade = control.command(source, { type: "mode", mode: "plan", sessionID })
+    expect(dialogs[0].signal.aborted).toBe(true)
+    expect(requests[1]).toMatchObject({ command: { type: "mode", mode: "plan" } })
+    expect(requests[2]).toEqual({ type: "computer-answer", id: 30 })
+    // The first role change must not lift the barrier protecting the second one.
+    const switchBack = control.command(source, { type: "mode", mode: "auto", sessionID })
+    emit({ type: "computer-state", grant: 1, state: { ...active, mode: "plan", requested: "plan" } })
+    reply(2)
+    await downgrade
+    emit({ type: "computer-ask", id: 31, grant: 1, request: ask })
+    expect(dialogs).toHaveLength(1)
+    expect(requests.at(-1)).toEqual({ type: "computer-answer", id: 31 })
+    dialogs[0].select(0)
+    emit({ type: "computer-state", grant: 1, state: { ...active, mode: "plan" } })
+    reply(3)
+    expect((await switchBack).state.mode).toBe("plan")
+    expect(requests.filter((r) => r.type === "computer-answer" && r.answer !== undefined)).toEqual([])
+    channel.disconnect()
+  })
+
+  test("elevation is owner-only, requires an active matching role and cannot outlive a role change", async () => {
+    const { source, control, dialogs, channel } = fixture()
+    channel.disconnect()
+    const decisions: (number | undefined)[] = []
+    let phase: ComputerState["phase"] = "active"
+    let requested: ComputerState["requested"] = "auto"
+    const bridge = control.connect((request) => sidecar.receive(request))
+    const sidecar = installComputerChannel(
+      (host) => ({
+        command: async (command) => {
+          if (command.type === "elevate") {
+            // Deliberately leave the signal open. The main process must still
+            // settle this question when a different role takes effect.
+            decisions.push(await host.ask(ask, new AbortController().signal))
+          }
+          if (command.type === "pause") phase = "paused"
+          if (command.type === "mode") requested = command.mode
+          const state: ComputerState = { phase, sessionID, mode: "plan", requested }
+          host.publish(state)
+          return { state }
+        },
+        heartbeat() {},
+        stop() {},
+      }),
+      bridge.receive,
+    )
+    await control.command(source, apps)
+    const elevate = { type: "elevate", sessionID, mode: "auto" } as const
+    expect((await control.command(client(), elevate)).error).toBeTruthy()
+    expect((await control.command(source, { ...elevate, mode: "redmind" })).error).toBeTruthy()
+    expect(dialogs).toHaveLength(0)
+    const approval = control.command(source, elevate)
+    expect(dialogs).toHaveLength(1)
+    await control.command(source, { type: "mode", mode: "plan", sessionID })
+    await approval
+    dialogs[0].select(0)
+    expect(decisions).toEqual([undefined])
+    await control.command(source, { type: "mode", mode: "auto", sessionID })
+    const next = control.command(source, elevate)
+    dialogs[1].select(0)
+    await next
+    expect(decisions).toEqual([undefined, 0])
+    await control.command(source, { type: "pause", sessionID })
+    await control.command(source, { type: "mode", mode: "redmind", sessionID })
+    expect(control.state(source).phase).toBe("paused")
+    expect((await control.command(source, { ...elevate, mode: "redmind" })).error).toBeTruthy()
+    expect(dialogs).toHaveLength(2)
+    bridge.disconnect()
+    sidecar.stop()
   })
 
   test("tray pauses active control, disconnection settles calls and a stale grant cannot revoke the next", async () => {

@@ -1,19 +1,53 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { win32 } from "node:path"
 import { createInterface } from "node:readline"
+import { encodeAction, inputSource, type NativeAction } from "./native-input"
 
-export type WindowWatch = (() => void) & { check: () => Promise<void> }
+export type ControlEvidence = {
+  id: string
+  role: string
+  name: string
+  password: boolean
+  enabled: boolean
+  focused: boolean
+  scrollID?: string
+}
+type ScreenshotPoint = { x: number; y: number; width: number; height: number }
+export type WindowWatch = (() => void) & {
+  check: () => Promise<void>
+  inspect: (point?: ScreenshotPoint) => Promise<ControlEvidence | undefined>
+  dispatch: (action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) => Promise<boolean>
+}
 
-// Fixed script. The only inputs are a decimal HWND and blank request lines on stdin.
-// No key values, pointer positions or timestamps cross the process boundary.
+// Fixed script. Stdin accepts a decimal HWND, blank heartbeat, focus, screenshot coordinates or a framed action.
+// Never query global UIA focus / FromPoint, control values, key contents or password labels.
 const source = String.raw`
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+$refs = @('System.dll', [System.Windows.Automation.AutomationElement].Assembly.Location,
+          [System.Windows.Automation.ControlType].Assembly.Location,
+          [System.Windows.Rect].Assembly.Location)
+Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Text;
 public static class RedSpaceWindowWatch {
   [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
+    public uint Size, Flags;
+    public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+    public Rect CaretRect;
+  }
   [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Tick; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd, ref Point point);
+  [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr hwnd, Point point, uint flags);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -40,41 +74,196 @@ public static class RedSpaceWindowWatch {
     return hwnd == target || GetAncestor(hwnd, 2) == target || GetAncestor(hwnd, 3) == target;
   }
 
+  static T Read<T>(AutomationElement element, AutomationProperty property) {
+    var value = element.GetCurrentPropertyValue(property, true);
+    if (!(value is T)) throw new InvalidOperationException();
+    return (T)value;
+  }
+
+  static string Id(AutomationElement element) {
+    var parts = element.GetRuntimeId();
+    if (parts == null || parts.Length == 0 || parts.Length > 64) throw new InvalidOperationException();
+    return String.Join("/", Array.ConvertAll(parts, n => n.ToString(CultureInfo.InvariantCulture)));
+  }
+
+  static bool Inside(IntPtr hwnd, IntPtr target, uint owner) {
+    uint pid;
+    return hwnd != IntPtr.Zero && (hwnd == target || GetAncestor(hwnd, 2) == target)
+      && GetWindowThreadProcessId(hwnd, out pid) != 0 && pid == owner;
+  }
+
+  static bool Owned(AutomationElement element, IntPtr target, uint owner) {
+    if (Read<int>(element, AutomationElement.ProcessIdProperty) != owner) return false;
+    var handle = element.GetCurrentPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
+    return handle == AutomationElement.NotSupported || (int)handle == 0 ||
+      Inside(new IntPtr((long)(uint)(int)handle), target, owner);
+  }
+
+  static IntPtr Focus(IntPtr target, uint thread, uint owner) {
+    var info = new GuiInfo { Size = (uint)Marshal.SizeOf(typeof(GuiInfo)) };
+    uint pid;
+    if (!GetGUIThreadInfo(thread, ref info) || (info.Flags & 30) != 0 ||
+        (info.Active != IntPtr.Zero && info.Active != target) || !Inside(info.Focus, target, owner) ||
+        !IsWindowVisible(info.Focus) || GetWindowThreadProcessId(info.Focus, out pid) != thread || pid != owner)
+      return IntPtr.Zero;
+    return info.Focus;
+  }
+
+  // A background thread can retain a focused HWND even when desktop UIA focus belongs
+  // to another app. Only native leaf controls can use that HWND as proof on its own.
+  static AutomationElement Keyboard(IntPtr focus, IntPtr target, uint owner, out bool password) {
+    password = false;
+    var root = AutomationElement.FromHandle(focus);
+    if (!Owned(root, target, owner) || (uint)Read<int>(root, AutomationElement.NativeWindowHandleProperty) != (uint)focus.ToInt64())
+      return null;
+    var name = new StringBuilder(256);
+    if (GetClassName(focus, name, name.Capacity) == 0) return null;
+    var role = Read<ControlType>(root, AutomationElement.ControlTypeProperty);
+    var type = name.ToString().ToUpperInvariant();
+    if (role == ControlType.Edit && (type == "EDIT" || type.StartsWith("RICHEDIT", StringComparison.Ordinal))) {
+      password = (GetWindowLong(focus, -16) & 32) != 0;
+      return root;
+    }
+    if (type == "BUTTON" && (role == ControlType.Button || role == ControlType.CheckBox || role == ControlType.RadioButton))
+      return root;
+    // A browser or toolkit may share a single HWND across many virtual controls.
+    var matches = root.FindAll(TreeScope.Subtree, new PropertyCondition(AutomationElement.HasKeyboardFocusProperty, true));
+    if (matches.Count != 1 || !Owned(matches[0], target, owner)) return null;
+    var element = matches[0];
+    var control = Read<ControlType>(element, AutomationElement.ControlTypeProperty);
+    if (control == ControlType.Window || control == ControlType.Pane || control == ControlType.Custom ||
+        !Read<bool>(element, AutomationElement.HasKeyboardFocusProperty)) return null;
+    return element;
+  }
+
+  // Physical GetWindowRect pixels match the PrintWindow capture. Descend only
+  // through the selected window's own HWNDs, even if other apps cover the point.
+  static IntPtr Recipient(IntPtr target, uint owner, string command, out Point screen) {
+    screen = new Point();
+    var fields = command.Split(' ');
+    if (fields.Length != 5 || fields[0] != "point") return IntPtr.Zero;
+    int x = Int32.Parse(fields[1]), y = Int32.Parse(fields[2]), w = Int32.Parse(fields[3]), h = Int32.Parse(fields[4]);
+    Rect bounds;
+    if (!GetWindowRect(target, out bounds)) return IntPtr.Zero;
+    int width = bounds.Right - bounds.Left, height = bounds.Bottom - bounds.Top;
+    if (x < 0 || x >= w || y < 0 || y >= h || width <= 0 || height <= 0) return IntPtr.Zero;
+    screen = new Point {
+      X = bounds.Left + Math.Min(width - 1, (int)Math.Round((double)x * width / w)),
+      Y = bounds.Top + Math.Min(height - 1, (int)Math.Round((double)y * height / h))
+    };
+    var recipient = target;
+    for (int depth = 0; ; depth++) {
+      var client = screen;
+      if (depth == 32 || !ScreenToClient(recipient, ref client)) return IntPtr.Zero;
+      var child = ChildWindowFromPointEx(recipient, client, 7);
+      if (child == recipient) return recipient;
+      if (!Inside(child, target, owner)) return IntPtr.Zero;
+      recipient = child;
+    }
+  }
+
+  static AutomationElement AtPoint(IntPtr target, uint owner, string command, out string scroll) {
+    scroll = "";
+    Point screen;
+    var recipient = Recipient(target, owner, command, out screen);
+    if (recipient == IntPtr.Zero) return null;
+    // Stay inside the target's subtree. Ambiguous overlapping siblings and unverified
+    // native recipients must never authorize an automatic click.
+    var current = AutomationElement.FromHandle(target);
+    if ((uint)Read<int>(current, AutomationElement.NativeWindowHandleProperty) != (uint)target.ToInt64()) return null;
+    var walker = TreeWalker.ControlViewWalker;
+    var native = target;
+    int budget = 256;
+    for (int depth = 0; depth < 32; depth++) {
+      if (!Owned(current, target, owner)) return null;
+      var handle = current.GetCurrentPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
+      if (handle is int && (int)handle != 0) native = new IntPtr((long)(uint)(int)handle);
+      object pattern;
+      if (current.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern) && ((ScrollPattern)pattern).Current.VerticallyScrollable)
+        scroll = Id(current);
+      AutomationElement hit = null;
+      for (var item = walker.GetFirstChild(current); item != null; item = walker.GetNextSibling(item)) {
+        if (--budget < 0) return null;
+        var rect = Read<System.Windows.Rect>(item, AutomationElement.BoundingRectangleProperty);
+        if (rect.IsEmpty || screen.X < rect.Left || screen.X >= rect.Right || screen.Y < rect.Top || screen.Y >= rect.Bottom)
+          continue;
+        if (hit != null || !Owned(item, target, owner)) return null;
+        hit = item;
+      }
+      if (hit == null) return recipient == native ? current : null;
+      current = hit;
+    }
+    return null;
+  }
+
+  static string Inspect(string command, IntPtr target, uint thread, uint owner) {
+    bool keyboard = command == "focus", password = false;
+    var focus = Focus(target, thread, owner);
+    string scroll = "";
+    if (keyboard && focus == IntPtr.Zero) return "none";
+    var element = keyboard ? Keyboard(focus, target, owner, out password) : AtPoint(target, owner, command, out scroll);
+    if (element == null || Read<bool>(element, AutomationElement.IsOffscreenProperty)) return "none";
+    if (keyboard && !Read<bool>(element, AutomationElement.IsKeyboardFocusableProperty)) return "none";
+    var id = Id(element);
+    var role = Read<ControlType>(element, AutomationElement.ControlTypeProperty).ProgrammaticName;
+    if (!role.StartsWith("ControlType.", StringComparison.Ordinal)) return "none";
+    password |= Read<bool>(element, AutomationElement.IsPasswordProperty);
+    var enabled = Read<bool>(element, AutomationElement.IsEnabledProperty);
+    var focused = keyboard || Read<bool>(element, AutomationElement.HasKeyboardFocusProperty);
+    var label = password ? "" : Read<string>(element, AutomationElement.NameProperty);
+    if (label.Length > 512 || id != Id(element) || (keyboard && Focus(target, thread, owner) != focus)) return "none";
+    return String.Join("|", "control", id, role.Substring(12), Convert.ToBase64String(Encoding.UTF8.GetBytes(label)),
+      password ? "1" : "0", enabled ? "1" : "0", focused ? "1" : "0", scroll);
+  }
+
+  static LastInput input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
+  static bool first = true, foregroundTarget;
+  static string status = "ok";
+  static string Sample(IntPtr target, uint owner, uint thread) {
+    if (status == "ok") status = Observe(target, owner, thread);
+    return status;
+  }
+
+  static string Observe(IntPtr target, uint owner, uint thread) {
+    uint pid;
+    if (thread == 0 || owner == 0 || ProtectedWindow(target, owner) || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)
+        || GetWindowThreadProcessId(target, out pid) != thread || pid != owner) return "gone";
+    var before = input.Tick;
+    Point cursor;
+    if (!GetLastInputInfo(ref input) || !GetCursorPos(out cursor)) return "failed";
+    var foreground = GetForegroundWindow();
+    var active = Target(foreground, target);
+    if (!first && active && !foregroundTarget) return "busy";
+    if (!first && input.Tick != before) {
+      var under = WindowFromPoint(cursor);
+      if (foreground == IntPtr.Zero || under == IntPtr.Zero) return "failed";
+      if (active || Target(under, target)) return "busy";
+    }
+    first = false;
+    foregroundTarget = active;
+    return "ok";
+  }
+
+  ${inputSource}
+
   public static void Run() {
-    var target = new IntPtr(Int64.Parse(Console.ReadLine()));
+    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
+    var target = new IntPtr(unchecked((int)UInt32.Parse(Console.ReadLine())));
     uint owner;
     var thread = GetWindowThreadProcessId(target, out owner);
-    var input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
-    bool first = true;
-    while (Console.ReadLine() != null) {
-      uint pid;
-      if (thread == 0 || owner == 0 || ProtectedWindow(target, owner) || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)
-          || GetWindowThreadProcessId(target, out pid) != thread || pid != owner) {
-        Console.WriteLine("gone");
-        return;
+    string command;
+    while ((command = Console.ReadLine()) != null) {
+      string response = "ok";
+      Sample(target, owner, thread);
+      if (status == "ok" && command != "") {
+        var send = command.StartsWith("send ", StringComparison.Ordinal);
+        try { response = send ? Dispatch(command, target, thread, owner) : Inspect(command, target, thread, owner); }
+        catch (Exception) { response = send ? "rejected" : "none"; }
+        Sample(target, owner, thread);
       }
-      var before = input.Tick;
-      Point cursor;
-      if (!GetLastInputInfo(ref input) || !GetCursorPos(out cursor)) {
-        Console.WriteLine("failed");
-        return;
-      }
-      // The gesture that enabled the watcher is the baseline, not an intervention.
-      if (!first && input.Tick != before) {
-        var foreground = GetForegroundWindow();
-        var under = WindowFromPoint(cursor);
-        if (foreground == IntPtr.Zero || under == IntPtr.Zero) {
-          Console.WriteLine("failed");
-          return;
-        }
-        if (Target(foreground, target) || Target(under, target)) {
-          Console.WriteLine("busy");
-          return;
-        }
-      }
-      first = false;
-      Console.WriteLine("ok");
+      Console.WriteLine(status == "ok" ? response : status);
       Console.Out.Flush();
+      if (status != "ok") return;
     }
   }
 }
@@ -84,6 +273,38 @@ public static class RedSpaceWindowWatch {
 
 const root = process.env.SystemRoot ?? "C:\\Windows"
 const failed = "窗口监视失效，已暂停电脑操作"
+
+function runtimeID(text: string) {
+  const parts = text.split("/")
+  return (
+    parts.length <= 64 &&
+    parts.every((part) => {
+      const n = Number(part)
+      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647 && String(n) === part
+    })
+  )
+}
+
+function control(line: string): ControlEvidence | undefined {
+  if (line.length > 5000) return
+  const fields = line.split("|")
+  const [kind, id, role, encoded, password, enabled, focused, scrollID] = fields
+  if (fields.length !== 8 || kind !== "control" || !runtimeID(id) || !/^[A-Z][A-Za-z]{1,40}$/.test(role)) return
+  if (scrollID && !runtimeID(scrollID)) return
+  if (![password, enabled, focused].every((flag) => flag === "0" || flag === "1")) return
+  if (password === "1" && encoded) return
+  const name = Buffer.from(encoded, "base64").toString("utf8")
+  if (name.length > 512 || Buffer.from(name, "utf8").toString("base64") !== encoded) return
+  return {
+    id,
+    role,
+    name,
+    password: password === "1",
+    enabled: enabled === "1",
+    focused: focused === "1",
+    ...(scrollID && { scrollID }),
+  }
+}
 
 export async function watchWindow(
   windowID: string,
@@ -96,7 +317,7 @@ export async function watchWindow(
   if (!/^[A-Za-z]:[\\/]/.test(root)) throw new Error(failed)
   const cwd = win32.join(root, "System32")
   const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
-  const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", source], {
+  const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Mta", "-Command", source], {
     cwd,
     windowsHide: true,
     stdio: "pipe",
@@ -115,7 +336,8 @@ export async function monitorWindow(
   const lines = createInterface({ input: child.stdout })
   let ready = false
   let stopped: Error | undefined
-  let pending: PromiseWithResolvers<void> | undefined
+  type Result = { evidence?: ControlEvidence; sent?: boolean }
+  let pending: (PromiseWithResolvers<Result> & { kind: string }) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function stop(message: string, notify: boolean) {
@@ -139,26 +361,60 @@ export async function monitorWindow(
     stop(failed, true)
   }
 
-  async function check() {
+  async function probe(command: string) {
     while (pending) await pending.promise
     if (stopped) throw stopped
     clearTimeout(timer)
-    const request = Promise.withResolvers<void>()
-    pending = request
-    timer = setTimeout(lost, ready ? timeout : 12000)
-    child.stdin.write(ready ? "\n" : windowID + "\n\n")
-    await request.promise
+    const request = Promise.withResolvers<Result>()
+    pending = { ...request, kind: command.split(" ", 1)[0] }
+    const deadline = command ? 5000 : timeout
+    timer = setTimeout(lost, ready ? deadline : 12000)
+    child.stdin.write(ready ? command + "\n" : windowID + "\n\n")
+    const result = await request.promise
     if (stopped) throw stopped
+    return result
+  }
+
+  async function check() {
+    await probe("")
+  }
+
+  async function inspect(point?: ScreenshotPoint) {
+    if (!point) return (await probe("focus")).evidence
+    const { x, y, width, height } = point
+    if (
+      ![x, y, width, height].every((n) => Number.isInteger(n) && n >= 0 && n <= 2147483647) ||
+      x >= width ||
+      y >= height
+    )
+      throw new Error("窗口坐标无效")
+    return (await probe(["point", x, y, width, height].join(" "))).evidence
+  }
+
+  async function dispatch(action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) {
+    const command = encodeAction(action, bounds, evidence)
+    if (!command.startsWith("send ") || /[\r\n\0]/.test(command)) throw new Error("窗口操作无效")
+    return (await probe(command)).sent === true
   }
 
   lines.on("line", (line) => {
     if (!pending) return lost()
     if (line === "busy") return stop("检测到用户正在操作目标窗口，已暂停电脑操作", true)
     if (line === "gone") return stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
-    if (line !== "ok") return lost()
+    const result: Result = {}
+    if (pending.kind === "send") {
+      if (line !== "sent" && line !== "rejected") return lost()
+      result.sent = line === "sent"
+    } else if (pending.kind === "focus" || pending.kind === "point") {
+      if (line !== "none") {
+        const evidence = control(line)
+        if (!evidence || (pending.kind === "focus" && (!evidence.focused || evidence.scrollID))) return lost()
+        result.evidence = evidence
+      }
+    } else if (line !== "ok") return lost()
     clearTimeout(timer)
     ready = true
-    pending.resolve()
+    pending.resolve(result)
     pending = undefined
     timer = setTimeout(() => void check().catch(lost), 100)
   })
@@ -173,5 +429,5 @@ export async function monitorWindow(
   signal.addEventListener("abort", close, { once: true })
   if (signal.aborted) close()
   await check()
-  return Object.assign(close, { check })
+  return Object.assign(close, { check, inspect, dispatch })
 }

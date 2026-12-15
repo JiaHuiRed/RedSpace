@@ -1891,10 +1891,10 @@ it.instance(
         }
       })
       const { prompt, chat } = yield* boot()
-      const send = Effect.fnUntraced(function* (vision = true) {
+      const send = Effect.fnUntraced(function* (vision = true, agent = "build") {
         yield* llm.text("Received.")
         yield* prompt.prompt({
-          agent: "build", sessionID: chat.id, model: vision ? { ...ref, modelID: ModelID.make("vision") } : ref,
+          agent, sessionID: chat.id, model: vision ? { ...ref, modelID: ModelID.make("vision") } : ref,
           parts: [{ type: "text", text: "Inspect the test window." }],
         })
         return wireBody((yield* llm.hits).at(-1)!)
@@ -1902,8 +1902,8 @@ it.instance(
       const before = yield* send()
       expect(toolDescription(before, "computer_observe")).toBeUndefined()
       const calls: string[] = []
-      const unbind = bindAccess((sessionID) => sessionID === chat.id ? {
-        mode: "click", valid: () => true,
+      const unbind = bindAccess((sessionID,_,role) => sessionID === chat.id ? {
+        mode: role, valid: () => true,
         run: async (_, request) => {
           calls.push(request?.observationID ?? "observe")
           return {
@@ -1917,12 +1917,20 @@ it.instance(
       } : undefined)
       yield* Effect.addFinalizer(() => Effect.sync(unbind))
       expect(toolDescription(yield* send(false), "computer_observe")).toBeUndefined()
+      const plan = yield* send(true,"plan")
+      expect(plan.tools?.map(tool=>tool.function?.name).filter(name=>name?.startsWith("computer_"))).toEqual(["computer_observe","computer_status"])
       yield* llm.tool("computer_observe", {})
       yield* llm.tool("computer_click", { observationID: "frame-1", x: 999, y: 500, purpose: "Test" })
       const active = yield* send()
       expect(toolDescription(active, "computer_click")).toContain("999")
       expect(toolDescription(active, "computer_status")).toBeDefined()
       expect(calls).toEqual(["observe", "frame-1"])
+      yield* llm.tool("computer_type", { observationID:"frame-2",text:"RedSpace",purpose:"Search" })
+      yield* llm.tool("computer_key", { observationID:"frame-3",key:"Tab",purpose:"Next field" })
+      yield* llm.tool("computer_scroll", { observationID:"frame-4",x:100,y:250,delta:1,purpose:"View results" })
+      const automatic=yield* send(true,"auto")
+      for(const name of ["computer_type","computer_key","computer_scroll"]) expect(toolDescription(automatic,name)).toBeDefined()
+      expect(calls).toEqual(["observe","frame-1","frame-2","frame-3","frame-4"])
       expect(JSON.stringify(active.messages)).toContain("data:image/")
       unbind()
       expect((yield* send()).tools).toEqual(before.tools)

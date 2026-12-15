@@ -183,12 +183,20 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     agent: input.agent,
     sessionID: input.session.id,
   })
-  const desktop = !input.session.parentID && (!input.session.mode || input.session.mode === "code") &&
-    !input.session.companionID && input.agent.mode !== "subagent" && !input.agent.hidden &&
-    input.agent.name !== "plan" && input.agent.name !== "explore" && input.model.capabilities.input.image
-    ? computerTools(input.session.id, input.processor.message.parentID,
-        (key) => Permission.evaluate(key, "*", input.agent.permission, input.session.permission ?? []).action !== "deny")
-    : []
+  const desktop =
+    !input.session.parentID &&
+    (!input.session.mode || input.session.mode === "code") &&
+    !input.session.companionID &&
+    input.agent.mode !== "subagent" &&
+    !input.agent.hidden
+      ? computerTools(
+          input.session.id,
+          input.processor.message.parentID,
+          input.agent.name,
+          input.model.capabilities.input.image,
+          (key) => Permission.evaluate(key, "*", input.agent.permission, input.session.permission ?? []).action !== "deny",
+        )
+      : []
   for (const item of [...registered.filter((item) => !computerNames.has(item.id)), ...desktop]) {
     // Raw programs cannot be constrained by the normal file/shell dispatch.
     // Keep session-level read-only and no-shell restrictions effective, too.

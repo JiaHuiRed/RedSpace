@@ -10,7 +10,14 @@ import type { ComputerEvent, ComputerRequest } from "./computer-channel"
 import { isTrustedRendererUrl } from "./renderer-url"
 
 type Client = { send(channel: string, state: ComputerState): void; isDestroyed(): boolean }
-type Owner = { grant: number; client: Client; sessionID: string; state: ComputerState; shortcut?: string }
+type Owner = {
+  grant: number
+  client: Client
+  sessionID: string
+  state: ComputerState
+  shortcut?: string
+  interrupt?: number
+}
 const off: ComputerState = { phase: "off" }
 
 export function localComputerPage(value: string) {
@@ -26,9 +33,16 @@ export function validComputerCommand(value: ComputerCommand, url: string) {
   if (!value || typeof value.sessionID !== "string" || !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(value.sessionID)) return false
   // The owner can always take control back, including after switching tabs.
   if (value.type === "pause" || value.type === "close" || value.type === "resume") return true
+  if (value.type === "start" || value.type === "mode" || value.type === "elevate") {
+    if (value.mode !== "plan" && value.mode !== "redmind" && value.mode !== "auto") return false
+    // Deliver the owner's role change even if a tab switch overtakes it. A mode
+    // update may lower the ceiling, but only a separate approval can raise it.
+    if (value.type === "mode") return true
+  }
   if (new URL(url).hash.match(/^#code\/[^/]+\/([^/?#]+)(?:\?.*)?$/)?.[1] !== value.sessionID) return false
   const valid = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 1024
-  if (value.type === "start") return valid(value.windowID) && (value.mode === "observe" || value.mode === "click")
+  if (value.type === "start") return valid(value.windowID)
+  if (value.type === "elevate") return true
   if (value.type === "windows") return valid(value.appID)
   return value.type === "apps"
 }
@@ -68,8 +82,13 @@ export function createComputerControl(deps: {
   const waiting = new Map<number, (reply: ComputerReply) => void>()
 
   function cancelDialogs() {
-    for (const dialog of dialogs.values()) dialog.abort()
-    dialogs.clear()
+    for (const [id, dialog] of dialogs) {
+      dialogs.delete(id)
+      dialog.abort()
+      // The sidecar may still be awaiting this prompt. Its signal and our
+      // cancellation race, so both ends settle a given request at most once.
+      post({ type: "computer-answer", id })
+    }
   }
 
   function publish(state: ComputerState) {
@@ -82,7 +101,13 @@ export function createComputerControl(deps: {
     } else {
       state = { ...state, shortcut: current.shortcut }
     }
-    if (state.phase === "off" || state.phase === "paused") cancelDialogs()
+    if (
+      state.phase === "off" ||
+      state.phase === "paused" ||
+      state.mode !== current.state.mode ||
+      state.requested !== current.state.requested
+    )
+      cancelDialogs()
     current.state = state
     if (!current.client.isDestroyed()) current.client.send("computer:state", state)
   }
@@ -129,8 +154,19 @@ export function createComputerControl(deps: {
     if (command.type === "start" && deps.ownWindow(command.windowID)) {
       return { state: owner.state, error: "不能将 RedSpace 自身选为目标窗口" }
     }
-    if (command.type === "pause" || command.type === "close") cancelDialogs()
     const current = owner
+    if (command.type === "elevate") {
+      if (current.state.phase !== "active" || current.interrupt !== undefined)
+        return { state: current.state, error: "请先恢复电脑操作并等待模式同步完成" }
+      if (command.mode !== current.state.requested) return { state: current.state, error: "会话模式已变更，请重新确认" }
+    }
+    // A role change or pause overtakes any pending ask. Reject in-flight
+    // questions until the sidecar has processed the latest change.
+    const interrupt =
+      command.type === "pause" ||
+      command.type === "close" ||
+      (command.type === "mode" && (current.interrupt !== undefined || command.mode !== current.state.requested))
+    if (interrupt) current.interrupt = id
     return new Promise((resolve) => {
       const timeout = setTimeout(() => {
         if (owner === current) end()
@@ -139,6 +175,7 @@ export function createComputerControl(deps: {
       waiting.set(id, (reply) => {
         waiting.delete(id)
         clearTimeout(timeout)
+        if (current.interrupt === id) current.interrupt = undefined
         if (owner === current && reply.state.phase === "off") publish(reply.state)
         if (command.type === "windows" && reply.choices) {
           reply = { ...reply, choices: reply.choices.filter((window) => !deps.ownWindow(window.id)) }
@@ -146,6 +183,8 @@ export function createComputerControl(deps: {
         resolve({ ...reply, state: current.state })
       })
       post({ type: "computer-command", id, command })
+      // Revoke first, then send an explicit non-approval to any orphaned asks.
+      if (interrupt) cancelDialogs()
     })
   }
 
@@ -166,7 +205,12 @@ export function createComputerControl(deps: {
     }
     if (message.type !== "computer-ask") return
     const { id, request } = message
-    if (message.grant !== owner?.grant || owner.state.phase === "paused" || owner.client.isDestroyed()) {
+    if (
+      message.grant !== owner?.grant ||
+      owner.interrupt !== undefined ||
+      owner.state.phase === "paused" ||
+      owner.client.isDestroyed()
+    ) {
       post({ type: "computer-answer", id })
       return
     }

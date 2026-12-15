@@ -34,7 +34,6 @@ type SidecarMessage =
 
 export type SidecarListener = { stop: () => Promise<void>; pid: number | undefined }
 
-const desktopDshPath = process.env.REDSPACE_DSH_PATH
 const SIDECAR_SERVICE_NAME = "redcode server"
 const SIDECAR_START_STALL_TIMEOUT = 60_000
 const SIDECAR_HEALTH_TIMEOUT_MS = 30_000
@@ -310,9 +309,6 @@ async function createSidecarEnv(): Promise<Record<string, string>> {
     Object.entries(process.env).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])),
   )
   delete env.DEBUG
-  // Freeze the host override before shell, workspace or reconnect settings can change it.
-  for (const key of Object.keys(env)) if (key.toUpperCase() === "REDSPACE_DSH_PATH") delete env[key]
-  if (desktopDshPath) env.REDSPACE_DSH_PATH = desktopDshPath
   const resources = bundledResources()
   delete env.REDSPACE_RESOURCES_DIR
   if (resources) {
