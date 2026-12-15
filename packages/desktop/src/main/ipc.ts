@@ -1,3 +1,7 @@
+import type { ComputerCommand } from "@redcode-ai/core/computer-use"
+import { computerSupported } from "./computer-channel"
+import { localComputerPage, validComputerCommand } from "./computer-control"
+import { computerUse } from "./computer-use"
 import { execFile } from "node:child_process"
 import { access, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
@@ -121,6 +125,28 @@ export function registerIpcHandlers(deps: Deps) {
     deps.petHost.activate()
   })
 
+  // Only the main workbench document that initialized the built-in server may control it.
+  const initialized = new WeakSet<Electron.WebContents>()
+  const isWorkbench = (event: IpcMainEvent | IpcMainInvokeEvent) => {
+    if (!computerSupported || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+    const source = BrowserWindow.fromWebContents(event.sender)
+    return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
+  }
+  ipcMain.handle("computer:command", (event, command: ComputerCommand) => {
+    if (!isWorkbench(event) || !initialized.has(event.sender)) {
+      return { state: { phase: "off" }, error: "电脑操作仅支持本地 Code 会话" }
+    }
+    if (!validComputerCommand(command, event.sender.getURL())) {
+      return { state: computerUse.state(event.sender), error: "请在授权的 Code 会话中操作" }
+    }
+    return computerUse.command(event.sender, command)
+  })
+  ipcMain.on("computer:subscribe", (event) => {
+    if (isWorkbench(event)) event.sender.send("computer:state", computerUse.state(event.sender))
+  })
+  ipcMain.on("computer:heartbeat", (event) => {
+    if (isWorkbench(event) && initialized.has(event.sender)) computerUse.heartbeat(event.sender)
+  })
   ipcMain.handle("kill-sidecar", () => deps.killSidecar())
   // 261021 Red 审计 RC21-06：自动恢复进入 failed 之后，界面上的显式重试走这条；
   //   supervisor 保证不会因此产生第二个并行的恢复任务。
@@ -130,6 +156,23 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("get-sidecar-state", () => deps.getSidecarState())
   ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
     const send = (step: InitStep) => event.sender.send("init-step", step)
+    const client = event.sender
+    if (isWorkbench(event) && !initialized.has(client)) {
+      initialized.add(client)
+      const reset = () => {
+        initialized.delete(client)
+        client.off("did-start-navigation", navigate)
+        client.off("render-process-gone", reset)
+        client.off("destroyed", reset)
+        computerUse.end(client)
+      }
+      const navigate = (details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
+        if (details.isMainFrame && !details.isSameDocument) reset()
+      }
+      client.on("did-start-navigation", navigate)
+      client.once("render-process-gone", reset)
+      client.once("destroyed", reset)
+    }
     return deps.awaitInitialization(send)
   })
   ipcMain.handle("get-window-config", () => deps.getWindowConfig())

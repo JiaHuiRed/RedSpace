@@ -7,6 +7,7 @@ import { installGlobalProxy } from "@/util/proxy-dispatcher"
 installGlobalProxy()
 export { installDesktopProxy } from "@/util/desktop-proxy-dispatcher"
 
+export { installComputerUse } from "./computer-use/desktop"
 export { Config } from "@/config/config"
 export { Server } from "./server/server"
 export { bootstrap } from "./cli/bootstrap"

@@ -1,0 +1,180 @@
+import { describe, expect, test } from "bun:test"
+import type { ComputerHost, ComputerState } from "@redcode-ai/core/computer-use"
+import { installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
+import {
+  askComputerPermission,
+  createComputerControl,
+  localComputerPage,
+  validComputerCommand,
+} from "./computer-control"
+
+const sessionID = "ses_a"
+const apps = { type: "apps", sessionID } as const
+const ask = { message: "Approve?", options: ["Allow", "Deny"] }
+
+function client() {
+  const states: ComputerState[] = []
+  return {
+    states,
+    isDestroyed: () => false,
+    send: (_channel: string, state: ComputerState) => states.push(state),
+  }
+}
+
+function fixture() {
+  const source = client()
+  const requests: ComputerRequest[] = []
+  const dialogs: { signal: AbortSignal; select: (value: number) => void }[] = []
+  const cleared: string[] = []
+  let shortcut!: () => void
+  const control = createComputerControl({
+    ownWindow: (id) => id === "100",
+    register: (pause) => {
+      shortcut = pause
+      return "Ctrl+Alt+F10"
+    },
+    unregister: (key) => cleared.push(key),
+    ask: (_, signal) => new Promise((select) => dialogs.push({ signal, select })),
+  })
+  const channel = control.connect((request) => requests.push(request))
+  const emit = (event: ComputerEvent) => channel.receive(event)
+  const reply = (id: number, state = control.state(source)) => emit({ type: "computer-reply", id, reply: { state } })
+  return { source, control, requests, dialogs, cleared, channel, emit, reply, hotkey: () => shortcut() }
+}
+
+describe("private computer control", () => {
+  test("setup targets the current Code tab, not arbitrary sessions or tools", () => {
+    const url = "oc://renderer/v2.html#code/project/ses_a"
+    expect(localComputerPage(url)).toBe(true)
+    expect(localComputerPage("https://remote.example.org/v2.html#code/project/ses_a")).toBe(false)
+    expect(localComputerPage("oc://renderer/pet.html")).toBe(false)
+    expect(validComputerCommand(apps, url)).toBe(true)
+    expect(validComputerCommand(apps, url.replace("ses_a", "ses_b"))).toBe(false)
+    expect(validComputerCommand(apps, url.replace("#code", "#chat"))).toBe(false)
+    expect(validComputerCommand({ type: "pause", sessionID }, url.replace("#code", "#chat"))).toBe(true)
+    expect(validComputerCommand({ type: "start", sessionID, mode: "click", windowID: "" }, url)).toBe(false)
+    expect(validComputerCommand({ type: "click", sessionID } as never, url)).toBe(false)
+  })
+
+  test("isolates windows, sessions, state and heartbeats, including identical session IDs", async () => {
+    const { source, control, requests, reply, channel } = fixture()
+    const other = client()
+    const pending = control.command(source, apps)
+    reply(1)
+    expect((await pending).state.shortcut).toBe("Ctrl+Alt+F10")
+    expect(control.state(other)).toEqual({ phase: "off" })
+    expect((await control.command(other, { type: "close", sessionID })).error).toBeTruthy()
+    expect((await control.command(source, { ...apps, sessionID: "ses_b" })).error).toBeTruthy()
+    control.heartbeat(other)
+    control.end(other)
+    expect(requests).toHaveLength(1)
+    control.heartbeat(source)
+    expect(requests.at(-1)).toEqual({ type: "computer-heartbeat" })
+    control.end(source)
+    expect(requests.at(-1)).toMatchObject({ command: { type: "close", sessionID } })
+    expect(control.state(source).phase).toBe("off")
+    channel.disconnect()
+  })
+
+  test("filters the desktop itself and rejects a forged target even if it was never offered", async () => {
+    const { source, control, requests, emit, reply, channel } = fixture()
+    const pending = control.command(source, apps)
+    reply(1)
+    await pending
+    const windows = control.command(source, { type: "windows", sessionID, appID: "editor" })
+    const target = { id: "101", label: "editor" }
+    emit({
+      type: "computer-reply",
+      id: 2,
+      reply: {
+        state: control.state(source),
+        choices: [{ id: "100", label: "RedSpace" }, target],
+      },
+    })
+    expect((await windows).choices).toEqual([target])
+    const denied = await control.command(source, { type: "start", sessionID, windowID: "100", mode: "click" })
+    expect(denied.error).toBeTruthy()
+    expect(requests).toHaveLength(2)
+    channel.disconnect()
+  })
+
+  test("hotkey interrupts setup before apps replies, discarding a late native approval", async () => {
+    const { source, control, requests, hotkey, emit, dialogs, cleared, reply } = fixture()
+    const pending = control.command(source, apps)
+    emit({ type: "computer-ask", id: 42, grant: 1, request: ask })
+    hotkey()
+    expect(requests[1]).toMatchObject({ command: { type: "pause", sessionID } })
+    expect(dialogs[0].signal.aborted).toBe(true)
+    dialogs[0].select(0)
+    emit({ type: "computer-state", grant: 1, state: { phase: "off" } })
+    reply(2)
+    reply(1, { phase: "setup", sessionID })
+    expect((await pending).state.phase).toBe("off")
+    expect(cleared).toEqual(["Ctrl+Alt+F10"])
+    expect(requests).toHaveLength(2)
+  })
+
+  test("tray pauses active control, disconnection settles calls and a stale grant cannot revoke the next", async () => {
+    const { source, control, requests, emit, reply, channel } = fixture()
+    const pending = control.command(source, apps)
+    emit({ type: "computer-state", grant: 1, state: { phase: "active", sessionID } })
+    reply(1)
+    await pending
+    control.pause()
+    expect(requests.at(-1)).toMatchObject({ command: { type: "pause", sessionID } })
+    emit({ type: "computer-state", grant: 1, state: { phase: "paused", sessionID } })
+    reply(2)
+    expect(control.state(source).phase).toBe("paused")
+    control.end()
+    const other = client()
+    const next = control.command(other, apps)
+    emit({ type: "computer-state", grant: 1, state: { phase: "off" } })
+    expect(control.state(other).phase).toBe("setup")
+    channel.disconnect()
+    expect((await next).error).toBeTruthy()
+    expect(other.states.at(-1)?.phase).toBe("off")
+  })
+
+  test("native prompts default to cancel, require explicit selection and ignore late approval", async () => {
+    const cancel = new AbortController()
+    const close = await askComputerPermission(ask, cancel.signal, async (options) => {
+      expect(options.buttons).toEqual(["取消", "Allow", "Deny"])
+      expect(options.defaultId).toBe(0)
+      expect(options.cancelId).toBe(0)
+      return { response: 0 }
+    })
+    expect(close).toBeUndefined()
+    expect(await askComputerPermission(ask, cancel.signal, async () => ({ response: 1 }))).toBe(0)
+    const late = await askComputerPermission(ask, cancel.signal, async () => {
+      cancel.abort()
+      return { response: 1 }
+    })
+    expect(late).toBeUndefined()
+  })
+
+  test("sidecar uses zero-based answers and dismisses aborted dialogs without waiting for a reply", async () => {
+    let host!: ComputerHost
+    const events: ComputerEvent[] = []
+    const channel = installComputerChannel(
+      (installed) => {
+        host = installed
+        return {
+          command: async () => ({ state: { phase: "off" } }),
+          heartbeat() {},
+          stop() {},
+        }
+      },
+      (event) => events.push(event),
+    )
+    const abort = new AbortController()
+    const selected = host.ask(ask, abort.signal)
+    channel.receive({ type: "computer-answer", id: 1, answer: 0 })
+    expect(await selected).toBe(0)
+    const canceled = host.ask(ask, abort.signal)
+    abort.abort()
+    channel.receive({ type: "computer-answer", id: 2, answer: 0 })
+    expect(await canceled).toBeUndefined()
+    expect(events.at(-1)).toEqual({ type: "computer-dismiss", id: 2 })
+    channel.stop()
+  })
+})

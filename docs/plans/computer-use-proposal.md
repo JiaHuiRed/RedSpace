@@ -1,6 +1,6 @@
 # RedCode Computer Use 方案
 
-状态：审计后提案，未开始实现。
+历史提案。Windows 11 本地桌面已完成 0.2 实验实现，范围、操作与验收见[单窗口授权、暂停与后台单击](../notes/implemented/feature/2026-12-15-computer-use-02.md)。以下保留原提案，其余能力尚未开放。
 
 外部审计意见已合并（原始 review 为维护者本机的外部文件，未随仓库分发）。
 

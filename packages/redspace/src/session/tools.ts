@@ -1,3 +1,4 @@
+import { computerNames, computerTools } from "@/computer-use/tools"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
@@ -72,6 +73,7 @@ export async function dispatchNestedTool(
   parent: ToolExecutionOptions<Record<string, unknown>>,
   toolCallId: string,
 ): Promise<{ output: string; blocked: boolean }> {
+  if (computerNames.has(name)) throw new Error("Desktop actions require direct tool calls")
   if (name === "run_code") throw new Error("run_code cannot call itself")
   const target = tools[name] as
     | {
@@ -175,12 +177,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         .pipe(Effect.orDie),
   })
 
-  for (const item of yield* registry.tools({
+  const registered = yield* registry.tools({
     modelID: ModelID.make(input.model.api.id),
     providerID: input.model.providerID,
     agent: input.agent,
     sessionID: input.session.id,
-  })) {
+  })
+  const desktop = !input.session.parentID && (!input.session.mode || input.session.mode === "code") &&
+    !input.session.companionID && input.agent.mode !== "subagent" && !input.agent.hidden &&
+    input.agent.name !== "plan" && input.agent.name !== "explore" && input.model.capabilities.input.image
+    ? computerTools(input.session.id, input.processor.message.parentID,
+        (key) => Permission.evaluate(key, "*", input.agent.permission, input.session.permission ?? []).action !== "deny")
+    : []
+  for (const item of [...registered.filter((item) => !computerNames.has(item.id)), ...desktop]) {
     // Raw programs cannot be constrained by the normal file/shell dispatch.
     // Keep session-level read-only and no-shell restrictions effective, too.
     if (
@@ -556,6 +565,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   }
 
   for (const [key, item] of Object.entries(yield* mcp.tools())) {
+    if (computerNames.has(key)) continue
     const execute = item.execute
     if (!execute) continue
 

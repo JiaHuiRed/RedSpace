@@ -1,3 +1,4 @@
+import { computerSupported, installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
 import { profileName, setBundledResources } from "@redcode-ai/core/profile"
 import { drizzle } from "drizzle-orm/node-sqlite/driver"
 import * as module from "node:module"
@@ -87,6 +88,7 @@ type DreamPowerCommand = { type: "dream-power"; suspended: boolean }
 type SidecarCommand = StartCommand | StopCommand | DreamPowerCommand
 
 type SidecarMessage =
+  | ComputerEvent
   | { type: "model-system-proxy"; id: number; origin: string }
   | { type: "sqlite"; progress: { type: "InProgress"; value: number } | { type: "Done" } }
   | { type: "ready" }
@@ -110,6 +112,7 @@ type DesktopDreams = {
 setBundledResources(process.env.REDSPACE_RESOURCES_DIR)
 delete process.env.REDSPACE_RESOURCES_DIR
 const parentPort = getParentPort()
+let computer: ReturnType<typeof installComputerChannel> | undefined
 
 process.on("uncaughtException", (error) => {
   const msg = `[sidecar-fatal] uncaughtException: ${error.stack ?? error.message}\n`
@@ -180,6 +183,10 @@ parentPort.on("message", (event) => {
     proxyPending.get(result.id)?.(result.proxy, result.failed)
     return
   }
+  if (result?.type?.startsWith("computer-")) {
+    computer?.receive(event.data as ComputerRequest)
+    return
+  }
   const command = parseCommand(event.data)
   if (!command) return
   if (command.type === "stop") {
@@ -208,9 +215,10 @@ async function start(command: StartCommand) {
     useSystemCertificates()
     useEnvProxy()
     enableCompileCache(command.userDataPath)
-    const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams } = await import("virtual:redcode-server")
+    const { Database, JsonMigration, Log, Server, installDesktopProxy, startDesktopDreams, installComputerUse } = await import("virtual:redcode-server")
     if (process.platform === "win32" && !["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]
       .some((key) => /^https?:\/\//.test(process.env[key]?.trim() ?? ""))) installDesktopProxy(resolveModelSystemProxy)
+    if (computerSupported) computer = installComputerChannel(installComputerUse, (event) => parentPort.postMessage(event))
     mark("import virtual:redcode-server")
     await Log.init({ level: "WARN" })
 
@@ -268,6 +276,8 @@ async function start(command: StartCommand) {
 }
 
 async function stop() {
+  computer?.stop()
+  computer = undefined
   try {
     await listener?.stop()
   } finally {

@@ -1,3 +1,4 @@
+import { computerNames } from "@/computer-use/tools"
 import { realpath } from "node:fs/promises"
 import {
   DOCUMENT_REFERENCE_MIME,
@@ -2182,7 +2183,7 @@ export const layer = Layer.effect(
                   ]),
                 )
               : new Map(
-                  Object.entries(sortedTools).map(([k, t]) => [
+                  Object.entries(sortedTools).filter(([k]) => !computerNames.has(k)).map(([k, t]) => [
                     k,
                     { description: (t as any).description, inputSchema: (t as any).inputSchema },
                   ]),

@@ -1,5 +1,6 @@
 import { errorDetail, responseStatus } from "./session-error"
 import { SessionTabDock } from "./session-tab-dock"
+import { ComputerAccessory } from "./computer-use"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
 import type { Command, MessageVersionGroup, OpencodeClient, Part, Provider, Session, TextPart } from "@redcode-ai/sdk/v2/client"
 import { MarkedProvider } from "@redcode-ai/ui/context/marked"
@@ -2722,6 +2723,9 @@ export function SessionReader(props: SessionReaderProps) {
                 busy={running()}
               />
               <Show when={props.mode === "code"}>
+                <Show when={!props.session?.parentID}>
+                  <ComputerAccessory sessionID={liveSessionID!} />
+                </Show>
                 <SessionBackground
                   client={props.client}
                   directory={props.directory}

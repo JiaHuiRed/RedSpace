@@ -1,3 +1,4 @@
+import { bindAccess } from "@/computer-use/tools"
 import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
@@ -1870,6 +1871,64 @@ type WireBody = {
 const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown as WireBody
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
+
+it.instance(
+  "desktop grants change only the live vision tool set and include observed images on the next model request",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => {
+        const config = providerCfg(url)
+        const provider = config.provider.test
+        const vision = { ...provider.models["test-model"], id: "vision", attachment: true }
+        return {
+          ...config,
+          provider: {
+            test: {
+              ...provider,
+              models: { ...provider.models, vision: { ...vision, modalities: { input: ["text", "image"], output: ["text"] } } },
+            },
+          },
+        }
+      })
+      const { prompt, chat } = yield* boot()
+      const send = Effect.fnUntraced(function* (vision = true) {
+        yield* llm.text("Received.")
+        yield* prompt.prompt({
+          agent: "build", sessionID: chat.id, model: vision ? { ...ref, modelID: ModelID.make("vision") } : ref,
+          parts: [{ type: "text", text: "Inspect the test window." }],
+        })
+        return wireBody((yield* llm.hits).at(-1)!)
+      })
+      const before = yield* send()
+      expect(toolDescription(before, "computer_observe")).toBeUndefined()
+      const calls: string[] = []
+      const unbind = bindAccess((sessionID) => sessionID === chat.id ? {
+        mode: "click", valid: () => true,
+        run: async (_, request) => {
+          calls.push(request?.observationID ?? "observe")
+          return {
+            output: "Observation frame-1",
+            frame: {
+              width: 2, height: 1, bounds: "0,0,2,1", mime: "image/png",
+              data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
+            },
+          }
+        },
+      } : undefined)
+      yield* Effect.addFinalizer(() => Effect.sync(unbind))
+      expect(toolDescription(yield* send(false), "computer_observe")).toBeUndefined()
+      yield* llm.tool("computer_observe", {})
+      yield* llm.tool("computer_click", { observationID: "frame-1", x: 999, y: 500, purpose: "Test" })
+      const active = yield* send()
+      expect(toolDescription(active, "computer_click")).toContain("999")
+      expect(toolDescription(active, "computer_status")).toBeDefined()
+      expect(calls).toEqual(["observe", "frame-1"])
+      expect(JSON.stringify(active.messages)).toContain("data:image/")
+      unbind()
+      expect((yield* send()).tools).toEqual(before.tools)
+    }),
+  { config: cfg },
+)
 
 for (const [route, thinking, expected] of [
   ["deepseek", undefined, "auto"],

@@ -283,6 +283,7 @@ function App() {
           openProjectDirectory={active()?.type === "http" ? undefined : window.api.openPath}
           revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
           openPath={active()?.type === "http" ? undefined : window.api.openPath}
+          computerUse={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.computerUse : undefined}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}

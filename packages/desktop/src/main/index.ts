@@ -9,7 +9,9 @@ import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import type { Event, ProcessMetric } from "electron"
-import { app, BrowserWindow, dialog, Menu, nativeTheme, shell, Tray } from "electron"
+import { computerUse } from "./computer-use"
+import { computerSupported } from "./computer-channel"
+import { app, BrowserWindow, dialog, Menu, nativeTheme, powerMonitor, shell, Tray } from "electron"
 
 import contextMenu from "electron-context-menu"
 import { imageSaveMenu } from "./image-save-menu"
@@ -480,6 +482,7 @@ function showTray() {
       },
     },
     { type: "separator" },
+    ...(computerSupported ? [{ label: "紧急暂停电脑操作", click: computerUse.pause }] : []),
     { label: "退出", click: confirmQuit },
   ])
   tray = new Tray(iconPath())
@@ -699,6 +702,7 @@ const main = Effect.gen(function* () {
   })
 
   app.on("before-quit", () => {
+    computerUse.end()
     quitting = true
     stopMetricsLogging()
     petHost.dispose()
@@ -816,6 +820,10 @@ const main = Effect.gen(function* () {
   yield* Effect.promise(() => app.whenReady())
 
   // 260929 Red 托盘只 Windows 需要（darwin 有 Dock）；close→hide 见下方 mainWindow close 监听
+  if (computerSupported) {
+    powerMonitor.on("lock-screen", () => computerUse.end())
+    powerMonitor.on("suspend", () => computerUse.end())
+  }
   if (process.platform === "win32") showTray()
 
   // 260916 Red 上一次会话如果是崩溃或被强杀退出的，它的 sidecar 树还留在系统里——

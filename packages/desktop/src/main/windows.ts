@@ -1,3 +1,4 @@
+import { computerSupported } from "./computer-channel"
 import windowState from "electron-window-state"
 import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, shell } from "electron"
 import { existsSync } from "node:fs"
@@ -159,6 +160,7 @@ export function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      additionalArguments: computerSupported ? ["--redspace-computer-use"] : [],
       // 260920 Red 窗口被完全遮挡时 Chromium 会把页面判成 hidden：停 rAF、把定时器压到 1Hz。
       // 虚拟列表（virtua / pierre）只在 scroll/resize 时重算可视区间，离开前算出的那批行于是
       // 一直挂在原地 —— 切回窗口看到的是整片空白，滚一下才对上。关掉节流后 Page Visibility

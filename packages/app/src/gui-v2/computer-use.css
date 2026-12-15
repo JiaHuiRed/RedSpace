@@ -1,0 +1,166 @@
+.computer-controls {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: var(--v2-radius-control);
+  background: color-mix(in srgb, currentColor 8%, var(--v2-background-bg-base));
+  color: var(--v2-state-fg-success);
+  overflow: hidden;
+}
+
+.computer-controls[data-phase="paused"] {
+  color: var(--v2-state-fg-warning);
+}
+
+.computer-controls button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0 8px;
+  min-height: 30px;
+  font-size: var(--v2-type-secondary);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.computer-controls button + button {
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.computer-controls button:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.computer-controls button:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+@media (width < 1150px) {
+  .computer-controls[data-phase="active"] span {
+    display: none;
+  }
+}
+
+.computer-dialog {
+  width: min(430px, calc(100vw - 32px));
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay);
+  font-size: var(--v2-type-ui);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.computer-dialog::backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+
+.computer-dialog h2,
+.computer-dialog label,
+.computer-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.computer-dialog h2 {
+  margin: 0 0 12px;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+}
+
+.computer-dialog small {
+  margin-inline-start: auto;
+  font-weight: 400;
+}
+
+.computer-dialog p,
+.computer-dialog small {
+  color: var(--v2-text-text-muted);
+}
+
+.computer-dialog p {
+  margin: 8px 0;
+}
+
+.computer-dialog > label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.computer-dialog select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  font: inherit;
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: inherit;
+  background: var(--v2-background-bg-base);
+  text-overflow: ellipsis;
+}
+
+.computer-dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.computer-dialog legend {
+  padding: 0 0 4px;
+}
+
+.computer-dialog input {
+  margin: 0;
+  accent-color: var(--v2-theme-accent);
+}
+
+.computer-dialog .computer-shortcut {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-surface-inset);
+  color: var(--v2-text-text-base);
+}
+
+.computer-dialog footer {
+  margin-top: 20px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.computer-dialog :disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.computer-dialog [data-action="computer-end"],
+.computer-dialog [data-action="computer-cancel"] {
+  margin-inline-end: auto;
+}
+
+.computer-dialog [data-action="computer-start"],
+.computer-dialog [data-action="computer-resume"] {
+  background: var(--v2-text-text-base);
+  color: var(--v2-background-bg-base);
+}
+
+.computer-dialog [role="alert"],
+.computer-dialog [data-action="computer-close"],
+.computer-dialog [data-action="computer-end"] {
+  color: var(--v2-state-fg-danger);
+}

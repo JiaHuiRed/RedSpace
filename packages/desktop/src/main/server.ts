@@ -1,3 +1,4 @@
+import { bindComputerUse } from "./computer-use"
 import { bundledResources } from "@redcode-ai/core/profile"
 import { killSidecarTree, killSidecarTreeSync } from "./sidecar-process"
 import { waitForSidecarHealth } from "./server-health"
@@ -33,6 +34,7 @@ type SidecarMessage =
 
 export type SidecarListener = { stop: () => Promise<void>; pid: number | undefined }
 
+const desktopDshPath = process.env.REDSPACE_DSH_PATH
 const SIDECAR_SERVICE_NAME = "redcode server"
 const SIDECAR_START_STALL_TIMEOUT = 60_000
 const SIDECAR_HEALTH_TIMEOUT_MS = 30_000
@@ -230,6 +232,7 @@ export async function spawnLocalServer(
     }
   }
 
+  const detachComputer = exited ? undefined : bindComputerUse(child)
   const url = `http://${hostname}:${port}`
   const waitUntilHealthy = (options: { timeoutMs?: number } = {}) =>
     waitForSidecarHealth({
@@ -246,6 +249,7 @@ export async function spawnLocalServer(
       stop: () => {
         if (stopping) return stopping
         stopDreamPower()
+        detachComputer?.()
         if (exited) return Promise.resolve()
         child.postMessage({ type: "stop" })
         stopping = (async () => {
@@ -306,6 +310,9 @@ async function createSidecarEnv(): Promise<Record<string, string>> {
     Object.entries(process.env).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])),
   )
   delete env.DEBUG
+  // Freeze the host override before shell, workspace or reconnect settings can change it.
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "REDSPACE_DSH_PATH") delete env[key]
+  if (desktopDshPath) env.REDSPACE_DSH_PATH = desktopDshPath
   const resources = bundledResources()
   delete env.REDSPACE_RESOURCES_DIR
   if (resources) {

@@ -14,6 +14,7 @@ import {
 } from "./session-draft"
 import { Icon } from "@redcode-ai/ui/icon"
 import type { DesktopPetBridge } from "@redcode-ai/ui/desktop-pet"
+import type { ComputerBridge } from "@redcode-ai/core/computer-use"
 import {
   batch,
   createEffect,
@@ -52,6 +53,7 @@ import { IslandClipboardCapture } from "./island-clipboard-panel"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
+import { ComputerContext, ComputerControls, createComputerUse } from "./computer-use"
 import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
@@ -134,6 +136,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   signIn?: (accept: (client: OpencodeClient) => void) => JSX.Element
   musicLibrary?: MusicLibrary
   desktopPet?: DesktopPetBridge
+  computerUse?: ComputerBridge
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
   revealPath?: (path: string) => Promise<void>
@@ -437,6 +440,7 @@ function OpenFolder(props: {
 const OfficePreview = lazy(() => import("./office-preview"))
 
 export function GuiV2Shell(props: GuiV2ShellProps) {
+  const computer = props.computerUse && createComputerUse(props.computerUse)
   const music = createMusicPlayer(props.musicLibrary)
   const [officeOpen, setOfficeOpen] = createSignal(false)
   let officeTrigger!: HTMLButtonElement
@@ -1197,6 +1201,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
+            {computer && <ComputerControls computer={computer} />}
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>
                 <GuiV2DebugBar />
@@ -1298,6 +1303,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         />
         <div class="gui-v2-workspace-stack">
         <WorkspaceFileReview.Provider value={fileReview}>
+        <ComputerContext.Provider value={computer}>
         <SessionTabDock.Provider value={sessionTabDock}>
         <WorkspaceSplit
           pathForSelectedFile={props.pathForSelectedFile}
@@ -1521,6 +1527,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           </main>
         </WorkspaceSplit>
         </SessionTabDock.Provider>
+        </ComputerContext.Provider>
         </WorkspaceFileReview.Provider>
         <Show when={terminal()} keyed>
           {(target) => (

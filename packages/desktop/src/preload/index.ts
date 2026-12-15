@@ -1,3 +1,4 @@
+import type { ComputerState } from "@redcode-ai/core/computer-use"
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
 
@@ -24,7 +25,39 @@ ipcRenderer.on("save-context-image", () => {
   link.click()
 })
 
+// The server selection is fixed at document creation. Changing servers reloads the workbench.
+function localComputerUse() {
+  if (!process.argv.includes("--redspace-computer-use") || !process.isMainFrame) return false
+  try {
+    const server = window.localStorage.getItem("RedCode.gui-v2.server-key")
+    return !server || server === "desktop:local" || server === "sidecar"
+  } catch {
+    return false
+  }
+}
+
 const api: ElectronAPI = {
+  computerUse: localComputerUse() ? {
+    command: (command) => ipcRenderer.invoke("computer:command", command),
+    subscribe: (listener) => {
+      let pulse: ReturnType<typeof setInterval> | undefined
+      const update = (_event: unknown, state: ComputerState) => {
+        if (state.phase === "off") {
+          clearInterval(pulse)
+          pulse = undefined
+        } else {
+          pulse ??= setInterval(() => ipcRenderer.send("computer:heartbeat"), 3000)
+        }
+        listener(state)
+      }
+      ipcRenderer.on("computer:state", update)
+      ipcRenderer.send("computer:subscribe")
+      return () => {
+        clearInterval(pulse)
+        ipcRenderer.removeListener("computer:state", update)
+      }
+    },
+  } : undefined,
   appVersion: process.env.npm_package_version ?? "unknown",
   desktopPet: {
     update: (snapshot) => ipcRenderer.invoke("desktop-pet:update", snapshot),

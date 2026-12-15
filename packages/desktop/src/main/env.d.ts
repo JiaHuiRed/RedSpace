@@ -27,6 +27,7 @@ declare module "virtual:redcode-server" {
     export const run: typeof import("../../../redspace/dist/types/src/node").JsonMigration.run
   }
   export const startDesktopDreams: typeof import("../../../redspace/dist/types/src/node").startDesktopDreams
+  export const installComputerUse: typeof import("../../../redspace/dist/types/src/node").installComputerUse
   export const installDesktopProxy: typeof import("../../../redspace/dist/types/src/node").installDesktopProxy
   export const bootstrap: typeof import("../../../redspace/dist/types/src/node").bootstrap
 }
