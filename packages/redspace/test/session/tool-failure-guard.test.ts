@@ -3,9 +3,9 @@ import { Schema } from "effect"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import * as ToolFailureGuard from "@/session/tool-failure-guard"
 
-test("failure budget rejects invalid configuration instead of silently defaulting", () => {
-  expect(ConfigToolFailure.resolve()).toBe(2)
-  expect(ConfigToolFailure.resolve(3)).toBe(3)
+test("failure budget defaults to five model steps and preserves explicit limits", () => {
+  expect(ConfigToolFailure.resolve()).toBe(5)
+  for (const limit of [1, 2, 3, 20]) expect(ConfigToolFailure.resolve(limit)).toBe(limit)
   for (const invalid of [0, -1, 21, 1.5]) {
     expect(() => ConfigToolFailure.resolve(invalid)).toThrow()
   }
@@ -63,4 +63,15 @@ test("core signature follows the error text, ignoring argument-level jitter", ()
 test("input signature still separates genuinely different arguments", () => {
   const first = ToolFailureGuard.inputSignature("read", { filePath: "a.txt" })
   expect(first).not.toBe(ToolFailureGuard.inputSignature("read", { filePath: "b.txt" }))
+})
+
+test("failure targets resolve relative paths and edit hashline headers within the current workspace", () => {
+  const cwd = process.cwd()
+  const file = ToolFailureGuard.target("edit", { filePath: "./src/a.ts" }, cwd)
+  expect(ToolFailureGuard.target("edit", { input: "[src/a.ts#A80B]\r\n+new" }, cwd)).toBe(file)
+  expect(ToolFailureGuard.target("edit", { input: "[src/b.ts#A80B]\n+new" }, cwd)).not.toBe(file)
+  expect(ToolFailureGuard.target("edit", { filePath: "src/a.ts" }, cwd + "/nested")).not.toBe(file)
+  expect(ToolFailureGuard.target("task_status", { task_id: "a" }, cwd)).not.toBe(
+    ToolFailureGuard.target("task_status", { task_id: "b" }, cwd),
+  )
 })

@@ -1,7 +1,8 @@
 import { Schema } from "effect"
 
 export const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({
-  description: "Identical tool failures before one final correction opportunity (default: 2; maximum: 20).",
+  description:
+    "After this many model steps with the same error from the same tool, allow one final correction (default 5, range 1–20).",
 })
 
 // 261108 Red 工具执行被中断（整轮 abort）的独立预算。中断不是工具自己报错——它走
@@ -13,7 +14,7 @@ export const InterruptLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, ma
 })
 
 export function resolve(input?: number): number {
-  return Schema.decodeUnknownSync(Limit)(input ?? 2)
+  return Schema.decodeUnknownSync(Limit)(input ?? 5)
 }
 
 export function resolveInterrupt(input?: number): number {

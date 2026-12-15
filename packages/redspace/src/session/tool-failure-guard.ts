@@ -1,6 +1,7 @@
 // 261015 Red 重复失败预算跨 step 持久化；见 docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md。
 import { createHash } from "node:crypto"
 import { and, desc, eq, sql } from "drizzle-orm"
+import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Database } from "@/storage/db"
 import type { MessageID, SessionID } from "./schema"
 import { MessageTable, PartTable } from "./session.sql"
@@ -22,62 +23,112 @@ export function signature(text: string): string {
   return createHash("sha256").update(text).digest("hex")
 }
 
-type ToolFailureScope = {
-  sessionID: SessionID
-  parentID: MessageID
+// 以可独立取得进展的目标区分相同错误。无关参数抖动仍归同一条链。
+export function target(tool: string, input: unknown, cwd: string) {
+  const args = input as Record<string, unknown> | null
+  let file = args?.filePath
+  // edit 的 hashline 模式允许仅传 [path#TAG]。与 edit.parseHashline 的首行语法一致。
+  if (tool === "edit" && typeof args?.input === "string" && args.input) {
+    file = /^\[(.+)#([0-9A-F]{4})\](?:\r?\n|$)/.exec(args.input.slice(0, 4096))?.[1]
+  }
+  if (["edit", "write", "read"].includes(tool) && typeof file === "string" && file) {
+    return JSON.stringify([tool, AppFileSystem.resolveFrom(cwd, file)])
+  }
+  if (tool === "task_status" && typeof args?.task_id === "string" && args.task_id) {
+    return JSON.stringify([tool, args.task_id])
+  }
+  return tool
 }
 
-const failureCount = sql<number>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.count')`
-const inputFingerprint = sql<string>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.inputSignature')`
-const errorFingerprint = sql<string>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature')`
-const readRequiredPath = sql<string | null>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.readRequiredPath')`
-
-function failuresInTurn(scope: ToolFailureScope) {
-  return and(
-    eq(PartTable.session_id, scope.sessionID),
-    sql`json_extract(${MessageTable.data}, '$.parentID') = ${scope.parentID}`,
-    sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
-    sql`json_extract(${PartTable.data}, '$.state.status') = 'error'`,
-  )
+type Chain = {
+  last: number
+  count: number
+  inputs: Map<string, string | null>
 }
 
-export function count(input: ToolFailureScope & { coreSignature: string }): number {
-  const row = Database.use((db) =>
-    db.select({
-      count: sql<number>`coalesce(max(${failureCount}), 0)`,
-    })
-      .from(PartTable)
-      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
-      .where(and(failuresInTurn(input), eq(errorFingerprint, input.coreSignature)))
-      .get(),
-  )
-  return row?.count ?? 0
-}
-
-export function exhausted(input: ToolFailureScope & { inputSignature: string; limit: number }) {
-  return Database.use((db) =>
-    db.selectDistinct({
-      // 只认失败后完成的同文件 Read；写工具也会刷新 FileTime，不能拿它当作补读凭据。
-      readRequiredPath: sql<string | null>`case when ${readRequiredPath} is not null and exists (
-        select 1 from message m join part r on r.message_id = m.id
-        where m.session_id = ${input.sessionID} and m.time_created >= ${MessageTable.time_created}
-          and json_extract(r.data, '$.tool') = 'read'
-          and json_extract(r.data, '$.state.status') = 'completed'
-          and json_extract(r.data, '$.state.metadata.readPath') = ${readRequiredPath}
-          and (json_extract(r.data, '$.state.time.end'), r.id)
-            > (json_extract(${PartTable.data}, '$.state.time.end'), ${PartTable.id})
-      ) then ${readRequiredPath} end`,
-    })
-      .from(PartTable)
-      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
-      .where(and(
-        failuresInTurn(input),
-        eq(inputFingerprint, input.inputSignature),
-        sql`${failureCount} >= ${input.limit}`,
-        sql`coalesce(json_extract(${PartTable.data}, '$.state.metadata.failureGuard.blocked'), 0) = 0`,
-      ))
+// 一次模型决策只看之前已落库的步骤。执行前检查和错误回写共享同一视图，
+// 不受并行调用的返回顺序影响。只投影目标签名和恢复凭据，不加载正文或附件。
+export function history(scope: { sessionID: SessionID; parentID: MessageID; messageID: MessageID }) {
+  const data = PartTable.data
+  const rows = Database.use((db) =>
+    db
+      .select({
+        step: MessageTable.id,
+        cwd: sql<string>`json_extract(${MessageTable.data}, '$.path.cwd')`,
+        header: sql<string | null>`case when json_extract(${data}, '$.tool') = 'edit'
+          then substr(json_extract(${data}, '$.state.input.input'), 1, 4096) end`,
+        tool: sql<string>`json_extract(${data}, '$.tool')`,
+        filePath: sql<string | null>`json_extract(${data}, '$.state.input.filePath')`,
+        task_id: sql<string | null>`json_extract(${data}, '$.state.input.task_id')`,
+        status: sql<string>`json_extract(${data}, '$.state.status')`,
+        core: sql<string | null>`json_extract(${data}, '$.state.metadata.failureGuard.coreSignature')`,
+        input: sql<string | null>`json_extract(${data}, '$.state.metadata.failureGuard.inputSignature')`,
+        blocked: sql<number | null>`json_extract(${data}, '$.state.metadata.failureGuard.blocked')`,
+        required: sql<string | null>`json_extract(${data}, '$.state.metadata.failureGuard.readRequiredPath')`,
+        read: sql<string | null>`json_extract(${data}, '$.state.metadata.readPath')`,
+      })
+      .from(MessageTable)
+      .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
+      .where(
+        and(
+          eq(MessageTable.session_id, scope.sessionID),
+          sql`json_extract(${MessageTable.data}, '$.parentID') = ${scope.parentID}`,
+          sql`json_extract(${data}, '$.type') = 'tool'`,
+          sql`json_extract(${data}, '$.state.status') in ('error', 'completed')`,
+          sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${scope.messageID})`,
+        ),
+      )
+      .orderBy(MessageTable.time_created, MessageTable.id, desc(sql`json_extract(${data}, '$.state.status') = 'error'`))
       .all(),
   )
+
+  const chains = new Map<string, Map<string, Chain>>()
+  const reads = new Map<string, number>()
+  // 同一步混合成败时不能用并行成功掩盖失败，也不能以同批补读解锁已失败的编辑。
+  const failed = new Set<string>()
+  let current: MessageID | undefined
+  let step = 0
+  for (const row of rows) {
+    if (row.step !== current) {
+      current = row.step
+      step++
+      failed.clear()
+    }
+    const key = target(row.tool, { filePath: row.filePath, task_id: row.task_id, input: row.header }, row.cwd)
+    if (row.status === "completed") {
+      if (row.tool === "read" && row.read) reads.set(row.read, step)
+      // 无法识别目标的工具不靠另一个同名调用的成功清空预算。
+      if (key !== row.tool && !failed.has(key)) chains.delete(key)
+      continue
+    }
+    if (!row.core || !row.input || row.blocked) continue
+    failed.add(key)
+    const group = chains.get(key) ?? new Map<string, Chain>()
+    chains.set(key, group)
+    let chain = group.get(row.core)
+    if (!chain) {
+      chain = { last: step, count: 1, inputs: new Map() }
+      group.set(row.core, chain)
+    } else if (chain.last !== step) {
+      chain.last = step
+      chain.count++
+    }
+    chain.inputs.set(row.input, row.required)
+  }
+
+  return {
+    count: (key: string, core: string) => chains.get(key)?.get(core)?.count ?? 0,
+    exhausted(key: string, signature: string, limit: number) {
+      const paths: (string | null)[] = []
+      for (const chain of chains.get(key)?.values() ?? []) {
+        if (chain.count < limit || !chain.inputs.has(signature)) continue
+        const path = chain.inputs.get(signature)
+        const read = path && reads.get(path)
+        paths.push(path && read && read > chain.last ? path : null)
+      }
+      return paths
+    },
+  }
 }
 
 export function interruptCount(input: {
@@ -87,17 +138,20 @@ export function interruptCount(input: {
   coreSignature: string
 }): number {
   const row = Database.use((db) =>
-    db.select({
-      count: sql<number>`coalesce(max(case when json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature') = ${input.coreSignature} then json_extract(${PartTable.data}, '$.state.metadata.failureGuard.count') end), 0)`,
-    })
+    db
+      .select({
+        count: sql<number>`coalesce(max(case when json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature') = ${input.coreSignature} then json_extract(${PartTable.data}, '$.state.metadata.failureGuard.count') end), 0)`,
+      })
       .from(MessageTable)
       .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
-      .where(and(
-        eq(MessageTable.session_id, input.sessionID),
-        sql`json_extract(${MessageTable.data}, '$.parentID') = ${input.parentID}`,
-        sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
-        sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${input.messageID})`,
-      ))
+      .where(
+        and(
+          eq(MessageTable.session_id, input.sessionID),
+          sql`json_extract(${MessageTable.data}, '$.parentID') = ${input.parentID}`,
+          sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
+          sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${input.messageID})`,
+        ),
+      )
       .groupBy(MessageTable.id)
       .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
       .limit(1)
@@ -108,11 +162,10 @@ export function interruptCount(input: {
 
 export function reminder(limit: number): string {
   return (
-    `[System notice] Repeated tool failure: the same error has occurred ${limit} times in a row for this tool ` +
-    "(even with slightly different arguments). " +
-    "Inspect the error and correct the arguments or use a different approach. " +
-    "Calling this tool again in a way that produces the same error will not execute it and will stop this automatic turn."
+    `[System notice] Repeated tool failure: this tool returned the same error in ${limit} model step${limit === 1 ? "" : "s"}. ` +
+    "Inspect the results and fix the cause or change approach. Repeating the failed input without progress will be blocked and stop this turn."
   )
 }
 
-export const BLOCKED = "Repeated tool failure budget exhausted. The tool was not executed; automatic continuation has stopped."
+export const BLOCKED =
+  "Repeated tool failure budget exhausted. The tool was not executed; automatic continuation has stopped."

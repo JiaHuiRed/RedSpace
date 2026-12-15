@@ -238,5 +238,5 @@
   // 261111 Red 与 live 对齐：LSP 默认开；Goal 自动续跑（轮次≤20/间隔≥30s/用户插话即停）。
   "lsp": true,
   "shell": "pwsh",
-  "experimental": { "goal_auto_continue": true, "repeated_tool_failure_limit": 2 },
+  "experimental": { "goal_auto_continue": true, "repeated_tool_failure_limit": 5 },
 }

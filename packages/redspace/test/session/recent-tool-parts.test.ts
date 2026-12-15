@@ -145,6 +145,7 @@ describe("MessageV2.recentToolCalls", () => {
         yield* addTool(sessionID, assistant, other, "read", { output: "", reminder: "not appended" })
         expect(MessageV2.recentToolCalls(sessionID, 4, parentID)[0]).toEqual({
           id,
+          messageID: assistant,
           type: "tool",
           tool: "read",
           state: { input, status: "completed" },

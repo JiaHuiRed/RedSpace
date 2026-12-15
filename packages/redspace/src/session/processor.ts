@@ -326,6 +326,31 @@ export const layer = Layer.effect(
       }
       let aborted = false
       const shellExits = new Map<string, Promise<BackgroundShellExit>>()
+      let previousFailures: ReturnType<typeof ToolFailureGuard.history> | undefined
+      const failures = () =>
+        (previousFailures ??= ToolFailureGuard.history({
+          sessionID: ctx.sessionID,
+          parentID: ctx.assistantMessage.parentID,
+          messageID: ctx.assistantMessage.id,
+        }))
+      const warned = new Set<string>()
+      const reminded = new Set<string>()
+      // 同一响应中的调用看不到彼此的结果。硬拦截和软提醒只看此前步骤，
+      // 同一步同一调用取最后一条；每个模型步骤只投影一次最近的 24 条记录。
+      let priorCalls: MessageV2.ToolCallSummary[] | undefined
+      const previousCalls = () => {
+        if (priorCalls) return priorCalls
+        const parts = MessageV2.recentToolCalls(ctx.sessionID, 24, ctx.assistantMessage.parentID, ctx.assistantMessage.id)
+        const seen = new Set<string>()
+        priorCalls = parts.reverse().filter((part) => {
+          const key = ToolFailureGuard.inputSignature(part.tool, part.state.input)
+          const id = `${part.messageID}:${key}`
+          if (seen.has(id)) return false
+          seen.add(id)
+          return true
+        }).reverse()
+        return priorCalls
+      }
       const budgetChecks = new Map<string, { signature: string; decision: Effect.Effect<boolean> }>()
       // 261104 Red step-finish 已到的信号槽：process 每个 attempt 重建，handleEvent 收到
       //   step-finish 时完成——race 侧据此把「响应主体完成后的流静默」切到 idleAfterUsageMs 短窗。
@@ -491,14 +516,13 @@ export const layer = Layer.effect(
         const errorSignature = ToolFailureGuard.signature(text)
         const coreSignature = ToolFailureGuard.coreSignature(match.part.tool, text)
         const blocked = text === ToolFailureGuard.BLOCKED
-        const count = blocked ? failureLimit : ToolFailureGuard.count({
-          sessionID: ctx.sessionID,
-          parentID: ctx.assistantMessage.parentID,
-          coreSignature,
-        }) + 1
-        // 261015 Red 同一并行批可能在错误回传前全已启动，超预算后仍须封死下一次模型请求。
+        const key = ToolFailureGuard.target(match.part.tool, match.part.state.input, ctx.assistantMessage.path.cwd)
+        const count = blocked ? failureLimit : failures().count(key, coreSignature) + 1
+        // 同一响应的同错共享次数；跨步骤修改无关参数继续撞错仍须止损。
         if (count > failureLimit) ctx.toolFailureStopped = true
-        const reminder = !blocked && count === failureLimit ? ToolFailureGuard.reminder(failureLimit) : undefined
+        const remind = !blocked && count === failureLimit && !warned.has(coreSignature)
+        if (remind) warned.add(coreSignature)
+        const reminder = remind ? ToolFailureGuard.reminder(failureLimit) : undefined
         yield* session.updatePart({
           ...match.part,
           state: {
@@ -525,14 +549,8 @@ export const layer = Layer.effect(
         return true
       })
 
-      const checkFailureBudget = Effect.fn("SessionProcessor.checkFailureBudget")(function* (inputSignature: string) {
-        const failures = ToolFailureGuard.exhausted({
-          sessionID: ctx.sessionID,
-          parentID: ctx.assistantMessage.parentID,
-          inputSignature,
-          limit: failureLimit,
-        })
-        for (const { readRequiredPath } of failures) {
+      const checkFailureBudget = Effect.fn("SessionProcessor.checkFailureBudget")(function* (key: string, signature: string) {
+        for (const readRequiredPath of failures().exhausted(key, signature, failureLimit)) {
           if (!readRequiredPath || !(yield* Effect.isSuccess(FileTime.assert(ctx.sessionID, readRequiredPath)))) return true
         }
         return false
@@ -543,7 +561,8 @@ export const layer = Layer.effect(
         const signature = ToolFailureGuard.inputSignature(name, input)
         const known = budgetChecks.get(callID)
         if (known?.signature === signature) return yield* known.decision
-        const decision = yield* Effect.cached(checkFailureBudget(signature))
+        const key = ToolFailureGuard.target(name, input, ctx.assistantMessage.path.cwd)
+        const decision = yield* Effect.cached(checkFailureBudget(key, signature))
         budgetChecks.set(callID, { signature, decision })
         return yield* decision
       })
@@ -904,19 +923,11 @@ export const layer = Layer.effect(
               return
             }
 
-            // 260806 Red 取样范围从「当前助手消息内部」改为「本会话最近的 tool 分片（跨消息）」。
-            // step-3.7-flash 实测会把同一个工具调用逐步重发 3–8 次，每步各是一条独立助手消息、
-            // 每条只含一个 tool 分片，旧取样在单条消息内永远凑不满阈值，检测器一次都没触发过。
-            const parts = MessageV2.recentToolCalls(
-              ctx.sessionID,
-              DOOM_LOOP_THRESHOLD * 2,
-              ctx.assistantMessage.parentID,
-            )
-            const recentParts = parts.slice(-DOOM_LOOP_THRESHOLD)
+            const parts = previousCalls()
+            const current = { tool: value.name, state: { status: "running" as const, input }, failure: undefined }
+            const recentParts = [...parts.slice(1 - DOOM_LOOP_THRESHOLD), current]
             const inputJSON = RepeatToolReminder.inputKey(input)
-
-            // 260930 Red 当前调用已是 running；成功输出必须比较前三次完成结果，再拦下一次调用。
-            const completedParts = parts.filter((part) => part.id !== toolCall.part.id).slice(-DOOM_LOOP_THRESHOLD)
+            const completedParts = parts.slice(-DOOM_LOOP_THRESHOLD)
             const completedLoop =
               completedParts.length === DOOM_LOOP_THRESHOLD &&
               completedParts.every(
@@ -931,9 +942,15 @@ export const layer = Layer.effect(
                 return first !== undefined && completedParts.every((part) => keys.get(part.id) === first)
               })()
 
+            // 同参同错由步骤预算统一处理，避免第三步先弹 doom_loop。
+            const previous = recentParts.slice(0, -1)
+            const budgeted =
+              previous[0]?.failure &&
+              previous.every((part) => part.state.status === "error" && part.failure === previous[0]?.failure)
             const exactLoop =
               completedLoop ||
-              (recentParts.length === DOOM_LOOP_THRESHOLD &&
+              (!budgeted &&
+                recentParts.length === DOOM_LOOP_THRESHOLD &&
                 recentParts.every(
                   (part) =>
                     part.tool === value.name &&
@@ -944,10 +961,12 @@ export const layer = Layer.effect(
 
             // Extended: cycling pattern (A→B→A→B or A→B→C→A→B→C)
             const CYCLE_WINDOW = DOOM_LOOP_THRESHOLD * 2
-            const cycleParts = parts.slice(-CYCLE_WINDOW)
+            const cycleHistory = parts.slice(1 - CYCLE_WINDOW)
+            const cycleParts = [...cycleHistory, current]
             const cycleLoop =
               !exactLoop &&
-              cycleParts.length === CYCLE_WINDOW &&
+              // 同批并行的 A、B 不能拼成六次串行重试。
+              new Set(cycleHistory.map((part) => part.messageID)).size === CYCLE_WINDOW - 1 &&
               cycleParts.every((p) => p.state.status !== "pending") &&
               // 260725 Only trigger when at least one tool actually errored
               cycleParts.some((p) => p.state.status === "error") &&
@@ -956,7 +975,7 @@ export const layer = Layer.effect(
                 const key = (p: (typeof cycleParts)[number]) =>
                   `${p.tool}\0${RepeatToolReminder.inputKey(p.state.input)}`
                 const pattern = cycleParts.slice(0, len).map(key)
-                return cycleParts.every((p, i) => key(p) === pattern[i % len])
+                return new Set(pattern).size > 1 && cycleParts.every((p, i) => key(p) === pattern[i % len])
               })
 
             if (!exactLoop && !cycleLoop) return
@@ -1052,15 +1071,14 @@ export const layer = Layer.effect(
             // 取舍与口径详见 repeat-tool-reminder.ts。
             if (toolCall && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
               const inputJSON = RepeatToolReminder.inputKey(toolCall.part.state.input)
-              const priorParts = MessageV2.recentToolCalls(ctx.sessionID, 24, ctx.assistantMessage.parentID).filter(
-                (part) => part.id !== toolCall.part.id,
-              )
+              const priorParts = previousCalls()
               const reminder = RepeatToolReminder.reminderFor(
                 toolCall.part.tool,
                 inputJSON,
                 RepeatToolReminder.chainLength(priorParts, toolCall.part.tool, inputJSON) + 1,
               )
-              if (reminder) {
+              if (reminder && !reminded.has(reminder)) {
+                reminded.add(reminder)
                 slog.info("repeat.reminder", { sessionID: ctx.sessionID, tool: toolCall.part.tool })
                 output.output = `${output.output}\n\n${reminder}`
                 output.metadata = { ...output.metadata, repeatReminder: reminder }
@@ -1596,6 +1614,8 @@ export const layer = Layer.effect(
             if (compactionTiming) compactionTiming.attempts++
             for (let attempt = 0; attempt < 2; attempt++) {
               budgetChecks.clear()
+              warned.clear()
+              reminded.clear()
               ctx.referenceLoop = false
               ctx.referenceMarkers = 0
               // 261113 Red 每次 attempt 从头消费一条新流：上一 attempt 的重复命中标志不能带过来

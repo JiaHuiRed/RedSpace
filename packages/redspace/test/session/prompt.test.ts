@@ -3900,7 +3900,7 @@ it.instance("user permission rejection does not restart the queued turn", () =>
 for (const { configuredLimit, interleave } of [undefined, 1, 3].flatMap((configuredLimit) =>
   [false, true].map((interleave) => ({ configuredLimit, interleave })),
 )) {
-  const limit = configuredLimit ?? 2
+  const limit = configuredLimit ?? 5
   it.instance(
     `repeated tool failures cap model requests (limit=${configuredLimit ?? "default"}, bookkeeping=${interleave})`,
     () =>
@@ -4053,6 +4053,10 @@ it.instance("n-gram repetition stops the turn with a single request and a persis
 )
 
 function parallelReads(model: string, paths: string[]) {
+  return parallelTools(model, "read", paths.map((filePath) => ({ filePath })))
+}
+
+function parallelTools(model: string, name: string, inputs: Record<string, unknown>[]) {
   const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
     id: "parallel-fixture",
     object: "chat.completion.chunk",
@@ -4064,16 +4068,21 @@ function parallelReads(model: string, paths: string[]) {
     chunks: [
       chunk({ role: "assistant" }),
       chunk({
-        tool_calls: paths.map((filePath, index) => ({
+        tool_calls: inputs.map((input, index) => ({
           index,
           id: `parallel_${index}`,
           type: "function",
-          function: { name: "read", arguments: JSON.stringify({ filePath }) },
+          function: { name, arguments: JSON.stringify(input) },
         })),
       }),
       chunk({}, "tool_calls"),
     ],
   })
+}
+
+function wireToolResults(request: Record<string, unknown>) {
+  const messages = request.messages as { role: string; tool_call_id?: string; content: string }[]
+  return messages.filter((message) => message.role === "tool")
 }
 
 it.instance("deepseek-flash runs independent reads together and returns each result by ID after a partial failure", () =>
@@ -4118,8 +4127,7 @@ it.instance("deepseek-flash runs independent reads together and returns each res
     expect(entered).toEqual(new Set(paths))
     const requests = yield* llm.inputs
     expect(requests.map((request) => request.model)).toEqual([id, id])
-    const messages = requests[1].messages as { role: string; tool_call_id?: string; content: string }[]
-    const results = messages.filter((message) => message.role === "tool")
+    const results = wireToolResults(requests[1])
     expect(results).toHaveLength(3)
     const byID = new Map(results.map((message) => [message.tool_call_id, message.content]))
     expect(byID.get("parallel_0")).toContain("alpha sentinel")
@@ -4128,36 +4136,179 @@ it.instance("deepseek-flash runs independent reads together and returns each res
   }),
 )
 
-it.instance("repeated tool failures in one parallel batch do not trigger another model request", () =>
+it.instance("one parallel failure batch costs one step and repeated batches still stop before execution", () =>
   Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      agent: { redmind: { permission: { doom_loop: "deny" } } },
+      experimental: { repeated_tool_failure_limit: 2 },
+    }))
     const sessions = yield* Session.Service
-    const { directory } = yield* TestInstance
-    const chat = yield* sessions.create({
-      title: "Parallel failure budget",
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-    })
-    const missing = path.join(directory, "missing.txt")
-    yield* llm.push(parallelReads("test-model", [missing, missing, missing]))
-    yield* llm.text("must not consume a follow-up request")
-    const result = yield* prompt.prompt({
+    const chat = yield* sessions.create({ title: "Parallel failure budget" })
+    const missing = path.join(dir, "missing.txt")
+    const { read } = yield* (yield* ToolRegistry.Service).named()
+    const execute = read.execute
+    let executions = 0
+    read.execute = (args, context) => {
+      executions++
+      return execute(args, context)
+    }
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
+    for (let i = 0; i < 3; i++) yield* llm.push(parallelReads("test-model", [missing, missing, missing]))
+    yield* llm.text("must not consume a fourth request")
+    const result = yield* (yield* SessionPrompt.Service).prompt({
       sessionID: chat.id,
       agent: "build",
       model: ref,
       parts: [{ type: "text", text: "read the file" }],
     })
-    expect(yield* llm.calls).toBe(1)
+    expect(yield* llm.calls).toBe(3)
     expect(yield* llm.pending).toBe(1)
-    // 261108 Red 同参数化用例：文案断言跟着停止提示走，行为由请求数 + 错误类型兜底。
-    expect(result.parts.some((part) => part.type === "text" && part.text.includes("已停止本轮自动续跑"))).toBe(true)
-    expect(result.info.role === "assistant" ? result.info.error?.name : undefined).toBe("ToolFailureStoppedError")
+    expect(executions).toBe(6)
+    const errors = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) => part.type === "tool" && part.state.status === "error" ? [part.state] : []),
+    )
+    expect(errors.map((state) => state.metadata?.failureGuard?.count)).toEqual([1, 1, 1, 2, 2, 2, 2, 2, 2])
+    expect(errors.filter((state) => state.error.includes("[System notice] Repeated tool failure"))).toHaveLength(1)
+    expect(errors.filter((state) => state.metadata?.failureGuard?.blocked)).toHaveLength(3)
+    expect(result.info.role === "assistant" && result.info.error?.name).toBe("ToolFailureStoppedError")
+  }),
+)
+
+for (const correction of ["same file", "other file", "mixed batch"] as const) {
+  it.instance(`repeated tool failures reset only on later progress for the target: ${correction}`, () =>
+    Effect.gen(function* () {
+      const { llm, dir } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        experimental: { repeated_tool_failure_limit: 2 },
+      }))
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Progress after a bad offset" })
+      const a = path.join(dir, "a.txt")
+      const b = path.join(dir, "b.txt")
+      yield* writeText(a, "one")
+      yield* writeText(b, "two")
+      const bad = { filePath: a, offset: 10 }
+      yield* llm.tool("read", bad)
+      // Same error text on a different file must not consume a.txt's budget.
+      yield* llm.tool("read", { ...bad, filePath: b })
+      const retry = { ...bad, filePath: "./a.txt", limit: 4 }
+      if (correction === "mixed batch") yield* llm.push(parallelTools("test-model", "read", [retry, { filePath: a }]))
+      else {
+        yield* llm.tool("read", retry)
+        yield* llm.tool("read", { filePath: correction === "same file" ? a : b })
+      }
+      yield* llm.tool("read", bad)
+      yield* llm.text("finished")
+      const result = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "inspect both files" }],
+      })
+      const errors = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+        message.parts.flatMap((part) => part.type === "tool" && part.state.status === "error" ? [part.state] : []),
+      )
+      const recovered = correction === "same file"
+      expect(errors.map((state) => state.metadata?.failureGuard?.count)).toEqual([1, 1, 2, recovered ? 1 : 2])
+      expect(errors.at(-1)?.metadata?.failureGuard?.blocked).toBe(!recovered)
+      expect(result.info.role === "assistant" && result.info.error?.name === "ToolFailureStoppedError").toBe(!recovered)
+    }),
+  )
+}
+
+it.instance("changing irrelevant arguments cannot bypass a repeated tool failure stop", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { repeated_tool_failure_limit: 2 },
+    }))
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Repeated error" })
+    const filePath = path.join(dir, "missing.txt")
+    for (const limit of [10, 20, 30]) yield* llm.tool("read", { filePath, limit })
+    yield* llm.text("must not consume another request")
+    const result = yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "inspect a file" }],
+    })
+    expect(yield* llm.calls).toBe(3)
+    expect(yield* llm.pending).toBe(1)
+    expect(result.info.role === "assistant" && result.info.error?.name).toBe("ToolFailureStoppedError")
+  }),
+)
+
+it.instance("parallel targets do not masquerade as a serial doom loop", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      agent: { redmind: { permission: { doom_loop: "deny" } } },
+    }))
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Two parallel targets" })
+    const paths = ["a.txt", "b.txt"].map((file) => path.join(dir, file))
+    for (let step = 0; step < 4; step++) yield* llm.push(parallelReads("test-model", paths))
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "check both paths" }],
+    })
+    const errors = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) => part.type === "tool" && part.state.status === "error" ? [part.state] : []),
+    )
+    expect(errors.map((state) => state.metadata?.failureGuard?.count)).toEqual([1, 1, 2, 2, 3, 3, 4, 4])
+    for (const error of errors) expect(error.error).toContain("File not found")
+  }),
+)
+
+it.instance("four identical edit failures in one assistant message allow a read and a successful retry", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      agent: { redmind: { permission: { doom_loop: "deny" } } },
+      // Keep the limit below the batch size so counting individual calls would abort before the read.
+      experimental: { repeated_tool_failure_limit: 2 },
+    }))
+    const chat = yield* (yield* Session.Service).create({ title: "Parallel edit recovery" })
+    const filePath = path.join(dir, "target.txt")
+    yield* writeText(filePath, "original")
+    const edit = { filePath, oldString: "original", newString: "updated" }
+    yield* llm.push(parallelTools("test-model", "edit", [edit, edit, edit, edit]))
+    yield* llm.tool("read", { filePath })
+    yield* llm.tool("edit", edit)
+    yield* llm.text("Finished editing.")
+    const result = yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the target file." }],
+    })
+    const requests = yield* llm.inputs
+    expect(requests).toHaveLength(4)
+    const failures = wireToolResults(requests[1])
+    expect(failures.map((message) => message.tool_call_id).sort()).toEqual([
+      "parallel_0",
+      "parallel_1",
+      "parallel_2",
+      "parallel_3",
+    ])
+    for (const failure of failures) expect(failure.content).toContain("You must read file")
+    expect(wireToolResults(requests[2]).at(-1)?.content).toContain("original")
+    expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("updated")
+    expect(result.parts.some((part) => part.type === "text" && part.text === "Finished editing.")).toBe(true)
   }),
 )
 
 it.instance("repeated tool failure budget permits corrected arguments and a new user turn", () =>
   Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { repeated_tool_failure_limit: 2 },
+    }))
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const { directory } = yield* TestInstance
@@ -4198,7 +4349,10 @@ for (const scenario of [
 ] as const) {
   it.instance(`repeated tool failure budget after a read correction: ${scenario}`, () =>
     Effect.gen(function* () {
-      const { llm } = yield* useServerConfig(providerCfg)
+      const { llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        experimental: { repeated_tool_failure_limit: 2 },
+      }))
       const prompt = yield* SessionPrompt.Service
       const sessions = yield* Session.Service
       const { directory } = yield* TestInstance

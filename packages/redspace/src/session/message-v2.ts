@@ -1674,17 +1674,21 @@ export function getPart(input: { sessionID: SessionID; messageID: MessageID; par
 // 260930 Red SQL 过滤与回归边界见 docs/notes/implemented/feature/2026-08-14-repeat-tool-reminder-soft-layer.md
 export type ToolCallSummary = {
   id: PartID
+  messageID: MessageID
+  failure?: string
   type: "tool"
   tool: string
   state: { status: ToolPart["state"]["status"]; input: unknown }
 }
 
 // The reminder and the first phase of the hard guard never need the output body.
-export function recentToolCalls(session_id: SessionID, limit: number, parentID?: MessageID): ToolCallSummary[] {
+export function recentToolCalls(session_id: SessionID, limit: number, parentID?: MessageID, before?: MessageID): ToolCallSummary[] {
   const rows = Database.use((db) =>
     db
       .select({
         id: PartTable.id,
+        messageID: PartTable.message_id,
+        failure: sql<string | null>`json_extract(${PartTable.data}, '$.state.metadata.failureGuard.coreSignature')`,
         tool: sql<string>`json_extract(${PartTable.data}, '$.tool')`,
         status: sql<ToolPart["state"]["status"]>`json_extract(${PartTable.data}, '$.state.status')`,
         input: sql<string | null>`${PartTable.data} -> '$.state.input'`,
@@ -1694,6 +1698,7 @@ export function recentToolCalls(session_id: SessionID, limit: number, parentID?:
       .where(
         and(
           eq(PartTable.session_id, session_id),
+          before === undefined ? undefined : sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${before})`,
           sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
           // 260930 Red 只取当前用户轮次；读 parentID 投影，不加载整份 message.data。
           parentID === undefined ? undefined : sql`json_extract(${MessageTable.data}, '$.parentID') = ${parentID}`,
@@ -1705,6 +1710,8 @@ export function recentToolCalls(session_id: SessionID, limit: number, parentID?:
   )
   return rows.reverse().map((row) => ({
     id: row.id,
+    messageID: row.messageID,
+    ...(row.failure ? { failure: row.failure } : {}),
     type: "tool",
     tool: row.tool,
     state: { status: row.status, input: row.input == null ? undefined : JSON.parse(row.input) },

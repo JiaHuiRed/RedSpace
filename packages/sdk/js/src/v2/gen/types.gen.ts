@@ -2512,7 +2512,7 @@ export type Config = {
      */
     continue_loop_on_deny?: boolean
     /**
-     * Identical tool failures before one final correction opportunity (default: 2; maximum: 20).
+     * After this many model steps with the same error from the same tool, allow one final correction (default 5, range 1–20).
      */
     repeated_tool_failure_limit?: number
     /**
