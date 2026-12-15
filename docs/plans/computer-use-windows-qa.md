@@ -2,6 +2,10 @@
 
 [0.7 系统兼容与入口](../notes/implemented/feature/2026-12-15-computer-use-07.md) 将实验范围扩展到 Windows 10 22H2 x64。系统版本单测与模拟桌面桥接只覆盖判断和交互。请分别记录 19045 和 Windows 11 的实机结果，不能用 Server 回环代替。
 
+**0.7 原生回环通过，Windows 10 和 11 客户端实机待测。** 2026-12-15，[Windows 运行 49495736206](https://github.com/JiaHuiRed/RedSpace/actions/runs/49495736206) 在 Windows Server 2025（10.0.26100）验证提交 `2ce3db1`，109 项通过，0 跳过，0 失败，956 个断言，耗时 33.20 秒。含 4 项原生测试，覆盖单窗口截图、输入与选区、无效句柄、控件变动和弹窗暂停。
+
+同一代码的中英 Chromium 回放 6 项通过，使用模拟桌面通道，覆盖两处入口、选窗、撤销选择、授权、暂停、恢复、确认结束和历史回看。另在构建产物上模拟 30 组系统、架构、连接与页面组合，核对主进程判断及预加载通道。模型请求验证使用测试服务，检查实际发出的系统说明和工具表，未连接线上 DeepSeek。
+
 [0.5 控件定位与 0.6 受限输入](../notes/implemented/feature/2026-12-15-computer-use-05-06.md) · [0.4 设计与范围](../notes/implemented/feature/2026-12-15-computer-use-04.md) · [模式、授权和退出](../notes/implemented/feature/2026-12-15-computer-use-03.md)
 
 **0.5 / 0.6 原生回环通过，Windows 11 真实应用矩阵待测。** 2026-12-15，[Windows 复验 49475703081](https://github.com/JiaHuiRed/RedSpace/actions/runs/49475703081) 在 Windows Server 2025（10.0.26100）检验提交 `f75fc6f`，107 项通过，0 跳过，0 失败，899 个断言，耗时 34.19 秒。包括 4 项 Windows 专属测试。中英 GUI 回放另通过 6 项 Chromium 测试，使用模拟桌面桥接。
