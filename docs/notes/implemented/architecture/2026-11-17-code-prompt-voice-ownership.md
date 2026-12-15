@@ -73,3 +73,12 @@ Astra 的真实模型评测使用虚拟工具：本地修改样本只报数值�
 真实 Code 请求的 Flight Recorder 样本中，system 序列化为 50,931 字节；73 个工具声明为 75,977 字节。工具表与两份 AGENTS、两份工程 MEMORY、模型 Delta、MCP/技能清单、Soul 与相处契约分开盘点，不能把模型 Delta 当作整段前缀。
 
 `deepseek.md` 删去 `Use the common prompt, repository instructions, tool contracts, and soul.` 和 `Once evidence is sufficient, converge and act instead of extending deliberation or investigation.`：前者是运行时装配，后者已有 `default.md` 的 `Converge on evidence`。保留推理语言、验证失败后的回溯及范围规则，未改 AGENTS、MEMORY、工具声明或段落顺序。删除固定文本 175 字节（约 44 个估算 token），只在 DeepSeek 路由从 Delta 的首个变化处一次性重建缓存；没有新增动态前缀。用本地兼容端点接收 DeepSeek 路由的 Code 请求，核对去重与保留项；不据此推断真实模型上的任务完成率。
+
+## 12 月 15 日的职责划分
+
+Soul 正文描述人物、关系与说话习惯。展示名和提交署名沿用同一份会话快照，分别消费。身份渲染只拼展示名与正文。Code 在身份前单列 Git 署名，按原先的提交前缀、展示名、名称、AI 顺序取值。Chat 和它的子任务跳过该段，身份缺失时也一样。未改动存储、版本哈希、历史正文或伙伴档案。
+
+- 主 Code 在 MCP 和技能之后依次收到 Git、Soul、Conversation，再到日期。Code 子任务在原身份位置收到 Git 和 Soul。Chat 仍在原位置收到 Soul。
+- 执行与验证归默认工作流，项目与个人工程要求归对应 AGENTS。Conversation 保留相处方式、关键进展、分歧、纠错、经历来源与实际跟进能力。通用技能目录不指定对用户的称呼。
+- 按 LF、UTF-8 计，Conversation 从 1712 缩至 824 字节。正常绑定的 Code 单列署名含分隔符增加 5 字节，Chat 减少 23 字节加署名长度。同步种子且可见时，goal-automation 描述另减 49 字节。原目录或原身份位置之前的文本保持稳定。
+- 会话重启、分叉和子任务仍使用已固定的内容与署名。请求测试检查 Code 与 Chat 的主、子会话和工具轮次。模型的实际口吻需另做对照评估。

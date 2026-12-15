@@ -2459,8 +2459,10 @@ export const layer = Layer.effect(
           // 261128 Red 主 Code 的身份和相处契约放在 skills 后、日期前；Chat 和子任务沿用原顺序。
           // docs/notes/implemented/architecture/2026-11-17-code-prompt-voice-ownership.md
           const mainCode = !chatMode && !stepSettings.session.parentID
-          const identity = [
-            ...(soul.prompt ? [soul.prompt] : []),
+          const sessionPrompts = [
+            // injection-registry: commit-attribution
+            ...(chatMode ? [] : [`# Git\nCommit attribution: ${soul.commitPrefix}.`]),
+            soul.prompt,
             // injection-registry: conversation-contract
             ...(personalChat || stepSettings.session.parentID ? [] : [CONVERSATION]),
           ]
@@ -2471,11 +2473,11 @@ export const layer = Layer.effect(
             // 决策见 docs/notes/implemented/architecture/2026-11-20-companion-agents.md
             ...(personalChat ? [companionAgents] : []),
             ...instructions,
-            ...(mainCode ? [] : identity),
+            ...(mainCode ? [] : sessionPrompts),
             ...(companion ? [companion] : []),
             ...(mcpGuide ? [mcpGuide] : []),
             ...(skills ? [skills] : []),
-            ...(mainCode ? identity : []),
+            ...(mainCode ? sessionPrompts : []),
           ]
           // 260718 Red today's date lives here, not in the cached <env> block above - this
           // section runs fresh every turn (unlike env/instructions/skills, which are cached per

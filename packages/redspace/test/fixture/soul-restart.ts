@@ -50,17 +50,20 @@ try {
           }
           if (!sessionID) return yield* Effect.die(new Error("read requires a session id"))
           const original = yield* sessions.get(SessionID.make(sessionID))
-          const snapshot = yield* sessionSoul(original.id, original.soul, souls)
+          const read = (session: typeof original) =>
+            sessionSoul(session.id, session.soul, souls).pipe(
+              Effect.map(({ prompt, commitPrefix }) => ({ prompt, commitPrefix })),
+            )
           const fork = yield* sessions.fork({ sessionID: original.id })
           const child = yield* sessions.create({ parentID: original.id })
           const current = original.soul ? yield* souls.get(original.soul) : undefined
           const newSession = current ? yield* sessions.create({ soul: current.id }) : undefined
           return {
             pid: process.pid,
-            prompt: snapshot.prompt,
-            forkPrompt: (yield* sessionSoul(fork.id, fork.soul, souls)).prompt,
-            childPrompt: (yield* sessionSoul(child.id, child.soul, souls)).prompt,
-            newPrompt: newSession ? (yield* sessionSoul(newSession.id, newSession.soul, souls)).prompt : undefined,
+            original: yield* read(original),
+            fork: yield* read(fork),
+            child: yield* read(child),
+            fresh: newSession ? (yield* read(newSession)) : undefined,
           }
         }).pipe(
           Effect.provide(layer),

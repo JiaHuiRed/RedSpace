@@ -50,6 +50,7 @@ function seed(sessionID: string) {
     id: "karina",
     info: undefined,
     prompt: "pinned soul",
+    commitPrefix: "Test",
     missingWarned: false,
   })
 }

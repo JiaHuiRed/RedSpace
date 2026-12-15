@@ -99,7 +99,8 @@ describe("Soul acceptance", () => {
         if (!snapshotInfo) return yield* Effect.die(new Error("acceptance Soul snapshot was not resolved"))
         const displayed = render(snapshotInfo)
         expect(displayed.prompt).toContain(snapshotInfo.content)
-        expect(displayed.prompt).toContain(`Commit attribution: ${displayed.commitPrefix}.`)
+        expect(displayed.prompt).not.toContain("Commit attribution:")
+        expect(firstSnapshot.commitPrefix).toBe(displayed.commitPrefix)
         expect(displayed.displayName).toBe(snapshotInfo.displayName)
         expect(displayed.commitPrefix).toBe(snapshotInfo.commitPrefix)
 

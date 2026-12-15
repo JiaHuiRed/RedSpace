@@ -11,7 +11,7 @@ import { eq, sql } from "drizzle-orm"
 
 const log = Log.create({ service: "session.soul" })
 const MAX_LABEL_BYTES = 256
-export const MAX_SOUL_PROMPT_BYTES = MAX_SOUL_BYTES + 1078
+export const MAX_SOUL_PROMPT_BYTES = MAX_SOUL_BYTES + MAX_LABEL_BYTES + 4
 
 function boundedLabel(value: string | undefined) {
   let result = ""
@@ -30,7 +30,8 @@ export type Snapshot = {
   chat?: { companionID?: string }
   hash?: string
   info?: Info
-  prompt?: string
+  prompt: string
+  commitPrefix: string
   missingWarned: boolean
 }
 
@@ -87,12 +88,10 @@ export function readSoulVersion(id: string | undefined, hash: string): Info | un
 
 export function render(info: Info) {
   const displayName = boundedLabel(info.displayName) || boundedLabel(info.name) || "AI"
-  const commitPrefix =
-    boundedLabel(info.commitPrefix) || boundedLabel(info.displayName) || boundedLabel(info.name) || "AI"
   return {
     displayName,
-    commitPrefix,
-    prompt: `# ${displayName}\n\n${info.content}\n\nCommit attribution: ${commitPrefix}.`,
+    commitPrefix: boundedLabel(info.commitPrefix) || displayName,
+    prompt: `# ${displayName}\n\n${info.content}`,
   }
 }
 
@@ -138,14 +137,16 @@ export function sessionSoul(
         (!chat || !pinnedHash || versionInfo || hashSoul(info) === pinnedHash)
           ? info
           : undefined
+      const rendered = valid ? render(valid) : undefined
       snapshot = {
         id: pinnedID ?? "",
         chat,
         hash: pinnedHash,
         info: valid,
-        prompt: valid
-          ? render(valid).prompt
-          : `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul. Commit attribution: AI.`,
+        commitPrefix: rendered?.commitPrefix ?? "AI",
+        prompt:
+          rendered?.prompt ??
+          `# Session identity\n${pinnedID ? `The pinned Soul "${boundedLabel(pinnedID)}" is unavailable.` : "No Soul is bound."} Keep the session binding; do not infer identity from client or use another Soul.`,
         missingWarned: false,
       }
       PromptCaches.souls.set(sessionID, snapshot)

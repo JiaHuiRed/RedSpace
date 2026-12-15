@@ -1271,6 +1271,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         // 261120 Red Chat 最小前缀：主 Chat 不再注入共享交流契约，规则收敛到 chat.md。
         // docs/notes/implemented/architecture/2026-11-20-companion-prefix-v3.md
         expect(prefix.content).not.toContain(CONVERSATION)
+        expect(prefix.content).not.toContain("Commit attribution:")
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
@@ -1329,6 +1330,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         const childWire = JSON.stringify((yield* llm.inputs)[6])
         expect(childWire).not.toContain("CUA (built-in Computer Use")
         expect(childWire).toContain("Mira identity sentinel")
+        expect(childWire).not.toContain("Commit attribution:")
         expect(childWire).not.toContain("Engineering memory sentinel")
         expect(childWire).not.toContain("ENGINEERING_PLUGIN_SENTINEL")
         expect(childWire).not.toContain("ENGINEERING_RECALL_SENTINEL")
@@ -1351,6 +1353,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           (request.messages as { content: string }[])[0].content,
           "Engineering memory sentinel",
           "Shared practical capability sentinel",
+          "Commit attribution: Coder.",
           "Code identity sentinel",
           CONVERSATION,
           "Today's date: ",
@@ -1377,6 +1380,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("CUA (built-in Computer Use")
         expectSystemOrder(
           (childRequest.messages as { content: string }[])[0].content,
+          "Commit attribution: Coder.",
           "Code identity sentinel",
           "Shared practical capability sentinel",
         )
@@ -1457,7 +1461,7 @@ it.instance("sends the pinned Soul and scoped engineering memory through each ac
         expect(prefix.content).toContain("You operate through RedSpace")
         expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
         expect(prefix.content.includes(info.content)).toBe(true)
-        expect(prefix.content).toContain(`Commit attribution: ${info.commitPrefix}.`)
+        expect(prefix.content.split(`Commit attribution: ${info.commitPrefix}.`)).toHaveLength(2)
         expect(prefix.content.split(CONVERSATION)).toHaveLength(2)
         expect(prefix.content).toContain("Engineering memory from:")
         expect(prefix.content).toContain("Engineering lesson sentinel")

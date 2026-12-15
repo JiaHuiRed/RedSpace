@@ -1,6 +1,6 @@
 ---
 name: goal-automation
-description: 识别大型多步任务，主动建议 /goal 钉住会话目标——只建议不强锁，哥哥拍板。（管**别跑丢**；要纪律流程用 tdd-flow）
+description: 大型多步任务可建议用 /goal 固定目标，由用户决定是否启用。测试先行见 tdd-flow。
 ---
 
 # Goal Automation

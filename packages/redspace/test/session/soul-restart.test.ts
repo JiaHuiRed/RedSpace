@@ -55,23 +55,25 @@ test("Soul freezes at creation and survives a real process restart, file edits, 
   }
   const created: { id: string; pid: number } = JSON.parse(await run("create"))
   await fs.writeFile(source, persona("V2"))
-  const edited: { pid: number; prompt: string; forkPrompt: string; childPrompt: string; newPrompt?: string } = JSON.parse(
+  type Identity = { prompt: string; commitPrefix: string }
+  const edited: { pid: number; original: Identity; fork: Identity; child: Identity; fresh?: Identity } = JSON.parse(
     await run("read", created.id),
   )
   expect(edited.pid).not.toBe(created.pid)
-  for (const prompt of [edited.prompt, edited.forkPrompt, edited.childPrompt]) {
-    expect(prompt).toContain("Original body V1")
-    expect(prompt).toContain("Display V1")
-    expect(prompt).toContain("Commit attribution: CommitV1.")
-    expect(prompt).not.toContain("V2")
+  for (const identity of [edited.original, edited.fork, edited.child]) {
+    expect(identity.prompt).toContain("Original body V1")
+    expect(identity.prompt).toContain("Display V1")
+    expect(identity.prompt).not.toContain("Commit attribution:")
+    expect(identity.commitPrefix).toBe("CommitV1")
+    expect(identity.prompt).not.toContain("V2")
   }
-  expect(edited.newPrompt).toContain("Original body V2")
-  expect(edited.newPrompt).toContain("Display V2")
-  expect(edited.newPrompt).toContain("Commit attribution: CommitV2.")
+  expect(edited.fresh?.prompt).toContain("Original body V2")
+  expect(edited.fresh?.prompt).toContain("Display V2")
+  expect(edited.fresh?.commitPrefix).toBe("CommitV2")
   await fs.unlink(source)
   const removed: typeof edited = JSON.parse(await run("read", created.id))
   expect(removed.pid).not.toBe(edited.pid)
-  expect(removed.prompt).toBe(edited.prompt)
-  expect(removed.forkPrompt).toBe(edited.prompt)
-  expect(removed.childPrompt).toBe(edited.prompt)
+  expect(removed.original).toEqual(edited.original)
+  expect(removed.fork).toEqual(edited.original)
+  expect(removed.child).toEqual(edited.original)
 }, 60_000)

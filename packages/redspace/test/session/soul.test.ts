@@ -72,11 +72,11 @@ describe("session.soul", () => {
     }
   })
 
-  test("renders identity and commit attribution from Soul metadata", () => {
+  test("keeps commit attribution separate from the identity text", () => {
     const rendered = render(info())
     expect(rendered.displayName).toBe("敏敏")
     expect(rendered.commitPrefix).toBe("Karina")
-    expect(rendered.prompt).toBe("# 敏敏\n\nVoice body\n\nCommit attribution: Karina.")
+    expect(rendered.prompt).toBe(`# ${rendered.displayName}\n\nVoice body`)
   })
 
   test("falls back commit prefix through displayName, name, then AI", () => {
@@ -123,7 +123,10 @@ describe("session.soul", () => {
     expect(missing.prompt).toContain('pinned Soul "deleted" is unavailable')
     expect(unknown.prompt).toContain("do not infer identity from client")
     expect(none.prompt).toContain("No Soul is bound")
-    expect(none.prompt).toContain("Commit attribution: AI.")
+    for (const snapshot of [missing, unknown, none]) {
+      expect(snapshot.prompt).not.toContain("Commit attribution:")
+      expect(snapshot.commitPrefix).toBe("AI")
+    }
     expect(none.id).toBe("")
   })
 
@@ -175,7 +178,7 @@ describe("session.soul", () => {
       const restored = yield* sessionSoul(parent.id, parent.soul, souls).pipe(
         Effect.provideService(Soul.directory, test.directory),
       )
-      expect(restored.prompt).toContain("Commit attribution: CommitV1.")
+      expect(restored.commitPrefix).toBe("CommitV1")
       expect(restored.prompt).toContain("Original body V1")
       expect(restored.prompt).not.toContain("Original body V2")
       PromptCaches.souls.delete(parent.id)

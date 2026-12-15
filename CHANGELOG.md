@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **会话身份与提交署名** Chat 和它的子任务不再收到 Git 署名。Code 从会话快照单独读取署名，保留原有回退顺序。精简主会话交流提示，通用技能目录不再指定称呼。
+
 - **[电脑操作 0.7](docs/notes/implemented/feature/2026-12-15-computer-use-07.md)** 新增 Windows 10 22H2 x64（19045）实验支持。本机 Code 右上角可直接打开「电脑操作」，选应用、选窗口并确认后才授权。主会话助手每次请求都会收到当前可用状态和对应指引，未授权时不能用电脑操作工具。
 
 - **前端设计** `frontend-design` 可用于网站、桌面和移动端。新增功能时会参考已有控件的完整交互，改版时从内容与参考图确定视觉风格，并检查实际画面、窄屏和展开状态。[设计取舍](docs/notes/implemented/process/2026-09-29-design-system-hard-constraints.md)
