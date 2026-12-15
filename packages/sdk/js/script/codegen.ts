@@ -44,6 +44,16 @@ export async function generateSdk(input: string, output: string) {
     throw new Error(`SseFn patch did not apply; @hey-api/openapi-ts output may have changed (${file})`)
   }
   await Bun.write(file, patched)
+
+  // Reconnecting a side chat would submit the same paid generation twice.
+  const sdk = path.join(output, "sdk.gen.ts")
+  const generated = await Bun.file(sdk).text()
+  const singleAttempt = generated.replace(
+    /(url:\s*['"]\/session\/\{sessionID\}\/side-chat['"],)/,
+    "$1 sseMaxRetryAttempts: 1,",
+  )
+  if (singleAttempt === generated) throw new Error(`Side chat SSE patch did not apply (${sdk})`)
+  await Bun.write(sdk, singleAttempt)
 }
 
 export async function formatSdkSource(source: string, filepath: string) {

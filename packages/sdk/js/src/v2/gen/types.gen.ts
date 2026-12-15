@@ -88,6 +88,19 @@ export type Event =
   | EventAccountRemoved
   | EventAccountSwitched
 
+export type SideChatEvent =
+  | {
+      type: "delta"
+      text: string
+    }
+  | {
+      type: "done"
+    }
+  | {
+      type: "error"
+      code: string
+    }
+
 export type Session = {
   id: string
   slug: string
@@ -9412,6 +9425,51 @@ export type SessionTtsResponses = {
 }
 
 export type SessionTtsResponse = SessionTtsResponses[keyof SessionTtsResponses]
+
+export type SessionSideChatData = {
+  body: {
+    mode: "code" | "chat"
+    model: {
+      providerID: string
+      modelID: string
+    }
+    soul?: string
+    companionID?: string
+    context?: string
+    selection?: string
+    history?: Array<{
+      question: string
+      answer: string
+    }>
+    question: string
+  }
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/side-chat"
+}
+
+export type SessionSideChatErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionSideChatError = SessionSideChatErrors[keyof SessionSideChatErrors]
+
+export type SessionSideChatResponses = {
+  /**
+   * Success
+   */
+  200: SideChatEvent
+}
+
+export type SessionSideChatResponse = SessionSideChatResponses[keyof SessionSideChatResponses]
 
 export type SessionPromptAsyncData = {
   body?: {

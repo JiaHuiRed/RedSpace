@@ -274,6 +274,8 @@ import type {
   SessionShareResponses,
   SessionShellErrors,
   SessionShellResponses,
+  SessionSideChatErrors,
+  SessionSideChatResponses,
   SessionStatusErrors,
   SessionStatusResponses,
   SessionSummarizeErrors,
@@ -4679,6 +4681,66 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<SessionTtsResponses, SessionTtsErrors, ThrowOnError>({
       url: "/session/tts",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Stream a side chat reply
+   *
+   * Ask one question without writing to the source session or running tools. The stream ends with done or error. Do not automatically retry.
+   */
+  public sideChat<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      mode?: "code" | "chat"
+      model?: {
+        providerID: string
+        modelID: string
+      }
+      soul?: string
+      companionID?: string
+      context?: string
+      selection?: string
+      history?: Array<{
+        question: string
+        answer: string
+      }>
+      question?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "mode" },
+            { in: "body", key: "model" },
+            { in: "body", key: "soul" },
+            { in: "body", key: "companionID" },
+            { in: "body", key: "context" },
+            { in: "body", key: "selection" },
+            { in: "body", key: "history" },
+            { in: "body", key: "question" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).sse.post<SessionSideChatResponses, SessionSideChatErrors, ThrowOnError>({
+      url: "/session/{sessionID}/side-chat",
+      sseMaxRetryAttempts: 1,
       ...options,
       ...params,
       headers: {

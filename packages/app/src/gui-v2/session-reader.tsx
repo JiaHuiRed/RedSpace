@@ -1,4 +1,8 @@
 import { errorDetail, responseStatus } from "./session-error"
+import { SideChatEntry } from "./side-chat-entry"
+import { SideChatPanel } from "./side-chat"
+import { createSideChat } from "./side-chat-store"
+import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerAccessory, ComputerContext } from "./computer-use"
 import { LocalDocumentReferenceContext } from "./desktop-bridge"
@@ -14,6 +18,7 @@ import {
   onMount,
   Show,
   useContext,
+  untrack,
   type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -401,7 +406,7 @@ export function SessionReader(props: SessionReaderProps) {
     return [...names]
   }
   const [latestSession, setLatestSession] = createSignal(props.session)
-  const archived = () => latestSession()?.time?.archived != null
+  const archived = createMemo(() => latestSession()?.time?.archived != null)
   if (liveSessionID)
     onCleanup(
       feed.subscribe((event) => {
@@ -2440,7 +2445,39 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.setSelectionRange(text.length, text.length)
   }
 
-  return (
+  // The workspace keys the reader by session. Revoke the side stream on archive,
+  // but never recreate it for main-stream tokens, title updates or model changes.
+  const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
+  const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
+  const sideChat = createMemo(() => {
+    if (!liveSessionID || !sideEligible()) return
+    return untrack(() => createSideChat({
+      client: props.client,
+      serverKey: props.serverKey,
+      directory: props.directory,
+      sessionID: liveSessionID,
+      mode: sideMode,
+      soul: props.soul,
+      companionID: props.session?.companionID,
+      model: () => identity().model,
+      context: () => sideChatContext(viewport, feedParts()),
+    }))
+  })
+  const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !composing
+  function quoteToDraft(text: string) {
+    if (!text.trim() || !draftElement || !canQuote() || !sideChat()?.visible()) return false
+    const next = appendSideChatQuote(draftElement.value, text)
+    setCompletion(undefined)
+    draftElement.value = next
+    draftElement.setSelectionRange(next.length, next.length)
+    draftVersion++
+    setHasText(true)
+    scheduleDraft(next)
+    flushDraft()
+    return true
+  }
+
+  const reader = (
     <section
       data-component="session-reader"
       data-state={feed.status}
@@ -2466,7 +2503,7 @@ export function SessionReader(props: SessionReaderProps) {
             <SessionTurnRail
               client={props.client}
               sessionID={sessionID()}
-              visible={railFits() && !inspector?.isOpen?.()}
+              visible={railFits() && !inspector?.isOpen?.() && !sideChat()?.visible()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
             />
@@ -2658,6 +2695,7 @@ export function SessionReader(props: SessionReaderProps) {
         </Show>
         <Show when={props.mode === "code" && props.session && liveSessionID && !archived()}>
           <ReaderCapsules
+            sideChatOpen={sideChat()?.visible()}
             client={props.client}
             directory={props.directory}
             sessionID={liveSessionID!}
@@ -2725,6 +2763,14 @@ export function SessionReader(props: SessionReaderProps) {
                 feed={feed}
                 busy={running()}
               />
+              <Show when={sideChat()} keyed>
+                {(store) => (
+                  <SideChatEntry
+                    store={store}
+                    selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
+                  />
+                )}
+              </Show>
               <Show when={props.mode === "code"}>
                 <Show when={!props.session?.parentID}>
                   <ComputerAccessory sessionID={liveSessionID!} agent={agent()} originalAgent={props.agent} />
@@ -3056,5 +3102,27 @@ export function SessionReader(props: SessionReaderProps) {
         )}
       </Show>
     </section>
+  )
+  if (!liveSessionID || !props.session || props.session.parentID) return reader
+  return (
+    <div class="side-chat-host">
+      {reader}
+      <Show when={sideChat()} keyed>
+        {(store) => (
+          <Show when={store.visible()}>
+            <SideChatPanel
+              store={store}
+              client={props.client}
+              mode={sideMode}
+              soul={props.soul}
+              companionID={props.session?.companionID}
+              companionName={props.companionName}
+              onQuote={quoteToDraft}
+              canQuote={canQuote}
+            />
+          </Show>
+        )}
+      </Show>
+    </div>
   )
 }

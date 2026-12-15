@@ -322,6 +322,11 @@ export function IslandClipboardCapture(props: { clipboard: IslandClipboard }) {
             range.startContainer instanceof Element
               ? range.startContainer
               : (range.startContainer.parentElement ?? target)
+          // The reply owns a selection-aware quote button directly below its text.
+          if (element.closest('[data-slot="side-chat-answer"]')) {
+            setPosition("visible", false)
+            return
+          }
           if (element.closest(".workbench-island, .island-selection-capture")) return
           text = selection.toString()
           rect = range.getBoundingClientRect?.()

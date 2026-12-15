@@ -1,0 +1,106 @@
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { Portal } from "solid-js/web"
+import { sideChatSelection } from "./side-chat-context"
+import { SIDE_TEXT_LIMIT, type SideChat } from "./side-chat-store"
+import { sideChatT as t } from "./side-chat.strings"
+
+export function SideChatEntry(props: {
+  store: SideChat
+  selection: (selection: Selection) => ReturnType<typeof sideChatSelection>
+}) {
+  const [popup, setPopup] = createSignal<{ text: string; left: number; top: number }>()
+  const label = () =>
+    [
+      props.store.visible() ? t("collapse") : t("open"),
+      props.store.running() && t("running") + " " + props.store.running(),
+      props.store.unread() && t("unread") + " " + props.store.unread(),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+
+  const clear = () => setPopup(undefined)
+  function update() {
+    const selection = window.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return clear()
+    const value = props.selection(selection)
+    if (!value) return clear()
+    const rect = value.range.getBoundingClientRect()
+    if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) return clear()
+    setPopup({
+      text: value.text,
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - 218)),
+      top: rect.top > 54 ? rect.top - 46 : Math.min(rect.bottom + 6, window.innerHeight - 52),
+    })
+  }
+  onMount(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") clear()
+    }
+    document.addEventListener("selectionchange", update)
+    document.addEventListener("keydown", escape)
+    window.addEventListener("scroll", clear, true)
+    window.addEventListener("resize", clear)
+    onCleanup(() => {
+      document.removeEventListener("selectionchange", update)
+      document.removeEventListener("keydown", escape)
+      window.removeEventListener("scroll", clear, true)
+      window.removeEventListener("resize", clear)
+    })
+  })
+  return (
+    <>
+      <button
+        type="button"
+        class="reader-accessory-button"
+        data-action="side-chat"
+        data-v2-tooltip={label()}
+        aria-label={label()}
+        aria-expanded={props.store.visible()}
+        onClick={() => props.store.toggle()}
+      >
+        <svg
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M14 14H8L3 18V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2Z" />
+          <path d="M8 17v1a1 1 0 0 0 1 1h7l5 3V10a2 2 0 0 0-2-2M6 7h7M6 10h4" />
+        </svg>
+        <Show when={props.store.running() || props.store.unread()}>
+          <span aria-hidden="true" data-unread={!!props.store.unread()}>
+            {props.store.unread() || props.store.running()}
+          </span>
+        </Show>
+      </button>
+      <Show when={popup()}>
+        {(value) => (
+          <Portal>
+            <button
+              type="button"
+              data-action="side-chat-selection"
+              style={{ left: value().left + "px", top: value().top + "px" }}
+              disabled={value().text.length > SIDE_TEXT_LIMIT || !props.store.canCreate()}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (!props.store.open(value().text)) return
+                window.getSelection()?.removeAllRanges()
+                clear()
+              }}
+            >
+              {value().text.length > SIDE_TEXT_LIMIT
+                ? t("selectionTooLong")
+                : !props.store.canCreate()
+                  ? t("limit")
+                  : t("ask")}
+            </button>
+          </Portal>
+        )}
+      </Show>
+    </>
+  )
+}

@@ -21,6 +21,7 @@ import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
 import { SessionBranch } from "@/session/branch"
 import { SessionRunState } from "@/session/run-state"
+import { SideChat } from "@/session/side-chat"
 import { SessionStatus } from "@/session/status"
 import { SessionSummary } from "@/session/summary"
 import { Todo } from "@/session/todo"
@@ -32,6 +33,7 @@ import { sniffAttachmentMime } from "@/util/media"
 import { NamedError } from "@redcode-ai/core/util/error"
 import { Cause, Effect, Option, Schema, Scope } from "effect"
 import * as Stream from "effect/Stream"
+import * as Sse from "effect/encoding/Sse"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/http-api"
 import { InstanceHttpApi } from "../api"
@@ -59,6 +61,7 @@ import {
 } from "../groups/session"
 import { ConflictError, InvalidRequestError, PermissionNotFoundError, SessionBusyError, notFound } from "../errors"
 import * as SessionError from "./session-errors"
+import { eventData } from "./sse-encode"
 import { readToolAttachment, referenceToolAttachments } from "./tool-attachment"
 
 function messageView(message: MessageV2.WithParts, query: typeof MessageQuery.Type) {
@@ -84,6 +87,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const config = yield* Config.Service
     const shareSvc = yield* SessionShare.Service
     const promptSvc = yield* SessionPrompt.Service
+    const streamSideChat = yield* SideChat.make
     const revertSvc = yield* SessionRevert.Service
     const branchSvc = yield* SessionBranch.Service
     const runState = yield* SessionRunState.Service
@@ -619,6 +623,26 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return true
     })
 
+    const sideChat = Effect.fn("SessionHttpApi.sideChat")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: SideChat.Input
+      request: HttpServerRequest.HttpServerRequest
+    }) {
+      const signal = ctx.request.source instanceof Request ? ctx.request.source.signal : undefined
+      const events = yield* streamSideChat(ctx.params.sessionID, ctx.payload, signal)
+      return HttpServerResponse.stream(
+        events.pipe(Stream.map(eventData), Stream.pipeThroughChannel(Sse.encode()), Stream.encodeText),
+        {
+          contentType: "text/event-stream",
+          headers: {
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+          },
+        },
+      )
+    })
+
     const prompt = Effect.fn("SessionHttpApi.prompt")(function* (ctx: {
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
@@ -892,6 +916,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("share", share)
       .handle("unshare", unshare)
       .handle("summarize", summarize)
+      .handle("sideChat", sideChat)
       .handle("prompt", prompt)
       .handle("promptAsync", promptAsync)
       .handle("interruptPrompt", interruptPrompt)

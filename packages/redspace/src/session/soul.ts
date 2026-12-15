@@ -70,6 +70,21 @@ export function saveSoulVersion(info: Info) {
   return hash
 }
 
+// Read a snapshot without populating or refreshing the main session's prompt caches.
+export function readSoulVersion(id: string | undefined, hash: string): Info | undefined {
+  const version = Database.use((db) => db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, hash)).get())
+  if (!version || version.soul_id !== id || Buffer.byteLength(version.body, "utf8") > MAX_SOUL_BYTES) return undefined
+  const info = {
+    id: version.soul_id,
+    name: version.name,
+    displayName: version.display_name ?? "",
+    commitPrefix: version.commit_prefix ?? "",
+    path: "",
+    content: version.body,
+  }
+  return hashSoul(info) === hash ? info : undefined
+}
+
 export function render(info: Info) {
   const displayName = boundedLabel(info.displayName) || boundedLabel(info.name) || "AI"
   const commitPrefix =
@@ -114,26 +129,7 @@ export function sessionSoul(
       const pinnedID = row ? row.soul ?? undefined : soulID
       const pinnedHash = row?.soul_body_hash ?? undefined
       const chat = row?.mode === "chat" ? { companionID: row.companionID ?? undefined } : undefined
-      const version = pinnedHash
-        ? yield* Effect.sync(() =>
-            Database.use((db) => db.select().from(SoulVersionTable).where(eq(SoulVersionTable.hash, pinnedHash)).get()),
-          )
-        : undefined
-      const stored = version
-        ? {
-            id: version.soul_id,
-            name: version.name,
-            displayName: version.display_name ?? "",
-            commitPrefix: version.commit_prefix ?? "",
-            path: "",
-            content: version.body,
-          }
-        : undefined
-      const versionInfo =
-        stored && stored.id === pinnedID && Buffer.byteLength(stored.content, "utf8") <= MAX_SOUL_BYTES &&
-        pinnedHash === hashSoul(stored)
-          ? stored
-          : undefined
+      const versionInfo = pinnedHash ? yield* Effect.sync(() => readSoulVersion(pinnedID, pinnedHash)) : undefined
       if (pinnedHash && !versionInfo) log.warn("pinned soul version is missing or invalid", { sessionID, soulID: pinnedID, hash: pinnedHash })
       const info = versionInfo ?? (pinnedID ? yield* lookup(pinnedID, chat) : undefined)
       const valid =

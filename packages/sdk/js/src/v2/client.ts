@@ -59,8 +59,9 @@ export function createOpencodeClient(config?: Config & { directory?: string; exp
     ...config,
     fetch: Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = input instanceof Request && !init ? input : new Request(input, init)
-      // SSE 长连接端点（/global/event、/event）：不设超时，靠 signal 断开。
-      if (new URL(request.url).pathname.endsWith("/event")) {
+      // SSE 长连接靠 signal 断开，侧聊另有服务端生成时限。
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/event") || (request.method === "POST" && /\/session\/[^/]+\/side-chat$/.test(path))) {
         return transport(Object.assign(request, { timeout: false }))
       }
       // 261006 Red Request 会派生 signal；合并取消与 deadline，不能用对象相等判断来源。

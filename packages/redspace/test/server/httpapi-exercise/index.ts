@@ -21,6 +21,7 @@
 // 任何模块拉起 core/global 之前生效。ESM 只求值一次，下面那条具名 import 不会重复执行。
 import "./environment"
 import { Effect } from "effect"
+import * as Sse from "effect/encoding/Sse"
 import { sql } from "drizzle-orm"
 import { OpenApi } from "effect/http-api"
 import { TestLLMServer } from "../../lib/llm-server"
@@ -36,7 +37,7 @@ import { PartTable } from "../../../src/session/session.sql"
 import { MessageID, PartID, SessionID } from "../../../src/session/schema"
 import os from "os"
 import path from "path"
-import { array, boolean, check, isRecord, message, object, stable } from "./assertions"
+import { array, boolean, check, isRecord, message, object, parse, stable } from "./assertions"
 import { controlledPtyCommand, controlledPtyInput, http, route } from "./dsl"
 import {
   cleanupExercisePaths,
@@ -49,12 +50,23 @@ import { color, printHeader, printResults } from "./report"
 import { coverageResult, parseOptions, routeKey, routeKeys, selectedScenarios } from "./routing"
 import { runScenario } from "./runner"
 import { runtime } from "./runtime"
-import { type Scenario } from "./types"
+import { type CallResult, type Scenario } from "./types"
 
 void (await import("@redcode-ai/core/util/log")).init({ print: false })
 
 function cursor(input: Record<string, unknown>) {
   return Buffer.from(JSON.stringify(input)).toString("base64url")
+}
+
+function sideChatEvents(result: CallResult) {
+  check(result.contentType.includes("text/event-stream"), "side chat should be an SSE stream")
+  const events: unknown[] = []
+  const parser = Sse.makeParser((event) => {
+    check(event._tag === "Event", "side chat should never request a retry")
+    events.push(parse(event.data))
+  })
+  check(!parser.feed(result.text), "invalid side chat event stream")
+  return events
 }
 
 // 261126 Red Flight Recorder 全局观测的场景种子。消息/分片直接写隔离库，避免为了喂
@@ -2100,6 +2112,69 @@ const scenarios: Scenario[] = [
       }),
     ),
   http.protected
+    .post("/session/{sessionID}/side-chat", "session.sideChat")
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "Side chat source" })
+        yield* ctx.llmText("Side reply\n第二行")
+        return session
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/side-chat", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: {
+        mode: "code",
+        model: { providerID: "test", modelID: "test-model" },
+        context: "Recent exchange",
+        selection: "Selected phrase",
+        history: [{ question: "Earlier question", answer: "Earlier reply" }],
+        question: "What does this mean?",
+      },
+    }))
+    .status(200, (ctx, result) =>
+      Effect.gen(function* () {
+        check(
+          stable(sideChatEvents(result)) === stable([{ type: "delta", text: "Side reply\n第二行" }, { type: "done" }]),
+          "expected only answer text and a final done event",
+        )
+        check((yield* ctx.messages(ctx.state.id)).length === 0, "side chat should leave the source session unchanged")
+      }),
+    ),
+  http.protected
+    .post("/session/{sessionID}/side-chat", "session.sideChat.modeMismatch")
+    .seeded((ctx) => ctx.session({ title: "Code source" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/side-chat", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { mode: "chat", model: { providerID: "test", modelID: "test-model" }, question: "Wrong mode" },
+    }))
+    .status(200, (_, result) =>
+      Effect.sync(() => {
+        check(
+          stable(sideChatEvents(result)) === stable([{ type: "error", code: "source" }]),
+          "mode mismatch should stop at source validation",
+        )
+      }),
+    ),
+  http.protected
+    .post("/session/{sessionID}/side-chat", "session.sideChat.invalid")
+    .at((ctx) => ({
+      path: "/session/ses_httpapi_missing/side-chat",
+      headers: ctx.headers(),
+      body: {
+        mode: "code",
+        model: { providerID: "test", modelID: "test-model" },
+        question: "private excerpt".repeat(300),
+      },
+    }))
+    .json(400, (body) => {
+      object(body)
+      check(body.name === "BadRequest", "oversized questions should be rejected")
+      check(!stable(body).includes("private excerpt"), "validation errors must not echo side chat content")
+    }),
+  http.protected
     .post("/session/{sessionID}/message", "session.prompt")
     .preserveDatabase()
     .withLlm()
@@ -2545,6 +2620,7 @@ const scenarios: Scenario[] = [
 
 const llmScenarios = new Set([
   "session.init",
+  "session.sideChat",
   "session.prompt",
   "session.prompt_async",
   "session.interrupt_prompt",

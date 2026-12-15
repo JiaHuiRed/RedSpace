@@ -191,6 +191,64 @@ describe.each(["default", "custom"] as const)("%s fetch deadline", (mode) => {
     expect(JSON.parse(bodies[0])).toEqual({ target: "test-version" })
   })
 
+  test("side chat sends a JSON POST once and streams with caller cancellation", async () => {
+    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal)
+    const caller = new AbortController()
+    const requests: Request[] = []
+    const sdk = client(
+      mode,
+      transport(async (request) => {
+        requests.push(request)
+        return new Response('data: {"type":"delta","text":"reply"}\n\ndata: {"type":"done"}\n\n', {
+          headers: { "Content-Type": "text/event-stream" },
+        })
+      }),
+    )
+    const body = {
+      mode: "chat" as const,
+      model: { providerID: "test", modelID: "test-model" },
+      companionID: "someone",
+      selection: "quoted text",
+      history: [{ question: "First", answer: "One" }],
+      question: "Second",
+    }
+    const { stream } = await sdk.session.sideChat(
+      { sessionID: "ses_source", directory: "/project", ...body },
+      { signal: caller.signal },
+    )
+    expect((await stream.next()).value).toEqual({ type: "delta", text: "reply" })
+    expect(requests).toHaveLength(1)
+    const request = requests[0]
+    expect(request.method).toBe("POST")
+    expect(new URL(request.url).pathname).toBe("/session/ses_source/side-chat")
+    expect(new URL(request.url).searchParams.get("directory")).toBe("/project")
+    expect(request.headers.get("Content-Type")).toBe("application/json")
+    expect(await request.json()).toEqual(body)
+    expect(timeout).not.toHaveBeenCalled()
+    caller.abort()
+    expect(request.signal.aborted).toBe(true)
+    await stream.return()
+  })
+
+  test("side chat does not reconnect on failure", async () => {
+    const requests: Request[] = []
+    const sdk = client(
+      mode,
+      transport(async (request) => {
+        requests.push(request)
+        return new Response("", { status: requests.length === 1 ? 503 : 200 })
+      }),
+    )
+    const errors: unknown[] = []
+    const { stream } = await sdk.session.sideChat(
+      { sessionID: "ses_source", mode: "code", model: { providerID: "test", modelID: "test" }, question: "hello" },
+      { sseDefaultRetryDelay: 0, onSseError: (error) => errors.push(error) },
+    )
+    expect((await stream.next()).done).toBe(true)
+    expect(errors).toHaveLength(1)
+    expect(requests).toHaveLength(1)
+  })
+
   test.each(["global", "directory"] as const)("%s SSE stays exempt and retains caller abort", async (scope) => {
     const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal)
     const caller = new AbortController()

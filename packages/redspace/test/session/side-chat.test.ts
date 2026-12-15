@@ -1,0 +1,332 @@
+import { expect, test } from "bun:test"
+import path from "node:path"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
+import { Auth } from "@/auth"
+import { Companion } from "@/companion/companion"
+import { Config } from "@/config/config"
+import { WorkspaceID } from "@/control-plane/schema"
+import { WorkspaceRef } from "@/effect/instance-ref"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { Provider } from "@/provider/provider"
+import { ModelID, ProviderID } from "@/provider/schema"
+import { PromptCaches } from "@/session/prompt-caches"
+import { MessageID, PartID, SessionID } from "@/session/schema"
+import { Session } from "@/session/session"
+import { SideChat } from "@/session/side-chat"
+import { SessionStatus } from "@/session/status"
+import { Soul } from "@/soul"
+import { provideInstance, provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
+import { raw, reply, TestLLMServer } from "../lib/llm-server"
+
+const it = testEffect(
+  Layer.mergeAll(
+    Auth.defaultLayer,
+    Companion.defaultLayer,
+    Config.defaultLayer,
+    CrossSpawnSpawner.defaultLayer,
+    Provider.defaultLayer,
+    RuntimeFlags.defaultLayer,
+    Session.defaultLayer,
+    SessionStatus.defaultLayer,
+    Soul.defaultLayer,
+    TestLLMServer.layer,
+  ),
+)
+
+const model = { providerID: ProviderID.make("test"), modelID: ModelID.make("side-model") }
+const input: SideChat.Input = { mode: "code", model, question: "What are the tradeoffs?" }
+
+function config(baseURL: string) {
+  return {
+    enabled_providers: ["test"],
+    provider: {
+      test: {
+        name: "Test",
+        env: [],
+        npm: "@ai-sdk/openai-compatible",
+        options: { baseURL, apiKey: "test-key" },
+        models: {
+          "side-model": {
+            name: "Side",
+            limit: { context: 100_000, output: 10_000 },
+            options: { tools: [{ name: "unexpected-tool" }], previous_response_id: "old-conversation" },
+          },
+        },
+      },
+    },
+  }
+}
+
+const ask = Effect.fnUntraced(function* (id: SessionID, payload: SideChat.Input = input, signal?: AbortSignal) {
+  const stream = yield* SideChat.make
+  return yield* Stream.runCollect(yield* stream(id, payload, signal))
+})
+
+test("bounds every client-controlled text field in UTF-16 code units", () => {
+  const valid = Schema.is(SideChat.Input)
+  const pair = { question: "q", answer: "a" }
+  expect(valid({ ...input, question: "😸".repeat(2_000), history: Array(8).fill(pair) })).toBeTrue()
+  for (const fields of [
+    { question: "  " },
+    { question: "😸".repeat(2_001) },
+    { context: "c".repeat(12_001) },
+    { selection: "s".repeat(4_001) },
+    { history: Array(9).fill(pair) },
+    { history: [{ ...pair, question: "q".repeat(4_001) }] },
+    { history: [{ ...pair, answer: "a".repeat(16_001) }] },
+    { companionID: "../outside" },
+  ])
+    expect(valid({ ...input, ...fields })).toBeFalse()
+})
+
+it.live("Code streams only visible text using the pinned or chosen Soul, leaving the busy source intact", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const status = yield* SessionStatus.Service
+        const souls = yield* Soul.Service
+        yield* souls.create({ id: "main", name: "Main", content: "Original pinned voice" })
+        yield* souls.create({ id: "other", name: "Other", content: "Alternative Code voice" })
+        const source = yield* sessions.create({ soul: "main" })
+        yield* souls.update("main", { content: "Edited on disk" })
+        yield* Effect.promise(() => Bun.write(path.join(dir, "MEMORY.md"), "Secret project fact"))
+        const queued = yield* sessions.updateMessage({
+          id: MessageID.ascending(),
+          sessionID: source.id,
+          role: "user",
+          agent: "build",
+          delivery: "queued",
+          model,
+          time: { created: Date.now() },
+        })
+        yield* sessions.updatePart({
+          id: PartID.ascending(),
+          messageID: queued.id,
+          sessionID: source.id,
+          type: "text",
+          text: "Secret pending instruction",
+        })
+        yield* status.set(source.id, { type: "busy", phase: "awaiting" })
+        const before = yield* sessions.get(source.id)
+        const messages = yield* sessions.messages({ sessionID: source.id })
+        const busy = yield* status.get(source.id)
+        const list = yield* sessions.list()
+
+        yield* llm.push(reply().reason("hidden").text("<thi").text("nk>hidden</think>first").text(" second").stop())
+        const history = [
+          { question: "old", answer: "removed".repeat(2_000) },
+          { question: "recent", answer: "kept".repeat(3_000) },
+        ]
+        expect(
+          yield* ask(source.id, {
+            ...input,
+            context: "Visible excerpt",
+            selection: "Selected test-key",
+            history,
+          }),
+        ).toEqual([{ type: "delta", text: "first" }, { type: "delta", text: " second" }, { type: "done" }])
+        yield* llm.text("second perspective")
+        yield* ask(source.id, { ...input, soul: "other" })
+        const [bound, other] = yield* llm.inputs
+        expect(bound).toMatchObject({ stream: true, model: model.modelID, max_tokens: 8192 })
+        expect(bound.tools).toBeUndefined()
+        expect(bound.previous_response_id).toBeUndefined()
+        expect(bound.messages).toEqual([
+          { role: "system", content: expect.stringContaining("Original pinned voice") },
+          { role: "user", content: expect.stringContaining("Visible excerpt") },
+          { role: "user", content: expect.stringContaining("Selected [REDACTED]") },
+          { role: "user", content: "recent" },
+          { role: "assistant", content: history[1].answer },
+          { role: "user", content: input.question },
+        ])
+        expect(JSON.stringify(other)).toContain("Alternative Code voice")
+        expect(JSON.stringify(other)).not.toContain("Original pinned voice")
+        for (const secret of ["Secret", "test-key", "Edited on disk", source.id]) {
+          expect(JSON.stringify([bound, other])).not.toContain(secret)
+        }
+        expect(yield* sessions.list()).toEqual(list)
+        expect(yield* sessions.get(source.id)).toEqual(before)
+        expect(yield* sessions.messages({ sessionID: source.id })).toEqual(messages)
+        expect(yield* status.get(source.id)).toEqual(busy)
+        expect(PromptCaches.souls.has(source.id)).toBeFalse()
+        yield* status.set(source.id, { type: "idle" })
+        yield* sessions.remove(source.id)
+      }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
+    { config },
+  ),
+)
+
+it.live("Chat validates both bindings and shares only the explicit selection across companions", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const companions = yield* Companion.Service
+        const souls = yield* Soul.Service
+        const sessions = yield* Session.Service
+        const status = yield* SessionStatus.Service
+        const create = Effect.fnUntraced(function* (id: string) {
+          const source = path.join(dir, id)
+          yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "SOUL.md"), "Voice of " + id))
+          yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "MEMORY.md"), "Private memory of " + id))
+          return (yield* companions.importArchive({ source, id, name: id })).profile
+        })
+        const owner = yield* create("owner")
+        const guest = yield* create("guest")
+        yield* companions.update(guest.id, { name: "Guest nickname", userName: "Private user detail" })
+        yield* souls.create({ id: guest.soulID, name: "Guest", content: "Code namesake" })
+        yield* Effect.promise(() =>
+          Bun.write(path.join(owner.directory, "redcode.json"), JSON.stringify(config(llm.url))),
+        )
+        yield* Effect.gen(function* () {
+          const main = yield* sessions.create({ mode: "chat", companionID: owner.id })
+          const original = yield* sessions.get(main.id)
+          yield* status.set(main.id, { type: "busy" })
+          const chat: SideChat.Input = { ...input, mode: "chat", context: "Owner's conversation" }
+          const target = { ...chat, companionID: guest.id, context: undefined, selection: "Shared passage" }
+          for (const fields of [
+            { ...chat, soul: "guest" },
+            { ...chat, companionID: guest.id },
+            { ...target, companionID: "absent" },
+          ])
+            expect(yield* ask(main.id, fields)).toEqual([{ type: "error", code: "identity" }])
+          const owned = yield* companions.getSoul(owner.id)
+          yield* Effect.promise(() => Bun.write(owned!.path, "# Changed after binding"))
+          yield* llm.text("Owner reply")
+          yield* llm.text("Guest reply")
+          expect((yield* ask(main.id, chat)).at(-1)).toEqual({ type: "done" })
+          expect((yield* ask(main.id, target)).at(-1)).toEqual({ type: "done" })
+          expect(yield* llm.calls).toBe(2)
+          const [first, second] = (yield* llm.inputs).map((body) => JSON.stringify(body))
+          expect(first).toContain("Voice of owner")
+          expect(first).toContain(chat.context!)
+          expect(second).toContain("Voice of guest")
+          expect(second).toContain("Guest nickname")
+          expect(second).toContain(target.selection)
+          expect(second).not.toContain("Voice of owner")
+          expect(second).not.toContain(chat.context!)
+          for (const secret of ["Private memory", "Private user detail", "Code namesake", "Changed after binding"]) {
+            expect(first + second).not.toContain(secret)
+          }
+          for (const profile of [owner, guest]) {
+            const memory = Bun.file(path.join(profile.directory, "MEMORY.md"))
+            expect(yield* Effect.promise(() => memory.text())).toBe("Private memory of " + profile.id)
+          }
+          expect(yield* sessions.get(main.id)).toEqual(original)
+          expect(yield* sessions.messages({ sessionID: main.id })).toBeEmpty()
+          expect((yield* status.get(main.id)).type).toBe("busy")
+          yield* status.set(main.id, { type: "idle" })
+          yield* sessions.remove(main.id)
+        }).pipe(provideInstance(owner.directory))
+      }).pipe(
+        Effect.provideService(Companion.directory, path.join(dir, "companions")),
+        Effect.provideService(Soul.directory, path.join(dir, "souls")),
+      ),
+    { config },
+  ),
+)
+
+it.live("rejects invalid source, workspace, mode, identity and model before transport", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const source = yield* sessions.create()
+        const souls = yield* Soul.Service
+        // This 15,200-byte Soul fits on disk but expands to 19,000 bytes when the 8-byte key is masked.
+        yield* souls.create({ id: "expanded", name: "Masked", content: "test-key".repeat(1_900) })
+        expect(yield* ask(source.id, { ...input, soul: "expanded" })).toEqual([{ type: "error", code: "identity" }])
+        const missing: SideChat.Event[] = [{ type: "error", code: "source" }]
+        expect(yield* ask(SessionID.descending())).toEqual(missing)
+        expect(yield* ask(source.id, { ...input, mode: "chat" })).toEqual(missing)
+        expect(yield* ask(source.id).pipe(provideInstance(path.dirname(dir)))).toEqual(missing)
+        expect(yield* ask(source.id).pipe(Effect.provideService(WorkspaceRef, WorkspaceID.ascending()))).toEqual(
+          missing,
+        )
+        expect(yield* ask(source.id, { ...input, companionID: "wrong" })).toEqual([{ type: "error", code: "identity" }])
+        expect(yield* ask(source.id, { ...input, soul: "unknown" })).toEqual([{ type: "error", code: "identity" }])
+        expect(yield* ask(source.id, { ...input, model: { ...model, modelID: "absent" } })).toEqual([
+          { type: "error", code: "model" },
+        ])
+        expect(yield* ask(source.id, input, AbortSignal.abort())).toEqual([{ type: "error", code: "cancelled" }])
+        expect(yield* llm.calls).toBe(0)
+        yield* sessions.remove(source.id)
+      }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
+    { config },
+  ),
+)
+
+it.live("a single dispatch never continues truncation, exposes provider errors or executes tools", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const source = yield* sessions.create()
+        yield* llm.error(503, { error: { message: "secret failed request" } })
+        yield* llm.tool("bash", { command: "never" })
+        yield* llm.reason("no visible answer")
+        yield* llm.push(raw({ chunks: [{ choices: [{ delta: { content: "partial" }, finish_reason: "length" }] }] }))
+        yield* llm.text("x".repeat(15_999) + "😸")
+        expect(yield* ask(source.id)).toEqual([{ type: "error", code: "failed" }])
+        expect(yield* ask(source.id)).toEqual([{ type: "error", code: "failed" }])
+        expect(yield* ask(source.id)).toEqual([{ type: "error", code: "empty" }])
+        expect(yield* ask(source.id)).toEqual([
+          { type: "delta", text: "partial" },
+          { type: "error", code: "limit" },
+        ])
+        expect(yield* ask(source.id)).toEqual([
+          { type: "delta", text: "x".repeat(15_999) },
+          { type: "error", code: "limit" },
+        ])
+        expect(yield* llm.calls).toBe(5)
+        expect(yield* sessions.messages({ sessionID: source.id })).toBeEmpty()
+        yield* sessions.remove(source.id)
+      }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
+    { config },
+  ),
+)
+
+it.live("closing a response body aborts the provider even without a request signal", () =>
+  Effect.gen(function* () {
+    const closed = Promise.withResolvers<void>()
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch(req) {
+            req.signal.addEventListener("abort", () => closed.resolve(), { once: true })
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"first"}}]}\n\n'))
+                },
+                cancel: () => closed.resolve(),
+              }),
+              { headers: { "Content-Type": "text/event-stream" } },
+            )
+          },
+        }),
+      ),
+      (server) => Effect.promise(() => server.stop(true)),
+    )
+    yield* provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const sessions = yield* Session.Service
+          const source = yield* sessions.create()
+          const stream = yield* SideChat.make
+          const events = yield* stream(source.id, input)
+          expect(yield* events.pipe(Stream.take(1), Stream.runCollect)).toEqual([{ type: "delta", text: "first" }])
+          yield* awaitWithTimeout(
+            Effect.promise(() => closed.promise),
+            "upstream request stayed open",
+          )
+          yield* sessions.remove(source.id)
+        }).pipe(Effect.provideService(Soul.directory, path.join(dir, "souls"))),
+      { config: config(`http://127.0.0.1:${server.port}/v1`) },
+    )
+  }),
+)

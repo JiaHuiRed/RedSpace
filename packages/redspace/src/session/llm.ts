@@ -119,6 +119,25 @@ function credentialRedactor(values: unknown[]) {
   return redact
 }
 
+export function modelContentRedactor(
+  credentials: Record<string, Auth.Info>,
+  cfg: Config.Info,
+  providers: Record<string, Provider.Info>,
+) {
+  return credentialRedactor([
+    ...Object.values(credentials).flatMap((credential) => {
+      if (credential.type === "oauth") return [credential.access, credential.refresh]
+      return [credential.type === "api" ? credential.key : credential.token]
+    }),
+    ...Object.values(cfg.provider ?? {}).map((entry) => entry.options?.apiKey),
+    ...Object.values(providers).flatMap((entry) => [
+      entry.key,
+      entry.options.apiKey,
+      ...entry.env.map((name) => process.env[name]),
+    ]),
+  ])
+}
+
 const live: Layer.Layer<
   Service,
   never,
@@ -189,18 +208,7 @@ const live: Layer.Layer<
         flags,
         isWorkflow,
       })
-      const redact = credentialRedactor([
-        ...Object.values(credentials).flatMap((credential) => {
-          if (credential.type === "oauth") return [credential.access, credential.refresh]
-          return [credential.type === "api" ? credential.key : credential.token]
-        }),
-        ...Object.values(cfg.provider ?? {}).map((entry) => entry.options?.apiKey),
-        ...Object.values(providers).flatMap((entry) => [
-          entry.key,
-          entry.options.apiKey,
-          ...entry.env.map((name) => process.env[name]),
-        ]),
-      ])
+      const redact = modelContentRedactor(credentials, cfg, providers)
       const messages = redact(prepared.messages)
       const options = prepared.params.options
       const instructions = redact(options.instructions)

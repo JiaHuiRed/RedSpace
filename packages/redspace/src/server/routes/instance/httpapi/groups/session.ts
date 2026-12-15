@@ -10,6 +10,7 @@ import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionRevert } from "@/session/revert"
 import { SessionBranch } from "@/session/branch"
+import { SideChat } from "@/session/side-chat"
 import { SessionStatus } from "@/session/status"
 import { SessionSummary } from "@/session/summary"
 import { Todo } from "@/session/todo"
@@ -254,6 +255,7 @@ export const SessionPaths = {
   share: `${root}/:sessionID/share`,
   init: `${root}/:sessionID/init`,
   summarize: `${root}/:sessionID/summarize`,
+  sideChat: `${root}/:sessionID/side-chat`,
   prompt: `${root}/:sessionID/message`,
   promptAsync: `${root}/:sessionID/prompt_async`,
   interruptPrompt: `${root}/:sessionID/interrupt_prompt`,
@@ -634,6 +636,20 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.tts",
             summary: "Text to speech",
             description: "Convert text to speech using the configured TTS model.",
+          }),
+        ),
+        HttpApiEndpoint.post("sideChat", SessionPaths.sideChat, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          payload: SideChat.Input,
+          success: Schema.String.pipe(HttpApiSchema.asText({ contentType: "text/event-stream" })),
+          error: InvalidRequestError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.sideChat",
+            summary: "Stream a side chat reply",
+            description:
+              "Ask one question without writing to the source session or running tools. The stream ends with done or error. Do not automatically retry.",
           }),
         ),
         HttpApiEndpoint.post("prompt", SessionPaths.prompt, {

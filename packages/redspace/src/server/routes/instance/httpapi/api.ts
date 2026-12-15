@@ -16,6 +16,7 @@ import { ProviderApi } from "./groups/provider"
 import { PtyApi, PtyConnectApi } from "./groups/pty"
 import { QuestionApi } from "./groups/question"
 import { SessionApi } from "./groups/session"
+import { SideChat } from "@/session/side-chat"
 import { SoulApi } from "./groups/soul"
 import { CompanionApi } from "./groups/companion"
 import { SyncApi } from "./groups/sync"
@@ -67,4 +68,4 @@ export const RedCodeHttpApi = HttpApi.make("redcode")
   .addHttpApi(EventApi)
   .addHttpApi(InstanceHttpApi)
   .addHttpApi(PtyConnectApi)
-  .annotate(HttpApi.AdditionalSchemas, [EventSchema, ...SyncEventSchemas])
+  .annotate(HttpApi.AdditionalSchemas, [EventSchema, ...SyncEventSchemas, SideChat.Event])
