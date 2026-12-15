@@ -17,6 +17,25 @@
 review_after_default: 2027-03-01
 
 patches:
+  - id: default-tool-order
+    file: packages/redspace/src/session/prompt/default.md
+    anchor: 'serialize conflicting writes'
+    intent: 区分并发查询、冲突写入与可能部分生效的重试，定点查询无需委派
+    review_after: 2027-03-01
+    status: >-
+      261215 对照 DSH 5cbf6b8d 的工具与委派指引。RedSpace 的跨文件补丁逐项写入，
+      格式化也可改写同一文件。复核部分失败后的重复写入、已知文件委派和串行化范围。
+
+  - id: deepseek-tool-round
+    file: packages/redspace/src/session/prompt/deepseek.md
+    anchor: 'Send independent reads and searches in one response'
+    intent: DeepSeek 同轮读取独立证据，逐项核对，等待编辑完成再验证
+    review_after: 2027-01-15
+    status: >-
+      261215 根据 Flash-1214 的并行调用特性调整。适用于使用该提示的 DeepSeek 家族，
+      不假定后端并发度。已核对请求装配，未做线上模型 A/B。复核 independent-reads、
+      known-file、failed-check 及部分失败场景，若与公共规则等效或出现退化则删除此条。
+
   - id: default-conversation
     file: packages/redspace/src/session/prompt/conversation.md
     anchor: '# Conversation'
