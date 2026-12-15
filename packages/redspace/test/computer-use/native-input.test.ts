@@ -1,3 +1,4 @@
+import { fixtureEvidence } from "./fixture-evidence"
 import { expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
@@ -184,6 +185,7 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       const before = await driver.observe(id, signal)
       const point = { ...click, width: before.width, height: before.height, x: Number(x), y: Number(y) }
       const evidence = await watch.inspect(point)
+      if (!evidence) await fixtureEvidence(exe, child.pid, id, point.x, point.y)
       expect(evidence?.role).toBe("Button")
       const wrong = before.bounds.split(",")
       wrong[0] = String(Number(wrong[0]) + 1)
@@ -193,6 +195,7 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       const after = await driver.observe(id, signal)
       expect(after.data === before.data).toBe(false)
       const field = await watch.inspect()
+      if (!field) await fixtureEvidence(exe, child.pid, id, point.x, point.y)
       expect(field?.role).toBe("Edit")
       expect(JSON.stringify(field)).not.toContain("LxyR")
       const typeText = (text: string) => watch.dispatch({ kind: "type", text }, after.bounds, field)

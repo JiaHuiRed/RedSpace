@@ -1,3 +1,4 @@
+import { fixtureEvidence } from "./fixture-evidence"
 // Async assert lets Windows service the child pipe before matching a rejection.
 import { rejects } from "node:assert/strict"
 import { describe, expect, test } from "bun:test"
@@ -441,7 +442,9 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       expect(ready).toMatch(/^\d+ \d+ \d+ \d+ \d+$/)
       const [id, x, y, width, height] = String(ready).split(" ").map(Number)
       const watch = await watchWindow(String(id), paused.resolve, lifetime.signal)
-      expect(await watch.inspect({ x, y, width, height })).toMatchObject({ role: "CheckBox", checked: true })
+      const evidence = await watch.inspect({ x, y, width, height })
+      if (!evidence) await fixtureEvidence(exe, child.pid, String(id), x, y)
+      expect(evidence).toMatchObject({ role: "CheckBox", checked: true })
       child.stdin.write("popup\n")
       expect(await paused.promise).toContain("弹窗")
     } finally {
