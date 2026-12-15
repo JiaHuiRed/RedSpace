@@ -39,6 +39,8 @@ import * as RepeatToolReminder from "./repeat-tool-reminder"
 import * as ToolFailureGuard from "./tool-failure-guard"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import { ConfigReasoningStall } from "@/config/reasoning-stall"
+import { computerNames } from "@/computer-use/tools"
+import { ComputerPrivacy } from "./computer-privacy"
 
 const DOOM_LOOP_THRESHOLD = 3
 // 260818 Red reasoning 流级 stall 兜底：模型卡死在纯思考流里永不 finish
@@ -117,6 +119,7 @@ type ToolCall = {
   sessionID: MessageV2.ToolPart["sessionID"]
   done: Deferred.Deferred<void>
   inputEnded: boolean
+  privateInput?: boolean
   // 261021 Red 该 callID 的 part 已经终结（completed/error）后又被复用（中断后迟到的同一事件）：
   // 后续事件只能读、不能再改状态，否则 part 会被推回 running 且永远等不到新的 result。
   sealed?: boolean
@@ -403,6 +406,7 @@ export const layer = Layer.effect(
           messageID: part.messageID,
           sessionID: part.sessionID,
           inputEnded: true,
+          privateInput: ComputerPrivacy.isTyping(part.tool),
           sealed: part.state.status === "completed" || part.state.status === "error",
         }
         return { call: ctx.toolcalls[toolCallID], part }
@@ -467,6 +471,7 @@ export const layer = Layer.effect(
           messageID: part.messageID,
           sessionID: part.sessionID,
           inputEnded: false,
+          privateInput: ComputerPrivacy.isTyping(name),
         }
         return { call: ctx.toolcalls[toolCallID], part }
       })
@@ -512,7 +517,10 @@ export const layer = Layer.effect(
         // 261021 Red 核心签名维度：参数无关字段抖动的同错重试不再重开失败预算（防红线绕过），
         // inputSignature 保留用于诊断与 guardToolCall 的执行前精确拦截。
         const inputSignature = ToolFailureGuard.inputSignature(match.part.tool, match.part.state.input)
-        const text = errorMessage(error)
+        const message = errorMessage(error)
+        const text = ComputerPrivacy.isTyping(match.part.tool) && message !== ToolFailureGuard.BLOCKED
+          ? ComputerPrivacy.typingError
+          : message
         const errorSignature = ToolFailureGuard.signature(text)
         const coreSignature = ToolFailureGuard.coreSignature(match.part.tool, text)
         const blocked = text === ToolFailureGuard.BLOCKED
@@ -530,6 +538,9 @@ export const layer = Layer.effect(
             input: match.part.state.input,
             error: reminder ? `${text}\n\n${reminder}` : text,
             metadata: {
+              ...(computerNames.has(match.part.tool) && match.part.state.metadata?.computer
+                ? { computer: match.part.state.metadata.computer }
+                : {}),
               failureGuard: {
                 inputSignature,
                 coreSignature,
@@ -558,7 +569,7 @@ export const layer = Layer.effect(
 
       // SDK 可先执行 edit、后投递 tool-call；两个入口若各查一次，后者可能把本次写入误判成外部改动。
       const exceedsToolFailureBudget = Effect.fnUntraced(function* (callID: string, name: string, input: unknown) {
-        const signature = ToolFailureGuard.inputSignature(name, input)
+        const signature = ToolFailureGuard.inputSignature(name, ComputerPrivacy.publicInput(name, input))
         const known = budgetChecks.get(callID)
         if (known?.signature === signature) return yield* known.decision
         const key = ToolFailureGuard.target(name, input, ctx.assistantMessage.path.cwd)
@@ -662,6 +673,7 @@ export const layer = Layer.effect(
           messageID: part.messageID,
           sessionID: part.sessionID,
           inputEnded: false,
+          privateInput: ComputerPrivacy.isTyping(input.name),
         }
         return { call: ctx.toolcalls[input.id], part }
       })
@@ -846,7 +858,7 @@ export const layer = Layer.effect(
             // TUI 全程只有一行 "Preparing..."，和卡死分不开）。纯 bus 推送不落库，
             // 完成时 state 切 running 不带 raw，自然清场。
             const call = ctx.toolcalls[value.id]
-            if (!call) return
+            if (!call || call.privateInput || ComputerPrivacy.isTyping(value.name)) return
             const text = value.text ?? ""
             if (!text) return
             call.rawBuffer = (call.rawBuffer ?? "") + text
@@ -873,7 +885,7 @@ export const layer = Layer.effect(
             const toolCall = yield* ensureToolCall(value)
             // 261101 Red 收尾 flush：节流窗口里攒的尾段推出去，客户端预览不缺结尾
             const tail = toolCall.call.rawBuffer
-            if (tail) {
+            if (tail && !toolCall.call.privateInput && !ComputerPrivacy.isTyping(value.name)) {
               yield* session.updatePartDelta({
                 sessionID: toolCall.call.sessionID,
                 messageID: toolCall.call.messageID,
@@ -892,9 +904,10 @@ export const layer = Layer.effect(
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
             const toolCall = yield* ensureToolCall(value)
-            const input = toolInput(value.input, value.name)
-            if (!toolCall.call.inputEnded) {
-            }
+            const args = toolInput(value.input, value.name)
+            const input = toolCall.call.privateInput || ComputerPrivacy.isTyping(value.name)
+              ? ComputerPrivacy.typingInput(args)
+              : args
             yield* updateToolCall(value.id, value.name, (match) => ({
               ...match,
               tool: value.name,
@@ -912,7 +925,7 @@ export const layer = Layer.effect(
             }))
 
             // 260629 Red canary leak check in tool-call arguments.
-            if (Canary.check(JSON.stringify(input), ctx.sessionID)) {
+            if (Canary.check(JSON.stringify(args), ctx.sessionID)) {
               slog.error("canary.leak", { sessionID: ctx.sessionID, source: "tool-call", tool: value.name })
               throw new Error("Session terminated: canary token leaked in tool call input")
             }

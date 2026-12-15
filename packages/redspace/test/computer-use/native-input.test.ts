@@ -75,6 +75,18 @@ test("scroll requires a scrollable ancestor and a single small or large step", (
     expect(() => encodeAction({ ...scroll, delta }, bounds, evidence)).toThrow()
 })
 
+test("dispatch binds optional control state exactly, including zero, false and missing evidence", () => {
+  const item = { ...control, role: "CheckBox", scrollID: "42/9" }
+  for (const scrollPercent of [0, 0.000001, 25.555555, 100]) {
+    expect(encodeAction(scroll, bounds, { ...item, scrollPercent })).toEndWith(`|42/9|${scrollPercent}|| 4 2 5 3 1`)
+  }
+  expect(encodeAction(click, bounds, { ...item, checked: false })).toEndWith("|42/9||0| 4 2 5 3")
+  expect(encodeAction(click, bounds, { ...control, role: "TabItem", selected: true })).toEndWith("||||1 4 2 5 3")
+  expect(() => encodeAction(click, bounds, { ...control, scrollPercent: 30 })).toThrow()
+  for (const scrollPercent of [-1, 100.01, NaN, Infinity, 0.0000009])
+    expect(() => encodeAction(scroll, bounds, { ...item, scrollPercent })).toThrow()
+})
+
 // Windows integration exercise for a dedicated interactive desktop. Only this
 // process's own test fixture is selected. Never select the first discovered window.
 const fixture = String.raw`
@@ -91,7 +103,7 @@ public static class RedSpaceInputFixture {
     Application.EnableVisualStyles();
     var form = new Form { Text = "RedSpace CUA test " + System.Diagnostics.Process.GetCurrentProcess().Id,
       ClientSize = new Size(440, 200), AutoScaleMode = AutoScaleMode.None, BackColor = Color.Beige };
-    var edit = new TextBox { Left = 15, Top = 20, Width = 300, AccessibleName = "Search" };
+    var edit = new TextBox { Left = 15, Top = 20, Width = 300, AccessibleName = "Search", Text = "LxyR" };
     var button = new Button { Left = 40, Top = 80, Width = 150, Height = 50, Text = "Count" };
     form.Controls.Add(edit);
     form.Controls.Add(button);
@@ -99,11 +111,25 @@ public static class RedSpaceInputFixture {
     button.Click += delegate {
       form.BackColor = Color.Aqua;
       edit.Focus();
+      edit.Select(1, 2);
       form.Refresh();
       Console.WriteLine("clicked " + (++clicks));
     };
+    edit.KeyPress += delegate(object sender, KeyPressEventArgs e) {
+      if (edit.Text == "LR\u8d64R" && (e.KeyChar == 'R' || e.KeyChar == '\u8d64')) {
+        e.Handled = true;
+        Console.WriteLine("ignored");
+      }
+      if (e.KeyChar == '!') e.KeyChar = '?';
+      if (e.KeyChar == '#') {
+        e.Handled = true;
+        if (button.Focus()) Console.WriteLine("focus moved");
+      }
+    };
     edit.TextChanged += delegate {
-      if (edit.Text == "R\u8d64") Console.WriteLine("typed");
+      if (edit.Text == "LR\u8d64R") Console.WriteLine("replaced");
+      if (edit.Text == "LR\u8d64ZR") Console.WriteLine("inserted");
+      if (edit.Text == "LR\u8d64Z?R") Console.WriteLine("transformed");
     };
     form.Shown += delegate {
       edit.Focus();
@@ -118,7 +144,7 @@ public static class RedSpaceInputFixture {
 `
 
 test.if(process.platform === "win32" && process.arch === "x64" && process.env.REDSPACE_CUA_WINDOWS_SMOKE === "1")(
-  "native helper observes a real test window and sends only an approved click and Unicode text",
+  "native helper verifies Unicode edits and detects ignored repeats, transformed input and lost focus",
   async () => {
     const cwd = win32.join(process.env.SystemRoot!, "System32")
     const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -163,8 +189,20 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       expect(after.data === before.data).toBe(false)
       const field = await watch.inspect()
       expect(field?.role).toBe("Edit")
-      expect(await watch.dispatch({ kind: "type", text: "R赤" }, after.bounds, field)).toBe(true)
-      expect((await events.next()).value).toBe("typed")
+      expect(JSON.stringify(field)).not.toContain("LxyR")
+      const typeText = (text: string) => watch.dispatch({ kind: "type", text }, after.bounds, field)
+      expect(await typeText("R赤")).toBe("matched")
+      expect((await events.next()).value).toBe("replaced")
+      expect(await typeText("R赤")).toBe("unchanged")
+      expect((await events.next()).value).toBe("ignored")
+      expect((await events.next()).value).toBe("ignored")
+      expect(await typeText("Z")).toBe("matched")
+      expect((await events.next()).value).toBe("inserted")
+      expect(await typeText("!")).toBe(true)
+      expect((await events.next()).value).toBe("transformed")
+      expect(await watch.inspect()).toEqual(field)
+      expect(await typeText("#")).toBe(false)
+      expect((await events.next()).value).toBe("focus moved")
     } finally {
       clearTimeout(timer)
       close()

@@ -1902,10 +1902,12 @@ it.instance(
       const before = yield* send()
       expect(toolDescription(before, "computer_observe")).toBeUndefined()
       const calls: string[] = []
+      const regions: unknown[] = []
       const unbind = bindAccess((sessionID,_,role) => sessionID === chat.id ? {
-        mode: role, valid: () => true,
-        run: async (_, request) => {
-          calls.push(request?.observationID ?? "observe")
+        mode: role, valid: () => true, budget: () => "Images this turn 1/8",
+        run: async (_, request, region) => {
+          if (region) regions.push(region)
+          else calls.push(request?.observationID ?? "observe")
           return {
             output: "Observation frame-1",
             frame: {
@@ -1917,7 +1919,13 @@ it.instance(
       } : undefined)
       yield* Effect.addFinalizer(() => Effect.sync(unbind))
       expect(toolDescription(yield* send(false), "computer_observe")).toBeUndefined()
+      const region = { x: 200, y: 0, width: 800, height: 300 }
+      yield* llm.tool("computer_observe", { region })
+      yield* llm.tool("computer_status", {})
       const plan = yield* send(true,"plan")
+      expect(regions).toEqual([region])
+      expect(JSON.stringify(plan.messages)).toContain("Images this turn 1/8")
+      expect(toolDescription(plan, "computer_observe")).toContain("read-only")
       expect(plan.tools?.map(tool=>tool.function?.name).filter(name=>name?.startsWith("computer_"))).toEqual(["computer_observe","computer_status"])
       yield* llm.tool("computer_observe", {})
       yield* llm.tool("computer_click", { observationID: "frame-1", x: 999, y: 500, purpose: "Test" })
@@ -1932,6 +1940,7 @@ it.instance(
       for(const name of ["computer_type","computer_key","computer_scroll"]) expect(toolDescription(automatic,name)).toBeDefined()
       expect(calls).toEqual(["observe","frame-1","frame-2","frame-3","frame-4"])
       expect(JSON.stringify(active.messages)).toContain("data:image/")
+      expect(JSON.stringify(automatic.messages)).toContain("textLength")
       unbind()
       expect((yield* send()).tools).toEqual(before.tools)
     }),

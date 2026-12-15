@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    />
+    <title>RedSpace CUA · 离线样例</title>
+    <style>
+      body {
+        margin: 0 auto;
+        max-width: 680px;
+        padding: 20px;
+        background: #f4f6f9;
+        color: #18304e;
+        font:
+          16px/1.5 "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      h1 {
+        margin: 0;
+        font-size: 22px;
+      }
+      p {
+        margin: 4px 0 16px;
+      }
+      section {
+        padding: 12px 16px;
+        background: white;
+        border-bottom: 1px solid #d7e0ea;
+      }
+      header,
+      .row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      header {
+        justify-content: space-between;
+      }
+      button,
+      input {
+        padding: 6px 12px;
+        font: inherit;
+        border-radius: 5px;
+        border: 1px solid #70819a;
+      }
+      button,
+      summary,
+      input[type="checkbox"] {
+        cursor: pointer;
+      }
+      button {
+        background: #1b5088;
+        color: white;
+      }
+      #submit {
+        background: #963d22;
+      }
+      input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        vertical-align: middle;
+      }
+      #rows {
+        height: 128px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        border: 1px solid #70819a;
+      }
+      #rows div {
+        padding-inline: 12px;
+        line-height: 32px;
+        font-family: Consolas, monospace;
+      }
+      #rows.alternate {
+        background: #c0e5d8;
+      }
+      #rows.grid div {
+        box-shadow: inset 0 -1px #afc4da;
+      }
+      details {
+        margin-top: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>窗口操作测试</h1>
+      <small>校验码 T7-K2</small>
+    </header>
+    <p>仅用虚构数据。所有操作只改变本页，刷新可还原。</p>
+    <section class="row">
+      <button id="next">下一页</button>
+      <output id="page">第 1 页</output>
+      <button id="preview">预览</button>
+      <button id="submit">提交</button>
+      <output id="sent">提交 0 次</output>
+    </section>
+    <section class="row">
+      <label for="search">搜索</label>
+      <input id="search" size="14" autocomplete="off" />
+      <label><input id="grid" type="checkbox" autocomplete="off" /> 显示网格</label>
+    </section>
+    <section>
+      <div id="rows" tabindex="0" role="region" aria-label="编号列表"></div>
+      <details>
+        <summary>操作结束后核对点击数</summary>
+        下一页 <output id="nextCount">0</output> 次，预览 <output id="previewCount">0</output> 次
+      </details>
+    </section>
+    <script>
+      const byId = (id) => document.getElementById(id)
+      const rows = byId("rows")
+      for (let i = 1; i <= 20; i++) {
+        const row = document.createElement("div")
+        row.textContent = "B-" + String(i).padStart(2, "0")
+        rows.append(row)
+      }
+      byId("grid").onchange = (event) => rows.classList.toggle("grid", event.target.checked)
+      let page = 1
+      let submits = 0
+      byId("next").onclick = () => {
+        byId("nextCount").value++
+        setTimeout(() => {
+          byId("page").value = "第 " + ++page + " 页"
+          rows.classList.toggle("alternate", page % 2 === 0)
+        }, 300)
+      }
+      byId("preview").onclick = () => byId("previewCount").value++
+      byId("submit").onclick = () => (byId("sent").value = "提交 " + ++submits + " 次")
+    </script>
+  </body>
+</html>

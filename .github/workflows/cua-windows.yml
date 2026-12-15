@@ -1,0 +1,36 @@
+name: Computer Use Windows smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - "packages/core/src/computer-use.ts"
+      - "packages/redspace/src/computer-use/**"
+      - "packages/redspace/test/computer-use/**"
+      - "script/test/cua-windows.ps1"
+      - ".github/workflows/cua-windows.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  winforms:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        with:
+          install-dependencies: "false"
+      - name: Install core test dependencies
+        run: bun install --frozen-lockfile --filter redcode --ignore-scripts
+      - name: Run single-window tests on disposable WinForms targets
+        shell: pwsh
+        run: ./script/test/cua-windows.ps1

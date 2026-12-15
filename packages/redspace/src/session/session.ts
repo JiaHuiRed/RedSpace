@@ -30,6 +30,7 @@ import { ProjectTable } from "../project/project.sql"
 import { Storage } from "@/storage/storage"
 import * as Log from "@redcode-ai/core/util/log"
 import { MessageV2 } from "./message-v2"
+import { ComputerPrivacy } from "./computer-privacy"
 import { hasExplicitBranches, materialize, visiblePath } from "./message-tree"
 import { PromptPin } from "./prompt-pin"
 import * as ContextCompaction from "./context-compaction"
@@ -1058,12 +1059,15 @@ export const layer: Layer.Layer<
 
     const updatePart = <T extends MessageV2.Part>(part: T): Effect.Effect<T> =>
       Effect.gen(function* () {
+        // Mask before sync.run: the event log and live subscribers see the
+        // original event, independently of the part table projector.
+        const visible = ComputerPrivacy.publicPart(part)
         yield* sync.run(MessageV2.Event.PartUpdated, {
           sessionID: part.sessionID,
-          part: structuredClone(part),
+          part: structuredClone(visible),
           time: Date.now(),
         })
-        return part
+        return visible
       }).pipe(Effect.withSpan("Session.updatePart"))
 
     const getPart: Interface["getPart"] = Effect.fn("Session.getPart")(function* (input) {

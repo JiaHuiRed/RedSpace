@@ -32,6 +32,7 @@ import { LLMNativeRuntime } from "./llm/native-runtime"
 import { LLMRequestPrep } from "./llm/request"
 import { RequestEvidence } from "./request-evidence"
 import { FlightRecording } from "./flight-recording"
+import { ComputerPrivacy } from "./computer-privacy"
 
 const log = Log.create({ service: "llm" })
 export const OUTPUT_TOKEN_MAX = ProviderTransform.OUTPUT_TOKEN_MAX
@@ -256,7 +257,10 @@ const live: Layer.Layer<
               title: typeof result === "object" ? redact(result?.title) : undefined,
             }
           } catch (e: any) {
-            return { result: "", error: redact(e.message ?? String(e)) }
+            return {
+              result: "",
+              error: ComputerPrivacy.isTyping(toolName) ? ComputerPrivacy.typingError : redact(e.message ?? String(e)),
+            }
           }
         }
 
@@ -283,6 +287,7 @@ const live: Layer.Layer<
               if (evt.properties.requestID === id) void evt.properties.reply
             })
             const toolPatterns = approvalTools.map((t: { name: string; args: string }) => {
+              if (ComputerPrivacy.isTyping(t.name)) return t.name
               try {
                 const parsed = JSON.parse(t.args) as Record<string, unknown>
                 const title = (parsed?.title ?? parsed?.name ?? "") as string
@@ -298,7 +303,11 @@ const live: Layer.Layer<
                 sessionID: SessionID.make(input.sessionID),
                 permission: "workflow_tool_approval",
                 patterns: uniquePatterns,
-                metadata: { tools: approvalTools },
+                metadata: {
+                  tools: approvalTools.map((tool) =>
+                    ComputerPrivacy.isTyping(tool.name) ? { name: tool.name, args: "{}" } : tool,
+                  ),
+                },
                 always: uniquePatterns,
                 ruleset: [],
               }),
@@ -547,6 +556,7 @@ const live: Layer.Layer<
           experimental_telemetry: {
             isEnabled: cfg.experimental?.openTelemetry,
             functionId: "session.llm",
+            ...(prepared.tools.computer_type ? { recordInputs: false, recordOutputs: false } : {}),
           },
         })
       return {

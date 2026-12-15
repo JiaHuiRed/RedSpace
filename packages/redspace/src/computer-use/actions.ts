@@ -112,7 +112,10 @@ export function sameControl(a?: ControlEvidence, b?: ControlEvidence) {
     a.enabled === b.enabled &&
     a.password === b.password &&
     a.focused === b.focused &&
-    a.scrollID === b.scrollID
+    a.scrollID === b.scrollID &&
+    a.scrollPercent === b.scrollPercent &&
+    a.checked === b.checked &&
+    a.selected === b.selected
   )
 }
 

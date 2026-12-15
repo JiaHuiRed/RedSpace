@@ -827,6 +827,7 @@ function VerifiedChildSession(props: VerifiedChildSessionProps) {
                   {(row) => (
                     <SessionMessageContent
                       row={row}
+                      rows={feed.rows}
                       client={props.client}
                       directory={props.child.directory}
                       sessionID={props.child.id}

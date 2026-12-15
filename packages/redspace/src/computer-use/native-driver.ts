@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { win32 } from "node:path"
+import { validComputerRegion, type ComputerRegion } from "@redcode-ai/core/computer-use"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions } from "@/util/media"
 import type { DesktopWindow, Driver, OpenDriver } from "./driver"
@@ -24,6 +25,7 @@ using System.Text;
 
 public static class RedSpaceCapture {
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
   delegate bool Visitor(IntPtr h, IntPtr data);
   [DllImport("user32.dll")] static extern bool EnumWindows(Visitor visit, IntPtr data);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -35,6 +37,9 @@ public static class RedSpaceCapture {
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
   [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect rect);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point point);
+  [DllImport("dwmapi.dll")] static extern int DwmFlush();
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect rect);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder value, int length);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder value, int length);
@@ -65,11 +70,11 @@ public static class RedSpaceCapture {
   }
 
   sealed class Target {
-    public int Width, Height;
+    public int Left, Top, Width, Height;
     public string Identity, Bounds, Row, App;
   }
 
-  static Target Inspect(IntPtr h) {
+  static Target Inspect(IntPtr h, bool capture = false) {
     uint pid, affinity;
     uint thread = GetWindowThreadProcessId(h, out pid);
     if (thread == 0 || pid == 0 || pid == self || pid == ${process.pid} || pid == ${process.ppid}
@@ -80,7 +85,10 @@ public static class RedSpaceCapture {
     if (DwmGetWindowAttribute(h, 14, out hidden, 4) != 0 || hidden != 0) return null;
     int ex = GetWindowLong(h, -20);
     if ((ex & (0x80 | 0x08000000)) != 0) return null;
-    if (GetWindowDisplayAffinity(h, out affinity) ? affinity != 0 : (ex & 0x80000) != 0) return null;
+    if (GetWindowDisplayAffinity(h, out affinity) ? affinity != 0 : (ex & 0x80000) != 0) {
+      if (capture) throw new UnauthorizedAccessException();
+      return null;
+    }
     var cls = new StringBuilder(256);
     if (GetClassName(h, cls, cls.Capacity) <= 0) return null;
     switch (cls.ToString()) {
@@ -106,7 +114,7 @@ public static class RedSpaceCapture {
       var id = unchecked((uint)h.ToInt64());
       var bounds = String.Join(",", r.Left, r.Top, w, height, pid, thread, Encode(title.ToString()));
       return new Target {
-        Width = w, Height = height, Bounds = bounds,
+        Left = r.Left, Top = r.Top, Width = w, Height = height, Bounds = bounds,
         Identity = String.Join(",", id, pid, thread, stamp, Encode(cls.ToString())),
         Row = String.Join(",", id, bounds, stamp, Encode(cls.ToString())),
         App = String.Join(",", pid, stamp, Encode(name))
@@ -133,47 +141,119 @@ public static class RedSpaceCapture {
     return rows.Count == 0 ? kind : kind + "|" + String.Join("|", rows);
   }
 
-  static bool Blank(Bitmap image) {
-    // A protected or GPU-backed window can return success but paint nothing except the frame.
-    var center = image.GetPixel(image.Width / 2, image.Height / 2);
-    int varied = 0;
-    for (int i = 1; i < 32; i++) for (int j = 1; j < 32; j++) {
-      var pixel = image.GetPixel(image.Width * i / 32, image.Height * j / 32);
-      if (Math.Abs(pixel.R - center.R) + Math.Abs(pixel.G - center.G) + Math.Abs(pixel.B - center.B) > 12
-          && ++varied >= 3) return false;
+  static bool Blank(Bitmap image, Rectangle client) {
+    // Title bars and resize borders alone do not establish a successful capture.
+    // A compositor can also paint the toolbar but return a black client underneath.
+    var center = image.GetPixel(client.X + client.Width / 2, client.Y + client.Height / 2);
+    int varied = 0, lit = 0;
+    for (int y = 1; y < 48; y++) for (int x = 1; x < 48; x++) {
+      var pixel = image.GetPixel(client.X + client.Width * x / 48, client.Y + client.Height * y / 48);
+      if (Math.Abs(pixel.R - center.R) + Math.Abs(pixel.G - center.G) + Math.Abs(pixel.B - center.B) > 12)
+        varied++;
+      if (x >= 8 && x < 40 && y >= 12 && y < 40 && (pixel.R > 3 || pixel.G > 3 || pixel.B > 3))
+        lit++;
+      if (varied >= 3 && lit >= 3) return false;
     }
     return true;
   }
 
-  static string Capture(string identity) {
+  static Rectangle Area(Target target, string region) {
+    if (region == null) return new Rectangle(0, 0, target.Width, target.Height);
+    var f = region.Split(',');
+    if (f.Length != 4) throw new FormatException();
+    int x = Int32.Parse(f[0], NumberStyles.None), y = Int32.Parse(f[1], NumberStyles.None);
+    int w = Int32.Parse(f[2], NumberStyles.None), h = Int32.Parse(f[3], NumberStyles.None);
+    if (x >= 1000 || y >= 1000 || w < 1 || h < 1 || w > 1000 - x || h > 1000 - y)
+      throw new FormatException();
+    // Round outwards so a positive sub-pixel selection includes at least one source pixel.
+    return Rectangle.FromLTRB(x * target.Width / 1000, y * target.Height / 1000,
+      ((x + w) * target.Width + 999) / 1000, ((y + h) * target.Height + 999) / 1000);
+  }
+
+  static void Draw(Bitmap source, Bitmap output) {
+    using (var g = Graphics.FromImage(output))
+    using (var attr = new ImageAttributes()) {
+      attr.SetWrapMode(WrapMode.TileFlipXY);
+      g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+      g.PixelOffsetMode = PixelOffsetMode.Half;
+      g.DrawImage(source, new Rectangle(0, 0, output.Width, output.Height),
+        0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attr);
+    }
+  }
+
+  static string Fingerprint(Bitmap image) {
+    // Average the delivered pixels into a small row-major RGB grid for in-memory comparisons.
+    using (var sample = new Bitmap(32, 32, PixelFormat.Format24bppRgb)) {
+      Draw(image, sample);
+      var rgb = new byte[32 * 32 * 3];
+      int i = 0;
+      for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) {
+        var pixel = sample.GetPixel(x, y);
+        rgb[i++] = pixel.R;
+        rgb[i++] = pixel.G;
+        rgb[i++] = pixel.B;
+      }
+      return Convert.ToBase64String(rgb);
+    }
+  }
+
+  static string Frame(Bitmap raw, Rectangle area, Target target) {
+    // Crop the physical window before scaling. Isolate pixels at the crop edges so even the
+    // bilinear filter's sampling footprint cannot include neighbours outside the selection.
+    double scale = Math.Min(1.0, Math.Min(1920.0 / Math.Max(area.Width, area.Height),
+      Math.Sqrt(1200000.0 / (area.Width * area.Height))));
+    int w = Math.Max(1, (int)(area.Width * scale)), h = Math.Max(1, (int)(area.Height * scale));
+    using (var image = new Bitmap(w, h, PixelFormat.Format24bppRgb))
+    using (var bytes = new MemoryStream()) {
+      if (area.Size == raw.Size) Draw(raw, image);
+      else using (var crop = raw.Clone(area, raw.PixelFormat)) Draw(crop, image);
+      image.Save(bytes, ImageFormat.Png);
+      if (bytes.Length > 3932160) return "error";
+      return String.Join("|", "frame", target.Row, String.Join(",", area.X, area.Y, area.Width, area.Height),
+        w, h, Fingerprint(image), Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)));
+    }
+  }
+
+  static bool SameTarget(IntPtr h, Target target) {
+    var now = Inspect(h, true);
+    return now != null && now.Identity == target.Identity && now.Bounds == target.Bounds;
+  }
+
+  static string Capture(string request) {
+    var fields = request.Split(' ');
+    if (fields.Length > 2) return "error";
+    var identity = fields[0];
     var h = new IntPtr(unchecked((int)UInt32.Parse(identity.Split(',')[0])));
-    var target = Inspect(h);
+    var target = Inspect(h, true);
     if (target == null || target.Identity != identity) return "gone";
-    using (var raw = new Bitmap(target.Width, target.Height, PixelFormat.Format24bppRgb)) {
-      using (var canvas = Graphics.FromImage(raw)) {
-        canvas.Clear(Color.Black);
-        IntPtr dc = canvas.GetHdc();
-        try { if (!PrintWindow(h, dc, 2)) return "empty"; }
-        finally { canvas.ReleaseHdc(dc); }
-      }
-      var now = Inspect(h);
-      if (now == null || now.Identity != identity || now.Bounds != target.Bounds) return "gone";
-      // Limit the uncompressed RGB payload too, so even a noisy PNG fits the attachment budget.
-      double scale = Math.Min(1.0, Math.Min(1920.0 / Math.Max(raw.Width, raw.Height),
-        Math.Sqrt(1200000.0 / (raw.Width * raw.Height))));
-      int w = Math.Max(1, (int)(raw.Width * scale)), height = Math.Max(1, (int)(raw.Height * scale));
-      using (var image = new Bitmap(w, height, PixelFormat.Format24bppRgb))
-      using (var bytes = new MemoryStream()) {
-        using (var g = Graphics.FromImage(image)) {
-          g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-          g.DrawImage(raw, new Rectangle(0, 0, w, height), 0, 0, raw.Width, raw.Height, GraphicsUnit.Pixel);
+    var area = Area(target, fields.Length == 2 ? fields[1] : null);
+    Rect client;
+    var origin = new Point();
+    if (!GetClientRect(h, out client) || !ClientToScreen(h, ref origin)) return "unsupported";
+    var body = Rectangle.Intersect(new Rectangle(0, 0, target.Width, target.Height),
+      new Rectangle(origin.X - target.Left, origin.Y - target.Top, client.Right, client.Bottom));
+    if (body.Width < 2 || body.Height < 2) return "unsupported";
+
+    const uint PW_RENDERFULLCONTENT = 2;
+    using (var raw = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppRgb)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt != 0) {
+          // A freshly composed GPU surface may be transiently blank. Wait one DWM present
+          // and retry only the same window API, with the same authorization checks.
+          if (DwmFlush() != 0) return "empty";
+          if (!Unlocked()) return "locked";
+          if (!SameTarget(h, target)) return "gone";
         }
-        if (Blank(image)) return "empty";
-        image.Save(bytes, ImageFormat.Png);
-        if (bytes.Length > 3932160) return "empty";
-        return String.Join("|", "frame", now.Row, w, height,
-          Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)));
+        using (var canvas = Graphics.FromImage(raw)) {
+          canvas.Clear(Color.Black);
+          IntPtr dc = canvas.GetHdc();
+          try { if (!PrintWindow(h, dc, PW_RENDERFULLCONTENT)) return "unsupported"; }
+          finally { canvas.ReleaseHdc(dc); }
+        }
+        if (!SameTarget(h, target)) return "gone";
+        if (!Blank(raw, body)) return Frame(raw, area, target);
       }
+      return "empty";
     }
   }
 
@@ -189,7 +269,8 @@ public static class RedSpaceCapture {
           : request.StartsWith("list ", StringComparison.Ordinal) ? ListWindows(UInt32.Parse(request.Substring(5)))
           : request.StartsWith("observe ", StringComparison.Ordinal) ? Capture(request.Substring(8)) : "error";
         Console.WriteLine(Unlocked() ? reply : "locked");
-      } catch (Exception) { Console.WriteLine("error"); }
+      } catch (UnauthorizedAccessException) { Console.WriteLine("blocked"); }
+        catch (Exception) { Console.WriteLine("error"); }
     }
   }
 }
@@ -200,6 +281,14 @@ public static class RedSpaceCapture {
 const failed = "无法启动 Windows 窗口捕获，请检查 Windows PowerShell 5.1 和设备策略。"
 const unavailable = "窗口已关闭、最小化或发生变化，请重新选择或观察。"
 const invalid = "窗口捕获进程返回了无效数据。"
+const fingerprintLength = 4096 // 32 × 32 RGB samples, Base64 without padding
+
+export class UnsupportedCapture extends Error {
+  constructor() {
+    super("此窗口受保护、不支持后台截图或只返回空白画面，请手动核对。")
+  }
+}
+
 const decimal = /^[1-9][0-9]{0,9}$/
 function uint(value: string) {
   return decimal.test(value) && Number(value) <= 0xffffffff
@@ -262,31 +351,40 @@ function parseList(line: string) {
   return result
 }
 
-function parseFrame(line: string, target: Target) {
+function parseFrame(line: string, target: Target, region?: ComputerRegion) {
   const fields = line.split("|")
-  const [kind, row, w, h, data] = fields
-  if (kind !== "frame" || fields.length !== 5 || !uint(w) || !uint(h) || data.length > MAX_ATTACHMENT_BASE64_BYTES)
+  const [kind, row, area, w, h, fingerprint, data] = fields
+  if (
+    kind !== "frame" ||
+    fields.length !== 7 ||
+    !uint(w) ||
+    !uint(h) ||
+    fingerprint.length !== fingerprintLength ||
+    /[^A-Za-z0-9+/]/.test(fingerprint) ||
+    data.length > MAX_ATTACHMENT_BASE64_BYTES
+  )
     throw new Error(invalid)
   const current = parseWindow(row)
   if (current.identity !== target.identity) throw new Error(unavailable)
+  // Check the source rectangle too. A shifted crop or a scaled full frame can have
+  // the same dimensions as the requested region.
+  const x = region ? Math.floor((region.x * current.width) / 1000) : 0
+  const y = region ? Math.floor((region.y * current.height) / 1000) : 0
+  const sw = region ? Math.ceil(((region.x + region.width) * current.width) / 1000) - x : current.width
+  const sh = region ? Math.ceil(((region.y + region.height) * current.height) / 1000) - y : current.height
+  if (area !== [x, y, sw, sh].join(",")) throw new Error(invalid)
+  const scale = Math.min(1, 1920 / Math.max(sw, sh), Math.sqrt(1_200_000 / (sw * sh)))
   const width = Number(w)
   const height = Number(h)
+  if (width !== Math.max(1, Math.floor(sw * scale)) || height !== Math.max(1, Math.floor(sh * scale)))
+    throw new Error(invalid)
   const bytes = Buffer.from(data, "base64")
   const mime = completeImageMime(bytes)
   if (mime !== "image/png") throw new Error(invalid)
   const size = imageDimensions(bytes, mime)
-  if (
-    !size ||
-    size.animated ||
-    size.width !== width ||
-    size.height !== height ||
-    width > Math.min(current.width, 1920) ||
-    height > Math.min(current.height, 1920) ||
-    width * height > 1_200_000 ||
-    bytes.toString("base64") !== data
-  )
+  if (!size || size.animated || size.width !== width || size.height !== height || bytes.toString("base64") !== data)
     throw new Error(invalid)
-  return { width, height, mime, data, bounds: current.choice.bounds }
+  return { width, height, mime, data, fingerprint, bounds: current.choice.bounds }
 }
 
 /** @internal Spawn is injectable for testing the pipe protocol without a Windows desktop. */
@@ -344,7 +442,11 @@ export async function connectNative(
       if (process !== child) return
       length += chunk.length
       const eol = chunk.indexOf(10)
-      if (!pending || length > MAX_ATTACHMENT_BASE64_BYTES + 8192 || (eol !== -1 && eol !== chunk.length - 1))
+      if (
+        !pending ||
+        length > MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192 ||
+        (eol !== -1 && eol !== chunk.length - 1)
+      )
         return lost(new Error(invalid))
       chunks.push(chunk)
       if (eol === -1) return
@@ -377,7 +479,7 @@ export async function connectNative(
       if (closed) throw new Error("窗口捕获已关闭。")
       if (line === "locked") throw new Error("请先解锁 Windows 并返回交互桌面。")
       if (line === "gone") throw new Error(unavailable)
-      if (line === "empty") throw new Error("此窗口无法返回有效画面，可能受保护或不支持后台截图。")
+      if (line === "empty" || line === "unsupported" || line === "blocked") throw new UnsupportedCapture()
       if (line === "error") throw new Error("Windows 无法读取目标窗口。")
       return line
     } finally {
@@ -412,13 +514,16 @@ export async function connectNative(
       )
       return windows.map((item) => item.choice)
     },
-    async observe(windowID, signal) {
+    async observe(windowID, signal, region) {
       const target = selected ?? windows.find((item) => item.choice.id === windowID)
       if (!target || target.choice.id !== windowID) throw new Error(unavailable)
+      const crop = region === undefined ? undefined : { ...region }
+      if (crop !== undefined && !validComputerRegion(crop)) throw new Error("截图区域超出窗口范围。")
+      const suffix = crop ? " " + [crop.x, crop.y, crop.width, crop.height].join(",") : ""
       selected = target
       apps = []
       windows = []
-      return parseFrame(await request("observe " + target.identity, signal), target)
+      return parseFrame(await request("observe " + target.identity + suffix, signal), target, crop)
     },
     async close() {
       close()

@@ -3,6 +3,8 @@ import fsp from "node:fs/promises"
 import path from "node:path"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
+import { isRecord } from "@/util/record"
+import { ComputerPrivacy } from "./computer-privacy"
 
 // 261029 Red 会话级 prompt 钉住的磁盘延伸：把冷组装定型的工具定义与 MCP guide 落盘，
 // 重启续接时优先恢复，让「重启后重建的前缀」与「未重启时钉住的前缀」逐字节一致。
@@ -101,6 +103,11 @@ export function load(sessionID: string): Pin | undefined {
         delete parsed.messages
       else if (!Object.values(parsed.messages).every((parts) => Array.isArray(parts))) delete parsed.messages
     }
+    if (parsed.messages) {
+      for (const [id, parts] of Object.entries(parsed.messages)) {
+        if (parts.some(isTypingPart)) delete parsed.messages[id]
+      }
+    }
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
     return parsed
@@ -143,8 +150,14 @@ function extractSchema(value: unknown): unknown {
 // Cache only size, not the serialized body. Replacing or dropping a snapshot also drops its cache key.
 const pinnedPartBytes = new WeakMap<unknown[], number>()
 
+// Rebuild these messages from the masked session record. This also prevents
+// old snapshots from restoring unmasked arguments on a cold restart.
+function isTypingPart(value: unknown) {
+  return isRecord(value) && value.type === "tool" && ComputerPrivacy.isTyping(value.tool)
+}
+
 function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySet<string>, stableMessages?: boolean) {
-  const entries = [...messages]
+  const entries = [...messages].filter(([, parts]) => !parts.some(isTypingPart))
   const changed = entries.filter(([id]) => transformed?.has(id))
   const recent = entries.filter(([id]) => !transformed?.has(id)).reverse()
   const kept = new Set<string>()

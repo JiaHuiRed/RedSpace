@@ -6,6 +6,7 @@ import { type streamText } from "ai"
 import { errorMessage } from "@/util/error"
 import { ThinkTagScanner } from "./think-split"
 import { RequestEvidence } from "../request-evidence"
+import { ComputerPrivacy } from "../computer-privacy"
 // 261020 Red 参数解析失败的 tool call 不执行：llm.ts 的 repair 钩子把它改投这个哨兵工具名，
 // 让 AI SDK 停在 NoSuchToolError，而不是拿残参数去真跑工具。原生消息只回
 // 「unavailable tool 'invalid'」并把**整张可用工具表**塞回上下文——原工具名和真正原因全丢，
@@ -19,10 +20,11 @@ export function noteUnparsedToolCall(id: string, tool: string, reason: string) {
   // 只留最近 32 条未消费的记录：tool-error 缺席时不能无限攒。
   const oldest = unparsedCalls.keys().next()
   if (unparsedCalls.size >= 32 && !oldest.done) unparsedCalls.delete(oldest.value)
-  unparsedCalls.set(id, { tool, reason })
+  unparsedCalls.set(id, { tool, reason: ComputerPrivacy.isTyping(tool) ? ComputerPrivacy.typingError : reason })
 }
 
 export function unparsedToolCallMessage(tool: string, reason: string) {
+  if (ComputerPrivacy.isTyping(tool)) return ComputerPrivacy.typingError
   const text = reason.replace(/\s+/g, " ").trim()
   const clipped = text.length > MAX_UNPARSED_REASON ? `${text.slice(0, MAX_UNPARSED_REASON)}…` : text
   const detail = clipped ? ` Reason: ${clipped}` : ""
@@ -360,11 +362,15 @@ export function toLLMEvents(
         } else {
           state.sawRunnableToolCall = true
         }
-        state.toolNames[event.toolCallId] = event.toolName
+        // The repair sentinel never executes. Retain the original typing
+        // identity so malformed input and its error stay private as well.
+        const failed = event.toolName === INVALID_TOOL_CALL && unparsedCalls.get(event.toolCallId)
+        const name = failed && ComputerPrivacy.isTyping(failed.tool) ? failed.tool : event.toolName
+        state.toolNames[event.toolCallId] = name
         return [
           LLMEvent.toolCall({
             id: event.toolCallId,
-            name: event.toolName,
+            name,
             input: event.input,
             providerExecuted: "providerExecuted" in event ? event.providerExecuted : undefined,
             providerMetadata: providerMetadata(event.providerMetadata),
@@ -398,6 +404,9 @@ export function toLLMEvents(
         const name =
           state.toolNames[event.toolCallId] ?? unparsed?.tool ?? ("toolName" in event ? event.toolName : "unknown")
         delete state.toolNames[event.toolCallId]
+        if (unparsed && ComputerPrivacy.isTyping(unparsed.tool)) {
+          return [LLMEvent.toolError({ id: event.toolCallId, name: unparsed.tool, message: ComputerPrivacy.typingError })]
+        }
         return [
           LLMEvent.toolError({
             id: event.toolCallId,

@@ -38,3 +38,55 @@ export type ComputerController = {
   heartbeat: () => void
   stop: () => void
 }
+
+export type ComputerRegion = { x: number; y: number; width: number; height: number }
+export function validComputerRegion(value: unknown): value is ComputerRegion {
+  if (!value || typeof value !== "object") return false
+  const { x, y, width, height } = value as ComputerRegion
+  return (
+    [x, y, width, height].every(Number.isInteger) &&
+    x >= 0 &&
+    y >= 0 &&
+    width > 0 &&
+    height > 0 &&
+    x + width <= 1000 &&
+    y + height <= 1000
+  )
+}
+
+// Attachment IDs here identify observations, never OS handles. No field values,
+// control names, action purpose, image payload or arbitrary platform errors.
+export type ComputerRecord = {
+  version: 1
+  action: "observe" | "click" | "scroll" | "type" | "key"
+  mode: ComputerMode
+  beforeID?: string
+  afterID?: string
+  outcome: "observed" | "changed" | "unchanged" | "verified" | "boundary" | "uncertain" | "blocked" | "cancelled"
+  approval: "auto" | "approved" | "denied" | "none"
+  elapsedMs: number
+  point?: { x: number; y: number }
+  role?: string
+  key?: string
+  textLength?: number
+  delta?: number
+  region?: ComputerRegion
+  reason?:
+    | "protected"
+    | "denied"
+    | "target_changed"
+    | "expired"
+    | "interrupted"
+    | "no_effect"
+    | "unstable"
+    | "edge"
+    | "unverified"
+    | "duplicate"
+    | "capture_failed"
+    | "unsupported"
+    | "budget"
+    | "busy"
+    | "stale"
+  samples: number
+  bytes: number
+}

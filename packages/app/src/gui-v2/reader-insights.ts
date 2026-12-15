@@ -21,6 +21,7 @@ import {
 } from "@/components/session/session-context-metrics"
 import { pathKey } from "@/utils/path-key"
 import type { SessionFeedRow } from "./session-feed"
+import { computerDetail } from "./computer-record"
 
 /**
  * GUI V2 会话指标的唯一数据口径。
@@ -316,7 +317,7 @@ function readerTool(part: ToolPart): ReaderTurnTool | undefined {
   if (part.tool === "question" && part.state.status !== "completed" && part.state.status !== "error") return undefined
   const state = part.state
   // error 状态没有 title 字段；只有 completed/running 的 state 带标题。
-  const title = state.status === "completed" || state.status === "running" ? (state.title?.trim() ?? "") : ""
+  const title = computerDetail(part)?.title ?? (state.status === "completed" || state.status === "running" ? state.title?.trim() : "")
   return {
     id: part.id,
     messageID: part.messageID,

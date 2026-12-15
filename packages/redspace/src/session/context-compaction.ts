@@ -3,6 +3,7 @@ import { and, eq, asc, desc, sql } from "drizzle-orm"
 import * as Database from "@/storage/db"
 import { Token } from "@/util/token"
 import { MessageV2 } from "./message-v2"
+import { ComputerPrivacy } from "./computer-privacy"
 import { MessageTable } from "./session.sql"
 import { MessageID, PartID, type SessionID } from "./schema"
 import { ContextCompactionTable as Table } from "./context-compaction.sql"
@@ -381,7 +382,8 @@ function getBlock(sessionID: SessionID, id: string) {
 }
 
 export function content(message: MessageV2.WithParts): string {
-  return message.parts.flatMap((part) => {
+  return message.parts.flatMap((original) => {
+    const part = ComputerPrivacy.publicPart(original)
     if (part.type === "text" && !part.ignored) return [part.text]
     if (part.type === "reasoning") return [part.text]
     if (part.type === "tool") return [

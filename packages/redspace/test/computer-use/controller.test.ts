@@ -1,3 +1,4 @@
+import { UnsupportedCapture } from "../../src/computer-use/native-driver"
 import { afterEach, expect, test } from "bun:test"
 import type { ComputerHost, ComputerMode, ComputerState } from "@redcode-ai/core/computer-use"
 import { createController } from "../../src/computer-use/controller"
@@ -6,7 +7,9 @@ import type { Driver, Frame } from "../../src/computer-use/driver"
 import type { ControlEvidence, watchWindow } from "../../src/computer-use/window-watch"
 import { bindAccess, computerTools } from "../../src/computer-use/tools"
 
+const fingerprint = (value: number) => Buffer.alloc(3072, value).toString("base64")
 const sample: Frame = {
+  fingerprint: fingerprint(0),
   data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
   width: 2,
   height: 1,
@@ -29,7 +32,8 @@ function rig(
     driver?: Partial<Driver>
     monitor?: typeof watchWindow
     inspect?: () => ControlEvidence | undefined
-    sent?: boolean
+    delay?: (ms: number, signal: AbortSignal) => Promise<void>
+    sent?: boolean | "matched" | "unchanged"
   } = {},
 ) {
   const events: string[] = []
@@ -85,6 +89,7 @@ function rig(
         )
       }),
     () => clock,
+    options.delay ?? (async () => {}),
   )
   cleanup.push(c.stop)
   const command = (type: "pause" | "resume" | "close" | "apps") => c.command({ type, sessionID })
@@ -154,7 +159,16 @@ test("click requires a valid frame, one fresh approval and intervention check, t
   expect(result.frame).toEqual(sample)
   expect(result.output).toContain("dispatched")
   expect(result.output).not.toContain("Private")
-  expect(r.events).toEqual(["observe", expect.stringContaining("Private"), "checked", "click 0,0,2,1 1 0", "observe"])
+  expect(r.events).toEqual([
+    "observe",
+    expect.stringContaining("Private"),
+    "checked",
+    "click 0,0,2,1 1 0",
+    "observe",
+    "observe",
+    "observe",
+    "observe",
+  ])
   await expect(r.access().run(signal, click)).rejects.toThrow("stale")
 })
 
@@ -430,7 +444,8 @@ test("focus changes, unknown destinations, disabled and password controls fail c
 })
 
 test("authorization wall clock and attempt caps survive pauses and mode changes", async () => {
-  const r = rig({ inspect: () => control("返回") })
+  let toggle = false
+  const r = rig({ inspect: () => control("深色模式", "CheckBox", { checked: (toggle = !toggle) }) })
   await r.start("auto")
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 15; j++) r.tick(10000)
@@ -450,3 +465,169 @@ test("authorization wall clock and attempt caps survive pauses and mode changes"
   expect(r.state().phase).toBe("off")
   expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(50)
 }, 15000)
+
+test("delayed navigation samples until stable and only bills the returned image", async () => {
+  let i = 0
+  const delays: number[] = []
+  const r = rig({
+    driver: { observe: async () => ({ ...sample, fingerprint: fingerprint(++i <= 2 ? 0 : 120) }) },
+    inspect: () => control("下一页"),
+    delay: async (ms) => {
+      delays.push(ms)
+      r.tick(ms)
+    },
+  })
+  await r.start()
+  const click = await r.request()
+  const result = await r.access().run(signal, click)
+  expect(delays).toEqual([100, 200, 350])
+  expect(result.record).toMatchObject({
+    version: 1,
+    action: "click",
+    beforeID: click.observationID,
+    approval: "auto",
+    mode: "redmind",
+    elapsedMs: 650,
+    samples: 3,
+    bytes: sample.data.length,
+    outcome: "changed",
+    point: { x: 999, y: 999 },
+    role: "Button",
+  })
+  expect(result.output).toContain("Observation " + result.record?.afterID)
+  expect(result.output).toContain("2/8")
+  expect(r.access().budget?.()).toContain("Local samples 4")
+  expect(r.access().budget?.()).toContain(String(sample.data.length * 2) + "/")
+  expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(1)
+})
+
+test("a moving view provides only a preview and cannot immediately drive input", async () => {
+  let i = 0
+  const r = rig({ driver: { observe: async () => ({ ...sample, fingerprint: fingerprint(i++ * 40) }) } })
+  await r.start()
+  const click = await r.request()
+  const result = await r.access().run(signal, click)
+  expect(result.record).toMatchObject({ approval: "approved", outcome: "uncertain", samples: 4, reason: "unstable" })
+  expect(result.output).toContain("Read-only")
+  await expect(r.access().run(signal, { ...click, observationID: result.record!.afterID! })).rejects.toThrow("stale")
+  expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(1)
+})
+
+test("a repeated uncertain action is blocked even after observing again or rewording the purpose", async () => {
+  const r = rig()
+  await r.start()
+  const first = await r.access().run(signal, await r.request())
+  expect(first.record).toMatchObject({ outcome: "unchanged", reason: "no_effect", samples: 4 })
+  const again = await r.access().run(signal, { ...(await r.request()), purpose: "retry with other words" })
+  expect(again.record).toMatchObject({ outcome: "blocked", reason: "duplicate", samples: 0 })
+  expect(r.state().phase).toBe("paused")
+  expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(1)
+  await r.command("resume")
+  expect((await r.access().run(signal, await r.request())).record?.outcome).toBe("unchanged")
+})
+
+test("HD crops are read only, invalidate the last full view, and stay within the window", async () => {
+  const regions: unknown[] = []
+  const r = rig({
+    driver: {
+      observe: async (_id, _signal, region) => {
+        regions.push(region)
+        return sample
+      },
+    },
+  })
+  await r.start("auto")
+  const click = await r.request()
+  const region = { x: 900, y: 50, width: 100, height: 850 }
+  for (const bad of [
+    { ...region, x: 901 },
+    { ...region, y: -1 },
+    { ...region, width: 0 },
+    { ...region, height: 0.1 },
+  ]) {
+    await expect(r.access().run(signal, undefined, bad)).rejects.toThrow("Invalid crop")
+  }
+  await expect(r.access().run(signal, click, region)).rejects.toThrow("Invalid crop")
+  const crop = await r.access().run(signal, undefined, region)
+  expect(crop.record).toMatchObject({ region, outcome: "observed", approval: "none", samples: 1 })
+  expect(crop.output).toContain("Read-only crop")
+  for (const observationID of [click.observationID, crop.record!.afterID!])
+    await expect(r.access().run(signal, { ...click, observationID })).rejects.toThrow("stale")
+  expect(regions).toEqual([undefined, region])
+  await r.mode("plan")
+  expect((await r.access().run(signal, undefined, region)).frame).toEqual(sample)
+})
+
+test("scroll at the boundary sends nothing and a real scroll in the requested direction is verified", async () => {
+  let scrollPercent = 100
+  const r = rig({
+    inspect: () => control("列表", "List", { scrollID: "1/4", scrollPercent }),
+    delay: async () => {
+      scrollPercent = 0
+    },
+  })
+  await r.start()
+  const scroll = { ...(await r.request()), kind: "scroll" as const, delta: 1 }
+  const edge = await r.access().run(signal, scroll)
+  expect(edge.record).toMatchObject({ outcome: "boundary", reason: "edge", samples: 0, bytes: 0 })
+  expect(r.events).toEqual(["observe"])
+  const moved = await r.access().run(signal, { ...scroll, observationID: (await r.request()).observationID, delta: -1 })
+  expect(moved.record).toMatchObject({ outcome: "verified", approval: "auto", delta: -1 })
+  expect(moved.output).toContain("reached the edge")
+  expect(r.events.filter((x) => x.startsWith("scroll"))).toHaveLength(1)
+})
+
+test("typed text evidence is local and masked, and unknown results never count as confirmed", async () => {
+  for (const sent of ["matched", "unchanged", true] as const) {
+    const r = rig({ inspect: () => control("搜索", "Edit"), sent })
+    await r.start("auto")
+    const text = "sample-private-input"
+    const result = await r
+      .access()
+      .run(signal, { kind: "type", observationID: (await r.request()).observationID, text, purpose: text })
+    expect(result.record).toMatchObject({
+      action: "type",
+      textLength: text.length,
+      outcome: sent === "matched" ? "verified" : sent === true ? "uncertain" : "unchanged",
+    })
+    expect(JSON.stringify(result)).not.toContain(text)
+    expect(JSON.stringify(result.record)).not.toContain("搜索")
+    expect(r.events.filter((x) => x.startsWith("type"))).toHaveLength(1)
+    await r.command("close")
+  }
+})
+
+test("pause between samples, changed bounds and unsupported captures never replay or return a late frame", async () => {
+  for (const scenario of ["pause", "geometry", "blank"]) {
+    let count = 0
+    const r = rig({
+      driver: {
+        observe: async () => {
+          if (++count === 1) return sample
+          if (scenario === "blank") throw new UnsupportedCapture()
+          return scenario === "geometry" ? { ...sample, bounds: "0,1,2,1" } : sample
+        },
+      },
+      delay: async () => {
+        if (scenario === "pause" && count === 2) await r.command("pause")
+      },
+    })
+    await r.start()
+    const click = await r.request()
+    const err = await r
+      .access()
+      .run(signal, click)
+      .catch((e: unknown) => e)
+    expect(err).toMatchObject({
+      record: {
+        outcome: "uncertain",
+        bytes: 0,
+        reason: scenario === "pause" ? "interrupted" : scenario === "geometry" ? "target_changed" : "unsupported",
+      },
+    })
+    expect(count).toBe(2)
+    expect(r.state().phase).toBe("paused")
+    expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(1)
+    await r.command("close")
+  }
+})

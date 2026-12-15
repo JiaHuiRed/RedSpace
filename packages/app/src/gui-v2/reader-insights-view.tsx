@@ -1,3 +1,4 @@
+import { computerDetail } from "./computer-record"
 import { constructionLabel } from "./construction-site"
 import type {
   ContextSnapshot,
@@ -587,9 +588,19 @@ function InsightRow(props: {
 
 function RawMessage(props: { row: SessionFeedRow; index: number }) {
   const [open, setOpen] = createSignal(false)
-  const json = createMemo(() =>
-    open() ? JSON.stringify({ info: props.row.info, parts: props.row.parts }, null, 2) : "",
-  )
+  const json = createMemo(() => {
+    if (!open()) return ""
+    // Older sessions and live events may contain tool arguments or inline screenshots.
+    const parts = props.row.parts.map((part) => {
+      if (part.type !== "tool") return part
+      const record = computerDetail(part)
+      if (!record) return part
+      const { id, type, tool } = part
+      const { title, facts, outcome, reason } = record
+      return { id, type, tool, status: part.state.status, redacted: true, title, facts, outcome, reason }
+    })
+    return JSON.stringify({ info: props.row.info, parts }, null, 2)
+  })
   return (
     <details
       class="reader-raw"

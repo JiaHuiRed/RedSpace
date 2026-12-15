@@ -19,17 +19,29 @@ export function encodeAction(action: NativeAction, bounds: string, evidence: Con
   const runtime = /^-?\d{1,10}(?:\/-?\d{1,10}){0,63}$/
   let control = "none"
   if (evidence) {
-    const { id, role, name, password, enabled, focused, scrollID } = evidence
+    const { id, role, name, password, enabled, focused, scrollID, scrollPercent, checked, selected } = evidence
     if (
       !runtime.test(id) ||
       !/^[A-Z][A-Za-z]{1,40}$/.test(role) ||
       name.length > 512 ||
       password ||
       !enabled ||
-      (scrollID !== undefined && !runtime.test(scrollID))
+      (scrollID !== undefined && !runtime.test(scrollID)) ||
+      (scrollPercent !== undefined &&
+        (!scrollID ||
+          !Number.isFinite(scrollPercent) ||
+          scrollPercent < 0 ||
+          scrollPercent > 100 ||
+          Number(scrollPercent.toFixed(6)) !== scrollPercent)) ||
+      (checked !== undefined && typeof checked !== "boolean") ||
+      (selected !== undefined && typeof selected !== "boolean")
     )
       invalid()
     control = ["control", id, role, Buffer.from(name).toString("base64"), 0, 1, focused ? 1 : 0, scrollID].join("|")
+    if (scrollPercent !== undefined || checked !== undefined || selected !== undefined) {
+      control +=
+        "|" + [scrollPercent, checked === undefined ? "" : +checked, selected === undefined ? "" : +selected].join("|")
+    }
   } else if (action.kind !== "click") invalid()
   const fields = ["send", action.kind, bounds, control]
   if (action.kind === "click" || action.kind === "scroll") {
@@ -99,7 +111,7 @@ export const inputSource = String.raw`
       Inside(child, target, owner) && PostMessageW(child, 0x0202, IntPtr.Zero, lParam);
   }
 
-  static bool Scroll(IntPtr target, uint thread, uint owner, string bounds, string query, string expected, string delta) {
+  static bool Scroll(IntPtr target, uint thread, uint owner, string bounds, string query, string[] control, string delta) {
     ScrollAmount amount;
     switch (delta) {
       case "-2": amount = ScrollAmount.LargeDecrement; break;
@@ -108,9 +120,10 @@ export const inputSource = String.raw`
       case "2": amount = ScrollAmount.LargeIncrement; break;
       default: return false;
     }
-    string id;
-    var item = AtPoint(target, owner, query, out id);
-    if (String.IsNullOrEmpty(id) || id != expected) return false;
+    string id, percent;
+    var item = AtPoint(target, owner, query, out id, out percent);
+    if (String.IsNullOrEmpty(id) || id != control[7] || percent != (control.Length > 8 ? control[8] : "") ||
+        percent == (delta[0] == '-' ? "0" : "100")) return false;
     var root = Id(AutomationElement.FromHandle(target));
     for (int depth = 0; item != null && depth < 32; depth++) {
       if (!Owned(item, target, owner)) return false;
@@ -174,6 +187,59 @@ export const inputSource = String.raw`
     return true;
   }
 
+  // Local, transient evidence only. Unsupported properties must not look like an empty field.
+  static string EditValue(IntPtr target, uint thread, uint owner, IntPtr focus, string id) {
+    try {
+      if (Focus(target, thread, owner) != focus) return null;
+      bool masked;
+      object pattern;
+      var item = Keyboard(focus, target, owner, out masked);
+      if (item == null || masked || Id(item) != id ||
+          Read<ControlType>(item, AutomationElement.ControlTypeProperty) != ControlType.Edit ||
+          !Read<bool>(item, AutomationElement.IsEnabledProperty) || Read<bool>(item, AutomationElement.IsOffscreenProperty) ||
+          !item.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) || ((ValuePattern)pattern).Current.IsReadOnly ||
+          Read<bool>(item, AutomationElement.IsPasswordProperty) || Focus(target, thread, owner) != focus) return null;
+      var value = Read<string>(item, ValuePattern.ValueProperty);
+      return value.Length <= 2048 && !value.Contains("\n") && !value.Contains("\r") ? value : null;
+    } catch (Exception) { return null; }
+  }
+
+  // The only permitted difference is inserting the whole text at one caret or over one selection.
+  static bool MatchesEdit(string before, string after, string text) {
+    int kept = after.Length - text.Length;
+    if (after == before || kept < 0 || kept > before.Length) return false;
+    for (int start = 0; start <= kept; start++) {
+      if (start > 0 && before[start - 1] != after[start - 1]) break;
+      int suffix = kept - start;
+      if (String.CompareOrdinal(after, start, text, 0, text.Length) == 0 &&
+          String.CompareOrdinal(after, start + text.Length, before, before.Length - suffix, suffix) == 0) return true;
+    }
+    return false;
+  }
+
+  static string TypeAndVerify(IntPtr target, uint thread, uint owner, IntPtr focus, string bounds, string proof,
+                              string[] control, string text) {
+    var before = control[2] == "Edit" ? EditValue(target, thread, owner, focus, control[1]) : null;
+    if (Inspect("focus", target, thread, owner) != proof || !SameWindow(target, thread, owner, bounds) ||
+        !TypeText(target, thread, owner, focus, text, proof)) return "rejected";
+
+    // WM_CHAR is asynchronous. Only re-read the same control, never post the text again.
+    string previous = null;
+    bool changed = false;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      System.Threading.Thread.Sleep(30 << attempt);
+      if (!SameWindow(target, thread, owner, bounds)) return "rejected";
+      var after = before == null ? null : EditValue(target, thread, owner, focus, control[1]);
+      if (Inspect("focus", target, thread, owner) != proof || Focus(target, thread, owner) != focus ||
+          !SameWindow(target, thread, owner, bounds)) return "rejected";
+      if (after == null) return "sent";
+      if (after == previous && MatchesEdit(before, after, text)) return "matched";
+      changed |= after != before;
+      previous = after;
+    }
+    return changed ? "sent" : "unchanged";
+  }
+
   static string Dispatch(string command, IntPtr target, uint thread, uint owner) {
     try {
       var fields = command.Split(' ');
@@ -193,13 +259,12 @@ export const inputSource = String.raw`
       bool sent;
       switch (kind) {
         case "click": sent = Click(target, thread, owner, bounds, query); break;
-        case "scroll": sent = Scroll(target, thread, owner, bounds, query, control[7], fields[8]); break;
+        case "scroll": sent = Scroll(target, thread, owner, bounds, query, control, fields[8]); break;
         case "key": sent = Key(focus, target, owner, fields[4]); break;
         case "type":
           if (control[2] != "Edit" && control[2] != "Document") return "rejected";
           var text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[4]));
-          sent = TypeText(target, thread, owner, focus, text, proof);
-          break;
+          return TypeAndVerify(target, thread, owner, focus, bounds, proof, control, text);
         default: return "rejected";
       }
       return sent ? "sent" : "rejected";

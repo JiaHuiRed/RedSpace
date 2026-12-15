@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
+import { win32 } from "node:path"
+import { createInterface } from "node:readline"
 import { monitorWindow, watchWindow } from "../../src/computer-use/window-watch"
 
 // Exercise the actual pipe protocol, polling, failure and teardown with a local process.
@@ -49,10 +51,34 @@ describe("single-window intervention watcher", () => {
     }
   })
 
-  test("an observation response cannot confirm a dispatched action", async () => {
+  test("only type accepts verified input results, keeping unknown and rejected distinct", async () => {
+    const proof = "control|42/90|Edit||0|1|1|"
+    const command = "send type " + bounds + " " + proof + " QQ=="
+    const child = observer(
+      "ok",
+      ["focus", proof],
+      [command, "matched"],
+      [command, "unchanged"],
+      [command, "sent"],
+      [command, "rejected"],
+    )
+    const watch = await monitorWindow(child, "123", () => {}, new AbortController().signal)
+    try {
+      const edit = await watch.inspect()
+      const type = () => watch.dispatch({ kind: "type", text: "A" }, bounds, edit)
+      expect(await type()).toBe("matched")
+      expect(await type()).toBe("unchanged")
+      expect(await type()).toBe(true)
+      expect(await type()).toBe(false)
+    } finally {
+      watch()
+    }
+  })
+
+  test.each(["ok", "matched", "unchanged"])("a click cannot accept an unrelated response %s", async (reply) => {
     const paused: string[] = []
     const watch = await monitorWindow(
-      observer("ok", [send, "ok"]),
+      observer("ok", [send, reply]),
       "123",
       (s) => paused.push(s),
       new AbortController().signal,
@@ -98,6 +124,50 @@ describe("single-window intervention watcher", () => {
     }
   })
 
+  test("state evidence round trips in the exact control proof including zero and false", async () => {
+    const point = "point 2 4 100 100"
+    const proof = "control|42/9|CheckBox||0|1|0|42/-25|0|0|"
+    const child = observer(
+      "ok",
+      [point, proof],
+      ["send click " + bounds + " " + proof + " 2 4 100 100", "sent"],
+      [point, "control|42/9|CheckBox||0|1|0|42/-25|12.000001|1|"],
+      [point, "control|42/12|TabItem||0|1|0|42/-25|100||0"],
+      ["focus", "control|42/12|TabItem||0|1|1||||1"],
+    )
+    const watch = await monitorWindow(child, "123", () => {}, new AbortController().signal)
+    try {
+      const before = await watch.inspect(action)
+      expect(before).toMatchObject({ scrollID: "42/-25", scrollPercent: 0, checked: false })
+      expect(before?.selected).toBeUndefined()
+      expect(await watch.dispatch(action, bounds, before)).toBe(true)
+      expect(await watch.inspect(action)).toMatchObject({ scrollPercent: 12.000001, checked: true })
+      expect(await watch.inspect(action)).toMatchObject({ scrollPercent: 100, selected: false })
+      expect(await watch.inspect()).toMatchObject({ selected: true })
+    } finally {
+      watch()
+    }
+  })
+
+  test.each(["|20||", "42|101||", "42|-1||", "42|NaN||", "42|1e1||", "42|0.0000001||", "42||2|", "42|||yes", "42|1|0"])(
+    "invalid control state pauses the watcher %s",
+    async (state) => {
+      const paused: string[] = []
+      const watch = await monitorWindow(
+        observer("ok", ["point 2 4 100 100", "control|42/9|TabItem||0|1|0|" + state]),
+        "123",
+        (s) => paused.push(s),
+        new AbortController().signal,
+      )
+      try {
+        await expect(watch.inspect(action)).rejects.toThrow("监视失效")
+        expect(paused).toHaveLength(1)
+      } finally {
+        watch()
+      }
+    },
+  )
+
   test("focus requests never borrow an earlier answer and password fields carry no label", async () => {
     const child = observer(
       "ok",
@@ -132,8 +202,10 @@ describe("single-window intervention watcher", () => {
 
   for (const invalid of [
     "ok",
+    "control",
     "control|42/2|Edit||0|1|0|",
     "control|42/2|Edit|YWJj|1|1|1|",
+    "control|42/2|Edit||1|1|1|||0|",
     "control|42/2147483648|Edit||0|1|1|",
     "control|42/2|Edit||0|1|1|invalid",
   ]) {
@@ -164,6 +236,23 @@ describe("single-window intervention watcher", () => {
     try {
       await expect(watch.inspect({ x: 1, y: 2, width: 3, height: 4 })).rejects.toThrow("用户正在操作")
       await expect(watch.check()).rejects.toThrow("用户正在操作")
+    } finally {
+      watch()
+    }
+  })
+
+  test("a blocked window overrides dispatch results and cancels subsequent checks", async () => {
+    const paused: string[] = []
+    const watch = await monitorWindow(
+      observer("ok", [send, "blocked"]),
+      "123",
+      (reason) => paused.push(reason),
+      new AbortController().signal,
+    )
+    try {
+      await expect(watch.dispatch(action, bounds, undefined)).rejects.toThrow("弹窗")
+      await expect(watch.check()).rejects.toThrow("弹窗")
+      expect(paused).toHaveLength(1)
     } finally {
       watch()
     }
@@ -277,3 +366,75 @@ describe("single-window intervention watcher", () => {
     expect(child.killed).toBe(true)
   })
 })
+
+// The fixture creates the only two windows involved. The popup leaves its owner enabled.
+const popupFixture = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -ReferencedAssemblies 'System.dll','System.Drawing.dll','System.Windows.Forms.dll' -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Threading;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+public static class RedSpacePopupFixture {
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  sealed class Popup : Form { protected override bool ShowWithoutActivation { get { return true; } } }
+  public static void Run() {
+    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
+    Application.EnableVisualStyles();
+    var form = new Form { Text = "RedSpace watcher fixture", AutoScaleMode = AutoScaleMode.None };
+    var box = new CheckBox { Left = 20, Top = 20, Text = "Show grid", Checked = true };
+    form.Controls.Add(box);
+    form.Shown += delegate {
+      var p = box.PointToScreen(new Point(6, box.Height / 2));
+      Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top, form.Width, form.Height));
+      var thread = new Thread(new ThreadStart(delegate {
+        if (Console.ReadLine() != "popup") return;
+        form.BeginInvoke(new Action(delegate { new Popup { Text = "Owned popup" }.Show(form); }));
+      }));
+      thread.IsBackground = true;
+      thread.Start();
+    };
+    Application.Run(form);
+  }
+}
+'@
+[RedSpacePopupFixture]::Run()
+`
+
+test.if(process.platform === "win32" && process.arch === "x64" && process.env.REDSPACE_CUA_WINDOWS_SMOKE === "1")(
+  "Windows watcher reads check state and pauses on a visible owned popup",
+  async () => {
+    const cwd = win32.join(process.env.SystemRoot!, "System32")
+    const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
+    const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", popupFixture], {
+      cwd,
+      windowsHide: true,
+      timeout: 35_000,
+    })
+    const lifetime = new AbortController()
+    const paused = Promise.withResolvers<string>()
+    const close = () => {
+      lifetime.abort()
+      paused.resolve("fixture stopped")
+    }
+    child.on("error", close)
+    child.on("exit", close)
+    child.stderr.resume()
+    const lines = createInterface({ input: child.stdout })
+    try {
+      const ready = (await lines[Symbol.asyncIterator]().next()).value
+      expect(ready).toMatch(/^\d+ \d+ \d+ \d+ \d+$/)
+      const [id, x, y, width, height] = String(ready).split(" ").map(Number)
+      const watch = await watchWindow(String(id), paused.resolve, lifetime.signal)
+      expect(await watch.inspect({ x, y, width, height })).toMatchObject({ role: "CheckBox", checked: true })
+      child.stdin.write("popup\n")
+      expect(await paused.promise).toContain("弹窗")
+    } finally {
+      close()
+      lines.close()
+      child.kill()
+    }
+  },
+  45_000,
+)

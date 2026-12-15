@@ -195,3 +195,64 @@ button.gui-v2-byline-avatar {
     transition: none;
   }
 }
+
+.session-content-image-frame {
+  position: relative;
+  display: block;
+  max-width: 100%;
+}
+
+.computer-history {
+  display: grid;
+  gap: 4px;
+  padding-block: 3px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.computer-history strong,
+.computer-history [data-slot="computer-outcome"] {
+  color: var(--v2-text-text-base);
+}
+
+.computer-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-block: 3px;
+  font-size: var(--v2-type-meta);
+}
+
+.computer-history-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+  padding: 0 6px 6px;
+}
+
+.computer-history-images .session-reader-file {
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+}
+
+.computer-history-images .session-reader-file-name {
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+/* Anchor the target to the rendered image even for small or tall thumbnails. */
+.computer-history-images [data-slot="computer-target"] {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 14px;
+  height: 14px;
+  border: 3px solid #dc143c;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px white, inset 0 0 0 1px white, 0 1px 5px #0009;
+  pointer-events: none;
+}

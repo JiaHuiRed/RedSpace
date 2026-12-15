@@ -2579,6 +2579,7 @@ export function SessionReader(props: SessionReaderProps) {
                           <div class="session-reader-window-item" ref={(el) => rowWindow.bind(el, row.info.id)}>
                             <SessionMessageContent
                               row={row}
+                              rows={feed.rows}
                               client={props.client}
                               directory={props.directory}
                               sessionID={liveSessionID!}

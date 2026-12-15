@@ -5,6 +5,7 @@ import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
+import { computerDetail, computerFrame, previousComputerPart } from "./computer-record"
 import { messageFileTarget } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-inspector"
 import { setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
@@ -711,4 +712,178 @@ test("the live assistant row streams text updates and an error-only row keeps th
   } finally {
     failed.dispose()
   }
+})
+
+function desktopTool(tool: string, id: string, record: Record<string, unknown>): ToolPart {
+  const part = imageTool("msg_desktop", id)
+  if (part.state.status !== "completed") throw new Error("expected image tool")
+  return {
+    ...part,
+    tool: "computer_" + tool,
+    state: {
+      ...part.state,
+      input: { text: "private-input", purpose: "private-purpose" },
+      title: "private-title",
+      output: "private-output",
+      metadata: {
+        computer: { version: 1, action: tool, mode: "redmind", elapsedMs: 285, samples: 3, bytes: 2048, ...record },
+      },
+    },
+  }
+}
+
+test("desktop records resolve the matching prior image, mark only it, and release both previews on close", async () => {
+  const before = desktopTool("observe", "prt_observation", { afterID: "original" })
+  const other = desktopTool("observe", "prt_other", { afterID: "other" })
+  const click = desktopTool("click", "prt_action", {
+    beforeID: "original",
+    afterID: "new",
+    outcome: "changed",
+    approval: "approved",
+    role: "Button",
+    point: { x: 333, y: 999 },
+  })
+  const reads: { partID: string; variant?: string }[] = []
+  const client = {
+    session: {
+      toolAttachment: async (params: (typeof reads)[number]) => {
+        reads.push(params)
+        return { data: new Blob(["preview"], { type: "image/png" }) }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_desktop", "assistant"), [before, other, click]), client)
+  const urls = stubObjectUrls()
+  try {
+    view.root.querySelector<HTMLButtonElement>('[data-action="toggle-tool-group"]')!.click()
+    const card = view.root.querySelector<HTMLElement>('[data-part-id="prt_action"]')!
+    card.querySelector<HTMLButtonElement>(".session-reader-toggle")!.click()
+    expect(card.textContent).toContain("Click · (333, 999) / 999 · Button")
+    expect(card.textContent).toContain("RedMind · Approved by user · 285 ms · 3 samples · 2.0 KiB Base64")
+    expect(card.textContent).toContain("Screen changed, effect unconfirmed")
+    expect(view.root.innerHTML).not.toContain("private-")
+    expect(reads).toHaveLength(0)
+    expect(card.querySelectorAll('[data-slot="file"]')).toHaveLength(0)
+    const toggle = card.querySelector<HTMLButtonElement>('[data-action="computer-screenshots"]')!
+    toggle.click()
+    await waitFor(() => card.querySelectorAll("img").length === 2, "before and after")
+    expect(reads.map((read) => [read.partID, read.variant])).toEqual([
+      ["prt_observation", "thumbnail"],
+      ["prt_action", "thumbnail"],
+    ])
+    expect(Array.from(card.querySelectorAll("img"), (img) => img.alt)).toEqual(["Before", "After"])
+    const markers = card.querySelectorAll<HTMLElement>('[data-slot="computer-target"]')
+    expect(markers.length).toBe(1)
+    expect(markers[0]!.parentElement!.querySelector("img")?.alt).toBe("Before")
+    expect(parseFloat(markers[0]!.style.left)).toBeCloseTo(100 / 3)
+    expect(markers[0]!.style.top).toBe("100%")
+    toggle.click()
+    expect(card.querySelectorAll("img").length).toBe(0)
+    expect(urls.revoked.sort()).toEqual(urls.created.sort())
+  } finally {
+    view.dispose()
+    urls.restore()
+  }
+})
+
+test("desktop history never shows raw typed text, titles, errors or unexpected record strings", () => {
+  const typed = desktopTool("type", "prt_private", {
+    outcome: "blocked",
+    approval: "denied",
+    reason: "denied",
+    textLength: 13,
+    role: "private-role",
+  })
+  const view = mount(row(base("msg_desktop", "assistant"), [typed]))
+  try {
+    expandTool(view.root)
+    expect(view.root.textContent).toContain("13 characters hidden")
+    expect(view.root.textContent).toContain("Denied by user")
+    expect(view.root.textContent).toContain("Action blocked")
+    expect(view.root.innerHTML).not.toContain("private-")
+    const states: ToolPart["state"][] = [
+      { status: "pending", input: {}, raw: "private-arguments" },
+      { status: "running", input: { text: "private-input" }, title: "private-title", time: { start: 1 } },
+      {
+        status: "error",
+        input: { textLength: 9 },
+        error: "private-error",
+        time: { start: 1, end: 2 },
+        metadata: { computer: { version: 1, action: "type", reason: "private-reason", outcome: "cancelled" } },
+      },
+    ]
+    for (const state of states) {
+      const tool = state.status === "pending" ? "COMPUTER_TYPE" : "computer_type"
+      view.setRow(row(base("msg_desktop", "assistant"), [{ ...typed, tool, state }]))
+      if (!view.root.querySelector('[data-slot="computer-record"]')) expandTool(view.root)
+      expect(view.root.querySelector('[data-slot="computer-record"]')).not.toBeNull()
+      expect(view.root.innerHTML).not.toContain("private-")
+    }
+    expect(view.root.textContent).toContain("9 characters hidden")
+    expect(view.root.textContent).toContain("Action interrupted")
+    expect(view.root.textContent).toContain("Screenshot unavailable")
+    expect(view.root.querySelector('[data-action="computer-screenshots"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("desktop history leaves unavailable or untrusted frames empty and keeps the other image on demand", async () => {
+  const command = desktopTool("scroll", "prt_scroll", {
+    beforeID: "paged-out",
+    delta: -2,
+    outcome: "boundary",
+    reason: "edge",
+    approval: "auto",
+  })
+  let reads = 0
+  const client = {
+    session: {
+      toolAttachment: async () => {
+        reads++
+        return { data: undefined }
+      },
+    },
+  } as unknown as OpencodeClient
+  const view = mount(row(base("msg_desktop", "assistant"), [command]), client)
+  try {
+    expandTool(view.root)
+    expect(view.root.textContent).toContain("Scroll · ↑ 2")
+    expect(view.root.textContent).toContain("Scroll limit reached")
+    view.root.querySelector<HTMLButtonElement>('[data-action="computer-screenshots"]')!.click()
+    await waitFor(() => !!view.root.querySelector(".session-content-attachment-error"), "preview error")
+    expect(reads).toBe(1)
+    expect(view.root.textContent).toContain("Before · Screenshot unavailable")
+    expect(view.root.textContent).toContain("Preview unavailable")
+    const observed = desktopTool("observe", "prt_protected", {
+      region: { x: 2, y: 1, width: 120, height: 340 },
+      outcome: "observed",
+    })
+    if (observed.state.status !== "completed") throw new Error("expected screenshot")
+    observed.state.attachments![0]!.metadata = { trust: "untrusted" }
+    view.setRow(row(base("msg_desktop", "assistant"), [observed]))
+    expandTool(view.root)
+    expect(view.root.textContent).toContain("Read-only region")
+    expect(view.root.textContent).toContain("Screenshot unavailable")
+    expect(view.root.querySelector('[data-action="computer-screenshots"]')).toBeNull()
+    expect(reads).toBe(1)
+  } finally {
+    view.dispose()
+  }
+})
+
+test("desktop replay rejects later, unrelated and cross-session references and never embeds live image bytes", () => {
+  const step = desktopTool("key", "prt_key", { key: "Enter", beforeID: "frame", approval: "approved" })
+  const observed = desktopTool("observe", "prt_image", { afterID: "frame" })
+  const other = { ...observed, sessionID: "other" }
+  const ordinary = { ...observed, tool: "read" }
+  const items = [row(base("msg_desktop", "assistant"), [other, ordinary, step, observed])]
+  expect(previousComputerPart(items, step, "frame")).toBeUndefined()
+  expect(computerDetail(step)?.title).toContain("Press key · Enter")
+  expect(computerDetail(desktopTool("key", "prt_invalid", { key: "secret" }))?.title).toBe("Press key")
+  const live = imageTool("msg_live", "prt_live", "data:image/png;base64,AAAA")
+  const reference = computerFrame(live)
+  expect(reference?.url).toBe("redcode-attachment:0")
+  if (live.state.status !== "completed") throw new Error("expected screenshot")
+  expect(live.state.attachments?.[0]?.url).toBe("data:image/png;base64,AAAA")
 })

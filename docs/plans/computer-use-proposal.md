@@ -1,6 +1,6 @@
 # RedCode Computer Use 方案
 
-历史提案。Windows 11 x64 本地桌面已完成 [0.3 原生电脑操作](../notes/implemented/feature/2026-12-15-computer-use-03.md)，复用 Plan、RedMind、Auto。以下保留早期方案，MCP 路线已由 Windows 原生实现取代。
+历史提案。Windows 11 x64 本地桌面版的 [0.4 结果验证与回看](../notes/implemented/feature/2026-12-15-computer-use-04.md) 沿用 [0.3 原生电脑操作](../notes/implemented/feature/2026-12-15-computer-use-03.md)，复用 Plan、RedMind、Auto。以下保留早期方案，MCP 路线已由 Windows 原生实现取代。
 
 外部审计意见已合并（原始 review 为维护者本机的外部文件，未随仓库分发）。
 

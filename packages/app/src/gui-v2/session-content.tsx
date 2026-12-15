@@ -15,10 +15,11 @@ import type {
 import { Markdown } from "@redcode-ai/ui/markdown"
 import { Avatar } from "@redcode-ai/ui/avatar"
 import { ToolGlyph } from "@redcode-ai/ui/tool-glyph"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, useContext } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import { WorkspaceInspector } from "./workspace-split"
+import { computerDetail, computerFrame, previousComputerPart, screenLabels } from "./computer-record"
 import { childSessionID } from "./child-session-id"
 import { toolHtmlPreviewTargets } from "./html-preview-path"
 import { messageFileTarget } from "./deliverable-preview-target"
@@ -334,8 +335,9 @@ function AttachmentReference(props: {
   directory: string
   sessionID: string
   tool?: ToolAttachment
+  screen?: { label: string; target?: { x: number; y: number } }
 }) {
-  const label = () => props.file.filename?.trim() || t("reader.file")
+  const label = () => props.screen?.label || props.file.filename?.trim() || t("reader.file")
   const mime = () => props.file.mime === DOCUMENT_REFERENCE_MIME
     ? documentReferenceKind(props.file.filename ?? "") === "xlsx" ? "XLSX" : "Markdown"
     : props.file.mime?.trim() || ""
@@ -364,6 +366,11 @@ function AttachmentReference(props: {
   onCleanup(() => {
     disposed = true
     close()
+  })
+
+  // A pair is mounted only once the user explicitly opens the screenshots.
+  onMount(() => {
+    if (props.screen && available()) void load(false)
   })
 
   async function toggle() {
@@ -420,10 +427,13 @@ function AttachmentReference(props: {
     <span class="session-content-attachment" data-slot="file" data-v2-tooltip={mime() ? `${label()} · ${mime()}` : label()}>
       <span class="session-reader-file">
         <span class="session-reader-file-name">{label()}</span>
-        <Show when={mime()}>
+        <Show when={!props.screen && mime()}>
           <span class="session-reader-file-mime">{mime()}</span>
         </Show>
-        <Show when={available()}>
+        <Show when={props.screen && state() === "loading"}>
+          <span role="status">{text("previewLoading")}</span>
+        </Show>
+        <Show when={available() && (!props.screen || state() === "failed")}>
           <button
             type="button"
             class="session-content-attachment-toggle"
@@ -458,15 +468,30 @@ function AttachmentReference(props: {
       </Show>
       <Show when={src()}>
         {(url) => (
-          <img
-            class="session-content-attachment-image"
-            data-slot="attachment-preview"
-            src={url()}
-            alt={label()}
-            loading="lazy"
-            decoding="async"
-            referrerpolicy="no-referrer"
-          />
+          <span class="session-content-image-frame">
+            <img
+              class="session-content-attachment-image"
+              data-slot="attachment-preview"
+              src={url()}
+              alt={label()}
+              loading="lazy"
+              decoding="async"
+              referrerpolicy="no-referrer"
+              onError={() => {
+                close()
+                setState("failed")
+              }}
+            />
+            <Show when={props.screen?.target}>
+              {(point) => (
+                <span
+                  data-slot="computer-target"
+                  aria-hidden="true"
+                  style={{ left: (point().x / 999) * 100 + "%", top: (point().y / 999) * 100 + "%" }}
+                />
+              )}
+            </Show>
+          </span>
         )}
       </Show>
     </span>
@@ -486,7 +511,66 @@ function foldState(view: SessionViewState | undefined, partID: string, fallback:
   return { open, setOpen, toggle }
 }
 
+function ComputerHistory(props: {
+  part: ToolPart
+  detail: NonNullable<ReturnType<typeof computerDetail>>
+  rows: readonly SessionFeedRow[]
+  client: OpencodeClient
+  directory: string
+  sessionID: string
+}) {
+  const [visible, setVisible] = createSignal(false)
+  const before = createMemo(() => previousComputerPart(props.rows, props.part, props.detail.beforeID))
+  const frame = (part: ToolPart | undefined, label: string, mark = false) => (
+    <Show when={part && computerFrame(part)} keyed fallback={<span>{label} · {screenLabels.missing}</span>}>
+      {(file) => (
+        <AttachmentReference
+          file={file}
+          screen={{ label, target: mark ? props.detail.target : undefined }}
+          client={props.client}
+          directory={props.directory}
+          sessionID={props.sessionID}
+          tool={{ messageID: part!.messageID, partID: part!.id, index: 0 }}
+        />
+      )}
+    </Show>
+  )
+
+  return (
+    <div class="computer-history" data-slot="computer-record">
+      <strong>{props.detail.title}</strong>
+      <span>{props.detail.facts}</span>
+      <Show when={props.detail.outcome}>
+        <span data-slot="computer-outcome">{[props.detail.outcome, props.detail.reason].filter(Boolean).join(" · ")}</span>
+      </Show>
+      <Show when={props.detail.done}>
+        <Show when={computerFrame(props.part) || computerFrame(before())} fallback={<span>{screenLabels.missing}</span>}>
+          <div class="computer-history-controls">
+            <button
+              type="button"
+              class="gui-v2-tool-open"
+              data-action="computer-screenshots"
+              aria-expanded={visible()}
+              onClick={() => setVisible((value) => !value)}
+            >
+              {visible() ? screenLabels.hide : screenLabels.show}
+            </button>
+            {screenLabels.privacy}
+          </div>
+          <Show when={visible()}>
+            <div class="computer-history-images">
+              <Show when={!props.detail.observe}>{frame(before(), screenLabels.before, true)}</Show>
+              {frame(props.part, props.detail.observe ? screenLabels.observed : screenLabels.after)}
+            </div>
+          </Show>
+        </Show>
+      </Show>
+    </div>
+  )
+}
+
 function ToolFold(props: {
+  rows: readonly SessionFeedRow[]
   part: ToolPart
   client: OpencodeClient
   directory: string
@@ -512,12 +596,16 @@ function ToolFold(props: {
 
   const state = () => props.part.state
   const status = () => state().status
+  const computer = createMemo(() => computerDetail(props.part))
   const title = () => {
+    const detail = computer()
+    if (detail) return open() ? "" : detail.outcome ?? detail.title
     const current = state()
     if (current.status === "completed" || current.status === "running") return current.title?.trim() || ""
     return ""
   }
   const attachments = createMemo(() => {
+    if (computer()) return []
     const current = state()
     return current.status === "completed" ? (current.attachments ?? []) : []
   })
@@ -529,6 +617,7 @@ function ToolFold(props: {
     return typeof value === "string" ? value : undefined
   }
   const input = () => {
+    if (computer()) return
     const current = state()
     if (current.status === "pending") return current.raw.trim()
     const values = command() === undefined
@@ -537,6 +626,7 @@ function ToolFold(props: {
     return Object.keys(values).length ? JSON.stringify(values, null, 2) : ""
   }
   const output = () => {
+    if (computer()) return
     const current = state()
     if (current.status === "completed") return current.output
     if (current.status === "error") return current.error
@@ -630,6 +720,18 @@ function ToolFold(props: {
       </Show>
       <Show when={open()}>
         <div class="session-reader-fold-body">
+          <Show when={computer()}>
+            {(detail) => (
+              <ComputerHistory
+                part={props.part}
+                detail={detail()}
+                rows={props.rows}
+                client={props.client}
+                directory={props.directory}
+                sessionID={props.sessionID}
+              />
+            )}
+          </Show>
           <Show when={command() || input()}>
             <h4 class="session-reader-fold-title">{t("reader.tool.input")}</h4>
             <Show when={command()}>
@@ -690,6 +792,7 @@ function ToolFold(props: {
 }
 
 function PartBlock(props: {
+  rows: readonly SessionFeedRow[]
   part: Part
   info: Message
   timingNow?: () => number
@@ -748,6 +851,7 @@ function PartBlock(props: {
     case "tool":
       return (
         <ToolFold
+          rows={props.rows}
           part={part}
           client={props.client}
           directory={props.directory}
@@ -858,6 +962,7 @@ export type SessionMessageActions = {
 }
 
 export type SessionMessageContentProps = {
+  rows?: readonly SessionFeedRow[]
   row: SessionFeedRow
   timingNow?: () => number
   client: OpencodeClient
@@ -889,6 +994,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
   const blocks = createMemo(() => groupMessageParts(parts()))
   const renderPart = (part: Part) => (
     <PartBlock
+      rows={props.rows ?? [props.row]}
       part={part}
       info={props.row.info}
       timingNow={props.timingNow}

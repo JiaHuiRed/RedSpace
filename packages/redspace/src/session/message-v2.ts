@@ -30,6 +30,7 @@ import { isMedia } from "@/util/media"
 import { isCompleteSummary } from "./summary-complete"
 import { visiblePath } from "./message-tree"
 import { withHistoryReader, type HistoryParts } from "./history-parts"
+import { ComputerPrivacy } from "./computer-privacy"
 
 export { createHistoryReader } from "./history-parts"
 import type { SystemError } from "bun"
@@ -768,7 +769,8 @@ const info = (row: typeof MessageTable.$inferSelect) =>
 const STORED_PATCH_MARKER = "_redcodePatchStoredOnce"
 
 export function toStoredPart(part: Part): Part {
-  if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending") return part
+  if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending")
+    return ComputerPrivacy.publicPart(part)
   const metadata = part.state.metadata
   const filediff = metadata?.filediff
   if (typeof metadata?.diff !== "string" || !filediff || typeof filediff !== "object" || Array.isArray(filediff))
@@ -784,7 +786,8 @@ export function toStoredPart(part: Part): Part {
 }
 
 export function fromStoredPart(part: Part): Part {
-  if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending") return part
+  if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending")
+    return ComputerPrivacy.publicPart(part)
   const metadata = part.state.metadata
   const filediff = metadata?.filediff
   if (
@@ -1144,7 +1147,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         if (part.type !== "reasoning") return false
         return part.metadata?.anthropic?.signature != null
       })
-      for (const part of msg.parts) {
+      for (const original of msg.parts) {
+        const part = ComputerPrivacy.publicPart(original)
         if (part.type === "text") {
           // 261010 Red compress 已退役；旧提醒只从模型出站副本剥离，保留原文与账本指纹。
           if (part.synthetic && part.metadata?.native_context_nudge !== undefined) continue
@@ -1714,7 +1718,10 @@ export function recentToolCalls(session_id: SessionID, limit: number, parentID?:
     ...(row.failure ? { failure: row.failure } : {}),
     type: "tool",
     tool: row.tool,
-    state: { status: row.status, input: row.input == null ? undefined : JSON.parse(row.input) },
+    state: {
+      status: row.status,
+      input: row.input == null ? undefined : ComputerPrivacy.publicInput(row.tool, JSON.parse(row.input)),
+    },
   }))
 }
 

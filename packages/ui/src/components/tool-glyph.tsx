@@ -8,6 +8,12 @@ export function toolIconName(tool: string): IconProps["name"] {
     case "list": return "bullet-list"
     case "glob":
     case "grep": return "magnifying-glass-menu"
+    case "computer_status":
+    case "computer_observe":
+    case "computer_click":
+    case "computer_scroll":
+    case "computer_type":
+    case "computer_key":
     case "webfetch":
     case "websearch": return "window-cursor"
     case "task": return "task"

@@ -11,16 +11,20 @@ export type ControlEvidence = {
   enabled: boolean
   focused: boolean
   scrollID?: string
+  scrollPercent?: number
+  checked?: boolean
+  selected?: boolean
 }
 type ScreenshotPoint = { x: number; y: number; width: number; height: number }
+type DispatchResult = boolean | "matched" | "unchanged"
 export type WindowWatch = (() => void) & {
   check: () => Promise<void>
   inspect: (point?: ScreenshotPoint) => Promise<ControlEvidence | undefined>
-  dispatch: (action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) => Promise<boolean>
+  dispatch: (action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) => Promise<DispatchResult>
 }
 
 // Fixed script. Stdin accepts a decimal HWND, blank heartbeat, focus, screenshot coordinates or a framed action.
-// Never query global UIA focus / FromPoint, control values, key contents or password labels.
+// Never query global UIA focus / FromPoint, key contents or password labels. Text verification stays inside the host.
 const source = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
@@ -57,6 +61,9 @@ public static class RedSpaceWindowWatch {
   [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flag);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+  delegate bool Visitor(IntPtr hwnd, IntPtr target);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Visitor visitor, IntPtr target);
 
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder text, int size);
 
@@ -71,7 +78,13 @@ public static class RedSpaceWindowWatch {
   }
 
   static bool Target(IntPtr hwnd, IntPtr target) {
-    return hwnd == target || GetAncestor(hwnd, 2) == target || GetAncestor(hwnd, 3) == target;
+    return hwnd != IntPtr.Zero && (hwnd == target || GetAncestor(hwnd, 2) == target || GetAncestor(hwnd, 3) == target);
+  }
+
+  // An owned window can block the target even when a different app is active.
+  // Check only visibility and owner handles, never titles or controls in the popup.
+  static bool NoPopup(IntPtr hwnd, IntPtr target) {
+    return hwnd == target || !IsWindowVisible(hwnd) || (GetWindow(hwnd, 4) != target && GetAncestor(hwnd, 3) != target);
   }
 
   static T Read<T>(AutomationElement element, AutomationProperty property) {
@@ -162,8 +175,8 @@ public static class RedSpaceWindowWatch {
     }
   }
 
-  static AutomationElement AtPoint(IntPtr target, uint owner, string command, out string scroll) {
-    scroll = "";
+  static AutomationElement AtPoint(IntPtr target, uint owner, string command, out string scroll, out string percent) {
+    scroll = percent = "";
     Point screen;
     var recipient = Recipient(target, owner, command, out screen);
     if (recipient == IntPtr.Zero) return null;
@@ -179,8 +192,13 @@ public static class RedSpaceWindowWatch {
       var handle = current.GetCurrentPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
       if (handle is int && (int)handle != 0) native = new IntPtr((long)(uint)(int)handle);
       object pattern;
-      if (current.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern) && ((ScrollPattern)pattern).Current.VerticallyScrollable)
+      if (current.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern) && ((ScrollPattern)pattern).Current.VerticallyScrollable) {
         scroll = Id(current);
+        var value = ((ScrollPattern)pattern).Current.VerticalScrollPercent;
+        percent = value >= 0 && value <= 100 ? value.ToString("0.######", CultureInfo.InvariantCulture) : "";
+        // Rounding a near-edge position must never certify the exact boundary.
+        if (value > 0 && value < 100 && (percent == "0" || percent == "100")) percent = "";
+      }
       AutomationElement hit = null;
       for (var item = walker.GetFirstChild(current); item != null; item = walker.GetNextSibling(item)) {
         if (--budget < 0) return null;
@@ -199,9 +217,9 @@ public static class RedSpaceWindowWatch {
   static string Inspect(string command, IntPtr target, uint thread, uint owner) {
     bool keyboard = command == "focus", password = false;
     var focus = Focus(target, thread, owner);
-    string scroll = "";
+    string scroll = "", percent = "", check = "", selected = "";
     if (keyboard && focus == IntPtr.Zero) return "none";
-    var element = keyboard ? Keyboard(focus, target, owner, out password) : AtPoint(target, owner, command, out scroll);
+    var element = keyboard ? Keyboard(focus, target, owner, out password) : AtPoint(target, owner, command, out scroll, out percent);
     if (element == null || Read<bool>(element, AutomationElement.IsOffscreenProperty)) return "none";
     if (keyboard && !Read<bool>(element, AutomationElement.IsKeyboardFocusableProperty)) return "none";
     var id = Id(element);
@@ -211,9 +229,18 @@ public static class RedSpaceWindowWatch {
     var enabled = Read<bool>(element, AutomationElement.IsEnabledProperty);
     var focused = keyboard || Read<bool>(element, AutomationElement.HasKeyboardFocusProperty);
     var label = password ? "" : Read<string>(element, AutomationElement.NameProperty);
+    if (!password) {
+      var toggle = element.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty, true);
+      if (Object.Equals(toggle, ToggleState.On)) check = "1";
+      if (Object.Equals(toggle, ToggleState.Off)) check = "0";
+      var selection = element.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true);
+      if (selection is bool) selected = (bool)selection ? "1" : "0";
+    }
     if (label.Length > 512 || id != Id(element) || (keyboard && Focus(target, thread, owner) != focus)) return "none";
-    return String.Join("|", "control", id, role.Substring(12), Convert.ToBase64String(Encoding.UTF8.GetBytes(label)),
+    var proof = String.Join("|", "control", id, role.Substring(12), Convert.ToBase64String(Encoding.UTF8.GetBytes(label)),
       password ? "1" : "0", enabled ? "1" : "0", focused ? "1" : "0", scroll);
+    if (password || (percent == "" && check == "" && selected == "")) return proof;
+    return String.Join("|", proof, percent, check, selected);
   }
 
   static LastInput input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
@@ -227,17 +254,27 @@ public static class RedSpaceWindowWatch {
   static string Observe(IntPtr target, uint owner, uint thread) {
     uint pid;
     if (thread == 0 || owner == 0 || ProtectedWindow(target, owner) || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)
-        || GetWindowThreadProcessId(target, out pid) != thread || pid != owner) return "gone";
+        || GetAncestor(target, 2) != target || GetWindowThreadProcessId(target, out pid) != thread || pid != owner) return "gone";
+    if (!IsWindowEnabled(target) || !EnumWindows(NoPopup, target)) return "blocked";
+    var info = new GuiInfo { Size = (uint)Marshal.SizeOf(typeof(GuiInfo)) };
+    if (!GetGUIThreadInfo(thread, ref info)) return "failed";
+    if ((info.Flags & 30) != 0 && (info.Active == IntPtr.Zero || Target(info.Active, target) ||
+        Target(info.MenuOwner, target) || Target(info.MoveSize, target))) return "blocked";
     var before = input.Tick;
     Point cursor;
     if (!GetLastInputInfo(ref input) || !GetCursorPos(out cursor)) return "failed";
     var foreground = GetForegroundWindow();
+    if (foreground == IntPtr.Zero || !IsWindow(foreground)) return "failed";
     var active = Target(foreground, target);
-    if (!first && active && !foregroundTarget) return "busy";
-    if (!first && input.Tick != before) {
+    if (active && foreground != target) return "blocked";
+    if (!first && active && (!foregroundTarget || input.Tick != before)) return "busy";
+    // The input clock is desktop-wide. Typing elsewhere while hovering a background
+    // window must not count as interacting with it. Check only physical mouse buttons.
+    if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(4) < 0 ||
+        GetAsyncKeyState(5) < 0 || GetAsyncKeyState(6) < 0) {
       var under = WindowFromPoint(cursor);
-      if (foreground == IntPtr.Zero || under == IntPtr.Zero) return "failed";
-      if (active || Target(under, target)) return "busy";
+      if (under == IntPtr.Zero) return "failed";
+      if (Target(under, target) || Target(info.Capture, target)) return "busy";
     }
     first = false;
     foregroundTarget = active;
@@ -288,8 +325,14 @@ function runtimeID(text: string) {
 function control(line: string): ControlEvidence | undefined {
   if (line.length > 5000) return
   const fields = line.split("|")
-  const [kind, id, role, encoded, password, enabled, focused, scrollID] = fields
-  if (fields.length !== 8 || kind !== "control" || !runtimeID(id) || !/^[A-Z][A-Za-z]{1,40}$/.test(role)) return
+  if (fields.length !== 8 && fields.length !== 11) return
+  const [kind, id, role, encoded, password, enabled, focused, scrollID, percent, checked, selected] = fields
+  if (kind !== "control" || !runtimeID(id) || !/^[A-Z][A-Za-z]{1,40}$/.test(role)) return
+  if (fields.length === 11) {
+    if (password === "1" || !(percent || checked || selected)) return
+    if (percent && (!scrollID || !/^(?:100|(?:0|[1-9]\d?)(?:\.\d{0,5}[1-9])?)$/.test(percent))) return
+    if (![checked, selected].every((flag) => flag === "" || flag === "0" || flag === "1")) return
+  }
   if (scrollID && !runtimeID(scrollID)) return
   if (![password, enabled, focused].every((flag) => flag === "0" || flag === "1")) return
   if (password === "1" && encoded) return
@@ -303,6 +346,9 @@ function control(line: string): ControlEvidence | undefined {
     enabled: enabled === "1",
     focused: focused === "1",
     ...(scrollID && { scrollID }),
+    ...(percent && { scrollPercent: Number(percent) }),
+    ...(checked && { checked: checked === "1" }),
+    ...(selected && { selected: selected === "1" }),
   }
 }
 
@@ -336,7 +382,7 @@ export async function monitorWindow(
   const lines = createInterface({ input: child.stdout })
   let ready = false
   let stopped: Error | undefined
-  type Result = { evidence?: ControlEvidence; sent?: boolean }
+  type Result = { evidence?: ControlEvidence; sent?: DispatchResult }
   let pending: (PromiseWithResolvers<Result> & { kind: string }) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -366,7 +412,7 @@ export async function monitorWindow(
     if (stopped) throw stopped
     clearTimeout(timer)
     const request = Promise.withResolvers<Result>()
-    pending = { ...request, kind: command.split(" ", 1)[0] }
+    pending = { ...request, kind: command.startsWith("send type ") ? "type" : command.split(" ", 1)[0] }
     const deadline = command ? 5000 : timeout
     timer = setTimeout(lost, ready ? deadline : 12000)
     child.stdin.write(ready ? command + "\n" : windowID + "\n\n")
@@ -394,15 +440,18 @@ export async function monitorWindow(
   async function dispatch(action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) {
     const command = encodeAction(action, bounds, evidence)
     if (!command.startsWith("send ") || /[\r\n\0]/.test(command)) throw new Error("窗口操作无效")
-    return (await probe(command)).sent === true
+    return (await probe(command)).sent ?? false
   }
 
   lines.on("line", (line) => {
     if (!pending) return lost()
     if (line === "busy") return stop("检测到用户正在操作目标窗口，已暂停电脑操作", true)
+    if (line === "blocked") return stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", true)
     if (line === "gone") return stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
     const result: Result = {}
-    if (pending.kind === "send") {
+    if (pending.kind === "type" && (line === "matched" || line === "unchanged")) {
+      result.sent = line
+    } else if (pending.kind === "send" || pending.kind === "type") {
       if (line !== "sent" && line !== "rejected") return lost()
       result.sent = line === "sent"
     } else if (pending.kind === "focus" || pending.kind === "point") {
