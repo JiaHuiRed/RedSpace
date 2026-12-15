@@ -59,13 +59,15 @@ const setup: Exchange[] = [
 ]
 
 function helper(...replies: Exchange[]) {
+  // Multiple mock frames can exceed the Windows command-line limit. Keep the same pipe transcript.
+  const compressed = deflateSync(JSON.stringify(replies)).toString("base64")
   return spawn(
     process.execPath,
     [
       "-e",
       `
     const input = require("node:readline").createInterface({ input: process.stdin })
-    const replies = ${JSON.stringify(replies)}
+    const replies = JSON.parse(require("node:zlib").inflateSync(Buffer.from("${compressed}", "base64")).toString())
     input.on("line", line => {
       const [expected, reply] = replies.shift() || []
       if (line !== expected || reply === "exit") process.exit(1)

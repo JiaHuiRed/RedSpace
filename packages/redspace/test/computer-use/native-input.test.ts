@@ -338,7 +338,7 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
         expect((await events.next()).value).toBe(variant + " up")
       }
       const edit = await watch.inspect()
-      expect(edit).toMatchObject({ role: "Edit", password: false, focused: true })
+      expect(edit).toMatchObject({ role: "Edit", name: "", password: false, focused: true })
       expect(JSON.stringify(edit)).not.toContain("ABCD")
       const select = (key: string) => watch.dispatch({ kind: "key", key }, after.bounds, edit)
       for (const [key, end] of [

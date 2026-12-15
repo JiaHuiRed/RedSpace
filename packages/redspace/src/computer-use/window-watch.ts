@@ -240,7 +240,20 @@ public static class RedSpaceWindowWatch {
     }
     var enabled = Read<bool>(element, AutomationElement.IsEnabledProperty);
     var focused = keyboard || Read<bool>(element, AutomationElement.HasKeyboardFocusProperty);
-    var label = password ? "" : Read<string>(element, AutomationElement.NameProperty);
+    // An unlabelled Win32 EDIT can expose its live text as Name. Only an independent,
+    // visible text label in the granted window can identify an input for automatic approval.
+    string label = "";
+    if (!password && (type == ControlType.Edit || type == ControlType.ComboBox || type == ControlType.Spinner ||
+        type == ControlType.Document)) {
+      var by = element.GetCurrentPropertyValue(AutomationElement.LabeledByProperty, true) as AutomationElement;
+      if (by != null) {
+        var h = by.GetCurrentPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
+        if (h is int && Inside(new IntPtr((long)(uint)(int)h), target, owner) && Owned(by, target, owner) &&
+            Read<ControlType>(by, AutomationElement.ControlTypeProperty) == ControlType.Text &&
+            !Read<bool>(by, AutomationElement.IsOffscreenProperty))
+          label = Read<string>(by, AutomationElement.NameProperty);
+      }
+    } else if (!password) label = Read<string>(element, AutomationElement.NameProperty);
     if (!password) {
       var toggle = element.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty, true);
       if (Object.Equals(toggle, ToggleState.On)) check = "1";
@@ -318,7 +331,7 @@ public static class RedSpaceWindowWatch {
 }
 '@
 [RedSpaceWindowWatch]::Run()
-`
+`.replace(/^[ \t]+/gm, "") // Leave room for Windows quoting under the CreateProcess command-line limit.
 
 const root = process.env.SystemRoot ?? "C:\\Windows"
 const failed = "窗口监视失效，已暂停电脑操作"
