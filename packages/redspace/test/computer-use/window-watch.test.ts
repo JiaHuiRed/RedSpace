@@ -1,3 +1,5 @@
+// Async assert lets Windows service the child pipe before matching a rejection.
+import { rejects } from "node:assert/strict"
 import { describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
@@ -84,7 +86,7 @@ describe("single-window intervention watcher", () => {
       new AbortController().signal,
     )
     try {
-      await expect(watch.dispatch(action, bounds, undefined)).rejects.toThrow("监视失效")
+      await rejects(watch.dispatch(action, bounds, undefined), /监视失效/)
       expect(paused).toHaveLength(1)
     } finally {
       watch()
@@ -160,7 +162,7 @@ describe("single-window intervention watcher", () => {
         new AbortController().signal,
       )
       try {
-        await expect(watch.inspect(action)).rejects.toThrow("监视失效")
+        await rejects(watch.inspect(action), /监视失效/)
         expect(paused).toHaveLength(1)
       } finally {
         watch()
@@ -191,9 +193,9 @@ describe("single-window intervention watcher", () => {
     const watch = await monitorWindow(observer("ok", ["focus", "none"]), "123", () => {}, new AbortController().signal)
     try {
       for (const value of [-1, 2.5, NaN, Infinity, 8, 0xffffffff]) {
-        await expect(watch.inspect({ x: value, y: 2, width: 8, height: 8 })).rejects.toThrow("坐标无效")
+        await rejects(watch.inspect({ x: value, y: 2, width: 8, height: 8 }), /坐标无效/)
       }
-      await expect(watch.inspect({ x: 0, y: 0, width: 1, height: 0 })).rejects.toThrow("坐标无效")
+      await rejects(watch.inspect({ x: 0, y: 0, width: 1, height: 0 }), /坐标无效/)
       expect(await watch.inspect()).toBeUndefined()
     } finally {
       watch()
@@ -218,7 +220,7 @@ describe("single-window intervention watcher", () => {
         new AbortController().signal,
       )
       try {
-        await expect(watch.inspect()).rejects.toThrow("监视失效")
+        await rejects(watch.inspect(), /监视失效/)
         expect(paused).toHaveLength(1)
       } finally {
         watch()
@@ -234,8 +236,8 @@ describe("single-window intervention watcher", () => {
       new AbortController().signal,
     )
     try {
-      await expect(watch.inspect({ x: 1, y: 2, width: 3, height: 4 })).rejects.toThrow("用户正在操作")
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
+      await rejects(watch.inspect({ x: 1, y: 2, width: 3, height: 4 }), /用户正在操作/)
+      await rejects(watch.check(), /用户正在操作/)
     } finally {
       watch()
     }
@@ -250,8 +252,8 @@ describe("single-window intervention watcher", () => {
       new AbortController().signal,
     )
     try {
-      await expect(watch.dispatch(action, bounds, undefined)).rejects.toThrow("弹窗")
-      await expect(watch.check()).rejects.toThrow("弹窗")
+      await rejects(watch.dispatch(action, bounds, undefined), /弹窗/)
+      await rejects(watch.check(), /弹窗/)
       expect(paused).toHaveLength(1)
     } finally {
       watch()
@@ -263,7 +265,10 @@ describe("single-window intervention watcher", () => {
     async () => {
       const controller = new AbortController()
       try {
-        await expect(watchWindow("4294967295", () => {}, controller.signal)).rejects.toThrow("目标窗口")
+        await rejects(
+          watchWindow("4294967295", () => {}, controller.signal),
+          /目标窗口/,
+        )
       } finally {
         controller.abort()
       }
@@ -273,15 +278,19 @@ describe("single-window intervention watcher", () => {
 
   test("rejects invalid handles before starting a host process", async () => {
     for (const value of ["", "0", "011", "-1", "123\n\n", "0x55", "4294967296", "123;exit"]) {
-      await expect(watchWindow(value, () => {}, new AbortController().signal)).rejects.toThrow("无效的窗口 ID")
+      await rejects(
+        watchWindow(value, () => {}, new AbortController().signal),
+        /无效的窗口 ID/,
+      )
     }
   })
 
   test("failed initialization never grants a lease or fires an active lease callback", async () => {
     const paused: string[] = []
-    await expect(
+    await rejects(
       monitorWindow(observer("gone"), "123", (s) => paused.push(s), new AbortController().signal),
-    ).rejects.toThrow("目标窗口")
+      /目标窗口/,
+    )
     expect(paused).toEqual([])
   })
 
@@ -295,8 +304,8 @@ describe("single-window intervention watcher", () => {
     )
     try {
       await watch.check()
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
-      await expect(watch.check()).rejects.toThrow("用户正在操作")
+      await rejects(watch.check(), /用户正在操作/)
+      await rejects(watch.check(), /用户正在操作/)
       expect(paused).toHaveLength(1)
     } finally {
       watch()
@@ -308,7 +317,7 @@ describe("single-window intervention watcher", () => {
     const watch = await monitorWindow(observer("ok", "gone"), "123", reason.resolve, new AbortController().signal)
     try {
       expect(await reason.promise).toContain("目标窗口")
-      await expect(watch.check()).rejects.toThrow("目标窗口")
+      await rejects(watch.check(), /目标窗口/)
     } finally {
       watch()
     }
@@ -325,7 +334,7 @@ describe("single-window intervention watcher", () => {
         200,
       )
       try {
-        await expect(watch.check()).rejects.toThrow("监视失效")
+        await rejects(watch.check(), /监视失效/)
         expect(paused).toHaveLength(1)
       } finally {
         watch()
@@ -351,8 +360,8 @@ describe("single-window intervention watcher", () => {
     const check = watch.check()
     controller.abort()
     watch()
-    await expect(check).rejects.toThrow("已关闭")
-    await expect(watch.check()).rejects.toThrow("已关闭")
+    await rejects(check, /已关闭/)
+    await rejects(watch.check(), /已关闭/)
     expect(child.killed).toBe(true)
     expect(paused).toEqual([])
   })
@@ -362,7 +371,7 @@ describe("single-window intervention watcher", () => {
     const child = observer("stall")
     const watch = monitorWindow(child, "123", () => {}, controller.signal)
     controller.abort()
-    await expect(watch).rejects.toThrow("已关闭")
+    await rejects(watch, /已关闭/)
     expect(child.killed).toBe(true)
   })
 })
@@ -378,6 +387,8 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 public static class RedSpacePopupFixture {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   sealed class Popup : Form { protected override bool ShowWithoutActivation { get { return true; } } }
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
@@ -386,6 +397,9 @@ public static class RedSpacePopupFixture {
     var box = new CheckBox { Left = 20, Top = 20, Text = "Show grid", Checked = true };
     form.Controls.Add(box);
     form.Shown += delegate {
+      // The fixture is an ordinary visible window, even if a launcher supplied SW_HIDE.
+      ShowWindow(form.Handle, 1);
+      if (!IsWindowVisible(form.Handle)) throw new InvalidOperationException("Fixture is not visible.");
       var p = box.PointToScreen(new Point(6, box.Height / 2));
       Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top, form.Width, form.Height));
       var thread = new Thread(new ThreadStart(delegate {
@@ -409,7 +423,7 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
     const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
     const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", popupFixture], {
       cwd,
-      windowsHide: true,
+      windowsHide: false,
       timeout: 35_000,
     })
     const lifetime = new AbortController()

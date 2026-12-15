@@ -98,6 +98,8 @@ using System.Windows.Forms;
 using System.Runtime.InteropServices;
 public static class RedSpaceInputFixture {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     Application.EnableVisualStyles();
@@ -132,6 +134,9 @@ public static class RedSpaceInputFixture {
       if (edit.Text == "LR\u8d64Z?R") Console.WriteLine("transformed");
     };
     form.Shown += delegate {
+      // The fixture is an ordinary visible window, even if a launcher supplied SW_HIDE.
+      ShowWindow(form.Handle, 1);
+      if (!IsWindowVisible(form.Handle)) throw new InvalidOperationException("Fixture is not visible.");
       edit.Focus();
       var p = button.PointToScreen(new Point(button.Width/2,button.Height/2));
       Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top));
@@ -150,7 +155,7 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
     const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
     const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", fixture], {
       cwd,
-      windowsHide: true,
+      windowsHide: false,
       timeout: 40_000,
     })
     const lifetime = new AbortController()

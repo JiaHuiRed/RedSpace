@@ -1,3 +1,5 @@
+// Async assert lets Windows service the child pipe before matching a rejection.
+import { rejects } from "node:assert/strict"
 import { describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
@@ -87,6 +89,8 @@ using System.Runtime.InteropServices;
 
 public static class RedSpaceCaptureFixture {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     var form = new Form { Text = "RedSpace capture smoke test", AutoScaleMode = AutoScaleMode.None,
@@ -94,6 +98,9 @@ public static class RedSpaceCaptureFixture {
     var panel = new Panel { BackColor = Color.Yellow, Dock = DockStyle.Left, Width = 320 };
     form.Controls.Add(panel);
     form.Shown += delegate {
+      // The fixture is an ordinary visible window, even if a launcher supplied SW_HIDE.
+      ShowWindow(form.Handle, 1);
+      if (!IsWindowVisible(form.Handle)) throw new InvalidOperationException("Fixture is not visible.");
       form.Refresh();
       Console.WriteLine((uint)form.Handle.ToInt64());
       var reader = new Thread((ThreadStart)delegate {
@@ -130,7 +137,7 @@ describe("native window capture", () => {
     )
     try {
       await choose(driver)
-      await expect(driver.observe("123\nlist", signal)).rejects.toThrow("窗口")
+      await rejects(driver.observe("123\nlist", signal), /窗口/)
       expect(await driver.observe("123", signal)).toEqual({
         bounds: bounds.replace("-99,", "231,"),
         width: 600,
@@ -139,8 +146,8 @@ describe("native window capture", () => {
         mime: "image/png",
         data: png,
       })
-      await expect(driver.observe("124", signal)).rejects.toThrow("窗口")
-      await expect(driver.apps(signal)).rejects.toThrow("窗口")
+      await rejects(driver.observe("124", signal), /窗口/)
+      await rejects(driver.apps(signal), /窗口/)
     } finally {
       await driver.close()
     }
@@ -169,7 +176,7 @@ describe("native window capture", () => {
         { height: 2 },
         { height: "1\napps" as unknown as number },
       ]) {
-        await expect(driver.observe("123", signal, { ...region, ...bad })).rejects.toThrow("截图区域")
+        await rejects(driver.observe("123", signal, { ...region, ...bad }), /截图区域/)
       }
       expect(await driver.observe("123", signal, region)).toMatchObject({ bounds, width: 1, height: 1, fingerprint })
     } finally {
@@ -200,7 +207,7 @@ describe("native window capture", () => {
     )
     try {
       await choose(driver)
-      for (let i = 0; i < 3; i++) await expect(driver.observe("123", signal, region)).rejects.toThrow("无效数据")
+      for (let i = 0; i < 3; i++) await rejects(driver.observe("123", signal, region), /无效数据/)
       const resized = bounds.replace(",600,800,", ",3840,2160,")
       const result = driver.observe("123", signal, region)
       region.x = 352
@@ -221,7 +228,7 @@ describe("native window capture", () => {
     try {
       await driver.apps(signal)
       expect(await driver.windows("11", signal)).toEqual([])
-      await expect(driver.observe("123", signal)).rejects.toThrow("窗口")
+      await rejects(driver.observe("123", signal), /窗口/)
     } finally {
       await driver.close()
     }
@@ -235,7 +242,7 @@ describe("native window capture", () => {
     )
     try {
       await choose(driver)
-      for (let i = 0; i < 3; i++) await expect(driver.observe("123", signal)).rejects.toThrow(UnsupportedCapture)
+      for (let i = 0; i < 3; i++) await rejects(driver.observe("123", signal), UnsupportedCapture)
     } finally {
       await driver.close()
     }
@@ -250,7 +257,7 @@ describe("native window capture", () => {
     )
     try {
       await choose(driver)
-      for (const _ of failures) await expect(driver.observe("123", signal)).rejects.toThrow("无效数据")
+      for (const _ of failures) await rejects(driver.observe("123", signal), /无效数据/)
     } finally {
       await driver.close()
     }
@@ -273,7 +280,7 @@ describe("native window capture", () => {
     )
     try {
       await choose(driver)
-      for (const _ of failures) await expect(driver.observe("123", signal)).rejects.toThrow()
+      for (const _ of failures) await rejects(driver.observe("123", signal))
     } finally {
       await driver.close()
     }
@@ -294,9 +301,9 @@ describe("native window capture", () => {
       await choose(driver)
       const abort = new AbortController()
       const capture = driver.observe("123", abort.signal, { x: 0, y: 0, width: 500, height: 500 })
-      await expect(driver.observe("123", signal)).rejects.toThrow("正在进行")
+      await rejects(driver.observe("123", signal), /正在进行/)
       abort.abort()
-      await expect(capture).rejects.toThrow("取消")
+      await rejects(capture, /取消/)
       expect(starts).toBe(1)
       expect(first.killed).toBe(true)
       expect((await driver.observe("123", signal)).data).toBe(png)
@@ -319,8 +326,8 @@ describe("native window capture", () => {
         1500,
       )
       try {
-        await expect(driver.apps(signal)).rejects.toThrow()
-        await expect(driver.apps(signal)).rejects.toThrow("关闭")
+        await rejects(driver.apps(signal))
+        await rejects(driver.apps(signal), /关闭/)
         expect(losses).toBe(1)
       } finally {
         await driver.close()
@@ -335,7 +342,7 @@ describe("native window capture", () => {
       const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
       const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", fixture], {
         cwd,
-        windowsHide: true,
+        windowsHide: false,
         stdio: "pipe",
       })
       const lines = createInterface({ input: child.stdout })
@@ -367,7 +374,7 @@ describe("native window capture", () => {
           // Window decorations must not turn an all-black client into a valid observation.
           child.stdin.write("blank\n")
           expect((await events.next()).value).toBe("blank")
-          await expect(driver.observe(id, signal)).rejects.toThrow(UnsupportedCapture)
+          await rejects(driver.observe(id, signal), UnsupportedCapture)
         } finally {
           await driver.close()
         }
