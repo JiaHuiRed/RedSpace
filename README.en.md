@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.2.0/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.2.1/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -43,6 +43,8 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 ## 🖥 Desktop workbench
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
+
+On Windows 11 x64, the desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口). In Code, choose one window to let the assistant inspect or interact with while you work elsewhere. Press `Ctrl+Alt+F10` to pause. Hide sensitive content first. Screenshots may be sent to the model and saved in the conversation.
 
 When working across projects, click any session card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
 

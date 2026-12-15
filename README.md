@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.2.0/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.2.1/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -29,6 +29,8 @@ RedSpace 是一个 AI 工作区。在 **Code** 里，你可以和编程搭档一
 - **改之前**，选 Plan 先看方案，确认涉及哪些文件。准备动手时切到 RedMind，自己决定哪些操作需要授权。
 - **进行中**，让子代理分头查代码、写测试。顶栏能看到哪些会话在工作、哪些在等你授权。想并行试两套方案，可以分别放在不同的 Git 工作树里。
 - **改完后**，在文件树旁逐行审查差异，把评论带回对话。从「本轮验证」查测试输出，挑出失败的用例重跑。接入 [WebQA](MANUAL.md#44-看网页直接在画面上说哪里要改) 后，还能在网页实况上框选问题，对照修改前后的画面。
+
+Windows 11 x64 桌面版内置[电脑操作](MANUAL.md#48-授权助手操作一个窗口)（实验）。在 Code 输入框旁选一个窗口，授权助手观察或在后台操作。你可以继续使用其他窗口，按 `Ctrl+Alt+F10` 暂停。截图可能发送给模型并存入会话，请先隐藏敏感内容。
 
 经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)。需要读 PDF、检索代码或操作浏览器时，按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。首页能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
 
