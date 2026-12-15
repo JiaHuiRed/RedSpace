@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { normalizeServerUrl as v1NormalizeServerUrl, ServerConnection } from "@/context/server"
+import type { ServerConnection } from "@/context/server"
 import {
   addServerConnection,
   connectionKey,
   normalizeServerConnection,
-  normalizeServerUrl,
   removeServerConnection,
   serverConnectionName,
   setDefaultServerConnection,
@@ -26,25 +25,19 @@ function entries(): ServerConnectionEntry[] {
   ]
 }
 
-describe("normalizeServerUrl", () => {
-  test("fills in the protocol and strips trailing slashes like V1", () => {
-    const samples = [
-      "https://server.example.test/",
-      "http://server.example.test///",
-      "server.example.test:4097/",
-      "localhost:4097",
-      "  http://127.0.0.1:4097/  ",
-      "",
-      "   ",
-    ]
-    for (const sample of samples) expect(normalizeServerUrl(sample)).toBe(v1NormalizeServerUrl(sample))
-    expect(normalizeServerUrl("localhost:4097/")).toBe("http://localhost:4097")
-    expect(normalizeServerUrl("https://server.example.test///")).toBe("https://server.example.test")
-    expect(normalizeServerUrl("")).toBeUndefined()
-  })
-})
-
 describe("normalizeServerConnection", () => {
+  test("normalizes saved addresses without changing the protocol or port", () => {
+    for (const [url, expected] of [
+      ["https://server.example.test///", "https://server.example.test"],
+      ["http://server.example.test///", "http://server.example.test"],
+      ["server.example.test:4097/", "http://server.example.test:4097"],
+      ["localhost:4097", "http://localhost:4097"],
+      ["  http://127.0.0.1:4097/  ", "http://127.0.0.1:4097"],
+    ] as const) {
+      expect(normalizeServerConnection({ url })?.http.url).toBe(expected)
+    }
+  })
+
   test("trims the name and omits an empty one", () => {
     expect(normalizeServerConnection({ url: "localhost:4097/", name: "  Build box  " })).toEqual({
       type: "http",
@@ -71,6 +64,7 @@ describe("normalizeServerConnection", () => {
   })
 
   test("rejects an empty address", () => {
+    expect(normalizeServerConnection({ url: "" })).toBeUndefined()
     expect(normalizeServerConnection({ url: " " })).toBeUndefined()
   })
 
@@ -81,7 +75,7 @@ describe("normalizeServerConnection", () => {
 })
 
 describe("connectionKey", () => {
-  test("matches V1 ServerConnection.key, including desktop-only connections", () => {
+  test("keeps saved keys stable for HTTP, sidecar, WSL and SSH connections", () => {
     const remote = http("https://server.example.test")
     const sidecar: ServerConnection.Sidecar = {
       type: "sidecar",
@@ -100,8 +94,6 @@ describe("connectionKey", () => {
       http: { url: "http://127.0.0.1:5000" },
     }
 
-    for (const conn of [remote, sidecar, wsl, ssh])
-      expect(connectionKey(conn) as string).toBe(ServerConnection.key(conn))
     expect(connectionKey(remote) as string).toBe("https://server.example.test")
     expect(connectionKey(sidecar) as string).toBe("sidecar")
     expect(connectionKey(wsl) as string).toBe("wsl:Ubuntu")

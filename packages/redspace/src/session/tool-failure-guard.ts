@@ -5,6 +5,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Database } from "@/storage/db"
 import type { MessageID, SessionID } from "./schema"
 import { MessageTable, PartTable } from "./session.sql"
+import { attachedMessage } from "./message-v2"
 import { inputKey } from "./repeat-tool-reminder"
 
 export function inputSignature(tool: string, input: unknown): string {
@@ -72,9 +73,13 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
       .where(
         and(
           eq(MessageTable.session_id, scope.sessionID),
+          attachedMessage,
           sql`json_extract(${MessageTable.data}, '$.parentID') = ${scope.parentID}`,
           sql`json_extract(${data}, '$.type') = 'tool'`,
           sql`json_extract(${data}, '$.state.status') in ('error', 'completed')`,
+          // A hook can return a normal tool envelope without executing the requested operation.
+          sql`json_extract(${data}, '$.state.metadata.blocked') is not 1`,
+          sql`json_extract(${data}, '$.state.metadata.isError') is not 1`,
           sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${scope.messageID})`,
         ),
       )
@@ -147,6 +152,7 @@ export function interruptCount(input: {
       .where(
         and(
           eq(MessageTable.session_id, input.sessionID),
+          attachedMessage,
           sql`json_extract(${MessageTable.data}, '$.parentID') = ${input.parentID}`,
           sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
           sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${input.messageID})`,

@@ -47,6 +47,25 @@ test("inverted callbacks, reused IDs and an exclusive same-name plugin preserve 
   batch.finish()
 })
 
+test("failed or unconfirmed receipts cannot contribute saved time", async () => {
+  const batch = new ToolBatch(2)
+  const tool = {}
+  batch.bind(tool, false)
+  const signal = new AbortController().signal
+  for (const metadata of [
+    { timedOut: true },
+    { isError: true },
+    { exit: null },
+    { computer: { outcome: "unchanged" } },
+  ]) {
+    const args = {}
+    declareTool(tool, "one", args, signal)
+    const result = await batch.run(tool, { toolCallId: "one" }, args, async () => ({ metadata }))
+    expect(result.metadata).not.toHaveProperty("redspaceBatch")
+  }
+  batch.finish()
+})
+
 test("an unmatched head fails closed without crossing a possible write", async () => {
   const batch = new ToolBatch(4, 10)
   const read = () => {}

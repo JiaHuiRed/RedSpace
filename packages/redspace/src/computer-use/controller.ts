@@ -1,5 +1,15 @@
 import { computerMode, restrictComputerMode, validComputerRegion } from "@redcode-ai/core/computer-use"
-import { approval, caption, describe, isSelectionKey, resolveAction, sameControl, type Request } from "./actions"
+import {
+  approval,
+  caption,
+  clickVariants,
+  describe,
+  isSelectionKey,
+  nativeKeys,
+  resolveAction,
+  sameControl,
+  type Request,
+} from "./actions"
 import type {
   ComputerCommand,
   ComputerController,
@@ -375,6 +385,14 @@ export function createController(
           samples: 0,
           bytes: 0,
         }
+        // History must distinguish blocked gestures too, without recording raw input.
+        if (
+          request?.kind === "click" &&
+          request.variant !== "single" &&
+          clickVariants.some((v) => v === request.variant)
+        )
+          record.variant = request.variant
+        if (request?.kind === "key") record.key = nativeKeys.find((key) => key === request.key)
         function complete(outcome: ComputerRecord["outcome"], reason?: ComputerRecord["reason"]) {
           record.outcome = outcome
           record.reason = reason
@@ -423,14 +441,12 @@ export function createController(
         if (action && request) {
           record.beforeID = observation!.id
           if ("x" in request) record.point = { x: request.x, y: request.y }
-          if (action.kind === "click" && action.variant) record.variant = action.variant
           if (element && "element" in request) {
             record.element = request.element
             record.point = { x: element.x, y: element.y }
           }
           if (action.kind === "scroll") record.delta = action.delta
           if (action.kind === "type") record.textLength = action.text.length
-          if (action.kind === "key") record.key = action.key
         }
         g.observation = undefined
         g.busy = true

@@ -190,6 +190,7 @@ describe("run_code program execution", () => {
     )
     expect(outcome.unavailable).toBeUndefined()
     expect(outcome.timedOut).toBe(false)
+    expect(outcome.isError).toBeUndefined()
     expect(outcome.calls).toBe(2)
     expect(outcome.output).toContain("collected")
     expect(outcome.output).toContain("a=result for alpha b=result for beta")
@@ -224,10 +225,37 @@ describe("run_code program execution", () => {
     expect(outcome.output).toContain("ToolCallError:grep:permission denied")
   }, 30_000)
 
+  it("an early return ends pending reads without cancelling the parent session", async () => {
+    const parent = new AbortController()
+    let cancelled = 0
+    const outcome = await runProgram(
+      options(
+        'void tools.read({filePath:"report.txt"}); return "done"',
+        (_name, _args, signal) =>
+          new Promise((resolve) =>
+            signal.addEventListener(
+              "abort",
+              () => {
+                cancelled++
+                resolve({ output: "" })
+              },
+              { once: true },
+            ),
+          ),
+        parent,
+      ),
+    )
+    expect(cancelled).toBe(1)
+    expect(parent.signal.aborted).toBe(false)
+    expect(outcome.isError).toBe(true)
+    expect(outcome.output).toContain("pending tool calls")
+  }, 30_000)
+
   it("reports program errors without pretending success", async () => {
     const outcome = await runProgram(options("throw new Error('boom')", async () => ({ output: "" })))
     expect(outcome.output.startsWith("Error:")).toBe(true)
     expect(outcome.output).toContain("boom")
+    expect(outcome.isError).toBe(true)
   }, 30_000)
 
   it("reports a syntax error from the generated program", async () => {

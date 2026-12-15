@@ -1,9 +1,7 @@
-// 261119 Red 压缩前记忆冲刷（迁移路线第 2 项）：压缩会把会话折叠成摘要，长期记忆若只靠
-// agent 自觉，重要上下文会在压缩边界后彻底消失。这里在摘要前跑一个静默 turn，让模型只
-// 提取「还没落盘、值得长期保留」的事实，经既有 Companion.remember 路径写入日记。
-// 默认关 REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH=1；失败不阻断压缩。
-// 决策：docs/notes/proposed/architecture/2026-11-18-qiuqiu-full-migration.md
+// 压缩前的静默提取默认关闭，失败不阻断压缩。通过 Companion.remember 写入日记。
+// docs/notes/proposed/architecture/2026-11-18-qiuqiu-full-migration.md
 import type { MessageV2 } from "@/session/message-v2"
+import { modelList, truncate } from "./model-text"
 
 export const MAX_ENTRIES = 3
 export const MAX_ENTRY_BYTES = 1024
@@ -12,24 +10,8 @@ export const MIN_CONTEXT_BYTES = 200
 
 export const enabled = () => process.env["REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH"] === "1"
 
-function truncate(value: string, bytes: number) {
-  if (Buffer.byteLength(value) <= bytes) return value
-  return Buffer.from(value).subarray(0, bytes).toString("utf8").replace(/\uFFFD+$/, "")
-}
-
-// 模型偶尔包代码围栏；只认 {"entries":[...]}，条目可以是字符串或 {"text": "..."}。
 export function parse(raw: string): string[] {
-  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
-  if (!cleaned) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(cleaned)
-  } catch {
-    return []
-  }
-  if (!parsed || typeof parsed !== "object") return []
-  const entries = Array.isArray((parsed as { entries?: unknown }).entries) ? (parsed as { entries: unknown[] }).entries : []
-  return entries
+  return modelList(raw, "entries")
     .flatMap((item) => {
       const text =
         typeof item === "string"

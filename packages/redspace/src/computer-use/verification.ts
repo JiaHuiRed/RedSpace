@@ -85,12 +85,17 @@ export function verification(
 // Keep only a transient digest, never typed content. A fresh observation alone
 // cannot authorize a blind retry. A different control can have the same coordinates.
 export function actionDigest(action: NativeAction, evidence?: ControlEvidence) {
+  // A new observation can hit another pixel of the same named control or scroll container.
+  const point = "x" in action ? [action.x, action.y, action.width, action.height] : undefined
+  const target = action.kind === "scroll" ? evidence?.scrollID : evidence && [evidence.id, evidence.role, evidence.name]
   const operation =
     action.kind === "click"
-      ? [action.kind, action.variant ?? "single", action.x, action.y, action.width, action.height]
-      : action
+      ? [action.kind, action.variant ?? "single"]
+      : action.kind === "scroll"
+        ? [action.kind, action.delta]
+        : action
   return createHash("sha256")
-    .update(JSON.stringify([operation, evidence?.id, evidence?.name, evidence?.scrollID]))
+    .update(JSON.stringify([operation, target ?? point]))
     .digest("hex")
 }
 

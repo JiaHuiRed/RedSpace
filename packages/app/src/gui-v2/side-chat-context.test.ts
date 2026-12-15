@@ -29,6 +29,9 @@ test("the excerpt comes from rendered dialogue and never from raw parts, tools, 
   row("hidden", "hidden task instruction", { synthetic: true })
   row("skip", "ignored", { ignored: true })
   row("output", "tool", { type: "tool" })
+  row("removed", "previous branch").parentElement!.hidden = true
+  row("hidden-markdown", "").innerHTML = '<div hidden data-component="markdown">collapsed answer</div>'
+  row("inactive", "invisible").setAttribute("aria-hidden", "true")
   row("pending", "draft").parentElement!.dataset.delivery = "queued"
   row("reply", "").innerHTML =
     '<div data-component="markdown"><a href="https://private.invalid/">See here</a></div><button>close preview</button>'
@@ -68,6 +71,12 @@ test("selections cannot span tool boundaries, cross into another reader or inclu
   expect(select(ask)).toBe("Hello")
   expect(select(tool)).toBeUndefined()
   expect(select(ask, reply)).toBeUndefined()
+  const extra = row("other", "")
+  extra.innerHTML = '<div data-component="markdown">Visible</div><button>Dismiss preview</button>'
+  expect(select(extra.querySelector("button")!)).toBeUndefined()
+  expect(select(extra.querySelector("div")!)).toBe("Visible")
+  extra.parentElement!.hidden = true
+  expect(select(extra.querySelector("div")!)).toBeUndefined()
   expect(select(fixture().row("ask", "different session"))).toBeUndefined()
   ask.parentElement!.dataset.delivery = "queued"
   expect(select(ask)).toBeUndefined()

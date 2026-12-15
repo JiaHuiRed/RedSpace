@@ -6,6 +6,7 @@ import { and, asc, eq, gt, gte, isNull, lte, or, sql } from "drizzle-orm"
 import { Identifier } from "@/id/id"
 import * as Database from "@/storage/db"
 import { CommitmentTable } from "./commitment.sql"
+import { modelList, truncate } from "./model-text"
 
 // 创建后至少过一个心跳量级的静默期才可能到期，避免「刚说完就复述」。
 export const MIN_DELAY_MS = 30 * 60 * 1000
@@ -43,11 +44,6 @@ export type Valid = Candidate & { earliestMs: number; latestMs: number }
 export type Claim = { id: string; token: string; text: string; dueAt: number }
 
 export const enabled = () => process.env["REDCODE_EXPERIMENTAL_COMPANION_COMMITMENTS"] === "1"
-
-function truncate(value: string, bytes: number) {
-  if (Buffer.byteLength(value) <= bytes) return value
-  return Buffer.from(value).subarray(0, bytes).toString("utf8").replace(/\uFFFD+$/, "")
-}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
@@ -100,19 +96,8 @@ function candidate(raw: unknown): Candidate | undefined {
   }
 }
 
-// 模型偶尔会包一层代码围栏或寒暄；只认带 candidates 数组的 JSON 对象。
 export function parse(raw: string): Candidate[] {
-  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
-  if (!cleaned) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(cleaned)
-  } catch {
-    return []
-  }
-  const record = asRecord(parsed)
-  const list = Array.isArray(record?.candidates) ? record.candidates : []
-  return list
+  return modelList(raw, "candidates")
     .flatMap((item) => {
       const parsedCandidate = candidate(item)
       return parsedCandidate ? [parsedCandidate] : []

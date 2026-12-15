@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { and, desc, eq, sql } from "drizzle-orm"
 import { Schema } from "effect"
 import { Database } from "@/storage/db"
+import type { BackgroundShellExit } from "@/tool/tool"
+import * as Log from "@redcode-ai/core/util/log"
 import type * as Session from "./session"
 import type { MessageID, SessionID } from "./schema"
 import {
@@ -14,11 +16,14 @@ import {
   type WriteProof,
 } from "./session.sql"
 import * as Proof from "./recovery-proof"
+import { toolReceipt } from "./tool-receipt"
+
+const log = Log.create({ service: "session.recovery" })
 
 type Row = typeof runs.$inferSelect
 type Action = typeof calls.$inferSelect
 type Db = Database.TxOrDb
-export type Run = Row & { summary?: string; checked?: Set<string> }
+export type Run = Row & { summary?: string; checked?: Set<string>; writeOrder?: number }
 export type Call = ReturnType<typeof plan>
 export const Decision = Schema.Struct({ version: Schema.String, action: Schema.Literals(["resume", "end"]) })
 export const View = Schema.Struct({
@@ -205,6 +210,7 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       .returning()
       .get(),
   )
+  let background: Promise<BackgroundShellExit> | undefined
   function update(state: Action["state"], proof?: WriteProof) {
     const next = Database.use((db) =>
       db.update(calls).set({ state, proof }).where(eq(calls.id, action.id)).returning().get(),
@@ -216,11 +222,19 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
     dispatch() {
       if (builtin !== "write") update("uncertain")
     },
+    trackBackgroundShell(exit: Promise<BackgroundShellExit>) {
+      background = exit
+    },
+    denied() {
+      if (!action.proof && !background) update("blocked")
+    },
     writing(file: string, before: string | null, content: string) {
       const proof = Proof.prepare(row.directory, file, before, content)
       if (proof && row.checked?.has(JSON.stringify([proof.path, proof.expected]))) {
         throw new Error("Recovered write already verified. Read the current file before making any new changes.")
       }
+      // Planning follows SDK callback order, not the order inside the file lock.
+      if (proof) proof.order = row.writeOrder = (row.writeOrder ?? 0) + 1
       update("uncertain", proof)
     },
     async written(formatted: boolean) {
@@ -228,16 +242,41 @@ export function plan(row: Run, messageID: MessageID, name: string, builtin?: "wr
       const result = await Proof.snapshot(row.directory, action.proof)
       if (!result || (!formatted && result.expected !== action.proof.expected))
         throw new Error("File changed during write")
-      update("uncertain", { ...action.proof, ...result })
+      const requested = result.expected === action.proof.expected ? undefined : action.proof.expected
+      update("uncertain", { ...action.proof, ...result, requested })
     },
     settle(result: unknown) {
       const m = (result as { metadata?: Record<string, unknown> } | undefined)?.metadata
-      if (m?.blocked === true && !action.proof) update("blocked")
-      else if (m?.blocked === true || m?.isError === true || (typeof m?.exit === "number" && m.exit !== 0)) this.fail()
+      if (background && m?.exit === null) {
+        // A background launch confirms neither completion nor failure. Use only this
+        // invocation's exit, never a provider ID that another invocation can reuse.
+        void background
+          .then((exit) => {
+            if (exit !== 0) return
+            Database.use((db) =>
+              db
+                .update(calls)
+                .set({ state: "completed" })
+                .where(
+                  and(
+                    eq(calls.id, action.id),
+                    eq(calls.state, "uncertain"),
+                    sql`exists (select 1 from ${runs} where ${owner(row)})`,
+                  ),
+                )
+                .run(),
+            )
+          })
+          .catch(() => log.warn("background receipt unavailable", { call: action.id }))
+        return
+      }
+      const receipt = toolReceipt(m)
+      if (receipt === "blocked" && !action.proof) update("blocked")
+      else if (receipt !== "completed") this.fail()
       else update("completed")
     },
     fail() {
-      if (action.state === "planned" || builtin === "read") update("failed")
+      if (action.state !== "blocked" && (action.state === "planned" || builtin === "read")) update("failed")
       // An exception after dispatch does not prove a side effect did not happen.
     },
   }
@@ -288,15 +327,19 @@ export async function decide(
   if (!row || row.version !== decision.version) return { result: "stale" }
   const actions = Database.use((db) => list(db, row))
   const checked = new Set<string>()
+  let writeOrder = 0
   if (decision.action === "resume") {
-    const latest = new Map<string, WriteProof>()
+    const latest = new Map<string, { order: number; proof: WriteProof }>()
     for (const a of actions) {
       if (a.state === "uncertain" && !a.proof) return { result: "unverified" }
       if (!a.proof) continue
-      latest.set(a.proof.path, a.proof)
+      const order = a.proof.order ?? a.id // pre-order checkpoints only have the journal sequence
+      writeOrder = Math.max(writeOrder, order)
+      if ((latest.get(a.proof.path)?.order ?? 0) < order) latest.set(a.proof.path, { order, proof: a.proof })
       checked.add(JSON.stringify([a.proof.path, a.proof.expected]))
+      if (a.proof.requested) checked.add(JSON.stringify([a.proof.path, a.proof.requested]))
     }
-    for (const proof of latest.values()) {
+    for (const { proof } of latest.values()) {
       if (!canRead(proof.path)) return { result: "unverified" }
       if ((await Proof.snapshot(row.directory, proof))?.expected !== proof.expected) return { result: "changed" }
     }
@@ -327,7 +370,7 @@ export async function decide(
         action.state = "verified"
         db.update(calls).set({ state: "verified" }).where(eq(calls.id, action.id)).run()
       }
-      return { result: "resuming", run: { ...run, checked, summary: reminder(run.version, actions) } }
+      return { result: "resuming", run: { ...run, checked, writeOrder, summary: reminder(run.version, actions) } }
     },
     { behavior: "immediate" },
   )

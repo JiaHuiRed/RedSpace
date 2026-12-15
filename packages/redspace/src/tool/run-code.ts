@@ -27,7 +27,7 @@ const STDERR_LIMIT = 8 * 1024
 const DISPATCH_LIMIT = 64
 
 export type DispatchResult = { output: string; blocked?: boolean }
-export type Dispatch = (name: string, args: Record<string, unknown>) => Promise<DispatchResult>
+export type Dispatch = (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<DispatchResult>
 
 export const Parameters = Schema.Struct({
   code: Schema.String.annotate({
@@ -115,7 +115,14 @@ function runtime(): string | undefined {
   return typeof Bun === "undefined" ? undefined : (Bun.which("bun") ?? undefined)
 }
 
-type Outcome = { output: string; calls: number; truncated: boolean; timedOut: boolean; unavailable?: string }
+type Outcome = {
+  output: string
+  calls: number
+  truncated: boolean
+  timedOut: boolean
+  unavailable?: string
+  isError?: true
+}
 
 function bytePrefix(text: string, limit: number) {
   const bytes = Buffer.from(text, "utf8")
@@ -217,8 +224,19 @@ export async function runProgram(input: {
       }
     }
 
+    // The program can return before it awaits a child. That child must not
+    // outlive the host request or keep a permission prompt open.
+    const children = new AbortController()
+    const signal = AbortSignal.any([input.abort, children.signal])
+    let active = 0
+    let unfinished = false
+    const stopChildren = () => {
+      unfinished ||= active > 0
+      children.abort()
+    }
     const kill = () => {
       stopped = true
+      stopChildren()
       if (!child.killed) child.kill()
     }
     const deadline = setTimeout(() => {
@@ -274,6 +292,7 @@ export async function runProgram(input: {
         }
         returned = frame.value
         terminal = true
+        stopChildren()
         return
       }
       if (frame.type === "error") {
@@ -283,6 +302,7 @@ export async function runProgram(input: {
         }
         failure = frame.message
         terminal = true
+        stopChildren()
         return
       }
       if (frame.type !== "call") {
@@ -309,10 +329,16 @@ export async function runProgram(input: {
         return
       }
       if (stopped || input.abort.aborted) return
-      dispatch(name, args).then(
-        (result) =>
-          send({ id, ok: !result.blocked, value: result.output, error: result.blocked ? result.output : undefined }),
-        (error: unknown) => send({ id, ok: false, error: error instanceof Error ? error.message : String(error) }),
+      active++
+      dispatch(name, args, signal).then(
+        (result) => {
+          active--
+          send({ id, ok: !result.blocked, value: result.output, error: result.blocked ? result.output : undefined })
+        },
+        (error: unknown) => {
+          active--
+          send({ id, ok: false, error: error instanceof Error ? error.message : String(error) })
+        },
       )
     }
 
@@ -398,6 +424,9 @@ export async function runProgram(input: {
         : undefined
     const parts = [
       protocolError,
+      unfinished && !input.abort.aborted
+        ? "Program ended with pending tool calls. Verify their effects before retrying."
+        : undefined,
       timedOut ? "run_code hit its time limit; the program was stopped." : undefined,
       failure === undefined ? undefined : `Error: ${failure}`,
       printed.trim(),
@@ -412,7 +441,15 @@ export async function runProgram(input: {
     const output = wasTruncated
       ? `${bounded(text, OUTPUT_LIMIT - Buffer.byteLength(marker, "utf8")).text}${marker}`
       : clipped.text
-    return { output, calls, truncated: wasTruncated, timedOut }
+    const failed =
+      unfinished ||
+      input.abort.aborted ||
+      timedOut ||
+      !terminal ||
+      failure !== undefined ||
+      protocolError !== undefined ||
+      child.exitCode !== 0
+    return { output, calls, truncated: wasTruncated, timedOut, ...(failed && { isError: true as const }) }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {
       // 261018 Red 清理失败不能覆盖原始执行错误；临时目录不会被再次读取。
@@ -464,6 +501,7 @@ export const RunCodeTool = Tool.define(
             metadata: {
               calls: outcome.calls,
               timedOut: outcome.timedOut,
+              ...(outcome.isError && { isError: true }),
               truncated: outcome.truncated,
               unavailable: false,
             },

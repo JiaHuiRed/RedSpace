@@ -65,6 +65,16 @@ test("selection verification needs the matched range and the same unprotected fo
   }
 })
 
+test("scroll retries follow the container rather than the child under the cursor", () => {
+  const scroll = { kind: "scroll", ...point, delta: 1 } as const
+  const a = { ...item, scrollID: "1/8" }
+  const b = { ...a, id: "1/5", name: "Another row" }
+  const key = actionDigest(scroll, a)
+  expect(actionDigest({ ...scroll, x: scroll.x + 1 }, b)).toBe(key)
+  expect(actionDigest({ ...scroll, delta: -1 }, b)).not.toBe(key)
+  expect(actionDigest(scroll, { ...b, scrollID: "2/3" })).not.toBe(key)
+})
+
 test("a toggle alone cannot verify an alternate click and an explicit single cannot bypass the retry guard", () => {
   const click = { kind: "click", ...point } as const
   const before = { ...item, selected: false, checked: false }

@@ -35,4 +35,4 @@ Markdown 阅读、HTML 隔离预览、文件侧栏与返回工具已经存在，
 - 修复后本地定向单测 80 项、app 类型检查和构建通过；Chromium 的成果卡片及长会话分页冒烟共 2 项通过，成果卡片场景另重复运行两次通过。长会话断言允许成果卡片单独占满视口，但仍检查可见消息顺序及完整分页覆盖。
 - Windows Electron 真机、深浅主题与 1366×768/大字号视觉验收 **not_run**。合并后可让模型通过 write/edit/apply_patch 产出一份 Markdown、一份 HTML 和几个代码文件，检查回答末尾卡片、打开文件、返回来源与更多/收起。
 
-实现入口：`packages/app/src/pages/session/turn-deliverables.ts`、`turn-deliverables-panel.tsx`、`message-timeline.tsx`。
+现行入口：`packages/app/src/gui-v2/turn-deliverables.ts` 为 `workbench-home-images.tsx` 和 `session-reader.tsx` 共用；成果卡由 `turn-deliverables-panel.tsx` 展示。

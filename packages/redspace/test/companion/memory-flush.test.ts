@@ -21,11 +21,12 @@ describe("memory flush parse", () => {
     const raw = JSON.stringify({ entries: Array.from({ length: 10 }, () => "你".repeat(2000)) })
     const entries = parse(raw)
     expect(entries).toHaveLength(MAX_ENTRIES)
-    for (const entry of entries) expect(Buffer.byteLength(entry)).toBeLessThanOrEqual(MAX_ENTRY_BYTES)
+    expect(entries).toEqual(Array(MAX_ENTRIES).fill("你".repeat(Math.floor(MAX_ENTRY_BYTES / 3))))
   })
 
-  test("returns empty on bad json", () => {
+  test("returns empty on bad JSON or an unrelated extraction result", () => {
     expect(parse("not json")).toEqual([])
+    expect(parse(JSON.stringify({ candidates: ["unrelated"] }))).toEqual([])
   })
 })
 

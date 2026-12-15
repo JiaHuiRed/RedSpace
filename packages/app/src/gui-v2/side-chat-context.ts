@@ -5,6 +5,14 @@ import type { Part } from "@redcode-ai/sdk/v2/client"
 const prose = '[data-slot="text"][data-part-id]'
 type Parts = ReadonlyMap<string, readonly Part[]>
 
+function proseBody(element: HTMLElement) {
+  const body = element.querySelector<HTMLElement>('[data-component="markdown"]') ?? element
+  // innerText falls back to textContent on a hidden node, exposing collapsed prose.
+  if (body.closest('[hidden], [inert], [aria-hidden="true"]')) return
+  if (body.isConnected && body.checkVisibility?.({ visibilityProperty: true }) === false) return
+  return body
+}
+
 function role(element: HTMLElement, parts: Parts) {
   const row = element.closest<HTMLElement>('[data-slot="row"][data-row-id]')
   if (!row || row.hasAttribute("data-delivery")) return
@@ -23,7 +31,8 @@ export function sideChatContext(viewport: HTMLElement | undefined, parts: Parts)
     const node = nodes[i]
     const speaker = role(node, parts)
     if (!speaker) continue
-    const body = node.querySelector<HTMLElement>('[data-component="markdown"]') ?? node
+    const body = proseBody(node)
+    if (!body) continue
     const text = body.innerText.trim()
     if (!text) continue
     const prefix = speaker + ": "
@@ -44,8 +53,10 @@ export function sideChatSelection(
   const range = selection.getRangeAt(0)
   const node = range.commonAncestorContainer
   if (!viewport.contains(node)) return
-  const body = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(prose)
-  if (!body || !role(body, parts)) return
+  const element = node instanceof Element ? node : node.parentElement
+  const body = element?.closest<HTMLElement>(prose)
+  if (!body || !role(body, parts) || !proseBody(body)?.contains(node)) return
+  if (element?.closest('button, [role="button"], [hidden], [inert], [aria-hidden="true"]')) return
   const text = selection.toString().trim()
   if (text) return { text, range }
 }

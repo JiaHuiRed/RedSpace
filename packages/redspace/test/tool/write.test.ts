@@ -65,6 +65,24 @@ const seed = Effect.fn("WriteToolTest.seed")(function* (p: string, content: stri
 })
 
 describe("tool.write", () => {
+  it.instance("creation refuses a directory that was replaced while waiting for approval", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const dir = path.join(test.directory, "approved")
+      const filePath = path.join(dir, "new.txt")
+      yield* Effect.promise(() => fs.mkdir(dir))
+      const result = yield* run({ filePath, content: "new" }, {
+        ...ctx,
+        ask: () => Effect.promise(async () => {
+          await fs.rename(dir, dir + "-before")
+          await fs.mkdir(dir)
+        }),
+      }).pipe(Effect.exit)
+      expect(result._tag).toBe("Failure")
+      expect(yield* Effect.promise(() => Bun.file(filePath).exists())).toBe(false)
+    }),
+  )
+
   describe("new file creation", () => {
     it.instance("writes content to new file", () =>
       Effect.gen(function* () {

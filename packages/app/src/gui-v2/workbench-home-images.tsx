@@ -4,7 +4,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { dataUrlFromMediaValue } from "@redcode-ai/ui/pierre/media"
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
 import { pathKey } from "@/utils/path-key"
-import { collectTurnDeliverables } from "@/pages/session/turn-deliverables"
+import { collectTurnDeliverables } from "./turn-deliverables"
 import { loadHomeSessions } from "./workbench-home-data"
 import { responseStatus } from "./session-error"
 import { workbenchHomeImagesT as imagesCopy } from "./workbench-home-images.strings"
@@ -22,8 +22,7 @@ export const IMAGE_AUTO_LIMIT = 768 * 1024
 
 const IMAGE_EXTENSION = /\.(png|jpe?g|webp|gif|avif)$/i
 
-// V1 首页从已加载的消息缓存里选图；V2 没有那份缓存，所以这里对显式拉取的
-// 一段消息跑同一个工件收集器，口径与 V1 一致（只认成功的工具产出）。
+// 首页与阅读器共用成果判定；这里只遍历显式拉取的最近消息。
 export function imagesFromTranscript(
   directory: string,
   entries: readonly { info: Message; parts: Part[] }[],

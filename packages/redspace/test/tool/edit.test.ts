@@ -25,6 +25,7 @@ import * as Tool from "../../src/tool/tool"
 import { testEffect } from "../lib/effect"
 import { FileWatcher } from "../../src/file/watcher"
 import { FileTime } from "@/file/time"
+import { withFileLock } from "@/tool/file-lock"
 
 const ctx = {
   sessionID: SessionID.make("ses_test-edit-session"),
@@ -577,6 +578,70 @@ describe("tool.edit", () => {
     )
   })
 
+  it.instance("hard links share the same write lane even under different paths", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const file = path.join(test.directory, "original")
+      const alias = path.join(test.directory, "alias")
+      yield* put(file, "initial")
+      yield* Effect.promise(() => fs.link(file, alias))
+      const active = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const entered = yield* Deferred.make<void>()
+      const first = yield* withFileLock(file, Effect.gen(function* () {
+        yield* Deferred.succeed(active, undefined)
+        yield* Deferred.await(release)
+      })).pipe(Effect.forkScoped)
+      yield* Deferred.await(active)
+      const second = yield* withFileLock(alias, Deferred.succeed(entered, undefined)).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      expect(yield* Deferred.isDone(entered)).toBe(false)
+      yield* Deferred.succeed(release, undefined)
+      yield* Fiber.join(first)
+      yield* Fiber.join(second)
+      expect(yield* Deferred.isDone(entered)).toBe(true)
+      expect(fileLockCount()).toBe(0)
+    }),
+  )
+
+  it.instance("approval binds create, replace and hashline edits to the reviewed file", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const filePath = path.join(test.directory, "review.txt")
+      const before = "reviewed"
+      const after = "my editor saved"
+      for (const args of [
+        { filePath, oldString: "", newString: "created" },
+        { filePath, oldString: before, newString: "changed" },
+        { input: `[${filePath}#${Hash.fileTag(before)}]\nreplace 1..1:\n+ revised` },
+      ]) {
+        if (args.oldString !== "") yield* put(filePath, before)
+        const exit = yield* run(args, {
+          ...ctx,
+          ask: () => Effect.promise(() => fs.writeFile(filePath, after)),
+        }).pipe(Effect.exit)
+        expect(Exit.isFailure(exit)).toBe(true)
+        expect(yield* load(filePath)).toBe(after)
+      }
+    }),
+  )
+
+  it.instance("aborting while the edit confirmation is open prevents the write", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const filePath = path.join(test.directory, "stop.txt")
+      const stop = new AbortController()
+      yield* put(filePath, "old")
+      const exit = yield* run(
+        { filePath, oldString: "old", newString: "new" },
+        { ...ctx, abort: stop.signal, ask: () => Effect.sync(() => stop.abort()) },
+      ).pipe(Effect.exit)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(yield* load(filePath)).toBe("old")
+    }),
+  )
+
   describe("hashline", () => {
     const patch = (filepath: string, content: string, ...ops: string[]) =>
       [`[${filepath}#${Hash.fileTag(content)}]`, ...ops].join("\n")
@@ -955,41 +1020,32 @@ describe("tool.edit", () => {
         const filepath = path.join(test.directory, "file.txt")
         yield* put(filepath, "top = 0\nmiddle = keep\nbottom = 0\n")
 
-        const firstAsk = yield* Deferred.make<void>()
+        const tool = yield* init()
+        const ready = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
         let asks = 0
-        const delayedCtx = {
-          ...ctx,
-          ask: () =>
-            Effect.gen(function* () {
-              asks++
-              if (asks !== 1) return
-              yield* Deferred.succeed(firstAsk, undefined)
-              yield* Effect.sleep("50 millis")
-            }),
-        }
-
-        const first = yield* run(
-          {
-            filePath: filepath,
-            oldString: "top = 0",
-            newString: "top = 1",
-          },
-          delayedCtx,
-        ).pipe(Effect.forkScoped)
-
-        yield* Deferred.await(firstAsk)
-        yield* Effect.all([
-          Fiber.join(first),
-          run(
+        const edit = (oldString: string, newString: string) =>
+          tool.execute(
+            { filePath: filepath, oldString, newString },
             {
-              filePath: filepath,
-              oldString: "bottom = 0",
-              newString: "bottom = 2",
+              ...ctx,
+              ask: () =>
+                Effect.gen(function* () {
+                  if (++asks !== 1) return
+                  yield* Deferred.succeed(ready, undefined)
+                  yield* Deferred.await(release)
+                }),
             },
-            delayedCtx,
-          ),
-        ])
+          )
 
+        const first = yield* edit("top = 0", "top = 1").pipe(Effect.forkScoped)
+        yield* Deferred.await(ready)
+        const second = yield* edit("bottom = 0", "bottom = 2").pipe(Effect.forkScoped({ startImmediately: true }))
+        expect(asks).toBe(1)
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(first)
+        yield* Fiber.join(second)
+        expect(asks).toBe(2)
         expect(yield* load(filepath)).toBe("top = 1\nmiddle = keep\nbottom = 2\n")
       }),
     )

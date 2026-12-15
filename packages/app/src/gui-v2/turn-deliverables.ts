@@ -2,11 +2,7 @@ import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client
 import { mediaKindFromPath } from "@redcode-ai/ui/pierre/media"
 import { isWindowsRoot } from "@/context/file/path"
 
-/**
- * GUI V2 的轮次工件：只收这一轮 assistant 已完成写入类工具里、落在工作区内的路径。
- * 判定与 V1 的 pages/session/turn-deliverables 同口径（同 parentID、删除/移动、路径去重），
- * 但输入来自阅读器已加载的行，不读 V1 的全局 store。
- */
+// 首页与阅读器只展示本轮已完成工具在工作区内写出的文件。
 export type TurnDeliverable = {
   path: string
   kind: "document" | "page" | "image" | "audio" | "file"

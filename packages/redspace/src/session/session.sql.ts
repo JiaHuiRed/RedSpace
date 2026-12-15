@@ -262,6 +262,8 @@ export type WriteProof = {
   path: string
   before: string | null
   expected: string
+  requested?: string
+  order?: number
   identity?: string
   root: string
 }

@@ -139,6 +139,7 @@ export const make = Effect.gen(function* () {
       if (
         !ctx ||
         !source ||
+        source.parentID ||
         source.time.archived ||
         source.projectID !== ctx.project.id ||
         path.relative(source.directory, ctx.directory) !== "" ||

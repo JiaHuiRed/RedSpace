@@ -76,6 +76,7 @@ export async function dispatchNestedTool(
   args: Record<string, unknown>,
   parent: ToolExecutionOptions<Record<string, unknown>>,
   toolCallId: string,
+  signal = parent.abortSignal,
 ): Promise<{ output: string; blocked: boolean }> {
   if (computerNames.has(name)) throw new Error("Desktop actions require direct tool calls")
   if (name === "run_code") throw new Error("run_code cannot call itself")
@@ -91,13 +92,13 @@ export async function dispatchNestedTool(
   const options = {
     toolCallId,
     messages: parent.messages,
-    abortSignal: parent.abortSignal,
+    abortSignal: signal,
     context: {},
   }
   const batch = nestedBatches.get(parent)
-  if (batch && parent.abortSignal) {
+  if (batch && signal) {
     nestedBatches.set(options, batch)
-    batch.declare(target.execute, toolCallId, args, parent.abortSignal)
+    batch.declare(target.execute, toolCallId, args, signal)
   }
   const result = (await target.execute(args, options)) as { output?: unknown; metadata?: { blocked?: unknown } } | undefined
   return {
@@ -140,7 +141,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     name: string,
     args: Record<string, unknown>,
     options: ToolExecutionOptions<Record<string, unknown>>,
-  ) => dispatchNestedTool(tools, name, args, options, `${options.toolCallId}:rc${++nestedSeq}`)
+    signal: AbortSignal,
+  ) => dispatchNestedTool(tools, name, args, options, `${options.toolCallId}:rc${++nestedSeq}`, signal)
 
   const context = (
     name: string,
@@ -159,14 +161,17 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       goal: input.goal,
       ...(name === "run_code"
         ? {
-            runCodeDispatch: (child: string, childArgs: Record<string, unknown>) =>
-              dispatchRunCode(child, childArgs, options),
+            runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal) =>
+              dispatchRunCode(child, childArgs, options, signal),
           }
         : {}),
     },
     agent: input.agent.name,
     messages: input.messages,
-    trackBackgroundShell: (exit) => input.processor.trackBackgroundShell?.(options.toolCallId, exit),
+    trackBackgroundShell: (exit) => {
+      records.get(options)?.trackBackgroundShell(exit)
+      input.processor.trackBackgroundShell?.(options.toolCallId, exit)
+    },
     metadata: (val) =>
       input.processor.updateToolCall(options.toolCallId, name, (match) => {
         if (!["running", "pending"].includes(match.state.status)) return match
@@ -193,7 +198,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             tool: { messageID: input.processor.message.id, callID: options.toolCallId },
             ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
           })
-          .pipe(Effect.orDie)
+          .pipe(
+            Effect.tapError(() => Effect.sync(() => records.get(options)?.denied())),
+            Effect.orDie,
+          )
         if (!signal) return approval
         // The SDK calls through a separate Effect bridge. Interrupt the permission
         // fiber too so its finalizer dismisses the outstanding approval in the UI.
@@ -734,8 +742,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             { model: ctx.extra?.model as { providerID: string } | undefined },
             input.agent,
           )
+          // Only the local dispatcher may declare a pre-dispatch denial or timing evidence.
           const metadata = {
-            ...result.metadata,
+            ...Object.fromEntries(
+              Object.entries(result.metadata ?? {}).filter(([key]) =>
+                !["blocked", "unavailable", "computer", "redspaceBatch"].includes(key),
+              ),
+            ),
+            ...(result.isError === true && { isError: true }),
             truncated: fitted.metadata.truncated,
             ...(fitted.metadata.outputPath && { outputPath: fitted.metadata.outputPath }),
           }

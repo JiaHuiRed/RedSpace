@@ -245,6 +245,9 @@ it.live("rejects invalid source, workspace, mode, identity and model before tran
         expect(yield* ask(source.id, { ...input, soul: "expanded" })).toEqual([{ type: "error", code: "identity" }])
         const missing: SideChat.Event[] = [{ type: "error", code: "source" }]
         expect(yield* ask(SessionID.descending())).toEqual(missing)
+        const child = yield* sessions.create({ parentID: source.id, mode: "code" })
+        expect(yield* ask(child.id)).toEqual(missing)
+        yield* sessions.remove(child.id)
         expect(yield* ask(source.id, { ...input, mode: "chat" })).toEqual(missing)
         expect(yield* ask(source.id).pipe(provideInstance(path.dirname(dir)))).toEqual(missing)
         expect(yield* ask(source.id).pipe(Effect.provideService(WorkspaceRef, WorkspaceID.ascending()))).toEqual(

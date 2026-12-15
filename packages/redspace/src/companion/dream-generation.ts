@@ -19,6 +19,7 @@ import { Effect } from "effect"
 import * as Log from "@redcode-ai/core/util/log"
 import { Companion } from "./companion"
 import { isDreamCurrent, type DreamClaim, type DreamResult } from "./dream-state"
+import { truncate } from "./model-text"
 
 const log = Log.create({ service: "companion.dream" })
 
@@ -54,11 +55,6 @@ function visible(message: MessageV2.WithParts) {
     .trim()
 }
 
-function bound(value: string, bytes: number) {
-  if (Buffer.byteLength(value) <= bytes) return value
-  return Buffer.from(value).subarray(0, bytes).toString("utf8").replace(/\uFFFD+$/, "")
-}
-
 function acceptedUser(message: MessageV2.WithParts) {
   if (message.info.role !== "user") return false
   if (message.info.delivery === "queued" || message.info.delivery === "pending_steer") return false
@@ -73,9 +69,9 @@ function completedAnswer(message: MessageV2.WithParts, parentID: string) {
 }
 
 export function dreamSource(user: string, answer: string | undefined) {
-  const lines = [`Recent exchange (verbatim):`, `- user: ${bound(user, 1800)}`]
-  if (answer) lines.push(`- companion: ${bound(answer, 900)}`)
-  return bound(lines.join("\n"), MAX_SOURCE_BYTES)
+  const lines = [`Recent exchange (verbatim):`, `- user: ${truncate(user, 1800)}`]
+  if (answer) lines.push(`- companion: ${truncate(answer, 900)}`)
+  return truncate(lines.join("\n"), MAX_SOURCE_BYTES)
 }
 
 export function affordable(cost: { input: number; output: number; currency?: string }) {
@@ -127,7 +123,7 @@ async function prepare(claim: DreamClaim): Promise<Prepared> {
 
       const answer = messages.find((message) => completedAnswer(message, claim.messageID))
       const source = dreamSource(visible(target), answer ? visible(answer) : undefined)
-      const persona = bound(`Companion name: ${profile.name}`, MAX_PERSONA_BYTES)
+      const persona = truncate(`Companion name: ${profile.name}`, MAX_PERSONA_BYTES)
 
       const model = yield* providers
         .getModel(ProviderID.make(claim.model.providerID), ModelID.make(claim.model.modelID))
@@ -178,7 +174,7 @@ export async function runDream(claim: DreamClaim, signal: AbortSignal): Promise<
     Companion.Service.use((companion) =>
       companion
         .appendDream(
-          { id: claim.id, runID: claim.runID, text: bound(text, MAX_STORY_BYTES), now: Date.now() },
+          { id: claim.id, runID: claim.runID, text: truncate(text, MAX_STORY_BYTES), now: Date.now() },
           () => !signal.aborted && isDreamCurrent(claim),
         )
         .pipe(

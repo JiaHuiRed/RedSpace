@@ -571,6 +571,32 @@ test("a repeated uncertain action is blocked even after observing again or rewor
   expect((await r.access().run(signal, await r.request())).record?.outcome).toBe("unchanged")
 })
 
+test("a different pixel on the same control cannot repeat an unverified click", async () => {
+  const r = rig({ inspect: () => control("Preview") })
+  await r.start()
+  const first = await r.access().run(signal, await r.request())
+  expect(first.record?.outcome).toBe("unchanged")
+  const again = await r.access().run(signal, { ...(await r.request()), x: 0 })
+  expect(again.record).toMatchObject({ outcome: "blocked", reason: "duplicate" })
+  expect(r.events.filter((event) => event.startsWith("click"))).toHaveLength(1)
+})
+
+test("stale input records preserve only whitelisted gestures for history", async () => {
+  const r = rig()
+  await r.start()
+  const stale = { observationID: "old", purpose: "not for history" }
+  for (const key of ["Ctrl+A", "private"]) {
+    await expect(r.access().run(signal, { ...stale, kind: "key", key })).rejects.toMatchObject({
+      record: { outcome: "blocked", reason: "stale", key: key === "private" ? undefined : key },
+    })
+  }
+  await expect(r.access().run(signal, { ...stale, kind: "click", variant: "right", x: 1, y: 1 })).rejects.toMatchObject(
+    {
+      record: { outcome: "blocked", reason: "stale", variant: "right" },
+    },
+  )
+})
+
 test("HD crops are read only, invalidate the last full view, and stay within the window", async () => {
   const regions: unknown[] = []
   const r = rig({

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
-import { collectTurnDeliverables as collectHome } from "../pages/session/turn-deliverables"
-import { collectTurnDeliverables as collectReader } from "./turn-deliverables"
+import { collectTurnDeliverables } from "./turn-deliverables"
 
 const message = (id: string, parentID = "user_1") => ({ id, parentID }) as AssistantMessage
 const tool = (
@@ -22,10 +21,7 @@ const tool = (
     state: { status, input, metadata, ...(status === "completed" ? { output: "", title: name } : {}) },
   }) as unknown as ToolPart
 
-describe.each([
-  ["session reader", collectReader],
-  ["workbench home", collectHome],
-] as const)("%s turn deliverables", (_surface, collectTurnDeliverables) => {
+describe("turn deliverables", () => {
   const collect = (parts: Part[], directory = "/project") =>
     collectTurnDeliverables({
       userMessageID: "user_1",

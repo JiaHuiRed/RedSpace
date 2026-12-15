@@ -1,6 +1,6 @@
 // 服务器连接列表的纯逻辑：归一化、键与不可变列表操作。
 // 设置页只负责展示和收集输入；真实切换、持久化与默认地址桥由宿主接线。
-import { ServerConnection } from "@/context/server"
+import { normalizeServerUrl, ServerConnection } from "@/context/server"
 
 // V1 的 server.v3 条目可以是纯 URL 字符串、HttpBase 或 ServerConnection.Http，
 // 因此宿主解出的列表可能包含桌面专属类型；default 标记由宿主根据默认地址桥补齐。
@@ -13,20 +13,11 @@ export type ServerConnectionInput = {
   password?: string
 }
 
-// 与 V1 normalizeServerUrl 同口径：去空白、缺协议补 http://、去掉尾斜杠。
-// 键直接委托 ServerConnection.key，已保存的连接无需迁移即可复用。
-export function normalizeServerUrl(input: string): string | undefined {
-  const trimmed = input.trim()
-  if (!trimmed) return
-  const withProtocol = /^https?:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`
-  return withProtocol.replace(/\/+$/, "")
-}
-
 export function connectionKey(conn: ServerConnection.Any): ServerConnection.Key {
   return ServerConnection.key(conn)
 }
 
-// 列表展示名与 V1 serverName 一致：优先 displayName，否则展示去掉协议的地址。
+// 旧配置可能只有空白显示名，此时回退到地址。
 export function serverConnectionName(conn: ServerConnection.Any): string {
   const name = conn.displayName?.trim()
   if (name) return name

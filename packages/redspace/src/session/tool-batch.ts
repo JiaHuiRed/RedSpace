@@ -1,4 +1,5 @@
 import * as Log from "@redcode-ai/core/util/log"
+import { toolReceipt } from "./tool-receipt"
 
 const log = Log.create({ service: "session.tool-batch" })
 const owners = new WeakMap<object, { batch: ToolBatch; read: boolean }>()
@@ -187,7 +188,7 @@ export class ToolBatch {
       const end = this.now()
       if (!value || typeof value !== "object" || !("metadata" in value)) return value
       const metadata = value.metadata as Record<string, unknown> | undefined
-      if (metadata?.blocked || metadata?.isError || (typeof metadata?.exit === "number" && metadata.exit !== 0)) {
+      if (toolReceipt(metadata) !== "completed") {
         this.failures++
         return value
       }

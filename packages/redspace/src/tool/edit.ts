@@ -5,7 +5,7 @@
 
 import * as path from "path"
 import { Effect, Schema } from "effect"
-import { withFileLock } from "./file-lock"
+import { fileVersion, verifyFile, withFileLock } from "./file-lock"
 export { fileLockCount } from "./file-lock"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
@@ -117,6 +117,7 @@ export const EditTool = Tool.define(
           yield* withFileLock(
             filePath,
             Effect.gen(function* () {
+              const version = fileVersion(filePath)
               if (oldString === "") {
                 const existed = yield* afs.existsSafe(filePath)
                 // 260810 cc audit R2: 空 oldString 覆写已有文件 = 整文件推平，同 write 一样上写前已读守卫
@@ -157,6 +158,7 @@ export const EditTool = Tool.define(
                   if (bloat)
                     return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
                 }
+                yield* verifyFile(afs, filePath, version, existed ? source : undefined, ctx.abort)
                 yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
                 if (yield* format.file(filePath)) {
                   contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
@@ -254,6 +256,7 @@ export const EditTool = Tool.define(
                 if (bloat)
                   return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
               }
+              yield* verifyFile(afs, filePath, version, source, ctx.abort)
               yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
               if (yield* format.file(filePath)) {
                 contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
@@ -561,6 +564,7 @@ const executeHashline = (
     yield* withFileLock(
       resolvedPath,
       Effect.gen(function* () {
+        const version = fileVersion(resolvedPath)
         const info = yield* afs.stat(resolvedPath).pipe(Effect.catch(() => Effect.succeed(undefined)))
         if (!info) throw new Error(`File ${resolvedPath} not found`)
         if (info.type === "Directory") throw new Error(`Path is a directory, not a file: ${resolvedPath}`)
@@ -644,6 +648,7 @@ const executeHashline = (
           if (bloat)
             return yield* Effect.fail(new Error(`拒绝写入 ${resolvedPath}：${bloat}。这是行尾转换 bug，请报告。`))
         }
+        yield* verifyFile(afs, resolvedPath, version, source, ctx.abort)
         yield* afs.writeWithDirs(resolvedPath, Bom.join(contentNew, desiredBom))
         if (yield* format.file(resolvedPath)) {
           contentNew = yield* Bom.syncFile(afs, resolvedPath, desiredBom)
