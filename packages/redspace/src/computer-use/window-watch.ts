@@ -223,9 +223,20 @@ public static class RedSpaceWindowWatch {
     if (element == null || Read<bool>(element, AutomationElement.IsOffscreenProperty)) return "none";
     if (keyboard && !Read<bool>(element, AutomationElement.IsKeyboardFocusableProperty)) return "none";
     var id = Id(element);
-    var role = Read<ControlType>(element, AutomationElement.ControlTypeProperty).ProgrammaticName;
+    var type = Read<ControlType>(element, AutomationElement.ControlTypeProperty);
+    var role = type.ProgrammaticName;
     if (!role.StartsWith("ControlType.", StringComparison.Ordinal)) return "none";
-    password |= Read<bool>(element, AutomationElement.IsPasswordProperty);
+    // Windows button providers omit IsPassword. Accept this only for a non-editable
+    // point target. Keyboard and value access always require an explicit property.
+    var mask = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true);
+    if (mask is bool) password |= (bool)mask;
+    else {
+      object pattern;
+      if (keyboard || mask != AutomationElement.NotSupported ||
+          (type != ControlType.Button && type != ControlType.CheckBox && type != ControlType.RadioButton) ||
+          element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) ||
+          element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return "none";
+    }
     var enabled = Read<bool>(element, AutomationElement.IsEnabledProperty);
     var focused = keyboard || Read<bool>(element, AutomationElement.HasKeyboardFocusProperty);
     var label = password ? "" : Read<string>(element, AutomationElement.NameProperty);
