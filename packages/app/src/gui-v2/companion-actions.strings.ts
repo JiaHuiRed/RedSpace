@@ -37,23 +37,7 @@ const zh: Record<CompanionActionsKey, string> = {
   "introduction.failed": "没能更新引导状态，请重试。",
 }
 
-const ja: Record<CompanionActionsKey, string> = {
-  "load.failed": "このパートナーを読み込めませんでした。",
-  "avatar.remove": "アイコンを削除",
-  "avatar.remove.failed": "アイコンを削除できませんでした。",
-  "user.title": "あなたについて",
-  "user.notes": "好みと背景",
-  "user.save": "メモを保存",
-  "user.failed": "メモを保存できませんでした。",
-  "user.conflict":
-    "メニューを開いた後にプロフィールが変更されました。メニューを閉じて開き直し、最新の内容を読み込んでから保存してください。",
-  "user.tooLarge": "個人プロフィールは 16 KiB 以内にしてください。",
-  "introduction.pause": "別の話をする",
-  "introduction.complete": "ひとまずここまで",
-  "introduction.failed": "はじめかたの状態を更新できませんでした。もう一度お試しください。",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<CompanionActionsKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<CompanionActionsKey, string>> = { en, zh }
 
 export function companionActionsT(key: CompanionActionsKey) {
   return dictionaries[guiV2Locale][key]

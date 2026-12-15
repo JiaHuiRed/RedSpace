@@ -7,6 +7,7 @@ import { Effect } from "effect"
 import type { Companion } from "@/companion/companion"
 import { Server } from "@/server/server"
 import type { Session } from "@/session/session"
+import { seedCompanion } from "../fixture/companion"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { it } from "../lib/effect"
@@ -30,31 +31,25 @@ const request = Effect.fn("Test.companionRequest")(function* (
 })
 const json = <T>(response: Response) => Effect.promise(async () => (await response.json()) as T)
 
-const archive = Effect.fn("Test.companionArchive")(function* () {
+const existingCompanion = Effect.fn("Test.existingCompanion")(function* () {
   const directory = yield* Effect.acquireRelease(
     Effect.promise(() => tmpdir()),
     (value) => Effect.promise(() => value[Symbol.asyncDispose]()),
   )
   const id = `api-companion-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   created.push(id)
-  const source = path.join(directory.path, "archive")
-  yield* Effect.promise(() =>
-    Bun.write(path.join(source, "workspace", "SOUL.md"), "# Mira\nA familiar, thoughtful companion."),
-  )
-  yield* Effect.promise(() =>
-    Bun.write(path.join(source, "workspace", "MEMORY.md"), "We made a paper lantern together."),
-  )
-  const response = yield* request("/companion/import", directory.path, { source, id, name: "Mira" })
-  expect(response.status).toBe(200)
-  const result = yield* json<Companion.ImportResult>(response)
-  expect(result.imported).toBe(true)
-  expect(result.profile).toMatchObject({ id, name: "Mira", soulID: id })
-  return { directory: directory.path, source, profile: result.profile }
+  const profile = yield* seedCompanion({
+    id,
+    name: "Mira",
+    soul: "# Mira\nA familiar, thoughtful companion.",
+    files: { "MEMORY.md": "We made a paper lantern together." },
+  })
+  return { directory: directory.path, profile }
 })
 
 afterEach(async () => {
   await disposeAllInstances()
-  // 261117 Red Windows archive file handles may outlive disposed instances until GC.
+  // 261117 Red Windows file handles may outlive disposed instances until GC.
   Bun.gc(true)
   for (const id of created.splice(0)) {
     await fs.rm(path.join(Global.Path.home, ".redcode", "companions", id), { recursive: true, force: true })
@@ -63,6 +58,17 @@ afterEach(async () => {
 })
 
 describe("companion HTTP session boundary", () => {
+  it.live("rejects archive imports and omits the endpoint from the public API", () =>
+    Effect.gen(function* () {
+      const endpoint = "/companion/import"
+      const api = yield* Effect.promise(Server.openapi)
+      expect(api.paths[endpoint]).toBeUndefined()
+      const { directory } = yield* existingCompanion()
+      const response = yield* request(endpoint, directory, { source: "legacy-profile" })
+      expect(response.status).toBe(404)
+    }),
+  )
+
   it.live("creates at most two profiles and retries a request after both places are filled", () =>
     Effect.gen(function* () {
       const dir = yield* Effect.acquireRelease(
@@ -163,46 +169,47 @@ describe("companion HTTP session boundary", () => {
     }),
   )
 
-  it.live("imports and lists an existing identity, then persists its Chat binding and Soul", () =>
+  it.live("lists an existing identity and persists its Chat binding and private Soul", () =>
     Effect.gen(function* () {
-      const imported = yield* archive()
-      const listed = yield* request("/companion", imported.directory)
+      const { directory, profile } = yield* existingCompanion()
+      const listed = yield* request("/companion", directory)
       expect(listed.status).toBe(200)
-      expect(yield* json<Companion.Info[]>(listed)).toContainEqual(imported.profile)
+      expect(yield* json<Companion.Info[]>(listed)).toContainEqual(profile)
 
-      const created = yield* request("/session", imported.profile.directory, {
+      const created = yield* request("/session", profile.directory, {
         mode: "chat",
-        companionID: imported.profile.id,
+        companionID: profile.id,
       })
       expect(created.status, yield* Effect.promise(() => created.clone().text())).toBe(200)
       const chat = yield* json<Session.Info>(created)
       expect(chat).toMatchObject({
         mode: "chat",
-        companionID: imported.profile.id,
-        soul: imported.profile.soulID,
-        directory: imported.profile.directory,
+        companionID: profile.id,
+        soul: profile.soulID,
+        directory: profile.directory,
       })
       expect(chat.soulBodyHash).toBeTruthy()
 
       yield* Effect.promise(disposeAllInstances)
-      const restored = yield* request(`/session/${chat.id}`, imported.profile.directory)
+      const restored = yield* request(`/session/${chat.id}`, profile.directory)
       expect(restored.status).toBe(200)
       expect(yield* json<Session.Info>(restored)).toMatchObject({
         id: chat.id,
         mode: "chat",
-        companionID: imported.profile.id,
-        soul: imported.profile.soulID,
+        companionID: profile.id,
+        soul: profile.soulID,
         soulBodyHash: chat.soulBodyHash,
       })
-      const soul = yield* request(`/soul/${imported.profile.soulID}`, imported.profile.directory)
+      const soul = yield* request(`/soul/${profile.soulID}`, profile.directory)
       expect(soul.status).toBe(404)
-      const settings = yield* request(`/companion/${imported.profile.id}`, imported.profile.directory)
+      const settings = yield* request(`/companion/${profile.id}`, profile.directory)
       expect(settings.status).toBe(200)
       const settingsBody = yield* json<Companion.Details>(settings)
+      expect(settingsBody.profile).toMatchObject({ id: profile.id, name: "Mira", soulID: profile.id })
       expect(yield* Effect.promise(() => Bun.file(settingsBody.paths.soul).text())).toContain(
         "# Mira\nA familiar, thoughtful companion.",
       )
-      expect(yield* Effect.promise(() => Bun.file(path.join(imported.source, "workspace", "MEMORY.md")).text())).toBe(
+      expect(yield* Effect.promise(() => Bun.file(settingsBody.paths.memory).text())).toBe(
         "We made a paper lantern together.",
       )
     }),
@@ -210,27 +217,24 @@ describe("companion HTTP session boundary", () => {
 
   it.live("returns 400 for wrong directories, missing companions and mixed Code or Soul identities", () =>
     Effect.gen(function* () {
-      const imported = yield* archive()
+      const { directory, profile } = yield* existingCompanion()
       expect(
-        (yield* request("/session", imported.directory, {
+        (yield* request("/session", directory, {
           mode: "chat",
-          companionID: imported.profile.id,
+          companionID: profile.id,
         })).status,
       ).toBe(400)
       for (const body of [
         { mode: "chat" },
         { mode: "chat", companionID: "missing-companion" },
-        { mode: "code", companionID: imported.profile.id },
-        { companionID: imported.profile.id },
-        { mode: "chat", companionID: imported.profile.id, soul: "another-soul" },
+        { mode: "code", companionID: profile.id },
+        { companionID: profile.id },
+        { mode: "chat", companionID: profile.id, soul: "another-soul" },
       ]) {
-        const response = yield* request("/session", imported.profile.directory, body)
+        const response = yield* request("/session", profile.directory, body)
         expect(response.status).toBe(400)
       }
-      const sessions = yield* request(
-        `/session?directory=${encodeURIComponent(imported.profile.directory)}`,
-        imported.profile.directory,
-      )
+      const sessions = yield* request(`/session?directory=${encodeURIComponent(profile.directory)}`, profile.directory)
       expect(sessions.status).toBe(200)
       expect(yield* json<Session.Info[]>(sessions)).toEqual([])
     }),
@@ -238,25 +242,25 @@ describe("companion HTTP session boundary", () => {
 
   it.live("forks preserve the Chat identity and reject a fork in another directory", () =>
     Effect.gen(function* () {
-      const imported = yield* archive()
-      const response = yield* request("/session", imported.profile.directory, {
+      const { directory, profile } = yield* existingCompanion()
+      const response = yield* request("/session", profile.directory, {
         mode: "chat",
-        companionID: imported.profile.id,
+        companionID: profile.id,
       })
       expect(response.status, yield* Effect.promise(() => response.clone().text())).toBe(200)
       const chat = yield* json<Session.Info>(response)
-      const forked = yield* request(`/session/${chat.id}/fork`, imported.profile.directory, {})
+      const forked = yield* request(`/session/${chat.id}/fork`, profile.directory, {})
       expect(forked.status).toBe(200)
       const fork = yield* json<Session.Info>(forked)
       expect(fork.id).not.toBe(chat.id)
       expect(fork).toMatchObject({
         mode: "chat",
-        companionID: imported.profile.id,
-        soul: imported.profile.soulID,
+        companionID: profile.id,
+        soul: profile.soulID,
         soulBodyHash: chat.soulBodyHash,
-        directory: imported.profile.directory,
+        directory: profile.directory,
       })
-      expect((yield* request(`/session/${chat.id}/fork`, imported.directory, {})).status).toBe(400)
+      expect((yield* request(`/session/${chat.id}/fork`, directory, {})).status).toBe(400)
     }),
   )
 })

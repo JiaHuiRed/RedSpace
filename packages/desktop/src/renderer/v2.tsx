@@ -21,6 +21,7 @@ import {
 } from "@redcode-ai/app/gui-v2"
 import { ErrorBoundary, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { render } from "solid-js/web"
+import { detectLocale } from "../../../app/src/i18n/locale"
 import { displayActive } from "../main/window-display-state"
 import { SERVER_STORE, SERVER_STORE_KEY } from "../main/server-connection-store"
 import type { SidecarState, WindowDisplayState } from "../preload/types"
@@ -302,7 +303,7 @@ function App() {
 
 function FatalV2Renderer(props: { error: unknown }) {
   const [exported, setExported] = createSignal<"busy" | "failed" | "done">()
-  const zh = navigator.language.startsWith("zh")
+  const zh = detectLocale() === "zh"
   onMount(() => {
     revealWorkbench()
     const error = props.error instanceof Error ? props.error : undefined

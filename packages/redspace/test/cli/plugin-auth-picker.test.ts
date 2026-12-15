@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test"
-import { resolvePluginProviders } from "../../src/cli/cmd/providers"
+import { resolvePluginProviders } from "../../src/cli/cmd/acp-login"
 import type { Hooks } from "@redcode-ai/plugin"
 
 function hookWithAuth(provider: string): Hooks {

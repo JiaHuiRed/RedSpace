@@ -154,11 +154,9 @@ it.live("scaffolded project MEMORY states document-first ownership, not the reti
 it.live("a registered companion workspace shares config without scaffolding engineering memory", () =>
   Effect.gen(function* () {
     const temp = yield* tmpdirScoped({ bare: true })
-    const source = path.join(temp, "source")
-    yield* Effect.promise(() => Bun.write(path.join(source, "workspace/SOUL.md"), "A companion."))
     yield* Effect.gen(function* () {
       const companions = yield* Companion.Service
-      const profile = (yield* companions.importArchive({ source, id: "bootstrap-companion" })).profile
+      const { profile } = yield* companions.create()
       const store = yield* InstanceStore.Service
       yield* store.load({ directory: profile.directory })
       expect(existsSync(path.join(profile.directory, ".redcode/MEMORY.md"))).toBe(false)

@@ -1,5 +1,6 @@
 import type { ComputerState } from "@redcode-ai/core/computer-use"
 import { contextBridge, ipcRenderer, webUtils } from "electron"
+import { preloadLocale } from "../window-locale"
 import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
 
 // Keep the clicked element in its own frame, not a second copy of a multi-MB
@@ -37,6 +38,7 @@ function localComputerUse() {
 }
 
 const api: ElectronAPI = {
+  initialLocale: preloadLocale(process.argv),
   computerUse: localComputerUse() ? {
     command: (command) => ipcRenderer.invoke("computer:command", command),
     subscribe: (listener) => {

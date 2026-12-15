@@ -3,6 +3,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import type { Companion } from "@/companion/companion"
 import type { Session } from "@/session/session"
+import { seedCompanion } from "../fixture/companion"
 import { cliIt } from "../lib/cli-process"
 
 function post<T>(server: string, directory: string, route: string, body: object) {
@@ -23,13 +24,18 @@ cliIt.live(
   "new Chat recalls only its own companion after a server restart",
   ({ home, redcode, llm }) =>
     Effect.gen(function* () {
-      const archive = path.join(home, "archive")
       const oldDiary = "我们给青铜灯笼取名叫霁风。"
-      const importedStory = "我用银线给它编了提手。"
+      const voice = "A familiar companion from the old pier."
+      const existingStory = "我用银线给它编了提手。"
       const freshStory = "我今天第一次在旧码头看到白鹭。"
       const followUp = "青铜灯笼后来怎么样了？"
-      yield* Effect.promise(() => Bun.write(path.join(archive, "workspace", "SOUL.md"), "# Mira\n"))
-      yield* Effect.promise(() => Bun.write(path.join(archive, "workspace", "memory", "2025-03-01.md"), oldDiary))
+      const existing = yield* seedCompanion({
+        root: path.join(home, ".redcode", "companions"),
+        id: "mira",
+        name: "Mira",
+        soul: `# Mira\n${voice}`,
+        files: { "memory/2025-03-01.md": oldDiary },
+      })
 
       const env = { REDCODE_DB: path.join(home, "sessions.db") }
       const chat = (server: string, profile: Companion.Info) =>
@@ -50,38 +56,35 @@ cliIt.live(
         return JSON.stringify(requests[0].messages)
       })
 
-      const profiles = yield* Effect.scoped(
+      const fresh = yield* Effect.scoped(
         Effect.gen(function* () {
           const { url } = yield* redcode.serve({ env })
-          const { profile: imported } = yield* post<Companion.ImportResult>(url, home, "/companion/import", {
-            source: archive,
-            id: "mira",
-            name: "Mira",
-          })
-          const { profile: fresh } = yield* post<Companion.InitializeResult>(url, home, "/companion", {
+          const { profile } = yield* post<Companion.InitializeResult>(url, home, "/companion", {
             requestID: "fresh-restart-companion",
           })
-          expect(imported.id).not.toBe(fresh.id)
-          yield* say(url, yield* chat(url, imported), importedStory)
-          yield* say(url, yield* chat(url, fresh), freshStory)
-          return { imported, fresh }
+          expect(existing.id).not.toBe(profile.id)
+          yield* say(url, yield* chat(url, existing), existingStory)
+          yield* say(url, yield* chat(url, profile), freshStory)
+          return profile
         }),
       )
 
       const { url } = yield* redcode.serve({ env })
-      const importedWire = yield* say(url, yield* chat(url, profiles.imported), followUp)
-      expect(importedWire).toContain(importedStory)
-      expect(importedWire).toContain(oldDiary)
-      expect(importedWire).not.toContain(freshStory)
+      const existingWire = yield* say(url, yield* chat(url, existing), followUp)
+      expect(existingWire).toContain(voice)
+      expect(existingWire).toContain(existingStory)
+      expect(existingWire).toContain(oldDiary)
+      expect(existingWire).not.toContain(freshStory)
 
-      const freshWire = yield* say(url, yield* chat(url, profiles.fresh), followUp)
+      const freshWire = yield* say(url, yield* chat(url, fresh), followUp)
       expect(freshWire).toContain(freshStory)
-      expect(freshWire).not.toContain(importedStory)
+      expect(freshWire).not.toContain(voice)
+      expect(freshWire).not.toContain(existingStory)
       expect(freshWire).not.toContain(oldDiary)
 
       const code = yield* post<Session.Info>(url, home, "/session", { mode: "code", title: "Code replay" })
       const codeWire = yield* say(url, code, followUp)
-      for (const detail of [importedStory, freshStory, oldDiary]) expect(codeWire).not.toContain(detail)
+      for (const detail of [voice, existingStory, freshStory, oldDiary]) expect(codeWire).not.toContain(detail)
     }),
   60_000,
 )

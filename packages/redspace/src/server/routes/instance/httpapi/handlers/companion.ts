@@ -27,22 +27,5 @@ export const companionHandlers = HttpApiBuilder.group(InstanceHttpApi, "companio
       .handle("get", ({ params }) => settingsResult(companion.details(params.id)))
       .handle("dreams", ({ params }) => settingsResult(companion.dreamDiary(params.id)))
       .handle("update", ({ params, payload }) => settingsResult(companion.update(params.id, payload)))
-      .handle("import", ({ payload }) =>
-        companion.importArchive(payload).pipe(
-          Effect.catchTag(
-            "CompanionInvalidInput",
-            (error) => new InvalidRequestError({ message: error.message, field: "source" }),
-          ),
-          Effect.catchTag(
-            "CompanionConflict",
-            (error) => new ConflictError({ message: error.message, resource: "companion" }),
-          ),
-          Effect.catchTag("CompanionIO", (error) => new UnknownError({ message: error.message })),
-          Effect.catchTag(
-            "CompanionNotFound",
-            (error) => new InvalidRequestError({ message: error.message, field: "source" }),
-          ),
-        ),
-      )
   }),
 )

@@ -7,6 +7,9 @@ function docsAlias(pathname: string) {
 
   const value = hit[1] ?? ""
   const tail = hit[2] ?? ""
+  // 保留旧文档链接，不覆盖访客当前的语言偏好。
+  if (/^ja$/i.test(value)) return { path: `/docs${tail}` }
+
   const locale = exactLocale(value)
   if (!locale) return null
 

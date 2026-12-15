@@ -59,6 +59,7 @@ import { Ripgrep } from "../../src/file/ripgrep"
 import { Format } from "../../src/format"
 import { Reference } from "../../src/reference/reference"
 import { RepositoryCache } from "../../src/reference/repository-cache"
+import { seedCompanion } from "../fixture/companion"
 import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
@@ -1202,14 +1203,18 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
     const llm = yield* TestLLMServer
-    const source = path.join(directory, "archive")
-    yield* writeText(path.join(source, "workspace", "SOUL.md"), "# Mira\n\nMira identity sentinel.")
-    yield* writeText(path.join(source, "workspace", "MEMORY.md"), "We built a paper lantern together.")
-    yield* writeText(path.join(source, "workspace", "memory", "2026-01-02.md"), "We named the lantern Aurora.")
 
     yield* Effect.gen(function* () {
       const companions = yield* Companion.Service
-      const imported = yield* companions.importArchive({ source, id: "mira", name: "Mira" })
+      const profile = yield* seedCompanion({
+        id: "mira",
+        name: "Mira",
+        soul: "# Mira\n\nMira identity sentinel.",
+        files: {
+          "MEMORY.md": "We built a paper lantern together.",
+          "memory/2026-01-02.md": "We named the lantern Aurora.",
+        },
+      })
       const souls = yield* Effect.gen(function* () {
         return yield* Soul.Service
       }).pipe(Effect.provide(Soul.defaultLayer))
@@ -1239,12 +1244,12 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         skills: { paths: [skillRoot] },
       }
       // 261127 Red No image provider or search_tools activation: both modes must expose image on their first request.
-      yield* ensureDir(path.join(imported.profile.directory, ".git"))
-      yield* writeConfig(imported.profile.directory, sharedConfig)
-      yield* writeText(path.join(imported.profile.directory, ".redcode", "MEMORY.md"), "Engineering memory sentinel.")
+      yield* ensureDir(path.join(profile.directory, ".git"))
+      yield* writeConfig(profile.directory, sharedConfig)
+      yield* writeText(path.join(profile.directory, ".redcode", "MEMORY.md"), "Engineering memory sentinel.")
 
       yield* Effect.gen(function* () {
-        const chat = yield* sessions.create({ title: "Mira Chat", mode: "chat", companionID: imported.profile.id })
+        const chat = yield* sessions.create({ title: "Mira Chat", mode: "chat", companionID: profile.id })
         yield* Effect.addFinalizer(() => sessions.remove(chat.id).pipe(Effect.orDie))
         yield* llm.tool("companion_memory", { action: "search", query: "Aurora" })
         yield* llm.tool("companion_memory", { action: "read", path: "memory/2026-01-02.md" })
@@ -1283,16 +1288,16 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(first).toContain("Shared practical capability sentinel")
         const recalled = JSON.stringify((yield* llm.inputs)[1])
         expect(recalled).toContain("named the lantern Aurora")
-        const toolSaved = yield* companions.search({ id: imported.profile.id, query: "Our lantern now" })
+        const toolSaved = yield* companions.search({ id: profile.id, query: "Our lantern now" })
         expect(toolSaved.results.some((result) => result.text.includes("Our lantern now has a blue ribbon"))).toBe(true)
-        const saved = yield* companions.search({ id: imported.profile.id, query: "blue ribbon" })
-        const diary = yield* companions.read({ id: imported.profile.id, path: saved.results[0].path })
+        const saved = yield* companions.search({ id: profile.id, query: "blue ribbon" })
+        const diary = yield* companions.read({ id: profile.id, path: saved.results[0].path })
         expect(diary.text).toContain("Our lantern now has a blue ribbon")
         expect(diary.text).not.toContain("Today we added a blue ribbon")
         expect(diary.text).not.toContain("I will remember the blue ribbon")
         expect(diary.text).not.toContain("silver thread")
 
-        const next = yield* sessions.create({ title: "Mira returns", mode: "chat", companionID: imported.profile.id })
+        const next = yield* sessions.create({ title: "Mira returns", mode: "chat", companionID: profile.id })
         yield* Effect.addFinalizer(() => sessions.remove(next.id).pipe(Effect.orDie))
         yield* llm.tool("session_query", { operation: "search", query: "silver thread", role: "user" })
         yield* llm.text("The blue ribbon is in our diary, and you chose silver thread for the handle.")
@@ -1325,7 +1330,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         expect(childWire).not.toContain("ENGINEERING_RECALL_SENTINEL")
         expect(childWire).not.toContain("paper lantern")
         expect(childWire).not.toContain("companion_memory")
-      }).pipe(provideInstance(imported.profile.directory))
+      }).pipe(provideInstance(profile.directory))
 
       const codeDirectory = path.join(directory, "code")
       yield* ensureDir(path.join(codeDirectory, ".git"))

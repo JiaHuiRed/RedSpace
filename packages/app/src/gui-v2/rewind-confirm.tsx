@@ -14,12 +14,6 @@ const copy = {
     cancel: "取消",
     confirm: "确认回滚",
   },
-  ja: {
-    title: "このメッセージまで戻しますか？",
-    body: "進行中の応答は停止し、それ以降の作業ツリーの変更が取り消される場合があります。このメッセージで現在の下書きを置き換えます。再送信する前なら、戻したメッセージを復元できます。",
-    cancel: "キャンセル",
-    confirm: "巻き戻す",
-  },
 }[guiV2Locale]
 
 export function RewindConfirm(props: { onCancel: () => void; onConfirm: () => void }) {

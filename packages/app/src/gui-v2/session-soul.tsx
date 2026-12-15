@@ -1,6 +1,6 @@
 import { createEffect, createMemo, For, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, type GuiV2Locale } from "./strings"
 import { workspaceAssistant } from "./workspace-settings-profile"
 import { codeSoulRoster } from "./code-soul-roster"
 import { soulRoster, type SoulRosterClient } from "./soul-roster"
@@ -71,7 +71,7 @@ type Copy = {
   changeFailed: string
 }
 
-const COPY: Record<"en" | "zh" | "ja", Copy> = {
+const COPY: Record<GuiV2Locale, Copy> = {
   en: {
     label: "Soul",
     title: "Choose Soul",
@@ -107,24 +107,6 @@ const COPY: Record<"en" | "zh" | "ja", Copy> = {
     retry: "重试",
     unavailable: "这个 Soul 已不在 Soul 列表中，请重新选择。",
     changeFailed: "未能应用这个 Soul，已保留原选择。",
-  },
-  ja: {
-    label: "Soul",
-    title: "Soulを選択",
-    listLabel: "利用可能なSoul",
-    defaultLabel: "サーバーの既定",
-    draftHint: "最初のメッセージでセッションを作成するときに書き込まれます。",
-    locked: "Soulはセッション作成時に固定されます。このセッションでは変更できません。",
-    lockedUnbound: "このセッションはSoulなしで作成されました。Soulはセッション作成時にのみバインドできます。",
-    lockedMissing: "固定されたSoulはレジストリにありません。セッションは元のIDを保持します。",
-    unbound: "Soulなし",
-    empty: "Codeセッションで利用できるSoulがありません。",
-    resolving: "解決中…",
-    loading: "Soulを読み込み中…",
-    loadError: "Soul一覧を読み込めませんでした。",
-    retry: "再試行",
-    unavailable: "このSoulはSoul一覧にありません。別のSoulを選択してください。",
-    changeFailed: "このSoulを適用できませんでした。前の選択を保持します。",
   },
 }
 

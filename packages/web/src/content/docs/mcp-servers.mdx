@@ -189,7 +189,7 @@ For most OAuth-enabled MCP servers, no special configuration is needed. Just con
 }
 ```
 
-If the server requires authentication, RedCode will prompt you to authenticate when you first try to use it. If not, you can [manually trigger the flow](#authenticating) with `redcode mcp auth <server-name>`.
+If the server shows **Needs authentication**, [authorize it](#authenticating) in the desktop app.
 
 ---
 
@@ -218,27 +218,17 @@ If you have client credentials from the MCP server provider, you can configure t
 
 ### Authenticating
 
-You can manually trigger authentication or manage credentials.
+1. Search for `MCP` in the desktop app's settings and find `my-oauth-server` under **MCP servers**.
+2. If necessary, select **Connect now**. When the status shows **Needs authentication**, select **Authorize** and finish signing in through your browser.
+3. Return to settings and check for **Connected**. To remove saved credentials, select **Clear authorization** and confirm.
 
-Authenticate with a specific MCP server:
+In the TUI, enter `/mcps` to check server status or connect and disconnect servers. For automation, use the [server API](/docs/server).
 
-```bash
-redcode mcp auth my-oauth-server
-```
-
-List all MCP servers and their auth status:
-
-```bash
-redcode mcp list
-```
-
-Remove stored credentials:
-
-```bash
-redcode mcp logout my-oauth-server
-```
-
-The `mcp auth` command will open your browser for authorization. After you authorize, RedCode will store the tokens securely in `~/.local/share/redcode/mcp-auth.json`.
+| Request                                       | Action                                           |
+| --------------------------------------------- | ------------------------------------------------ |
+| `GET /mcp`                                    | Check the current status of each server          |
+| `POST /mcp/my-oauth-server/auth/authenticate` | Open the browser and wait for the OAuth callback |
+| `DELETE /mcp/my-oauth-server/auth`            | Clear saved credentials                          |
 
 ---
 
@@ -275,17 +265,7 @@ If you want to disable automatic OAuth for a server (e.g., for servers that use 
 
 #### Debugging
 
-If a remote MCP server is failing to authenticate, you can diagnose issues with:
-
-```bash
-# View auth status for all OAuth-capable servers
-redcode mcp auth list
-
-# Debug connection and OAuth flow for a specific server
-redcode mcp debug my-oauth-server
-```
-
-The `mcp debug` command shows the current auth status, tests HTTP connectivity, and attempts the OAuth discovery flow.
+Check the status and error message under **MCP servers**. For **Failed**, verify the server URL and network connection. For **Needs client registration**, obtain client credentials from the provider, add them to the [OAuth configuration](#pre-registered), and reconnect.
 
 ---
 
@@ -417,13 +397,7 @@ Add the [Sentry MCP server](https://mcp.sentry.dev) to interact with your Sentry
 }
 ```
 
-After adding the configuration, authenticate with Sentry:
-
-```bash
-redcode mcp auth sentry
-```
-
-This will open a browser window to complete the OAuth flow and connect RedCode to your Sentry account.
+After adding the configuration, find `sentry` under **MCP servers** in the desktop app. Select **Authorize** and sign in to Sentry in your browser.
 
 Once authenticated, you can use Sentry tools in your prompts to query issues, projects, and error data.
 

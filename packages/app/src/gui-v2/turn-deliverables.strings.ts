@@ -50,29 +50,7 @@ const zh: Record<TurnDeliverablesKey, string> = {
   "kind.file": "文件",
 }
 
-const ja: Record<TurnDeliverablesKey, string> = {
-  title: "このターンの成果",
-  subtitle: "このターンで書き込んだファイルです。現在の内容を開きます。",
-  open: "開く",
-  copyPath: "パスをコピー",
-  copied: "パスをコピーしました",
-  failed: "開けませんでした",
-  view: "表示",
-  source: "操作を確認",
-  currentVersion: "現在のワークスペースの内容を開きます。",
-  less: "折りたたむ",
-  more: "さらに {count} 件",
-  "change.created": "作成済み",
-  "change.updated": "更新済み",
-  "change.moved": "移動済み",
-  "kind.document": "文書",
-  "kind.page": "Web ページ",
-  "kind.image": "画像",
-  "kind.audio": "音声",
-  "kind.file": "ファイル",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<TurnDeliverablesKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<TurnDeliverablesKey, string>> = { en, zh }
 
 export function turnDeliverablesT(key: TurnDeliverablesKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

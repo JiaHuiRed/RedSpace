@@ -1,4 +1,5 @@
 import type { ComputerBridge } from "@redcode-ai/core/computer-use"
+import type { Locale } from "../../../app/src/i18n/locale"
 import type { MusicLibrary } from "@redcode-ai/app/music-files"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
 import type { WeixinChatBridge } from "@redcode-ai/app/weixin-chat"
@@ -60,6 +61,7 @@ export type FatalRendererError = {
 }
 
 export type ElectronAPI = {
+  readonly initialLocale?: Locale
   computerUse?: ComputerBridge
   appVersion: string
   desktopPet: DesktopPetBridge

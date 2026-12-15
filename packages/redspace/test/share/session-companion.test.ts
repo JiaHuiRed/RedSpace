@@ -20,8 +20,6 @@ describe("Chat automatic sharing", () => {
   it.live("share:auto never publishes Chat or child sessions while Code retains automatic sharing", () =>
     Effect.gen(function* () {
       const directory = yield* tmpdirScoped({ git: true, config: { share: "auto" } })
-      const source = path.join(directory, "archive")
-      yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "SOUL.md"), "# Mira\nA familiar companion."))
       const published: SessionID[] = []
       const share = SessionShare.layer.pipe(
         Layer.provide(Config.defaultLayer),
@@ -38,14 +36,14 @@ describe("Chat automatic sharing", () => {
         ),
       )
       yield* Effect.gen(function* () {
-        const archive = yield* Companion.Service
-        const imported = yield* archive.importArchive({ source, id: "mira", name: "Mira" })
+        const companions = yield* Companion.Service
+        const { profile } = yield* companions.create()
         const sharing = yield* SessionShare.Service
         const sessions = yield* Session.Service
         const chat = yield* sharing
-          .create({ mode: "chat", companionID: imported.profile.id })
-          .pipe(provideInstance(imported.profile.directory))
-        const child = yield* sharing.create({ parentID: chat.id }).pipe(provideInstance(imported.profile.directory))
+          .create({ mode: "chat", companionID: profile.id })
+          .pipe(provideInstance(profile.directory))
+        const child = yield* sharing.create({ parentID: chat.id }).pipe(provideInstance(profile.directory))
         const code = yield* sharing.create({ mode: "code" }).pipe(provideInstance(directory))
         const codeChild = yield* sharing.create({ parentID: code.id }).pipe(provideInstance(directory))
         yield* pollWithTimeout(
@@ -57,7 +55,7 @@ describe("Chat automatic sharing", () => {
         expect((yield* sessions.get(child.id)).share).toBeUndefined()
         expect((yield* sessions.get(codeChild.id)).share).toBeUndefined()
         expect((yield* sessions.get(code.id)).share?.url).toBe(`https://share.test/${code.id}`)
-        yield* sessions.remove(chat.id).pipe(provideInstance(imported.profile.directory))
+        yield* sessions.remove(chat.id).pipe(provideInstance(profile.directory))
         yield* sessions.remove(code.id).pipe(provideInstance(directory))
       }).pipe(
         Effect.provide(share),

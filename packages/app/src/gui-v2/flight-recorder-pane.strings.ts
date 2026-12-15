@@ -15,13 +15,7 @@ const zh: Record<FlightRecorderPaneKey, string> = {
   "pane.notes": "统计口径",
 }
 
-const ja: Record<FlightRecorderPaneKey, string> = {
-  "pane.filters": "絞り込み",
-  "pane.metrics": "指標の詳細",
-  "pane.notes": "集計方法",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<FlightRecorderPaneKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<FlightRecorderPaneKey, string>> = { en, zh }
 
 export function flightRecorderPaneT(key: FlightRecorderPaneKey) {
   return dictionaries[guiV2Locale][key]

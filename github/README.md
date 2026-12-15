@@ -50,18 +50,9 @@ This allows for more targeted requests without needing to specify file paths or 
 
 ## Installation
 
-Run the following command in the terminal from your GitHub repo:
-
-```bash
-redcode github install
-```
-
-This will walk you through installing the GitHub app, creating the workflow, and setting up secrets.
-
-### Manual Setup
-
-1. Install the GitHub app https://github.com/apps/redcode-agent. Make sure it is installed on the target repository.
-2. Add the following workflow file to `.github/workflows/redcode.yml` in your repo. Set the appropriate `model` and required API keys in `env`.
+1. Install the [RedCode GitHub App](https://github.com/apps/redcode-agent) on the target repository.
+2. Add your provider's API key under **Settings → Secrets and variables → Actions**. The example uses a repository secret named `ANTHROPIC_API_KEY`.
+3. Save this workflow as `.github/workflows/redcode.yml` and commit it to the default branch. Adjust `model` and `env` for your provider.
 
    ```yml
    name: redcode
@@ -80,24 +71,26 @@ This will walk you through installing the GitHub app, creating the workflow, and
        runs-on: ubuntu-latest
        permissions:
          id-token: write
+         contents: read
+         pull-requests: read
+         issues: read
        steps:
-          - name: Checkout repository
-            uses: actions/checkout@v6
-            with:
-              fetch-depth: 1
-              persist-credentials: false
+         - name: Checkout repository
+           uses: actions/checkout@v6
+           with:
+             fetch-depth: 1
+             persist-credentials: false
 
-          - name: Run RedCode
+         - name: Run RedCode
            uses: JiaHuiRed/RedCode/github@latest
            env:
              ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-             GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
            with:
              model: anthropic/claude-sonnet-4-20250514
-             use_github_token: true
+             mentions: "/redcode,/rc"
    ```
 
-3. Store the API keys in secrets. In your organization or project **settings**, expand **Secrets and variables** on the left and select **Actions**. Add the required API keys.
+4. Comment `/redcode explain this issue` on an issue to test the workflow.
 
 ## Support
 

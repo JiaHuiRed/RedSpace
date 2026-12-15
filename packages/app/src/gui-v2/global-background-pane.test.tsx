@@ -255,7 +255,7 @@ test("scoped background shows a missing result and keeps unconfirmed terminal re
   await advance()
   view.button("result").click()
   await advance()
-  expect(view.host.querySelector("pre")?.textContent).toMatch(/已回收|no longer available|取得できません/i)
+  expect(view.host.querySelector("pre")?.textContent).toMatch(/已回收|no longer available/i)
   view.button("stop-terminal").click()
   await advance()
   await advance(2000)

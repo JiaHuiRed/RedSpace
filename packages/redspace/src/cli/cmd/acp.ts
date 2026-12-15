@@ -14,7 +14,7 @@ export const AcpCommand = effectCmd({
   command: "acp",
   describe: "start ACP (Agent Client Protocol) server",
   builder: (yargs) => {
-    return withNetworkOptions(yargs).option("cwd", {
+    return withNetworkOptions(yargs).option("login", { type: "boolean", hidden: true }).option("cwd", {
       describe: "working directory",
       type: "string",
       default: process.cwd(),
@@ -22,6 +22,10 @@ export const AcpCommand = effectCmd({
   },
   handler: Effect.fn("Cli.acp")(function* (args) {
     process.env.REDCODE_CLIENT = "acp"
+    if (args.login) {
+      const { login } = yield* Effect.promise(() => import("./acp-login"))
+      return yield* login()
+    }
     const opts = yield* resolveNetworkOptions(args)
     const server = yield* Effect.promise(() => Server.listen(opts))
 

@@ -21,17 +21,6 @@ export const dict = {
   "chat.opening": "Opening…",
   "chat.recent": "Your conversations",
   "chat.recent.empty": "Your conversations here will appear in this list.",
-  "chat.import.title": "Bring your companion here",
-  "chat.import.description":
-    "Import an existing OpenClaw or RedClaw archive to continue with its identity and memories.",
-  "chat.import.source": "Archive location",
-  "chat.import.placeholder": ".openclaw directory or ZIP file path",
-  "chat.import.remote": "Enter a path on the connected server.",
-  "chat.import.folder": "Choose folder",
-  "chat.import.zip": "Choose ZIP",
-  "chat.import.action": "Import archive",
-  "chat.import.busy": "Importing…",
-  "chat.import.notes": "Import details",
 
   "session.deliverables.title": "Made this turn",
   "session.deliverables.subtitle": "Your files, ready to open.",
@@ -850,7 +839,6 @@ export const dict = {
 
   "language.en": "English",
   "language.zh": "简体中文",
-  "language.ja": "日本語",
 
   "toast.language.title": "Language",
   "toast.language.description": "Switched to {{language}}",

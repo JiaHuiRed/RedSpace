@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto"
 import { Soul } from "@/soul"
 import { ID_PATTERN } from "@/soul/schema"
 import { makeRuntime } from "@/effect/run-service"
-import { activeFile, decode, digest, readArchive, safePath, type Archive } from "./archive"
+import { decode, digest, safePath } from "./archive"
 import { profileField, withProfileField } from "./profile"
 import { configureDream, dreamStatus } from "./dream-state"
 import {
@@ -19,12 +19,10 @@ import {
   CompanionIO,
   CompanionInvalidInput,
   CompanionNotFound,
-  Coverage,
   Details,
   Info,
   InitializeResult,
   introductionOf,
-  ImportResult,
   Limits,
   ReadResult,
   RememberResult,
@@ -33,7 +31,6 @@ import {
   type Error as CompanionError,
   type CreateInput,
   type DreamDiary,
-  type ImportInput,
   type ReadInput,
   type RememberInput,
   type SearchInput,
@@ -55,7 +52,6 @@ export interface Interface {
   readonly details: (id: string) => Effect.Effect<Details, CompanionError>
   readonly update: (id: string, input: UpdateInput) => Effect.Effect<Details, CompanionError>
   readonly contextRevision: (id: string) => Effect.Effect<string, CompanionError>
-  readonly importArchive: (input: ImportInput) => Effect.Effect<ImportResult, CompanionError>
   readonly bootstrap: (id: string) => Effect.Effect<Bootstrap, CompanionError>
   readonly sources: (id: string) => Effect.Effect<string[], CompanionError>
   readonly search: (input: SearchInput) => Effect.Effect<SearchResult, CompanionError>
@@ -83,13 +79,7 @@ const Manifest = Schema.Struct({
   version: Schema.optional(Schema.Literals([1, OWNED_SOUL_VERSION])),
   profile: Info,
   digest: Schema.String,
-  historyDigest: Schema.optional(Schema.String),
   contextRevision: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
-  // 0.19.1 审计 F-04：来源身份摘要。同一档案换了 id 再次导入时按它复用旧档案，
-  // 而不是生成第二份 companion-<hash> 身份。旧档案没有这个字段，回退到 source.agentID。
-  identity: Schema.optional(Schema.String),
-  // 0.19.1 审计 F-05：本次导入的来源覆盖清单，供回溯与再次导入核对。旧档案没有此字段。
-  coverage: Schema.optional(Coverage),
 })
 const Entry = Schema.Struct({ path: Schema.String, text: Schema.String, source: Schema.optional(Schema.String) })
 const SearchCursor = Schema.Struct({ scope: Schema.String, offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })
@@ -405,126 +395,6 @@ export const layer = Layer.effect(
       })
       if (dreamModel !== undefined) yield* Effect.try({ try: () => configureDream(id, dreamModel), catch: asError })
       return yield* details(id)
-    })
-
-    const importArchive = Effect.fn("Companion.importArchive")(function* (input: ImportInput) {
-      const root = yield* directory
-      const archive = yield* io(() => readArchive(input.source))
-      const prepared = yield* io(async () => {
-        const source = archive.files.find((file) => file.path === "workspace/SOUL.md")!
-        const content = decode(source.bytes, source.path)
-        // Growing memories must not silently create another companion on the next import.
-        const identity = digest(`${archive.agentID ?? "main"}:${archive.name ?? content}`)
-        const id = validID(input.id ?? `companion-${identity.slice(0, 12)}`)
-        const name = validName(input.name ?? archive.name ?? "Companion")
-        return { id, name, content, identity }
-      })
-      return yield* roster(
-        Effect.gen(function* () {
-          // 0.19.1 审计 F-04：未显式指定 id 时，先按来源身份复用已有档案——TUI 用自定义 id
-          // 导入过的档案，GUI 再导入同一来源不会生成第二份 identity。显式 id 仍以调用方为准。
-          const targetID = yield* io(async () => {
-            if (input.id !== undefined) return prepared.id
-            const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
-            for (const entry of entries) {
-              if (!entry.isDirectory() || !ID_PATTERN.test(entry.name)) continue
-              const value = await manifest(root, entry.name)
-              if (!value) continue
-              const stored = value.identity ?? identityOf(value.raw, value.profile)
-              if (stored === prepared.identity) return entry.name
-            }
-            return prepared.id
-          })
-          const previous = yield* io(() => manifest(root, targetID))
-          if (previous) {
-            if (
-              previous.digest !== archive.digest ||
-              (input.name !== undefined && previous.profile.name !== prepared.name)
-            )
-              return yield* new CompanionConflict({
-                message: `Companion "${targetID}" already exists with a different archive. Existing memories were not changed.`,
-              })
-            return yield* io(() => appendHistory(root, targetID, archive))
-          }
-          if ((yield* list()).length >= Limits.companions)
-            return yield* new CompanionConflict({
-              message: `At most ${Limits.companions} companions can be created. Existing companions were not changed.`,
-            })
-          const createdAt = yield* Clock.currentTimeMillis
-          const staging = yield* io(async () => {
-            await fs.mkdir(root, { recursive: true, mode: 0o700 })
-            return fs.mkdtemp(path.join(root, `.import-${targetID}-`))
-          })
-          const profile = new Info({
-            id: targetID,
-            name: prepared.name,
-            soulID: targetID,
-            directory: path.join(AppFileSystem.resolve(root), targetID, "workspace"),
-            createdAt,
-            files: archive.files.length,
-            warnings: archive.warnings,
-            timezone: archive.timezone,
-          })
-          return yield* Effect.gen(function* () {
-            yield* io(async () => {
-              for (const file of archive.files) {
-                const original = path.join(staging, "source", file.path)
-                await fs.mkdir(path.dirname(original), { recursive: true, mode: 0o700 })
-                await fs.writeFile(original, file.original ?? file.bytes, { flag: "wx", mode: 0o600 })
-                // Legacy AGENTS and installed skills are sources, never automatically activated in Chat.
-                if (!activeFile(file.path)) continue
-                const target = path.join(staging, file.path)
-                await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
-                await fs.writeFile(target, file.bytes, { flag: "wx", mode: 0o600 })
-              }
-              await fs.writeFile(
-                path.join(staging, "profile.json"),
-                JSON.stringify(
-                  {
-                    version: OWNED_SOUL_VERSION,
-                    profile,
-                    digest: archive.digest,
-                    historyDigest: archive.historyDigest,
-                    identity: prepared.identity,
-                    source: { format: "openclaw", path: input.source, agentID: archive.agentID },
-                    preferences: archive.preferences,
-                    coverage: archive.coverage,
-                    files: archive.files.map((file) => ({
-                      path: file.path,
-                      bytes: file.bytes.byteLength,
-                      hash: file.hash,
-                      encoding: file.encoding,
-                    })),
-                  },
-                  null,
-                  2,
-                ),
-                { flag: "wx", mode: 0o600 },
-              )
-            })
-            yield* souls
-              .create({ id: targetID, name: prepared.name, content: prepared.content })
-              .pipe(
-                Effect.provideService(Soul.directory, path.join(staging, "souls")),
-                Effect.mapError((error) =>
-                  error._tag === "SoulInvalidInput"
-                    ? new CompanionInvalidInput({ message: error.message })
-                    : new CompanionIO({ message: error.message }),
-                ),
-              )
-            yield* io(() => AppFileSystem.renameWithRetry(staging, path.join(root, targetID)))
-            return new ImportResult({ profile, imported: true, coverage: archive.coverage })
-          }).pipe(
-            Effect.ensuring(
-              io(() => fs.rm(staging, { recursive: true, force: true })).pipe(
-                Effect.catch((error) =>
-                  Console.warn(`Companion import temporary directory cleanup failed: ${error.message}`),
-                ),
-              ),
-            ),
-          )
-        }),
-      )
     })
 
     const bootstrap = Effect.fn("Companion.bootstrap")(function* (id: string) {
@@ -908,7 +778,6 @@ export const layer = Layer.effect(
       details,
       update,
       contextRevision,
-      importArchive,
       bootstrap,
       sources,
       search,
@@ -950,15 +819,6 @@ function validID(id: string) {
   return id
 }
 
-function validName(value: string) {
-  const name = validLabel(value)
-  if (!name)
-    throw new CompanionInvalidInput({
-      message: "Companion name must be one non-empty line of at most 256 UTF-8 bytes.",
-    })
-  return name
-}
-
 function validLabel(value: string) {
   const name = value.trim()
   if (/[\r\n]/.test(value) || Buffer.byteLength(name, "utf8") > 256)
@@ -979,8 +839,7 @@ async function profileText(root: string, file: "USER.md" | "IDENTITY.md") {
   return decode(await fs.readFile(target), file)
 }
 
-// Imported workspaces can carry an avatar image beside the Markdown sources (same pattern activeFile
-// matches). Details exposes it raw so the client can adopt it through its own bounded pipeline.
+// Existing workspaces can carry an avatar alongside the Markdown files.
 async function avatarDataURL(root: string) {
   const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
   const name = entries
@@ -1021,110 +880,6 @@ async function manifest(root: string, id: string) {
     raw: stored as Record<string, unknown>,
     profile: new Info({ ...result.profile, directory: AppFileSystem.resolve(path.join(root, id, "workspace")) }),
   }
-}
-
-// 0.19.1 审计 F-04：旧档案没有 identity 字段时，从 profile.json 的来源信息重建同一摘要。
-// 只认 agentID（来源身份的一部分），缺失就返回 undefined —— 宁可不复用，也不误合并两个身份。
-function identityOf(raw: Record<string, unknown>, profile: Info) {
-  const source = raw.source as { agentID?: unknown } | undefined
-  const agentID = typeof source?.agentID === "string" ? source.agentID : undefined
-  if (!agentID) return undefined
-  return digest(`${agentID}:${profile.name}`)
-}
-
-// Re-import adds derived transcripts and encoding repairs, never replaces a living diary or
-// pinned identity. docs/notes/implemented/feature/2026-11-17-companion-transcript-import.md
-// and docs/notes/implemented/feature/2026-11-19-companion-transcode-avatar.md
-async function appendHistory(root: string, id: string, archive: Archive) {
-  const target = path.join(root, id)
-  await using lease = await Flock.acquire("profile", { dir: path.join(target, ".locks"), timeoutMs: 10_000 })
-  const previous = (await manifest(root, id))!
-  if (previous.digest !== archive.digest)
-    throw new CompanionConflict({
-      message: "The personal archive changed during history import. Existing memories were not replaced.",
-    })
-  const histories = archive.files.filter((file) => file.path.startsWith("workspace/history/openclaw-"))
-  // Mixed-encoding repair: the workspace still holds the excluded original bytes; overwrite them
-  // with the faithful transcode only when the on-disk file still matches the recorded source hash.
-  const repairs = archive.files.filter((file) => file.encoding === "transcoded")
-  if ((previous.historyDigest === archive.historyDigest || !histories.length) && !repairs.length)
-    return new ImportResult({ profile: previous.profile, imported: false, coverage: archive.coverage })
-  let files = Schema.decodeUnknownSync(Schema.Array(Schema.Record(Schema.String, Schema.Unknown)))(
-    previous.raw.files ?? [],
-  )
-  const known = new Set(files.map((file) => file.path))
-  const warnings: string[] = []
-  for (const file of histories) {
-    for (const destination of [path.join(target, "source", file.path), path.join(target, file.path)]) {
-      await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 })
-      await containedPath(target, path.dirname(destination))
-      const saved = await fs.readFile(destination).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined
-        throw error
-      })
-      if (saved !== undefined && digest(saved) !== file.hash)
-        throw new CompanionConflict({
-          message: `Existing imported conversation differs: ${file.path}. It was not overwritten.`,
-        })
-      if (saved === undefined) await fs.writeFile(destination, file.bytes, { flag: "wx", mode: 0o600 })
-    }
-  }
-  let repaired = 0
-  for (const file of repairs) {
-    const destination = path.join(target, file.path)
-    await containedPath(target, path.dirname(destination))
-    const saved = await fs.readFile(destination).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined
-      throw error
-    })
-    if (saved !== undefined && digest(saved) !== file.hash) {
-      warnings.push(`Transcoded source ${file.path} was already modified locally; the local copy was kept.`)
-      continue
-    }
-    // The lock serializes imports; "w" overwrites the still-original excluded copy after the hash check.
-    await fs.writeFile(destination, file.bytes, { flag: saved === undefined ? "wx" : "w", mode: 0o600 })
-    repaired++
-    const recordedIndex = files.findIndex((entry) => entry["path"] === file.path)
-    if (recordedIndex >= 0)
-      files = files.map((entry, position) =>
-        position === recordedIndex ? { ...entry, bytes: file.bytes.byteLength, encoding: "transcoded" } : entry,
-      )
-  }
-  const added = histories.filter((file) => !known.has(file.path))
-  if (!added.length && !repaired)
-    // Nothing was written: keep the stored profile untouched, including its warnings.
-    return new ImportResult({ profile: previous.profile, imported: false, coverage: archive.coverage })
-  const profile = new Info({
-    ...previous.profile,
-    files: previous.profile.files + added.length,
-    warnings: [...archive.warnings, ...warnings],
-  })
-  const pending = path.join(target, `profile.${randomUUID()}.tmp`)
-  await fs.writeFile(
-    pending,
-    JSON.stringify(
-      {
-        ...previous.raw,
-        profile,
-        historyDigest: archive.historyDigest,
-        coverage: archive.coverage,
-        files: [
-          ...files,
-          ...added.map((file) => ({
-            path: file.path,
-            bytes: file.bytes.byteLength,
-            hash: file.hash,
-            encoding: file.encoding,
-          })),
-        ],
-      },
-      null,
-      2,
-    ),
-    { flag: "wx", mode: 0o600 },
-  )
-  await AppFileSystem.renameWithRetry(pending, path.join(target, "profile.json"))
-  return new ImportResult({ profile, imported: true, coverage: archive.coverage })
 }
 
 function integer(value: number, min: number, max: number, label: string) {

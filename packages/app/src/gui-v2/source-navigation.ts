@@ -35,18 +35,6 @@ const labels = {
     unavailable: "Could not look up this symbol. Check the file and server support.",
     limited: "Showing up to 100 results",
   },
-  ja: {
-    definition: "定義へ移動", references: "参照を検索", close: "コードナビゲーションを閉じる", back: "移動前に戻る",
-    hint: "Ctrl / ⌘ + クリックで定義へ。右クリックで参照を検索",
-    reviewHint: "差分から現在のソースを開いてシンボルを検索",
-    openSource: "現在のソースを開く",
-    changedLine: "差分の行が変更されたため、古い行番号には移動しません。",
-    backReview: "元の差分に戻る", loading: "シンボルを検索中…",
-    empty: "このワークスペース内に結果はありません", unsupported: "利用可能な言語サーバーがありません",
-    stale: "作業ツリーと行が一致しません。差分を更新するか、現在のファイルから検索してください。",
-    unavailable: "検索できませんでした。ファイルとサーバーの対応状況を確認してください。",
-    limited: "最大 100 件を表示",
-  },
 }[guiV2Locale]
 
 export function navT(key: keyof typeof labels) { return labels[key] }

@@ -38,23 +38,7 @@ const zh: Record<SkillDeckKey, string> = {
   draft: "请先发送或清空当前草稿，再插入技能命令。",
 }
 
-const ja: Record<SkillDeckKey, string> = {
-  title: "スキル",
-  search: "スキルを検索…",
-  all: "すべて",
-  recent: "最近選択したスキル",
-  favorites: "お気に入り",
-  loaded: "このセッションで読み込み済み",
-  empty: "一致するスキルがありません。",
-  insert: "挿入",
-  favorite: "お気に入り",
-  favorited: "お気に入り済み",
-  close: "スキルパネルを閉じる",
-  hint: "スキルコマンドを挿入します。送信前に内容を確認してください。",
-  draft: "スキルコマンドを挿入する前に、現在の下書きを送信するか消去してください。",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SkillDeckKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SkillDeckKey, string>> = { en, zh }
 
 export function skillDeckT(key: SkillDeckKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

@@ -92,49 +92,7 @@ const zh: Record<ProviderAuthKey, string> = {
   "disconnect.environment": "通过环境变量连接。",
 }
 
-const ja: Record<ProviderAuthKey, string> = {
-  "connect.action": "接続",
-  "connect.title": "プロバイダーを接続",
-  "picker.description": "OAuth または API キーでサインインするプロバイダーを選択してください。",
-  "picker.search": "プロバイダーを検索",
-  "picker.searchPlaceholder": "プロバイダー名または ID",
-  "picker.connect": "接続",
-  "picker.empty": "一致するプロバイダーがありません。",
-  "picker.failed": "プロバイダー一覧を読み込めませんでした。",
-  "picker.retry": "再試行",
-  "picker.loading": "プロバイダーを読み込み中…",
-  back: "戻る",
-  close: "閉じる",
-  "method.description": "{provider} のサインイン方法を選択してください。",
-  "method.apiKey": "API キー",
-  continue: "続行",
-  "apiKey.description": "{provider} の API キーを入力してください。",
-  "apiKey.label": "{provider} API キー",
-  "apiKey.placeholder": "API キーを貼り付け",
-  "apiKey.required": "API キーが必要です。",
-  "apiKey.save": "キーを保存",
-  "oauth.openLink": "認証ページを開く",
-  "oauth.code.visit": "{provider} の認証ページを開き、表示された認証コードを貼り付けてください。",
-  "oauth.code.label": "{method} 認証コード",
-  "oauth.code.placeholder": "認証コードを貼り付け",
-  "oauth.code.required": "認証コードが必要です。",
-  "oauth.code.invalid": "認証コードが拒否されました。",
-  "oauth.code.submit": "認証コードを送信",
-  "oauth.auto.visit": "{provider} の認証ページを開き、下の確認コードを入力してください。",
-  "oauth.confirmationCode": "確認コード",
-  "oauth.waiting": "認証を待機中…",
-  "status.pending": "認証中…",
-  "status.failed": "認証に失敗しました: {error}",
-  "request.failed": "リクエストに失敗しました。",
-  connected: "{provider} を接続しました。",
-  "disconnect.action": "切断",
-  "disconnect.busy": "切断中…",
-  "disconnect.done": "{provider} を切断しました。",
-  "disconnect.failed": "{provider} を切断できませんでした: {error}",
-  "disconnect.environment": "環境変数で接続されています。",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<ProviderAuthKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<ProviderAuthKey, string>> = { en, zh }
 
 export function oauthT(key: ProviderAuthKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

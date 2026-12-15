@@ -1,674 +1,122 @@
 ---
 title: CLI
-description: RedCode CLI options and commands.
+description: Start the RedCode terminal, connect to a server, or run an integration.
 ---
 
-import { Tabs, TabItem } from "@astrojs/starlight/components"
-
-The RedCode CLI by default starts the [TUI](/docs/tui) when run without any arguments.
+Run `redcode` to open the [terminal interface (TUI)](/docs/tui). If you use the `redspace` executable, substitute `redspace` for `redcode` in these examples. From a source checkout, use `bun dev` at the repository root.
 
 ```bash
 redcode
 ```
 
-But it also accepts commands as documented on this page. This allows you to interact with RedCode programmatically.
-
-```bash
-redcode run "Explain how closures work in JavaScript"
-```
-
----
-
-### tui
-
-Start the RedCode terminal user interface.
-
-```bash
-redcode [project]
-```
-
-#### Flags
-
-| Flag                                        | Short | Description                                                             |
-| ------------------------------------------- | ----- | ----------------------------------------------------------------------- |
-| <nobr><code>{"--continue"}</code></nobr>    | `-c`  | Continue the last session                                               |
-| <nobr><code>{"--session"}</code></nobr>     | `-s`  | Session ID to continue                                                  |
-| <nobr><code>{"--fork"}</code></nobr>        |       | Fork the session when continuing (use with `--continue` or `--session`) |
-| <nobr><code>{"--prompt"}</code></nobr>      |       | Prompt to use                                                           |
-| <nobr><code>{"--model"}</code></nobr>       | `-m`  | Model to use in the form of provider/model                              |
-| <nobr><code>{"--agent"}</code></nobr>       |       | Agent to use                                                            |
-| <nobr><code>{"--port"}</code></nobr>        |       | Port to listen on                                                       |
-| <nobr><code>{"--hostname"}</code></nobr>    |       | Hostname to listen on                                                   |
-| <nobr><code>{"--mdns"}</code></nobr>        |       | Enable mDNS discovery                                                   |
-| <nobr><code>{"--mdns-domain"}</code></nobr> |       | Custom mDNS domain name                                                 |
-| <nobr><code>{"--cors"}</code></nobr>        |       | Additional browser origin(s) to allow CORS                              |
-
----
+In the TUI, enter `/connect` to connect a provider, `/models` to choose a model, or `/sessions` to resume a conversation. For scripts and automation, use the [SDK](/docs/sdk) or [HTTP API](/docs/server).
 
 ## Commands
 
-The RedCode CLI also has the following commands.
+### tui
 
----
-
-### agent
-
-Manage agents for RedCode.
+The default command takes an optional project directory. This example opens a project and sends a prompt when the TUI is ready.
 
 ```bash
-redcode agent [command]
+redcode ./my-project --prompt "Summarize the setup steps in the README."
 ```
 
----
-
-#### create
-
-Create a new agent with custom configuration.
-
-```bash
-redcode agent create
-```
-
-This command will guide you through creating a new agent with a custom system prompt and permission configuration. Anything you don't allow is denied in the generated agent's frontmatter.
-
-#### Flags
-
-| Flag                                        | Short | Description                                                                                                                                                                                                                |
-| ------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| <nobr><code>{"--path"}</code></nobr>        |       | Directory to write the agent file to (defaults to global or `.redcode/agent` based on the prompt)                                                                                                                          |
-| <nobr><code>{"--description"}</code></nobr> |       | What the agent should do                                                                                                                                                                                                   |
-| <nobr><code>{"--mode"}</code></nobr>        |       | Agent mode: `all`, `primary`, or `subagent`                                                                                                                                                                                |
-| <nobr><code>{"--permissions"}</code></nobr> |       | Comma-separated list of permissions to allow (default: all). Available: `bash`, `read`, `edit`, `glob`, `grep`, `webfetch`, `task`, `todowrite`, `websearch`, `lsp`, `skill`. Anything omitted is denied. Alias: `--tools` |
-| <nobr><code>{"--model"}</code></nobr>       | `-m`  | Model to use, in `provider/model` format                                                                                                                                                                                   |
-
-Passing all of `--path`, `--description`, `--mode`, and `--permissions` runs the command non-interactively.
-
----
-
-#### list
-
-List all available agents.
-
-```bash
-redcode agent list
-```
-
----
+| Flag          | Short | Description                                                                               |
+| ------------- | ----- | ----------------------------------------------------------------------------------------- |
+| `--continue`  | `-c`  | Resume the last session                                                                   |
+| `--session`   | `-s`  | Resume a session by ID in its project directory                                           |
+| `--fork`      |       | Start a branch of the session selected by `--continue` or `--session`                     |
+| `--prompt`    |       | Supply an initial prompt for the interactive session                                      |
+| `--model`     | `-m`  | Select a model in `provider/model` format                                                 |
+| `--agent`     |       | Select an agent                                                                           |
+| `--companion` |       | Open Chat with a companion by ID. Omit the project path to use the companion’s workspace. |
 
 ### attach
 
-Attach a terminal to an already running RedCode backend server started via `serve` or `web` commands.
+Connect the TUI to a server started by `serve` or `web`. The server URL is required.
 
 ```bash
-redcode attach [url]
+# Start the server in one terminal
+redcode serve --port 4096
+
+# Connect from a second terminal
+redcode attach http://127.0.0.1:4096
 ```
 
-This allows using the TUI with a remote RedCode backend. For example:
-
-```bash
-# Start the backend server for web/mobile access
-redcode web --port 4096 --hostname 0.0.0.0
-
-# In another terminal, attach the TUI to the running backend
-redcode attach http://10.20.30.40:4096
-```
-
-#### Flags
-
-| Flag                                     | Short | Description                                                               |
-| ---------------------------------------- | ----- | ------------------------------------------------------------------------- |
-| <nobr><code>{"--dir"}</code></nobr>      |       | Working directory to start TUI in                                         |
-| <nobr><code>{"--continue"}</code></nobr> | `-c`  | Continue the last session                                                 |
-| <nobr><code>{"--session"}</code></nobr>  | `-s`  | Session ID to continue                                                    |
-| <nobr><code>{"--fork"}</code></nobr>     |       | Fork the session when continuing (use with `--continue` or `--session`)   |
-| <nobr><code>{"--password"}</code></nobr> | `-p`  | Basic auth password (defaults to `REDCODE_SERVER_PASSWORD`)              |
-| <nobr><code>{"--username"}</code></nobr> | `-u`  | Basic auth username (defaults to `REDCODE_SERVER_USERNAME` or `redcode`) |
-
----
-
-### auth
-
-Command to manage credentials and login for providers.
-
-```bash
-redcode auth [command]
-```
-
----
-
-#### login
-
-RedCode is powered by the provider list at [Models.dev](https://models.dev), so you can use `redcode auth login` to configure API keys for any provider you'd like to use. This is stored in `~/.local/share/redcode/auth.json`.
-
-```bash
-redcode auth login
-```
-
-When RedCode starts up it loads the providers from the credentials file. And if there are any keys defined in your environments or a `.env` file in your project.
-
-##### Flags
-
-| Flag                                     | Short | Description                                          |
-| ---------------------------------------- | ----- | ---------------------------------------------------- |
-| <nobr><code>{"--provider"}</code></nobr> | `-p`  | Provider ID or name to log in to                     |
-| <nobr><code>{"--method"}</code></nobr>   | `-m`  | Login method label to use, skipping method selection |
-
----
-
-#### list
-
-Lists all the authenticated providers as stored in the credentials file.
-
-```bash
-redcode auth list
-```
-
-Or the short version.
-
-```bash
-redcode auth ls
-```
-
----
-
-#### logout
-
-Logs you out of a provider by clearing it from the credentials file.
-
-```bash
-redcode auth logout
-```
-
----
-
-### github
-
-Manage the GitHub agent for repository automation.
-
-```bash
-redcode github [command]
-```
-
----
-
-#### install
-
-Install the GitHub agent in your repository.
-
-```bash
-redcode github install
-```
-
-This sets up the necessary GitHub Actions workflow and guides you through the configuration process. [Learn more](/docs/github).
-
----
-
-#### run
-
-Run the GitHub agent. This is typically used in GitHub Actions.
-
-```bash
-redcode github run
-```
-
-##### Flags
-
-| Flag                                  | Description                            |
-| ------------------------------------- | -------------------------------------- |
-| <nobr><code>{"--event"}</code></nobr> | GitHub mock event to run the agent for |
-| <nobr><code>{"--token"}</code></nobr> | GitHub personal access token           |
-
----
-
-### mcp
-
-Manage Model Context Protocol servers.
-
-```bash
-redcode mcp [command]
-```
-
----
-
-#### add
-
-Add an MCP server to your configuration.
-
-```bash
-redcode mcp add
-```
-
-This command will guide you through adding either a local or remote MCP server.
-
----
-
-#### list
-
-List all configured MCP servers and their connection status.
-
-```bash
-redcode mcp list
-```
-
-Or use the short version.
-
-```bash
-redcode mcp ls
-```
-
----
-
-#### auth
-
-Authenticate with an OAuth-enabled MCP server.
-
-```bash
-redcode mcp auth [name]
-```
-
-If you don't provide a server name, you'll be prompted to select from available OAuth-capable servers.
-
-You can also list OAuth-capable servers and their authentication status.
-
-```bash
-redcode mcp auth list
-```
-
-Or use the short version.
-
-```bash
-redcode mcp auth ls
-```
-
----
-
-#### logout
-
-Remove OAuth credentials for an MCP server.
-
-```bash
-redcode mcp logout [name]
-```
-
----
-
-#### debug
-
-Debug OAuth connection issues for an MCP server.
-
-```bash
-redcode mcp debug <name>
-```
-
----
-
-### models
-
-List all available models from configured providers.
-
-```bash
-redcode models [provider]
-```
-
-This command displays all models available across your configured providers in the format `provider/model`.
-
-This is useful for figuring out the exact model name to use in [your config](/docs/config/).
-
-You can optionally pass a provider ID to filter models by that provider.
-
-```bash
-redcode models anthropic
-```
-
-#### Flags
-
-| Flag                                    | Description                                                  |
-| --------------------------------------- | ------------------------------------------------------------ |
-| <nobr><code>{"--refresh"}</code></nobr> | Refresh the models cache from models.dev                     |
-| <nobr><code>{"--verbose"}</code></nobr> | Use more verbose model output (includes metadata like costs) |
-
-Use the `--refresh` flag to update the cached model list. This is useful when new models have been added to a provider and you want to see them in RedCode.
-
-```bash
-redcode models --refresh
-```
-
----
-
-### run
-
-Run redcode in non-interactive mode by passing a prompt directly.
-
-```bash
-redcode run [message..]
-```
-
-This is useful for scripting, automation, or when you want a quick answer without launching the full TUI. For example.
-
-```bash "redcode run"
-redcode run Explain the use of context in Go
-```
-
-You can also attach to a running `redcode serve` instance to avoid MCP server cold boot times on every run:
-
-```bash
-# Start a headless server in one terminal
-redcode serve
-
-# In another terminal, run commands that attach to it
-redcode run --attach http://localhost:4096 "Explain async/await in JavaScript"
-```
-
-#### Flags
-
-| Flag                                                         | Short | Description                                                               |
-| ------------------------------------------------------------ | ----- | ------------------------------------------------------------------------- |
-| <nobr><code>{"--command"}</code></nobr>                      |       | The command to run, use message for args                                  |
-| <nobr><code>{"--continue"}</code></nobr>                     | `-c`  | Continue the last session                                                 |
-| <nobr><code>{"--session"}</code></nobr>                      | `-s`  | Session ID to continue                                                    |
-| <nobr><code>{"--fork"}</code></nobr>                         |       | Fork the session when continuing (use with `--continue` or `--session`)   |
-| <nobr><code>{"--share"}</code></nobr>                        |       | Share the session                                                         |
-| <nobr><code>{"--model"}</code></nobr>                        | `-m`  | Model to use in the form of provider/model                                |
-| <nobr><code>{"--agent"}</code></nobr>                        |       | Agent to use                                                              |
-| <nobr><code>{"--file"}</code></nobr>                         | `-f`  | File(s) to attach to message                                              |
-| <nobr><code>{"--format"}</code></nobr>                       |       | Format: default (formatted) or json (raw JSON events)                     |
-| <nobr><code>{"--title"}</code></nobr>                        |       | Title for the session (uses truncated prompt if no value provided)        |
-| <nobr><code>{"--attach"}</code></nobr>                       |       | Attach to a running redcode server (e.g., http://localhost:4096)          |
-| <nobr><code>{"--password"}</code></nobr>                     | `-p`  | Basic auth password (defaults to `REDCODE_SERVER_PASSWORD`)              |
-| <nobr><code>{"--username"}</code></nobr>                     | `-u`  | Basic auth username (defaults to `REDCODE_SERVER_USERNAME` or `redcode`) |
-| <nobr><code>{"--dir"}</code></nobr>                          |       | Directory to run in, or path on the remote server when attaching          |
-| <nobr><code>{"--port"}</code></nobr>                         |       | Port for the local server (defaults to random port)                       |
-| <nobr><code>{"--variant"}</code></nobr>                      |       | Model variant (provider-specific reasoning effort)                        |
-| <nobr><code>{"--thinking"}</code></nobr>                     |       | Show thinking blocks                                                      |
-| <nobr><code>{"--dangerously-skip-permissions"}</code></nobr> |       | Auto-approve permissions that are not explicitly denied (dangerous!)      |
-
----
+| Flag         | Short | Description                                                              |
+| ------------ | ----- | ------------------------------------------------------------------------ |
+| `--dir`      |       | Working directory for the session                                        |
+| `--continue` | `-c`  | Resume the last session                                                  |
+| `--session`  | `-s`  | Resume a session by ID                                                   |
+| `--fork`     |       | Start a branch of the session selected by `--continue` or `--session`    |
+| `--password` | `-p`  | Basic auth password (defaults to `REDCODE_SERVER_PASSWORD`)              |
+| `--username` | `-u`  | Basic auth username (defaults to `REDCODE_SERVER_USERNAME` or `redcode`) |
 
 ### serve
 
-Start a headless RedCode server for API access. Check out the [server docs](/docs/server) for the full HTTP interface.
+Start a headless [HTTP server](/docs/server). Use the URL printed in the terminal to connect an SDK client or another TUI. Use the [network flags](#network-flags) to select a host and port.
 
 ```bash
 redcode serve
 ```
 
-This starts an HTTP server that provides API access to redcode functionality without the TUI interface. Set `REDCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`); a non-loopback bind without it generates a temporary password for that launch.
-
-#### Flags
-
-| Flag                                        | Description                                |
-| ------------------------------------------- | ------------------------------------------ |
-| <nobr><code>{"--port"}</code></nobr>        | Port to listen on                          |
-| <nobr><code>{"--hostname"}</code></nobr>    | Hostname to listen on                      |
-| <nobr><code>{"--mdns"}</code></nobr>        | Enable mDNS discovery                      |
-| <nobr><code>{"--mdns-domain"}</code></nobr> | Custom mDNS domain name                    |
-| <nobr><code>{"--cors"}</code></nobr>        | Additional browser origin(s) to allow CORS |
-
----
-
-### session
-
-Manage RedCode sessions.
-
-```bash
-redcode session [command]
-```
-
----
-
-#### list
-
-List all RedCode sessions.
-
-```bash
-redcode session list
-```
-
-##### Flags
-
-| Flag                                      | Short | Description                          |
-| ----------------------------------------- | ----- | ------------------------------------ |
-| <nobr><code>{"--max-count"}</code></nobr> | `-n`  | Limit to N most recent sessions      |
-| <nobr><code>{"--format"}</code></nobr>    |       | Output format: table or json (table) |
-
----
-
-#### delete
-
-Delete an RedCode session.
-
-```bash
-redcode session delete <sessionID>
-```
-
----
-
-### stats
-
-Show token usage and cost statistics for your RedCode sessions.
-
-```bash
-redcode stats
-```
-
-#### Flags
-
-| Flag                                    | Description                                                                 |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| <nobr><code>{"--days"}</code></nobr>    | Show stats for the last N days (all time)                                   |
-| <nobr><code>{"--tools"}</code></nobr>   | Number of tools to show (all)                                               |
-| <nobr><code>{"--models"}</code></nobr>  | Show model usage breakdown (hidden by default). Pass a number to show top N |
-| <nobr><code>{"--project"}</code></nobr> | Filter by project (all projects, empty string: current project)             |
-
----
-
-### export
-
-Export session data as JSON.
-
-```bash
-redcode export [sessionID]
-```
-
-If you don't provide a session ID, you'll be prompted to select from available sessions.
-
-#### Flags
-
-| Flag                                     | Description                           |
-| ---------------------------------------- | ------------------------------------- |
-| <nobr><code>{"--sanitize"}</code></nobr> | Redact sensitive transcript/file data |
-
----
-
-### import
-
-Import session data from a JSON file or RedCode share URL.
-
-```bash
-redcode import <file>
-```
-
-You can import from a local file or an RedCode share URL.
-
-```bash
-redcode import session.json
-redcode import https://opncd.ai/s/abc123
-```
-
----
-
 ### web
 
-Start a headless RedCode server with a web interface.
+Start the server and open the [web interface](/docs/web) in your browser.
 
 ```bash
 redcode web
 ```
 
-This starts an HTTP server and opens a web browser to access RedCode through a web interface. Set `REDCODE_SERVER_PASSWORD` to enable HTTP basic auth (username defaults to `redcode`); a non-loopback bind without it generates a temporary password for that launch.
-
-#### Flags
-
-| Flag                                        | Description                                |
-| ------------------------------------------- | ------------------------------------------ |
-| <nobr><code>{"--port"}</code></nobr>        | Port to listen on                          |
-| <nobr><code>{"--hostname"}</code></nobr>    | Hostname to listen on                      |
-| <nobr><code>{"--mdns"}</code></nobr>        | Enable mDNS discovery                      |
-| <nobr><code>{"--mdns-domain"}</code></nobr> | Custom mDNS domain name                    |
-| <nobr><code>{"--cors"}</code></nobr>        | Additional browser origin(s) to allow CORS |
-
----
-
 ### acp
 
-Start an ACP (Agent Client Protocol) server.
+Start an [Agent Client Protocol server](/docs/acp) for an editor. It exchanges newline-delimited JSON over standard input and output. The `--cwd` flag accepts a working directory.
 
 ```bash
 redcode acp
 ```
 
-This command starts an ACP server that communicates via stdin/stdout using nd-JSON.
+### generate
 
-#### Flags
-
-| Flag                                        | Description                                |
-| ------------------------------------------- | ------------------------------------------ |
-| <nobr><code>{"--cwd"}</code></nobr>         | Working directory                          |
-| <nobr><code>{"--port"}</code></nobr>        | Port to listen on                          |
-| <nobr><code>{"--hostname"}</code></nobr>    | Hostname to listen on                      |
-| <nobr><code>{"--mdns"}</code></nobr>        | Enable mDNS discovery                      |
-| <nobr><code>{"--mdns-domain"}</code></nobr> | Custom mDNS domain name                    |
-| <nobr><code>{"--cors"}</code></nobr>        | Additional browser origin(s) to allow CORS |
-
----
-
-### plugin
-
-Install a plugin and update your config.
+Write the OpenAPI specification to standard output as JSON. This example saves it to a file.
 
 ```bash
-redcode plugin <module>
+redcode generate > openapi.json
 ```
 
-Or use the alias.
+### github
+
+Run the [GitHub agent](/docs/github) in a configured GitHub Actions workflow.
 
 ```bash
-redcode plug <module>
+redcode github run
 ```
 
-#### Flags
+For a mock event, supply `--event` with the event context as JSON and `--token` with a GitHub personal access token.
 
-| Flag                                   | Short | Description                     |
-| -------------------------------------- | ----- | ------------------------------- |
-| <nobr><code>{"--global"}</code></nobr> | `-g`  | Install in global config        |
-| <nobr><code>{"--force"}</code></nobr>  | `-f`  | Replace existing plugin version |
+## Network flags
 
----
+The TUI, `serve`, `web`, and `acp` accept these flags.
 
-### pr
+| Flag            | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `--port`        | Port to listen on                                             |
+| `--hostname`    | Address to listen on (defaults to `127.0.0.1`)                |
+| `--mdns`        | Enable mDNS discovery. The default address becomes `0.0.0.0`. |
+| `--mdns-domain` | Custom mDNS domain (defaults to `redcode.local`)              |
+| `--cors`        | Additional browser origins to allow for CORS                  |
 
-Fetch and checkout a GitHub PR branch, then run RedCode.
-
-```bash
-redcode pr <number>
-```
-
----
-
-### db
-
-Database tools.
-
-```bash
-redcode db [query]
-```
-
-#### Flags
-
-| Flag                                   | Description                    |
-| -------------------------------------- | ------------------------------ |
-| <nobr><code>{"--format"}</code></nobr> | Output format: `json` or `tsv` |
-
----
-
-#### path
-
-Print the database path.
-
-```bash
-redcode db path
-```
-
----
-
-### debug
-
-Debugging and troubleshooting tools.
-
-```bash
-redcode debug [command]
-```
-
----
-
-### uninstall
-
-Uninstall RedCode and remove all related files.
-
-```bash
-redcode uninstall
-```
-
-#### Flags
-
-| Flag                                        | Short | Description                                 |
-| ------------------------------------------- | ----- | ------------------------------------------- |
-| <nobr><code>{"--keep-config"}</code></nobr> | `-c`  | Keep configuration files                    |
-| <nobr><code>{"--keep-data"}</code></nobr>   | `-d`  | Keep session data and snapshots             |
-| <nobr><code>{"--dry-run"}</code></nobr>     |       | Show what would be removed without removing |
-| <nobr><code>{"--force"}</code></nobr>       | `-f`  | Skip confirmation prompts                   |
-
----
-
-### upgrade
-
-Updates redcode to the latest version or a specific version.
-
-```bash
-redcode upgrade [target]
-```
-
-To upgrade to the latest version.
-
-```bash
-redcode upgrade
-```
-
-To upgrade to a specific version.
-
-```bash
-redcode upgrade v0.1.48
-```
-
-#### Flags
-
-| Flag                                   | Short | Description                                                       |
-| -------------------------------------- | ----- | ----------------------------------------------------------------- |
-| <nobr><code>{"--method"}</code></nobr> | `-m`  | The installation method that was used; curl, npm, pnpm, bun, brew |
-
----
+For `serve` and `web`, set `REDCODE_SERVER_PASSWORD` to enable HTTP Basic authentication. When listening on a non-loopback address, the server generates a temporary password for each launch if the variable is unset. An explicitly empty password prevents startup on that address.
 
 ## Global Flags
 
-The redcode CLI takes the following global flags.
-
-| Flag                                       | Short | Description                          |
-| ------------------------------------------ | ----- | ------------------------------------ |
-| <nobr><code>{"--help"}</code></nobr>       | `-h`  | Display help                         |
-| <nobr><code>{"--version"}</code></nobr>    | `-v`  | Print version number                 |
-| <nobr><code>{"--print-logs"}</code></nobr> |       | Print logs to stderr                 |
-| <nobr><code>{"--log-level"}</code></nobr>  |       | Log level (DEBUG, INFO, WARN, ERROR) |
-| <nobr><code>{"--pure"}</code></nobr>       |       | Run without external plugins         |
+| Flag           | Short | Description                                              |
+| -------------- | ----- | -------------------------------------------------------- |
+| `--help`       | `-h`  | Display help                                             |
+| `--version`    | `-v`  | Print the version number                                 |
+| `--print-logs` |       | Print logs to standard error                             |
+| `--log-level`  |       | Set the log level to `DEBUG`, `INFO`, `WARN`, or `ERROR` |
+| `--pure`       |       | Run without external plugins                             |
 
 ---
 
@@ -676,33 +124,33 @@ The redcode CLI takes the following global flags.
 
 RedCode can be configured using environment variables.
 
-| Variable                              | Type    | Description                                      |
-| ------------------------------------- | ------- | ------------------------------------------------ |
-| `OPENCODE_AUTO_SHARE`                 | boolean | Automatically share sessions                     |
-| `OPENCODE_GIT_BASH_PATH`              | string  | Path to Git Bash executable on Windows           |
-| `OPENCODE_CONFIG`                     | string  | Path to config file                              |
-| `OPENCODE_TUI_CONFIG`                 | string  | Path to TUI config file                          |
-| `OPENCODE_CONFIG_DIR`                 | string  | Path to config directory                         |
-| `OPENCODE_CONFIG_CONTENT`             | string  | Inline json config content                       |
-| `OPENCODE_DISABLE_AUTOUPDATE`         | boolean | Disable automatic update checks                  |
-| `OPENCODE_DISABLE_PRUNE`              | boolean | Disable pruning of old data                      |
-| `OPENCODE_DISABLE_TERMINAL_TITLE`     | boolean | Disable automatic terminal title updates         |
-| `OPENCODE_PERMISSION`                 | string  | Inlined json permissions config                  |
-| `OPENCODE_DISABLE_DEFAULT_PLUGINS`    | boolean | Disable default plugins                          |
-| `OPENCODE_DISABLE_LSP_DOWNLOAD`       | boolean | Disable automatic LSP server downloads           |
-| `OPENCODE_ENABLE_EXPERIMENTAL_MODELS` | boolean | Enable experimental models                       |
-| `OPENCODE_DISABLE_AUTOCOMPACT`        | boolean | Disable automatic context compaction             |
-| `OPENCODE_DISABLE_CLAUDE_CODE`        | boolean | Disable reading from `.claude` (prompt + skills) |
-| `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` | boolean | Disable reading `~/.claude/CLAUDE.md`            |
-| `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS` | boolean | Disable loading `.claude/skills`                 |
-| `OPENCODE_DISABLE_MODELS_FETCH`       | boolean | Disable fetching models from remote sources      |
-| `OPENCODE_DISABLE_MOUSE`              | boolean | Disable mouse capture in the TUI                 |
-| `OPENCODE_FAKE_VCS`                   | string  | Fake VCS provider for testing purposes           |
-| `OPENCODE_CLIENT`                     | string  | Client identifier (defaults to `cli`)            |
-| `OPENCODE_ENABLE_EXA`                 | boolean | Enable Exa web search tools                      |
-| `REDCODE_SERVER_PASSWORD`            | string  | Basic auth password for `serve`/`web`; non-loopback binds generate a temporary password when unset |
-| `REDCODE_SERVER_USERNAME`            | string  | Override basic auth username (default `redcode`) |
-| `OPENCODE_MODELS_URL`                 | string  | Custom URL for fetching models configuration     |
+| Variable                             | Type    | Description                                          |
+| ------------------------------------ | ------- | ---------------------------------------------------- |
+| `REDCODE_AUTO_SHARE`                 | boolean | Automatically share sessions                         |
+| `REDCODE_GIT_BASH_PATH`              | string  | Path to Git Bash executable on Windows               |
+| `REDCODE_CONFIG`                     | string  | Path to config file                                  |
+| `REDCODE_TUI_CONFIG`                 | string  | Path to TUI config file                              |
+| `REDCODE_CONFIG_DIR`                 | string  | Path to config directory                             |
+| `REDCODE_CONFIG_CONTENT`             | string  | Inline JSON configuration                            |
+| `REDCODE_DISABLE_AUTOUPDATE`         | boolean | Disable automatic update checks                      |
+| `REDCODE_DISABLE_PRUNE`              | boolean | Disable pruning of old data                          |
+| `REDCODE_DISABLE_TERMINAL_TITLE`     | boolean | Disable automatic terminal title updates             |
+| `REDCODE_PERMISSION`                 | string  | Inline JSON permissions                              |
+| `REDCODE_DISABLE_DEFAULT_PLUGINS`    | boolean | Disable default plugins                              |
+| `REDCODE_DISABLE_LSP_DOWNLOAD`       | boolean | Disable automatic LSP server downloads               |
+| `REDCODE_ENABLE_EXPERIMENTAL_MODELS` | boolean | Enable experimental models                           |
+| `REDCODE_DISABLE_AUTOCOMPACT`        | boolean | Disable automatic context compaction                 |
+| `REDCODE_DISABLE_CLAUDE_CODE`        | boolean | Disable reading from `.claude` (prompt + skills)     |
+| `REDCODE_DISABLE_CLAUDE_CODE_PROMPT` | boolean | Disable reading `~/.claude/CLAUDE.md`                |
+| `REDCODE_DISABLE_CLAUDE_CODE_SKILLS` | boolean | Disable loading `.claude/skills`                     |
+| `REDCODE_DISABLE_MODELS_FETCH`       | boolean | Disable fetching models from remote sources          |
+| `REDCODE_DISABLE_MOUSE`              | boolean | Disable mouse capture in the TUI                     |
+| `REDCODE_FAKE_VCS`                   | string  | Fake VCS provider for testing purposes               |
+| `REDCODE_CLIENT`                     | string  | Client identifier (defaults to `cli`)                |
+| `REDCODE_ENABLE_EXA`                 | boolean | Enable Exa web search tools                          |
+| `REDCODE_SERVER_PASSWORD`            | string  | Basic auth password for `serve`, `web`, and `attach` |
+| `REDCODE_SERVER_USERNAME`            | string  | Override basic auth username (default `redcode`)     |
+| `REDCODE_MODELS_URL`                 | string  | Custom URL for fetching models configuration         |
 
 ---
 
@@ -710,17 +158,17 @@ RedCode can be configured using environment variables.
 
 These environment variables enable experimental features that may change or be removed.
 
-| Variable                                        | Type    | Description                             |
-| ----------------------------------------------- | ------- | --------------------------------------- |
-| `OPENCODE_EXPERIMENTAL`                         | boolean | Enable all experimental features        |
-| `OPENCODE_EXPERIMENTAL_ICON_DISCOVERY`          | boolean | Enable icon discovery                   |
-| `OPENCODE_EXPERIMENTAL_DISABLE_COPY_ON_SELECT`  | boolean | Disable copy on select in TUI           |
-| `OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS` | number  | Default timeout for bash commands in ms |
-| `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`        | number  | Max output tokens for LLM responses     |
-| `OPENCODE_EXPERIMENTAL_FILEWATCHER`             | boolean | Enable file watcher for entire dir      |
-| `OPENCODE_EXPERIMENTAL_OXFMT`                   | boolean | Enable oxfmt formatter                  |
-| `OPENCODE_EXPERIMENTAL_LSP_TOOL`                | boolean | Enable experimental LSP tool            |
-| `OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER`     | boolean | Disable file watcher                    |
-| `OPENCODE_EXPERIMENTAL_EXA`                     | boolean | Enable experimental Exa features        |
-| `OPENCODE_EXPERIMENTAL_LSP_TY`                  | boolean | Enable TY LSP for python files          |
-| `OPENCODE_EXPERIMENTAL_PLAN_MODE`               | boolean | Enable plan mode                        |
+| Variable                                       | Type    | Description                             |
+| ---------------------------------------------- | ------- | --------------------------------------- |
+| `REDCODE_EXPERIMENTAL`                         | boolean | Enable a group of experimental features |
+| `REDCODE_EXPERIMENTAL_ICON_DISCOVERY`          | boolean | Enable icon discovery                   |
+| `REDCODE_EXPERIMENTAL_DISABLE_COPY_ON_SELECT`  | boolean | Disable copy on select in TUI           |
+| `REDCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS` | number  | Default timeout for bash commands in ms |
+| `REDCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`        | number  | Max output tokens for LLM responses     |
+| `REDCODE_EXPERIMENTAL_FILEWATCHER`             | boolean | Enable file watcher for entire dir      |
+| `REDCODE_EXPERIMENTAL_OXFMT`                   | boolean | Enable oxfmt formatter                  |
+| `REDCODE_EXPERIMENTAL_LSP_TOOL`                | boolean | Enable experimental LSP tool            |
+| `REDCODE_EXPERIMENTAL_DISABLE_FILEWATCHER`     | boolean | Disable file watcher                    |
+| `REDCODE_EXPERIMENTAL_EXA`                     | boolean | Enable experimental Exa features        |
+| `REDCODE_EXPERIMENTAL_LSP_TY`                  | boolean | Enable ty for Python files              |
+| `REDCODE_EXPERIMENTAL_PLAN_MODE`               | boolean | Enable plan mode                        |

@@ -104,7 +104,7 @@ async function load(): Promise<string> {
         `Failed to fetch ${modelsUrl}/api.json (${reason}), and no local cache at ${CACHE_FILE}. ` +
           `If this machine reaches the internet through a proxy, note that bun's fetch reads ` +
           `HTTPS_PROXY/HTTP_PROXY — git's http.proxy config does not apply here. ` +
-          `Otherwise run \`redcode models\` on a connected machine and pass the snapshot via ` +
+          `Otherwise download the models.dev API snapshot and pass its local path via ` +
           `MODELS_DEV_API_JSON.`,
       )
     }
@@ -123,7 +123,7 @@ async function load(): Promise<string> {
         "",
         "  This snapshot is baked into the binary. Pricing, context limits and",
         "  capability flags will be as of the timestamp above, not current.",
-        "  Do NOT ship a release built this way — refresh with `redcode models`,",
+        "  Do NOT ship a release built this way — supply a fresh MODELS_DEV_API_JSON,",
         "  or set HTTPS_PROXY if this machine needs a proxy to reach the internet.",
         "",
       ].join("\n"),

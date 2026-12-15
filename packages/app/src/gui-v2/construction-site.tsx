@@ -19,11 +19,6 @@ const copy = {
     waiting: "Waiting for the next write", hint: "Completed edits in this session appear here. Closing this pane stops following.",
     files: "Files in this edit", source: "Current source", diff: "This change", noDiff: "No previewable diff for this write.",
   },
-  ja: {
-    title: "作業現場", following: "追従中", paused: "一時停止中", pause: "追従を一時停止", resume: "追従を再開",
-    waiting: "次の書き込みを待機中", hint: "このセッションの編集結果を表示します。パネルを閉じると追従を終了します。",
-    files: "今回変更したファイル", source: "現在のソース", diff: "今回の差分", noDiff: "表示可能な差分はありません。",
-  },
 }[guiV2Locale]
 export const constructionLabel = copy.title
 

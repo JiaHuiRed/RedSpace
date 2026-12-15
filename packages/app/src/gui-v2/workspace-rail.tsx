@@ -187,7 +187,7 @@ function RecentLinks(props: RailProps & { recents: Recents }) {
 
 export function WorkspaceRail(props: RailProps) {
   // The rail chrome and the settings island share the main app's platform
-  // store and three-locale language context. Keeping them here (instead of
+  // store and language context. Keeping them here (instead of
   // inside the dialog) also lets the always-visible browser entry use the
   // existing i18n keys.
   return (

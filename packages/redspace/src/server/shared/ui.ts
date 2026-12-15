@@ -135,6 +135,9 @@ export function serveUIEffect(
   return Effect.gen(function* () {
     const reqPath = new URL(request.url, "http://localhost").pathname
 
+    // An older client may still submit a local archive path. Unmatched companion writes stay local.
+    if (request.method !== "GET" && request.method !== "HEAD" && /^\/companion(?:\/|$)/.test(reqPath)) return notFound()
+
     const embeddedWebUI = yield* Effect.promise(() => embeddedUI(services.disableEmbeddedWebUi))
 
     if (embeddedWebUI) return yield* serveEmbeddedUIEffect(reqPath, services.fs, embeddedWebUI)

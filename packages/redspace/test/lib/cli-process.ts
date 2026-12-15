@@ -1,10 +1,6 @@
 // Subprocess test harness for the redcode CLI. Spawns the real binary against
 // a TestLLMServer running in-process at a random port, with full env isolation.
 //
-// This is the missing test tier: in-process tests can't catch bugs that span
-// argv parsing → server boot → SDK call → event consumption → exit code (like
-// the original /event race or #27371's invalid-model hang).
-//
 // Configuration flows through redcode's built-in test affordances:
 //   - REDCODE_CONFIG_CONTENT      : provider config inline, no files to find
 //   - REDCODE_TEST_HOME           : pins os.homedir() → tmpdir
@@ -12,11 +8,6 @@
 //   - REDCODE_PURE                : skip external plugin discovery + install
 //   - REDCODE_DISABLE_AUTOUPDATE / AUTOCOMPACT / MODELS_FETCH : no background work
 // Plus HOME / XDG_* pointing at the tmpdir for belt-and-suspenders isolation.
-//
-// Today only `redcode.run` is fully wired. The shape supports adding more
-// builders (`redcode.serve(opts)`, `redcode.acp(opts)`, `redcode.auth(...)`)
-// without changing the fixture. Long-lived commands like `serve` will need a
-// different return shape — see the TODO at the bottom of OpencodeCli.
 import { test, type TestOptions } from "bun:test"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { AppProcess } from "@redcode-ai/core/process"
@@ -31,10 +22,7 @@ import { it } from "./effect"
 const redcodeRoot = path.resolve(import.meta.dir, "../../")
 const cliEntry = path.join(redcodeRoot, "src/index.ts")
 
-export const testModelID = "test/test-model"
-// The first protocol response/listening line includes a fresh CLI boot.
-// Windows nightly has measured ~16s cold starts for the same entrypoint;
-// use the existing `redcode run` budget without changing cleanup deadlines.
+// Windows nightly has measured ~16s cold starts before the first protocol response.
 export const cliStartupTimeoutMs = 30_000
 
 // Wrap a Bun subprocess pipe (or any ReadableStream<Uint8Array>) as a Stream.
@@ -95,17 +83,6 @@ export type RunResult = {
 
 export type SpawnOpts = { readonly timeoutMs?: number; readonly env?: Record<string, string> }
 
-// Typed equivalent of constructing argv for `redcode run`. New flags should
-// land here so tests stay grep-able and refactor-safe.
-export type RunOpts = SpawnOpts & {
-  readonly model?: string
-  readonly agent?: string
-  readonly format?: "default" | "json"
-  readonly command?: string
-  readonly printLogs?: boolean
-  readonly extraArgs?: string[]
-}
-
 // `redcode serve` is a long-lived process — it never exits on its own.
 // `serve(opts)` therefore returns a handle inside the caller's Scope: the
 // subprocess is killed when the scope closes (test end), and the URL the
@@ -155,8 +132,6 @@ export type AcpHandle = {
 }
 
 export type OpencodeCli = {
-  // High-level: run a single prompt against the test model. Short-lived.
-  readonly run: (message: string, opts?: RunOpts) => Effect.Effect<RunResult>
   // Spawn `redcode serve` and wait until it's listening. Long-lived: the
   // returned handle is killed when the caller's Scope closes. Fails if the
   // listening line doesn't appear within `readyTimeoutMs`.
@@ -170,11 +145,6 @@ export type OpencodeCli = {
   // Convenience assertion. Dumps captured stderr/stdout on mismatch so CI
   // failures are debuggable without re-running locally.
   readonly expectExit: (result: RunResult, expected: number, label?: string) => void
-  // Parse `--format json` stdout into one event object per non-empty line.
-  // The CLI writes `JSON.stringify({ type, sessionID, ... }) + EOL` for each
-  // event (see src/cli/cmd/run.ts `emit`). Throws on a malformed line so
-  // tests fail loudly rather than silently skipping data.
-  readonly parseJsonEvents: (stdout: string) => Array<Record<string, unknown>>
 }
 
 export type CliFixture = {
@@ -205,10 +175,7 @@ export function withCliFixture<A, E>(
     const spawn = Effect.fn("redcode.spawn")(function* (args: string[], opts?: SpawnOpts) {
       const start = Date.now()
       const timeoutMs = opts?.timeoutMs ?? cliStartupTimeoutMs
-      // stdin: "ignore" so the child doesn't see a piped stdin and block
-      // on `Bun.stdin.text()` (see src/cli/cmd/run.ts — non-TTY stdin is
-      // consumed as the prompt). The old Process.run wrapper defaulted to
-      // ignore; ChildProcess.make defaults to pipe, so we set it explicitly.
+      // One-shot commands must never wait for interactive input.
       const command = ChildProcess.make("bun", ["run", "--conditions=browser", cliEntry, ...args], {
         cwd: home,
         env: { ...env, ...opts?.env },
@@ -245,18 +212,6 @@ export function withCliFixture<A, E>(
         durationMs: Date.now() - start,
       }
     })
-
-    const run = (message: string, opts?: RunOpts): Effect.Effect<RunResult> => {
-      const argv: string[] = ["run"]
-      if (opts?.printLogs) argv.push("--print-logs")
-      argv.push("--model", opts?.model ?? testModelID)
-      if (opts?.agent) argv.push("--agent", opts.agent)
-      if (opts?.format) argv.push("--format", opts.format)
-      if (opts?.command) argv.push("--command", opts.command)
-      if (opts?.extraArgs) argv.push(...opts.extraArgs)
-      argv.push(message)
-      return spawn(argv, opts)
-    }
 
     const serve = Effect.fn("redcode.serve")(function* (opts?: ServeOpts) {
       const argv = ["serve"]
@@ -418,7 +373,7 @@ export function withCliFixture<A, E>(
       } satisfies AcpHandle
     })
 
-    const redcode: OpencodeCli = { run, serve, acp, spawn, expectExit, parseJsonEvents }
+    const redcode: OpencodeCli = { serve, acp, spawn, expectExit }
 
     return yield* fn({ llm, home, redcode })
     // FetchHttpClient is provided so test bodies can `yield* HttpClient.HttpClient`
@@ -428,14 +383,6 @@ export function withCliFixture<A, E>(
       Layer.mergeAll(TestLLMServer.layer, FetchHttpClient.layer, AppFileSystem.defaultLayer, AppProcess.defaultLayer),
     ),
   )
-}
-
-function parseJsonEvents(stdout: string): Array<Record<string, unknown>> {
-  return stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
 // Convenience for the common assertion pattern. Dumps stderr/stdout when

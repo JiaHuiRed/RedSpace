@@ -72,17 +72,15 @@ RedCode 在你的 GitLab CI/CD 流水线中运行，以下是设置所需的步�
 3.  获取 AI 模型提供商的 API 密钥
 4.  创建服务账户
 5.  配置 CI/CD 变量
-6.  创建流程配置文件，以下是一个示例：
+6.  使用自备的 Runner 镜像替换示例中的镜像地址。镜像需要提供 Node.js 24、可通过 `PATH` 启动的 `redcode` 以及可在项目中导入的 [SDK](/docs/zh-cn/sdk)（`@redcode-ai/sdk/v2`）。SDK 会启动本地服务器，提交任务并等待回复。
 
-        <details>
+    <details>
 
     <summary>Flow configuration</summary>
 
     ```yaml
-    image: node:22-slim
+    image: registry.example.com/team/redcode:node24
     commands:
-      - echo "Installing redcode"
-      - npm install --global redcode
       - echo "Installing glab"
       - export GITLAB_TOKEN=$GITLAB_TOKEN_OPENCODE
       - apt-get update --quiet && apt-get install --yes curl wget gpg git && rm --recursive --force /var/lib/apt/lists/*
@@ -90,54 +88,48 @@ RedCode 在你的 GitLab CI/CD 流水线中运行，以下是设置所需的步�
       - apt-get install --yes glab
       - echo "Configuring glab"
       - echo $GITLAB_HOST
-      - echo "Creating RedCode auth configuration"
-      - mkdir --parents ~/.local/share/redcode
-      - |
-        cat > ~/.local/share/redcode/auth.json << EOF
-        {
-          "anthropic": {
-            "type": "api",
-            "key": "$ANTHROPIC_API_KEY"
-          }
-        }
-        EOF
       - echo "Configuring git"
       - git config --global user.email "redcode@gitlab.com"
       - git config --global user.name "RedCode"
       - echo "Testing glab"
       - glab issue list
-      - echo "Running RedCode"
+      - git checkout --branch "$CI_WORKLOAD_REF" "origin/$CI_WORKLOAD_REF"
       - |
-        redcode run "
-        You are an AI assistant helping with GitLab operations.
+        node --input-type=module <<'JS'
+        import { createOpencode } from "@redcode-ai/sdk/v2"
 
-        Context: $AI_FLOW_CONTEXT
-        Task: $AI_FLOW_INPUT
-        Event: $AI_FLOW_EVENT
-
-        Please execute the requested task using the available GitLab tools.
-        Be thorough in your analysis and provide clear explanations.
-
-        <important>
-        Please use the glab CLI to access data from GitLab. The glab CLI has already been authenticated. You can run the corresponding commands.
-
-        If you are asked to summarize an MR or issue or asked to provide more information then please post back a note to the MR/Issue so that the user can see it.
-        You don't need to commit or push up changes, those will be done automatically based on the file changes you make.
-        </important>
-        "
-      - git checkout --branch $CI_WORKLOAD_REF origin/$CI_WORKLOAD_REF
+        const { client, server } = await createOpencode({ port: 0, timeout: 30000 })
+        try {
+          const { data: session } = await client.session.create({ mode: "code" }, { throwOnError: true })
+          const text = [
+            "Use the authenticated glab CLI for GitLab operations.",
+            "Post summaries and reviews as a note on the issue or merge request.",
+            "Leave any file changes for the pipeline to commit and push.",
+            "Context: " + process.env.AI_FLOW_CONTEXT,
+            "Task: " + process.env.AI_FLOW_INPUT,
+            "Event: " + process.env.AI_FLOW_EVENT,
+          ].join("\n")
+          const { data: reply } = await client.session.prompt(
+            { sessionID: session.id, parts: [{ type: "text", text }] },
+            { throwOnError: true },
+          )
+          if (reply.info.error) throw new Error(reply.info.error.name)
+        } finally {
+          server.close()
+        }
+        JS
       - echo "Checking for git changes and pushing if any exist"
       - |
-        if ! git diff --quiet || ! git diff --cached --quiet || [ --not --zero "$(git ls-files --others --exclude-standard)" ]; then
+        if ! git diff --quiet || ! git diff --cached --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
           echo "Git changes detected, adding and pushing..."
           git add .
           if git diff --cached --quiet; then
             echo "No staged changes to commit"
           else
             echo "Committing changes to branch: $CI_WORKLOAD_REF"
-            git commit --message "Codex changes"
+            git commit --message "RedCode changes"
             echo "Pushing changes up to $CI_WORKLOAD_REF"
-            git push https://gitlab-ci-token:$GITLAB_TOKEN@$GITLAB_HOST/gl-demo-ultimate-dev-ai-epic-17570/test-java-project.git $CI_WORKLOAD_REF
+            git push origin "HEAD:$CI_WORKLOAD_REF"
             echo "Changes successfully pushed"
           fi
         else
@@ -149,7 +141,7 @@ RedCode 在你的 GitLab CI/CD 流水线中运行，以下是设置所需的步�
       - GITLAB_HOST
     ```
 
-        </details>
+    </details>
 
 详细说明请参考 [GitLab CLI agents 文档](https://docs.gitlab.com/user/duo_agent_platform/agent_assistant/)。
 

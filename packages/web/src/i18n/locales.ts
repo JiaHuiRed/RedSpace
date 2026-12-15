@@ -1,7 +1,5 @@
-// 260805 Red 文档语种收敛为中日英三种（root=英文 / ja / zh-cn）。
-// 原先 18 种全部来自上游 opencode，无人维护、每次改文档都要同步 18 份。
-// 其余语言的访客按下面的匹配规则回落到最接近的一种，最终兜底 root。
-export const docsLocale = ["ja", "zh-cn"] as const
+// 英文文档位于根路径，中文文档使用 zh-cn 前缀。
+export const docsLocale = ["zh-cn"] as const
 
 export type DocsLocale = (typeof docsLocale)[number]
 
@@ -11,7 +9,6 @@ export type Locale = (typeof locale)[number]
 
 export const localeAlias = {
   en: "root",
-  ja: "ja",
   root: "root",
   zh: "zh-cn",
   "zh-cn": "zh-cn",
@@ -19,11 +16,6 @@ export const localeAlias = {
   zht: "zh-cn",
   "zh-tw": "zh-cn",
 } as const satisfies Record<string, Locale>
-
-const starts = [
-  ["ja", "ja"],
-  ["en", "root"],
-] as const
 
 function parse(input: string) {
   let decoded = ""
@@ -41,7 +33,7 @@ function parse(input: string) {
 export function exactLocale(input: string) {
   const value = parse(input)
   if (!value) return null
-  if (value in localeAlias) {
+  if (Object.hasOwn(localeAlias, value)) {
     return localeAlias[value as keyof typeof localeAlias]
   }
 
@@ -55,9 +47,6 @@ export function matchLocale(input: string) {
   // 简繁一律走 zh-cn
   if (value.startsWith("zh")) return "zh-cn"
 
-  if (value in localeAlias) {
-    return localeAlias[value as keyof typeof localeAlias]
-  }
-
-  return starts.find((item) => value.startsWith(item[0]))?.[1] ?? null
+  if (value === "root" || value.startsWith("en")) return "root"
+  return null
 }

@@ -1,5 +1,5 @@
 // GUI V2 工程面板的本地文案：跟随入口语言，不改 V1 字典，也不覆盖外壳文案。
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, type GuiV2Locale } from "./strings"
 
 const en = {
   "review.label": "Line comments",
@@ -149,80 +149,7 @@ const zh: Record<ProjectPanelKey, string> = {
   "changes.modified": "修改",
 }
 
-const ja: Record<ProjectPanelKey, string> = {
-  "review.label": "行コメント",
-  "review.line": "{line} 行目にコメント",
-  "review.rangeHint": "Shift を押しながら別の行番号を選ぶと範囲を指定できます。",
-  "review.save": "保存",
-  "review.cancel": "キャンセル",
-  "review.edit": "編集",
-  "review.remove": "削除",
-  "review.before": "変更前",
-  "review.after": "変更後",
-  "review.copyFile": "読み込んだテキストをコピー",
-  "review.missing": "このリビジョンには該当する行がありません。",
-  "panel.label": "プロジェクトのファイルと作業ツリー",
-  "panel.open": "プロジェクトのファイル",
-  "panel.review": "変更レビュー",
-  "panel.closeReview": "変更レビューを閉じる",
-  "panel.close": "プロジェクトのファイルを閉じる",
-  "panel.title": "プロジェクト",
-  "panel.tabs": "プロジェクトの表示",
-  "panel.tab.files": "ファイル",
-  "panel.tab.changes": "変更",
-  "files.label": "プロジェクトのファイルツリー",
-  "files.loading": "フォルダーを読み込み中…",
-  "files.empty": "このフォルダーは空です。",
-  "files.error": "このフォルダーを一覧できませんでした。",
-  "files.retry": "フォルダーを再試行",
-  "files.refresh": "更新",
-  "files.ignored": "無視",
-  "file.label": "ファイルの内容",
-  "file.close": "ファイルのプレビューを閉じる",
-  "file.none": "ファイルを選ぶとテキストを表示します。",
-  "file.loading": "ファイルを読み込み中…",
-  "file.empty": "このファイルは空です。",
-  "file.error": "このファイルを読み込めませんでした。",
-  "file.retry": "ファイルを再試行",
-  "file.preview": "プレビュー",
-  "file.markdownSource": "ソースを表示",
-  "file.markdownPreview": "整形表示",
-  "file.markdownOutline": "目次",
-  "file.markdownHeading": "無題の見出し",
-  "file.imageUnavailable": "この画像をプレビューできません。",
-  "file.binary": "バイナリファイルのため内容は表示しません。",
-  "file.encoded": "エンコードされたファイルのためテキスト表示はできません。",
-  "file.truncated": "先頭 2 MB のみ表示しています。ファイルはさらに大きいです。",
-  "changes.label": "作業ツリー",
-  "changes.source": "変更の取得元",
-  "changes.session": "このセッション",
-  "changes.branch": "既定ブランチとの比較",
-  "changes.branchHint": "このブランチが既定ブランチから分岐して以降のすべての変更。",
-  "changes.branchEmpty": "既定ブランチとの差分はありません。",
-  "changes.sessionHint": "ファイルを選択して、このセッションに記録された差分を確認できます。",
-  "changes.sessionEmpty": "このセッションのスナップショットには変更が記録されていません。",
-  "changes.loading": "変更を読み込み中…",
-  "changes.error": "変更を読み込めませんでした。",
-  "changes.retry": "変更を再試行",
-  "changes.refresh": "更新",
-  "changes.empty": "作業ツリーに変更はありません。",
-  "changes.hint": "Git の作業ツリーのみ。このセッションのスナップショットとは別です。",
-  "changes.none": "変更されたファイルを選択してください。",
-  "changes.emptyPatch": "表示できる行の変更はありません。",
-  "changes.window": "全 {total} 行中 {start}–{end} 行のみ表示しています（部分表示）。",
-  "changes.first": "先頭",
-  "changes.prev": "前へ",
-  "changes.next": "次へ",
-  "changes.last": "末尾",
-  "changes.copy": "完全な patch をコピー",
-  "changes.copied": "コピーしました",
-  "changes.copyFailed": "コピーに失敗しました。再試行してください。",
-  "changes.added": "追加",
-  "changes.deleted": "削除",
-  "changes.modified": "変更",
-}
-
-const dictionaries: Record<"en" | "zh" | "ja", Record<ProjectPanelKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<ProjectPanelKey, string>> = { en, zh }
 
 export function projectT(key: ProjectPanelKey) {
   return dictionaries[guiV2Locale][key]

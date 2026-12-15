@@ -24,11 +24,7 @@ export function reviewLocation(note: Pick<ReviewComment, "path" | "source" | "si
 const LineEditor = lazy(async () => {
   const [{ LineCommentEditor }, { dict }] = await Promise.all([
     import("@redcode-ai/ui/line-comment"),
-    guiV2Locale === "zh"
-      ? import("@redcode-ai/ui/i18n/zh")
-      : guiV2Locale === "ja"
-        ? import("@redcode-ai/ui/i18n/ja")
-        : import("@redcode-ai/ui/i18n/en"),
+    guiV2Locale === "zh" ? import("@redcode-ai/ui/i18n/zh") : import("@redcode-ai/ui/i18n/en"),
   ])
   const messages: Record<string, string> = dict
   const i18n = { locale: () => guiV2Locale, t: translator(() => messages, resolveTemplate) }

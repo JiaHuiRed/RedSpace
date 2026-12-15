@@ -85,19 +85,6 @@ const labels = {
     close: "关闭右栏",
     resize: "右栏宽度",
   },
-  ja: {
-    browser: "HTML プレビュー",
-    file: "ファイルのプレビュー",
-    webqa: "ライブブラウザー",
-    webqaActive: "WebQA が操作中",
-    webqaDone: "最後の画面",
-    webqaWaiting: "WebQA のページを待っています…",
-    child: "サブエージェント",
-    flight: "フライト記録計",
-    background: "バックグラウンドタスク",
-    close: "サイドパネルを閉じる",
-    resize: "サイドパネルの幅",
-  },
 }[guiV2Locale]
 
 export function WorkspaceSplit(props: {

@@ -38,6 +38,8 @@ From the repository root, pick an entry point:
 | Terminal (TUI) | `bun dev`             |
 | Desktop (GUI)  | `bun run dev:desktop` |
 
+The interface supports English and Chinese. Use the interactive TUI in a terminal or the SDK or HTTP API for scripts.
+
 Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模型) (manual in Chinese). RedSpace does not include model credits.
 
 ## 🖥 Desktop workbench

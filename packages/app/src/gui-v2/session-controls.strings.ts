@@ -85,46 +85,7 @@ const zh: Record<SessionControlsKey, string> = {
   subagent: "子代理",
 }
 
-const ja: Record<SessionControlsKey, string> = {
-  "permission.title": "権限の確認",
-  "permission.requested": "リクエスト",
-  "permission.alwaysScope": "常に許可する範囲",
-  "permission.diffShow": "変更内容を表示",
-  "permission.diffHide": "変更内容を隠す",
-  "permission.diffLimit": "先頭 {lines} 行のみ表示しています。",
-  "permission.once": "1 回だけ許可",
-  "permission.always": "常に許可",
-  "permission.reject": "拒否",
-  "permission.error": "決定を送信できませんでした。もう一度お試しください。",
-  "question.title": "アシスタントからの質問",
-  "question.progress": "質問 {current} / {total}",
-  "question.multiple": "複数選択できます。",
-  "question.custom": "回答を入力",
-  "question.customPlaceholder": "自分で回答を入力",
-  "question.reply": "回答を送信",
-  "question.reject": "回答しない",
-  "question.next": "次の質問",
-  "question.submitAll": "すべての回答を送信",
-  "question.skip": "この質問をスキップ",
-  "question.unskip": "スキップを解除",
-  "question.answered": "回答済み",
-  "question.unanswered": "未回答",
-  "question.skipped": "スキップ済み",
-  "question.pending": "未回答が {count} 件あります。回答するか、明示的にスキップしてください。",
-  "question.skipHint": "この質問はスキップされ、空の回答として送信されます。",
-  "question.error": "回答を送信できませんでした。もう一度お試しください。",
-  "stop.running": "実行中",
-  "stop.retrying": "再試行中",
-  "stop.stop": "停止",
-  "stop.stopping": "停止しています…",
-  "stop.error": "停止できませんでした。もう一度お試しください。",
-  "stop.unconfirmed": "停止を要求しましたが、サーバーはまだこのターンを実行中です。",
-  "refresh.error": "保留中のリクエストを更新できませんでした。",
-  "refresh.retry": "再試行",
-  subagent: "サブエージェント",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SessionControlsKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SessionControlsKey, string>> = { en, zh }
 
 export function sessionControlsT(key: SessionControlsKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

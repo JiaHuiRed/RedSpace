@@ -15,6 +15,7 @@ import { Storage } from "@/storage/storage"
 import { SyncEvent } from "@/sync"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
+import { seedCompanion } from "../fixture/companion"
 import { provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -33,22 +34,19 @@ const it = testEffect(
   ),
 )
 
-function withArchive<A, E, R>(body: (profile: Companion.Info, directory: string) => Effect.Effect<A, E, R>) {
+function withCompanion<A, E, R>(body: (profile: Companion.Info, directory: string) => Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
-    const source = path.join(directory, "archive")
-    yield* Effect.promise(() =>
-      Bun.write(path.join(source, "workspace", "SOUL.md"), "# Mira\nA familiar, thoughtful companion."),
-    )
-    yield* Effect.promise(() =>
-      Bun.write(path.join(source, "workspace", "MEMORY.md"), "We built a paper lantern together."),
-    )
     return yield* Effect.gen(function* () {
-      const archive = yield* Companion.Service
-      const imported = yield* archive.importArchive({ source, id: "mira", name: "Mira" })
+      const profile = yield* seedCompanion({
+        id: "mira",
+        name: "Mira",
+        soul: "# Mira\nA familiar, thoughtful companion.",
+        files: { "MEMORY.md": "We built a paper lantern together." },
+      })
       const souls = yield* Soul.Service
       yield* souls.create({ id: "coder", name: "Coder", content: "A careful coding partner." })
-      return yield* body(imported.profile, directory)
+      return yield* body(profile, directory)
     }).pipe(
       Effect.provideService(Companion.directory, path.join(directory, "companions")),
       Effect.provideService(Soul.directory, path.join(directory, "souls")),
@@ -58,7 +56,7 @@ function withArchive<A, E, R>(body: (profile: Companion.Info, directory: string)
 
 describe("session companion binding", () => {
   it.live("does not expose Chat Souls in Code, but allows an independent Code Soul using the same id", () =>
-    withArchive((profile, directory) =>
+    withCompanion((profile, directory) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const code = yield* session.create()
@@ -81,8 +79,8 @@ describe("session companion binding", () => {
     ),
   )
 
-  it.live("persists Chat's archive and Soul through reads, child sessions and forks", () =>
-    withArchive((profile) =>
+  it.live("persists Chat's companion and Soul through reads, child sessions and forks", () =>
+    withCompanion((profile) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const souls = yield* Soul.Service
@@ -128,8 +126,8 @@ describe("session companion binding", () => {
     ),
   )
 
-  it.live("resolves a legacy unpinned Chat only within its own archive", () =>
-    withArchive((profile) =>
+  it.live("resolves a legacy unpinned Chat only within its own companion profile", () =>
+    withCompanion((profile) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const companions = yield* Companion.Service
@@ -164,7 +162,7 @@ describe("session companion binding", () => {
   )
 
   it.live("keeps Code's selected Soul and stores no companion binding", () =>
-    withArchive((_profile, directory) =>
+    withCompanion((_profile, directory) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const code = yield* session.create({ soul: "coder" })
@@ -182,7 +180,7 @@ describe("session companion binding", () => {
   )
 
   it.live("rejects missing or mixed identities before publishing a session", () =>
-    withArchive((profile) =>
+    withCompanion((profile) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const before = (yield* session.list()).length
@@ -201,7 +199,7 @@ describe("session companion binding", () => {
   )
 
   it.live("requires the companion workspace and rejects identity changes on child creation", () =>
-    withArchive((profile, directory) =>
+    withCompanion((profile, directory) =>
       Effect.gen(function* () {
         const session = yield* Session.Service
         const wrongDirectory = yield* session

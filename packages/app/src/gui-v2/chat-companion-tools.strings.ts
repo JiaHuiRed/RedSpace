@@ -1,6 +1,6 @@
 /*
  * ChatCompanionTools 的独立文案：V2 外壳按需加载，不与 gui-v2/strings.ts 的整份字典混用。
- * 微信接力与梦境日记沿用 V1 的 en/zh/ja 措辞，语言取自 strings.ts 导出的 guiV2Locale。
+ * 微信接力与梦境日记沿用 V1 的中英文措辞，语言取自 strings.ts 导出的 guiV2Locale。
  */
 import type { GuiV2Locale } from "./strings"
 import { guiV2Locale } from "./strings"
@@ -156,84 +156,7 @@ const zh: Record<ChatToolsKey, string> = {
   "dreams.position": "第 {index} / {total} 篇",
 }
 
-const ja: Record<ChatToolsKey, string> = {
-  "menu.label": "パートナーのツール",
-  close: "閉じる",
-  "weixin.entry": "WeChat と接続",
-  "weixin.title": "WeChat と接続",
-  "weixin.description":
-    "この会話を WeChat で続けます。ここでペアリングした WeChat の個人チャットから届いたテキストだけがこの会話に追加され、{name} の最終返信が WeChat に送られます。権限確認とツールの承認はこのデスクトップのままです。",
-  "weixin.fallbackName": "パートナー",
-  "weixin.connect": "WeChat と接続",
-  "weixin.connecting": "ペアリング用 QR を準備しています…",
-  "weixin.qrAlt": "WeChat ペアリング用 QR コード",
-  "weixin.qrHelp": "スマートフォンの WeChat でこのコードを読み取り、両方の画面の案内に従ってください。",
-  "weixin.qrPreparing": "QR コードを生成しています…",
-  "weixin.qrFailed": "QR コードを生成できませんでした。もう一度接続してください。",
-  "weixin.scanned": "読み取りました。スマートフォンでペアリングを確認してください。",
-  "weixin.pinTitle": "スマートフォンに表示された確認番号を入力",
-  "weixin.pinSubmit": "番号を確認",
-  "weixin.pinFailed": "確認番号が受け付けられませんでした。確認してもう一度お試しください。",
-  "weixin.connected": "WeChat に接続しました。",
-  "weixin.connectedHelp":
-    "ペアリングした WeChat の個人チャットからのメッセージがここに続きます。このウィンドウを閉じても接続は維持されます。",
-  "weixin.disconnect": "WeChat を切断",
-  "weixin.disconnecting": "切断しています…",
-  "weixin.disconnectFailed": "WeChat を切断できませんでした。もう一度お試しください。",
-  "weixin.foreignDescription":
-    "WeChat は別の会話（{session}）にペアリングされています。その QR コードと確認番号はここには表示しません。先にその接続を切断するか、ペアリング済みの会話を開いてください。",
-  "weixin.foreignDisconnect": "{session} の WeChat 接続を切断",
-  "weixin.reason.expired": "ペアリング用 QR の有効期限が切れました。もう一度接続すると新しい QR を取得できます。",
-  "weixin.reason.blocked":
-    "この WeChat アカウントは現在メッセージを受信できません。WeChat を確認してもう一度お試しください。",
-  "weixin.reason.already-bound": "別の WeChat 接続が使用中です。先に切断してからこの会話をペアリングしてください。",
-  "weixin.reason.network": "WeChat との接続が途切れました。ネットワークを確認してもう一度お試しください。",
-  "weixin.reason.auth":
-    "WeChat がこの接続を承認しませんでした。もう一度接続し、新しい QR コードを読み取ってください。",
-  "weixin.reason.session": "選択した会話は利用できません。進行中の Chat 会話を開いてもう一度お試しください。",
-  "weixin.reason.reply":
-    "返信を届けられず接続を停止しました。デスクトップでこの会話を確認してから再接続してください。",
-  "weixin.reason.send":
-    "WeChat への配信を確認できませんでした。自動再送はしていません。スマートフォンで受信状況を確認してから再接続してください。",
-  "weixin.startFailed": "WeChat のペアリングを開始できませんでした。もう一度お試しください。",
-  "weixin.reading": "WeChat の接続を確認しています…",
-  "weixin.readFailed": "WeChat の接続状態を読み取れませんでした。",
-  "weixin.retry": "もう一度試す",
-  "weixin.unavailable": "このアプリでは WeChat ペアリングを利用できません。",
-  "dreams.title": "夢日記",
-  "dreams.loading": "読み込み中…",
-  "dreams.empty": "夢の記録はまだありません。",
-  "dreams.loadFailed": "夢日記を読み込めませんでした。",
-  "dreams.retry": "もう一度試す",
-  "dreams.settings": "夢の設定",
-  "dreams.phase.off": "夢を見ない",
-  "dreams.phase.awake": "起きている",
-  "dreams.phase.resting": "眠っている",
-  "dreams.phase.dreaming": "夢を見ている",
-  "dreams.result.written": "前回の夢は書けました",
-  "dreams.result.interrupted": "前回の夢は中断されました",
-  "dreams.result.unavailable": "前回は使えるモデルがありませんでした",
-  "dreams.result.empty": "前回は何も書けませんでした",
-  "dreams.result.failed": "前回の夢は失敗しました",
-  "dreams.model": "モデル {model}",
-  "dreams.modelLabel": "夢のモデル",
-  "dreams.modelPlaceholder": "モデルを選ぶ",
-  "dreams.enable": "{name}に夢を見させる",
-  "dreams.companionFallback": "パートナー",
-  "dreams.disable": "夢を見るのをやめる",
-  "dreams.modelMissing": "先にこの会話のモデルを選んでください。",
-  "dreams.toggleFailed": "夢の設定を変更できませんでした。",
-  "dreams.month": "月へ移動",
-  "dreams.monthOption": "{month}（{count} 篇）",
-  "dreams.undated": "日付なし",
-  "dreams.oldest": "最初",
-  "dreams.previous": "前の夢",
-  "dreams.next": "次の夢",
-  "dreams.newest": "最新",
-  "dreams.position": "{index} / {total} 篇目",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<ChatToolsKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<ChatToolsKey, string>> = { en, zh }
 
 export function chatToolsT(key: ChatToolsKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

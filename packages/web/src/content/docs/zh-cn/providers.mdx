@@ -1872,7 +1872,7 @@ Vercel AI Gateway 允许你通过统一端点访问来自 OpenAI、Anthropic、G
 
 如果你在配置提供商时遇到问题，请检查以下几点：
 
-1. **检查认证设置**：运行 `redcode auth list` 查看该提供商的凭据是否已添加到配置中。
+1. **检查认证设置**。在 TUI 中输入 `/connect`，选择提供商并重新认证，然后用 `/models` 检查可用模型。
 
    这不适用于 Amazon Bedrock 等依赖环境变量进行认证的提供商。
 

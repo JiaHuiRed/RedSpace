@@ -432,7 +432,7 @@ export class Agent implements ACPAgent {
     log.info("initialize", { protocolVersion: params.protocolVersion })
 
     const authMethod: AuthMethod = {
-      description: "Run `redcode auth login` in the terminal",
+      description: "Open the RedSpace TUI and use /connect to sign in",
       name: "Login with redcode",
       id: "redcode-login",
     }
@@ -442,7 +442,7 @@ export class Agent implements ACPAgent {
       authMethod._meta = {
         "terminal-auth": {
           command: "redcode",
-          args: ["auth", "login"],
+          args: ["acp", "--login"],
           label: "RedCode Login",
         },
       }

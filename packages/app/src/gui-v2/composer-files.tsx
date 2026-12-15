@@ -159,25 +159,6 @@ const text = {
       `${count} 个附件无法保存在浏览器本地，刷新或切换会话后会丢失；本次仍可从当前窗口发送。`,
     partial: (failed: number, total: number) => `${total} 个文件中有 ${failed} 个未能添加。`,
   },
-  ja: {
-    attach: "ファイルを添付",
-    picker: "画像・テキスト・PDF",
-    documentPicker: "画像・テキスト・PDF・XLSX / Markdown の参照",
-    reference: "ワークスペース内の Markdown / XLSX は @ で参照できます。ローカルファイルの追加にはデスクトップのローカルサーバーが必要です。",
-    referenceBadge: "参照",
-    remove: "削除",
-    preview: "プレビュー",
-    close: "プレビューを閉じる",
-    list: "添付ファイル",
-    busy: "添付を追加中…",
-    tooLarge: `添付は 1 件 ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB までです。`,
-    inline: `${CORE_INLINE_BYTES / (1024 * 1024)} MiB を超える PNG 以外の画像や PDF はインライン化されません。PNG か小さいファイルを使ってください。`,
-    unsupported: "画像・テキスト・PDF のみ添付できます。",
-    unreadable: "このファイルを読み込むか保存できませんでした。",
-    windowOnly: (count: number) =>
-      `${count} 件の添付はブラウザに保存できず、再読み込みやセッション切り替えで失われます。このウィンドウからは送信できます。`,
-    partial: (failed: number, total: number) => `${total} 件中 ${failed} 件を添付できませんでした。`,
-  },
 }[guiV2Locale]
 
 const windowsPath = (value: string) => value[1] === ":" || value.startsWith("\\\\") || value.startsWith("//")

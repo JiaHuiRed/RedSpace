@@ -1,5 +1,5 @@
 // GUI V2 HTML 预览的本地文案：跟随入口语言，不改 V1 字典。
-import { guiV2Locale } from "./strings"
+import { guiV2Locale, type GuiV2Locale } from "./strings"
 
 const en = {
   "pane.title": "HTML preview",
@@ -51,31 +51,7 @@ const zh: Record<HtmlPreviewKey, string> = {
   "pane.error.encoded": "这个文件是编码内容，无法作为 HTML 预览。",
 }
 
-const ja: Record<HtmlPreviewKey, string> = {
-  "pane.title": "HTML プレビュー",
-  "pane.close": "プレビューを閉じる",
-  "pane.openLocal": "ローカルファイルを開く",
-  "pane.reload": "再読み込み",
-  "pane.retry": "再試行",
-  "pane.recent": "最近の HTML",
-  "pane.newTab": "新しいタブ",
-  "pane.address": "ファイルパス",
-  "pane.empty.project": "プロジェクトの HTML はファイルツリーからもプレビューできます。",
-  "pane.empty.localOnly": "単一ファイルの .html と .htm に対応しています。",
-  "pane.loading": "HTML を読み込み中…",
-  "pane.isolation": "隔離されたフレームで実行します。外部リソースと同階層のファイルは読み込みません。",
-  "pane.notice.truncated": "このファイルの先頭部分のみ表示しています（読み込み時に切り詰められました）。",
-  "pane.notice.empty": "この HTML ファイルは空です。",
-  "pane.error.invalidPath": "このプロジェクト内の HTML ファイルだけをプレビューできます。",
-  "pane.error.noProject": "プロジェクトを選ぶとそのファイルをプレビューできます。ローカルファイルは利用できます。",
-  "pane.error.type": ".html または .htm ファイルを選択してください。",
-  "pane.error.size": "このファイルは 5 MiB を超えています。",
-  "pane.error.read": "この HTML ファイルを読み込めませんでした。",
-  "pane.error.binary": "テキスト HTML ではないためプレビューできません。",
-  "pane.error.encoded": "エンコードされたファイルのため HTML としてプレビューできません。",
-}
-
-const dictionaries: Record<"en" | "zh" | "ja", Record<HtmlPreviewKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<HtmlPreviewKey, string>> = { en, zh }
 
 export function htmlPreviewT(key: HtmlPreviewKey) {
   return dictionaries[guiV2Locale][key]

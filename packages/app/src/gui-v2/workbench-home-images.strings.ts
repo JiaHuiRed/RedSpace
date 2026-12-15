@@ -28,18 +28,7 @@ const zh: Record<WorkbenchHomeImagesKey, string> = {
   retry: "重试",
 }
 
-const ja: Record<WorkbenchHomeImagesKey, string> = {
-  title: "最近の画像",
-  open: "最近の画像を表示",
-  close: "最近の画像を隠す",
-  empty: "画像はまだありません",
-  loading: "読み込み中…",
-  loadError: "最近の画像を読み込めませんでした。",
-  imageError: "この画像を読み込めませんでした。",
-  retry: "再試行",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<WorkbenchHomeImagesKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<WorkbenchHomeImagesKey, string>> = { en, zh }
 
 export function workbenchHomeImagesT(key: WorkbenchHomeImagesKey) {
   return dictionaries[guiV2Locale][key]

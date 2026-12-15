@@ -114,7 +114,7 @@ test("user guidance preserves drafts, retries the same request, and never restar
   expect(requests[1]!.requestID).toBe(requests[0]!.requestID)
   expect(requests.every((request) => request.sessionID === children[0])).toBe(true)
   delivery = "delivered"
-  await expect(composer.getByRole("status")).toContainText(/Delivered|已送达|配信済み/)
+  await expect(composer.getByRole("status")).toContainText(/Delivered|已送达/)
 
   delivery = "queued"
   await input.fill("只核查 KH 的同步入口，先别看归档")
@@ -122,7 +122,7 @@ test("user guidance preserves drafts, retries the same request, and never restar
   await expect.poll(() => requests.length).toBe(3)
   expect(requests[2]!.requestID).not.toBe(requests[1]!.requestID)
   running = false
-  await expect(composer.getByRole("status")).toContainText(/ended|已结束|終了/)
+  await expect(composer.getByRole("status")).toContainText(/ended|已结束/)
   await composer.getByRole("status").getByRole("button").click()
   await expect(input).toHaveValue("只核查 KH 的同步入口，先别看归档")
   await expect(send).toBeDisabled()

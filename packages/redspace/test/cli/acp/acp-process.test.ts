@@ -3,6 +3,7 @@
 // This is the only test tier that exercises the full pipe of bun startup →
 // server boot → ACP agent init → stdio framing → graceful shutdown.
 import { describe, expect } from "bun:test"
+import type { InitializeResponse } from "@agentclientprotocol/sdk"
 import { Duration, Effect } from "effect"
 import { cliIt, cliStartupTimeoutMs } from "../../lib/cli-process"
 import { awaitWithTimeout } from "../../lib/effect"
@@ -13,7 +14,7 @@ describe("redcode acp (subprocess)", () => {
   // capabilities block. If this fails, every other ACP test will too — start
   // debugging here.
   cliIt.live(
-    "responds to initialize with protocolVersion 1 and capabilities",
+    "responds to initialize with protocolVersion 1, capabilities and a terminal login command",
     ({ redcode }) =>
       Effect.gen(function* () {
         const acp = yield* redcode.acp()
@@ -22,7 +23,7 @@ describe("redcode acp (subprocess)", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: { protocolVersion: 1 },
+          params: { protocolVersion: 1, clientCapabilities: { _meta: { "terminal-auth": true } } },
         })
 
         // The request is queued on stdin before the child finishes booting.
@@ -33,7 +34,7 @@ describe("redcode acp (subprocess)", () => {
         )) as {
           jsonrpc: string
           id: number
-          result?: { protocolVersion: number; agentCapabilities: Record<string, unknown> }
+          result?: InitializeResponse
           error?: unknown
         }
 
@@ -42,6 +43,10 @@ describe("redcode acp (subprocess)", () => {
         expect(response.error).toBeUndefined()
         expect(response.result?.protocolVersion).toBe(1)
         expect(response.result?.agentCapabilities).toBeDefined()
+        expect(response.result?.authMethods?.[0]?._meta?.["terminal-auth"]).toMatchObject({
+          command: "redcode",
+          args: ["acp", "--login"],
+        })
       }),
     60_000,
   )

@@ -47,7 +47,7 @@ export function FormatError(input: unknown): string | undefined {
   // MCPFailed: { name: string }
   if (NamedError.hasName(input, "MCPFailed")) {
     const data = isRecord(input) && isRecord(input.data) ? stringField(input.data, "name") : undefined
-    return `MCP server "${data}" failed. Note, redcode does not support MCP authentication yet.`
+    return `MCP server "${data}" failed. Check the server and authorization in Settings → MCP.`
   }
 
   // AccountServiceError, AccountTransportError: TaggedErrorClass
@@ -64,7 +64,7 @@ export function FormatError(input: unknown): string | undefined {
     return [
       `Model not found: ${stringField(providerModelNotFound, "providerID")}/${stringField(providerModelNotFound, "modelID")}`,
       ...(suggestions.length ? ["Did you mean: " + suggestions.join(", ")] : []),
-      `Try: \`redcode models\` to list available models`,
+      `Try: \`/models\` to list available models`,
       `Or check your config (redcode.json) provider/model names`,
     ].join("\n")
   }

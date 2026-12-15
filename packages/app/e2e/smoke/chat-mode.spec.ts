@@ -8,7 +8,7 @@ import { mockRedCodeServer } from "../utils/mock-server"
 // 或确认这些行为在 V2 下另有覆盖后再决定删除；在那之前先跳过，避免 CI 出现无意义失败。
 test.skip(true, "V1 已退役，待按 V2 组件重写")
 
-test("imported companion retries a deleted first-chat session and resumes the replacement", async ({ page }) => {
+test("existing companion retries a deleted first-chat session and resumes the replacement", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
   const profile = {
@@ -18,7 +18,7 @@ test("imported companion retries a deleted first-chat session and resumes the re
     directory: fixture.directory,
     createdAt: 1700000000000,
     files: 12,
-    warnings: ["Historical conversation traces are preserved separately; this import covers the personal workspace."],
+    warnings: [],
     timezone: "Asia/Shanghai",
   }
   const boundSession = {
@@ -31,11 +31,9 @@ test("imported companion retries a deleted first-chat session and resumes the re
   }
   const deletedSession = { ...boundSession, id: "ses_companion_deleted" }
   const sessions = [...fixture.sessions]
-  let imported = false
   let deleted = false
   let acknowledged: { messageID: string; parts: { type: string; text: string }[] } | undefined
   const promptSessions: string[] = []
-  const imports: unknown[] = []
   const creates: unknown[] = []
   await mockRedCodeServer(page, { ...fixture, sessions, pageMessages: () => ({ items: [] }) })
   await page.route("**/*", async (route) => {
@@ -49,17 +47,11 @@ test("imported companion retries a deleted first-chat session and resumes the re
         body: JSON.stringify(body),
       })
     if (route.request().method() === "OPTIONS") return reply({})
-    if (url.pathname === "/companion" && route.request().method() === "GET") return reply(imported ? [profile] : [])
+    if (url.pathname === "/companion" && route.request().method() === "GET") return reply([profile])
     if (url.pathname === `/companion/${profile.id}`)
       return reply({ profile, paths: { soul: "", identity: "", user: "", memory: "" } })
     if (url.pathname === "/instructions") return reply({ sources: [] })
     if (url.pathname === "/config/providers") return reply({ providers: fixture.provider.all })
-    if (url.pathname === "/companion/import") {
-      imports.push(route.request().postDataJSON())
-      if (imports.length === 1) return reply({ message: "Archive not found" }, 400)
-      imported = true
-      return reply({ profile, imported: true })
-    }
     if (url.pathname === "/session" && route.request().method() === "POST") {
       creates.push({ ...route.request().postDataJSON(), directory: url.searchParams.get("directory") })
       const session = creates.length === 1 ? deletedSession : boundSession
@@ -92,29 +84,7 @@ test("imported companion retries a deleted first-chat session and resumes the re
   await expect(page.locator('[data-component="chat-home"] h1')).toBeVisible({ timeout: 30_000 })
   const mode = page.locator('[data-component="product-mode-switch"]')
   await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  await page.locator(".companion-settings").click()
-  await page.getByRole("button", { name: "Files & data", exact: true }).click()
-  await page
-    .locator(".settings-section")
-    .filter({ hasText: "Add an existing companion archive" })
-    .getByRole("button", { name: "Open", exact: true })
-    .click()
-  const importDialog = page.getByRole("dialog", { name: "Add an existing companion archive" })
-  const source = importDialog.getByLabel("Archive location")
-  const importArchive = importDialog.getByRole("button", { name: "Import archive" })
-  await source.fill("/archives/old-home.zip")
-  await importArchive.click()
-  await expect(importDialog.getByRole("alert")).toContainText("Archive not found")
-  await expect(source).toHaveValue("/archives/old-home.zip")
-  await importArchive.click()
-  await expect(importDialog.getByRole("status")).toContainText("Materials added")
-  await importDialog.getByRole("button", { name: "Close", exact: true }).click()
-  await expect(importDialog).toBeHidden()
-  const settings = page.getByRole("dialog", { name: "Settings", exact: true })
-  await settings.getByRole("button", { name: "Close", exact: true }).click()
-  await expect(settings).toBeHidden()
   await expect(page.locator('[data-component="chat-home"]').getByRole("button", { name: profile.name })).toBeVisible()
-  expect(imports).toEqual([{ source: "/archives/old-home.zip" }, { source: "/archives/old-home.zip" }])
 
   const home = page.locator('[data-component="chat-home"]')
   const draft = home.locator('[data-action="chat-first-message"]')

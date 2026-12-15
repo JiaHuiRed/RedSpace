@@ -51,6 +51,12 @@ describe("cli.error", () => {
     expect(FormatError({ _tag: "ConfigJsonError", ...data })).toBe(expected)
   })
 
+  test("points to MCP settings for server authorization failures", () => {
+    expect(FormatError({ name: "MCPFailed", data: { name: "docs" } })).toBe(
+      'MCP server "docs" failed. Check the server and authorization in Settings → MCP.',
+    )
+  })
+
   test("formats account transport errors clearly", () => {
     const error = new AccountTransportError({
       method: "POST",
@@ -73,7 +79,7 @@ describe("cli.error", () => {
     const expected = [
       "Model not found: anthropic/claude-sonet-4",
       "Did you mean: claude-sonnet-4",
-      "Try: `redcode models` to list available models",
+      "Try: `/models` to list available models",
       "Or check your config (redcode.json) provider/model names",
     ].join("\n")
 

@@ -89,48 +89,7 @@ const zh: Record<SettingsServersKey, string> = {
   "error.unhealthy": "{server} 无法连接，已取消切换。",
 }
 
-const ja: Record<SettingsServersKey, string> = {
-  title: "サーバー",
-  hint: "このウィンドウが接続するサーバーの切り替え、保存済み接続の管理、起動時の既定を設定します。",
-  "list.title": "保存済みサーバー",
-  "list.hint": "現在の接続と起動時の既定は別々に表示されます。",
-  empty: "保存済みのサーバーはまだありません。下から追加できます。",
-  add: "サーバーを追加",
-  "badge.current": "現在",
-  "badge.default": "既定",
-  "state.checking": "確認中…",
-  "state.online": "オンライン",
-  "state.offline": "接続不可",
-  "action.activate": "切り替え",
-  "action.activating": "切り替え中…",
-  "action.makeDefault": "既定にする",
-  "action.clearDefault": "既定を解除",
-  "action.edit": "編集",
-  "action.remove": "削除",
-  "action.confirmRemove": "もう一度押すと削除",
-  "form.addTitle": "サーバーを追加",
-  "form.editTitle": "サーバーを編集",
-  "form.url": "アドレス",
-  "form.urlPlaceholder": "http://localhost:4097",
-  "form.name": "名前",
-  "form.namePlaceholder": "任意",
-  "form.username": "ユーザー名",
-  "form.usernamePlaceholder": "redcode",
-  "form.password": "パスワード",
-  "form.passwordPlaceholder": "任意",
-  "form.hint": "接続を保存する前にヘルスチェックを行います。",
-  "form.submit": "確認して保存",
-  "form.checking": "確認中…",
-  "form.cancel": "キャンセル",
-  "form.invalidUrl": "サーバーのアドレスを入力してください。",
-  "form.unreachable": "サーバーがヘルスチェックに応答しませんでした。保存していません。",
-  "form.checkFailed": "ヘルスチェックを完了できませんでした。保存していません。",
-  "error.save": "サーバー設定を保存できませんでした。現在の接続は変わりません。",
-  "error.activate": "{server} に切り替えられませんでした。現在の接続は変わりません。",
-  "error.unhealthy": "{server} に接続できないため、切り替えを中止しました。",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SettingsServersKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SettingsServersKey, string>> = { en, zh }
 
 export function settingsServersT(key: SettingsServersKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

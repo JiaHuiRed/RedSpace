@@ -38,46 +38,10 @@ function normalize(text: string): string {
   })
 }
 
-// Top-level commands. Order matches what `redcode --help` prints today;
-// keep it in that order so the snapshot file reads as a table of contents.
-// `completion` is intentionally excluded — it's a yargs built-in that emits
-// top-level help on `--help` and exits 1; not a real redcode command.
-// `console` and the default tui are excluded too: the former is hidden
-// (`describe: false`), the latter prints a version-stamped banner.
-const TOP_LEVEL = [
-  "acp",
-  "mcp",
-  "attach",
-  "run",
-  "debug",
-  "providers", // aliased to `auth`
-  "agent",
-  "upgrade",
-  "uninstall",
-  "serve",
-  "web",
-  "models",
-  "stats",
-  "export",
-  "import",
-  "github",
-  "pr",
-  "session",
-  "plugin",
-  "db",
-  "doctor",
-] as const
-
-// Leaves with only global flags are already listed by the parent's help.
-const SUBCOMMANDS = [
-  ["mcp", "auth"],
-  ["mcp", "logout"],
-  ["providers", "login"],
-  ["agent", "create"],
-  ["session", "list"],
-  ["session", "delete"],
-  ["github", "run"],
-] as const
+// The version-stamped root help is checked by the smoke test. Cover the
+// retained service and TUI commands here without snapshotting the banner.
+const TOP_LEVEL = ["acp", "attach", "serve", "web", "github"] as const
+const SUBCOMMANDS = [["github", "run"]] as const
 
 // Fixed wrap width so a developer's terminal doesn't affect snapshots.
 // yargs honors COLUMNS; CI runners typically default to 80 which produces

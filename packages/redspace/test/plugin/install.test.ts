@@ -3,57 +3,8 @@ import fs from "fs/promises"
 import path from "path"
 import { parse as parseJsonc } from "jsonc-parser"
 import { Filesystem } from "@/util/filesystem"
-import { createPlugTask, type PlugCtx, type PlugDeps } from "../../src/cli/cmd/plug"
 import { tmpdir } from "../fixture/fixture"
-
-function deps(global: string, target: string | Error): PlugDeps {
-  return {
-    spinner: () => ({
-      start() {},
-      stop() {},
-    }),
-    log: {
-      error() {},
-      info() {},
-      success() {},
-    },
-    resolve: async () => {
-      if (target instanceof Error) throw target
-      return target
-    },
-    readText: (file) => Filesystem.readText(file),
-    write: async (file, text) => {
-      await Filesystem.write(file, text)
-    },
-    exists: (file) => Filesystem.exists(file),
-    files: (dir, name) => [path.join(dir, `${name}.jsonc`), path.join(dir, `${name}.json`)],
-    global,
-  }
-}
-
-function ctx(dir: string): PlugCtx {
-  return {
-    vcs: "git",
-    worktree: dir,
-    directory: dir,
-  }
-}
-
-function ctxDir(dir: string, worktree: string): PlugCtx {
-  return {
-    vcs: "none",
-    worktree,
-    directory: dir,
-  }
-}
-
-function ctxRoot(dir: string): PlugCtx {
-  return {
-    vcs: "git",
-    worktree: "/",
-    directory: dir,
-  }
-}
+import { installFixture } from "../fixture/plugin-install"
 
 async function plugin(
   dir: string,
@@ -108,19 +59,12 @@ async function read(file: string) {
   }>(file)
 }
 
-describe("plugin.install.task", () => {
+describe("plugin.install", () => {
   test("writes both server and tui config entries", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["server", "tui"])
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
 
     const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
     const tui = await read(path.join(tmp.path, ".redcode", "tui.jsonc"))
@@ -134,15 +78,8 @@ describe("plugin.install.task", () => {
       server: { custom: true, other: false },
       tui: { compact: true },
     })
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
 
     const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
     const tui = await read(path.join(tmp.path, ".redcode", "tui.jsonc"))
@@ -184,15 +121,8 @@ describe("plugin.install.task", () => {
 `,
     )
 
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
 
     const serverText = await fs.readFile(server, "utf8")
     const tuiText = await fs.readFile(tui, "utf8")
@@ -225,16 +155,8 @@ describe("plugin.install.task", () => {
 `,
     )
 
-    const run = createPlugTask(
-      {
-        mod: "acme@2.0.0",
-        force: true,
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@2.0.0", { force: true })
+    expect(result.ok).toBe(true)
 
     const text = await fs.readFile(cfg, "utf8")
     expect(text).toContain("// keep this note")
@@ -248,15 +170,8 @@ describe("plugin.install.task", () => {
     const target = await plugin(tmp.path, ["server"])
     const file = path.join(target, "index.js")
     await Bun.write(file, "export {}")
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), file),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, file, "acme@1.2.3")
+    expect(result.ok).toBe(true)
     const server = await read(path.join(tmp.path, ".redcode", "redcode.jsonc"))
     expect(server.plugin).toEqual(["acme@1.2.3"])
   })
@@ -268,15 +183,8 @@ describe("plugin.install.task", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["acme@1.0.0"] }, null, 2))
 
-    const run = createPlugTask(
-      {
-        mod: "acme@2.0.0",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@2.0.0")
+    expect(result.ok).toBe(true)
     const json = await read(cfg)
     expect(json.plugin).toEqual(["acme@1.0.0"])
   })
@@ -288,15 +196,8 @@ describe("plugin.install.task", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["@scope/acme@1.0.0"] }, null, 2))
 
-    const run = createPlugTask(
-      {
-        mod: "@scope/acme@2.0.0",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "@scope/acme@2.0.0")
+    expect(result.ok).toBe(true)
     const json = await read(cfg)
     expect(json.plugin).toEqual(["@scope/acme@1.0.0"])
   })
@@ -308,15 +209,8 @@ describe("plugin.install.task", () => {
     await fs.mkdir(path.dirname(cfg), { recursive: true })
     await Bun.write(cfg, JSON.stringify({ plugin: ["file:///tmp/acme.ts"] }, null, 2))
 
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
     const json = await read(cfg)
     expect(json.plugin).toEqual(["file:///tmp/acme.ts", "acme@1.2.3"])
   })
@@ -337,16 +231,8 @@ describe("plugin.install.task", () => {
       ),
     )
 
-    const run = createPlugTask(
-      {
-        mod: "acme@2.0.0",
-        force: true,
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@2.0.0", { force: true })
+    expect(result.ok).toBe(true)
     const json = await read(cfg)
     expect(json.plugin).toEqual([["acme@2.0.0", { mode: "safe" }], "other@1.0.0"])
   })
@@ -355,16 +241,8 @@ describe("plugin.install.task", () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["server"])
     const global = path.join(tmp.path, "global")
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-        global: true,
-      },
-      deps(global, target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3", { global: true, config: global })
+    expect(result.ok).toBe(true)
 
     expect(await Filesystem.exists(path.join(global, "redcode.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
@@ -377,15 +255,8 @@ describe("plugin.install.task", () => {
     const worktree = path.join(tmp.path, "worktree")
     await fs.mkdir(directory, { recursive: true })
     await fs.mkdir(worktree, { recursive: true })
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctxDir(directory, worktree))
-    expect(ok).toBe(true)
+    const result = await installFixture(directory, target, "acme@1.2.3", { vcs: "none", worktree })
+    expect(result.ok).toBe(true)
     expect(await Filesystem.exists(path.join(directory, ".redcode", "redcode.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(worktree, ".redcode", "redcode.jsonc"))).toBe(false)
   })
@@ -395,15 +266,8 @@ describe("plugin.install.task", () => {
     const target = await plugin(tmp.path, ["server"])
     const directory = path.join(tmp.path, "dir")
     await fs.mkdir(directory, { recursive: true })
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctxRoot(directory))
-    expect(ok).toBe(true)
+    const result = await installFixture(directory, target, "acme@1.2.3", { worktree: "/" })
+    expect(result.ok).toBe(true)
     expect(await Filesystem.exists(path.join(directory, ".redcode", "redcode.jsonc"))).toBe(true)
   })
 
@@ -412,30 +276,16 @@ describe("plugin.install.task", () => {
     const target = await plugin(tmp.path, ["tui"])
     const directory = path.join(tmp.path, "dir")
     await fs.mkdir(directory, { recursive: true })
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctxRoot(directory))
-    expect(ok).toBe(true)
+    const result = await installFixture(directory, target, "acme@1.2.3", { worktree: "/" })
+    expect(result.ok).toBe(true)
     expect(await Filesystem.exists(path.join(directory, ".redcode", "tui.jsonc"))).toBe(true)
   })
 
   test("writes only tui config for tui-only plugins", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["tui"])
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
   })
@@ -445,15 +295,8 @@ describe("plugin.install.task", () => {
     const target = await plugin(tmp.path, undefined, undefined, ["themes/forest.json"])
     await fs.mkdir(path.join(target, "themes"), { recursive: true })
     await Bun.write(path.join(target, "themes", "forest.json"), JSON.stringify({ theme: { text: "#fff" } }, null, 2))
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result.ok).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(true)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
 
@@ -461,18 +304,11 @@ describe("plugin.install.task", () => {
     expect(tui.plugin).toEqual(["acme@1.2.3"])
   })
 
-  test("returns false for oc-themes outside plugin directory", async () => {
+  test("rejects oc-themes outside plugin directory", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, undefined, undefined, ["../outside.json"])
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(false)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result).toMatchObject({ ok: false, code: "manifest_read_failed" })
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(false)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
   })
@@ -486,23 +322,15 @@ describe("plugin.install.task", () => {
     await Bun.write(server, JSON.stringify({ plugin: ["acme@1.0.0", "other@1.0.0"] }, null, 2))
     await Bun.write(tui, JSON.stringify({ plugin: [["acme@1.0.0", { mode: "safe" }], "other@1.0.0"] }, null, 2))
 
-    const run = createPlugTask(
-      {
-        mod: "acme@2.0.0",
-        force: true,
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(true)
+    const result = await installFixture(tmp.path, target, "acme@2.0.0", { force: true })
+    expect(result.ok).toBe(true)
     const serverJson = await read(server)
     const tuiJson = await read(tui)
     expect(serverJson.plugin).toEqual(["acme@2.0.0", "other@1.0.0"])
     expect(tuiJson.plugin).toEqual([["acme@2.0.0", { mode: "safe" }], "other@1.0.0"])
   })
 
-  test("returns false and keeps config unchanged for invalid JSONC", async () => {
+  test("reports invalid JSONC and keeps the config unchanged", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path, ["server"])
     const cfg = path.join(tmp.path, ".redcode", "redcode.jsonc")
@@ -510,61 +338,33 @@ describe("plugin.install.task", () => {
     const bad = '{"plugin": ["acme@1.0.0",}'
     await Bun.write(cfg, bad)
 
-    const run = createPlugTask(
-      {
-        mod: "acme@2.0.0",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(false)
+    const result = await installFixture(tmp.path, target, "acme@2.0.0")
+    expect(result).toMatchObject({ ok: false, code: "invalid_json" })
     expect(await fs.readFile(cfg, "utf8")).toBe(bad)
   })
 
-  test("returns false when manifest declares no supported targets", async () => {
+  test("rejects a manifest with no supported targets", async () => {
     await using tmp = await tmpdir()
     const target = await plugin(tmp.path)
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(false)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result).toMatchObject({ ok: false, code: "manifest_no_targets" })
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "tui.jsonc"))).toBe(false)
   })
 
-  test("returns false when manifest cannot be read", async () => {
+  test("reports an unreadable manifest", async () => {
     await using tmp = await tmpdir()
     const target = path.join(tmp.path, "plugin")
     await fs.mkdir(target, { recursive: true })
-    const run = createPlugTask(
-      {
-        mod: "acme@1.2.3",
-      },
-      deps(path.join(tmp.path, "global"), target),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(false)
+    const result = await installFixture(tmp.path, target, "acme@1.2.3")
+    expect(result).toMatchObject({ ok: false, code: "manifest_read_failed" })
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
   })
 
-  test("returns false when install fails", async () => {
+  test("reports installation failure", async () => {
     await using tmp = await tmpdir()
-    const run = createPlugTask(
-      {
-        mod: "acme@9.9.9",
-      },
-      deps(path.join(tmp.path, "global"), new Error("boom")),
-    )
-
-    const ok = await run(ctx(tmp.path))
-    expect(ok).toBe(false)
+    const result = await installFixture(tmp.path, new Error("boom"), "acme@9.9.9")
+    expect(result).toMatchObject({ ok: false, code: "install_failed" })
     expect(await Filesystem.exists(path.join(tmp.path, ".redcode", "redcode.jsonc"))).toBe(false)
   })
 })

@@ -6,7 +6,6 @@ import "./session-turn-rail.css"
 const copy = {
   en: { label: "User messages", turn: "Turn", missing: "This message is no longer available." },
   zh: { label: "用户消息定位", turn: "轮次", missing: "这条消息已无法定位。" },
-  ja: { label: "ユーザーメッセージ", turn: "ターン", missing: "このメッセージは見つかりません。" },
 }[guiV2Locale]
 
 export function SessionTurnRail(props: {

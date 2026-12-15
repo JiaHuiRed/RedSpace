@@ -74,26 +74,6 @@ const local = {
     edits: (n: number) => `改动 ${n} 次`,
     failures: (n: number) => `${n} 个失败`,
   },
-  ja: {
-    image: "画像",
-    preview: "プレビュー",
-    previewLoading: "プレビューを読み込み中…",
-    original: "元画像を表示",
-    originalFailed: "元画像を読み込めませんでした。",
-    previewFailed: "プレビューを読み込めませんでした。",
-    run: "このローカルアプリを実行しますか？信頼できるプログラムのみ実行してください。",
-    failed: "リンクを開けません：",
-    desktop: "デスクトップ版でローカル接続が必要です：",
-    previewClose: "プレビューを閉じる",
-    profile: "プロフィールを編集",
-    elapsed: "経過時間",
-    openChild: "サブエージェントを表示",
-    openHtml: "HTML をプレビュー",
-    tools: (n: number) => `ツール ${n} 件`,
-    reads: (n: number) => `読み取り ${n} 回`,
-    edits: (n: number) => `変更 ${n} 回`,
-    failures: (n: number) => `失敗 ${n} 件`,
-  },
 } satisfies Record<GuiV2Locale, Record<string, string | ((count: number) => string)>>
 
 type LocalStrings = (typeof local)["en"]

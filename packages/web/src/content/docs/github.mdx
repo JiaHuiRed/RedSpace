@@ -17,27 +17,15 @@ RedCode integrates with your GitHub workflow. Mention `/redcode` or `/oc` in you
 
 ## Installation
 
-Run the following command in a project that is in a GitHub repo:
-
-```bash
-redcode github install
-```
-
-This will walk you through installing the GitHub app, creating the workflow, and setting up secrets.
-
----
-
-### Manual Setup
-
-Or you can set it up manually.
+Set up the workflow in your repository. The action below invokes `redcode github run` on the GitHub Actions runner.
 
 1. **Install the GitHub app**
 
-   Head over to [**github.com/apps/opencode-agent**](https://github.com/apps/opencode-agent). Make sure it's installed on the target repository.
+   Head over to [**github.com/apps/redcode-agent**](https://github.com/apps/redcode-agent). Make sure it's installed on the target repository.
 
 2. **Add the workflow**
 
-   Add the following workflow file to `.github/workflows/redcode.yml` in your repo. Make sure to set the appropriate `model` and required API keys in `env`.
+   Add the following workflow file to `.github/workflows/redcode.yml` in your repo. Set `model` under `with` and pass the required API keys through `env`.
 
    ```yml title=".github/workflows/redcode.yml" {24,26}
    name: redcode
@@ -57,20 +45,19 @@ Or you can set it up manually.
        permissions:
          id-token: write
        steps:
-          - name: Checkout repository
-            uses: actions/checkout@v6
-            with:
-              fetch-depth: 1
-              persist-credentials: false
+         - name: Checkout repository
+           uses: actions/checkout@v6
+           with:
+             fetch-depth: 1
+             persist-credentials: false
 
-          - name: Run RedCode
-           uses: anomalyco/redcode/github@latest
+         - name: Run RedCode
+           uses: JiaHuiRed/RedSpace/github@v1.2.1
            env:
              ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
            with:
              model: anthropic/claude-sonnet-4-20250514
              # share: true
-             # github_token: xxxx
    ```
 
 3. **Store the API keys in secrets**
@@ -85,9 +72,7 @@ Or you can set it up manually.
 - `agent`: The agent to use. Must be a primary agent. Falls back to `default_agent` from config or `"build"` if not found.
 - `share`: Whether to share the RedCode session. Defaults to **true** for public repositories.
 - `prompt`: Optional custom prompt to override the default behavior. Use this to customize how RedCode processes requests.
-- `token`: Optional GitHub access token for performing operations such as creating comments, committing changes, and opening pull requests. By default, RedCode uses the installation access token from the RedCode GitHub App, so commits, comments, and pull requests appear as coming from the app.
-
-  Alternatively, you can use the GitHub Action runner's [built-in `GITHUB_TOKEN`](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token) without installing the RedCode GitHub App. Just make sure to grant the required permissions in your workflow:
+- `use_github_token` defaults to `false`, so the action uses a GitHub App installation token. To use the [built-in workflow token](https://docs.github.com/en/actions/tutorials/authenticate-with-github_token), skip installing the GitHub App, set `use_github_token: true` under `with`, and supply `GITHUB_TOKEN` under `env`. Grant the permissions your task requires.
 
   ```yaml
   permissions:
@@ -140,7 +125,7 @@ jobs:
           persist-credentials: false
 
       - name: Run RedCode
-        uses: anomalyco/redcode/github@latest
+        uses: JiaHuiRed/RedSpace/github@v1.2.1
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
@@ -177,7 +162,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: anomalyco/redcode/github@latest
+      - uses: JiaHuiRed/RedSpace/github@v1.2.1
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -233,7 +218,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: anomalyco/redcode/github@latest
+      - uses: JiaHuiRed/RedSpace/github@v1.2.1
         if: steps.check.outputs.result == 'true'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -255,7 +240,7 @@ For `issues` events, the `prompt` input is **required** since there's no comment
 Override the default prompt to customize RedCode's behavior for your workflow.
 
 ```yaml title=".github/workflows/redcode.yml"
-- uses: anomalyco/redcode/github@latest
+- uses: JiaHuiRed/RedSpace/github@v1.2.1
   with:
     model: anthropic/claude-sonnet-4-5
     prompt: |

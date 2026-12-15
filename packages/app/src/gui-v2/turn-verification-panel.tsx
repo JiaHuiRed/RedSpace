@@ -26,17 +26,6 @@ const copy = {
     rerun: (runner: string, failure: VerificationFailure, cwd?: string) =>
       `只重跑这一条失败的 ${runner} 测试：${JSON.stringify(failure.name)}。\n位置：${failure.path}${failure.line ? `:${failure.line}` : ""}。${cwd ? `\n沿用原工作目录：${cwd}。` : ""}\n沿用原测试配置，不要跑整套测试。`,
   },
-  ja: {
-    heading: "このターンの検証",
-    evidence: "ツール出力",
-    prepare: "再実行を準備",
-    busy: "入力中の下書き、または実行中の処理を先に完了してください。",
-    more: "さらに表示",
-    partial: "ログの一部のみ",
-    passed: "成功", failed: "失敗", skipped: "スキップ", flaky: "再試行で成功", unknown: "未確認",
-    rerun: (runner: string, failure: VerificationFailure, cwd?: string) =>
-      `失敗した ${runner} テスト「${failure.name}」だけを再実行してください。\n場所: ${failure.path}${failure.line ? `:${failure.line}` : ""}。${cwd ? `\n元の作業ディレクトリ: ${cwd}。` : ""}\n元の設定を使い、全テストは実行しないでください。`,
-  },
 }[guiV2Locale]
 
 const runnerNames: Record<TurnCheck["runner"], string> = { bun: "Bun", playwright: "Playwright", webqa: "WebQA" }

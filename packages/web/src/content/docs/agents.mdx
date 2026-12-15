@@ -700,26 +700,16 @@ For example, with OpenAI's reasoning models, you can control the reasoning effor
 These additional options are model and provider-specific. Check your provider's documentation for available parameters.
 
 :::tip
-Run `redcode models` to see a list of the available models.
+Enter `/models` in the TUI to list available models.
 :::
 
 ---
 
 ## Create agents
 
-You can create new agents using the following command:
-
-```bash
-redcode agent create
-```
-
-This interactive command will:
-
-1. Ask where to save the agent; global or project-specific.
-2. Description of what the agent should do.
-3. Generate an appropriate system prompt and identifier.
-4. Let you select which permissions the agent should be allowed (anything you don't select is denied).
-5. Finally, create a markdown file with the agent configuration.
+1. Create a [Markdown file](#markdown) in the project's `.redcode/agent/` directory. Use `~/.redcode/agent/` to make the agent available in every project.
+2. Name the file after the agent. For example, a subagent defined in `review.md` can be called with `@review`.
+3. Set `description`, `mode`, and `permission` in the YAML frontmatter. Write the agent's system prompt in the body of the file.
 
 ---
 

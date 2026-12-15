@@ -97,42 +97,6 @@ const copy = {
     fallback: "Pause shortcut unavailable. Use the header or system tray to pause.",
     failure: "Could not reach the desktop service. Try again. Use the system tray to pause.",
   },
-  ja: {
-    title: "コンピューター操作",
-    experimental: "試験機能",
-    privacy:
-      "このセッションにのみ、選んだウィンドウへのアクセスを許可します。画像は選択したモデルに送信され、履歴に保存される場合があります。機密情報を隠してください。",
-    app: "実行中のアプリ",
-    window: "対象ウィンドウ",
-    choose: "選択してください",
-    empty: "候補がありません",
-    loading: "読み込み中…",
-    mode: "セッションモード",
-    limit: "許可の上限",
-    budget:
-      "RedMind と Auto は 10 分または 50 回の操作で停止します。ターンごと、または今回の許可の画像上限に先に達することもあります。",
-    scope: {
-      plan: "対象のスクリーンショットを表示するだけで、操作はできません。",
-      redmind: "スクロールと明確なナビゲーションは自動です。入力やキー操作、設定変更、重要な操作は毎回確認します。",
-      auto: "移動、スクロール、通常の入力、制限付きキー、明確なローカル設定の変更は自動です。重要な操作や対象が不明な操作は毎回確認します。",
-    },
-    limited: "モードを切り替えても許可の上限は自動で上がりません。",
-    elevate: "許可を申請",
-    start: "アクセスを許可",
-    cancel: "キャンセル",
-    dismiss: "閉じる",
-    manage: "コンピューター操作を管理",
-    active: "許可中",
-    pause: "一時停止",
-    paused: "停止中",
-    resume: "再開",
-    end: "許可を終了",
-    confirm: "終了を確定",
-    revoke: "再度の許可が必要になります。会話とタスクは残ります。送信済みの操作は取り消せません。",
-    shortcut: "一時停止",
-    fallback: "ショートカットを登録できません。上部バーまたはトレイから一時停止できます。",
-    failure: "デスクトップに接続できません。再試行してください。一時停止にはトレイを使ってください。",
-  },
 }[guiV2Locale]
 
 const names = { plan: "Plan", redmind: "RedMind", auto: "Auto" }

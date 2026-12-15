@@ -23,16 +23,4 @@ export const sessionStarters = {
       { label: "Sort out my thoughts", prompt: "Help me sort through what's on my mind. Can you ask me one question at a time?" },
     ],
   },
-  ja: {
-    code: [
-      { label: "プロジェクトを知る", prompt: "このプロジェクトの構成と入口を簡単に説明し、どこから読めばよいか教えてください。" },
-      { label: "変更を整理", prompt: "未コミットの変更をファイルごとに整理し、確認すべき点を教えてください。" },
-      { label: "問題を調べる", prompt: "問題の調査を手伝ってください。調査手順を提案する前に、再現手順と期待する結果を聞いてください。" },
-    ],
-    chat: [
-      { label: "今日の話をする", prompt: "今日のことを話しましょう。まず、聞きたいことを一つ聞いてください。" },
-      { label: "アイデアを考える", prompt: "新しいアイデアを一緒に考えてください。まず、何がしたいか聞いてください。" },
-      { label: "考えを整理する", prompt: "考えを整理したいです。一つずつ質問してもらえますか？" },
-    ],
-  },
 } as const

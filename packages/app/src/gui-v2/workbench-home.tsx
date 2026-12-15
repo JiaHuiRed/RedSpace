@@ -27,7 +27,6 @@ const copy = workbenchLabels(guiV2Locale)
 const pickerCopy = {
   zh: { title: "选择工作区", current: "当前工作区", count: (n: number) => `${n} 个项目` },
   en: { title: "Choose a workspace", current: "Current workspace", count: (n: number) => `${n} ${n === 1 ? "project" : "projects"}` },
-  ja: { title: "ワークスペースを選択", current: "現在のワークスペース", count: (n: number) => `${n} 件のプロジェクト` },
 }[guiV2Locale]
 
 export type WorkbenchSelection = { project: WorkspaceEntry; target?: HomeDraftTarget }

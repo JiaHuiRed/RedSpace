@@ -78,42 +78,7 @@ const zh: Record<SettingsCodeKey, string> = {
   "inventory.instructions.total": "已用 {bytes} / {budget}",
 }
 
-const ja: Record<SettingsCodeKey, string> = {
-  "tiers.title": "サブエージェントのモデル",
-  "tiers.hint": "モデルと推論強度を選び、役割ごとに保存します。新規タスクは指定がなければ軽量を使います。",
-  "tiers.search": "モデルやプロバイダーを検索",
-  "tiers.unsaved": "未保存",
-  "tiers.light": "軽量",
-  "tiers.strong": "高性能",
-  "tiers.choose": "モデルを選択",
-  "tiers.empty": "選択できるモデルがありません。プロバイダーを接続するか、モデル設定で表示を有効にしてください。",
-  "tiers.unavailable": "利用不可または非表示 · {id}",
-  "tiers.duplicate": "各段階に別のモデルを選択してください。",
-  "tiers.shared": "同じプロバイダーのため、利用上限に達しても自動で切り替わりません。",
-  "tiers.save": "保存",
-  "tiers.reset": "既定に戻す",
-  "shell.title": "シェル",
-  "shell.hint": "ターミナルと agent の bash ツールが既定で使うシェル。候補はこのマシンから取得します。",
-  "shell.system": "システムの既定",
-  "shell.routing": "Agent bash のルーティング",
-  "shell.routing.hint": "Windows のみ: agent の bash ツールが使うシェル。ユーザー自身のコマンドとターミナルには影響しません。",
-  "shell.routing.legacy": "既定のシェルに従う",
-  "shell.routing.git-bash": "Git Bash",
-  "shell.routing.powershell": "PowerShell",
-  "inventory.title": "現在使える機能",
-  "inventory.hint": "サーバーが現在公開している内容の読み取り専用表示。変更は設定ファイルで行います。",
-  "inventory.skills": "スキル",
-  "inventory.commands": "コマンド",
-  "inventory.tools": "ツール",
-  "inventory.instructions": "注入される指示",
-  "inventory.count": "{count} 件",
-  "inventory.empty": "まだ何もありません。",
-  "inventory.loading": "読み込み中…",
-  "inventory.failed": "この一覧を読み取れませんでした。",
-  "inventory.instructions.total": "{bytes} / {budget} を使用",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SettingsCodeKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SettingsCodeKey, string>> = { en, zh }
 
 export function settingsCodeT(key: SettingsCodeKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

@@ -10,7 +10,6 @@ import { WorkspaceInspector } from "./workspace-inspector"
 const copy = {
   en: { title: "Session background tasks", empty: "No background tasks in this session.", loading: "Loading…", error: "Could not load the tasks.", running: "Running", completed: "Complete", errorStatus: "Failed", cancelled: "Cancelled", open: "Open subagent", quotaFallback: "Switched after quota exhaustion" },
   zh: { title: "会话后台", empty: "当前会话没有后台任务。", loading: "加载中…", error: "没能加载后台任务。", running: "运行中", completed: "已完成", errorStatus: "失败", cancelled: "已取消", open: "查看子代理", quotaFallback: "额度耗尽后切换" },
-  ja: { title: "バックグラウンドタスク", empty: "このセッションにバックグラウンドタスクはありません。", loading: "読み込み中…", error: "タスクを読み込めませんでした。", running: "実行中", completed: "完了", errorStatus: "失敗", cancelled: "キャンセル済み", open: "サブエージェントを表示", quotaFallback: "利用枠の上限により切替" },
 }[guiV2Locale]
 
 export function SessionBackground(props: {

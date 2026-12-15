@@ -16,6 +16,7 @@ import { Session } from "@/session/session"
 import { SideChat } from "@/session/side-chat"
 import { SessionStatus } from "@/session/status"
 import { Soul } from "@/soul"
+import { seedCompanion } from "../fixture/companion"
 import { provideInstance, provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 import { raw, reply, TestLLMServer } from "../lib/llm-server"
@@ -167,14 +168,14 @@ it.live("Chat validates both bindings and shares only the explicit selection acr
         const souls = yield* Soul.Service
         const sessions = yield* Session.Service
         const status = yield* SessionStatus.Service
-        const create = Effect.fnUntraced(function* (id: string) {
-          const source = path.join(dir, id)
-          yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "SOUL.md"), "Voice of " + id))
-          yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "MEMORY.md"), "Private memory of " + id))
-          return (yield* companions.importArchive({ source, id, name: id })).profile
-        })
-        const owner = yield* create("owner")
-        const guest = yield* create("guest")
+        const existing = (id: string) =>
+          seedCompanion({
+            id,
+            soul: "Voice of " + id,
+            files: { "MEMORY.md": "Private memory of " + id },
+          })
+        const owner = yield* existing("owner")
+        const guest = yield* existing("guest")
         yield* companions.update(guest.id, { name: "Guest nickname", userName: "Private user detail" })
         yield* souls.create({ id: guest.soulID, name: "Guest", content: "Code namesake" })
         yield* Effect.promise(() =>

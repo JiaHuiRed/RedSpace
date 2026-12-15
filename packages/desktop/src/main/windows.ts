@@ -11,6 +11,7 @@ import { exportDebugLogs, write as writeLog, writeCrashReport, writeResourceSnap
 import { allowRendererPermissions } from "./renderer-permissions"
 import { isTrustedRendererUrl, rendererEntry, rendererHost, rendererPage, rendererProtocol } from "./renderer-url"
 import { getStore } from "./store"
+import { windowLocaleArgs } from "../window-locale"
 import { createMusicLibrary, musicScheme, type MusicRoot } from "./music-library"
 import { createUnresponsiveSampler } from "./unresponsive"
 import { windowDisplayState } from "./window-display-state"
@@ -160,7 +161,10 @@ export function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      additionalArguments: computerSupported ? ["--redspace-computer-use"] : [],
+      additionalArguments: [
+        ...(computerSupported ? ["--redspace-computer-use"] : []),
+        ...windowLocaleArgs((name, key) => getStore(name).get(key)),
+      ],
       // 260920 Red 窗口被完全遮挡时 Chromium 会把页面判成 hidden：停 rAF、把定时器压到 1Hz。
       // 虚拟列表（virtua / pierre）只在 scroll/resize 时重算可视区间，离开前算出的那批行于是
       // 一直挂在原地 —— 切回窗口看到的是整片空白，滚一下才对上。关掉节流后 Page Visibility

@@ -23,15 +23,7 @@ const zh: Record<ReleaseHighlightsKey, string> = {
   dots: "第 {current} / {total} 条亮点",
 }
 
-const ja: Record<ReleaseHighlightsKey, string> = {
-  "dialog.label": "リリースノート",
-  "action.next": "次へ",
-  "action.getStarted": "始める",
-  "action.hideFuture": "今後表示しない",
-  dots: "ハイライト {current} / {total}",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<ReleaseHighlightsKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<ReleaseHighlightsKey, string>> = { en, zh }
 
 export function releaseHighlightsT(key: ReleaseHighlightsKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

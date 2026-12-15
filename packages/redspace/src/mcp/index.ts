@@ -841,7 +841,7 @@ export const layer = Layer.effect(
                 return bus
                   .publish(TuiEvent.ToastShow, {
                     title: "MCP Authentication Required",
-                    message: `Server "${key}" requires authentication. Run: redcode mcp auth ${key}`,
+                    message: `Server "${key}" requires authentication. Authorize it in Settings → MCP.`,
                     variant: "warning",
                     duration: 8000,
                   })

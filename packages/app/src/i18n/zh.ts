@@ -23,16 +23,6 @@ export const dict = {
   "chat.opening": "正在打开…",
   "chat.recent": "你们的对话",
   "chat.recent.empty": "来到这里之后的对话，会留在这份列表里。",
-  "chat.import.title": "把伙伴接过来",
-  "chat.import.description": "导入已有的 OpenClaw 或 RedClaw 档案，接上原来的身份与记忆。",
-  "chat.import.source": "档案位置",
-  "chat.import.placeholder": ".openclaw 文件夹或 ZIP 文件路径",
-  "chat.import.remote": "请输入所连接服务器上的路径。",
-  "chat.import.folder": "选择文件夹",
-  "chat.import.zip": "选择 ZIP",
-  "chat.import.action": "导入档案",
-  "chat.import.busy": "正在导入…",
-  "chat.import.notes": "导入说明",
 
   "session.deliverables.title": "本轮成果",
   "session.deliverables.subtitle": "写好的文件，点开就能看。",
@@ -817,7 +807,6 @@ export const dict = {
 
   "language.en": "English",
   "language.zh": "简体中文",
-  "language.ja": "日本語",
 
   "toast.language.title": "语言",
   "toast.language.description": "已切换到{{language}}",

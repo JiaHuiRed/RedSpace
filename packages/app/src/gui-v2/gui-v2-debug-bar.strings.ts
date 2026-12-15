@@ -66,36 +66,7 @@ const zh: Record<DebugBarKey, string> = {
   "area.settings": "设置",
 }
 
-const ja: Record<DebugBarKey, string> = {
-  ariaLabel: "開発パフォーマンス診断",
-  na: "n/a",
-  "nav.label": "NAV",
-  "nav.tip": "ハッシュルートから判定した現在の V2 エリア。",
-  "fps.label": "FPS",
-  "fps.tip": "過去5秒間のローリングフレーム/秒。",
-  "frame.label": "FRAME",
-  "frame.tip": "過去5秒間の最悪フレーム時間。",
-  "jank.label": "JANK",
-  "jank.tip": "過去5秒間で32msを超えたフレーム。",
-  "long.label": "LONG",
-  "long.tip": "過去5秒間のブロック時間と長時間タスク数。最大タスク: {max}。",
-  "delay.label": "DELAY",
-  "delay.tip": "過去5秒間で観測された最悪の入力遅延。",
-  "inp.label": "INP",
-  "inp.tip": "過去5秒間の近似インタラクション時間。INP に近い値で、公式の Web Vitals INP ではありません。",
-  "cls.label": "CLS",
-  "cls.tip": "現在のアプリ寿命における累積レイアウトシフト。",
-  "mem.label": "MEM",
-  "mem.tipUnavailable": "使用中の JS ヒープとヒープ制限。Chromium のみ。",
-  "mem.tip": "使用中の JS ヒープとヒープ制限。{used} / {limit}。",
-  "area.home": "ホーム",
-  "area.project": "プロジェクト",
-  "area.session": "セッション",
-  "area.chat": "チャット",
-  "area.settings": "設定",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<DebugBarKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<DebugBarKey, string>> = { en, zh }
 
 export function debugBarT(key: DebugBarKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

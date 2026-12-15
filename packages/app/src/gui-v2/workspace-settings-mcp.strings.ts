@@ -107,57 +107,7 @@ const zh: Record<SettingsMcpKey, string> = {
   "form.urlInvalid": "请填写以 http:// 或 https:// 开头的地址。",
 }
 
-const ja: Record<SettingsMcpKey, string> = {
-  hint: "実行状態は現在のディレクトリから読み取ります。起動時のスイッチは設定に保存され、今すぐ接続/切断は実行中のインスタンスにのみ作用します。",
-  "status.connected": "接続済み",
-  "status.disabled": "無効",
-  "status.connecting": "接続中",
-  "status.deferred": "遅延接続",
-  "status.failed": "接続失敗",
-  "status.needs_auth": "認証が必要",
-  "status.needs_client_registration": "クライアント登録が必要",
-  "action.connect": "今すぐ接続",
-  "action.disconnect": "切断",
-  "action.connecting": "接続しています…",
-  "action.disconnecting": "切断しています…",
-  "action.connectFailed": "「{name}」に接続できませんでした。",
-  "action.disconnectFailed": "「{name}」から切断できませんでした。",
-  "config.enabled": "起動時に有効",
-  "config.disabled": "起動時に無効",
-  "config.enable": "起動時に有効にする",
-  "config.disable": "起動時に無効にする",
-  "action.add": "サーバーを追加",
-  "action.remove": "削除",
-  "action.confirmRemove": "もう一度押すと削除",
-  "action.authenticate": "認可",
-  "action.authenticating": "認可しています…",
-  "action.clearAuth": "認可を解除",
-  "action.confirmClearAuth": "もう一度押すと解除",
-  "action.addFailed": "「{name}」を追加できませんでした。",
-  "action.removeFailed": "「{name}」を削除できませんでした。",
-  "action.authFailed": "「{name}」を認可できませんでした。",
-  "action.clearAuthFailed": "「{name}」の認可を解除できませんでした。",
-  "form.title": "MCP サーバーを追加",
-  "form.name": "名前",
-  "form.namePlaceholder": "my-server",
-  "form.type": "種類",
-  "form.type.local": "ローカルコマンド",
-  "form.type.remote": "リモート URL",
-  "form.command": "コマンド",
-  "form.commandPlaceholder": "npx -y @modelcontextprotocol/server-filesystem .",
-  "form.url": "URL",
-  "form.urlPlaceholder": "https://example.com/mcp",
-  "form.hint": "グローバル設定に保存し、現在のディレクトリで接続します。",
-  "form.submit": "追加",
-  "form.submitting": "追加しています…",
-  "form.cancel": "キャンセル",
-  "form.nameRequired": "サーバー名を入力してください。",
-  "form.nameTaken": "同じ名前のサーバーが既に存在します。",
-  "form.commandRequired": "実行するコマンドを入力してください。",
-  "form.urlInvalid": "http:// または https:// で始まる URL を入力してください。",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SettingsMcpKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SettingsMcpKey, string>> = { en, zh }
 
 export function settingsMcpT(key: SettingsMcpKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

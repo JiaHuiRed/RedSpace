@@ -394,7 +394,7 @@ test("subagent tiers share the composer picker, save effort per model and reset"
   await page.keyboard.press("Escape")
   await expect(picker).toHaveCount(0)
   await expect(strong).toBeFocused()
-  await expect(hint).toContainText(/provider|供应商|プロバイダー/)
+  await expect(hint).toContainText(/provider|供应商/)
   expect(calls).toHaveLength(0)
   await save.click()
   await expect(save).toBeDisabled()

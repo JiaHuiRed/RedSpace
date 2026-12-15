@@ -12,43 +12,21 @@ export type Event =
   | EventServerConnected
   | EventGlobalDisposed
   | EventServerInstanceDisposed
-  | EventFileEdited
-  | EventFileWatcherUpdated
-  | EventProviderQuotaUpdated
   | EventLspClientDiagnostics
   | EventLspUpdated
   | EventMessagePartDelta
   | EventMessageBranchesSwitched
+  | EventProviderQuotaUpdated
   | EventPermissionAsked
   | EventPermissionReplied
   | EventSessionDiff
   | EventSessionError
   | EventSessionLoopDetected
-  | EventQuestionAsked
-  | EventQuestionReplied
-  | EventQuestionRejected
-  | EventTodoUpdated
-  | EventGoalUpdated
-  | EventSessionStatus
-  | EventSessionIdle
   | EventMcpToolsChanged
   | EventMcpBrowserOpenFailed
   | EventCommandExecuted
   | EventProjectUpdated
   | EventProjectRemoved
-  | EventSessionCompacted
-  | EventWorktreeReady
-  | EventWorktreeFailed
-  | EventVcsBranchUpdated
-  | EventWorkspaceReady
-  | EventWorkspaceFailed
-  | EventWorkspaceStatus
-  | EventPtyCreated
-  | EventPtyUpdated
-  | EventPtyExited
-  | EventPtyDeleted
-  | EventInstallationUpdated
-  | EventInstallationUpdateAvailable
   | EventMessageUpdated
   | EventMessageRemoved
   | EventMessagePartUpdated
@@ -82,6 +60,28 @@ export type Event =
   | EventSessionNextCompactionStarted
   | EventSessionNextCompactionDelta
   | EventSessionNextCompactionEnded
+  | EventSessionStatus
+  | EventSessionIdle
+  | EventFileEdited
+  | EventFileWatcherUpdated
+  | EventInstallationUpdated
+  | EventInstallationUpdateAvailable
+  | EventPtyCreated
+  | EventPtyUpdated
+  | EventPtyExited
+  | EventPtyDeleted
+  | EventQuestionAsked
+  | EventQuestionReplied
+  | EventQuestionRejected
+  | EventSessionCompacted
+  | EventTodoUpdated
+  | EventWorktreeReady
+  | EventWorktreeFailed
+  | EventGoalUpdated
+  | EventVcsBranchUpdated
+  | EventWorkspaceReady
+  | EventWorkspaceFailed
+  | EventWorkspaceStatus
   | EventCatalogModelUpdated
   | EventModelsDevRefreshed
   | EventAccountAdded
@@ -638,65 +638,6 @@ export type JsonSchema = {
   [key: string]: unknown
 }
 
-export type Pty = {
-  id: string
-  title: string
-  command: string
-  args: Array<string>
-  cwd: string
-  status: "running" | "exited" | "orphaned"
-  pid: number
-}
-
-export type Project = {
-  id: string
-  worktree: string
-  vcs?: "git"
-  name?: string
-  icon?: {
-    url?: string
-    override?: string
-    color?: string
-  }
-  commands?: {
-    /**
-     * Startup script to run when creating a new workspace (worktree)
-     */
-    start?: string
-  }
-  time: {
-    created: number
-    updated: number
-    initialized?: number
-  }
-  sandboxes: Array<string>
-}
-
-export type SessionStatus =
-  | {
-      type: "idle"
-    }
-  | {
-      type: "retry"
-      attempt: number
-      message: string
-      action?: {
-        reason: string
-        provider: string
-        title: string
-        message: string
-        label: string
-        link?: string
-      }
-      next: number
-      since?: number
-    }
-  | {
-      type: "busy"
-      phase?: "preparing" | "uploading" | "awaiting"
-      since?: number
-    }
-
 export type Goal = {
   /**
    * The pinned session goal
@@ -790,6 +731,65 @@ export type QuestionOption = {
    * Explanation of choice
    */
   description: string
+}
+
+export type Pty = {
+  id: string
+  title: string
+  command: string
+  args: Array<string>
+  cwd: string
+  status: "running" | "exited" | "orphaned"
+  pid: number
+}
+
+export type SessionStatus =
+  | {
+      type: "idle"
+    }
+  | {
+      type: "retry"
+      attempt: number
+      message: string
+      action?: {
+        reason: string
+        provider: string
+        title: string
+        message: string
+        label: string
+        link?: string
+      }
+      next: number
+      since?: number
+    }
+  | {
+      type: "busy"
+      phase?: "preparing" | "uploading" | "awaiting"
+      since?: number
+    }
+
+export type Project = {
+  id: string
+  worktree: string
+  vcs?: "git"
+  name?: string
+  icon?: {
+    url?: string
+    override?: string
+    color?: string
+  }
+  commands?: {
+    /**
+     * Startup script to run when creating a new workspace (worktree)
+     */
+    start?: string
+  }
+  time: {
+    created: number
+    updated: number
+    initialized?: number
+  }
+  sandboxes: Array<string>
 }
 
 export type PermissionRequest = {
@@ -2613,43 +2613,21 @@ export type GlobalEvent = {
     | EventServerConnected
     | EventGlobalDisposed
     | EventServerInstanceDisposed
-    | EventFileEdited
-    | EventFileWatcherUpdated
-    | EventProviderQuotaUpdated
     | EventLspClientDiagnostics
     | EventLspUpdated
     | EventMessagePartDelta
     | EventMessageBranchesSwitched
+    | EventProviderQuotaUpdated
     | EventPermissionAsked
     | EventPermissionReplied
     | EventSessionDiff
     | EventSessionError
     | EventSessionLoopDetected
-    | EventQuestionAsked
-    | EventQuestionReplied
-    | EventQuestionRejected
-    | EventTodoUpdated
-    | EventGoalUpdated
-    | EventSessionStatus
-    | EventSessionIdle
     | EventMcpToolsChanged
     | EventMcpBrowserOpenFailed
     | EventCommandExecuted
     | EventProjectUpdated
     | EventProjectRemoved
-    | EventSessionCompacted
-    | EventWorktreeReady
-    | EventWorktreeFailed
-    | EventVcsBranchUpdated
-    | EventWorkspaceReady
-    | EventWorkspaceFailed
-    | EventWorkspaceStatus
-    | EventPtyCreated
-    | EventPtyUpdated
-    | EventPtyExited
-    | EventPtyDeleted
-    | EventInstallationUpdated
-    | EventInstallationUpdateAvailable
     | EventMessageUpdated
     | EventMessageRemoved
     | EventMessagePartUpdated
@@ -2683,6 +2661,28 @@ export type GlobalEvent = {
     | EventSessionNextCompactionStarted
     | EventSessionNextCompactionDelta
     | EventSessionNextCompactionEnded
+    | EventSessionStatus
+    | EventSessionIdle
+    | EventFileEdited
+    | EventFileWatcherUpdated
+    | EventInstallationUpdated
+    | EventInstallationUpdateAvailable
+    | EventPtyCreated
+    | EventPtyUpdated
+    | EventPtyExited
+    | EventPtyDeleted
+    | EventQuestionAsked
+    | EventQuestionReplied
+    | EventQuestionRejected
+    | EventSessionCompacted
+    | EventTodoUpdated
+    | EventWorktreeReady
+    | EventWorktreeFailed
+    | EventGoalUpdated
+    | EventVcsBranchUpdated
+    | EventWorkspaceReady
+    | EventWorkspaceFailed
+    | EventWorkspaceStatus
     | EventCatalogModelUpdated
     | EventModelsDevRefreshed
     | EventAccountAdded
@@ -4436,59 +4436,6 @@ export type SessionInfo = {
   title: string
 }
 
-export type CompanionImportResult = {
-  profile: CompanionInfo
-  imported: boolean
-  coverage?: CompanionCoverage
-}
-
-export type CompanionCoverage = {
-  jsonl: {
-    scanned: number | "Infinity" | "-Infinity" | "NaN"
-    extracted: number | "Infinity" | "-Infinity" | "NaN"
-    internalExcluded: number | "Infinity" | "-Infinity" | "NaN"
-    noUsableText: number | "Infinity" | "-Infinity" | "NaN"
-    parseFailedRecords: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  trajectory: {
-    scanned: number | "Infinity" | "-Infinity" | "NaN"
-    notImported: number | "Infinity" | "-Infinity" | "NaN"
-    reason: string
-  }
-  deleted: {
-    found: number | "Infinity" | "-Infinity" | "NaN"
-    excluded: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  other: {
-    deduplicated: number | "Infinity" | "-Infinity" | "NaN"
-    conflicts: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  final: {
-    searchableFiles: number | "Infinity" | "-Infinity" | "NaN"
-    humanTurns: number | "Infinity" | "-Infinity" | "NaN"
-    uncoveredSources: number | "Infinity" | "-Infinity" | "NaN"
-  }
-}
-
-export type CompanionInfo = {
-  id: string
-  name: string
-  soulID: string
-  directory: string
-  createdAt: number | "Infinity" | "-Infinity" | "NaN"
-  files: number | "Infinity" | "-Infinity" | "NaN"
-  warnings: Array<string>
-  timezone: string
-  needsSetup?: boolean
-  introduction?: "available" | "active" | "paused" | "complete"
-}
-
-export type CompanionImportInput = {
-  source: string
-  id?: string
-  name?: string
-}
-
 export type CompanionDetails = {
   profile: CompanionInfo
   user: string
@@ -4514,6 +4461,19 @@ export type CompanionDetails = {
     lastDreamAt?: number | "Infinity" | "-Infinity" | "NaN"
     lastResult?: "written" | "interrupted" | "unavailable" | "empty" | "failed"
   }
+}
+
+export type CompanionInfo = {
+  id: string
+  name: string
+  soulID: string
+  directory: string
+  createdAt: number | "Infinity" | "-Infinity" | "NaN"
+  files: number | "Infinity" | "-Infinity" | "NaN"
+  warnings: Array<string>
+  timezone: string
+  needsSetup?: boolean
+  introduction?: "available" | "active" | "paused" | "complete"
 }
 
 export type CompanionUpdateInput = {
@@ -4759,6 +4719,183 @@ export type EventCatalogModelUpdated = {
   type: "catalog.model.updated"
   properties: {
     model: ModelV2Info
+  }
+}
+
+export type EventWorkspaceStatus = {
+  id: string
+  type: "workspace.status"
+  properties: {
+    workspaceID: string
+    status: "connected" | "connecting" | "disconnected" | "error"
+  }
+}
+
+export type EventWorkspaceFailed = {
+  id: string
+  type: "workspace.failed"
+  properties: {
+    message: string
+  }
+}
+
+export type EventWorkspaceReady = {
+  id: string
+  type: "workspace.ready"
+  properties: {
+    name: string
+  }
+}
+
+export type EventVcsBranchUpdated = {
+  id: string
+  type: "vcs.branch.updated"
+  properties: {
+    branch?: string
+  }
+}
+
+export type EventGoalUpdated = {
+  id: string
+  type: "goal.updated"
+  properties: {
+    sessionID: string
+    goal?: Goal
+  }
+}
+
+export type EventWorktreeFailed = {
+  id: string
+  type: "worktree.failed"
+  properties: {
+    message: string
+  }
+}
+
+export type EventWorktreeReady = {
+  id: string
+  type: "worktree.ready"
+  properties: {
+    name: string
+    branch?: string
+  }
+}
+
+export type EventTodoUpdated = {
+  id: string
+  type: "todo.updated"
+  properties: {
+    sessionID: string
+    todos: Array<Todo>
+  }
+}
+
+export type EventSessionCompacted = {
+  id: string
+  type: "session.compacted"
+  properties: {
+    sessionID: string
+  }
+}
+
+export type EventQuestionRejected = {
+  id: string
+  type: "question.rejected"
+  properties: QuestionRejected
+}
+
+export type EventQuestionReplied = {
+  id: string
+  type: "question.replied"
+  properties: QuestionReplied
+}
+
+export type EventQuestionAsked = {
+  id: string
+  type: "question.asked"
+  properties: QuestionRequest
+}
+
+export type EventPtyDeleted = {
+  id: string
+  type: "pty.deleted"
+  properties: {
+    id: string
+  }
+}
+
+export type EventPtyExited = {
+  id: string
+  type: "pty.exited"
+  properties: {
+    id: string
+    exitCode: number
+  }
+}
+
+export type EventPtyUpdated = {
+  id: string
+  type: "pty.updated"
+  properties: {
+    info: Pty
+  }
+}
+
+export type EventPtyCreated = {
+  id: string
+  type: "pty.created"
+  properties: {
+    info: Pty
+  }
+}
+
+export type EventInstallationUpdateAvailable = {
+  id: string
+  type: "installation.update-available"
+  properties: {
+    version: string
+  }
+}
+
+export type EventInstallationUpdated = {
+  id: string
+  type: "installation.updated"
+  properties: {
+    version: string
+  }
+}
+
+export type EventFileWatcherUpdated = {
+  id: string
+  type: "file.watcher.updated"
+  properties: {
+    file: string
+    event: "add" | "change" | "unlink"
+  }
+}
+
+export type EventFileEdited = {
+  id: string
+  type: "file.edited"
+  properties: {
+    file: string
+  }
+}
+
+export type EventSessionIdle = {
+  id: string
+  type: "session.idle"
+  properties: {
+    sessionID: string
+  }
+}
+
+export type EventSessionStatus = {
+  id: string
+  type: "session.status"
+  properties: {
+    sessionID: string
+    status: SessionStatus
   }
 }
 
@@ -5147,113 +5284,6 @@ export type EventMessageUpdated = {
   }
 }
 
-export type EventInstallationUpdateAvailable = {
-  id: string
-  type: "installation.update-available"
-  properties: {
-    version: string
-  }
-}
-
-export type EventInstallationUpdated = {
-  id: string
-  type: "installation.updated"
-  properties: {
-    version: string
-  }
-}
-
-export type EventPtyDeleted = {
-  id: string
-  type: "pty.deleted"
-  properties: {
-    id: string
-  }
-}
-
-export type EventPtyExited = {
-  id: string
-  type: "pty.exited"
-  properties: {
-    id: string
-    exitCode: number
-  }
-}
-
-export type EventPtyUpdated = {
-  id: string
-  type: "pty.updated"
-  properties: {
-    info: Pty
-  }
-}
-
-export type EventPtyCreated = {
-  id: string
-  type: "pty.created"
-  properties: {
-    info: Pty
-  }
-}
-
-export type EventWorkspaceStatus = {
-  id: string
-  type: "workspace.status"
-  properties: {
-    workspaceID: string
-    status: "connected" | "connecting" | "disconnected" | "error"
-  }
-}
-
-export type EventWorkspaceFailed = {
-  id: string
-  type: "workspace.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorkspaceReady = {
-  id: string
-  type: "workspace.ready"
-  properties: {
-    name: string
-  }
-}
-
-export type EventVcsBranchUpdated = {
-  id: string
-  type: "vcs.branch.updated"
-  properties: {
-    branch?: string
-  }
-}
-
-export type EventWorktreeFailed = {
-  id: string
-  type: "worktree.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorktreeReady = {
-  id: string
-  type: "worktree.ready"
-  properties: {
-    name: string
-    branch?: string
-  }
-}
-
-export type EventSessionCompacted = {
-  id: string
-  type: "session.compacted"
-  properties: {
-    sessionID: string
-  }
-}
-
 export type EventProjectRemoved = {
   id: string
   type: "project.removed"
@@ -5292,59 +5322,6 @@ export type EventMcpToolsChanged = {
   properties: {
     server: string
   }
-}
-
-export type EventSessionIdle = {
-  id: string
-  type: "session.idle"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionStatus = {
-  id: string
-  type: "session.status"
-  properties: {
-    sessionID: string
-    status: SessionStatus
-  }
-}
-
-export type EventGoalUpdated = {
-  id: string
-  type: "goal.updated"
-  properties: {
-    sessionID: string
-    goal?: Goal
-  }
-}
-
-export type EventTodoUpdated = {
-  id: string
-  type: "todo.updated"
-  properties: {
-    sessionID: string
-    todos: Array<Todo>
-  }
-}
-
-export type EventQuestionRejected = {
-  id: string
-  type: "question.rejected"
-  properties: QuestionRejected
-}
-
-export type EventQuestionReplied = {
-  id: string
-  type: "question.replied"
-  properties: QuestionReplied
-}
-
-export type EventQuestionAsked = {
-  id: string
-  type: "question.asked"
-  properties: QuestionRequest
 }
 
 export type EventSessionLoopDetected = {
@@ -5403,6 +5380,12 @@ export type EventPermissionAsked = {
   properties: PermissionRequest
 }
 
+export type EventProviderQuotaUpdated = {
+  id: string
+  type: "provider.quota.updated"
+  properties: ProviderQuota
+}
+
 export type EventMessageBranchesSwitched = {
   id: string
   type: "message.branches.switched"
@@ -5435,29 +5418,6 @@ export type EventLspClientDiagnostics = {
   properties: {
     serverID: string
     path: string
-  }
-}
-
-export type EventProviderQuotaUpdated = {
-  id: string
-  type: "provider.quota.updated"
-  properties: ProviderQuota
-}
-
-export type EventFileWatcherUpdated = {
-  id: string
-  type: "file.watcher.updated"
-  properties: {
-    file: string
-    event: "add" | "change" | "unlink"
-  }
-}
-
-export type EventFileEdited = {
-  id: string
-  type: "file.edited"
-  properties: {
-    file: string
   }
 }
 
@@ -10583,39 +10543,6 @@ export type CompanionDreamsResponses = {
 }
 
 export type CompanionDreamsResponse = CompanionDreamsResponses[keyof CompanionDreamsResponses]
-
-export type CompanionImportData = {
-  body?: CompanionImportInput
-  path?: never
-  query?: never
-  url: "/companion/import"
-}
-
-export type CompanionImportErrors = {
-  /**
-   * Bad request
-   */
-  400: BadRequestError
-  /**
-   * ConflictError
-   */
-  409: ConflictError
-  /**
-   * UnknownError
-   */
-  500: UnknownError1
-}
-
-export type CompanionImportError = CompanionImportErrors[keyof CompanionImportErrors]
-
-export type CompanionImportResponses = {
-  /**
-   * Imported profile and whether this call created it
-   */
-  200: CompanionImportResult
-}
-
-export type CompanionImportResponse = CompanionImportResponses[keyof CompanionImportResponses]
 
 export type SyncStartData = {
   body?: never

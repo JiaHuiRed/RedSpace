@@ -47,23 +47,6 @@ const copy = {
     invalid: "请输入绝对路径，例如 /home/user/project 或 C:\\projects\\app。",
     root: "文件系统根目录只用于浏览，请打开其中的文件夹。",
   },
-  ja: {
-    title: "サーバー上のフォルダーを開く",
-    label: "サーバーのフォルダーパス",
-    placeholder: "/home/user または C:\\Users\\me",
-    view: "表示",
-    up: "1つ上へ",
-    home: "サーバーのホーム",
-    select: "このフォルダーを開く",
-    cancel: "キャンセル",
-    loading: "読み込み中…",
-    empty: "サブフォルダーはありません。",
-    subfolders: "サブフォルダー",
-    failed: "このフォルダーを読み込めませんでした。パスを確認してから再試行してください。",
-    retry: "再試行",
-    invalid: "絶対パスを入力してください（例: /home/user/project または C:\\projects\\app）。",
-    root: "ファイルシステムのルートは閲覧専用です。その中のフォルダーを開いてください。",
-  },
 }[guiV2Locale]
 
 const isDriveRoot = (value: string) => /^[A-Za-z]:[\\/]$/.test(value)

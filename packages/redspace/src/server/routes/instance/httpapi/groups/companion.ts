@@ -76,18 +76,6 @@ export const CompanionApi = HttpApi.make("companion").add(
             "Update names, user notes, introduction state or the optional desktop dream model. Names may remain unset. userName cannot be combined with a complete user document. An explicit dreamModel enables dreams for this companion; null disables them. Omitted settings do not change.",
         }),
       ),
-      HttpApiEndpoint.post("import", "/companion/import", {
-        payload: Companion.ImportInput,
-        success: described(Companion.ImportResult, "Imported profile and whether this call created it"),
-        error: [InvalidRequestError, ConflictError, UnknownError],
-      }).annotateMerge(
-        OpenApi.annotations({
-          identifier: "companion.import",
-          summary: "Import an existing companion archive",
-          description:
-            "Import a local OpenClaw directory or ZIP on the server into a private companion workspace. Source files are preserved; credentials, old runtime instructions and scheduled jobs are not activated. Existing profiles are never overwritten.",
-        }),
-      ),
     )
     .middleware(Authorization),
 )

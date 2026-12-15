@@ -18,6 +18,7 @@ import { SyncEvent } from "@/sync"
 import { CompanionMemoryTool } from "@/tool/companion-memory"
 import * as Tool from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
+import { seedCompanion } from "../fixture/companion"
 import { provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -38,31 +39,22 @@ const it = testEffect(
   ),
 )
 
-const archive = {
-  "workspace/SOUL.md": "# Mira\nA familiar companion who remembers shared experiences.\n",
-  "workspace/MEMORY.md": "Our garden has a blue gate.\n",
-  "workspace/USER.md": "The user calls the garden the quiet corner.\n",
-  "workspace/IDENTITY.md": "Mira is the keeper of our garden diary.\n",
-  "workspace/memory/2026-03-09.md": "The private garden phrase is SYNTHETIC_PRIVATE_PHRASE.\n",
-  "openclaw.json": JSON.stringify({
-    agents: { list: [{ id: "main", identity: { name: "Mira" } }], defaults: { userTimezone: "Pacific/Kiritimati" } },
-  }),
-}
-
-function withArchive<A, E, R>(body: (profile: Companion.Info, chat: Session.Info) => Effect.Effect<A, E, R>) {
+function withCompanion<A, E, R>(body: (profile: Companion.Info, chat: Session.Info) => Effect.Effect<A, E, R>) {
   return Effect.gen(function* () {
     const temp = yield* tmpdirScoped()
-    const source = path.join(temp, "old-home")
-    yield* Effect.promise(async () => {
-      for (const [relative, content] of Object.entries(archive)) {
-        const file = path.join(source, relative)
-        await fs.mkdir(path.dirname(file), { recursive: true })
-        await fs.writeFile(file, content)
-      }
-    })
     return yield* Effect.gen(function* () {
-      const companions = yield* Companion.Service
-      const { profile } = yield* companions.importArchive({ source, id: "mira" })
+      const profile = yield* seedCompanion({
+        id: "mira",
+        name: "Mira",
+        timezone: "Pacific/Kiritimati",
+        soul: "# Mira\nA familiar companion who remembers shared experiences.\n",
+        files: {
+          "MEMORY.md": "Our garden has a blue gate.\n",
+          "USER.md": "The user calls the garden the quiet corner.\n",
+          "IDENTITY.md": "Mira is the keeper of our garden diary.\n",
+          "memory/2026-03-09.md": "The private garden phrase is SYNTHETIC_PRIVATE_PHRASE.\n",
+        },
+      })
       return yield* Effect.gen(function* () {
         const sessions = yield* Session.Service
         const chat = yield* sessions.create({ mode: "chat", companionID: profile.id })
@@ -114,15 +106,15 @@ function failure<A, E>(exit: Exit.Exit<A, E>) {
 }
 
 describe("companion_memory binding and permissions", () => {
-  it.live("reads the archive selected by a persisted Chat binding", () =>
-    withArchive((profile, chat) =>
+  it.live("reads the memories selected by a persisted Chat binding", () =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const sessions = yield* Session.Service
         expect((yield* sessions.get(chat.id)).companionID).toBe(profile.id)
         const captured = permissions(chat.id)
         const result = yield* run({ action: "read", path: "MEMORY.md" }, captured.context)
         expect(JSON.parse(result.output.split("\n", 1)[0]!).path).toBe("MEMORY.md")
-        expect(result.output).toContain(`\n\n${archive["workspace/MEMORY.md"]}`)
+        expect(result.output).toContain("\n\nOur garden has a blue gate.\n")
         expect(result.metadata.companionID).toBe(profile.id)
         expect(captured.requests).toHaveLength(1)
         expect(captured.requests[0]?.permission).toBe("read")
@@ -132,7 +124,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("honors a file-specific MEMORY.md deny even when all other reads are allowed", () =>
-    withArchive((profile, chat) =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const captured = permissions(chat.id, [{ permission: "read", pattern: "**/MEMORY.md", action: "deny" }])
         const exit = yield* run({ action: "read", path: "MEMORY.md" }, captured.context).pipe(Effect.exit)
@@ -145,7 +137,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("checks the exact diary date in the companion timezone before writing", () =>
-    withArchive((profile, chat) =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const clock = yield* TestClock.make()
         yield* clock.setTime(Date.UTC(2026, 10, 17, 12, 30))
@@ -170,7 +162,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("writes only the approved diary when midnight passes during permission approval", () =>
-    withArchive((profile, chat) =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const clock = yield* TestClock.make()
         yield* clock.setTime(Date.UTC(2026, 10, 17, 12, 30))
@@ -197,7 +189,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("search checks its actual source files and returns no content when one is denied", () =>
-    withArchive((profile, chat) =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const companions = yield* Companion.Service
         const sources = yield* companions.sources(profile.id)
@@ -216,7 +208,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("search does not read a new source introduced after its permission snapshot", () =>
-    withArchive((profile, chat) =>
+    withCompanion((profile, chat) =>
       Effect.gen(function* () {
         const captured = permissions(chat.id)
         const lateFile = path.join(profile.directory, "memory", "2026-11-19.md")
@@ -238,7 +230,7 @@ describe("companion_memory binding and permissions", () => {
   )
 
   it.live("rejects Code and child sessions before asking for any personal-memory permission", () =>
-    withArchive((_profile, chat) =>
+    withCompanion((_profile, chat) =>
       Effect.gen(function* () {
         const sessions = yield* Session.Service
         const code = yield* sessions.create({ mode: "code" })

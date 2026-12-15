@@ -86,46 +86,7 @@ const zh: Record<SettingsServiceKey, string> = {
   "formatter.disabled": "已停用",
 }
 
-const ja: Record<SettingsServiceKey, string> = {
-  title: "サービス",
-  hint: "このウィンドウが接続しているサーバー: バージョン、メンテナンス操作、読み取り専用の診断。",
-  "status.title": "サーバーの状態",
-  "status.version": "バージョン",
-  "status.health": "健全性",
-  "status.healthy": "正常",
-  "status.unhealthy": "応答なし",
-  "status.unavailable": "サーバーの状態を読み取れませんでした。",
-  "status.refresh": "更新",
-  "maintenance.title": "メンテナンス",
-  "upgrade.label": "サーバーを更新",
-  "upgrade.hint": "このサーバーが実行されている RedCode のインストールを更新します。デスクトップ版は別途更新が必要な場合があります。",
-  "upgrade.action": "最新版に更新",
-  "upgrade.busy": "更新しています…",
-  "upgrade.done": "{version} に更新しました。",
-  "upgrade.failed": "更新に失敗しました: {error}",
-  "upgrade.failedUnknown": "更新に失敗しました。",
-  "restart.label": "このワークスペースを再起動",
-  "restart.hint": "このディレクトリの実行中インスタンスを解放します。次のリクエストで再確立され、セッションは再接続します。",
-  "restart.action": "インスタンスを再起動",
-  "restart.confirm": "もう一度押すと再起動",
-  "restart.busy": "再起動しています…",
-  "restart.done": "インスタンスを解放しました。",
-  "restart.failed": "インスタンスを再起動できませんでした。",
-  "diagnostics.title": "診断",
-  "diagnostics.hint": "このワークスペースで現在動いているものの読み取り専用表示。",
-  "diagnostics.lsp": "言語サーバー",
-  "diagnostics.formatter": "フォーマッター",
-  "diagnostics.count": "{count} 件",
-  "diagnostics.empty": "ここで動いているものはありません。",
-  "diagnostics.loading": "読み込み中…",
-  "diagnostics.failed": "この一覧を読み取れませんでした。",
-  "lsp.connected": "接続済み",
-  "lsp.error": "エラー",
-  "formatter.enabled": "有効",
-  "formatter.disabled": "無効",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SettingsServiceKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SettingsServiceKey, string>> = { en, zh }
 
 export function settingsServiceT(key: SettingsServiceKey, params?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

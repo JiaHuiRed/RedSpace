@@ -109,10 +109,17 @@ export const resolveStartupCompanion = Effect.fn("Tui.resolveStartupCompanion")(
   const profile = yield* service.get(id)
   if (!profile)
     return yield* Effect.fail(
-      new Error(`Companion "${id}" was not found. Use redcode companion list or redcode companion create.`),
+      new Error(`Companion "${id}" was not found. Open /chat in the TUI to choose a companion.`),
     )
   return profile
 }, Effect.provide(Companion.defaultLayer))
+
+// A retired invocation must not start a TUI (or feed piped input to a model).
+// Explicit ./run and absolute project paths remain valid.
+const retiredCommands = new Set([
+  "agent", "auth", "companion", "completion", "console", "db", "doctor", "export", "import",
+  "mcp", "models", "plug", "plugin", "pr", "providers", "run", "session", "stats", "uninstall", "upgrade",
+])
 
 export const TuiThreadCommand = cmd({
   command: "$0 [project]",
@@ -155,6 +162,11 @@ export const TuiThreadCommand = cmd({
         describe: "open Chat with a companion",
       }),
   handler: async (args) => {
+    if (args.project && retiredCommands.has(args.project)) {
+      UI.error("This command was removed. Use --help for supported entries or ./<name> for a project directory.")
+      process.exitCode = 1
+      return
+    }
     // Keep ENABLE_PROCESSED_INPUT cleared even if other code flips it.
     // (Important when running under `bun run` wrappers on Windows.)
     const unguard = win32InstallCtrlCGuard()

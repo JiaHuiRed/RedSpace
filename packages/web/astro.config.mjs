@@ -39,12 +39,6 @@ export default defineConfig({
           lang: "en",
           dir: "ltr",
         },
-        // 260805 Red 文档语种收敛为中日英三种（见 src/i18n/locales.ts）
-        ja: {
-          label: "日本語",
-          lang: "ja-JP",
-          dir: "ltr",
-        },
         "zh-cn": {
           label: "简体中文",
           lang: "zh-CN",
@@ -114,7 +108,6 @@ export default defineConfig({
           label: "Windows",
           translations: {
             en: "Windows",
-            "ja-JP": "Windows",
             "zh-CN": "Windows",
           },
           link: "windows-wsl",
@@ -123,7 +116,6 @@ export default defineConfig({
           label: "Usage",
           translations: {
             en: "Usage",
-            "ja-JP": "使い方",
             "zh-CN": "使用",
           },
           items: ["tui", "cli", "web", "ide", "share", "github", "gitlab"],
@@ -133,7 +125,6 @@ export default defineConfig({
           label: "Configure",
           translations: {
             en: "Configure",
-            "ja-JP": "設定",
             "zh-CN": "配置",
           },
           items: [
@@ -158,7 +149,6 @@ export default defineConfig({
           label: "Develop",
           translations: {
             en: "Develop",
-            "ja-JP": "開発",
             "zh-CN": "开发",
           },
           items: ["sdk", "server", "plugins", "ecosystem"],

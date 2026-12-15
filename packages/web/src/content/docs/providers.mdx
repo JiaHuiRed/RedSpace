@@ -842,8 +842,7 @@ for full requirements.
    - **duo-chat-opus-4-5** - Most capable for complex analysis
 
 :::note
-You can also specify 'GITLAB_TOKEN' environment variable if you don't want
-to store token in redcode auth storage.
+Set the `GITLAB_TOKEN` environment variable to use a token without saving it in RedCode's credential store.
 :::
 
 ##### Self-Hosted GitLab
@@ -2218,8 +2217,7 @@ The `limit` fields allow RedCode to understand how much context you have left. S
 
 If you are having trouble with configuring a provider, check the following:
 
-1. **Check the auth setup**: Run `redcode auth list` to see if the credentials
-   for the provider are added to your config.
+1. **Check authentication**. Enter `/connect` in the TUI, select the provider and authenticate again. Use `/models` to check which models are available.
 
    This doesn't apply to providers like Amazon Bedrock, that rely on environment variables for their auth.
 

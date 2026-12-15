@@ -44,28 +44,9 @@ const zh: Record<SearchKey, string> = {
   error: "搜索失败。",
 }
 
-const ja: Record<SearchKey, string> = {
-  label: "このセッションを検索",
-  placeholder: "このセッションの履歴を検索…",
-  action: "検索",
-  searching: "検索中…",
-  clear: "クリア",
-  scanned: "{count} 件スキャン済み",
-  resultsFor: "「{query}」の検索結果",
-  empty: "このページに一致する内容はありません。",
-  emptyMore: "スキャン済みの範囲に一致はありません。「さらに検索」で古い履歴も調べられます。",
-  more: "さらに検索",
-  pages: "検索結果のページ",
-  page: "{page} ページ",
-  prev: "前のページ",
-  locating: "移動中…",
-  locateFailed: "この会話で該当箇所を表示できませんでした。",
-  error: "検索に失敗しました。",
-}
-
 type SearchKey = keyof typeof en
 
-const dictionaries: Record<GuiV2Locale, Record<SearchKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SearchKey, string>> = { en, zh }
 
 function searchText(key: SearchKey, values?: Record<string, string | number>) {
   const template = dictionaries[guiV2Locale][key]

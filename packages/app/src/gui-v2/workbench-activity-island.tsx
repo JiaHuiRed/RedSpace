@@ -17,7 +17,6 @@ const collections = ["working", "idle", "archived"] as const
 const pagingCopy = {
   zh: { more: "查看更多", searching: "当前只搜索已加载的会话。" },
   en: { more: "Show more", searching: "Searching loaded sessions only." },
-  ja: { more: "さらに表示", searching: "読み込み済みのセッションのみ検索します。" },
 }[guiV2Locale]
 
 export type IslandSessions = {
@@ -50,8 +49,8 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   let modeButton: HTMLButtonElement | undefined
   const labels = workbenchLabels(guiV2Locale)
   const panelID = createUniqueId()
-  const approvalLabel = { zh: "待授权", en: "Awaiting approval", ja: "承認待ち" }[guiV2Locale]
-  const pendingLabel = { zh: "状态同步中", en: "Syncing status", ja: "状態を同期中" }[guiV2Locale]
+  const approvalLabel = { zh: "待授权", en: "Awaiting approval" }[guiV2Locale]
+  const pendingLabel = { zh: "状态同步中", en: "Syncing status" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
   const [query, setQuery] = createSignal("")
   const needle = createMemo(() => query().trim().toLowerCase())

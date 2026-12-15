@@ -660,26 +660,16 @@ Only analyze code and suggest changes.
 这些附加选项是模型和提供商特定的。请查阅您的提供商文档以获取可用参数。
 
 :::tip
-运行 `redcode models` 查看可用模型列表。
+在 TUI 中输入 `/models` 查看可用模型列表。
 :::
 
 ---
 
 ## 创建代理
 
-您可以使用以下命令创建新代理：
-
-```bash
-redcode agent create
-```
-
-此交互式命令将：
-
-1. 询问代理的保存位置——全局或项目级。
-2. 描述代理应该做什么。
-3. 生成合适的系统提示词和标识符。
-4. 让您选择代理可以访问哪些工具。
-5. 最后，创建一个包含代理配置的 Markdown 文件。
+1. 在项目的 `.redcode/agent/` 下创建 [Markdown 文件](#markdown)。若想在所有项目中使用该代理，请将文件放在 `~/.redcode/agent/` 下。
+2. 用文件名指定代理名称。例如，`review.md` 定义的子代理可以通过 `@review` 调用。
+3. 在文件顶部的 YAML 中设置 `description`、`mode` 和 `permission`，然后在正文中编写代理的系统提示词。
 
 ---
 

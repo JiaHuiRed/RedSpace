@@ -3,12 +3,11 @@ import { createEffect, createMemo, createResource } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createSimpleContext } from "@redcode-ai/ui/context"
 import { Persist, persisted } from "@/utils/persist"
+import { detectLocale, LOCALES, parseStoredLocale, type Locale } from "@/i18n/locale"
 import { dict as en } from "@/i18n/en"
 import { dict as uiEn } from "@redcode-ai/ui/i18n/en"
 
-// 260810 cc 语种裁剪：18 语 → 中/日/英三语（哥哥拍板）。其余语种维护成本高且长期
-// 漏翻（每语缺 84 key），整体下架；历史配置里的 zht 在 normalizeLocale 降级到 zh。
-export type Locale = "en" | "zh" | "ja"
+export type { Locale } from "@/i18n/locale"
 
 type RawDictionary = typeof en & typeof uiEn
 type Dictionary = i18n.Flatten<RawDictionary>
@@ -18,18 +17,14 @@ function cookie(locale: Locale) {
   return `oc_locale=${encodeURIComponent(locale)}; Path=/; Max-Age=31536000; SameSite=Lax`
 }
 
-const LOCALES: readonly Locale[] = ["en", "zh", "ja"]
-
 const INTL: Record<Locale, string> = {
   en: "en",
   zh: "zh-Hans",
-  ja: "ja",
 }
 
 const LABEL_KEY: Record<Locale, keyof Dictionary> = {
   en: "language.en",
   zh: "language.zh",
-  ja: "language.ja",
 }
 
 const base = i18n.flatten({ ...en, ...uiEn })
@@ -40,7 +35,6 @@ const merge = (app: Promise<Source>, ui: Promise<Source>) =>
 
 const loaders: Record<Exclude<Locale, "en">, () => Promise<Dictionary>> = {
   zh: () => merge(import("@/i18n/zh"), import("@redcode-ai/ui/i18n/zh")),
-  ja: () => merge(import("@/i18n/ja"), import("@redcode-ai/ui/i18n/ja")),
 }
 
 function loadDict(locale: Locale) {
@@ -58,54 +52,26 @@ export function loadLocaleDict(locale: Locale) {
   return loadDict(locale).then(() => undefined)
 }
 
-const localeMatchers: Array<{ locale: Locale; match: (language: string) => boolean }> = [
-  { locale: "en", match: (language) => language.startsWith("en") },
-  { locale: "zh", match: (language) => language.startsWith("zh") },
-  { locale: "ja", match: (language) => language.startsWith("ja") },
-]
-
-function detectLocale(): Locale {
-  if (typeof navigator !== "object") return "en"
-
-  const languages = navigator.languages?.length ? navigator.languages : [navigator.language]
-  for (const language of languages) {
-    if (!language) continue
-    const normalized = language.toLowerCase()
-    const match = localeMatchers.find((entry) => entry.match(normalized))
-    if (match) return match.locale
-  }
-
-  return "en"
-}
-
 export function normalizeLocale(value: string): Locale {
-  // 历史配置里的繁中降级到简中，其余已下架语种回退英文
-  if (value === "zht") return "zh"
-  return LOCALES.includes(value as Locale) ? (value as Locale) : "en"
+  return parseStoredLocale(value) ?? "en"
 }
 
-function readStoredLocale() {
-  if (typeof localStorage !== "object") return
-  try {
-    const raw = localStorage.getItem("RedCode.global.dat:language")
-    if (!raw) return
-    const next = JSON.parse(raw) as { locale?: string }
-    if (typeof next?.locale !== "string") return
-    return normalizeLocale(next.locale)
-  } catch {
-    return
-  }
-}
-
-const warm = readStoredLocale() ?? detectLocale()
+const warm = detectLocale()
 if (warm !== "en") void loadDict(warm)
 
 export const { use: useLanguage, provider: LanguageProvider } = createSimpleContext({
   name: "Language",
   init: (props: { locale?: Locale }) => {
-    const initial = props.locale ?? readStoredLocale() ?? detectLocale()
+    const initial = props.locale ?? detectLocale()
     const [store, setStore, _, ready] = persisted(
-      Persist.global("language", ["language.v1"]),
+      {
+        ...Persist.global("language", ["language.v1"]),
+        migrate(value) {
+          const locale = parseStoredLocale(value)
+          if (!locale) return value
+          return typeof value === "object" && value ? { ...value, locale } : { locale }
+        },
+      },
       createStore({
         locale: initial,
       }),

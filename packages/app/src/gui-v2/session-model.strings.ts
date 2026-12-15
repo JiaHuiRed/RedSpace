@@ -58,37 +58,11 @@ const zh: Record<SessionModelKey, string> = {
   "quota.multiAccount": "多账号额度，详见上下文面板",
 }
 
-const ja: Record<SessionModelKey, string> = {
-  "provider.recommended": "推奨",
-  "provider.custom": "カスタム",
-  "section.recent": "最近使用",
-  "section.allProviders": "すべてのプロバイダー",
-  "action.manage": "モデルを管理",
-  "action.connect": "プロバイダーに接続",
-  "title.select": "モデルを選択",
-  "section.models": "モデル",
-  "section.empty": "モデルが見つかりません",
-  "action.default": "既定のモデル",
-  "effort.label": "思考強度",
-  "effort.title": "推論レベル",
-  "tag.free": "無料",
-  "tag.latest": "最新",
-  "quota.title": "{provider} · モデル枠",
-  "quota.window.primary": "プライマリ枠",
-  "quota.window.secondary": "セカンダリ枠",
-  "quota.window.monthly": "月間枠",
-  "quota.window.reserve": "予備枠",
-  "quota.used": "使用 {percent}% · 残り {rest}%",
-  "quota.empty": "プラン枠のデータはまだありません",
-  "quota.multiAccount": "複数アカウントの枠があります — コンテキストパネルを確認",
-}
-
-const dictionaries: Record<GuiV2Locale, Record<SessionModelKey, string>> = { en, zh, ja }
+const dictionaries: Record<GuiV2Locale, Record<SessionModelKey, string>> = { en, zh }
 
 export const sessionModelIntl: Record<GuiV2Locale, string> = {
   en: "en",
   zh: "zh-Hans",
-  ja: "ja",
 }
 
 export function sessionModelT(key: SessionModelKey, params?: Record<string, string | number>) {

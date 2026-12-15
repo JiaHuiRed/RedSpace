@@ -189,7 +189,7 @@ RedCode 会自动处理远程 MCP 服务器的 OAuth 身份验证。当服务器
 }
 ```
 
-如果服务器需要身份验证，RedCode 会在你首次使用时提示你进行认证。你也可以使用 `redcode mcp auth <server-name>` [手动触发认证流程](#authenticating)。
+当服务器显示「需要授权」时，请在桌面应用的 [MCP 服务设置](#身份验证)中完成授权。
 
 ---
 
@@ -218,27 +218,17 @@ RedCode 会自动处理远程 MCP 服务器的 OAuth 身份验证。当服务器
 
 ### 身份验证
 
-你可以手动触发身份验证或管理凭据。
+1. 在桌面应用的设置中搜索 `MCP`，打开「MCP 服务」，找到 `my-oauth-server`。
+2. 如果尚未连接，点击「立即连接」。当状态显示「需要授权」时，点击「授权」，然后在浏览器中完成登录。
+3. 返回设置，确认状态为「已连接」。若要删除已保存的凭据，点击「清除授权」并确认。
 
-对特定 MCP 服务器进行身份验证：
+在 TUI 中输入 `/mcps` 可查看服务器状态并连接或断开服务器。自动化工具可使用[服务器 API](/docs/zh-cn/server)：
 
-```bash
-redcode mcp auth my-oauth-server
-```
-
-列出所有 MCP 服务器及其认证状态：
-
-```bash
-redcode mcp list
-```
-
-删除已存储的凭据：
-
-```bash
-redcode mcp logout my-oauth-server
-```
-
-`mcp auth` 命令会打开浏览器进行授权。授权完成后，RedCode 会将 Token 安全地存储在 `~/.local/share/redcode/mcp-auth.json` 中。
+| 请求                                          | 用途                        |
+| --------------------------------------------- | --------------------------- |
+| `GET /mcp`                                    | 查看所有服务器的当前状态    |
+| `POST /mcp/my-oauth-server/auth/authenticate` | 打开浏览器并等待 OAuth 回调 |
+| `DELETE /mcp/my-oauth-server/auth`            | 清除已保存的授权            |
 
 ---
 
@@ -275,17 +265,7 @@ redcode mcp logout my-oauth-server
 
 #### 调试
 
-如果远程 MCP 服务器身份验证失败，你可以通过以下方式诊断问题：
-
-```bash
-# 查看所有支持 OAuth 的服务器的认证状态
-redcode mcp auth list
-
-# 调试特定服务器的连接和 OAuth 流程
-redcode mcp debug my-oauth-server
-```
-
-`mcp debug` 命令会显示当前认证状态、测试 HTTP 连接，并尝试执行 OAuth 发现流程。
+在「MCP 服务」中查看服务器状态和错误信息。若显示「连接失败」，请检查服务器地址和网络连接。若显示「需要客户端注册」，请向服务商申请客户端凭据并按[预注册](#预注册)中的示例配置，然后重新连接。
 
 ---
 
@@ -417,13 +397,7 @@ MCP 服务器工具在注册时以服务器名称作为前缀，因此要禁用�
 }
 ```
 
-添加配置后，使用 Sentry 进行身份验证：
-
-```bash
-redcode mcp auth sentry
-```
-
-这会打开浏览器窗口完成 OAuth 流程，将 RedCode 连接到你的 Sentry 账户。
+添加配置后，在桌面应用的「MCP 服务」设置中找到 `sentry`，点击「授权」并在浏览器中登录 Sentry。
 
 认证完成后，你可以在提示词中使用 Sentry 工具来查询问题、项目和错误数据。
 

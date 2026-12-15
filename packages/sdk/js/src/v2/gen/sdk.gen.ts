@@ -34,9 +34,6 @@ import type {
   CompanionDreamsResponses,
   CompanionGetErrors,
   CompanionGetResponses,
-  CompanionImportErrors,
-  CompanionImportInput,
-  CompanionImportResponses,
   CompanionInitializeErrors,
   CompanionInitializeResponses,
   CompanionListErrors,
@@ -5639,30 +5636,6 @@ export class Companion extends HeyApiClient {
       url: "/companion/{id}/dreams",
       ...options,
       ...params,
-    })
-  }
-
-  /**
-   * Import an existing companion archive
-   *
-   * Import a local OpenClaw directory or ZIP on the server into a private companion workspace. Source files are preserved; credentials, old runtime instructions and scheduled jobs are not activated. Existing profiles are never overwritten.
-   */
-  public import<ThrowOnError extends boolean = false>(
-    parameters?: {
-      companionImportInput?: CompanionImportInput
-    },
-    options?: Options<never, ThrowOnError>,
-  ) {
-    const params = buildClientParams([parameters], [{ args: [{ key: "companionImportInput", map: "body" }] }])
-    return (options?.client ?? this.client).post<CompanionImportResponses, CompanionImportErrors, ThrowOnError>({
-      url: "/companion/import",
-      ...options,
-      ...params,
-      headers: {
-        "Content-Type": "application/json",
-        ...options?.headers,
-        ...params.headers,
-      },
     })
   }
 }

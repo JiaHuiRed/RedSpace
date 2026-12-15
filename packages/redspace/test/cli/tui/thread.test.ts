@@ -6,6 +6,7 @@ import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Companion } from "../../../src/companion/companion"
 import { Soul } from "../../../src/soul"
+import { seedCompanion } from "../../fixture/companion"
 import { tmpdir, tmpdirScoped } from "../../fixture/fixture"
 import { testEffect } from "../../lib/effect"
 import { recordProjectVisit } from "../../../src/cli/cmd/tui/project-history"
@@ -44,15 +45,12 @@ describe("tui thread", () => {
 it.live("--companion resolves the persisted personal workspace and never falls back for a missing identity", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
-    const source = path.join(directory, "source")
-    yield* Effect.promise(() => Bun.write(path.join(source, "workspace", "SOUL.md"), "# Mira\nA familiar companion."))
     yield* Effect.gen(function* () {
-      const service = yield* Companion.Service
-      const imported = yield* service.importArchive({ source, id: "mira", name: "Mira" })
+      const existing = yield* seedCompanion({ id: "mira", name: "Mira", soul: "# Mira\nA familiar companion." })
       const profile = yield* resolveStartupCompanion("mira")
       expect(profile.id).toBe("mira")
-      expect(profile.directory).toBe(imported.profile.directory)
-      expect(profile.soulID).toBe(imported.profile.soulID)
+      expect(profile.directory).toBe(existing.directory)
+      expect(profile.soulID).toBe(existing.soulID)
       const missing = yield* resolveStartupCompanion("missing").pipe(Effect.flip)
       expect(missing.message).toContain("was not found")
     }).pipe(

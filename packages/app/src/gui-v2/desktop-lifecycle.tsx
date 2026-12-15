@@ -23,11 +23,6 @@ const copy = {
     failed: "Could not restart the service. Try again.",
   },
   zh: { stopped: "本地服务已停止。", restart: "重新启动服务", failed: "服务未能重新启动，可以再试一次。" },
-  ja: {
-    stopped: "ローカルサービスが停止しました。",
-    restart: "サービスを再起動",
-    failed: "再起動できませんでした。もう一度お試しください。",
-  },
 }[guiV2Locale]
 
 export function SidecarNotice(props: { failure: NonNullable<DesktopLifecycle["sidecarFailure"]> }) {
