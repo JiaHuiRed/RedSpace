@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { GrepTool } from "../../src/tool/grep"
 import { provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { SessionID, MessageID } from "../../src/session/schema"
@@ -113,6 +113,39 @@ describe("tool.grep", () => {
       )
       expect(result.metadata.matches).toBe(0)
       expect(result.output).toBe("No files found")
+    }),
+  )
+
+  it.instance("reports invalid patterns and missing paths as search failures", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const grep = yield* (yield* GrepTool).init()
+      const invalid = yield* Effect.exit(grep.execute({ pattern: "(", path: directory }, ctx))
+      expect(Exit.isFailure(invalid) && Cause.pretty(invalid.cause)).toContain("regex parse error")
+      const missing = yield* Effect.exit(
+        grep.execute({ pattern: "needle", path: path.join(directory, "missing.txt") }, ctx),
+      )
+      expect(Exit.isFailure(missing) && Cause.pretty(missing.cause)).toContain("missing.txt")
+    }),
+  )
+
+  it.instance("marks partial searches before displaying the usable matches", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      yield* Effect.promise(() => Bun.write(path.join(directory, "match.txt"), "needle\n"))
+      const rg = yield* Ripgrep.Service
+      // Use two explicit targets so partial failure does not depend on filesystem permissions.
+      const info = yield* GrepTool.pipe(
+        Effect.provideService(Ripgrep.Service, {
+          ...rg,
+          search: (input) => rg.search({ ...input, file: ["match.txt", "missing.txt"] }),
+        }),
+      )
+      const result = yield* (yield* info.init()).execute({ path: directory, pattern: "needle" }, ctx)
+      expect(result.output).toStartWith("Incomplete search")
+      expect(result.output).toContain("Line 1: needle")
+      expect(result.metadata.matches).toBe(1)
+      expect(result.metadata.truncated).toBe(true)
     }),
   )
 

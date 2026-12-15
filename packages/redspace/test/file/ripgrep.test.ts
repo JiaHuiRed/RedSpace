@@ -91,6 +91,30 @@ describe("file.ripgrep", () => {
     }),
   )
 
+  it.live("keeps partial matches when a second target is missing, including budgeted searches", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir((dir) => write(path.join(dir, "match.txt"), "needle\n"))
+      const input = { cwd, pattern: "needle", file: ["match.txt", "missing.txt"] }
+      const result = yield* Ripgrep.use.search(input)
+      expect(result.partial).toBe(true)
+      expect(result.items.map((item) => item.path.text)).toEqual(["match.txt"])
+
+      const limited = yield* Ripgrep.use.search({ ...input, budget: { recordBytes: 1024, totalBytes: 1 } })
+      expect(limited.partial).toBe(true)
+      expect(limited.byteLimit).toBe(true)
+      expect(limited.items).toEqual([])
+    }),
+  )
+
+  it.live("bounds diagnostics for a long invalid pattern", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir()
+      const failure = yield* Ripgrep.use.search({ cwd, pattern: "(" + "x".repeat(8192) }).pipe(Effect.flip)
+      expect(failure.name).toBe("RipgrepError")
+      expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
+    }),
+  )
+
   it.live("search returns match metadata with normalized path", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdir((dir) =>

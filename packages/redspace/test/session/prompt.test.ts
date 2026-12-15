@@ -1871,6 +1871,65 @@ const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
 
+for (const [route, thinking, expected] of [
+  ["deepseek", undefined, "auto"],
+  ["deepseek", "enabled", "auto"],
+  ["deepseek", "disabled", "required"],
+  ["gateway", "enabled", "required"],
+  ["custom-base", "enabled", "required"],
+] as const) {
+  it.instance(`structured output tool choice on ${route} with thinking ${thinking ?? "default"}`, () =>
+    Effect.gen(function* () {
+      const id = "deepseek-flash"
+      const providerID = ProviderID.make(route === "gateway" ? "gateway-test" : "deepseek")
+      const { llm } = yield* useServerConfig((url) => ({
+        provider: {
+          [providerID]: {
+            npm: "@ai-sdk/openai-compatible",
+            options: { baseURL: url, apiKey: "test-key" },
+            models: {
+              [id]: {
+                ...cfg.provider.test.models["test-model"],
+                id,
+                reasoning: true,
+                options: thinking ? { thinking: { type: thinking } } : {},
+              },
+            },
+          },
+        },
+      }))
+      // Keep the real endpoint identity for route selection, but send all SDK traffic to the fixture.
+      const provider = yield* (yield* ProviderSvc.Service).getProvider(providerID)
+      if (route !== "custom-base") {
+        provider.options.fetch = (_: unknown, init: RequestInit) => fetch(`${llm.url}/chat/completions`, init)
+        provider.options.baseURL = "https://api.deepseek.com"
+      }
+      const session = yield* (yield* Session.Service).create({ title: "Structured reply" })
+      const textOnly = thinking === undefined
+      if (textOnly) yield* llm.text("4")
+      else yield* llm.tool("StructuredOutput", { answer: 4 })
+      const result = yield* (yield* SessionPrompt.Service).prompt({
+        sessionID: session.id,
+        agent: "build",
+        model: { providerID, modelID: ModelID.make(id) },
+        parts: [{ type: "text", text: "What is 2 + 2?" }],
+        format: {
+          type: "json_schema",
+          schema: { type: "object", properties: { answer: { type: "number" } }, required: ["answer"] },
+          retryCount: 0,
+        },
+      })
+      const [hit] = yield* llm.hits
+      expect(hit.body.tool_choice).toBe(expected)
+      expect(hit.body.thinking).toEqual(thinking ? { type: thinking } : undefined)
+      expect(toolDescription(wireBody(hit), "StructuredOutput")).toBeDefined()
+      if (result.info.role !== "assistant") throw new Error("Expected assistant response")
+      if (textOnly) expect(result.info.error?.name).toBe("StructuredOutputError")
+      else expect(result.info.structured).toEqual({ answer: 4 })
+    }),
+  )
+}
+
 for (const enableGoalTools of [false, true]) {
   const suite = testEffect(makeHttp({ enableGoalTools }))
   suite.instance(`goal and image guidance follow the wire tools (goal tools: ${enableGoalTools})`, () =>
@@ -3993,6 +4052,82 @@ it.instance("n-gram repetition stops the turn with a single request and a persis
   }),
 )
 
+function parallelReads(model: string, paths: string[]) {
+  const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
+    id: "parallel-fixture",
+    object: "chat.completion.chunk",
+    created: 0,
+    model,
+    choices: [{ index: 0, delta, finish_reason }],
+  })
+  return raw({
+    chunks: [
+      chunk({ role: "assistant" }),
+      chunk({
+        tool_calls: paths.map((filePath, index) => ({
+          index,
+          id: `parallel_${index}`,
+          type: "function",
+          function: { name: "read", arguments: JSON.stringify({ filePath }) },
+        })),
+      }),
+      chunk({}, "tool_calls"),
+    ],
+  })
+}
+
+it.instance("deepseek-flash runs independent reads together and returns each result by ID after a partial failure", () =>
+  Effect.gen(function* () {
+    const id = "deepseek-flash"
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      provider: {
+        deepseek: {
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: url, apiKey: "test-key" },
+          models: { [id]: { ...cfg.provider.test.models["test-model"], id, reasoning: true } },
+        },
+      },
+    }))
+    const paths = ["a.txt", "missing.txt", "c.txt"].map((file) => path.join(dir, file))
+    yield* writeText(paths[0], "alpha sentinel")
+    yield* writeText(paths[2], "charlie sentinel")
+
+    // Release the real reads only after all three calls have entered, independent of machine speed.
+    const { read } = yield* (yield* ToolRegistry.Service).named()
+    const execute = read.execute
+    const entered = new Set<string>()
+    const ready = yield* Deferred.make<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
+    read.execute = (args, ctx) =>
+      Effect.gen(function* () {
+        entered.add(args.filePath)
+        if (entered.size === paths.length) yield* Deferred.succeed(ready, undefined)
+        yield* awaitWithTimeout(Deferred.await(ready), "read calls did not overlap", "5 seconds").pipe(Effect.orDie)
+        return yield* execute(args, ctx)
+      })
+
+    const session = yield* (yield* Session.Service).create({ title: "DeepSeek parallel reads" })
+    yield* llm.push(parallelReads(id, paths))
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: session.id,
+      agent: "build",
+      model: { providerID: ProviderID.make("deepseek"), modelID: ModelID.make(id) },
+      parts: [{ type: "text", text: "Read all three files." }],
+    })
+    expect(entered).toEqual(new Set(paths))
+    const requests = yield* llm.inputs
+    expect(requests.map((request) => request.model)).toEqual([id, id])
+    const messages = requests[1].messages as { role: string; tool_call_id?: string; content: string }[]
+    const results = messages.filter((message) => message.role === "tool")
+    expect(results).toHaveLength(3)
+    const byID = new Map(results.map((message) => [message.tool_call_id, message.content]))
+    expect(byID.get("parallel_0")).toContain("alpha sentinel")
+    expect(byID.get("parallel_1")).toContain("File not found")
+    expect(byID.get("parallel_2")).toContain("charlie sentinel")
+  }),
+)
+
 it.instance("repeated tool failures in one parallel batch do not trigger another model request", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -4003,30 +4138,8 @@ it.instance("repeated tool failures in one parallel batch do not trigger another
       title: "Parallel failure budget",
       permission: [{ permission: "*", pattern: "*", action: "allow" }],
     })
-    const missing = { filePath: path.join(directory, "missing.txt") }
-    const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
-      id: "parallel-fixture",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "test-model",
-      choices: [{ index: 0, delta, finish_reason }],
-    })
-    yield* llm.push(
-      raw({
-        chunks: [
-          chunk({ role: "assistant" }),
-          chunk({
-            tool_calls: Array.from({ length: 3 }, (_, index) => ({
-              index,
-              id: `parallel_${index}`,
-              type: "function",
-              function: { name: "read", arguments: JSON.stringify(missing) },
-            })),
-          }),
-          chunk({}, "tool_calls"),
-        ],
-      }),
-    )
+    const missing = path.join(directory, "missing.txt")
+    yield* llm.push(parallelReads("test-model", [missing, missing, missing]))
     yield* llm.text("must not consume a follow-up request")
     const result = yield* prompt.prompt({
       sessionID: chat.id,

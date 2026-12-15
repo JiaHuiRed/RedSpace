@@ -234,48 +234,65 @@ describe("structured-output.createStructuredOutputTool", () => {
     expect(result.metadata.valid).toBe(true)
   })
 
-  test("AI SDK validates schema before execute - missing required field", async () => {
-    // Note: The AI SDK validates the input against the schema BEFORE calling execute()
-    // So invalid inputs never reach the tool's execute function
-    // This test documents the expected schema behavior
-    const tool = SessionPrompt.createStructuredOutputTool({
-      schema: {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-          age: { type: "number" },
-        },
-        required: ["name", "age"],
-      },
-      onSuccess: () => {},
+  const call = { toolCallId: "test-call-id", messages: [], context: {} }
+  const answerSchema = {
+    type: "object",
+    properties: { answer: { type: "number" } },
+    required: ["answer"],
+    additionalProperties: false,
+  }
+
+  for (const [reason, args] of [
+    ["missing required field", {}],
+    ["wrong field type", { answer: "4" }],
+    ["unexpected field", { answer: 4, extra: true }],
+  ] as const) {
+    test(`execute rejects ${reason} before capture and allows a corrected call`, async () => {
+      const captured: unknown[] = []
+      const tool = SessionPrompt.createStructuredOutputTool({
+        schema: answerSchema,
+        onSuccess: (value) => captured.push(value),
+      })
+
+      await expect(tool.execute!(args, call)).rejects.toThrow("StructuredOutput validation failed")
+      expect(captured).toEqual([])
+      await tool.execute!({ answer: 4 }, call)
+      expect(captured).toEqual([{ answer: 4 }])
     })
+  }
 
-    // The schema requires both 'name' and 'age'
-    expect(tool.inputSchema).toBeDefined()
-    const inputSchema = tool.inputSchema as any
-    expect(inputSchema.jsonSchema?.required).toContain("name")
-    expect(inputSchema.jsonSchema?.required).toContain("age")
-  })
-
-  test("AI SDK validates schema types before execute - wrong type", async () => {
-    // Note: The AI SDK validates the input against the schema BEFORE calling execute()
-    // So invalid inputs never reach the tool's execute function
-    // This test documents the expected schema behavior
-    const tool = SessionPrompt.createStructuredOutputTool({
-      schema: {
-        type: "object",
-        properties: {
-          count: { type: "number" },
-        },
-        required: ["count"],
-      },
-      onSuccess: () => {},
+  for (const [reason, schema] of [
+    ["async validation", { ...answerSchema, $async: true }],
+    ["unresolved reference", { $ref: "#/definitions/missing" }],
+    ["built-in schema ID collision", { ...answerSchema, $id: "http://json-schema.org/draft-07/schema#" }],
+  ] as const) {
+    test(`execute rejects ${reason} without capturing invalid output`, async () => {
+      const captured: unknown[] = []
+      const tool = SessionPrompt.createStructuredOutputTool({
+        schema,
+        onSuccess: (value) => captured.push(value),
+      })
+      await expect(tool.execute!({ answer: "4" }, call)).rejects.toThrow("StructuredOutput")
+      expect(captured).toEqual([])
     })
+  }
 
-    // The schema defines 'count' as a number
-    expect(tool.inputSchema).toBeDefined()
-    const inputSchema = tool.inputSchema as any
-    expect(inputSchema.jsonSchema?.properties?.count?.type).toBe("number")
+  test("execute resolves local references and keeps schemas with the same ID isolated", async () => {
+    const captured: unknown[] = []
+    for (const type of ["string", "number"]) {
+      const tool = SessionPrompt.createStructuredOutputTool({
+        schema: {
+          ...answerSchema,
+          $id: "https://example.test/answer",
+          properties: { answer: { $ref: "#/definitions/value" } },
+          definitions: { value: { type } },
+        },
+        onSuccess: (value) => captured.push(value),
+      })
+      if (type === "number") await expect(tool.execute!({ answer: "4" }, call)).rejects.toThrow("validation failed")
+      await tool.execute!({ answer: type === "number" ? 4 : "4" }, call)
+    }
+    expect(captured).toEqual([{ answer: "4" }, { answer: 4 }])
   })
 
   test("execute handles nested objects", async () => {
@@ -301,7 +318,6 @@ describe("structured-output.createStructuredOutputTool", () => {
       },
     })
 
-    // Valid nested object - AI SDK validates before calling execute()
     const validResult = await tool.execute!(
       { user: { name: "John", email: "john@test.com" } },
       {
@@ -341,7 +357,6 @@ describe("structured-output.createStructuredOutputTool", () => {
       },
     })
 
-    // Valid array - AI SDK validates before calling execute()
     const validResult = await tool.execute!(
       { tags: ["a", "b", "c"] },
       {

@@ -79,10 +79,10 @@ function completePng(bytes: Uint8Array) {
 // JPEG：SOI 开始、EOI 结束，头部段长度都在界内，且必须见到 SOF 与 SOS。
 // SOS 之后的熵编码数据不再解析（要正确处理 0xFF00 填充与 RST）；EOI 在末尾已经兜住了截断。
 // 同一次 marker walk 同时给出完整性结论与 SOF 尺寸，避免维护两套同形解析。
-function jpegInfo(bytes: Uint8Array) {
+function jpegInfo(bytes: Uint8Array, headerOnly = false) {
   if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return
   const last = bytes.byteLength - 1
-  if (bytes[last - 1] !== 0xff || bytes[last] !== 0xd9) return
+  if (!headerOnly && (bytes[last - 1] !== 0xff || bytes[last] !== 0xd9)) return
   let offset = 2
   let frame = false
   let size: { width: number; height: number } | undefined
@@ -109,6 +109,7 @@ function jpegInfo(bytes: Uint8Array) {
         const height = (bytes[offset + 5] << 8) | bytes[offset + 6]
         const width = (bytes[offset + 7] << 8) | bytes[offset + 8]
         size = { width, height }
+        if (headerOnly) return size
       }
     }
     offset += 2 + length
@@ -168,10 +169,22 @@ function jpegDimensions(bytes: Uint8Array) {
   return info && info.width && info.height ? info : undefined
 }
 
+// 供预算估算使用的有界前缀，不用于文件校验。完整性检查仍须经过 completeImageMime。
+export function imageHeaderSize(bytes: Uint8Array) {
+  const format = sniffAttachmentMime(bytes, "")
+  if (format === "image/png") return pngDimensions(bytes)
+  if (format === "image/jpeg") return jpegInfo(bytes, true)
+  if (format === "image/webp") return webpDimensions(bytes, true)
+  if (format === "image/gif" && bytes.length >= 10) {
+    const header = dataView(bytes)
+    return { width: header.getUint16(6, true), height: header.getUint16(8, true) }
+  }
+}
+
 // WebP：VP8X 画布、VP8 有损帧头、VP8L 无损头都能给出真实像素数。静态 VP8X 的画布
 // 必须与实际帧一致，否则不认画布尺寸；带 ANIM/ANMF 或动画 flag 的文件只报告 animated，
 // 不把静态首帧当作整张图的验证依据。
-function webpDimensions(bytes: Uint8Array) {
+function webpDimensions(bytes: Uint8Array, headerOnly = false) {
   const view = dataView(bytes)
   let offset = 12
   let canvas: { width: number; height: number } | undefined
@@ -180,7 +193,7 @@ function webpDimensions(bytes: Uint8Array) {
   while (offset + 8 <= bytes.byteLength) {
     const size = view.getUint32(offset + 4, true)
     const start = offset + 8
-    if (start + size > bytes.byteLength) return
+    if (start + size > bytes.byteLength && (!headerOnly || start + 10 > bytes.byteLength)) return
     const type = ascii(bytes, offset, offset + 4)
     if (type === "VP8X" && size >= 10) {
       if (bytes[start] & 0x02) animated = true
@@ -200,6 +213,8 @@ function webpDimensions(bytes: Uint8Array) {
       const height = (bytes[start + 8] | (bytes[start + 9] << 8)) & 0x3fff
       if (width && height) frame = { width, height }
     }
+    if (headerOnly && canvas) return { ...canvas, animated }
+    if (headerOnly && frame) return { ...frame, animated }
     offset = start + size + (size % 2)
   }
   if (animated) return { width: canvas?.width ?? 0, height: canvas?.height ?? 0, animated: true }

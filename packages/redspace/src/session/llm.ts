@@ -444,6 +444,18 @@ const live: Layer.Layer<
       )
       // Default runtime path: AI SDK owns provider execution and tool dispatch;
       // LLMAISDK.toLLMEvents below normalizes fullStream parts for the processor.
+      // DeepSeek Chat Completions rejects required tools in thinking mode (on by default).
+      // Keep StructuredOutput and the missing-result check in prompt.ts, and honor explicit opt-outs.
+      // https://api-docs.deepseek.com/api/create-chat-completion/ (tool_choice)
+      const toolChoice =
+        input.toolChoice === "required" &&
+        input.user.format?.type === "json_schema" &&
+        input.model.providerID === "deepseek" &&
+        input.model.api.npm === "@ai-sdk/openai-compatible" &&
+        providerOptions.thinking?.type !== "disabled" &&
+        URL.parse(item.options.baseURL || input.model.api.url)?.origin === "https://api.deepseek.com"
+          ? "auto"
+          : input.toolChoice
       // 260803 Red DeepSeek 截断续写：max_tokens 撞顶（finish_reason=length）时，
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
       const streamOnce = (msgs: ModelMessage[]) =>
@@ -495,7 +507,7 @@ const live: Layer.Layer<
           providerOptions: ProviderTransform.providerOptions(input.model, providerOptions),
           activeTools: Object.keys(prepared.tools).filter((x) => x !== LLMAISDK.INVALID_TOOL_CALL),
           tools: prepared.tools,
-          toolChoice: input.toolChoice,
+          toolChoice,
           maxOutputTokens: prepared.params.maxOutputTokens,
           abortSignal: input.abort,
           headers: prepared.headers,

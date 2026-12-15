@@ -364,13 +364,39 @@ describe("Truncate", () => {
         expect(
           ImageTokens.estimateToolResult({ text: result.output, attachments: result.attachments ?? [] }, model),
         ).toBeLessThanOrEqual(ImageTokens.TOOL_RESULT_TOKEN_BUDGET)
-        // 32 张装得下（32 × 416 ≤ 14000 − 400），文本被截，notice 自己也占预算
-        expect(result.attachments).toHaveLength(32)
+        // 模拟内容无可解析尺寸，每张按 Flash 上限与包壳计算。
+        expect(result.attachments).toHaveLength(12)
+        expect((yield* fsys.readDirectory(result.metadata.mediaPath!))).toHaveLength(20)
         expect(result.output).toContain("chars omitted")
         expect(result.output).toContain("Full output saved to:")
 
         const written = yield* fsys.readFileString(result.metadata.outputPath!)
         expect(written).toBe(text)
+      }),
+    )
+
+    it.live("saves images displaced by the recovery notice itself", () =>
+      Effect.gen(function* () {
+        const svc = yield* Truncate.Service
+        const fsys = yield* AppFileSystem.Service
+        const model = { providerID: "deepseek" }
+        const png = (width: number, height: number) => {
+          const bytes = Buffer.from("89504e470d0a1a0a0000000d494844520000000000000000", "hex")
+          bytes.writeUInt32BE(width, 16)
+          bytes.writeUInt32BE(height, 20)
+          return { mime: "image/png", url: "data:image/png;base64," + bytes.toString("base64") }
+        }
+        // 13,528 tokens before the notice. Reserving the long path displaces the last image.
+        const attachments = [...Array(13).fill(png(1920, 1080)), png(1024, 768)]
+        const output = "x".repeat(52_000)
+        expect(ImageTokens.fitToolResult({ text: output, attachments }, model).dropped).toHaveLength(0)
+        const result = yield* svc.result({ output, outputPath: "x".repeat(420), attachments }, { model })
+        expect(result.attachments).toHaveLength(13)
+        expect(result.metadata.mediaPath).toBeDefined()
+        expect(yield* fsys.readDirectory(result.metadata.mediaPath!)).toHaveLength(1)
+        expect(result.output).toContain("1 attachment(s) omitted")
+        expect(ImageTokens.estimateToolResult({ text: result.output, attachments: result.attachments }, model))
+          .toBeLessThanOrEqual(ImageTokens.TOOL_RESULT_TOKEN_BUDGET)
       }),
     )
 

@@ -432,7 +432,7 @@ export const layer = Layer.effect(
     }) {
       const msgs = yield* MessageV2.toModelMessagesEffect(input.messages, input.model)
       // 260828 cc：原来是 Token.estimate(JSON.stringify(msgs))，而图片在这里是内联
-      // data URL —— chars/4 把一张 400KB 的 JPEG 算成约 13 万 token（实际最多 384）。
+      // data URL —— chars/4 把一张 400KB 的 JPEG 算成约 13 万 token（Flash 4.1 单图上限 1024）。
       // select() 用这个数倒着累加各轮决定保留范围，于是一张图就让它所在轮及更早的
       // 全部被判出局。改为文本照旧 chars/4、图片按路由投影计价。见 image-tokens.ts。
       return estimateModelMessages(msgs, input.model)

@@ -208,8 +208,7 @@ export const layer = Layer.effect(
     // 调用方于是拿到未截断的原始结果，等于把预算整个作废。
     const spill = <A, E>(effect: Effect.Effect<A, E>) => effect.pipe(Effect.catchCause(() => Effect.succeed(undefined)))
 
-    const writeMedia = Effect.fn("Truncate.writeMedia")(function* (attachments: Attachment[]) {
-      const dir = path.join(TRUNCATION_DIR, `${ToolID.ascending()}_media`)
+    const writeMedia = Effect.fn("Truncate.writeMedia")(function* (dir: string, attachments: Attachment[]) {
       yield* Effect.forEach(attachments, (attachment, index) =>
         fs.writeWithDirs(path.join(dir, `${index + 1}${mediaExtension(attachment.mime)}`), attachmentBytes(attachment)),
       )
@@ -230,23 +229,22 @@ export const layer = Layer.effect(
       // A failed original write leaves only a preview. Retrying with that
       // preview would mislabel a partial file as the complete output.
       const outputPath = input.outputPath || (input.outputSaveFailed ? undefined : yield* spill(write(input.output)))
-      const mediaPath = fitted.dropped.length > 0 ? yield* spill(writeMedia(fitted.dropped)) : undefined
-
-      const saved = [
-        outputPath ? `Full output saved to: ${outputPath}` : "The full output could not be saved to disk.",
-        fitted.dropped.length > 0
-          ? `${fitted.dropped.length} attachment(s) omitted to fit the model-visible token budget${
-              mediaPath ? `; saved to: ${mediaPath}` : " and could not be saved"
-            }.`
-          : undefined,
-      ].filter((line): line is string => line !== undefined)
-
       const hint = recoveryHint(options.tool, agent)
-      const notice = `The tool call succeeded but the output was truncated to fit the model-visible token budget. ${saved.join(" ")}\n${hint}`
+      const saved = outputPath ? `Full output saved to: ${outputPath}` : "The full output could not be saved to disk."
+      const notice = (count: number, dir?: string) => {
+        const media = count
+          ? ` ${count} attachment(s) omitted to fit the model-visible token budget${dir ? `; saved to: ${dir}` : " and could not be saved"}.`
+          : ""
+        return `The tool call succeeded but the output was truncated to fit the model-visible token budget. ${saved}${media}\n${hint}`
+      }
 
-      // notice 本身也进模型上下文，带着它重新 fit 一遍，别让提示把总账顶过线
-      const final = ImageTokens.fitToolResult({ text: input.output, attachments }, model, { notice })
-      const output = `${final.text}\n\n${notice}`
+      // 恢复提示本身也可能挤掉附件。先预留路径和最大位数，再按最终被截掉的尾部写盘。
+      const fit = (message: string) => ImageTokens.fitToolResult({ text: input.output, attachments }, model, { notice: message })
+      const preview = fitted.dropped.length ? fitted : fit(notice(0))
+      const dir = preview.dropped.length ? path.join(TRUNCATION_DIR, `${ToolID.ascending()}_media`) : undefined
+      const final = dir ? fit(notice(attachments.length, dir)) : preview
+      const mediaPath = dir ? yield* spill(writeMedia(dir, final.dropped)) : undefined
+      const output = `${final.text}\n\n${notice(final.dropped.length, mediaPath)}`
       // 260930 Red 审计按最终预览（含恢复提示）计价，不把启发式文本节省量冒充实际计费 token。
       // 决策：docs/notes/implemented/feature/2026-09-30-tool-output-fitting-audit.md
       // 260930 Red audit 只归持久日志所有，不作为工具 metadata 契约向上游传递。

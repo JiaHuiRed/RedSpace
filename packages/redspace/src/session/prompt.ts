@@ -30,6 +30,7 @@ import { ARCHIVE_MIMES } from "@/provider/transform"
 import { ModelID, ProviderID } from "../provider/schema"
 import { type Tool as AITool, tool, jsonSchema, type ModelMessage } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv"
 import { SessionCompaction } from "./compaction"
 import { Bus } from "../bus"
 import { SystemPrompt } from "./system"
@@ -2696,6 +2697,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               sessionID,
               providerID: model.providerID,
               modelID: model.id,
+              api: model.api,
               system,
               toolCosts: prefix.toolCosts,
               messages,
@@ -3366,12 +3368,26 @@ export function createStructuredOutputTool(input: {
 }): AITool {
   // Remove $schema property if present (not needed for tool input)
   const { $schema: _, ...toolSchema } = input.schema
+  let validate: ReturnType<AjvJsonSchemaValidator["getValidator"]> | undefined
 
   return tool({
     description: STRUCTURED_OUTPUT_DESCRIPTION,
     inputSchema: jsonSchema(toolSchema as JSONSchema7),
     async execute(args) {
-      // AI SDK validates args against inputSchema before calling execute()
+      // jsonSchema() only advertises the schema. Validate at capture for every runtime.
+      // The SDK's synchronous validator would treat an async validator's Promise as success.
+      if (toolSchema.$async) throw new Error("StructuredOutput does not support asynchronous schemas")
+      if (!validate) {
+        // Keep each tool's IDs private. Wrap named schemas to bypass the SDK's lookup by
+        // $id (which can match a built-in schema) while preserving the base for local refs.
+        try {
+          validate = new AjvJsonSchemaValidator().getValidator(toolSchema.$id ? { allOf: [toolSchema] } : toolSchema)
+        } catch {
+          throw new Error("StructuredOutput received an invalid or unsupported JSON schema")
+        }
+      }
+      const result = validate(args)
+      if (!result.valid) throw new Error(`StructuredOutput validation failed: ${result.errorMessage.slice(0, 256)}`)
       input.onSuccess(args)
       return {
         output: "Structured output captured successfully.",

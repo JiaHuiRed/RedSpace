@@ -81,7 +81,7 @@ export const GrepTool = Tool.define(
             budget: SEARCH_BUDGET,
             signal: ctx.abort,
           })
-          const incomplete = result.oversized || result.byteLimit
+          const incomplete = result.partial || result.oversized || result.byteLimit
           if (!result.items.length && !incomplete) return empty
 
           const resolvedPaths = new Map<string, string>()
@@ -127,6 +127,7 @@ export const GrepTool = Tool.define(
           const total = matches.length
           const found = result.capped || incomplete ? `${total}+` : `${total}`
           const output = [
+            ...(result.partial ? ["Incomplete search. Some paths were inaccessible."] : []),
             total
               ? `Found ${found} matches${truncated ? ` (showing first ${limit})` : ""}`
               : "No complete matches to display.",
@@ -169,10 +170,6 @@ export const GrepTool = Tool.define(
               "",
               `(Search output exceeded ${SEARCH_BUDGET.totalBytes / 1024 / 1024} MiB. Narrow the path or pattern to see more.)`,
             )
-          }
-          if (result.partial) {
-            output.push("")
-            output.push("(Some paths were inaccessible and skipped)")
           }
 
           return {

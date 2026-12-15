@@ -1,35 +1,54 @@
-// 260828 cc：图片在上下文估算里按什么计价。
-//
-// 病灶：SessionCompaction.estimate 是 `Token.estimate(JSON.stringify(modelMessages))`，
-// 而 toModelMessages 把图片拼成内联 data URL（message-v2.ts 的 file part）。chars/4
-// 于是把一张 400KB 的 JPEG 算成约 13 万 token —— 它在 DeepSeek 上实际最多 384。
-//
-// 触发线没被这个数带偏（level() 取 provider usage，锚是对的），但 select() 用它算
-// 保留哪些轮次：倒着累加各轮 size 直到超预算，一张图必然让那一轮超，splitTurn 也切
-// 不出能装下的片，结果图片所在轮及更早的全部被判出局。
-//
-// 形态取自 deepseek-harness 的 route-priced image request pressure：**usage 仍是完成
-// 请求的锚，路由投影只给增量定价**。这里只做增量那一半。
 import { Token, CHARS_PER_TOKEN } from "@/util/token"
+import { imageHeaderSize } from "@/util/media"
 
-// DeepSeek 官方 v4 视觉计算器的上限（14px patch、3:1 下采样、384 token 封顶）。
-//
-// 取上限而不按尺寸精算：FilePart 不带宽高，要拿到得解码；而本仓在 image.ts 里已经
-// 把图归一化到 ≤2000×2000，那个尺寸下投影本来就顶到封顶附近。方向是保守的——只会
-// 高估不会低估，最大误差 384，对照现状的约 13 万。
-const DEEPSEEK_IMAGE_TOKENS = 384
+type Route = { providerID: string; id?: string; modelID?: string; api?: { id: string } }
+type Size = { width: number; height: number }
+const DEFAULT_IMAGE_TOKENS = 384
+const FLASH_LIMIT = 1024
 
-// 其它供应商的视觉投影各不相同（tile 数、detail 档位、预处理都不一样），没有实测
-// 就不编数字。**默认值现在刻意等于 deepseek 那条**，所以即使 providerID 的键写错
-// 也不会静默改变行为；等真要按供应商分档时，加的那个键必须先对着实际 provider 列表
-// 验过（见 memory 里 DCP 触发线键写错静默回落那次）。
-const IMAGE_TOKENS_BY_PROVIDER: Record<string, number> = {
-  deepseek: DEEPSEEK_IMAGE_TOKENS,
+// 仅解码至多 6 KiB 文件头，不展开像素、不取远端 URL。超长 EXIF 等读不到尺寸时按上限估。
+function sentSize(value: string): Size | undefined {
+  if (/^https?:/i.test(value)) return
+  const start = value.startsWith("data:") ? value.slice(0, 128).indexOf(",") + 1 : 0
+  const size = imageHeaderSize(Buffer.from(value.slice(start, start + 8192), "base64"))
+  if (!size || size.width <= 0 || size.height <= 0 || size.width > 8192 || size.height > 8192) return
+  return size
 }
-const CONSERVATIVE_DEFAULT = DEEPSEEK_IMAGE_TOKENS
 
-export function imageRequestTokens(model: { providerID: string }): number {
-  return IMAGE_TOKENS_BY_PROVIDER[model.providerID] ?? CONSERVATIVE_DEFAULT
+// DeepSeek V4.1 官方图像计算器（https://api-docs.deepseek.com/zh-cn/guides/vision/）。
+// 欠采样的小图先放大，14px 的 patch 每轴三合一。每行一个分隔符，整图再加两个标记。
+// 超预算时解 rows * (columns + 1) <= 1022，保持宽高比，再对投影后的尺寸迭代到稳定。
+function flashTokens(size: Size) {
+  let { width, height } = size
+  for (let pass = 0; pass < 10; pass++) {
+    const scale = Math.max(1, Math.sqrt(544 ** 2 / (width * height)))
+    const w = Math.floor(width * scale)
+    const h = Math.floor(height * scale)
+    const tokens = Math.ceil(h / 42) * (Math.ceil(w / 42) + 1) + 2
+    if (tokens <= FLASH_LIMIT) {
+      const paddedWidth = Math.ceil(w / 14) * 14
+      const paddedHeight = Math.ceil(h / 14) * 14
+      if (scale === 1 || (paddedWidth === width && paddedHeight === height)) return tokens
+      width = paddedWidth
+      height = paddedHeight
+      continue
+    }
+    const ratio = h / w
+    const cols = Math.sqrt((FLASH_LIMIT - 2) / ratio + 0.25) - 0.5
+    const rows = cols * ratio
+    if (cols < 1 || rows < 1) return FLASH_LIMIT
+    const fit = Math.min((Math.floor(cols) * 42) / w, (Math.floor(rows) * 42) / h)
+    width = Math.floor((w * fit) / 14) * 14
+    height = Math.floor((h * fit) / 14) * 14
+  }
+  return FLASH_LIMIT
+}
+
+export function imageRequestTokens(model: Route, size?: Size) {
+  const id = model.api?.id ?? model.modelID ?? model.id
+  const flash = id ? /(?:^|\/)deepseek-(?:v4(?:\.1)?-)?flash(?:-|$)/i.test(id) : model.providerID === "deepseek"
+  if (!flash) return DEFAULT_IMAGE_TOKENS
+  return size ? flashTokens(size) : FLASH_LIMIT
 }
 
 // 内联载荷被换成一个短占位再计长度。留一点长度是因为 file part 的其余字段
@@ -37,15 +56,16 @@ export function imageRequestTokens(model: { providerID: string }): number {
 const PLACEHOLDER = "data:image/*;base64,<image>"
 
 function isImagePayload(container: unknown, key: string, value: string): boolean {
+  const record = container as Record<string, unknown> | undefined
+  if (key === "image" && record?.type === "image") return true
   if (key !== "url" && key !== "data") return false
   if (value.startsWith("data:image/")) return true
-  const record = container as Record<string, unknown> | undefined
   const mediaType = record?.["mediaType"] ?? record?.["mime"]
   return typeof mediaType === "string" && mediaType.startsWith("image/")
 }
 
 /**
- * 数出一段模型消息里的**路由无关事实**：文本 token 数（chars/4）与图片张数。
+ * 数出一段模型消息里的**路由无关事实**：文本 token 数（chars/4）与各图发送尺寸。
  *
  * 内联载荷在计长度前换成占位串；远程图片 URL 原样保留（它本来就只占自己那点长度），
  * 但**同样计入一张图**——否则就成了反方向的失真：上游正是因为把图按结构 JSON 算成
@@ -54,24 +74,43 @@ function isImagePayload(container: unknown, key: string, value: string): boolean
  * 之所以把"事实"和"定价"分开：调用方可以按对象引用缓存事实，等到真正要出数时再按
  * **当前路由**定价。缓存里存价钱的话，换模型之后留下的是上一条路由的价。
  */
-export function countModelMessageContent(value: unknown): { text: number; images: number } {
-  let images = 0
+export function countModelMessageContent(value: unknown) {
+  const images: (Size | undefined)[] = []
   const text = JSON.stringify(value, function (this: unknown, key: string, item: unknown) {
-    if (typeof item !== "string") return item
+    if (typeof item !== "string") {
+      // SDK v7 puts a URL object under data. Only the parent file part carries mediaType.
+      // Inline data URLs are handled once below, when JSON visits the nested url string.
+      if (
+        key === "data" &&
+        item &&
+        typeof item === "object" &&
+        "type" in item &&
+        item.type === "url" &&
+        "url" in item &&
+        (item.url instanceof URL || typeof item.url === "string") &&
+        /^https?:/i.test(String(item.url)) &&
+        isImagePayload(this, key, "")
+      )
+        images.push(undefined)
+      return item
+    }
     if (!isImagePayload(this, key, item)) return item
-    images++
+    images.push(sentSize(item))
     // 远程 URL 原样留着；内联载荷换占位 —— 既包括 `data:image/...;base64,` 这种完整
     // data URL，也包括 { mediaType, data } 形态下的裸 base64。
-    const remote = item.startsWith("http://") || item.startsWith("https://")
+    const remote = /^https?:/i.test(item)
     return remote ? item : PLACEHOLDER
   })
   return { text: Token.estimate(text ?? ""), images }
 }
 
 /** 按路由给模型消息估算 token：文本照旧 chars/4，图片按路由投影计价。 */
-export function estimateModelMessages(messages: unknown, model: { providerID: string }): number {
-  const facts = countModelMessageContent(messages)
-  return facts.text + facts.images * imageRequestTokens(model)
+export function priceContent(facts: ReturnType<typeof countModelMessageContent>, model: Route) {
+  return facts.images.reduce((total, size) => total + imageRequestTokens(model, size), facts.text)
+}
+
+export function estimateModelMessages(messages: unknown, model: Route): number {
+  return priceContent(countModelMessageContent(messages), model)
 }
 
 /* --------------------------------------------------------------------------
@@ -171,8 +210,9 @@ const MARKER_RESERVE = 120
  * 260923 Red **非图片媒体（PDF）刻意计 0**：真实开销按页计、从字节推不出来。按
  * base64/4 计的话 5MB 就是约 1.7M token，会把每一个合法 PDF 都判出局。
  */
-export function attachmentRequestTokens(mime: string, model: { providerID: string }): number {
-  return mime.startsWith("image/") ? imageRequestTokens(model) + ATTACHMENT_ENVELOPE_TOKENS : 0
+export function attachmentRequestTokens(mime: string, model: Route, url?: string): number {
+  if (!mime.startsWith("image/")) return 0
+  return imageRequestTokens(model, url ? sentSize(url) : undefined) + ATTACHMENT_ENVELOPE_TOKENS
 }
 
 function attachmentPayloadBytes(url: string) {
@@ -222,7 +262,7 @@ export interface FittedToolResult<T> {
  */
 export function fitToolResult<T extends { mime: string; url: string }>(
   input: { text: string; attachments?: T[] },
-  model: { providerID: string },
+  model: Route,
   options?: { notice?: string },
 ): FittedToolResult<T> {
   const allAttachments = input.attachments ?? []
@@ -233,8 +273,8 @@ export function fitToolResult<T extends { mime: string; url: string }>(
     attachments.push(attachment)
   }
   const hardLimitTruncated = attachments.length < allAttachments.length
-  const price = (item: T) => attachmentRequestTokens(item.mime, model)
-  const total = attachments.reduce((sum, item) => sum + price(item), 0)
+  const prices = attachments.map((item) => attachmentRequestTokens(item.mime, model, item.url))
+  const total = prices.reduce((sum, price) => sum + price, 0)
   if (!hardLimitTruncated && Token.estimate(input.text) + total <= TOOL_RESULT_TOKEN_BUDGET)
     return { text: input.text, attachments, dropped: [], truncated: false }
 
@@ -242,10 +282,10 @@ export function fitToolResult<T extends { mime: string; url: string }>(
   const ceiling = budget - TEXT_FLOOR
   const kept: T[] = []
   let spent = 0
-  for (const item of attachments) {
-    if (spent + price(item) > ceiling) break
-    kept.push(item)
-    spent += price(item)
+  for (const [index, price] of prices.entries()) {
+    if (spent + price > ceiling) break
+    kept.push(attachments[index]!)
+    spent += price
   }
   return {
     text: truncateToTokens(input.text, budget - spent),
@@ -257,12 +297,15 @@ export function fitToolResult<T extends { mime: string; url: string }>(
 
 /** 按与 fitToolResult 相同的口径估价一条工具结果（文本 + 附件），供测试与断言使用。 */
 export function estimateToolResult(
-  input: { text: string; attachments?: Array<{ mime: string }> },
-  model: { providerID: string },
+  input: { text: string; attachments?: Array<{ mime: string; url?: string }> },
+  model: Route,
 ): number {
   return (
     Token.estimate(input.text) +
-    (input.attachments ?? []).reduce((sum, attachment) => sum + attachmentRequestTokens(attachment.mime, model), 0)
+    (input.attachments ?? []).reduce(
+      (sum, attachment) => sum + attachmentRequestTokens(attachment.mime, model, attachment.url),
+      0,
+    )
   )
 }
 

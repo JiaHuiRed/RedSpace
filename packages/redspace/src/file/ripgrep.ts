@@ -254,7 +254,7 @@ function filesArgs(input: FilesInput) {
 }
 
 function searchArgs(input: SearchInput) {
-  const args = ["--no-config", "--json", "--hidden", "--glob=!.git/*", "--no-messages"]
+  const args = ["--no-config", "--json", "--hidden", "--glob=!.git/*"]
   if (input.follow) args.push("--follow")
   if (input.glob) {
     for (const glob of input.glob) args.push(`--glob=${glob}`)
@@ -452,7 +452,10 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                 })
               : Stream.decodeText(handle.stdout).pipe(Stream.splitLines)
 
-            const [items, stderr, code] = yield* Effect.all(
+            // Keep the first diagnostic for an invalid pattern or inaccessible path.
+            // Drain the rest so a large number of path errors cannot block rg.
+            const diagnostics = Buffer.alloc(4096)
+            const [items, stderrBytes, code] = yield* Effect.all(
               [
                 lines.pipe(
                   Stream.filter((line) => {
@@ -474,19 +477,24 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                   Stream.runCollect,
                   Effect.map((chunk) => [...chunk]),
                 ),
-                Stream.mkString(Stream.decodeText(handle.stderr)),
+                Stream.runFold(handle.stderr, () => 0, (used, chunk) => {
+                  if (used < diagnostics.length) diagnostics.set(chunk.subarray(0, diagnostics.length - used), used)
+                  return used + chunk.length
+                }),
                 handle.exitCode,
               ],
               { concurrency: "unbounded" },
             )
 
-            if (code !== 0 && code !== 1 && code !== 2) {
-              return yield* Effect.fail(error(stderr, code))
+            // Exit 2 can accompany usable matches. A budget can also hide every match.
+            const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
+            if (code !== 0 && code !== 1 && !partial) {
+              return yield* Effect.fail(error(diagnostics.toString("utf8", 0, stderrBytes), code))
             }
 
             return {
               items: code === 1 ? [] : items,
-              partial: code === 2,
+              partial,
               capped,
               ...(oversized ? { oversized } : {}),
               ...(byteLimit ? { byteLimit } : {}),

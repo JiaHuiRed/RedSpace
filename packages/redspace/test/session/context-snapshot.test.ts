@@ -147,9 +147,15 @@ describe("context-snapshot 图片计价", () => {
   })
 
   test("一张图不再按 base64 长度计入 messages", () => {
-    const info = record({ ...base, messages: [imageMessage(200 * 1024)] })
-    expect(info.messages.tokens).toBeLessThan(1000)
-    expect(info.messages.tokens).toBeGreaterThanOrEqual(384)
+    const messages = [imageMessage(200 * 1024)]
+    const info = record({ ...base, modelID: "deepseek-flash", messages })
+    expect(info.messages.tokens).toBeLessThan(1100)
+    expect(info.messages.tokens).toBeGreaterThanOrEqual(1024)
+    const other = record({ ...base, providerID: "other", modelID: "hy4Flash", messages })
+    expect(info.messages.tokens - other.messages.tokens).toBe(1024 - 384)
+    const alias = record({ ...base, modelID: "main-code", api: { id: "deepseek-v4.1-flash" }, messages })
+    expect(alias.modelID).toBe("main-code")
+    expect(alias.messages.tokens).toBe(info.messages.tokens)
   })
 
   test("图片载荷变大不改变记账", () => {
