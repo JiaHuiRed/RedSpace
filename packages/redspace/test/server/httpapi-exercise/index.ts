@@ -1502,6 +1502,24 @@ const scenarios: Scenario[] = [
       )
     }),
   http.protected
+    .get("/session/{sessionID}/recovery", "session.recovery")
+    .seeded((ctx) => ctx.session({ title: "No interrupted task" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/recovery", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => check(isRecord(body) && !body.pending, "idle session has no recovery")),
+  http.protected
+    .post("/session/{sessionID}/recovery", "session.decideRecovery")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "Stale recovery decision" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/recovery", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { version: "stale", action: "resume" },
+    }))
+    .json(200, (body) => check(body === "stale", "missing recovery must reject resume")),
+  http.protected
     .get("/session/{sessionID}/todo", "session.todo")
     .seeded((ctx) =>
       Effect.gen(function* () {

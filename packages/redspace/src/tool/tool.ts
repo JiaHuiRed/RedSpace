@@ -78,6 +78,7 @@ export type Context<M extends Metadata = Metadata> = {
   sessionID: SessionID
   messageID: MessageID
   agent: string
+  checkpoint?: import("../session/recovery").Call
   abort: AbortSignal
   callID?: string
   extra?: { [key: string]: unknown }
@@ -99,6 +100,7 @@ export interface Def<
   M extends Metadata = Metadata,
 > {
   id: string
+  builtinExecution?: "write" | "read"
   description: string
   parameters: Parameters
   jsonSchema?: JSONSchema7

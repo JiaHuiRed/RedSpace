@@ -5,7 +5,8 @@
 
 import * as path from "path"
 import { Effect, Schema } from "effect"
-import { createKeyedLock } from "@/util/keyed-lock"
+import { withFileLock } from "./file-lock"
+export { fileLockCount } from "./file-lock"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
 import { createTwoFilesPatch, diffLines } from "diff"
@@ -34,15 +35,6 @@ function detectLineEnding(text: string): "\n" | "\r\n" {
 function convertToLineEnding(text: string, ending: "\n" | "\r\n"): string {
   if (ending === "\n") return text
   return text.replaceAll("\n", "\r\n")
-}
-
-const fileLocks = createKeyedLock<string>()
-
-// 测试用：断言编辑结束后锁表回收干净
-export const fileLockCount = fileLocks.size
-
-function withFileLock<A, E, R>(filePath: string, effect: Effect.Effect<A, E, R>) {
-  return fileLocks.withLock(AppFileSystem.resolve(filePath))(effect)
 }
 
 export const Parameters = Schema.Struct({

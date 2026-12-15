@@ -8573,6 +8573,93 @@ export type SessionChildrenResponses = {
 
 export type SessionChildrenResponse = SessionChildrenResponses[keyof SessionChildrenResponses]
 
+export type SessionRecoveryData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/recovery"
+}
+
+export type SessionRecoveryErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionRecoveryError = SessionRecoveryErrors[keyof SessionRecoveryErrors]
+
+export type SessionRecoveryResponses = {
+  /**
+   * Interrupted local Code task, if any
+   */
+  200: {
+    pending?: {
+      version: string
+      step: number
+      updated: number
+      completed: number
+      uncertain: number
+      planned: number
+      failed: number
+      items: Array<{
+        tool: string
+        messageID: string
+        state: "planned" | "uncertain" | "completed" | "blocked" | "failed" | "verified"
+        path?: string
+      }>
+    }
+  }
+}
+
+export type SessionRecoveryResponse = SessionRecoveryResponses[keyof SessionRecoveryResponses]
+
+export type SessionDecideRecoveryData = {
+  body?: {
+    version: string
+    action: "resume" | "end"
+  }
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/recovery"
+}
+
+export type SessionDecideRecoveryErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionDecideRecoveryError = SessionDecideRecoveryErrors[keyof SessionDecideRecoveryErrors]
+
+export type SessionDecideRecoveryResponses = {
+  /**
+   * Decision outcome
+   */
+  200: "resuming" | "ended" | "unverified" | "changed" | "stale"
+}
+
+export type SessionDecideRecoveryResponse = SessionDecideRecoveryResponses[keyof SessionDecideRecoveryResponses]
+
 export type SessionTodoData = {
   body?: never
   path: {

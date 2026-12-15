@@ -113,6 +113,7 @@ import {
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
 import { sessionStarters } from "./session-starters"
+import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
 
 export type SessionReaderProps = {
@@ -2750,6 +2751,9 @@ export function SessionReader(props: SessionReaderProps) {
           interrupting={interrupting()}
           stopTarget={primaryStop() ? stopTarget() : undefined}
         />
+      </Show>
+      <Show when={props.mode === "code" && liveSessionID && !latestSession()?.parentID && !archived() && !running() && feed.status === "ready"}>
+        <SessionRecovery client={props.client} directory={props.directory} sessionID={liveSessionID!} onJump={jumpToRow} />
       </Show>
       <div class="session-reader-compose-shell">
         <div class="session-reader-compose-tools" data-slot="session-delivery">

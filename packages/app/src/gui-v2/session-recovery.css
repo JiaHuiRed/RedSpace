@@ -1,0 +1,42 @@
+.session-recovery {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: min(100%, var(--session-reader-compose-width, 100%));
+  max-height: min(32vh, 340px);
+  overflow: auto;
+  padding: 10px 14px;
+  margin-block: 6px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  font-size: var(--v2-type-ui);
+  overflow-wrap: anywhere;
+}
+
+.session-recovery > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.session-recovery > div:last-child {
+  margin-top: 6px;
+}
+
+.session-recovery ul {
+  padding: 0;
+  margin-block: 6px;
+  list-style: none;
+}
+
+.session-recovery li button {
+  text-align: start;
+  color: inherit;
+  cursor: pointer;
+}
+
+.session-recovery li button:hover {
+  text-decoration: underline;
+}

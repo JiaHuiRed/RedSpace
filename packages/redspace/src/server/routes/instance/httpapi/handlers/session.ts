@@ -1,3 +1,5 @@
+import { Agent } from "@/agent/agent"
+import * as path from "node:path"
 import * as WebQaPreview from "@/session/webqa-preview"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import { Auth } from "@/auth"
@@ -28,6 +30,7 @@ import { Todo } from "@/session/todo"
 import * as SessionOutline from "@/session/outline"
 import * as SessionUsage from "@/session/usage"
 import { MessageID, PartID, SessionID } from "@/session/schema"
+import * as Recovery from "@/session/recovery"
 import { InstanceState } from "@/effect/instance-state"
 import { sniffAttachmentMime } from "@/util/media"
 import { NamedError } from "@redcode-ai/core/util/error"
@@ -184,6 +187,54 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       return yield* session.children(ctx.params.sessionID)
     })
+
+    const recoveryAccess = Effect.fnUntraced(function* (id: SessionID) {
+      const existing = yield* requireSession(id)
+      const instance = yield* InstanceState.context
+      const workspace = yield* InstanceState.workspaceID
+      if (
+        existing.projectID !== instance.project.id ||
+        existing.workspaceID !== workspace ||
+        existing.directory !== instance.directory
+      ) return yield* notFound("Session not found")
+      return { existing, instance }
+    })
+
+    const recovery = Effect.fn("SessionHttpApi.recovery")(function* ({ params }: { params: { sessionID: SessionID } }) {
+      yield* recoveryAccess(params.sessionID)
+      if (yield* runState.isBusy(params.sessionID)) return {}
+      const pending = Recovery.view(params.sessionID)
+      return pending ? { pending } : {}
+    })
+
+    const decideRecovery = Effect.fn("SessionHttpApi.decideRecovery")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: typeof Recovery.Decision.Type
+    }) {
+      const id = ctx.params.sessionID
+      const { existing, instance } = yield* recoveryAccess(id)
+      if (yield* runState.isBusy(id)) return "stale" as const
+      let canRead = (_file: string) => false
+      if (ctx.payload.action === "resume") {
+        const user = Recovery.source(id, ctx.payload.version)
+        if (!user) return "stale" as const
+        const agent = yield* (yield* Agent.Service).get(user.agent)
+        if (!agent) return "unverified" as const
+        const rules = Permission.applySwitches(existing.permission ?? [], user.tools ?? {}, agent.permission)
+        canRead = (file) => Permission.evaluate("read", path.relative(instance.worktree, path.join(existing.directory, file)), agent.permission, rules).action === "allow"
+      }
+      const decision = yield* Effect.promise(() => Recovery.decide(id, ctx.payload, canRead))
+      if (decision.result === "resuming") {
+        yield* promptSvc.loop({ sessionID: id }, undefined, decision.run).pipe(
+          Effect.ensuring(Effect.sync(() => Recovery.release(decision.run))),
+          Effect.catchCause((cause) => bus.publish(Session.Event.Error, {
+            sessionID: id, error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
+          })),
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
+      }
+      return decision.result
+    }, Effect.uninterruptible)
 
     const todo = Effect.fn("SessionHttpApi.todo")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* requireSession(ctx.params.sessionID)
@@ -883,6 +934,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("status", status)
       .handle("get", get)
       .handle("children", children)
+      .handle("recovery", recovery)
+      .handle("decideRecovery", decideRecovery)
       .handle("todo", todo)
       .handle("goal", goal)
       .handle("contextInspect", contextInspect)

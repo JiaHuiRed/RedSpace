@@ -163,8 +163,7 @@ export const PartTable = sqliteTable(
       .on(table.session_id, table.time_created, table.id)
       .where(sql`json_extract(${table.data}, '$.type') = 'step-finish'`),
     // Session summaries only need snapshot-bearing steps, not the tool output in other parts.
-    index("part_session_snapshot_idx")
-      .on(table.session_id, table.message_id, table.id)
+    index("part_session_snapshot_idx").on(table.session_id, table.message_id, table.id)
       .where(sql`json_extract(${table.data}, '$.type') IN ('step-start', 'step-finish')
         AND json_extract(${table.data}, '$.snapshot') IS NOT NULL`),
     index("part_session_compaction_idx").on(table.session_id, table.message_id)
@@ -241,3 +240,45 @@ export const PermissionTable = sqliteTable("permission", {
   ...Timestamps,
   data: text({ mode: "json" }).notNull().$type<Permission.Ruleset>(),
 })
+
+// Only unfinished local Code runs need a checkpoint. Neither table stores raw arguments or tool output.
+export const RecoveryTable = sqliteTable("session_recovery", {
+  session_id: text()
+    .$type<SessionID>()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  project_id: text().$type<ProjectID>().notNull(),
+  directory: text().notNull(),
+  user_id: text().$type<MessageID>().notNull(),
+  leaf_id: text().$type<MessageID>().notNull(),
+  version: text().notNull(),
+  pid: integer().notNull(),
+  step: integer().notNull(),
+  tokens: integer().notNull().default(0),
+  time_updated: integer().notNull(),
+})
+
+export type WriteProof = {
+  path: string
+  before: string | null
+  expected: string
+  identity?: string
+  root: string
+}
+
+export const RecoveryCallTable = sqliteTable(
+  "session_recovery_call",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    session_id: text()
+      .$type<SessionID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    user_id: text().$type<MessageID>().notNull(),
+    message_id: text().$type<MessageID>().notNull(),
+    tool: text().notNull(),
+    state: text({ enum: ["planned", "uncertain", "completed", "blocked", "failed", "verified"] }).notNull(),
+    proof: text({ mode: "json" }).$type<WriteProof>(),
+  },
+  (t) => [index("recovery_call_turn_idx").on(t.session_id, t.user_id, t.id)],
+)

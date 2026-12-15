@@ -5,6 +5,7 @@ import { ModelID, ProviderID } from "@/provider/schema"
 import { Session } from "@/session/session"
 import { ContextSnapshot } from "@/session/context-snapshot"
 import * as FlightRecorder from "@/session/flight-recorder"
+import * as Recovery from "@/session/recovery"
 import { Goal } from "@/session/goal"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
@@ -224,6 +225,7 @@ export const SessionPaths = {
   get: `${root}/:sessionID`,
   webQaPreview: `${root}/:sessionID/webqa-preview`,
   children: `${root}/:sessionID/children`,
+  recovery: `${root}/:sessionID/recovery`,
   todo: `${root}/:sessionID/todo`,
   // 260820 cc 刻意不叫 /context —— v2 那边已经有个同名端点（/api/session/:id/context），
   // 它读的 session_message 表在摘除双写后不再有对话内容，是个空壳。名字撞上只会让人以为
@@ -351,6 +353,25 @@ export const SessionApi = HttpApi.make("session")
             description: "Retrieve all child sessions that were forked from the specified parent session.",
           }),
         ),
+        HttpApiEndpoint.get("recovery", SessionPaths.recovery, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          success: described(Schema.Struct({ pending: Schema.optional(Recovery.View) }), "Interrupted local Code task, if any"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "session.recovery",
+          summary: "Inspect an interrupted task without executing it",
+        })),
+        HttpApiEndpoint.post("decideRecovery", SessionPaths.recovery, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          payload: Recovery.Decision,
+          success: described(Recovery.Result, "Decision outcome"),
+          error: [HttpApiError.BadRequest, ApiNotFoundError],
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "session.decideRecovery",
+          summary: "Verify and resume or end an interrupted task",
+        })),
         HttpApiEndpoint.get("todo", SessionPaths.todo, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,

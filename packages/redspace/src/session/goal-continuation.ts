@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Option, Scope, Stream } from "effect"
 import { Bus } from "@/bus"
 import { Config } from "@/config/config"
 import { TuiEvent } from "@/cli/cmd/tui/event"
+import * as Recovery from "./recovery"
 import { Goal } from "./goal"
 import { Session } from "./session"
 import { SessionPrompt } from "./prompt"
@@ -49,7 +50,7 @@ export const layer = Layer.effect(
 
       // 2. goal 必须 active
       const g = yield* goal.get(sessionID)
-      if (!g || g.status !== "active") return
+      if (!g || g.status !== "active" || Recovery.waiting(sessionID)) return
 
       // 3. 轮次上限
       if (g.turn_count >= MAX_GOAL_TURNS) return

@@ -129,6 +129,7 @@ type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
 
 type State = {
+  execution: WeakMap<object, "read" | "write">
   custom: Tool.Def[]
   builtin: Tool.Def[]
   task: TaskDef
@@ -454,6 +455,9 @@ export const layer = Layer.effect(
 
         return {
           custom,
+          execution: new WeakMap<object, "read" | "write">([
+            [tool.read, "read"], [tool.grep, "read"], [tool.glob, "read"], [tool.write, "write"],
+          ]),
           builtin: [
             tool.invalid,
             ...(questionEnabled ? [tool.question] : []),
@@ -659,6 +663,7 @@ export const layer = Layer.effect(
               : undefined
           return {
             id: tool.id,
+            builtinExecution: s.execution.get(tool),
             description: [
               output.description,
               tool.id === RunCodeTool.id ? runCodeSdk : undefined,

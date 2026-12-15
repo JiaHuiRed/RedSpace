@@ -1,4 +1,5 @@
 import { computerNames, computerTools } from "@/computer-use/tools"
+import * as Recovery from "./recovery"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
@@ -97,6 +98,7 @@ export async function dispatchNestedTool(
 }
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
+  recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
   session: Session.Info
@@ -111,6 +113,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
 }) {
   using _ = log.time("resolveTools")
   const tools: Record<string, AITool> = {}
+  const records = new WeakMap<object, Recovery.Call>()
+  const builtins = new WeakMap<object, "read" | "write">()
   const run = yield* EffectBridge.make()
   const plugin = yield* Plugin.Service
   const permission = yield* Permission.Service
@@ -135,6 +139,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   ): Tool.Context => ({
     sessionID: input.session.id,
     abort: options.abortSignal!,
+    checkpoint: records.get(options),
     messageID: input.processor.message.id,
     callID: options.toolCallId,
     extra: {
@@ -321,6 +326,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           inputSchema: jsonSchema(schema),
           execute,
         })
+    if ("builtinExecution" in item && item.builtinExecution) builtins.set(tools[item.id], item.builtinExecution)
   }
 
   // 261006 Red 移植上游 MCP resource tools：resources 是 MCP 协议里 tool calling 之外的
@@ -741,8 +747,21 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     tools[name] = {
       ...item,
       execute: async (args, options) => {
-        await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
-        return execute(args, options)
+        const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, builtins.get(item))
+        try {
+          await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
+          options.abortSignal?.throwIfAborted()
+          if (call) records.set(options, call)
+          call?.dispatch()
+          const result = await execute(args, options)
+          call?.settle(result)
+          return result
+        } catch (error) {
+          call?.fail()
+          throw error
+        } finally {
+          records.delete(options)
+        }
       },
     }
   }

@@ -15,6 +15,8 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { trimDiff } from "./edit"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
+import { withFileLock } from "./file-lock"
+import { identity } from "../session/recovery-proof"
 import { FileTime } from "@/file/time"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
@@ -45,6 +47,7 @@ export const WriteTool = Tool.define(
           const filepath = AppFileSystem.resolveFrom(instance.directory, params.filePath)
           yield* assertExternalDirectoryEffect(ctx, filepath, { write: true })
 
+          const original = identity(filepath)
           const exists = yield* fs.existsSafe(filepath)
           // 260810 cc audit R2: 覆盖已有文件前必须本会话 read 过且此后无外部改动，
           // 防止拿旧内容把 IDE 手改/并行会话的落盘整个推平。新建文件不设限。
@@ -91,11 +94,29 @@ export const WriteTool = Tool.define(
             },
           })
 
-          yield* fs.writeWithDirs(filepath, Bom.join(contentNew, desiredBom))
-          if (yield* format.file(filepath)) {
-            yield* Bom.syncFile(fs, filepath, desiredBom)
-          }
-          yield* FileTime.record(ctx.sessionID, filepath)
+          yield* withFileLock(
+            filepath,
+            Effect.gen(function* () {
+              ctx.abort.throwIfAborted()
+              if (exists !== (yield* fs.existsSafe(filepath)) || identity(filepath) !== original) {
+                throw new Error("File replaced while awaiting permission. Read the current file and try again.")
+              }
+              if (exists) {
+                yield* FileTime.assert(ctx.sessionID, filepath)
+                const current = yield* Bom.readFile(fs, filepath)
+                if (current.bom !== source.bom || current.text !== contentOld || current.encoding !== source.encoding)
+                  throw new Error("File changed while awaiting permission. Read the current file and try again.")
+              }
+              const content = Bom.join(contentNew, desiredBom)
+              ctx.abort.throwIfAborted()
+              ctx.checkpoint?.writing(filepath, exists ? Bom.join(contentOld, source.bom) : null, content)
+              yield* fs.writeWithDirs(filepath, content)
+              const formatted = yield* format.file(filepath)
+              if (formatted) yield* Bom.syncFile(fs, filepath, desiredBom)
+              if (ctx.checkpoint) yield* Effect.promise(() => ctx.checkpoint!.written(!!formatted))
+              yield* FileTime.record(ctx.sessionID, filepath)
+            }),
+          )
           yield* bus.publish(File.Event.Edited, { file: filepath })
           yield* bus.publish(FileWatcher.Event.Updated, {
             file: filepath,

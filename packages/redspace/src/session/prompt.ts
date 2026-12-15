@@ -97,6 +97,7 @@ import { companionContinuity, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-con
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
+import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
 import { Goal } from "./goal"
 import { LLMEvent } from "@redcode-ai/llm"
@@ -177,7 +178,7 @@ export interface Interface {
   readonly prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts, Image.Error>
   // 261031 Red 打断发送：取消当前 Runner 后立即以本消息开新轮（单请求服务端串行）。
   readonly interruptPrompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts, Image.Error>
-  readonly loop: (input: LoopInput, onCancelled?: Effect.Effect<void>) => Effect.Effect<MessageV2.WithParts>
+  readonly loop: (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) => Effect.Effect<MessageV2.WithParts>
   readonly summarize: (input: SummarizeInput) => Effect.Effect<void, Session.NotFound>
   readonly shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts, Session.BusyError>
   readonly command: (input: CommandInput) => Effect.Effect<MessageV2.WithParts, Image.Error>
@@ -1541,6 +1542,7 @@ export const layer = Layer.effect(
 
     type TurnOwnership = {
       messageID?: MessageID
+      recovery?: Recovery.Run
       commitment?: { userID: MessageID; claim: Commitment.Claim }
     }
 
@@ -1563,9 +1565,10 @@ export const layer = Layer.effect(
       return result
     })
 
-    const runLoop = (sessionID: SessionID) => {
-      const ownership: TurnOwnership = {}
+    const runLoop = (sessionID: SessionID, recovery?: Recovery.Run) => {
+      const ownership: TurnOwnership = { recovery }
       return Effect.scoped(runLoopImpl(sessionID, ownership)).pipe(
+        Effect.ensuring(Effect.sync(() => Recovery.finish(ownership.recovery))),
         Effect.ensuring(settleCommitment(ownership)),
         Effect.ensuring(
           Effect.suspend(() => {
@@ -1587,9 +1590,9 @@ export const layer = Layer.effect(
       let historyReader: ReturnType<typeof MessageV2.createHistoryReader> | undefined
       let personalRecall: { userID: MessageID; text?: string } | undefined
       let structured: unknown
-      let step = 0
+      let step = ownership.recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
-      let usageTokens = 0
+      let usageTokens = ownership.recovery?.tokens ?? 0
       // 260710 Red 跨 step 文本重复检测（loop recovery）
       const loopTracker = new LoopRecoveryTracker()
       let loopRecoveryPrompt: string | undefined
@@ -1911,6 +1914,7 @@ export const layer = Layer.effect(
           throw yield* agentNotFound({ sessionID, name: lastUser.agent })
         }
         const sessionInfo = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        ownership.recovery = Recovery.start(sessionInfo, lastUser.id, ownership.recovery)
         // 261108 Red 审计 RC-NEW-01：tools 开关只在本次用户轮生效，不落库。每步现算，
         // 下一轮没有开关就回到继承规则；enabled=true 不会提升任何继承的 deny/ask。
         const switches = lastUser.tools ?? {}
@@ -2104,6 +2108,7 @@ export const layer = Layer.effect(
         // 261114 Red 接线口：assistant 落库走 appendMessage（parentID 保持调用方
         // 语义「触发的 user」，接线只接 selectedChildID 链）
         yield* sessions.appendMessage(msg)
+        Recovery.advance(ownership.recovery, msg.id, step, usageTokens)
 
         const finalizeInterruptedAssistant = Effect.gen(function* () {
           if (msg.time.completed) return
@@ -2129,6 +2134,7 @@ export const layer = Layer.effect(
           const promptOps = yield* ops()
 
           const tools = yield* SessionTools.resolve({
+            recovery: ownership.recovery,
             agent,
             session: stepSettings.session,
             model: stepSettings.model,
@@ -2683,6 +2689,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const requestTail: ModelMessage[] = [
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
+            ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
             // 260814 Red stall nudge 注入已退役——repeat-tool-reminder 软层接管（见 runLoop 顶部注释）
@@ -2824,6 +2831,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           loopRecoveryPrompt = undefined
           // 260801 Red Goal token 记账：累计本步 tokens（无 goal 时无开销）
           usageTokens += handle.message.tokens?.total ?? 0
+          Recovery.advance(ownership.recovery, msg.id, step, usageTokens)
 
           if (handle.stoppedByToolFailure) {
             yield* state.markStopped(sessionID)
@@ -3054,13 +3062,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
       return yield* lastAssistant(sessionID)
     })
 
-    const loop: (input: LoopInput, onCancelled?: Effect.Effect<void>) => Effect.Effect<MessageV2.WithParts> = Effect.fn(
+    const loop: (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) => Effect.Effect<MessageV2.WithParts> = Effect.fn(
       "SessionPrompt.loop",
-    )(function* (input: LoopInput, onCancelled?: Effect.Effect<void>) {
+    )(function* (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) {
+      if (recovery && !Recovery.admitted(recovery)) throw new Error("Recovery ticket is no longer current")
       return yield* state.ensureRunning(
         input.sessionID,
         lastAssistant(input.sessionID),
-        runLoop(input.sessionID),
+        runLoop(input.sessionID, recovery),
         onCancelled,
       )
     })

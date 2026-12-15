@@ -220,6 +220,8 @@ import type {
   SessionContextInspectResponses,
   SessionCreateErrors,
   SessionCreateResponses,
+  SessionDecideRecoveryErrors,
+  SessionDecideRecoveryResponses,
   SessionDeleteErrors,
   SessionDeleteMessageErrors,
   SessionDeleteMessageResponses,
@@ -263,6 +265,8 @@ import type {
   SessionPromptResponses,
   SessionQueryErrors,
   SessionQueryResponses,
+  SessionRecoveryErrors,
+  SessionRecoveryResponses,
   SessionRevertErrors,
   SessionRevertResponses,
   SessionSelectVersionErrors,
@@ -3868,6 +3872,79 @@ export class Session2 extends HeyApiClient {
       url: "/session/{sessionID}/children",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Inspect an interrupted task without executing it
+   */
+  public recovery<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionRecoveryResponses, SessionRecoveryErrors, ThrowOnError>({
+      url: "/session/{sessionID}/recovery",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Verify and resume or end an interrupted task
+   */
+  public decideRecovery<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      version?: string
+      action?: "resume" | "end"
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "version" },
+            { in: "body", key: "action" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      SessionDecideRecoveryResponses,
+      SessionDecideRecoveryErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/recovery",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 
