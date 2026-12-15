@@ -85,6 +85,10 @@ test("requires a window and uses the current RedMind role without an independent
   await click("use")
   expect(button("start")?.disabled).toBe(true)
   expect(document.querySelector('input[type="radio"]')).toBeNull()
+  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.6")
+  expect(document.querySelector("dialog")?.textContent).toContain(
+    "names of visible controls may be sent to the selected model",
+  )
   expect(document.querySelector("dialog")?.textContent).toContain("RedMind")
   expect(document.querySelector("dialog")?.textContent).toContain("50")
   expect(document.querySelector("dialog")?.textContent).toContain(target.shortcut)
@@ -329,7 +333,10 @@ for (const [agent, mode] of [
     await click("use")
     await select("app", "a")
     await select("window", "a")
-    expect(document.querySelector("dialog")?.textContent?.includes("50")).toBe(mode !== "plan")
+    const dialog = document.querySelector("dialog")!.textContent!
+    expect(dialog.includes("50")).toBe(mode !== "plan")
+    expect(dialog.includes("double-click, right-click and text selection needs your approval")).toBe(mode !== "plan")
+    if (mode === "plan") expect(dialog).toContain("visible controls only. No actions.")
     await click("start")
     expect(calls.at(-1)).toEqual({ type: "start", sessionID, windowID: "a", mode })
   })

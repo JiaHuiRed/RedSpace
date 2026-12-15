@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { verification, visualChange } from "../../src/computer-use/verification"
+import { actionDigest, verification, visualChange } from "../../src/computer-use/verification"
 import type { ControlEvidence } from "../../src/computer-use/window-watch"
 
 const item: ControlEvidence = { id: "1", role: "Button", name: "Next", focused: true, enabled: true, password: false }
@@ -35,4 +35,46 @@ test("postconditions require corresponding control identity, scroll direction or
   const next = { ...item, id: "3" }
   expect(verification({ kind: "key", key: "Tab" }, item, next, true, true, false).outcome).toBe("verified")
   expect(verification({ kind: "key", key: "Enter" }, item, next, true, true, true).outcome).toBe("changed")
+})
+
+test("selection verification needs the matched range and the same unprotected focused Edit", () => {
+  const field = { ...item, role: "Edit" }
+  for (const key of ["Ctrl+A", "Shift+ArrowLeft", "Shift+ArrowRight"]) {
+    const action = { kind: "key", key } as const
+    expect(verification(action, field, field, "matched", true, false).outcome).toBe("verified")
+    for (const sent of [true, "unchanged"] as const)
+      expect(verification(action, field, field, sent, true, true).outcome).toBe("uncertain")
+    for (const changed of [
+      { id: "2" },
+      { name: "Other" },
+      { password: true },
+      { enabled: false },
+      { focused: false },
+    ]) {
+      const other = { ...field, ...changed }
+      expect(verification(action, field, other, "matched", true, true).outcome).toBe("uncertain")
+    }
+    for (const bad of [
+      item,
+      undefined,
+      { ...field, password: true },
+      { ...field, enabled: false },
+      { ...field, focused: false },
+    ])
+      expect(verification(action, bad, bad, "matched", true, true).outcome).toBe("uncertain")
+  }
+})
+
+test("a toggle alone cannot verify an alternate click and an explicit single cannot bypass the retry guard", () => {
+  const click = { kind: "click", ...point } as const
+  const before = { ...item, selected: false, checked: false }
+  const after = { ...item, selected: true, checked: true }
+  expect(actionDigest(click, before)).toBe(actionDigest({ ...click, variant: "single" }, before))
+  for (const variant of ["double", "right"] as const) {
+    const action = { ...click, variant }
+    expect(actionDigest(action, before)).not.toBe(actionDigest(click, before))
+    expect(verification(action, before, after, true, true, false).outcome).toBe("uncertain")
+    expect(verification(action, before, after, true, false, true).outcome).toBe("uncertain")
+    expect(verification(action, before, after, true, true, true).outcome).toBe("changed")
+  }
 })

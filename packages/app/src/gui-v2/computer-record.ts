@@ -25,6 +25,16 @@ const actions = {
   type: label("输入文字", "Type text"),
   key: label("按键", "Press key"),
 } satisfies Record<ComputerRecord["action"], string>
+const clicks = {
+  single: actions.click,
+  double: label("双击", "Double-click"),
+  right: label("右键单击", "Right-click"),
+} satisfies Record<NonNullable<ComputerRecord["variant"]>, string>
+const selections = {
+  "Ctrl+A": label("全选", "Select all"),
+  "Shift+ArrowLeft": label("向左扩选", "Extend selection left"),
+  "Shift+ArrowRight": label("向右扩选", "Extend selection right"),
+}
 const approvals = {
   auto: label("自动允许", "Automatically allowed"),
   approved: label("用户已确认", "Approved by user"),
@@ -73,14 +83,25 @@ const keys = new Set([
 ])
 const roles = {
   Edit: label("输入框", "Text field"),
+  ComboBox: label("组合框", "Combo box"),
+  Spinner: label("数值调节框", "Spinner"),
   Document: label("文档", "Document"),
+  Tab: label("标签栏", "Tab bar"),
   TabItem: label("标签页", "Tab"),
   Button: label("按钮", "Button"),
+  SplitButton: label("拆分按钮", "Split button"),
   Hyperlink: label("链接", "Link"),
+  MenuBar: label("菜单栏", "Menu bar"),
+  Menu: label("菜单", "Menu"),
   MenuItem: label("菜单项", "Menu item"),
   CheckBox: label("复选框", "Checkbox"),
   RadioButton: label("单选按钮", "Radio button"),
   List: label("列表", "List"),
+  ListItem: label("列表项", "List item"),
+  Tree: label("树形列表", "Tree"),
+  TreeItem: label("树形列表项", "Tree item"),
+  Group: label("分组", "Group"),
+  ToolBar: label("工具栏", "Toolbar"),
   Pane: label("面板", "Pane"),
 }
 
@@ -120,7 +141,15 @@ export function computerDetail(part: ToolPart) {
   const point = record?.point
   const target =
     (action === "click" || action === "scroll") && count(point?.x, 999) && count(point?.y, 999) ? point : undefined
-  const detail = [name]
+  const click = action === "click" ? lookup(clicks, record?.variant) : undefined
+  const selection = action === "key" ? lookup(selections, record?.key) : undefined
+  const detail = [click ?? selection ?? name]
+  if (action === "observe" && count(record?.controls)) {
+    const n = record.controls
+    detail.push(label(`${n} 个控件`, `${n} ${n === 1 ? "control" : "controls"}`))
+  }
+  if (action === "click" && count(record?.element) && record.element > 0)
+    detail.push(label(`控件 #${record.element}`, `Control #${record.element}`))
   if (action === "type") {
     const n = record?.textLength ?? state.input?.textLength
     detail.push(
@@ -129,7 +158,7 @@ export function computerDetail(part: ToolPart) {
         : label("内容已隐藏", "Text hidden"),
     )
   }
-  if (action === "key" && record?.key && keys.has(record.key)) detail.push(record.key)
+  if (action === "key" && record?.key && (selection || keys.has(record.key))) detail.push(record.key)
   if (action === "scroll" && record?.delta && [-2, -1, 1, 2].includes(record.delta))
     detail.push((record.delta > 0 ? "↓ " : "↑ ") + Math.abs(record.delta))
   if (target) detail.push(`(${target.x}, ${target.y}) / 999`)

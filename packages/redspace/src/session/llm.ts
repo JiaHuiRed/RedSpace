@@ -564,7 +564,7 @@ const live: Layer.Layer<
           experimental_telemetry: {
             isEnabled: cfg.experimental?.openTelemetry,
             functionId: "session.llm",
-            ...(prepared.tools.computer_type ? { recordInputs: false, recordOutputs: false } : {}),
+            ...(prepared.tools.computer_observe ? { recordInputs: false, recordOutputs: false } : {}),
           },
         })
       return {

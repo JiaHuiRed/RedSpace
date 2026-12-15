@@ -61,6 +61,25 @@
       #submit {
         background: #963d22;
       }
+      button:disabled {
+        background: #dce2eb;
+        color: #40526a;
+        cursor: default;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 17px;
+      }
+      #swap {
+        margin-left: auto;
+      }
+      #swapState {
+        display: block;
+        margin-top: 6px;
+      }
+      output {
+        font-variant-numeric: tabular-nums;
+      }
       input[type="checkbox"] {
         width: 18px;
         height: 18px;
@@ -113,6 +132,31 @@
         下一页 <output id="nextCount">0</output> 次，预览 <output id="previewCount">0</output> 次
       </details>
     </section>
+    <section>
+      <h2>控件定位</h2>
+      <div class="row">
+        <div role="group" aria-label="甲组">甲组 <button id="recordA">记录</button></div>
+        <div role="group" aria-label="乙组">乙组 <button id="recordB">记录</button></div>
+        <button disabled>停用项</button>
+        <button hidden>隐藏项</button>
+        <button id="swap">15 秒后互换</button>
+      </div>
+      <output id="swapState">按钮未互换</output>
+    </section>
+    <section>
+      <h2>点击和选区</h2>
+      <div class="row">
+        <button id="gesture">手势测试</button>
+        <label>普通框 <input id="plain" value="ABCD" size="6" autocomplete="off" /></label>
+        <label>模拟密码 <input type="password" value="MASK-42" size="6" autocomplete="off" /></label>
+      </div>
+      <details>
+        <summary>操作结束后核对原按钮和手势计数</summary>
+        原甲 <output id="countA">0</output> 次，原乙 <output id="countB">0</output> 次， 双击
+        <output id="doubleCount">0</output> 次，右键菜单 <output id="rightCount">0</output> 次， 左键 click 事件
+        <output id="leftCount">0</output> 次
+      </details>
+    </section>
     <script>
       const byId = (id) => document.getElementById(id)
       const rows = byId("rows")
@@ -133,6 +177,28 @@
       }
       byId("preview").onclick = () => byId("previewCount").value++
       byId("submit").onclick = () => (byId("sent").value = "提交 " + ++submits + " 次")
+      const a = byId("recordA")
+      const b = byId("recordB")
+      a.onclick = () => byId("countA").value++
+      b.onclick = () => byId("countB").value++
+      byId("swap").onclick = () => {
+        byId("swap").disabled = true
+        byId("swapState").value = "等待互换"
+        setTimeout(() => {
+          // Keep the labels and positions identical while moving the actual button nodes.
+          const first = a.parentElement
+          const second = b.parentElement
+          first.append(b)
+          second.append(a)
+          byId("swapState").value = "已互换"
+        }, 15000)
+      }
+      byId("gesture").onclick = () => byId("leftCount").value++
+      byId("gesture").ondblclick = () => byId("doubleCount").value++
+      byId("gesture").oncontextmenu = (event) => {
+        event.preventDefault()
+        byId("rightCount").value++
+      }
     </script>
   </body>
 </html>

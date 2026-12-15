@@ -828,6 +828,27 @@ test("desktop history never shows raw typed text, titles, errors or unexpected r
   }
 })
 
+test("desktop history shows only the observation count, control number and known actions", () => {
+  const title = (action: string, record: Record<string, unknown>) =>
+    computerDetail(desktopTool(action, "prt_action", { name: "private-name", find: "private-query", ...record }))?.title
+  expect(title("observe", {})).toBe("Observe window")
+  expect(title("observe", { controls: 0 })).toBe("Observe window · 0 controls")
+  expect(title("observe", { controls: 1 })).toBe("Observe window · 1 control")
+  expect(title("observe", { controls: 3 })).toBe("Observe window · 3 controls")
+  expect(title("click", { variant: "single", element: 1 })).toBe("Click · Control #1")
+  expect(title("click", { variant: "double", element: 2 })).toBe("Double-click · Control #2")
+  expect(title("click", { variant: "right", point: { x: 12, y: 34 } })).toBe("Right-click · (12, 34) / 999")
+  expect(title("key", { key: "Ctrl+A", selection: "private-text" })).toBe("Select all · Ctrl+A")
+  expect(title("key", { key: "Shift+ArrowLeft" })).toBe("Extend selection left · Shift+ArrowLeft")
+  expect(title("key", { key: "Shift+ArrowRight" })).toBe("Extend selection right · Shift+ArrowRight")
+  expect(title("key", { key: "Ctrl+C", element: 1, controls: 5, variant: "right" })).toBe("Press key")
+  expect(title("click", { variant: "constructor", element: 0 })).toBe("Click")
+  for (const invalid of ["private-name", -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(title("observe", { controls: invalid })).toBe("Observe window")
+    expect(title("click", { variant: "private-action", element: invalid })).toBe("Click")
+  }
+})
+
 test("desktop history leaves unavailable or untrusted frames empty and keeps the other image on demand", async () => {
   const command = desktopTool("scroll", "prt_scroll", {
     beforeID: "paged-out",

@@ -6,6 +6,7 @@ import { win32 } from "node:path"
 import { createInterface } from "node:readline"
 import { crc32, deflateSync } from "node:zlib"
 import { connectNative, openDriver, UnsupportedCapture } from "../../src/computer-use/native-driver"
+import { parseTree, treeBytes } from "../../src/computer-use/native-tree"
 import type { Driver, Frame } from "../../src/computer-use/driver"
 
 const signal = new AbortController().signal
@@ -16,6 +17,16 @@ const row = `123,${bounds},333,${encode("Class")}`
 const apps = "apps|11,333," + encode("Editor")
 const list = "list|" + row + "|" + row.replace("123,", "124,")
 const observe = "observe 123,11,22,333," + encode("Class")
+const controls = "controls 123,11,22,333," + encode("Class")
+const name = "中文, |\n按钮 ' $(bad)"
+const tree = [
+  "tree",
+  row,
+  "7/-3,,Pane,,500,499,1",
+  `7/1,7/-3,Button,${encode(name)},0,999,1`,
+  `7/2,7/-3,Button,${encode(name)},500,499,0`,
+  "7/-2147483648/2147483647,,Edit,,750,25,1",
+].join("|")
 
 // Small valid grayscale PNGs at the exact physical or scaled sizes expected on the pipe.
 function screenshot(width: number, height: number) {
@@ -60,6 +71,7 @@ function helper(...replies: Exchange[]) {
       if (line !== expected || reply === "exit") process.exit(1)
       if (reply === "stall") return
       if (reply === "large") { process.stdout.write("x".repeat(6 * 1024 * 1024)); return }
+      if (reply === "oversized tree") { process.stdout.write("x".repeat(${treeBytes + 1})); return }
       process.stdout.write(reply.slice(0, 2))
       setTimeout(() => process.stdout.write(reply.slice(2) + "\\r\\n"), 5)
     })
@@ -96,6 +108,11 @@ public static class RedSpaceCaptureFixture {
     var form = new Form { Text = "RedSpace capture smoke test", AutoScaleMode = AutoScaleMode.None,
       ClientSize = new Size(640, 320), BackColor = Color.Blue };
     var panel = new Panel { BackColor = Color.Yellow, Dock = DockStyle.Left, Width = 320 };
+    panel.Controls.Add(new Button { Text = "Verify", Left = 20, Top = 12, Width = 100 });
+    panel.Controls.Add(new Button { Text = "Verify", Left = 150, Top = 12, Width = 100, Enabled = false });
+    panel.Controls.Add(new Button { Text = "Hidden", Left = 20, Top = 55, Visible = false });
+    panel.Controls.Add(new TextBox { Left = 20, Top = 90, Text = "private field", AccessibleName = "private label" });
+    panel.Controls.Add(new TextBox { Left = 150, Top = 90, PasswordChar = '*', Text = "secret", AccessibleName = "secret" });
     form.Controls.Add(panel);
     form.Shown += delegate {
       // The fixture is an ordinary visible window, even if a launcher supplied SW_HIDE.
@@ -129,6 +146,164 @@ function expectMiddleRGB(image: Frame, x: number, rgb: [number, number, number])
 }
 
 describe("native window capture", () => {
+  test("requests controls only for explicit whole-window observations and preserves local evidence", async () => {
+    const crop = `frame|${row}|0,0,300,400|300|400|${fingerprint}|${screenshot(300, 400)}`
+    const driver = await connectNative(
+      () =>
+        helper(
+          ...setup,
+          [observe, frame],
+          [controls, tree],
+          [observe, frame],
+          [observe + " 0,0,500,500", crop],
+          [observe, frame],
+        ),
+      () => {},
+      signal,
+    )
+    try {
+      await choose(driver)
+      expect((await driver.observe("123", signal)).controls).toBeUndefined()
+      const result = await driver.observe("123", signal, undefined, true)
+      expect(result.data).toBe(png)
+      expect(result.controls).toEqual([
+        { id: "7/-3", role: "Pane", name: "", x: 500, y: 499, enabled: true },
+        { id: "7/1", parent: "7/-3", role: "Button", name, x: 0, y: 999, enabled: true },
+        { id: "7/2", parent: "7/-3", role: "Button", name, x: 500, y: 499, enabled: false },
+        { id: "7/-2147483648/2147483647", role: "Edit", name: "", x: 750, y: 25, enabled: true },
+      ])
+      const region = { x: 0, y: 0, width: 500, height: 500 }
+      expect((await driver.observe("123", signal, region, true)).controls).toBeUndefined()
+      expect((await driver.observe("123", signal, undefined, false)).controls).toBeUndefined()
+    } finally {
+      await driver.close()
+    }
+  })
+
+  test("does not attach unavailable, malformed or stale control trees to a fresh screenshot", async () => {
+    const missing = [
+      "none",
+      "error",
+      "unsupported",
+      "tree|" + row,
+      tree.replace("-99,", "123,"),
+      tree.replace(",333,", ",444,"),
+      tree.replace("123,", "124,"),
+      tree.replace(encode(title), encode("Another document")),
+      tree.replace("Edit,,", "Edit," + encode("private") + ","),
+    ]
+    const driver = await connectNative(
+      () =>
+        helper(
+          ...setup,
+          ...missing.flatMap((value): Exchange[] => [
+            [controls, value],
+            [observe, frame],
+          ]),
+        ),
+      () => {},
+      signal,
+    )
+    try {
+      await choose(driver)
+      for (const _ of missing) {
+        const image = await driver.observe("123", signal, undefined, true)
+        expect(image.data).toBe(png)
+        expect(image.controls).toBeUndefined()
+      }
+    } finally {
+      await driver.close()
+    }
+  })
+
+  test("rejects duplicate, ambiguous, unbounded or private tree data without exposing partial results", () => {
+    const prefix = `tree|${row}|`
+    const rows = (n: number, nested = false) =>
+      Array.from({ length: n }, (_, i) => `${i},${nested && i > 0 ? i - 1 : ""},Pane,,500,499,1`).join("|")
+    expect(parseTree(prefix + rows(96), row)).toHaveLength(96)
+    expect(parseTree(prefix + rows(24, true), row)).toHaveLength(24)
+    expect(parseTree(tree.replace(encode(name), encode("界".repeat(512))), row)?.[1].name).toHaveLength(512)
+    for (const invalid of [
+      prefix + rows(97),
+      prefix + rows(25, true),
+      tree.replace("7/2", "7/1"),
+      tree.replace("7/1,7/-3", "7/1,7/2"),
+      tree.replace("7/1,7/-3", "7/1,7/1"),
+      tree.replace("Pane", "Edit"),
+      tree.replace("Button", "Password"),
+      tree.replace("Button", "Text"),
+      tree.replace("7/1", "1/".repeat(64) + "1"),
+      tree.replace("7/1", "-2147483649"),
+      tree.replace("7/1", "1/0x10"),
+      tree.replace("7/1", "1/-0"),
+      tree.replace(encode(name), "not-base64"),
+      tree.replace(encode(name), encode("x".repeat(513))),
+      tree.replace("0,999,1", "0,1000,1"),
+      tree.replace("0,999,1", "-1,999,1"),
+      tree.replace("0,999,1", "0.1,999,1"),
+      tree.replace("0,999,1", "0,999,true"),
+      tree + ",extra",
+    ])
+      expect(parseTree(invalid, row)).toBeUndefined()
+  })
+
+  test("a hung UIA provider is killed before taking the authorized screenshot on a fresh helper", async () => {
+    const first = helper(...setup, [controls, "stall"])
+    let starts = 0
+    let losses = 0
+    const driver = await connectNative(
+      () => (++starts === 1 ? first : helper([observe, frame])),
+      () => {
+        losses++
+      },
+      signal,
+      1500,
+    )
+    try {
+      await choose(driver)
+      const image = await driver.observe("123", signal, undefined, true)
+      expect(image.controls).toBeUndefined()
+      expect(image.data).toBe(png)
+      expect(first.killed).toBe(true)
+      expect(starts).toBe(2)
+      expect(losses).toBe(0)
+    } finally {
+      await driver.close()
+    }
+  })
+
+  test("cancellation, lock, disappearing targets, protected windows and oversized trees do not proceed to capture", async () => {
+    const first = helper(...setup, [controls, "stall"])
+    let starts = 0
+    let losses = 0
+    const driver = await connectNative(
+      () =>
+        ++starts === 1
+          ? first
+          : helper([controls, "locked"], [controls, "gone"], [controls, "blocked"], [controls, "oversized tree"]),
+      () => {
+        losses++
+      },
+      signal,
+    )
+    try {
+      await choose(driver)
+      const abort = new AbortController()
+      const capture = driver.observe("123", abort.signal, undefined, true)
+      abort.abort()
+      await rejects(capture, /取消/)
+      expect(first.killed).toBe(true)
+      expect(starts).toBe(1)
+      await rejects(driver.observe("123", signal, undefined, true), /解锁/)
+      await rejects(driver.observe("123", signal, undefined, true), /重新选择/)
+      await rejects(driver.observe("123", signal, undefined, true), UnsupportedCapture)
+      await rejects(driver.observe("123", signal, undefined, true), /无效数据/)
+      expect(losses).toBe(1)
+    } finally {
+      await driver.close()
+    }
+  })
+
   test("groups by process, keeps titles out of commands, permits movement but binds one window", async () => {
     const driver = await connectNative(
       () => helper(...setup, [observe, frame.replace("-99,", "231,")]),
@@ -363,9 +538,19 @@ describe("native window capture", () => {
           expect(image.mime).toBe("image/png")
           expectMiddleRGB(image, 8, [255, 255, 0])
           expectMiddleRGB(image, 24, [0, 0, 255])
+          expect(image.controls).toBeUndefined()
+          const { controls } = await driver.observe(id, signal, undefined, true)
+          const buttons = controls?.filter((item) => item.role === "Button" && item.name === "Verify") ?? []
+          expect(buttons).toHaveLength(2)
+          expect(buttons[0].id).not.toBe(buttons[1].id)
+          expect(buttons.find((item) => item.enabled)!.x).toBeLessThan(buttons.find((item) => !item.enabled)!.x)
+          expect(buttons.every((item) => item.x < 500 && item.y < 500)).toBe(true)
+          expect(controls?.filter((item) => item.role === "Edit").map((item) => item.name)).toEqual([""])
+          expect(controls?.some((item) => /Hidden|private|secret/.test(item.name))).toBe(false)
           const [, , width, height] = image.bounds.split(",").map(Number)
           for (const x of [200, 700]) {
-            const part = await driver.observe(id, signal, { x, y: 500, width: 100, height: 100 })
+            const part = await driver.observe(id, signal, { x, y: 500, width: 100, height: 100 }, true)
+            expect(part.controls).toBeUndefined()
             expect(part.bounds).toBe(image.bounds)
             expect(part.width).toBe(Math.ceil(((x + 100) * width) / 1000) - Math.floor((x * width) / 1000))
             expect(part.height).toBe(Math.ceil((600 * height) / 1000) - Math.floor(height / 2))

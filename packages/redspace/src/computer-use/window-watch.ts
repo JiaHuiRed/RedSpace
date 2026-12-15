@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { win32 } from "node:path"
 import { createInterface } from "node:readline"
+import { isSelectionKey } from "./actions"
 import { encodeAction, inputSource, type NativeAction } from "./native-input"
 
 export type ControlEvidence = {
@@ -418,12 +419,12 @@ export async function monitorWindow(
     stop(failed, true)
   }
 
-  async function probe(command: string) {
+  async function probe(command: string, kind = command.split(" ", 1)[0]) {
     while (pending) await pending.promise
     if (stopped) throw stopped
     clearTimeout(timer)
     const request = Promise.withResolvers<Result>()
-    pending = { ...request, kind: command.startsWith("send type ") ? "type" : command.split(" ", 1)[0] }
+    pending = { ...request, kind }
     const deadline = command ? 5000 : timeout
     timer = setTimeout(lost, ready ? deadline : 12000)
     child.stdin.write(ready ? command + "\n" : windowID + "\n\n")
@@ -451,7 +452,9 @@ export async function monitorWindow(
   async function dispatch(action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) {
     const command = encodeAction(action, bounds, evidence)
     if (!command.startsWith("send ") || /[\r\n\0]/.test(command)) throw new Error("窗口操作无效")
-    return (await probe(command)).sent ?? false
+    const kind =
+      action.kind === "type" ? "type" : action.kind === "key" && isSelectionKey(action.key) ? "select" : "send"
+    return (await probe(command, kind)).sent ?? false
   }
 
   lines.on("line", (line) => {
@@ -460,7 +463,10 @@ export async function monitorWindow(
     if (line === "blocked") return stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", true)
     if (line === "gone") return stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
     const result: Result = {}
-    if (pending.kind === "type" && (line === "matched" || line === "unchanged")) {
+    if (pending.kind === "select") {
+      if (line !== "matched" && line !== "rejected") return lost()
+      result.sent = line === "matched" ? line : false
+    } else if (pending.kind === "type" && (line === "matched" || line === "unchanged")) {
       result.sent = line
     } else if (pending.kind === "send" || pending.kind === "type") {
       if (line !== "sent" && line !== "rejected") return lost()

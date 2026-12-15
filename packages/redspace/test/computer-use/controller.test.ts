@@ -453,7 +453,7 @@ test("authorization wall clock and attempt caps survive pauses and mode changes"
   }
   expect(r.state().phase).toBe("off")
   await r.start("auto")
-  for (let i = 0; i < 50;) {
+  for (let i = 0; i < 50; ) {
     const run = r.access(String(i)).run
     let frame = await run(signal)
     for (let j = 0; j < 7 && i < 50; j++, i++) {
@@ -629,5 +629,127 @@ test("pause between samples, changed bounds and unsupported captures never repla
     expect(r.state().phase).toBe("paused")
     expect(r.events.filter((x) => x.startsWith("click"))).toHaveLength(1)
     await r.command("close")
+  }
+})
+
+const tree = [
+  { id: "11/42", role: "Pane", name: "", x: 500, y: 500, enabled: true },
+  { id: "1/2", parent: "11/42", role: "Button", name: "Next page", x: 999, y: 0, enabled: true },
+  { id: "1/3", parent: "11/42", role: "Button", name: "Next page", x: 0, y: 0, enabled: false },
+]
+const treeDriver: Partial<Driver> = {
+  observe: async (_, __, ___, controls) => (controls ? { ...sample, controls: tree } : sample),
+}
+
+test("Plan can request a bounded hierarchy with local IDs removed, while crops and actions cannot query it", async () => {
+  const r = rig({ driver: treeDriver })
+  await r.start("plan")
+  const access = r.access("first", "plan")
+  const view = await access.run(signal, undefined, undefined, { controls: true })
+  expect(view.frame).toEqual(sample)
+  expect(view.record?.controls).toBe(3)
+  expect(view.output).toContain('"element":2,"parent":1')
+  expect(view.output).toContain('"disabled":true')
+  expect(JSON.stringify(view)).not.toContain("11/42")
+  expect(JSON.stringify(view.record)).not.toContain("Next page")
+  await expect(access.run(signal, undefined, { x: 0, y: 0, width: 2, height: 2 }, { controls: true })).rejects.toThrow(
+    "full-window",
+  )
+  await expect(
+    access.run(signal, { kind: "click", element: 2, observationID: view.record!.afterID!, purpose: "Next" }),
+  ).rejects.toThrow("disabled")
+  for (const query of [{ find: " " }, { find: "x".repeat(81) }, { controls: false, find: "Next" }])
+    await expect(access.run(signal, undefined, undefined, query)).rejects.toThrow("search")
+  expect(r.events.some((e) => e.startsWith("click "))).toBe(false)
+})
+
+test("a name filter retains duplicates, numbers only visible rows and consumes its binding once", async () => {
+  const r = rig({ driver: treeDriver, inspect: () => control("Next page") })
+  await r.start()
+  const access = r.access()
+  const view = await access.run(signal, undefined, undefined, { find: "ＮＥＸＴ" })
+  expect(view.record?.controls).toBe(2)
+  expect(view.output).not.toContain('"parent"')
+  const click = { kind: "click" as const, element: 1, observationID: view.record!.afterID!, purpose: "Next" }
+  for (const element of [0, 2, 3, 1.5])
+    await expect(access.run(signal, { ...click, element })).rejects.toThrow("unavailable")
+  await expect(access.run(signal, { ...click, x: 0, y: 0 })).rejects.toThrow("Invalid")
+  const result = await access.run(signal, click)
+  expect(result.record).toMatchObject({ point: { x: 999, y: 0 }, element: 1, approval: "auto" })
+  expect(r.events.filter((e) => e.startsWith("click "))).toEqual(["click 0,0,2,1 1 0"])
+  await expect(access.run(signal, click)).rejects.toThrow("stale")
+  await expect(access.run(signal, { ...click, observationID: result.record!.afterID! })).rejects.toThrow("unavailable")
+})
+
+test("a different control, renamed target, disabled or protected hit can never take a numbered click", async () => {
+  for (const hit of [
+    undefined,
+    control("Next page", "Button", { id: "1/3" }),
+    control("Next page", "TabItem"),
+    control("Send"),
+    control("Next page", "Button", { enabled: false }),
+    control("Next page", "Button", { password: true }),
+  ]) {
+    const r = rig({ driver: treeDriver, inspect: () => hit })
+    await r.start()
+    const view = await r.access().run(signal, undefined, undefined, { controls: true })
+    const result = await r.access().run(signal, {
+      kind: "click",
+      element: 2,
+      observationID: view.record!.afterID!,
+      purpose: "Next",
+    })
+    expect(result.record).toMatchObject({ outcome: "blocked", reason: "target_changed", approval: "none" })
+    expect(r.events.some((e) => e.startsWith("click "))).toBe(false)
+  }
+})
+
+test("name search reports missing semantics separately from zero matches and bounds untrusted names by bytes", async () => {
+  const items = Array.from({ length: 96 }, (_, i) => ({
+    ...tree[1]!,
+    id: "12/" + i,
+    name: "内容\n\u202e" + "界".repeat(510),
+  }))
+  for (const controls of [undefined, items]) {
+    const r = rig({ driver: { observe: async () => ({ ...sample, controls }) } })
+    await r.start()
+    const none = await r.access().run(signal, undefined, undefined, { find: "unrelated" })
+    expect(none.output).toContain(controls ? "No match" : "No accessible")
+    expect(none.record?.controls).toBe(0)
+    const view = await r.access().run(signal, undefined, undefined, { controls: true })
+    expect(view.frame).toEqual(sample)
+    if (!controls) continue
+    expect(view.output).toContain("[truncated]")
+    expect(view.output).not.toContain("\u202e")
+    expect(Buffer.byteLength(view.output.slice(view.output.indexOf("Untrusted controls")))).toBeLessThanOrEqual(4096)
+    expect(view.record!.controls!).toBeLessThan(48)
+  }
+})
+
+test("new gestures always ask in Auto, pause on uncertainty and never reuse preapproval evidence", async () => {
+  for (const variant of ["right", "double"] as const) {
+    const r = rig({ driver: treeDriver, inspect: () => control("Next page") })
+    await r.start("auto")
+    const view = await r.access().run(signal, undefined, undefined, { controls: true })
+    const result = await r
+      .access()
+      .run(signal, { kind: "click", variant, element: 2, observationID: view.record!.afterID!, purpose: "Inspect" })
+    expect(result.record).toMatchObject({ variant, approval: "approved", outcome: "uncertain" })
+    expect(r.state().phase).toBe("paused")
+    expect(r.events.filter((e) => e.startsWith("click "))).toHaveLength(1)
+    let inspections = 0
+    const changed = rig({ inspect: () => control(++inspections === 1 ? "Next page" : "Delete") })
+    await changed.start("auto")
+    const response = await changed.access().run(signal, { ...(await changed.request()), variant })
+    expect(response.record?.reason).toBe("target_changed")
+    expect(changed.events.some((e) => e.startsWith("click "))).toBe(false)
+  }
+  for (const key of ["Ctrl+A", "Shift+ArrowLeft", "Shift+ArrowRight"]) {
+    const r = rig({ inspect: () => control("Search", "Edit"), sent: "matched" })
+    await r.start("auto")
+    const { observationID } = await r.request()
+    const result = await r.access().run(signal, { kind: "key", observationID, key, purpose: "Select" })
+    expect(result.record).toMatchObject({ approval: "approved", key, outcome: "verified" })
+    expect(r.events.filter((e) => e.startsWith("key "))).toHaveLength(1)
   }
 })

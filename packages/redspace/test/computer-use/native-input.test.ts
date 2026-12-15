@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
 import { createInterface } from "node:readline"
-import { nativeKeys } from "../../src/computer-use/actions"
+import { approval, describe, nativeKeys, resolveAction, type Request } from "../../src/computer-use/actions"
 import { openDriver } from "../../src/computer-use/native-driver"
 import { encodeAction, inputSource, type NativeAction } from "../../src/computer-use/native-input"
 import { watchWindow, type ControlEvidence } from "../../src/computer-use/window-watch"
@@ -50,7 +50,7 @@ test("window, control, text and key arguments cannot inject protocol commands", 
   }
 })
 
-test("only a click may use an approved coordinate without control evidence", () => {
+test("only a single click may use an approved coordinate without control evidence", () => {
   expect(encodeAction(click, bounds, undefined)).toBe("send click " + bounds + " none 4 2 5 3")
   for (const action of [type, scroll, { kind: "key", key: "Enter" }] as NativeAction[]) {
     expect(() => encodeAction(action, bounds, undefined)).toThrow()
@@ -64,6 +64,76 @@ test("only a click may use an approved coordinate without control evidence", () 
   }
   for (const field of [{ focused: false }, { role: "Button" }])
     expect(() => encodeAction(type, bounds, { ...control, ...field })).toThrow()
+})
+
+test("a numbered target uses only this frame's enabled controls and the same coordinate scale as a point", () => {
+  const args = { kind: "click", purpose: "Inspect", observationID: "frame" } as const
+  const element = { ...control, x: 999, y: 500 }
+  const frame = { width: 1201, height: 801, controls: [{ ...element, x: 0 }, element] }
+  const expected = { kind: "click", x: 1200, y: 400, width: 1201, height: 801 } as const
+  expect(resolveAction({ ...args, x: 999, y: 500 }, frame)).toEqual(expected)
+  expect(resolveAction({ ...args, element: 2, variant: "single" }, frame)).toEqual(expected)
+  expect(resolveAction({ ...args, element: 1, variant: "double" }, frame)).toEqual({
+    ...expected,
+    x: 0,
+    variant: "double",
+  })
+  for (const n of [0, -1, 1.5, NaN, 3]) expect(() => resolveAction({ ...args, element: n }, frame)).toThrow()
+  for (const point of [{ x: 0 }, { y: 0 }, { x: 0, y: 0 }])
+    expect(() => resolveAction({ ...args, element: 1, ...point }, frame)).toThrow()
+  const numbered = { ...args, element: 1 }
+  expect(() => resolveAction(numbered, { width: 1, height: 1 })).toThrow()
+  for (const bad of [{ enabled: false }, { x: -1 }, { y: 1000 }, { y: 2.1 }])
+    expect(() => resolveAction(numbered, { ...frame, controls: [{ ...element, ...bad }] })).toThrow()
+  for (const variant of ["middle", "right\nfocus", "double 2", null, false]) {
+    expect(() => resolveAction({ ...numbered, variant } as Request, frame)).toThrow()
+    expect(() => encodeAction({ ...click, variant } as NativeAction, bounds, control)).toThrow()
+  }
+})
+
+test("right and double clicks require control proof and confirmation even for safe navigation", () => {
+  const nav = { ...control, role: "Button", name: "Back" }
+  expect(encodeAction({ ...click, variant: "single" }, bounds, undefined)).toBe(encodeAction(click, bounds, undefined))
+  for (const variant of ["double", "right"] as const) {
+    const action = { ...click, variant }
+    expect(describe(action)).toContain(variant === "double" ? "左键双击" : "右键单击")
+    expect(encodeAction(action, bounds, nav)).toBe(encodeAction(click, bounds, nav) + " " + variant)
+    expect(approval("plan", action, nav, "read", "doc")).toBe("deny")
+    for (const mode of ["redmind", "auto"] as const) {
+      expect(approval(mode, click, nav, "read", "doc")).toBe("allow")
+      expect(approval(mode, action, nav, "read", "doc")).toBe("ask")
+      for (const evidence of [undefined, { ...nav, password: true }, { ...nav, enabled: false }]) {
+        expect(approval(mode, action, evidence, "read", "doc")).toBe("deny")
+        expect(() => encodeAction(action, bounds, evidence)).toThrow()
+      }
+    }
+  }
+})
+
+test("only the three selection operations are accepted and always require an approved focused Edit", () => {
+  const request = { kind: "key", purpose: "Select", observationID: "frame" } as const
+  const allowed = ["Ctrl+A", "Shift+ArrowLeft", "Shift+ArrowRight"] as const
+  expect(nativeKeys.filter((key) => key.includes("+"))).toEqual([...allowed])
+  for (const key of allowed) {
+    const action = resolveAction({ ...request, key }, click)
+    expect(describe(action)).toContain(key)
+    expect(encodeAction(action, bounds, control)).toEndWith(" " + key)
+    expect(approval("plan", action, control, "select", "doc")).toBe("deny")
+    for (const mode of ["auto", "redmind"] as const) {
+      expect(approval(mode, action, control, "select", "doc")).toBe("ask")
+      for (const bad of [{ focused: false }, { password: true }, { enabled: false }, { role: "Document" }]) {
+        const evidence = { ...control, ...bad }
+        expect(approval(mode, action, evidence, "select", "doc")).toBe("deny")
+        expect(() => encodeAction(action, bounds, evidence)).toThrow()
+      }
+    }
+  }
+  for (const key of ["Ctrl+C", "Ctrl+V", "Ctrl+X", "Alt+Tab", "Win+D", "Ctrl+Shift+ArrowRight", "Ctrl+A\nfocus"]) {
+    const action = { ...request, key }
+    expect(() => resolveAction(action, click)).toThrow()
+    expect(approval("auto", action, control, "read", "doc")).toBe("deny")
+    expect(() => encodeAction(action, bounds, control)).toThrow()
+  }
 })
 
 test("scroll requires a scrollable ancestor and a single small or large step", () => {
@@ -101,13 +171,62 @@ public static class RedSpaceInputFixture {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int ex, string cls, string text,
+    int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr module, IntPtr param);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern IntPtr GetFocus();
+  [DllImport("user32.dll", ExactSpelling=true)] static extern IntPtr SendMessageW(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+
+  sealed class ProbeButton : Button {
+    public Action BeginSelection;
+    bool dbl;
+    protected override CreateParams CreateParams {
+      get { var p = base.CreateParams; p.ClassStyle |= 8; return p; }
+    }
+    protected override void WndProc(ref Message m) {
+      switch (m.Msg) {
+        case 0x203: dbl = true; Console.WriteLine("double"); return;
+        case 0x202:
+          if (!dbl) break;
+          dbl = false;
+          Console.WriteLine("double up");
+          return;
+        case 0x204: Console.WriteLine("right"); return;
+        case 0x205:
+          BeginSelection();
+          Console.WriteLine("right up");
+          return;
+      }
+      base.WndProc(ref m);
+    }
+  }
+
+  sealed class SelectionProbe : NativeWindow {
+    protected override void WndProc(ref Message m) {
+      base.WndProc(ref m);
+      if (m.Msg != 0xB1) return;
+      int range = SendMessageW(Handle, 0xB0, IntPtr.Zero, IntPtr.Zero).ToInt32();
+      Console.WriteLine("range " + (range & 65535) + " " + (range >> 16));
+    }
+  }
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     Application.EnableVisualStyles();
     var form = new Form { Text = "RedSpace CUA test " + System.Diagnostics.Process.GetCurrentProcess().Id,
       ClientSize = new Size(440, 200), AutoScaleMode = AutoScaleMode.None, BackColor = Color.Beige };
     var edit = new TextBox { Left = 15, Top = 20, Width = 300, AccessibleName = "Search", Text = "LxyR" };
-    var button = new Button { Left = 40, Top = 80, Width = 150, Height = 50, Text = "Count" };
+    var button = new ProbeButton { Left = 40, Top = 80, Width = 150, Height = 50, Text = "Count" };
+    var probe = new SelectionProbe();
+    button.BeginSelection = delegate {
+      // A real EDIT, separate from the framework's wrapped TextBox. No reads of selected text.
+      var h = CreateWindowEx(0, "EDIT", "ABCD", 0x50000000, 15, 150, 300, 25, form.Handle,
+        IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+      if (h == IntPtr.Zero) throw new InvalidOperationException();
+      SetFocus(h);
+      if (GetFocus() != h) throw new InvalidOperationException();
+      SendMessageW(h, 0xB1, new IntPtr(1), new IntPtr(2));
+      probe.AssignHandle(h);
+    };
     form.Controls.Add(edit);
     form.Controls.Add(button);
     int clicks = 0;
@@ -150,7 +269,7 @@ public static class RedSpaceInputFixture {
 `
 
 test.if(process.platform === "win32" && process.arch === "x64" && process.env.REDSPACE_CUA_WINDOWS_SMOKE === "1")(
-  "native helper verifies Unicode edits and detects ignored repeats, transformed input and lost focus",
+  "native helper checks Unicode edits, focus loss, alternate clicks and native EDIT selection",
   async () => {
     const cwd = win32.join(process.env.SystemRoot!, "System32")
     const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -211,6 +330,26 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       expect(await watch.inspect()).toEqual(field)
       expect(await typeText("#")).toBe(false)
       expect((await events.next()).value).toBe("focus moved")
+      for (const variant of ["double", "right"] as const) {
+        const button = await watch.inspect(point)
+        expect(button?.role).toBe("Button")
+        expect(await watch.dispatch({ ...point, variant }, after.bounds, button)).toBe(true)
+        expect((await events.next()).value).toBe(variant)
+        expect((await events.next()).value).toBe(variant + " up")
+      }
+      const edit = await watch.inspect()
+      expect(edit).toMatchObject({ role: "Edit", password: false, focused: true })
+      expect(JSON.stringify(edit)).not.toContain("ABCD")
+      const select = (key: string) => watch.dispatch({ kind: "key", key }, after.bounds, edit)
+      for (const [key, end] of [
+        ["Shift+ArrowLeft", 2],
+        ["Shift+ArrowRight", 3],
+        ["Ctrl+A", 4],
+      ] as const) {
+        expect(await select(key)).toBe("matched")
+        expect((await events.next()).value).toBe("range 0 " + end)
+      }
+      expect(await select("Shift+ArrowRight")).toBe(false)
     } finally {
       clearTimeout(timer)
       close()

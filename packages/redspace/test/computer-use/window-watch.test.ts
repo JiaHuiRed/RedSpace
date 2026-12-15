@@ -5,6 +5,9 @@ import { describe, expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
 import { createInterface } from "node:readline"
+import { resolveAction } from "../../src/computer-use/actions"
+import { controlList, matchesElement } from "../../src/computer-use/controls"
+import { openDriver } from "../../src/computer-use/native-driver"
 import { monitorWindow, watchWindow } from "../../src/computer-use/window-watch"
 
 // Exercise the actual pipe protocol, polling, failure and teardown with a local process.
@@ -54,7 +57,7 @@ describe("single-window intervention watcher", () => {
     }
   })
 
-  test("only type accepts verified input results, keeping unknown and rejected distinct", async () => {
+  test("text input keeps verified, unchanged, unknown and rejected results distinct", async () => {
     const proof = "control|42/90|Edit||0|1|1|"
     const command = "send type " + bounds + " " + proof + " QQ=="
     const child = observer(
@@ -73,6 +76,47 @@ describe("single-window intervention watcher", () => {
       expect(await type()).toBe("unchanged")
       expect(await type()).toBe(true)
       expect(await type()).toBe(false)
+    } finally {
+      watch()
+    }
+  })
+
+  test("selection keys require verified results and preserve an explicit refusal", async () => {
+    const proof = "control|42/90|Edit||0|1|1|"
+    const sendKey = "send key " + bounds + " " + proof + " "
+    const child = observer(
+      "ok",
+      ["focus", proof],
+      [sendKey + "Ctrl+A", "matched"],
+      [sendKey + "Shift+ArrowLeft", "matched"],
+      [sendKey + "Shift+ArrowRight", "rejected"],
+    )
+    const watch = await monitorWindow(child, "123", () => {}, new AbortController().signal)
+    try {
+      const edit = await watch.inspect()
+      const select = (key: string) => watch.dispatch({ kind: "key", key }, bounds, edit)
+      expect(await select("Ctrl+A")).toBe("matched")
+      expect(await select("Shift+ArrowLeft")).toBe("matched")
+      expect(await select("Shift+ArrowRight")).toBe(false)
+    } finally {
+      watch()
+    }
+  })
+
+  test.each([
+    ["ArrowLeft", "matched"],
+    ["Ctrl+A", "sent"],
+    ["Shift+ArrowLeft", "unchanged"],
+    ["Shift+ArrowRight", "sent"],
+  ])("%s rejects the unrelated response %s", async (key, reply) => {
+    const proof = "control|42/90|Edit||0|1|1|"
+    const paused: string[] = []
+    const child = observer("ok", ["focus", proof], ["send key " + bounds + " " + proof + " " + key, reply])
+    const watch = await monitorWindow(child, "123", (reason) => paused.push(reason), new AbortController().signal)
+    try {
+      const edit = await watch.inspect()
+      await rejects(watch.dispatch({ kind: "key", key }, bounds, edit), /监视失效/)
+      expect(paused).toHaveLength(1)
     } finally {
       watch()
     }
@@ -394,9 +438,15 @@ public static class RedSpacePopupFixture {
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     Application.EnableVisualStyles();
-    var form = new Form { Text = "RedSpace watcher fixture", AutoScaleMode = AutoScaleMode.None };
+    var form = new Form { Text = "RedSpace watcher fixture", AutoScaleMode = AutoScaleMode.None,
+      ClientSize = new Size(320, 160), BackColor = Color.Beige };
     var box = new CheckBox { Left = 20, Top = 20, Text = "Show grid", Checked = true };
-    form.Controls.Add(box);
+    var first = new Button { Left = 20, Top = 72, Width = 110, Height = 40, Text = "Preview" };
+    var second = new Button { Left = 180, Top = 72, Width = 110, Height = 40, Text = "Preview" };
+    int clicks = 0;
+    first.Click += delegate { clicks++; };
+    second.Click += delegate { clicks++; };
+    form.Controls.AddRange(new Control[] { box, first, second });
     form.Shown += delegate {
       // The fixture is an ordinary visible window, even if a launcher supplied SW_HIDE.
       ShowWindow(form.Handle, 1);
@@ -404,8 +454,19 @@ public static class RedSpacePopupFixture {
       var p = box.PointToScreen(new Point(6, box.Height / 2));
       Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top, form.Width, form.Height));
       var thread = new Thread(new ThreadStart(delegate {
+        if (Console.ReadLine() != "swap") return;
+        form.BeginInvoke(new Action(delegate {
+          var left = first.Left;
+          first.Left = second.Left;
+          second.Left = left;
+          form.Refresh();
+          Console.WriteLine("swapped");
+        }));
         if (Console.ReadLine() != "popup") return;
-        form.BeginInvoke(new Action(delegate { new Popup { Text = "Owned popup" }.Show(form); }));
+        form.BeginInvoke(new Action(delegate {
+          Console.WriteLine("clicks " + clicks);
+          new Popup { Text = "Owned popup" }.Show(form);
+        }));
       }));
       thread.IsBackground = true;
       thread.Start();
@@ -418,7 +479,7 @@ public static class RedSpacePopupFixture {
 `
 
 test.if(process.platform === "win32" && process.arch === "x64" && process.env.REDSPACE_CUA_WINDOWS_SMOKE === "1")(
-  "Windows watcher reads check state and pauses on a visible owned popup",
+  "Windows watcher reads check state, rejects swapped lookalike buttons and pauses on an owned popup",
   async () => {
     const cwd = win32.join(process.env.SystemRoot!, "System32")
     const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -437,20 +498,50 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
     child.on("exit", close)
     child.stderr.resume()
     const lines = createInterface({ input: child.stdout })
+    const events = lines[Symbol.asyncIterator]()
+    let driver: Awaited<ReturnType<typeof openDriver>> | undefined
     try {
-      const ready = (await lines[Symbol.asyncIterator]().next()).value
+      const ready = (await events.next()).value
       expect(ready).toMatch(/^\d+ \d+ \d+ \d+ \d+$/)
       const [id, x, y, width, height] = String(ready).split(" ").map(Number)
       const watch = await watchWindow(String(id), paused.resolve, lifetime.signal)
       const evidence = await watch.inspect({ x, y, width, height })
       if (!evidence) await fixtureEvidence(exe, child.pid, String(id), x, y)
       expect(evidence).toMatchObject({ role: "CheckBox", checked: true })
+      // Bind the capture process to the same fixture, never a similarly named window.
+      const signal = lifetime.signal
+      driver = await openDriver(close, signal)
+      const pid = String(child.pid)
+      expect((await driver.apps(signal)).some((app) => app.id === pid)).toBe(true)
+      const target = (await driver.windows(pid, signal)).find((item) => item.id === String(id))
+      expect(target?.label).toBe("RedSpace watcher fixture")
+      const frame = await driver.observe(String(id), signal, undefined, true)
+      const buttons = controlList(frame.controls, "preview").controls
+      expect(buttons).toHaveLength(2)
+      expect(buttons[0].id).not.toBe(buttons[1].id)
+      const action = resolveAction(
+        { kind: "click", element: 1, observationID: "fixture", purpose: "Preview" },
+        { ...frame, controls: buttons },
+      )
+      if (action.kind !== "click") throw Error("Expected a fixture click")
+      const prior = await watch.inspect(action)
+      expect(matchesElement(buttons[0], prior)).toBe(true)
+
+      // The pixels and labels stay unchanged, but the control at this position is different.
+      child.stdin.write("swap\n")
+      expect((await events.next()).value).toBe("swapped")
+      const swapped = await watch.inspect(action)
+      expect(matchesElement(buttons[0], swapped)).toBe(false)
+      expect(matchesElement(buttons[1], swapped)).toBe(true)
+      expect(await watch.dispatch(action, frame.bounds, prior)).toBe(false)
       child.stdin.write("popup\n")
+      expect((await events.next()).value).toBe("clicks 0")
       expect(await paused.promise).toContain("弹窗")
     } finally {
       close()
       lines.close()
       child.kill()
+      await driver?.close()
     }
   },
   45_000,

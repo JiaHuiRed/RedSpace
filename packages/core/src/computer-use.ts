@@ -54,8 +54,9 @@ export function validComputerRegion(value: unknown): value is ComputerRegion {
   )
 }
 
-// Attachment IDs here identify observations, never OS handles. No field values,
-// control names, action purpose, image payload or arbitrary platform errors.
+// Attachment IDs identify observations. The element number belongs to that
+// observation only. Never store OS handles, native IDs, field values, control
+// names, search text, action purpose, image payload or arbitrary platform errors.
 export type ComputerRecord = {
   version: 1
   action: "observe" | "click" | "scroll" | "type" | "key"
@@ -66,6 +67,9 @@ export type ComputerRecord = {
   approval: "auto" | "approved" | "denied" | "none"
   elapsedMs: number
   point?: { x: number; y: number }
+  variant?: "single" | "double" | "right"
+  element?: number
+  controls?: number
   role?: string
   key?: string
   textLength?: number

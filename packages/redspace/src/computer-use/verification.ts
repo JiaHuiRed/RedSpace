@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { ComputerRecord } from "@redcode-ai/core/computer-use"
+import { isSelectionKey, sameControl } from "./actions"
 import type { NativeAction } from "./native-input"
 import type { ControlEvidence } from "./window-watch"
 
@@ -32,6 +33,19 @@ export function verification(
 ): Pick<ComputerRecord, "outcome" | "reason"> & { note: string } {
   const verified = (note: string) => ({ outcome: "verified" as const, note })
   if (action.kind === "type" && sent === "matched") return verified("Requested edit observed in the same field.")
+  if (action.kind === "key" && isSelectionKey(action.key)) {
+    if (
+      sent === "matched" &&
+      before?.role === "Edit" &&
+      before.focused &&
+      before.enabled &&
+      !before.password &&
+      sameControl(before, after)
+    )
+      return verified("Requested selection confirmed in the same field.")
+    return { outcome: "uncertain", reason: "unverified", note: "Could not confirm the selection. Do not repeat." }
+  }
+  const alternate = action.kind === "click" && action.variant !== undefined && action.variant !== "single"
   if (before && after && !after.password) {
     if (
       action.kind === "scroll" &&
@@ -45,7 +59,7 @@ export function verification(
         atEdge(action, after) ? "Scroll moved and reached the edge." : "Scroll moved in the requested direction.",
       )
     }
-    if (action.kind === "click" && before.id === after.id && before.role === after.role) {
+    if (action.kind === "click" && !alternate && before.id === after.id && before.role === after.role) {
       if (before.checked !== undefined && after.checked === !before.checked) return verified("Toggle state changed.")
       if (before.selected === false && after.selected === true) return verified("Control became selected.")
     }
@@ -54,6 +68,8 @@ export function verification(
   }
   if (!stable)
     return { outcome: "uncertain", reason: "unstable", note: "View not settled. Observe again before acting." }
+  if (alternate && (sent !== true || !before?.enabled || before.password || !changed))
+    return { outcome: "uncertain", reason: "unverified", note: "Could not confirm the click. Do not repeat." }
   if (action.kind === "type" && sent !== "unchanged")
     return { outcome: "uncertain", reason: "unverified", note: "Could not verify the requested text." }
   if (sent === "unchanged" || changed === false)
@@ -69,8 +85,12 @@ export function verification(
 // Keep only a transient digest, never typed content. A fresh observation alone
 // cannot authorize a blind retry. A different control can have the same coordinates.
 export function actionDigest(action: NativeAction, evidence?: ControlEvidence) {
+  const operation =
+    action.kind === "click"
+      ? [action.kind, action.variant ?? "single", action.x, action.y, action.width, action.height]
+      : action
   return createHash("sha256")
-    .update(JSON.stringify([action, evidence?.id, evidence?.name, evidence?.scrollID]))
+    .update(JSON.stringify([operation, evidence?.id, evidence?.name, evidence?.scrollID]))
     .digest("hex")
 }
 

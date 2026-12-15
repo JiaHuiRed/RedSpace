@@ -1,6 +1,123 @@
 import { expect, test } from "@playwright/test"
+import type { ComputerBridge } from "@redcode-ai/core/computer-use"
 import { mockRedCodeServer } from "../utils/mock-server"
-import { fixture } from "./session-timeline.fixture"
+import { fixture, pageMessages } from "./session-timeline.fixture"
+
+test("desktop consent explains visible controls and actions that always need approval", async ({
+  page,
+  locale,
+}, info) => {
+  const zh = locale?.startsWith("zh")
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    const computerUse: ComputerBridge = {
+      subscribe: () => () => {},
+      command: async ({ type, sessionID }) => {
+        if (type === "close") return { state: { phase: "off" } }
+        return {
+          state: { phase: "setup", sessionID, shortcut: "Ctrl+Alt+F10" },
+          choices: [{ id: "editor", label: "Editor" }],
+        }
+      },
+    }
+    Object.assign(window, { computerUse })
+  })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route("**/verify-v2-host.html", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+    }),
+  )
+  await page.goto(`/verify-v2-host.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.locator('[data-action="computer-use"]').click()
+  const dialog = page.getByRole("dialog", { name: zh ? "电脑操作" : "Computer use" })
+  await expect(dialog).toContainText(zh ? "实验功能 · 0.6" : "Experimental · 0.6")
+  await expect(dialog).toContainText(
+    zh
+      ? "可见控件的名称可能发送给所选模型并保存在会话历史中"
+      : "names of visible controls may be sent to the selected model and saved in chat history",
+  )
+  await expect(dialog).toContainText(
+    zh ? "双击、右键单击和选择文本都需要逐次确认" : "double-click, right-click and text selection needs your approval",
+  )
+  const start = dialog.locator('[data-action="computer-start"]')
+  await expect(start).toBeDisabled()
+  await dialog.locator('[data-field="app"]').selectOption("editor")
+  await dialog.locator('[data-field="window"]').selectOption("editor")
+  await expect(start).toBeEnabled()
+  await expect(start).toBeInViewport()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("consent.png") })
+  await dialog.locator('[data-action="computer-dismiss"]').click()
+  await expect(dialog).toBeHidden()
+})
+
+test("computer history localizes actions and hides control names, search terms and selected text", async ({
+  page,
+  locale,
+}) => {
+  const zh = locale?.startsWith("zh")
+  const [user, response] = structuredClone(fixture.messages[fixture.sourceID]!)
+  const actions = [
+    ["observe", { controls: 3 }, zh ? "查看窗口 · 3 个控件" : "Observe window · 3 controls"],
+    [
+      "click",
+      { variant: "double", element: 2, point: { x: 50, y: 175 }, role: "ListItem" },
+      zh ? "双击 · 控件 #2 · (50, 175) / 999 · 列表项" : "Double-click · Control #2 · (50, 175) / 999 · List item",
+    ],
+    ["click", { variant: "right", point: { x: 24, y: 136 } }, zh ? "右键单击 · (24, 136)" : "Right-click · (24, 136)"],
+    ["key", { key: "Ctrl+A" }, zh ? "全选 · Ctrl+A" : "Select all · Ctrl+A"],
+    ["key", { key: "Shift+ArrowLeft" }, zh ? "向左扩选 · Shift+ArrowLeft" : "Extend selection left · Shift+ArrowLeft"],
+    [
+      "key",
+      { key: "Shift+ArrowRight" },
+      zh ? "向右扩选 · Shift+ArrowRight" : "Extend selection right · Shift+ArrowRight",
+    ],
+  ] as const
+  response!.parts = actions.map(([action, fields], i) => ({
+    type: "tool",
+    id: "prt_action_" + i,
+    messageID: response!.info.id,
+    sessionID: fixture.sourceID,
+    callID: "call_" + i,
+    tool: "computer_" + action,
+    state: {
+      status: "completed",
+      title: "private-title",
+      input: action === "observe" ? { controls: true, find: "private-query" } : { purpose: "private-purpose" },
+      output: "private-name private-selection",
+      metadata: {
+        computer: {
+          version: 1,
+          action,
+          ...fields,
+          mode: "auto",
+          elapsedMs: 1,
+          samples: 1,
+          bytes: 0,
+          approval: i ? "approved" : "none",
+          outcome: i ? "changed" : "observed",
+        },
+      },
+      time: { start: 1, end: 2 },
+    },
+  }))
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [user!, response!] }) })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.locator('[data-slot="raw-messages"]').click()
+  const raw = page.locator('[data-slot="raw-message"]').filter({ hasText: response!.info.id })
+  await raw.locator("summary").click()
+  await expect(raw.locator("pre")).toContainText('"redacted": true')
+  await expect(raw.locator("pre")).not.toContainText("private-")
+  await page.locator('[data-action="collapse-capsules"]').click()
+  await page.locator('[data-action="toggle-tool-group"]').click()
+  for (const [i, [, , expected]] of actions.entries()) {
+    const card = page.locator(`[data-part-id="prt_action_${i}"]`)
+    await card.locator(".session-reader-toggle").click()
+    await expect(card.locator('[data-slot="computer-record"]')).toContainText(expected)
+    await expect(card).not.toContainText("private-")
+  }
+})
 
 test("desktop history marks the matching earlier screenshot and only reads images on request", async ({
   page,

@@ -2,7 +2,11 @@ import { render } from "solid-js/web"
 import { createSdkForServer, GuiV2Shell, type GuiV2ShellProps, LocalDocumentReferenceContext } from "../../src/gui-v2"
 import { resolveBrowserConnection } from "../../src/utils/browser-server"
 
-const host = window as Window & { firstDeepLink?: string; notifyTask?: GuiV2ShellProps["notifyTask"] }
+const host = window as Window & {
+  firstDeepLink?: string
+  notifyTask?: GuiV2ShellProps["notifyTask"]
+  computerUse?: GuiV2ShellProps["computerUse"]
+}
 const { target } = resolveBrowserConnection()
 render(
   () => (
@@ -14,6 +18,7 @@ render(
       writeAttachment={async (directory, filename) => `${directory}/.attachments/${filename}`}
       chooseDirectory={async () => undefined}
       notifyTask={host.notifyTask}
+      computerUse={host.computerUse}
       subscribeDeepLinks={(receive) => {
         if (host.firstDeepLink) receive([host.firstDeepLink])
         const listener = (event: Event) => receive((event as CustomEvent<string[]>).detail)

@@ -1,9 +1,9 @@
-import { nativeKeys, validNativeText } from "./actions"
+import { clickVariants, isSelectionKey, nativeKeys, validNativeText, type ClickVariant } from "./actions"
 import type { ControlEvidence } from "./window-watch"
 
 type Point = { x: number; y: number; width: number; height: number }
 export type NativeAction =
-  | ({ kind: "click" } & Point)
+  | ({ kind: "click"; variant?: ClickVariant } & Point)
   | ({ kind: "scroll"; delta: number } & Point)
   | { kind: "type"; text: string }
   | { kind: "key"; key: string }
@@ -56,14 +56,19 @@ export function encodeAction(action: NativeAction, bounds: string, evidence: Con
     if (action.kind === "scroll") {
       if (!evidence?.scrollID || ![-2, -1, 1, 2].includes(action.delta)) invalid()
       fields.push(String(action.delta))
+    } else if (action.variant !== undefined && action.variant !== "single") {
+      if (!evidence || !clickVariants.includes(action.variant)) invalid()
+      fields.push(action.variant)
     }
   } else {
     if (!evidence?.focused) invalid()
     if (action.kind === "type") {
       if (!validNativeText(action.text) || !["Edit", "Document"].includes(evidence.role)) invalid()
       fields.push(Buffer.from(action.text).toString("base64"))
-    } else if (action.kind === "key" && nativeKeys.some((key) => key === action.key)) fields.push(action.key)
-    else invalid()
+    } else if (action.kind === "key" && nativeKeys.some((key) => key === action.key)) {
+      if (isSelectionKey(action.key) && evidence.role !== "Edit") invalid()
+      fields.push(action.key)
+    } else invalid()
   }
   return fields.join(" ")
 }
@@ -78,6 +83,9 @@ export const inputSource = String.raw`
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll", ExactSpelling=true)] static extern uint MapVirtualKeyW(uint key, uint type);
   [DllImport("user32.dll", ExactSpelling=true)] static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", ExactSpelling=true)] static extern uint GetClassLongW(IntPtr hwnd, int index);
+  [DllImport("user32.dll", ExactSpelling=true)] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg,
+    IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
 
   static bool Unmodified() {
     return GetAsyncKeyState(16) >= 0 && GetAsyncKeyState(17) >= 0 && GetAsyncKeyState(18) >= 0 &&
@@ -99,16 +107,24 @@ export const inputSource = String.raw`
     return Inside(hwnd, target, owner) && IsWindowEnabled(hwnd) && IsWindowVisible(hwnd);
   }
 
-  static bool Click(IntPtr target, uint thread, uint owner, string bounds, string query) {
+  static bool Click(IntPtr target, uint thread, uint owner, string bounds, string query, string proof, string variant) {
     Point screen;
     Rect area;
     var child = Recipient(target, owner, query, out screen);
+    if (variant != null) {
+      if (proof == "none" || (variant != "double" && variant != "right") ||
+          (variant == "double" && (GetClassLongW(child, -26) & 8) == 0) ||
+          Inspect(query, target, thread, owner) != proof || Recipient(target, owner, query, out screen) != child) return false;
+    }
     if (!Usable(child, target, owner) || !GetClientRect(child, out area) || !ScreenToClient(child, ref screen) ||
         screen.X < 0 || screen.X >= area.Right || screen.Y < 0 || screen.Y >= area.Bottom ||
         screen.X > 32767 || screen.Y > 32767 || !SameWindow(target, thread, owner, bounds)) return false;
     var lParam = new IntPtr((screen.Y << 16) | screen.X);
-    return PostMessageW(child, 0x0201, new IntPtr(1), lParam) &&
-      Inside(child, target, owner) && PostMessageW(child, 0x0202, IntPtr.Zero, lParam);
+    // CS_DBLCLKS recipients get one explicit double-click, never two independently actionable clicks.
+    bool right = variant == "right";
+    uint down = right ? 0x0204u : variant == "double" ? 0x0203u : 0x0201u;
+    return PostMessageW(child, down, new IntPtr(right ? 2 : 1), lParam) &&
+      Inside(child, target, owner) && PostMessageW(child, right ? 0x0205u : 0x0202u, IntPtr.Zero, lParam);
   }
 
   static bool Scroll(IntPtr target, uint thread, uint owner, string bounds, string query, string[] control, string delta) {
@@ -162,6 +178,44 @@ export const inputSource = String.raw`
     int flags = 1 | ((int)scan << 16) | (vk >= 33 ? 1 << 24 : 0);
     return PostMessageW(hwnd, 0x0100, new IntPtr(vk), new IntPtr(flags)) &&
       Inside(hwnd, target, owner) && PostMessageW(hwnd, 0x0101, new IntPtr(vk), new IntPtr(flags | unchecked((int)0xC0000000)));
+  }
+
+  // Only scalar messages to a native EDIT. No text, shared buffers or desktop modifiers.
+  const uint WM_GETTEXTLENGTH = 0xE, EM_GETSEL = 0xB0, EM_SETSEL = 0xB1, EM_GETPASSWORDCHAR = 0xD2;
+  static uint Edit(IntPtr hwnd, uint msg, int start = 0, int end = 0) {
+    IntPtr result;
+    if (SendMessageTimeoutW(hwnd, msg, new IntPtr(start), new IntPtr(end), 0x23, 150, out result) == IntPtr.Zero)
+      throw new InvalidOperationException();
+    return unchecked((uint)result.ToInt64());
+  }
+
+  static bool SameEdit(IntPtr target, uint thread, uint owner, IntPtr focus) {
+    var cls = new StringBuilder(256);
+    return Usable(focus, target, owner) && IsWindowUnicode(focus) &&
+      GetClassName(focus, cls, cls.Capacity) != 0 && cls.ToString().Equals("EDIT", StringComparison.OrdinalIgnoreCase) &&
+      (GetWindowLong(focus, -16) & 32) == 0 && Edit(focus, EM_GETPASSWORDCHAR) == 0 && Focus(target, thread, owner) == focus;
+  }
+
+  static string Select(IntPtr target, uint thread, uint owner, IntPtr focus, string bounds, string proof, string key) {
+    if (!SameEdit(target, thread, owner, focus)) return "rejected";
+    uint length = Edit(focus, WM_GETTEXTLENGTH), range = Edit(focus, EM_GETSEL);
+    int start = (int)(range & 65535), end = (int)(range >> 16);
+    // EM_GETSEL's packed result cannot represent long selections or caret direction.
+    if (length == 0 || length >= 65535 || start > end || end > length) return "rejected";
+    switch (key) {
+      case "Ctrl+A": start = 0; end = (int)length; break;
+      case "Shift+ArrowLeft": start--; break;
+      case "Shift+ArrowRight": end++; break;
+      default: return "rejected";
+    }
+    if (start < 0 || end > length || Inspect("focus", target, thread, owner) != proof ||
+        Edit(focus, WM_GETTEXTLENGTH) != length || Edit(focus, EM_GETSEL) != range || !SameEdit(target, thread, owner, focus) ||
+        !SameWindow(target, thread, owner, bounds)) return "rejected";
+    bool left = key == "Shift+ArrowLeft";
+    Edit(focus, EM_SETSEL, left ? end : start, left ? start : end);
+    return Inspect("focus", target, thread, owner) == proof && Edit(focus, WM_GETTEXTLENGTH) == length &&
+      Edit(focus, EM_GETSEL) == ((uint)end << 16 | (uint)start) && SameEdit(target, thread, owner, focus) &&
+      SameWindow(target, thread, owner, bounds) ? "matched" : "rejected";
   }
 
   static bool TypeText(IntPtr target, uint thread, uint owner, IntPtr focus, string text, string proof) {
@@ -245,7 +299,7 @@ export const inputSource = String.raw`
       var fields = command.Split(' ');
       string kind = fields[1], bounds = fields[2], proof = fields[3];
       bool keyboard = kind == "type" || kind == "key";
-      int length = keyboard ? 5 : kind == "click" ? 8 : kind == "scroll" ? 9 : 0;
+      int length = keyboard ? 5 : kind == "click" ? (fields.Length == 9 ? 9 : 8) : kind == "scroll" ? 9 : 0;
       if (fields.Length != length || !SameWindow(target, thread, owner, bounds)) return "rejected";
       string query = keyboard ? "focus" : "point " + String.Join(" ", fields, 4, 4);
       var focus = keyboard ? Focus(target, thread, owner) : IntPtr.Zero;
@@ -258,9 +312,12 @@ export const inputSource = String.raw`
         Focus(target, thread, owner) != focus || !SameWindow(target, thread, owner, bounds))) return "rejected";
       bool sent;
       switch (kind) {
-        case "click": sent = Click(target, thread, owner, bounds, query); break;
+        case "click": sent = Click(target, thread, owner, bounds, query, proof, length == 8 ? null : fields[8]); break;
         case "scroll": sent = Scroll(target, thread, owner, bounds, query, control, fields[8]); break;
-        case "key": sent = Key(focus, target, owner, fields[4]); break;
+        case "key":
+          if (fields[4].Contains("+"))
+            return control[2] == "Edit" ? Select(target, thread, owner, focus, bounds, proof, fields[4]) : "rejected";
+          sent = Key(focus, target, owner, fields[4]); break;
         case "type":
           if (control[2] != "Edit" && control[2] != "Document") return "rejected";
           var text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(fields[4]));

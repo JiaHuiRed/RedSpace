@@ -1908,9 +1908,13 @@ it.instance(
       expect(toolDescription(before, "computer_observe")).toBeUndefined()
       const calls: string[] = []
       const regions: unknown[] = []
+      const controls: unknown[] = []
       const unbind = bindAccess((sessionID,_,role) => sessionID === chat.id ? {
         mode: role, valid: () => true, budget: () => "Images this turn 1/8",
-        run: async (_, request, region) => {
+        run: async (_, request, region, query) => {
+          if (query?.find) controls.push(query.find)
+          if (request?.kind === "click" && "element" in request) controls.push([request.element, request.variant])
+          if (request?.kind === "key") controls.push(request.key)
           if (region) regions.push(region)
           else calls.push(request?.observationID ?? "observe")
           return {
@@ -1932,18 +1936,19 @@ it.instance(
       expect(JSON.stringify(plan.messages)).toContain("Images this turn 1/8")
       expect(toolDescription(plan, "computer_observe")).toContain("read-only")
       expect(plan.tools?.map(tool=>tool.function?.name).filter(name=>name?.startsWith("computer_"))).toEqual(["computer_observe","computer_status"])
-      yield* llm.tool("computer_observe", {})
-      yield* llm.tool("computer_click", { observationID: "frame-1", x: 999, y: 500, purpose: "Test" })
+      yield* llm.tool("computer_observe", { find: "下一页" })
+      yield* llm.tool("computer_click", { observationID: "frame-1", element: 2, variant: "double", purpose: "Test" })
       const active = yield* send()
       expect(toolDescription(active, "computer_click")).toContain("999")
       expect(toolDescription(active, "computer_status")).toBeDefined()
       expect(calls).toEqual(["observe", "frame-1"])
       yield* llm.tool("computer_type", { observationID:"frame-2",text:"RedSpace",purpose:"Search" })
-      yield* llm.tool("computer_key", { observationID:"frame-3",key:"Tab",purpose:"Next field" })
+      yield* llm.tool("computer_key", { observationID:"frame-3",key:"Ctrl+A",purpose:"Select text" })
       yield* llm.tool("computer_scroll", { observationID:"frame-4",x:100,y:250,delta:1,purpose:"View results" })
       const automatic=yield* send(true,"auto")
       for(const name of ["computer_type","computer_key","computer_scroll"]) expect(toolDescription(automatic,name)).toBeDefined()
       expect(calls).toEqual(["observe","frame-1","frame-2","frame-3","frame-4"])
+      expect(controls).toEqual(["下一页", [2, "double"], "Ctrl+A"])
       expect(JSON.stringify(active.messages)).toContain("data:image/")
       expect(JSON.stringify(automatic.messages)).toContain("textLength")
       unbind()

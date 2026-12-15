@@ -4,6 +4,7 @@ import { validComputerRegion, type ComputerRegion } from "@redcode-ai/core/compu
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions } from "@/util/media"
 import type { DesktopWindow, Driver, OpenDriver } from "./driver"
+import { parseTree, treeBytes, treeSource } from "./native-tree"
 
 const root = process.env.SystemRoot ?? ""
 
@@ -11,7 +12,8 @@ const root = process.env.SystemRoot ?? ""
 // receives commands as PowerShell source. The pipe carries one ASCII request/reply at a time.
 const source = String.raw`
 $ErrorActionPreference = 'Stop'
-Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','System.Drawing.dll' -TypeDefinition @'
+$refs = @('System.dll','System.Core.dll','System.Drawing.dll')
+$code = @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -22,6 +24,9 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+#if UIA
+using System.Windows.Automation;
+#endif
 
 public static class RedSpaceCapture {
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
@@ -71,6 +76,7 @@ public static class RedSpaceCapture {
 
   sealed class Target {
     public int Left, Top, Width, Height;
+    public uint Pid;
     public string Identity, Bounds, Row, App;
   }
 
@@ -114,7 +120,7 @@ public static class RedSpaceCapture {
       var id = unchecked((uint)h.ToInt64());
       var bounds = String.Join(",", r.Left, r.Top, w, height, pid, thread, Encode(title.ToString()));
       return new Target {
-        Left = r.Left, Top = r.Top, Width = w, Height = height, Bounds = bounds,
+        Left = r.Left, Top = r.Top, Width = w, Height = height, Bounds = bounds, Pid = pid,
         Identity = String.Join(",", id, pid, thread, stamp, Encode(cls.ToString())),
         Row = String.Join(",", id, bounds, stamp, Encode(cls.ToString())),
         App = String.Join(",", pid, stamp, Encode(name))
@@ -219,6 +225,12 @@ public static class RedSpaceCapture {
     return now != null && now.Identity == target.Identity && now.Bounds == target.Bounds;
   }
 
+#if UIA
+  ${treeSource}
+#else
+  static string Controls(string identity) { return "none"; }
+#endif
+
   static string Capture(string request) {
     var fields = request.Split(' ');
     if (fields.Length > 2) return "error";
@@ -267,6 +279,7 @@ public static class RedSpaceCapture {
         if (!Unlocked()) { Console.WriteLine("locked"); continue; }
         string reply = request == "ready" ? "ready" : request == "apps" ? ListWindows(0)
           : request.StartsWith("list ", StringComparison.Ordinal) ? ListWindows(UInt32.Parse(request.Substring(5)))
+          : request.StartsWith("controls ", StringComparison.Ordinal) ? Controls(request.Substring(9))
           : request.StartsWith("observe ", StringComparison.Ordinal) ? Capture(request.Substring(8)) : "error";
         Console.WriteLine(Unlocked() ? reply : "locked");
       } catch (UnauthorizedAccessException) { Console.WriteLine("blocked"); }
@@ -275,6 +288,15 @@ public static class RedSpaceCapture {
   }
 }
 '@
+try {
+  Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+  $uia = @([System.Windows.Automation.AutomationElement].Assembly.Location,
+           [System.Windows.Automation.ControlType].Assembly.Location,
+           [System.Windows.Rect].Assembly.Location)
+  Add-Type -ReferencedAssemblies ($refs + $uia) -TypeDefinition ("#define UIA" + [Environment]::NewLine + $code)
+} catch {
+  Add-Type -ReferencedAssemblies $refs -TypeDefinition $code
+}
 [RedSpaceCapture]::Run()
 `
 
@@ -351,7 +373,7 @@ function parseList(line: string) {
   return result
 }
 
-function parseFrame(line: string, target: Target, region?: ComputerRegion) {
+function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?: string) {
   const fields = line.split("|")
   const [kind, row, area, w, h, fingerprint, data] = fields
   if (
@@ -384,7 +406,8 @@ function parseFrame(line: string, target: Target, region?: ComputerRegion) {
   const size = imageDimensions(bytes, mime)
   if (!size || size.animated || size.width !== width || size.height !== height || bytes.toString("base64") !== data)
     throw new Error(invalid)
-  return { width, height, mime, data, fingerprint, bounds: current.choice.bounds }
+  const controls = tree && !region ? parseTree(tree, row) : undefined
+  return { width, height, mime, data, fingerprint, bounds: current.choice.bounds, ...(controls && { controls }) }
 }
 
 /** @internal Spawn is injectable for testing the pipe protocol without a Windows desktop. */
@@ -395,17 +418,18 @@ export async function connectNative(
   timeout = 12_000,
 ): Promise<Driver> {
   let child: ChildProcessWithoutNullStreams | undefined
-  let pending: PromiseWithResolvers<string> | undefined
+  let pending: (PromiseWithResolvers<string> & { limit: number }) | undefined
   let closed = false
   let ready = false
   let apps: ReturnType<typeof parseApps> = []
   let windows: Target[] = []
   let selected: Target | undefined
 
-  function cancel(error: Error) {
+  function resetHelper(error?: Error) {
     const active = child
     child = undefined
-    pending?.reject(error)
+    if (error) pending?.reject(error)
+    else pending?.resolve("none")
     pending = undefined
     active?.stdin.destroy()
     active?.kill()
@@ -413,14 +437,14 @@ export async function connectNative(
   function close() {
     closed = true
     lifetime.removeEventListener("abort", close)
-    cancel(new Error("窗口捕获已关闭。"))
+    resetHelper(new Error("窗口捕获已关闭。"))
     apps = []
     windows = []
     selected = undefined
   }
   function lost(error: Error) {
     if (closed) return
-    cancel(error)
+    resetHelper(error)
     close()
     if (ready) disconnected()
   }
@@ -442,11 +466,7 @@ export async function connectNative(
       if (process !== child) return
       length += chunk.length
       const eol = chunk.indexOf(10)
-      if (
-        !pending ||
-        length > MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192 ||
-        (eol !== -1 && eol !== chunk.length - 1)
-      )
+      if (!pending || length > pending.limit || (eol !== -1 && eol !== chunk.length - 1))
         return lost(new Error(invalid))
       chunks.push(chunk)
       if (eol === -1) return
@@ -465,12 +485,24 @@ export async function connectNative(
     if (closed) throw new Error("窗口捕获已关闭。")
     if (pending) throw new Error("窗口捕获正在进行。")
     child ??= launch()
-    const reply = Promise.withResolvers<string>()
+    const tree = command.startsWith("controls ")
+    const reply = {
+      ...Promise.withResolvers<string>(),
+      limit: tree ? treeBytes : MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192,
+    }
     pending = reply
     // Pause interrupts even a hung PrintWindow. Only a subsequent explicit observation can
     // start a new helper. Its first request still carries the original window identity.
-    const abort = () => cancel(new Error("已取消窗口捕获。"))
-    const timer = setTimeout(() => lost(new Error("窗口捕获超时。")), timeout)
+    const abort = () => resetHelper(new Error("已取消窗口捕获。"))
+    const timer = setTimeout(
+      () => {
+        // UIA may block inside a third-party provider. Tear down that helper and take the
+        // still-pending screenshot on a fresh one, which rechecks the target and desktop.
+        if (!tree) return lost(new Error("窗口捕获超时。"))
+        resetHelper()
+      },
+      tree ? Math.min(timeout, 2500) : timeout,
+    )
     signal.addEventListener("abort", abort, { once: true })
     try {
       child.stdin.write(command + "\n")
@@ -479,6 +511,7 @@ export async function connectNative(
       if (closed) throw new Error("窗口捕获已关闭。")
       if (line === "locked") throw new Error("请先解锁 Windows 并返回交互桌面。")
       if (line === "gone") throw new Error(unavailable)
+      if (tree && ["empty", "unsupported", "error"].includes(line)) return "none"
       if (line === "empty" || line === "unsupported" || line === "blocked") throw new UnsupportedCapture()
       if (line === "error") throw new Error("Windows 无法读取目标窗口。")
       return line
@@ -514,7 +547,7 @@ export async function connectNative(
       )
       return windows.map((item) => item.choice)
     },
-    async observe(windowID, signal, region) {
+    async observe(windowID, signal, region, controls) {
       const target = selected ?? windows.find((item) => item.choice.id === windowID)
       if (!target || target.choice.id !== windowID) throw new Error(unavailable)
       const crop = region === undefined ? undefined : { ...region }
@@ -523,7 +556,8 @@ export async function connectNative(
       selected = target
       apps = []
       windows = []
-      return parseFrame(await request("observe " + target.identity + suffix, signal), target, crop)
+      const tree = !crop && controls === true ? await request("controls " + target.identity, signal) : undefined
+      return parseFrame(await request("observe " + target.identity + suffix, signal), target, crop, tree)
     },
     async close() {
       close()

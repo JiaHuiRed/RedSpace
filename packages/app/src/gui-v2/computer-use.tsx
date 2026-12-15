@@ -28,7 +28,7 @@ const copy = {
   zh: {
     title: "电脑操作",
     experimental: "实验功能",
-    privacy: "仅授权当前会话访问一个窗口。截图可能发送给所选模型并保存在会话历史中，请先隐藏敏感内容。",
+    privacy: "仅授权当前会话访问所选窗口。截图和可见控件的名称可能发送给所选模型并保存在会话历史中。请先隐藏敏感内容。",
     app: "运行中的应用",
     window: "目标窗口",
     choose: "请选择",
@@ -36,10 +36,11 @@ const copy = {
     loading: "正在读取…",
     mode: "会话模式",
     limit: "授权上限",
+    confirmActions: "双击、右键单击和选择文本都需要逐次确认。",
     budget: "RedMind 和 Auto 最多操作 10 分钟或 50 次，先到即停。单轮或本次授权的截图额度可能提前用完。",
     scope: {
-      plan: "仅查看窗口截图，不能操作。",
-      redmind: "可自动滚动和点击明确的导航目标。输入、按键、更改设置和高风险操作需逐次确认。",
+      plan: "仅可查看窗口截图和可见控件，不能操作。",
+      redmind: "可自动滚动和单击明确的导航目标。输入、按键、更改设置和高风险操作需逐次确认。",
       auto: "可自动导航、滚动、输入普通文本、按受限单键和更改明确的局部设置。高风险或目标不明的操作仍需逐次确认。",
     },
     limited: "当前仍按原上限执行。切换会话模式不会自动提权。",
@@ -63,7 +64,7 @@ const copy = {
     title: "Computer use",
     experimental: "Experimental",
     privacy:
-      "Only this session can access the selected window. Hide sensitive content first. Screenshots may be sent to the selected model and saved in chat history.",
+      "Only this session can access the selected window. Screenshots and the names of visible controls may be sent to the selected model and saved in chat history. Hide sensitive content first.",
     app: "Running app",
     window: "Target window",
     choose: "Select…",
@@ -71,13 +72,14 @@ const copy = {
     loading: "Loading…",
     mode: "Session mode",
     limit: "Access limit",
+    confirmActions: "Each double-click, right-click and text selection needs your approval.",
     budget:
       "RedMind and Auto stop after 10 minutes or 50 actions, whichever comes first. Screenshot limits per turn or grant may apply sooner.",
     scope: {
-      plan: "View window screenshots only. No actions.",
+      plan: "View window screenshots and visible controls only. No actions.",
       redmind:
-        "Scroll and click clear navigation targets automatically. Approve text, keys, settings changes and sensitive actions individually.",
-      auto: "Automatically navigate, scroll, type ordinary text, press limited keys and change clear local settings. Sensitive or unclear actions still need your approval.",
+        "Scroll and single-click clear navigation targets automatically. Approve text entry, keys, settings changes and sensitive actions individually.",
+      auto: "Automatically navigate, scroll, type ordinary text, press limited single keys and change clear local settings. Sensitive or unclear actions still need your approval.",
     },
     limited: "The previous limit still applies. Switching session mode cannot raise it automatically.",
     elevate: "Request access for",
@@ -324,7 +326,7 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
     windowID: "",
     confirm: false,
   })
-  const showBudget = () =>
+  const showActionLimits = () =>
     c.granted()
       ? c.state().mode !== "plan" || (props.current && c.state().phase === "active" && c.higherMode())
       : c.ui.setupMode && c.ui.setupMode !== "plan"
@@ -361,7 +363,7 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
       <h2>
         <Monitor />
         {copy.title}
-        <small>{copy.experimental}</small>
+        <small>{copy.experimental} · 0.6</small>
       </h2>
       <Show
         when={c.granted()}
@@ -441,7 +443,8 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
           <p>{c.state().reason}</p>
         </Show>
       </Show>
-      <Show when={showBudget() && !selection.confirm}>
+      <Show when={showActionLimits() && !selection.confirm}>
+        <p>{copy.confirmActions}</p>
         <p>{copy.budget}</p>
       </Show>
       <Show when={c.state().phase !== "off"}>

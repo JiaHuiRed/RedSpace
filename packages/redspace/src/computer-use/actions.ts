@@ -1,6 +1,14 @@
 import type { ComputerMode } from "@redcode-ai/core/computer-use"
+import type { WindowElement } from "./driver"
 import type { ControlEvidence } from "./window-watch"
 import type { NativeAction } from "./native-input"
+
+export const clickVariants = ["single", "double", "right"] as const
+export type ClickVariant = (typeof clickVariants)[number]
+const selectionKeys = ["Ctrl+A", "Shift+ArrowLeft", "Shift+ArrowRight"] as const
+export function isSelectionKey(key: string) {
+  return selectionKeys.some((k) => k === key)
+}
 
 export const nativeKeys = [
   "Enter",
@@ -13,6 +21,7 @@ export const nativeKeys = [
   "End",
   "PageUp",
   "PageDown",
+  ...selectionKeys,
 ] as const
 export function validNativeText(text: string) {
   return (
@@ -24,13 +33,24 @@ export function validNativeText(text: string) {
   )
 }
 export type Request = { observationID: string; purpose: string } & (
-  | { kind: "click"; x: number; y: number }
+  | ({ kind: "click"; variant?: ClickVariant } & ({ x: number; y: number } | { element: number }))
   | { kind: "scroll"; x: number; y: number; delta: number }
   | { kind: "type"; text: string }
   | { kind: "key"; key: string }
 )
 
-export function resolveAction(req: Request, frame: { width: number; height: number }): NativeAction {
+function numberedTarget(req: { element: number }, controls?: WindowElement[]) {
+  if ("x" in req || "y" in req || !Number.isInteger(req.element) || req.element < 1)
+    throw new Error("Invalid element target")
+  const control = controls?.[req.element - 1]
+  if (!control?.enabled) throw new Error("Element unavailable in this observation")
+  return control
+}
+
+export function resolveAction(
+  req: Request,
+  frame: { width: number; height: number; controls?: WindowElement[] },
+): NativeAction {
   if (!req.purpose.trim() || req.purpose.length > 160) throw new Error("Invalid desktop action purpose")
   switch (req.kind) {
     case "type":
@@ -42,16 +62,23 @@ export function resolveAction(req: Request, frame: { width: number; height: numb
       return { kind: "key", key: req.key }
     case "scroll":
     case "click": {
-      if (![req.x, req.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 999))
+      if (req.kind === "click" && req.variant !== undefined && !clickVariants.includes(req.variant))
+        throw new Error("Invalid click variant")
+      if (req.kind === "scroll" && ("element" in req || "variant" in req)) throw new Error("Invalid scroll target")
+      const target = "element" in req ? numberedTarget(req, frame.controls) : req
+      if (![target.x, target.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 999))
         throw new Error("Invalid screenshot coordinates")
       const { width, height } = frame
       const point = {
-        x: Math.round((req.x * (width - 1)) / 999),
-        y: Math.round((req.y * (height - 1)) / 999),
+        x: Math.round((target.x * (width - 1)) / 999),
+        y: Math.round((target.y * (height - 1)) / 999),
         width,
         height,
       }
-      if (req.kind === "click") return { kind: "click", ...point }
+      if (req.kind === "click")
+        return req.variant && req.variant !== "single"
+          ? { kind: "click", ...point, variant: req.variant }
+          : { kind: "click", ...point }
       if (![-2, -1, 1, 2].includes(req.delta)) throw new Error("Invalid scroll amount")
       return { kind: "scroll", ...point, delta: req.delta }
     }
@@ -78,9 +105,15 @@ export function approval(
   title: string,
 ) {
   if (mode === "plan" || evidence?.password || evidence?.enabled === false) return "deny"
+  if (action.kind === "click" && action.variant !== undefined && action.variant !== "single")
+    return evidence && clickVariants.includes(action.variant) ? "ask" : "deny"
   if (!evidence) return action.kind === "click" ? "ask" : "deny"
   const { role, focused } = evidence
   if ((action.kind === "type" || action.kind === "key") && !focused) return "deny"
+  if (action.kind === "key") {
+    if (!nativeKeys.some((key) => key === action.key)) return "deny"
+    if (isSelectionKey(action.key)) return role === "Edit" ? "ask" : "deny"
+  }
   if (action.kind === "type" && role !== "Edit" && role !== "Document") return "deny"
   if (action.kind === "scroll" && !evidence.scrollID) return "deny"
   const name = evidence.name.normalize("NFKC").trim()
@@ -127,10 +160,13 @@ export function describe(action: NativeAction) {
     case "type":
       return "输入文字　" + JSON.stringify(action.text)
     case "key":
+      if (isSelectionKey(action.key)) return "选择文本　" + action.key
       return "按键　" + action.key
     case "scroll":
       return `向${action.delta > 0 ? "下" : "上"}滚动（${Math.abs(action.delta) === 1 ? "小幅" : "大幅"}）　(${action.x}, ${action.y})`
-    case "click":
-      return `后台左键单击　(${action.x}, ${action.y}) / ${action.width} × ${action.height}`
+    case "click": {
+      const button = action.variant === "right" ? "右键单击" : action.variant === "double" ? "左键双击" : "左键单击"
+      return `后台${button}　(${action.x}, ${action.y}) / ${action.width} × ${action.height}`
+    }
   }
 }
