@@ -54,6 +54,7 @@ const LOCAL_OVERRIDES = new Map<string, string>([
   ["mcp.jcodemunch.command", "本机用 venv 绝对路径启动，模板给通用 uvx"],
   ["disabled_providers", "本机禁用列表按可用账号调整"],
   ["mcp.web-search.environment.HTTP_PROXY", "本机代理端口，模板不能写死"],
+  ["experimental.repeated_tool_failure_limit", "本机显式保留 2 步止损，模板默认已调整为 5 步"],
 ])
 
 let failed = false

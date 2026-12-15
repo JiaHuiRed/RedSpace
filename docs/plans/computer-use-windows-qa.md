@@ -2,7 +2,9 @@
 
 [0.4 设计与范围](../notes/implemented/feature/2026-12-15-computer-use-04.md) · [模式、授权和退出](../notes/implemented/feature/2026-12-15-computer-use-03.md)
 
-**待测**。分别记录 Windows 原生测试、Windows 11 桌面版和各目标应用的结果。静态检查、模拟管道、浏览器中直接操作样例页都不能证明后台输入可用。
+**原生测试已通过，Windows 11 桌面应用矩阵待测。** 2026-12-15，[GitHub Actions 运行 49457972583](https://github.com/JiaHuiRed/RedSpace/actions/runs/49457972583) 在 Windows Server 2025（10.0.26100）上检验提交 `254ebc4`，87 项通过，0 项跳过，0 项失败，25.82 秒。套件包括 4 项 Windows 专属测试，其余为协议和逻辑验证。WinForms 自建窗口通过不代表其他应用接受后台输入。
+
+实测发现 Windows 按钮和复选框可能省略 UI Automation 的 `IsPassword` 属性。修复限定在命中不可编辑的按钮、单选按钮和复选框时。保留键盘和文本输入的明确密码状态检查。
 
 ## 1. 原生回环
 
@@ -15,9 +17,9 @@ bun install --frozen-lockfile --filter redcode --ignore-scripts
 
 [脚本](../../script/test/cua-windows.ps1) 在 `packages/redspace` 临时设 `REDSPACE_CUA_WINDOWS_SMOKE=1`，运行 `bun test --timeout 45000 ./test/computer-use/` 并检查 JUnit 结果，结束后还原环境并清理临时报告。无交互桌面、未发现测试、任何跳过或失败都不能通过。测试只向自己创建的 WinForms 窗口派发输入。设备策略禁止运行时记录为阻塞，保留策略。
 
-- [ ] 原生捕获只返回目标窗口。核对整图、左右区域颜色及尺寸，拒绝黑色客户区。
-- [ ] 错误位置不派发，正确位置只单击一次。核对中文、替换、插入、忽略输入和应用改写后的结果。
-- [ ] 无效窗口句柄被拒绝，读到自有复选框状态，出现所属弹窗时监视器通知暂停。
+- [x] 原生捕获只返回目标窗口。核对整图、左右区域颜色及尺寸，拒绝黑色客户区。
+- [x] 错误位置不派发，正确位置只单击一次。核对中文、替换、插入、忽略输入和应用改写后的结果。
+- [x] 无效窗口句柄被拒绝，读到自有复选框状态，出现所属弹窗时监视器通知暂停。
 
 CI 使用同一脚本。仅 `dev` 上列入路径的代码变更或手动触发运行，无截图和会话上传。记录提交、运行链接、Windows 版本、通过和跳过数。托管 Windows 环境无法提供交互桌面时保留失败记录，在独立的 Windows 11 x64 测试机上复验。
 

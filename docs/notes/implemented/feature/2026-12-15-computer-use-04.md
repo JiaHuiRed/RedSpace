@@ -38,4 +38,4 @@ Windows 11 x64 的 RedSpace 桌面版和内置服务均需更新。沿用 [0.3 �
 
 ## 验收
 
-[Windows 验收清单与离线测试页](../../../plans/computer-use-windows-qa.md) 包含独立窗口回环和六类应用任务。Linux 下用确定性控件、原生管道模拟、模型回放及 Chromium 界面测试核验。内嵌 PowerShell 已解析，C# 5 已对 .NET Framework 4.8 引用程序集编译。真实 Windows 11 以及各应用兼容性须另验，保留实验标识。
+[Windows 验收清单与离线测试页](../../../plans/computer-use-windows-qa.md) 包含独立窗口回环和六类应用任务。Linux 下用确定性控件、原生管道模拟、模型回放及 Chromium 界面测试核验。内嵌 PowerShell 已解析，C# 5 已对 .NET Framework 4.8 引用程序集编译。[Windows Server 2025 回环测试](https://github.com/JiaHuiRed/RedSpace/actions/runs/49457972583) 87 项通过，无跳过。Windows 11 和各应用兼容性须另验，保留实验标识。
