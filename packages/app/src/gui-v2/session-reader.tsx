@@ -2290,6 +2290,24 @@ export function SessionReader(props: SessionReaderProps) {
     if (!element) return
     const reader = element.closest<HTMLElement>('[data-component="session-reader"]')
     const main = liveSessionID ? reader?.closest("main") : undefined
+    // 居中正文外的留白属于 main，左右卡片下方的空白属于 stage。
+    // 只接管这两个背景，正文、卡片、输入框和侧栏继续使用原生滚动。
+    if (main) {
+      const stage = element.parentElement
+      const scrollGutter = (event: WheelEvent) => {
+        if (event.target !== main && event.target !== stage) return
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY) return
+        if (Math.abs(event.deltaX) > Math.abs(event.deltaY) || props.desktop?.displayActive === false) return
+        const rect = element.getBoundingClientRect()
+        if (event.clientY < rect.top || event.clientY >= rect.bottom || element.scrollHeight <= element.clientHeight) return
+        const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? element.clientHeight
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1
+        onReaderInput()
+        element.scrollTop += event.deltaY * unit
+      }
+      main.addEventListener("wheel", scrollGutter, { passive: true })
+      onCleanup(() => main.removeEventListener("wheel", scrollGutter))
+    }
     const split = liveSessionID ? reader?.closest<HTMLElement>(".gui-v2-split") : undefined
     const observer =
       typeof ResizeObserver === "undefined"

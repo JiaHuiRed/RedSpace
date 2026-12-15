@@ -467,6 +467,11 @@
   overscroll-behavior: contain;
 }
 
+/* 工具明细自身优先滚动，到边界后把纵向滚动交回会话。 */
+.session-reader-viewport .session-reader-fold[data-slot="tool"] > .session-reader-fold-body {
+  overscroll-behavior-y: auto;
+}
+
 /* 思考正文比结论低一级：更小、更淡、更松。 */
 .session-reader-fold[data-slot="reasoning"] .session-reader-fold-body .session-reader-text {
   color: var(--v2-text-text-muted);
