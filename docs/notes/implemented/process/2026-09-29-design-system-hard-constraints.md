@@ -2,6 +2,14 @@
 
 状态:implemented
 
+## 2026-12-15 通用前端设计与项目约束分开维护
+
+[内置前端设计技能](../../../../seed/skill/frontend-design/SKILL.md) 会随桌面端分发，也会在其他项目中使用。原附页绑定本机路径，还把 V2 已有的字号和圆角变量写成缺失。把具体项目的样式清单放进通用技能，容易让后续实现沿用过期数值。
+
+通用部分保留字阶和语义色约束，要求从实际入口核对组件和主题。新增可见功能也属于设计任务。以侧栏为例，可迁移的判断是能否看清内容、保留背景层次、在展开后辨认并确认选项。不同产品可用留白、色阶或透光材质做到这一点。[视觉实例](../../../../seed/skill/frontend-design/references/visual-craft.md)与[动效细节](../../../../seed/skill/frontend-design/references/motion.md)按需读取。
+
+本仓的实现依据留在[界面设计与验收](../../../../packages/app/AGENTS.md#界面设计与验收)、[工作台材质](../feature/2026-11-28-code-workbench-material.md)和[侧聊选择器](../feature/2026-12-15-side-chat-ui.md)。V2 字阶与圆角取自[主题定义](../../../../packages/ui/src/v2/styles/theme.css)。内置资源以主仓 seed 为准，开发副本按[显式同步约定](2026-12-13-source-home-sync.md)更新。下文记录早期方案与当时的验证数据。
+
 ## 问题
 
 ZCode（v3.14.3）审计里最值得学的一层，是它把「给 agent 看的规范」做成一等公民：`DESIGN.md` 537 行，开头即声明 This file is meant for coding agents。真正起作用的不是它长，而是其中三条是**硬约束**而非风格建议：
