@@ -108,10 +108,22 @@ function mount(mode: "code" | "chat", options: { selection?: string; noModel?: b
     field.value = text
     field.dispatchEvent(new Event("input", { bubbles: true }))
   }
-  const choose = (name: string, value: string) => {
-    const field = slot<HTMLSelectElement>(name)
-    field.value = value
-    field.dispatchEvent(new Event("change", { bubbles: true }))
+  const choose = async (name: string, value: string) => {
+    const field = slot(name)
+    field.click()
+    if (name === "identity") {
+      host.querySelector<HTMLButtonElement>('[data-soul-id="' + value + '"]')!.click()
+      return
+    }
+    const layer = field.closest("details")!
+    layer.open = true
+    layer.dispatchEvent(new Event("toggle"))
+    await tick()
+    const input = host.querySelector<HTMLInputElement>(".mep-search input")!
+    const [provider, id] = JSON.parse(value)
+    input.value = id === "alt" ? "Alternative" : "Main model"
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    host.querySelector<HTMLButtonElement>('[data-model-id="' + id + '"][data-provider-id="' + provider + '"]')!.click()
   }
   return { host, slot, action, edit, choose, roster, store, requests, quotes, setCanQuote }
 }
@@ -120,14 +132,13 @@ test("Code shows the bound defaults after loading, lets users remove context, an
   const { host, slot, action, edit, choose, roster, requests } = mount("code", { selection: "original" })
   await tick()
   expect(roster).toEqual(["code"])
-  expect(slot<HTMLSelectElement>("identity").value).toBe("parent")
-  expect(slot<HTMLSelectElement>("model").value).toBe(JSON.stringify(["one", "main"]))
-  choose("identity", "reviewer")
-  choose("model", JSON.stringify(["two", "alt"]))
-  expect(Array.from(host.querySelectorAll(".side-chat-choice"), (el) => el.textContent)).toEqual([
-    "Reviewer",
-    "Alternative · Other provider",
-  ])
+  expect(slot("identity").textContent).toContain("Parent")
+  expect(slot("model").textContent).toContain("Main model")
+  await choose("identity", "reviewer")
+  await choose("model", JSON.stringify(["two", "alt"]))
+  expect(host.querySelector("select")).toBeNull()
+  expect(slot("identity").textContent).toContain("Reviewer")
+  expect(slot("model").textContent).toContain("Alternative")
   const context = slot("context")
   expect(context.textContent).toContain("Recent messages from the main chat")
   context.querySelector("input")!.click()
@@ -145,8 +156,8 @@ test("Code shows the bound defaults after loading, lets users remove context, an
     question: "Question",
   })
   expect(requests[0].context).toBeUndefined()
-  expect(slot<HTMLSelectElement>("identity").disabled).toBe(true)
-  expect(slot<HTMLSelectElement>("model").disabled).toBe(true)
+  expect(slot<HTMLButtonElement>("identity").disabled).toBe(true)
+  expect(slot("model").getAttribute("aria-disabled")).toBe("true")
   expect(slot("selection")).toBeNull()
 })
 
@@ -154,15 +165,15 @@ test("Chat shares no recent text with a different companion and requires a model
   const { slot, action, edit, choose, roster, requests } = mount("chat", { selection: "remove me", noModel: true })
   await tick()
   expect(roster).toEqual(["chat"])
-  expect(slot<HTMLSelectElement>("identity").value).toBe("host")
-  expect(slot<HTMLSelectElement>("model").value).toBe("")
-  choose("identity", "guest")
+  expect(slot("identity").textContent).toContain("Host")
+  expect(slot("model").textContent).toContain(t("choose"))
+  await choose("identity", "guest")
   expect(slot("context")).toBeNull()
   expect(slot("cross").textContent).toBe(t("cross"))
   action("clear-selection").click()
   edit("input", "Another view?")
   expect(action("send").disabled).toBe(true)
-  choose("model", JSON.stringify(["one", "main"]))
+  await choose("model", JSON.stringify(["one", "main"]))
   expect(action("send").disabled).toBe(false)
   action("send").click()
   await tick()

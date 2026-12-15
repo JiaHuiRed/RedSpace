@@ -1,3 +1,5 @@
+@import "./model-picker-search.css";
+
 [data-group="subagent-model-tiers"] > .gui-v2-settings-rows > .gui-v2-settings-note {
   padding: 12px 16px;
 }
@@ -118,36 +120,4 @@
 }
 .tier-popover .mep-flyout {
   max-height: min(312px, 100dvh - 48px);
-}
-.tier-popover .mep-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  margin: 4px;
-  border-radius: var(--v2-radius-control);
-  background: var(--v2-overlay-simple-overlay-hover);
-  color: var(--v2-text-text-muted);
-}
-.tier-popover .mep-search input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--v2-text-text-base);
-  font: inherit;
-  font-size: var(--v2-type-secondary);
-}
-.tier-popover .mep-search:focus-within {
-  outline: 2px solid var(--v2-border-border-focus);
-}
-.tier-popover .mep-search input:focus-visible {
-  outline: none;
-}
-.tier-popover .mep-search-provider {
-  max-width: 45%;
-  margin-inline-start: auto;
-  color: var(--v2-text-text-muted);
-  font-size: var(--v2-type-meta);
 }

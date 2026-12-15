@@ -9782,6 +9782,11 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 256
+                      },
+                      "variant": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
                       }
                     },
                     "required": ["providerID", "modelID"],

@@ -25,7 +25,11 @@ export function SideChatEntry(props: {
     const value = props.selection(selection)
     if (!value) return clear()
     const rect = value.range.getBoundingClientRect()
-    if (!rect || rect.bottom < 0 || rect.top > window.innerHeight) return clear()
+    const node = value.range.startContainer
+    const area = (node instanceof Element ? node : node.parentElement)
+      ?.closest('[data-slot="viewport"]')
+      ?.getBoundingClientRect()
+    if (!rect || rect.bottom < (area?.top ?? 0) || rect.top > (area?.bottom ?? window.innerHeight)) return clear()
     setPopup({
       text: value.text,
       left: Math.max(8, Math.min(rect.left, window.innerWidth - 218)),
@@ -36,14 +40,25 @@ export function SideChatEntry(props: {
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") clear()
     }
+    // Reader layout and unrelated nested scrolls can follow selectionchange.
+    // Reposition a visible entry without bringing it back after Escape.
+    let frame = 0
+    const reposition = () => {
+      if (!popup() || frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (popup()) update()
+      })
+    }
     document.addEventListener("selectionchange", update)
     document.addEventListener("keydown", escape)
-    window.addEventListener("scroll", clear, true)
+    window.addEventListener("scroll", reposition, true)
     window.addEventListener("resize", clear)
     onCleanup(() => {
       document.removeEventListener("selectionchange", update)
       document.removeEventListener("keydown", escape)
-      window.removeEventListener("scroll", clear, true)
+      window.removeEventListener("scroll", reposition, true)
+      cancelAnimationFrame(frame)
       window.removeEventListener("resize", clear)
     })
   })

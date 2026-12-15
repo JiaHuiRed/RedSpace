@@ -197,3 +197,57 @@
     }
   }
 }
+
+/* The empty centre shows more of the wallpaper. Controls and overlapping panes need stronger contrast. */
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    [data-component="gui-v2"][data-wallpaper] .side-chat {
+      --side-pane: color-mix(in srgb, var(--v2-glass-pigment) 48%, transparent);
+      --side-control: color-mix(in srgb, var(--v2-glass-pigment) 54%, transparent);
+      border-color: light-dark(#fffb, #ffffff38);
+      background:
+        linear-gradient(158deg, light-dark(#fff4, #ffffff0a), transparent 42%),
+        linear-gradient(to bottom, var(--v2-glass-ambient), var(--side-pane) 31%, var(--side-pane) 69%, var(--v2-glass-ambient));
+      backdrop-filter: blur(12px) saturate(120%);
+      box-shadow: inset 0 1px 0 light-dark(#fffe, #fff3), var(--v2-elevation-raised);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .side-chat:has(.side-chat-turn, .side-chat-archives) {
+      --side-pane: color-mix(in srgb, var(--v2-glass-pigment) 65%, transparent);
+    }
+    [data-component="gui-v2"][data-wallpaper] .side-chat :is(
+      .side-chat-compose, .side-chat-preview, .side-chat-selection, .side-chat-question,
+      .gui-v2-soul-trigger, .gui-v2-model-picker > summary
+    ) {
+      background: var(--side-control);
+      border-color: light-dark(#ffffffad, #ffffff26);
+      box-shadow: inset 0 1px 0 light-dark(#fffa, #ffffff12);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .side-chat .side-chat-compose:focus-within {
+      border-color: var(--v2-border-border-focus);
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .side-chat :is(
+      .side-chat-tab[aria-current], .gui-v2-soul-trigger:hover, .gui-v2-model-picker[open] > summary
+    ) {
+      background: color-mix(in srgb, var(--v2-theme-accent) 17%, var(--v2-glass-ambient));
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .side-chat :is(.side-chat-empty p, .side-chat-choices > div > span, .side-chat-settings) {
+      color: color-mix(in srgb, var(--v2-text-text-base) 73%, var(--v2-text-text-muted));
+    }
+
+    [data-component="gui-v2"][data-wallpaper] .session-recovery {
+      background: var(--v2-glass-panel);
+      backdrop-filter: blur(16px);
+    }
+
+    @container side-chat-host (max-width: 770px) {
+      [data-component="gui-v2"][data-wallpaper] .side-chat {
+        background: var(--v2-glass-overlay);
+        box-shadow: var(--v2-elevation-floating);
+      }
+    }
+  }
+}

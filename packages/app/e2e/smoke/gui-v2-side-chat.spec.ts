@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { expect, test, type Page, type Route } from "@playwright/test"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
@@ -12,7 +13,7 @@ const model = { providerID: "redcode", modelID: "swift" }
 const question = "How do we avoid duplicates?"
 const answer = "Keep one key.\nReuse it on retries."
 
-async function open(page: Page, mode: "code" | "chat") {
+async function open(page: Page, mode: "code" | "chat", visual = false) {
   // Keep the existing main stream open independently of the SDK's side-chat POST.
   await page.addInitScript(() => {
     const original = window.fetch.bind(window)
@@ -50,22 +51,71 @@ async function open(page: Page, mode: "code" | "chat") {
     ...(mode === "chat" ? { companionID: main.id, soul: main.soulID } : { soul: "cedar" }),
   }
   const provider = fixture.provider.all[0]!
+  const extra = visual
+    ? Object.fromEntries(
+        Array.from({ length: 24 }, (_, i) => [
+          "test-" + i,
+          {
+            id: "test-" + i,
+            name: i === 0 ? "DeepSeek V4.1 Flash 1214" : "Demo " + i,
+            variants: { low: {}, high: {}, max: {} },
+          },
+        ]),
+      )
+    : {}
   await mockRedCodeServer(page, {
     ...fixture,
     sessions: [session],
     provider: {
       ...fixture.provider,
-      all: [{ ...provider, models: { ...provider.models, swift: { id: "swift", name: "Swift" } } }],
+      all: [{ ...provider, models: { ...provider.models, ...extra, swift: { id: "swift", name: "Swift" } } }],
     },
     pageMessages: () => ({ items: [user, active, queued] }),
   })
   await page.route(api("/session/status"), (route) => json(route, { [sessionID]: { type: "busy" } }))
   await page.route(api("/companion"), (route) => json(route, [main, guest]))
+  if (visual)
+    await page.route(api("/provider/quota"), (route) =>
+      json(route, [
+        {
+          providerID: "redcode",
+          capturedAt: 1,
+          planType: "pro",
+          primary: { usedPercent: 34, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
+        },
+      ]),
+    )
   await page.route(api("/soul"), (route) =>
-    json(route, [
-      { id: "cedar", name: "Cedar", displayName: "Cedar" },
-      { id: "ash", name: "Ash", displayName: "Ash" },
-    ]),
+    json(
+      route,
+      visual
+        ? [
+            {
+              id: "cedar",
+              name: "大肥鱼",
+              displayName: "大肥鱼",
+              description: "贪吃、傲娇、满脑子碳水但又极度依赖主人。",
+            },
+            {
+              id: "ash",
+              name: "敏敏",
+              displayName: "敏敏",
+              description: "那个在屏幕里陪你熬夜、会因为一行报错而较劲的人。",
+            },
+            { id: "autumn", name: "秋秋", displayName: "秋秋", description: "倾听生活中的小事，也会认真拆解难题。" },
+            {
+              id: "star",
+              name: "元英",
+              displayName: "元英",
+              description: "台上自信完美，台下会因为一点小事笑个不停。",
+            },
+            { id: "rain", name: "雨琦", displayName: "雨琦", description: "活泼直率，笑起来像个小太阳。" },
+          ]
+        : [
+            { id: "cedar", name: "Cedar", displayName: "Cedar" },
+            { id: "ash", name: "Ash", displayName: "Ash", description: "A second opinion on code" },
+          ],
+    ),
   )
 
   const requests: Route[] = []
@@ -147,9 +197,13 @@ for (const mode of ["code", "chat"] as const) {
     const capsules = page.locator('[data-slot="capsules-panel"]')
     if (mode === "code") await expect(capsules).toBeVisible()
     const passage = viewport.getByText("stable identifier", { exact: true })
+    await expect(passage).toBeInViewport()
     await passage.evaluate((el) => window.getSelection()!.selectAllChildren(el))
     await passage.dispatchEvent("pointerup")
-    await page.locator('[data-action="side-chat-selection"]').click()
+    const ask = page.locator('[data-action="side-chat-selection"]')
+    await expect(ask).toBeVisible()
+    await draft.evaluate((el) => el.dispatchEvent(new Event("scroll")))
+    await ask.click()
     await expect(panel.locator('[data-slot="side-chat-selection"]')).toHaveValue("stable identifier")
     const context = panel.locator('[data-slot="side-chat-context"]')
     await context.locator("summary").click()
@@ -157,10 +211,17 @@ for (const mode of ["code", "chat"] as const) {
     await expect(context).toContainText("Each document needs a stable identifier.")
     await expect(context).not.toContainText(/private reasoning|Follow up with a diagram/)
     await context.locator("summary").click()
-    await panel.locator('[data-slot="side-chat-identity"]').selectOption(mode === "code" ? "ash" : guest.id)
+    await expect(panel.locator("select")).toHaveCount(0)
+    await panel.locator('[data-slot="side-chat-identity"]').click()
+    const person = panel.locator('[data-soul-id="' + (mode === "code" ? "ash" : guest.id) + '"]')
+    if (mode === "code") await expect(person).toContainText("A second opinion")
+    await expect(person.locator(".gui-v2-soul-avatar")).toBeVisible()
+    await person.click()
     if (mode === "chat") await expect(panel.locator('[data-slot="side-chat-cross"]')).toBeVisible()
-    await panel.locator('[data-slot="side-chat-model"]').selectOption(JSON.stringify([model.providerID, model.modelID]))
-    await expect(panel.locator(".side-chat-choice")).toHaveText([mode === "code" ? "Ash" : "Birch", "Swift · RedCode"])
+    await panel.locator('[data-slot="side-chat-model"]').click()
+    await panel.locator('[data-model-id="swift"]').click()
+    await expect(panel.locator(".gui-v2-soul-name")).toHaveText(mode === "code" ? "Ash" : "Birch")
+    await expect(panel.locator(".gui-v2-model-name")).toHaveText("Swift")
     const intro = panel.getByRole("heading", { level: 3 })
     expect(await intro.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThan(3)
     if (process.env.REDCODE_E2E_CAPTURE_VISUAL)
@@ -285,4 +346,91 @@ test("side chat retries only on request and can stop separately from the main se
   await expect(draft).toHaveValue("Existing draft")
   expect(mutations).toEqual([])
   expect(requests).toHaveLength(4)
+})
+
+test("wallpaper, glass and shared side pickers stay inside the panel in both themes", async ({ page }, info) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  const avatar =
+    "data:image/png;base64," +
+    readFileSync(new URL("../../public/favicon-96x96-redspace.png", import.meta.url)).toString("base64")
+  await page.addInitScript((avatar) => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 500"><defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#332758"/><stop offset=".62" stop-color="#7078b8"/><stop offset="1" stop-color="#eca3ad"/></linearGradient></defs><path fill="url(#bg)" d="M0 0h820v500H0z"/><circle cx="688" cy="260" r="99" fill="#f7d7a3"/><path d="M0 392L436 182L626 364L788 246L820 300V500H0Z" fill="#34366b"/><path d="M0 407L210 285L516 431L780 330L820 374V500H0Z" fill="#1c2045"/></svg>'
+    const wallpaper = "data:image/svg+xml," + encodeURIComponent(svg)
+    localStorage.setItem(
+      "RedCode.media.dat:settings.media.v1",
+      JSON.stringify({
+        homeBackground: wallpaper,
+        chatBackground: wallpaper,
+        wallpaperDim: 10,
+        soulAvatars: { cedar: avatar },
+      }),
+    )
+  }, avatar)
+  const { panel, requests, send } = await open(page, "code", true)
+  await page.locator('[data-action="side-chat"]').click()
+  await expect(panel).toBeVisible()
+  await expect(page.locator("main[data-wallpaper]")).toBeVisible()
+  const snap = async (name: string) => {
+    if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await panel.screenshot({ path: info.outputPath(name + ".png") })
+  }
+  const layer = panel.locator(".gui-v2-model-popover, .gui-v2-soul-popover")
+  const check = async () => {
+    await expect(layer).toBeVisible()
+    const bounds = (await panel.boundingBox())!
+    const menu = (await layer.boundingBox())!
+    expect(menu.x).toBeGreaterThanOrEqual(bounds.x)
+    expect(menu.x + menu.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1)
+    expect(menu.y + menu.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1)
+  }
+  await expect.poll(() => panel.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain("blur")
+  await expect(panel.locator(".gui-v2-soul-trigger img")).toHaveAttribute("src", avatar)
+  await snap("empty-dark")
+  await panel.locator('[data-slot="side-chat-identity"]').click()
+  await check()
+  await expect(layer.locator('[aria-selected="true"]')).toContainText("大肥鱼")
+  await expect(layer.locator(".gui-v2-soul-check")).toBeVisible()
+  await expect(layer.locator('[aria-selected="true"] img')).toHaveAttribute("src", avatar)
+  await snap("soul-dark")
+  await page.keyboard.press("End")
+  const last = layer.getByRole("option").last()
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport({ ratio: 0.95 })
+  await page.keyboard.press("Escape")
+  await expect(layer).toBeHidden()
+  const trigger = panel.locator('[data-slot="side-chat-model"]')
+  await trigger.click()
+  await check()
+  await panel.locator(".mep-provider-row").click()
+  await expect(panel.locator(".mep-panel-providers")).toBeVisible()
+  await panel.locator(".mep-panel-providers button[data-provider-id=redcode]").first().click()
+  const search = panel.locator("input[type=search]")
+  await expect(search).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+  await search.fill("DeepSeek")
+  await expect(panel.locator(".mep-model-row")).toHaveCount(1)
+  await panel.locator('[data-model-id="test-0"]').click()
+  await panel.locator('[role="slider"]').press("End")
+  await expect(trigger).toContainText("max")
+  await snap("model-dark")
+  await page.emulateMedia({ colorScheme: "light" })
+  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
+  await snap("model-light")
+  await page.setViewportSize({ width: 790, height: 570 })
+  await check()
+  await snap("model-compact")
+  const effort = panel.locator('[role="slider"]')
+  await effort.scrollIntoViewIfNeeded()
+  await expect(effort).toBeInViewport({ ratio: 0.98 })
+  await check()
+  await snap("model-compact-effort")
+  await page.keyboard.press("Escape")
+  await expect(layer).toBeHidden()
+  await expect(panel).toBeVisible()
+  await send("A separate question")
+  await expect.poll(() => requests.length).toBe(1)
+  expect(requests[0]!.request().postDataJSON().model).toMatchObject({ modelID: "test-0", variant: "max" })
+  await reply(requests[0]!)
+  await expect(trigger).toHaveAttribute("aria-disabled", "true")
+  await expect(page.locator('[data-action="choose-model"]')).toContainText("claude-opus-4-6")
 })

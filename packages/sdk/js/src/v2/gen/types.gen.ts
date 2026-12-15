@@ -9479,6 +9479,7 @@ export type SessionSideChatData = {
     model: {
       providerID: string
       modelID: string
+      variant?: string
     }
     soul?: string
     companionID?: string

@@ -2461,6 +2461,7 @@ export function SessionReader(props: SessionReaderProps) {
       soul: props.soul,
       companionID: props.session?.companionID,
       model: () => identity().model,
+      variant: () => identity().variant,
       context: () => sideChatContext(viewport, feedParts()),
     }))
   })

@@ -84,6 +84,7 @@ export function SessionModelPicker(props: {
   initialModel?: ModelSelection
   initialVariant?: string
   restoreRecent?: boolean
+  sideChat?: { locked: boolean; placeholder: string; search: string }
   onSelect: (model: ModelSelection | undefined, variant?: string, persistDraft?: boolean) => void
   /** 已挂会话的同一路 feed：额度随 provider.quota.updated 真实更新，不用另开连接。 */
   feed?: SessionFeed
@@ -126,6 +127,7 @@ export function SessionModelPicker(props: {
   onCleanup(() => controller.abort())
   createEffect(() => {
     if (picker.open()) setQuotaHint(false)
+    if (props.sideChat?.locked && picker.open()) picker.close()
   })
   const variants = createMemo(
     () =>
@@ -150,6 +152,7 @@ export function SessionModelPicker(props: {
   }
 
   function select(model: ModelSelection | undefined) {
+    if (props.sideChat?.locked) return
     const kept =
       model !== undefined &&
       props.initialModel !== undefined &&
@@ -160,7 +163,7 @@ export function SessionModelPicker(props: {
       ? restoreEffort(model, current ? state.variant : undefined, kept ? props.initialVariant : undefined)
       : kept ? props.initialVariant : undefined
     setState({ model: model && { ...model }, variant })
-    if (model && recentKey) {
+    if (model && recentKey && !props.sideChat) {
       const next = recordRecentModel(state.recent, model)
       setState("recent", next)
       try {
@@ -174,7 +177,7 @@ export function SessionModelPicker(props: {
   }
 
   function setEffort(value: string) {
-    if (!state.model) return
+    if (!state.model || props.sideChat?.locked) return
     setState("variant", value)
     if (props.restoreRecent) {
       const key = modelKey(state.model)
@@ -269,6 +272,7 @@ export function SessionModelPicker(props: {
   }
 
   onMount(() => {
+    if (props.sideChat) void load()
     if (props.restoreRecent && (!state.model || (state.variant === undefined && efforts.has(modelKey(state.model))))) {
       void load()
     }
@@ -291,6 +295,14 @@ export function SessionModelPicker(props: {
     if (connected) onCleanup(connected)
   })
 
+  const label = createMemo(() => {
+    if (props.sideChat) {
+      const selected = state.models.find(m => m.providerID === state.model?.providerID && m.id === state.model?.modelID)
+      return selected?.name || state.model?.modelID || props.sideChat.placeholder
+    }
+    return state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))
+  })
+
   return (
     <div class="gui-v2-model-anchor">
     <details
@@ -300,7 +312,11 @@ export function SessionModelPicker(props: {
       onKeyDown={picker.onKeyDown}
     >
       <summary
-        data-action="choose-model"
+        data-action={props.sideChat ? "side-chat-model" : "choose-model"}
+        data-slot={props.sideChat ? "side-chat-model" : undefined}
+        aria-disabled={props.sideChat?.locked}
+        onClick={(event) => { if (props.sideChat?.locked) event.preventDefault() }}
+        data-v2-tooltip={props.sideChat && state.model ? label() + " · " + quotaProviderName() : undefined}
         aria-label={`${t("reader.model")}: ${state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}${state.variant && state.variant !== "default" ? ` · ${state.variant}` : ""}`}
         onMouseEnter={() => {
           setQuotaHint(true)
@@ -316,7 +332,7 @@ export function SessionModelPicker(props: {
         <Show when={state.model} fallback={<Icon name="providers" />}>
           {(model) => <ProviderIcon id={model().providerID} role="img" aria-hidden />}
         </Show>
-        <span class="gui-v2-model-name">{state.model?.modelID ?? (props.restoreRecent ? sessionModelT("title.select") : t("reader.modelDefault"))}</span>
+        <span class="gui-v2-model-name">{label()}</span>
         <Show when={state.variant && state.variant !== "default"}>
           <span class="gui-v2-model-variant" data-effort-tone={tone()}>
             {state.variant}
@@ -348,7 +364,9 @@ export function SessionModelPicker(props: {
                   recent={() => state.recent}
                   currentModel={() => state.model}
                   onModelSelect={select}
-                  onReset={props.restoreRecent ? undefined : () => select(undefined)}
+                  inlineProviders={!!props.sideChat}
+                  searchLabel={props.sideChat?.search}
+                  onReset={props.restoreRecent || props.sideChat ? undefined : () => select(undefined)}
                   onManage={() => openSettings("models")}
                   onConnect={() => openSettings("providers", "connect")}
                   effort={{
@@ -368,7 +386,7 @@ export function SessionModelPicker(props: {
         </Capsule>
       </Show>
     </details>
-    <Show when={quotaHint() && !picker.open()}>
+    <Show when={!props.sideChat && quotaHint() && !picker.open()}>
       <div class="gui-v2-model-quota-hint" role="tooltip">
         <ModelQuotaPanel title={quotaTitle()} providerID={state.model?.providerID} quotas={quota.items} />
       </div>

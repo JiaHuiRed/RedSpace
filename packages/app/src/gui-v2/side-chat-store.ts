@@ -29,6 +29,7 @@ export type SideThread = {
   archived: boolean
   unread: boolean
   model?: ModelSelection
+  variant?: string
   soul?: string
   companionID?: string
   context: string
@@ -47,6 +48,7 @@ type Config = {
   soul?: string
   companionID?: string
   model(): ModelSelection | undefined
+  variant?(): string | undefined
   context(): string
 }
 
@@ -103,6 +105,7 @@ function read(key: string) {
           archived: item.archived === true,
           unread: item.unread === true,
           model: model(item.model),
+          variant: text(item.variant, 256) || undefined,
           soul: text(item.soul, 256) || undefined,
           companionID: text(item.companionID, 256) || undefined,
           context: text(item.context, CONTEXT_LIMIT),
@@ -196,6 +199,7 @@ export function createSideChat(config: Config) {
       archived: false,
       unread: false,
       model: model(config.model()),
+      variant: config.variant?.(),
       soul: mode === "code" ? soul : undefined,
       companionID: mode === "chat" ? companionID : undefined,
       context: text(config.context(), CONTEXT_LIMIT),
@@ -296,7 +300,11 @@ export function createSideChat(config: Config) {
       sessionID,
       directory,
       mode,
-      model: { providerID: model.providerID, modelID: model.modelID },
+      model: {
+        providerID: model.providerID,
+        modelID: model.modelID,
+        ...(thread.variant ? { variant: thread.variant } : {}),
+      },
       ...(mode === "chat" ? { companionID: thread.companionID } : { soul: thread.soul }),
       context: context(thread) || undefined,
       selection,
@@ -375,7 +383,7 @@ export function createSideChat(config: Config) {
     archive: (id: string) => close(id, true),
     restore: (id: string) => select(id, true),
     remove: (id: string) => close(id, false),
-    setModel: (value: ModelSelection) => edit({ model: model(value) }, true),
+    setModel: (value: ModelSelection, variant?: string) => edit({ model: model(value), variant }, true),
     setPersona: (value?: string) =>
       edit(mode === "chat" ? { companionID: value || companionID } : { soul: value || soul }, true),
     context: () => context(),

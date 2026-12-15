@@ -50,6 +50,8 @@ export interface ModelEffortPickerLabels {
 export interface ModelEffortPickerViewProps {
   /** 弹层开合。打开那一刻浏览态重置为当前模型的供应商（或第一个可用供应商）。 */
   open: () => boolean
+  /** Constrain provider navigation to the same surface in narrow panes. */
+  inlineProviders?: boolean
   providers: () => readonly PickerProvider[]
   models: () => readonly PickerModel[]
   /** 最近使用的模型历史，用于供应商与模型列表的最近优先排序。 */
@@ -103,6 +105,7 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
   const FLYOUT_MARGIN = 8
 
   const measureSide = (): "right" | "left" | "panel" => {
+    if (props.inlineProviders) return "panel"
     const rect = zoneRef?.getBoundingClientRect()
     if (!rect) return "right"
     if (rect.right + FLYOUT_WIDTH <= window.innerWidth - FLYOUT_MARGIN) return "right"

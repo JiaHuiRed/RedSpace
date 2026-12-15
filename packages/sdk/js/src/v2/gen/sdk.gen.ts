@@ -4779,6 +4779,7 @@ export class Session2 extends HeyApiClient {
       model?: {
         providerID: string
         modelID: string
+        variant?: string
       }
       soul?: string
       companionID?: string

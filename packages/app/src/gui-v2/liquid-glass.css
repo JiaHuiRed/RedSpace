@@ -63,3 +63,27 @@
     }
   }
 }
+
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  @supports (backdrop-filter: url("#v2-liquid-panel")) {
+    [data-component="gui-v2"][data-wallpaper] .side-chat {
+      backdrop-filter: blur(10px) saturate(123%) url("#v2-liquid-capsule");
+      box-shadow: var(--liquid-shine), var(--v2-elevation-raised);
+    }
+    [data-component="gui-v2"][data-wallpaper] .side-chat::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1px;
+      background: var(--liquid-border);
+      mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+    [data-component="gui-v2"][data-wallpaper] .side-chat .side-chat-compose {
+      backdrop-filter: blur(8px) saturate(115%) url("#v2-liquid-composer");
+      box-shadow: var(--liquid-shine);
+    }
+  }
+}

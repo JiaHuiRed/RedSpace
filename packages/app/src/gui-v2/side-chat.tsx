@@ -12,11 +12,11 @@ import {
   type ComponentProps,
 } from "solid-js"
 import { createStore } from "solid-js/store"
-import { codeSoulRoster } from "./code-soul-roster"
-import { readModelCatalog } from "./model-catalog"
+import { chatAvatarKey } from "@/utils/soul-avatar"
+import { SessionSoul, type SessionSoulSummary } from "./session-soul"
+import { SessionModelPicker } from "./session-model"
 import { SIDE_TEXT_LIMIT, type SideChat, type SideThread, type SideTurn } from "./side-chat-store"
 import { sideChatError, sideChatT as t } from "./side-chat.strings"
-import { soulRoster } from "./soul-roster"
 import { matchesSendShortcut, shortcutAria, workspaceSendBinding } from "./workspace-shortcuts"
 import "./side-chat.css"
 
@@ -31,73 +31,8 @@ type PanelProps = {
   canQuote: () => boolean
 }
 
-type Model = NonNullable<SideThread["model"]>
-type Choice = { id: string; name: string }
-const modelKey = (model?: Model) => (model ? JSON.stringify([model.providerID, model.modelID]) : "")
 const running = (thread: SideThread) => thread.messages.at(-1)?.status === "running"
 const title = (thread: SideThread) => thread.title || t("new")
-
-async function identities(props: PanelProps, signal: AbortSignal): Promise<Choice[]> {
-  if (props.mode === "code") {
-    const souls = await soulRoster(props.client).souls.read()
-    return codeSoulRoster(souls).map((soul) => ({ id: soul.id, name: soul.displayName || soul.name || soul.id }))
-  }
-  const { data } = await props.client.companion.list({ signal, throwOnError: true })
-  return data.filter((item) => item.id).map((item) => ({ id: item.id, name: item.name?.trim() || item.id }))
-}
-
-// Keep the main picker's visibility preferences, without changing its current or recent model.
-function sideChoices(props: PanelProps) {
-  const [choices, set] = createStore({
-    people: [] as Choice[],
-    models: [] as (Choice & Model)[],
-    failed: false,
-  })
-  let request: AbortController | undefined
-  async function load() {
-    request?.abort()
-    request = new AbortController()
-    const { signal } = request
-    set("failed", false)
-    await Promise.all([
-      identities(props, signal)
-        .then((people) => {
-          if (!signal.aborted) set("people", people)
-        })
-        .catch(() => {
-          if (!signal.aborted) set("failed", true)
-        }),
-      readModelCatalog(props.client, props.store.directory, signal)
-        .then((catalog) => {
-          if (signal.aborted) return
-          const names = new Map(catalog.providers.map((provider) => [provider.id, provider.name]))
-          set(
-            "models",
-            catalog.models.map((item) => {
-              const model = { providerID: item.providerID, modelID: item.id }
-              return {
-                ...model,
-                id: modelKey(model),
-                name: `${item.name} · ${names.get(item.providerID) || item.providerID}`,
-              }
-            }),
-          )
-        })
-        .catch(() => {
-          if (!signal.aborted) set("failed", true)
-        }),
-    ])
-  }
-  onMount(() => {
-    void load()
-    window.addEventListener("gui-v2:catalog-changed", load)
-    onCleanup(() => {
-      request?.abort()
-      window.removeEventListener("gui-v2:catalog-changed", load)
-    })
-  })
-  return { choices, load }
-}
 
 function Action(props: {
   action: string
@@ -124,7 +59,6 @@ function Action(props: {
 
 export function SideChatPanel(props: PanelProps) {
   const { store } = props
-  const catalog = sideChoices(props)
   const [deleting, setDeleting] = createSignal<string>()
   const tabs = createMemo(() => store.threads().filter((thread) => !thread.archived))
   const archives = createMemo(() => store.threads().filter((thread) => thread.archived))
@@ -278,7 +212,7 @@ export function SideChatPanel(props: PanelProps) {
       >
         {(thread) => (
           <>
-            <Settings {...props} thread={thread} catalog={catalog} />
+            <Settings {...props} thread={thread} />
             <Conversation thread={thread} store={store} canQuote={props.canQuote} onQuote={props.onQuote} />
           </>
         )}
@@ -287,128 +221,94 @@ export function SideChatPanel(props: PanelProps) {
   )
 }
 
-function Settings(props: PanelProps & { thread: SideThread; catalog: ReturnType<typeof sideChoices> }) {
-  const {
-    thread,
-    store,
-    catalog: { choices, load },
-  } = props
+function Settings(props: PanelProps & { thread: SideThread }) {
+  const { thread, store } = props
   const locked = () => thread.messages.length > 0
   const identity = () =>
     props.mode === "chat" ? (thread.companionID ?? props.companionID) : (thread.soul ?? props.soul)
   const cross = () => props.mode === "chat" && identity() !== props.companionID
-  const people = createMemo(() => {
-    const list = [...choices.people]
-    const parent = props.mode === "chat" ? props.companionID : props.soul
-    if (!list.some((item) => item.id === parent)) {
-      list.unshift({ id: parent ?? "", name: (props.mode === "chat" && props.companionName) || parent || t("parent") })
-    }
-    const current = identity()
-    if (current && !list.some((item) => item.id === current)) list.unshift({ id: current, name: current })
-    return list
-  })
-  const currentPerson = () => people().find((item) => item.id === (identity() || ""))?.name
-  const model = () => modelKey(thread.model)
-  const currentModel = () =>
-    choices.models.find((item) => item.id === model())?.name ||
-    (thread.model ? `${thread.model.modelID} · ${thread.model.providerID}` : t("choose"))
-
+  const companions = async (signal: AbortSignal): Promise<SessionSoulSummary[]> => {
+    const { data } = await props.client.companion.list({ signal, throwOnError: true })
+    return data.map((item) => ({
+      id: item.id,
+      avatarID: chatAvatarKey(item.id),
+      displayName: item.name || item.id,
+      name: item.name,
+      commitPrefix: "",
+    }))
+  }
   return (
-    <div class="side-chat-settings">
+    <>
       <div class="side-chat-choices" data-v2-tooltip={locked() ? t("locked") : undefined}>
-        <label>
+        <div>
           <span>{t(props.mode === "chat" ? "companion" : "soul")}</span>
-          <span class="side-chat-choice" aria-hidden="true">
-            {currentPerson()}
-          </span>
-          <select
-            data-slot="side-chat-identity"
-            data-v2-tooltip={currentPerson()}
-            disabled={locked()}
-            onChange={(event) => store.setPersona(event.currentTarget.value || undefined)}
-          >
-            <For each={people()}>
-              {(item) => (
-                <option value={item.id} selected={item.id === (identity() ?? "")}>
-                  {item.name}
-                </option>
-              )}
-            </For>
-          </select>
-          <Show when={!locked()}>
-            <Icon name="chevron-down" size="small" />
-          </Show>
-        </label>
-        <label>
-          <span>{t("model")}</span>
-          <span class="side-chat-choice" aria-hidden="true">
-            {currentModel()}
-          </span>
-          <select
-            data-slot="side-chat-model"
-            disabled={locked()}
-            data-v2-tooltip={currentModel()}
-            onChange={(event) => {
-              const choice = choices.models.find((item) => item.id === event.currentTarget.value)
-              if (choice) store.setModel({ providerID: choice.providerID, modelID: choice.modelID })
+          <SessionSoul
+            client={props.client}
+            current={identity()}
+            onChange={(choice) => store.setPersona(choice)}
+            sideChat={{
+              get locked() {
+                return locked()
+              },
+              parent: props.companionName || t("parent"),
+              parentID: props.soul,
+              title: props.mode === "chat" ? t("companion") : undefined,
+              companions: props.mode === "chat" ? companions : undefined,
             }}
-          >
-            <Show when={!choices.models.some((item) => item.id === model())}>
-              <option value={model()} selected disabled={!model()}>
-                {currentModel()}
-              </option>
-            </Show>
-            <For each={choices.models}>
-              {(item) => (
-                <option value={item.id} selected={item.id === model()}>
-                  {item.name}
-                </option>
-              )}
-            </For>
-          </select>
-          <Show when={!locked()}>
-            <Icon name="chevron-down" size="small" />
-          </Show>
-        </label>
+          />
+        </div>
+        <div>
+          <span>{t("model")}</span>
+          <SessionModelPicker
+            client={props.client}
+            directory={store.directory}
+            initialModel={thread.model}
+            initialVariant={thread.variant}
+            sideChat={{
+              get locked() {
+                return locked()
+              },
+              placeholder: t("choose"),
+              search: t("search"),
+            }}
+            onSelect={(model, variant) => {
+              if (model) store.setModel(model, variant)
+            }}
+          />
+        </div>
       </div>
-      <Show when={choices.failed && !locked()}>
-        <p class="side-chat-alert" role="status">
-          {t("loadError")}{" "}
-          <button type="button" onClick={() => void load()}>
-            {t("retry")}
-          </button>
-        </p>
-      </Show>
-      <Show
-        when={cross()}
-        fallback={
-          <details data-slot="side-chat-context">
-            <summary>
-              <Icon name="chevron-right" size="small" />
-              {t(store.context() ? "included" : "excluded")}
-            </summary>
-            <Show when={!locked() && thread.context}>
-              <label class="side-chat-toggle">
-                <input
-                  type="checkbox"
-                  checked={thread.includeContext}
-                  onChange={(event) => store.enableContext(event.currentTarget.checked)}
-                />
-                {t("context")}
-              </label>
-            </Show>
-            <Show when={store.context()}>
-              <div class="side-chat-preview">{store.context()}</div>
-            </Show>
-            <p>{t("scope")}</p>
-          </details>
-        }
-      >
-        <p class="side-chat-cross" data-slot="side-chat-cross">
-          {t("cross")}
-        </p>
-      </Show>
-    </div>
+      <div class="side-chat-settings">
+        <Show
+          when={cross()}
+          fallback={
+            <details data-slot="side-chat-context">
+              <summary>
+                <Icon name="chevron-right" size="small" />
+                {t(store.context() ? "included" : "excluded")}
+              </summary>
+              <Show when={!locked() && thread.context}>
+                <label class="side-chat-toggle">
+                  <input
+                    type="checkbox"
+                    checked={thread.includeContext}
+                    onChange={(event) => store.enableContext(event.currentTarget.checked)}
+                  />
+                  {t("context")}
+                </label>
+              </Show>
+              <Show when={store.context()}>
+                <div class="side-chat-preview">{store.context()}</div>
+              </Show>
+              <p>{t("scope")}</p>
+            </details>
+          }
+        >
+          <p class="side-chat-cross" data-slot="side-chat-cross">
+            {t("cross")}
+          </p>
+        </Show>
+      </div>
+    </>
   )
 }
 

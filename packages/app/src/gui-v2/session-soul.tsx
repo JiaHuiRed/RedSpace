@@ -36,6 +36,7 @@ export type SessionSoulSummary = {
   displayName: string
   commitPrefix: string
   avatar?: string
+  avatarID?: string
   description?: string
 }
 
@@ -49,6 +50,13 @@ export type SessionSoulProps = {
   current?: string
   /** Undefined until the settings bridge has restored the last selection. */
   preferredSoul?: () => string | undefined
+  sideChat?: {
+    locked: boolean
+    title?: string
+    parent: string
+    parentID?: string
+    companions?: (signal: AbortSignal) => Promise<SessionSoulSummary[]>
+  }
   onChange?: (soulID: string | undefined, persistDraft?: boolean) => void
 }
 
@@ -110,18 +118,19 @@ const COPY: Record<GuiV2Locale, Copy> = {
   },
 }
 
-type LoadState =
-  | { status: "idle" | "loading" | "error" }
-  | { status: "ready"; souls: SessionSoulSummary[] }
+type LoadState = { status: "idle" | "loading" | "error" } | { status: "ready"; souls: SessionSoulSummary[] }
 
 let popupCounter = 0
 
 export function SessionSoul(props: SessionSoulProps) {
   const copy = COPY[guiV2Locale]
+  const title = () => props.sideChat?.title ?? copy.title
+  const controller = new AbortController()
   const popupID = `gui-v2-soul-${++popupCounter}`
   const locked = () => props.sessionID !== undefined
   const roster = () => soulRoster(props.client)
   const cached = (): LoadState | undefined => {
+    if (props.sideChat?.companions) return
     const souls = roster().souls.peek()
     if (souls) return { status: "ready", souls }
   }
@@ -169,6 +178,7 @@ export function SessionSoul(props: SessionSoulProps) {
     const soul = currentSoul()
     if (soul) return soul.displayName || soul.name || soul.id
     if (props.current) return props.current
+    if (props.sideChat) return props.sideChat.parent
     if (locked()) return copy.unbound
     if (state.load.status === "ready" && eligible().length === 0) return copy.unbound
     if (props.preferredSoul) return copy.resolving
@@ -178,13 +188,15 @@ export function SessionSoul(props: SessionSoulProps) {
   async function load() {
     if (pending) return
     const scope = roster()
-    if (ready() && scope.souls.fresh()) return
+    if (ready() && (props.sideChat?.companions || scope.souls.fresh())) return
     const generation = ++loadGeneration
     pending = true
     if (!ready()) setState("load", { status: "loading" })
 
     try {
-      const souls = await scope.souls.read()
+      const souls = props.sideChat?.companions
+        ? await props.sideChat.companions(controller.signal)
+        : await scope.souls.read()
       if (disposed || generation !== loadGeneration) return
       setState("load", { status: "ready", souls })
     } catch {
@@ -210,14 +222,23 @@ export function SessionSoul(props: SessionSoulProps) {
     return popup ? Array.from(popup.querySelectorAll<HTMLElement>('[role="option"]')) : []
   }
 
+  function focusOption(target?: HTMLElement) {
+    if (!target || !popup) return
+    target.focus({ preventScroll: true })
+    const item = target.getBoundingClientRect()
+    const panel = popup.getBoundingClientRect()
+    if (item.top < panel.top) popup.scrollTop -= panel.top - item.top + 6
+    if (item.bottom > panel.bottom) popup.scrollTop += item.bottom - panel.bottom + 6
+  }
+
   function focusInitial() {
     const options = optionElements()
     const target = options.find((element) => element.getAttribute("aria-selected") === "true") ?? options[0]
-    target?.focus({ preventScroll: true })
+    focusOption(target)
   }
 
   function choose(next: string | undefined) {
-    if (locked() || !props.onChange) return
+    if (locked() || props.sideChat?.locked || !props.onChange) return
     if (next !== undefined && !eligible().some((soul) => soul.id === next)) return
     setState("changeError", undefined)
     try {
@@ -257,24 +278,22 @@ export function SessionSoul(props: SessionSoulProps) {
     else if (event.key === "End") next = options.length - 1
     if (next === undefined) return
     event.preventDefault()
-    options[next]?.focus({ preventScroll: true })
+    focusOption(options[next])
   }
 
   createEffect(
-    on(
-      [() => props.client, () => props.sessionID, () => roster().revision()],
-      () => {
-        // Cancel this view's interest, not the shared request another picker may need.
-        loadGeneration++
-        pending = false
-        setState({ open: false, changeError: undefined, load: cached() ?? { status: "idle" } })
-        void load()
-      },
-    ),
+    on([() => props.client, () => props.sessionID, () => roster().revision()], () => {
+      // Cancel this view's interest, not the shared request another picker may need.
+      loadGeneration++
+      pending = false
+      setState({ open: false, changeError: undefined, load: cached() ?? { status: "idle" } })
+      void load()
+    }),
   )
 
   createEffect(() => {
     if (!state.open) return
+    if (props.sideChat?.locked) return close()
     const dismiss = (event: Event) => {
       if (event.target instanceof Node && root?.contains(event.target)) return
       close()
@@ -298,6 +317,7 @@ export function SessionSoul(props: SessionSoulProps) {
   })
 
   onCleanup(() => {
+    controller.abort()
     disposed = true
     loadGeneration++
   })
@@ -314,13 +334,15 @@ export function SessionSoul(props: SessionSoulProps) {
         ref={trigger}
         type="button"
         class="gui-v2-soul-trigger"
-        data-action="choose-soul"
+        data-action={props.sideChat ? "side-chat-identity" : "choose-soul"}
+        data-slot={props.sideChat ? "side-chat-identity" : undefined}
+        disabled={props.sideChat?.locked}
         data-locked={locked() ? "" : undefined}
         aria-haspopup={locked() ? "dialog" : "listbox"}
         aria-expanded={state.open}
         aria-controls={state.open ? popupID : undefined}
-        aria-label={`${copy.title}: ${displayName()}`}
-        data-v2-tooltip={locked() ? copy.locked : copy.title}
+        aria-label={`${title()}: ${displayName()}`}
+        data-v2-tooltip={locked() ? copy.locked : title()}
         onClick={toggle}
         onKeyDown={(event) => {
           if (event.key === "Escape" && state.open) {
@@ -333,7 +355,9 @@ export function SessionSoul(props: SessionSoulProps) {
           }
         }}
       >
-        <span class="gui-v2-soul-kind">{copy.label}</span>
+        <Show when={!props.sideChat}>
+          <span class="gui-v2-soul-kind">{copy.label}</span>
+        </Show>
         <Show when={currentSoul()} fallback={<SoulMark fallback />}>
           {(soul) => <SoulMark soul={soul()} />}
         </Show>
@@ -345,7 +369,7 @@ export function SessionSoul(props: SessionSoulProps) {
 
       <Show when={state.open}>
         <div ref={popup} id={popupID} class="gui-v2-soul-popover" data-slot="soul-popover">
-          <p class="gui-v2-soul-popover-title">{copy.title}</p>
+          <p class="gui-v2-soul-popover-title">{title()}</p>
           <Show
             when={!locked()}
             fallback={
@@ -376,28 +400,42 @@ export function SessionSoul(props: SessionSoulProps) {
                     </p>
                   }
                 >
-                  <div class="gui-v2-soul-list" role="listbox" aria-label={copy.listLabel} onKeyDown={onListKeyDown}>
-                    <Show when={!props.preferredSoul || (unavailable() && !eligible().length)}>
-                    <button
-                      type="button"
-                      class="gui-v2-soul-option"
-                      role="option"
-                      data-soul-default=""
-                      aria-selected={props.current === undefined}
-                      onClick={() => choose(undefined)}
+                  <div
+                    class="gui-v2-soul-list"
+                    role="listbox"
+                    aria-label={props.sideChat?.title ?? copy.listLabel}
+                    onKeyDown={onListKeyDown}
+                  >
+                    <Show
+                      when={
+                        props.sideChat
+                          ? !props.sideChat.companions &&
+                            !eligible().some((soul) => soul.id === props.sideChat?.parentID)
+                          : !props.preferredSoul || (unavailable() && !eligible().length)
+                      }
                     >
-                      <span class="gui-v2-soul-default-mark" aria-hidden="true">
-                        <DefaultIcon />
-                      </span>
-                      <span class="gui-v2-soul-option-body">
-                        <span class="gui-v2-soul-option-name">{props.preferredSoul ? copy.unbound : copy.defaultLabel}</span>
-                      </span>
-                      <Show when={props.current === undefined}>
-                        <span class="gui-v2-soul-check" aria-hidden="true">
-                          ✓
+                      <button
+                        type="button"
+                        class="gui-v2-soul-option"
+                        role="option"
+                        data-soul-default=""
+                        aria-selected={props.current === undefined}
+                        onClick={() => choose(undefined)}
+                      >
+                        <span class="gui-v2-soul-default-mark" aria-hidden="true">
+                          <DefaultIcon />
                         </span>
-                      </Show>
-                    </button>
+                        <span class="gui-v2-soul-option-body">
+                          <span class="gui-v2-soul-option-name">
+                            {props.sideChat?.parent ?? (props.preferredSoul ? copy.unbound : copy.defaultLabel)}
+                          </span>
+                        </span>
+                        <Show when={props.current === undefined}>
+                          <span class="gui-v2-soul-check" aria-hidden="true">
+                            ✓
+                          </span>
+                        </Show>
+                      </button>
                     </Show>
                     <For each={eligible()}>
                       {(soul) => (
@@ -445,7 +483,9 @@ export function SessionSoul(props: SessionSoulProps) {
                 {copy.unavailable}
               </p>
             </Show>
-            <p class="gui-v2-soul-hint">{copy.draftHint}</p>
+            <Show when={!props.sideChat}>
+              <p class="gui-v2-soul-hint">{copy.draftHint}</p>
+            </Show>
           </Show>
           <Show when={state.changeError}>
             {(message) => (
@@ -471,7 +511,7 @@ export function SessionSoul(props: SessionSoulProps) {
 function SoulMark(props: { soul?: SessionSoulSummary; fallback?: boolean }) {
   const name = () => props.soul?.displayName || props.soul?.name || "?"
   const initial = () => Array.from(name().trim())[0]?.toUpperCase() ?? "?"
-  const image = () => props.soul && workspaceAssistant(props.soul.id, props.soul).src
+  const image = () => props.soul && workspaceAssistant(props.soul.avatarID ?? props.soul.id, props.soul).src
   return (
     <span class="gui-v2-soul-avatar" aria-hidden="true" data-soul-avatar={props.soul?.id}>
       <Show when={!props.fallback && props.soul} fallback={<DefaultIcon />}>

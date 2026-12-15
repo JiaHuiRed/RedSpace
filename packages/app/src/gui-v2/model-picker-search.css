@@ -1,0 +1,35 @@
+:is(.tier-popover, .side-chat-choices) .mep-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  margin: 4px;
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-muted);
+}
+:is(.tier-popover, .side-chat-choices) .mep-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+}
+:is(.tier-popover, .side-chat-choices) .mep-search:focus-within {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+:is(.tier-popover, .side-chat-choices) .mep-search input:focus-visible {
+  outline: none;
+}
+:is(.tier-popover, .side-chat-choices) .mep-search-provider {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
+  margin-inline-start: auto;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-meta);
+}

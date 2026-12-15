@@ -31,7 +31,7 @@ const Question = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(
 
 export const Input = Schema.Struct({
   mode: Schema.Literals(["code", "chat"]),
-  model: Schema.Struct({ providerID: Identifier, modelID: Identifier }),
+  model: Schema.Struct({ providerID: Identifier, modelID: Identifier, variant: Schema.optional(Identifier) }),
   soul: Schema.optional(Identity),
   companionID: Schema.optional(Identity),
   context: Schema.optional(Schema.String.check(Schema.isMaxLength(12_000))),
@@ -170,6 +170,39 @@ export const make = Effect.gen(function* () {
       // Never share a provider thread, tool hooks, arbitrary request overrides or a diagnostic bucket with the main loop.
       const id = `side-chat-v1-${crypto.randomUUID()}`
       const options = ProviderTransform.options({ model, sessionID: id, providerOptions: provider.options })
+      const variant = input.model.variant
+      if (variant && variant !== "default") {
+        if (!model.variants || !Object.hasOwn(model.variants, variant)) return failure("model")
+        // Only server-resolved effort fields can cross the side-chat boundary. Never forward arbitrary overrides.
+        const preset = model.variants[variant]
+        for (const key of [
+          "reasoningEffort",
+          "reasoning_effort",
+          "reasoningSummary",
+          "effort",
+          "thinkingLevel",
+          "includeThoughts",
+        ]) {
+          if (typeof preset[key] === "string" || typeof preset[key] === "boolean") options[key] = preset[key]
+        }
+        for (const key of ["thinking", "reasoning", "thinkingConfig"]) {
+          const value = preset[key]
+          if (!value || typeof value !== "object") continue
+          const allowed = [
+            "type",
+            "budgetTokens",
+            "effort",
+            "thinkingBudget",
+            "thinkingLevel",
+            "includeThoughts",
+            "display",
+          ]
+          const entries = Object.entries(value).filter(
+            ([k, v]) => allowed.includes(k) && ["number", "string", "boolean"].includes(typeof v),
+          )
+          if (entries.length) options[key] = Object.fromEntries(entries)
+        }
+      }
       const credential = credentials[model.providerID]
       const oauth = model.providerID === "openai" && credential?.type === "oauth"
       const developer = usesDeveloperInstructions({ model, provider, auth: credential, flags })

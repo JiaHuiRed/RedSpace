@@ -79,7 +79,7 @@ test("only an explicit send calls the SDK, with the selected provider, identity 
   const first = store.active()!
   expect(first.model).toEqual(initial)
   expect(first.soul).toBe("parent")
-  store.setModel(other)
+  store.setModel(other, "max")
   store.setPersona("analyst")
   store.setSelection("")
   expect(first.selection).toBe("")
@@ -93,7 +93,7 @@ test("only an explicit send calls the SDK, with the selected provider, identity 
   expect(requests[0].url.searchParams.get("directory")).toBe("D:\\repo")
   expect(requests[0].body).toEqual({
     mode: "code",
-    model: other,
+    model: { ...other, variant: "max" },
     soul: "analyst",
     context: "snapshot",
     selection: "edited",
@@ -108,7 +108,7 @@ test("only an explicit send calls the SDK, with the selected provider, identity 
   await store.send()
   expect(requests[1].body).toEqual({
     mode: "code",
-    model: other,
+    model: { ...other, variant: "max" },
     soul: "analyst",
     context: "snapshot",
     question: "Next",

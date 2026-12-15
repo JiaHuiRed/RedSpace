@@ -51,6 +51,7 @@ function config(baseURL: string) {
         models: {
           "side-model": {
             name: "Side",
+            variants: { high: { reasoningEffort: "high", tools: ["unsafe"], previous_response_id: "leak" } },
             limit: { context: 100_000, output: 10_000 },
             options: { tools: [{ name: "unexpected-tool" }], previous_response_id: "old-conversation" },
           },
@@ -130,7 +131,7 @@ it.live("Code streams only visible text using the pinned or chosen Soul, leaving
           }),
         ).toEqual([{ type: "delta", text: "first" }, { type: "delta", text: " second" }, { type: "done" }])
         yield* llm.text("second perspective")
-        yield* ask(source.id, { ...input, soul: "other" })
+        yield* ask(source.id, { ...input, soul: "other", model: { ...model, variant: "high" } })
         const [bound, other] = yield* llm.inputs
         expect(bound).toMatchObject({ stream: true, model: model.modelID, max_tokens: 8192 })
         expect(bound.tools).toBeUndefined()
@@ -143,6 +144,9 @@ it.live("Code streams only visible text using the pinned or chosen Soul, leaving
           { role: "assistant", content: history[1].answer },
           { role: "user", content: input.question },
         ])
+        expect(other.reasoning_effort).toBe("high")
+        expect(other.tools).toBeUndefined()
+        expect(other.previous_response_id).toBeUndefined()
         expect(JSON.stringify(other)).toContain("Alternative Code voice")
         expect(JSON.stringify(other)).not.toContain("Original pinned voice")
         for (const secret of ["Secret", "test-key", "Edited on disk", source.id]) {
