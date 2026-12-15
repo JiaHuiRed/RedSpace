@@ -99,6 +99,7 @@ import { makeShell } from "./prompt/shell"
 import { SessionReminders } from "./reminders"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
+import { ToolBatch } from "./tool-batch"
 import { Goal } from "./goal"
 import { LLMEvent } from "@redcode-ai/llm"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
@@ -2120,9 +2121,12 @@ export const layer = Layer.effect(
           yield* sessions.updateMessage(msg)
         })
 
+        const limit = nativeConfig.experimental?.parallel_tool_limit
+        const batch = typeof limit === "number" ? new ToolBatch(limit) : undefined
         const handle = yield* processor
           .create({
             assistantMessage: msg,
+            batch,
             sessionID,
             model: stepSettings.model,
           })
@@ -2134,6 +2138,7 @@ export const layer = Layer.effect(
           const promptOps = yield* ops()
 
           const tools = yield* SessionTools.resolve({
+            batch,
             recovery: ownership.recovery,
             agent,
             session: stepSettings.session,
@@ -3048,6 +3053,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           }
           return "continue" as const
         }).pipe(
+          Effect.ensuring(Effect.sync(() => batch?.finish())),
           Effect.ensuring(instruction.clear(handle.message.id)),
           Effect.onInterrupt(() => finalizeInterruptedAssistant),
         )

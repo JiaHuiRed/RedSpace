@@ -259,6 +259,7 @@ const blockingProcessor = Layer.succeed(
 )
 
 function makePrompt(input?: {
+  runCode?: boolean
   enableGoalTools?: boolean
   processor?: "blocking"
   image?: Layer.Layer<Image.Service>
@@ -301,7 +302,7 @@ function makePrompt(input?: {
     Layer.provide(Reference.defaultLayer),
     Layer.provide(Ripgrep.defaultLayer),
     Layer.provide(Format.defaultLayer),
-    Layer.provide(RuntimeFlags.layer({ enableGoalTools: input?.enableGoalTools ?? false })),
+    Layer.provide(RuntimeFlags.layer({ enableGoalTools: input?.enableGoalTools ?? false, experimentalRunCode: input?.runCode ?? false })),
     Layer.provideMerge(todo),
     Layer.provideMerge(goal),
     Layer.provideMerge(question),
@@ -344,6 +345,7 @@ function makePrompt(input?: {
 }
 
 function makeHttp(input?: {
+  runCode?: boolean
   enableGoalTools?: boolean
   processor?: "blocking"
   image?: Layer.Layer<Image.Service>
@@ -3946,7 +3948,10 @@ for (const busyEnter of ["steer", "queue"] as const) {
 
 it.instance("user permission rejection does not restart the queued turn", () =>
   Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { parallel_tool_limit: 4 },
+    }))
     const prompt = yield* SessionPrompt.Service
     const sessions = yield* Session.Service
     const permissions = yield* Permission.Service
@@ -4142,7 +4147,7 @@ function parallelReads(model: string, paths: string[]) {
   return parallelTools(model, "read", paths.map((filePath) => ({ filePath })))
 }
 
-function parallelTools(model: string, name: string, inputs: Record<string, unknown>[]) {
+function parallelTools(model: string, name: string | string[], inputs: Record<string, unknown>[]) {
   const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
     id: "parallel-fixture",
     object: "chat.completion.chunk",
@@ -4158,7 +4163,7 @@ function parallelTools(model: string, name: string, inputs: Record<string, unkno
           index,
           id: `parallel_${index}`,
           type: "function",
-          function: { name, arguments: JSON.stringify(input) },
+          function: { name: Array.isArray(name) ? name[index] : name, arguments: JSON.stringify(input) },
         })),
       }),
       chunk({}, "tool_calls"),
@@ -4222,12 +4227,233 @@ it.instance("deepseek-flash runs independent reads together and returns each res
   }),
 )
 
+it.instance("bounded reads refill a free slot, preserve model order and keep timings local", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { parallel_tool_limit: 4 },
+    }))
+    const paths = Array.from({ length: 5 }, (_, i) => path.join(dir, `file-${i}.txt`))
+    for (const file of paths) yield* writeText(file, "data_" + path.basename(file))
+    const { read } = yield* (yield* ToolRegistry.Service).named()
+    const execute = read.execute
+    const entered: string[] = []
+    const done: string[] = []
+    const full = yield* Deferred.make<void>()
+    const refill = yield* Deferred.make<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
+    read.execute = (args, ctx) =>
+      Effect.gen(function* () {
+        entered.push(args.filePath)
+        if (entered.length === 4) yield* Deferred.succeed(full, undefined)
+        if (entered.length === 5) yield* Deferred.succeed(refill, undefined)
+        const ready = args.filePath === paths[2] ? full : refill
+        yield* awaitWithTimeout(Deferred.await(ready), "read queue stalled", "5 seconds").pipe(Effect.orDie)
+        const result = yield* execute(args, ctx)
+        done.push(args.filePath)
+        return result
+      })
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Bounded reads" })
+    yield* llm.push(parallelReads("test-model", paths))
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Read five files." }],
+    })
+    expect(entered).toEqual(paths)
+    expect(done[0]).toBe(paths[2])
+    const requests = yield* llm.inputs
+    expect(JSON.stringify(requests[1])).not.toContain("redspaceBatch")
+    const results = wireToolResults(requests[1])
+    expect(results.map((m) => m.tool_call_id)).toEqual(paths.map((_, i) => "parallel_" + i))
+    for (const [i, result] of results.entries()) expect(result.content).toContain("data_" + path.basename(paths[i]))
+    const times = (yield* sessions.messages({ sessionID: chat.id })).flatMap((message) =>
+      message.parts.flatMap((part) =>
+        part.type === "tool" && part.state.status === "completed" ? [part.state.metadata.redspaceBatch] : [],
+      ),
+    )
+    expect(times.map((t) => t.index)).toEqual([0, 1, 2, 3, 4])
+    expect(new Set(times.map((t) => t.id)).size).toBe(1)
+    expect(times[4].start).toBeGreaterThanOrEqual(times[2].end)
+    expect(times[4].start).toBeLessThanOrEqual(times[0].end)
+  }),
+)
+
+it.instance("read, edit, read in one bounded step observe both file versions in order", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { parallel_tool_limit: 4 },
+    }))
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Write barrier" })
+    const filePath = path.join(dir, "target.txt")
+    yield* writeText(filePath, "before_barrier")
+    yield* llm.push(
+      parallelTools(
+        "test-model",
+        ["read", "edit", "read"],
+        [{ filePath }, { filePath, oldString: "before_barrier", newString: "after_barrier" }, { filePath }],
+      ),
+    )
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Update the file." }],
+    })
+    const results = wireToolResults((yield* llm.inputs)[1])
+    expect(results.map((m) => m.tool_call_id)).toEqual(["parallel_0", "parallel_1", "parallel_2"])
+    expect(results[0].content).toContain("before_barrier")
+    expect(results[2].content).toContain("after_barrier")
+    expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe("after_barrier")
+  }),
+)
+
+it.instance("stopping during permission approval clears the pending request and never starts the next write", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { parallel_tool_limit: 2 },
+    }))
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const permissions = yield* Permission.Service
+    const chat = yield* sessions.create({
+      title: "Queued permission",
+      permission: [{ permission: "edit", pattern: "*", action: "ask" }],
+    })
+    const paths = ["one.txt", "two.txt"].map((p) => path.join(dir, p))
+    yield* llm.push(
+      parallelTools(
+        "test-model",
+        "write",
+        paths.map((filePath) => ({ filePath, content: "pending" })),
+      ),
+    )
+    const pending = Effect.map(permissions.list(), (requests) => requests.filter((r) => r.sessionID === chat.id))
+    const running = yield* prompt
+      .prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Write both files." }],
+      })
+      .pipe(Effect.forkChild)
+    yield* pollWithTimeout(
+      Effect.map(pending, (list) => (list.length === 1 ? true : undefined)),
+      "no approval",
+    )
+    yield* prompt.cancel(chat.id)
+    yield* Fiber.await(running)
+    expect(yield* pending).toHaveLength(0)
+    for (const file of paths) expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
+    expect(yield* llm.calls).toBe(1)
+  }),
+)
+
+it.instance("cancelling five scheduled reads leaves the fifth visibly unstarted", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      experimental: { parallel_tool_limit: 4 },
+    }))
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* sessions.create({ title: "Abort queued tools" })
+    const paths = Array.from({ length: 5 }, (_, i) => path.join(dir, "file-" + i))
+    const { read } = yield* (yield* ToolRegistry.Service).named()
+    const execute = read.execute
+    const started: string[] = []
+    const stopped: string[] = []
+    const full = yield* Deferred.make<void>()
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (read.execute = execute)))
+    read.execute = (args, ctx) =>
+      Effect.gen(function* () {
+        started.push(args.filePath)
+        if (started.length === 4) yield* Deferred.succeed(full, undefined)
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const abort = () => {
+                stopped.push(args.filePath)
+                resolve()
+              }
+              if (ctx.abort.aborted) abort()
+              else ctx.abort.addEventListener("abort", abort, { once: true })
+            }),
+        )
+        return yield* Effect.die(new Error("Cancelled"))
+      })
+    yield* llm.push(parallelReads("test-model", paths))
+    const running = yield* prompt
+      .prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Read files." }],
+      })
+      .pipe(Effect.forkChild)
+    yield* awaitWithTimeout(Deferred.await(full), "no active reads", "5 seconds")
+    yield* pollWithTimeout(
+      Effect.gen(function* () {
+        const messages = yield* sessions.messages({ sessionID: chat.id })
+        if (messages.some((m) => m.parts.filter((p) => p.type === "tool").length === 5)) return true
+      }),
+      "tool calls not visible",
+    )
+    yield* prompt.cancel(chat.id)
+    yield* Fiber.await(running)
+    expect(started).toEqual(paths.slice(0, 4))
+    expect(stopped.sort()).toEqual(started)
+    const unstarted = (yield* sessions.messages({ sessionID: chat.id })).flatMap((m) =>
+      m.parts.flatMap((p) =>
+        p.type === "tool" && p.state.status === "error" && p.state.metadata?.notStarted ? [p.callID] : [],
+      ),
+    )
+    expect(unstarted).toEqual(["parallel_4"])
+    expect(yield* llm.calls).toBe(1)
+  }),
+)
+
+const nestedToolIt = testEffect(makeHttp({ runCode: true }))
+nestedToolIt.instance("run_code owns an independent child lane under a serial limit", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      permission: { run_code: "allow", read: "allow" },
+      experimental: { parallel_tool_limit: 1 },
+    }))
+    const chat = yield* (yield* Session.Service).create({ title: "Nested reads" })
+    const filePath = path.join(dir, "nested.txt")
+    yield* writeText(filePath, "nested_sentinel")
+    yield* llm.tool("run_code", {
+      description: "Read one file",
+      code: `return await tools.read(${JSON.stringify({ filePath })})`,
+    })
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service)
+      .prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Read a file." }],
+      })
+      .pipe(Effect.timeout("8 seconds"))
+    expect(wireToolResults((yield* llm.inputs)[1])[0].content).toContain("nested_sentinel")
+  }),
+)
+
 it.instance("one parallel failure batch costs one step and repeated batches still stop before execution", () =>
   Effect.gen(function* () {
     const { llm, dir } = yield* useServerConfig((url) => ({
       ...providerCfg(url),
       agent: { redmind: { permission: { doom_loop: "deny" } } },
-      experimental: { repeated_tool_failure_limit: 2 },
+      experimental: { repeated_tool_failure_limit: 2, parallel_tool_limit: 4 },
     }))
     const sessions = yield* Session.Service
     const chat = yield* sessions.create({ title: "Parallel failure budget" })
@@ -4357,7 +4583,7 @@ it.instance("four identical edit failures in one assistant message allow a read 
       ...providerCfg(url),
       agent: { redmind: { permission: { doom_loop: "deny" } } },
       // Keep the limit below the batch size so counting individual calls would abort before the read.
-      experimental: { repeated_tool_failure_limit: 2 },
+      experimental: { repeated_tool_failure_limit: 2, parallel_tool_limit: 4 },
     }))
     const chat = yield* (yield* Session.Service).create({ title: "Parallel edit recovery" })
     const filePath = path.join(dir, "target.txt")

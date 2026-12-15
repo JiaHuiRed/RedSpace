@@ -1,6 +1,7 @@
 // V2 设置里的工程项：agents、permissions、Shell、MCP，以及只读的能力清单。
 // 读取有效配置供展示；写回只发送用户修改的字段。
 import { createResource, createSignal, For, Show, type JSX } from "solid-js"
+import { EffortSliderV2 } from "@redcode-ai/ui/v2/components/effort-slider-v2.jsx"
 import type { Agent, Config, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { t } from "./strings"
 import { formatInstructionBytes, settingsCodeT } from "./workspace-settings-code.strings"
@@ -138,6 +139,12 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
           )}
         </For>
       </SettingsGroup>
+
+      <ToolConcurrency
+        saved={safeRead(config)?.experimental?.parallel_tool_limit}
+        disabled={!!busy() || !safeRead(config)}
+        onSave={(value) => write("parallel", { experimental: { parallel_tool_limit: value } })}
+      />
 
       <SettingsModelTiers
         client={props.client}
@@ -323,5 +330,71 @@ function Inventory(props: {
         <ul class="gui-v2-settings-inventory-list">{props.children}</ul>
       </Show>
     </details>
+  )
+}
+
+const limits = ["auto", ...Array.from({ length: 10 }, (_, i) => String(i + 1))]
+
+function ToolConcurrency(props: {
+  saved?: "auto" | number
+  disabled: boolean
+  onSave: (value: "auto" | number) => Promise<boolean>
+}) {
+  const [draft, setDraft] = createSignal<string>()
+  const saved = () => String(props.saved ?? "auto")
+  const current = () => draft() ?? saved()
+  const label = (value: string) =>
+    value === "auto"
+      ? settingsCodeT("tools.default")
+      : value === "1"
+        ? settingsCodeT("tools.serial")
+        : settingsCodeT("tools.count", { count: value })
+  const save = async () => {
+    if (props.disabled || current() === saved()) return
+    if (await props.onSave(current() === "auto" ? "auto" : Number(current()))) setDraft(undefined)
+  }
+
+  return (
+    <SettingsGroup title={settingsCodeT("tools.title")} item={{ "data-group": "parallel-tools" }}>
+      <SettingsRow
+        label={settingsCodeT("tools.limit")}
+        hint={settingsCodeT(current() === "auto" ? "tools.original" : "tools.hint")}
+      >
+        <div class="gui-v2-tool-limit">
+          <div class="gui-v2-tool-limit-track" inert={props.disabled}>
+            <EffortSliderV2
+              steps={limits}
+              current={current()}
+              onChange={(value) => {
+                if (!props.disabled) setDraft(value)
+              }}
+              label={label}
+              title={settingsCodeT("tools.limit")}
+            />
+            <output data-slot="parallel-value" data-value={current()}>
+              {label(current())}
+            </output>
+          </div>
+          <div class="gui-v2-tool-limit-actions">
+            <SettingsButton
+              action="reset-tool-limit"
+              tone="quiet"
+              disabled={props.disabled || current() === "auto"}
+              onClick={() => setDraft("auto")}
+            >
+              {settingsCodeT("tools.reset")}
+            </SettingsButton>
+            <SettingsButton
+              action="save-tool-limit"
+              tone="primary"
+              disabled={props.disabled || current() === saved()}
+              onClick={() => void save()}
+            >
+              {settingsCodeT("tools.save")}
+            </SettingsButton>
+          </div>
+        </div>
+      </SettingsRow>
+    </SettingsGroup>
   )
 }

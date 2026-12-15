@@ -1,0 +1,127 @@
+import { expect, test } from "bun:test"
+import { Config } from "@/config/config"
+import { ConfigParse } from "@/config/parse"
+import { declareTool, ToolBatch } from "@/session/tool-batch"
+
+test("parallel_tool_limit is opt-in, integral and bounded", () => {
+  const parse = (value?: unknown) =>
+    ConfigParse.schema(
+      Config.Info,
+      {
+        experimental: value === undefined ? {} : { parallel_tool_limit: value },
+      },
+      "test",
+    ).experimental?.parallel_tool_limit
+  expect(parse()).toBeUndefined()
+  expect(parse("auto")).toBe("auto")
+  for (const value of [1, 4, 10]) expect(parse(value)).toBe(value)
+  for (const value of [0, 11, 2.5, "4"]) expect(() => parse(value)).toThrow()
+})
+
+test("inverted callbacks, reused IDs and an exclusive same-name plugin preserve dispatch order", async () => {
+  const batch = new ToolBatch(4)
+  const read = () => {}
+  const plugin = function read() {}
+  batch.bind(read, true)
+  batch.bind(plugin, false)
+  const signal = new AbortController().signal
+  const started: number[] = []
+  const finished: number[] = []
+  const calls = [read, read, plugin, read].map((execute, i) => {
+    const args = { i }
+    declareTool(execute, "reused", args, signal)
+    return () =>
+      batch.run(execute, { toolCallId: "reused" }, args, async () => {
+        started.push(i)
+        if (i === 2) expect(finished).toHaveLength(2)
+        if (i === 3) expect(finished[2]).toBe(2)
+        await Promise.resolve()
+        finished.push(i)
+        if (i === 1) throw new Error("read failed")
+        return i
+      })
+  })
+  const results = await Promise.allSettled(calls.reverse().map((start) => start()))
+  expect(started).toEqual([0, 1, 2, 3])
+  expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "rejected", "fulfilled"])
+  batch.finish()
+})
+
+test("an unmatched head fails closed without crossing a possible write", async () => {
+  const batch = new ToolBatch(4, 10)
+  const read = () => {}
+  const signal = new AbortController().signal
+  batch.bind(read, true)
+  declareTool(read, "a", 1, signal)
+  declareTool(read, "b", 2, signal)
+  let ran = false
+  await expect(batch.run(read, { toolCallId: "b" }, 2, async () => (ran = true))).rejects.toThrow("order")
+  await expect(batch.run(read, { toolCallId: "a" }, 1, async () => (ran = true))).rejects.toThrow("order")
+  expect(ran).toBe(false)
+  batch.finish()
+})
+
+test("unrecognized inputs cannot claim a slot with only a provider ID", async () => {
+  const batch = new ToolBatch(4)
+  const read = () => {}
+  batch.bind(read, true)
+  declareTool(read, "a", {}, new AbortController().signal)
+  await expect(batch.run(read, { toolCallId: "a" }, {}, async () => true)).rejects.toThrow("Unmatched")
+  expect(batch.dispatched).toBe(false)
+  batch.finish()
+})
+
+test("stopping a full queue interrupts active reads, leaves queued work unstarted and isolates other sessions", async () => {
+  const batch = new ToolBatch(4)
+  const read = () => {}
+  batch.bind(read, true)
+  const controller = new AbortController()
+  const full = Promise.withResolvers<void>()
+  const active: number[] = []
+  const stopped: number[] = []
+  const calls = Array.from({ length: 5 }, (_, i) => {
+    declareTool(read, String(i), i, controller.signal)
+    return batch.run(read, { toolCallId: String(i) }, i, async (signal) => {
+      active.push(i)
+      if (active.length === 4) full.resolve()
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => {
+          stopped.push(i)
+          resolve()
+        }),
+      )
+      signal.throwIfAborted()
+    })
+  })
+  await full.promise
+  controller.abort()
+  expect((await Promise.allSettled(calls)).every((r) => r.status === "rejected")).toBe(true)
+  expect(active).toEqual([0, 1, 2, 3])
+  expect(stopped).toEqual(active)
+  expect(batch.notStarted("4")).toBe(true)
+  expect(batch.notStarted("1")).toBe(false)
+  const other = new ToolBatch(1)
+  other.declare(read, "4", 4, new AbortController().signal)
+  expect(await other.run(read, { toolCallId: "4" }, 4, async () => "ok")).toBe("ok")
+  other.finish()
+  batch.finish()
+})
+
+test("one slot serializes reads even when queued synchronously", async () => {
+  const batch = new ToolBatch(1)
+  const read = () => {}
+  const signal = new AbortController().signal
+  batch.bind(read, true)
+  let active = 0
+  await Promise.all(
+    [1, 2, 3].map((i) => {
+      declareTool(read, String(i), i, signal)
+      return batch.run(read, { toolCallId: String(i) }, i, async () => {
+        expect(++active).toBe(1)
+        await Promise.resolve()
+        active--
+      })
+    }),
+  )
+  batch.finish()
+})

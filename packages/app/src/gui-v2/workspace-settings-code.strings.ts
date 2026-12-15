@@ -7,6 +7,15 @@ import type { GuiV2Locale } from "./strings"
 import { guiV2Locale } from "./strings"
 
 const en = {
+  "tools.title": "Parallel tools",
+  "tools.limit": "Concurrent reads and searches",
+  "tools.default": "Default",
+  "tools.serial": "Serial",
+  "tools.count": "{count} at once",
+  "tools.original": "Use the runtime default. Set a limit to control how many files the model can read or search at once.",
+  "tools.hint": "Only built-in reads and searches can overlap. Edits, commands and desktop actions run one at a time.",
+  "tools.save": "Save",
+  "tools.reset": "Reset to default",
   "tiers.title": "Subagent model tiers",
   "tiers.hint": "Choose models and reasoning effort, then save each role separately. New tasks use Light unless specified.",
   "tiers.search": "Search models or providers",
@@ -44,6 +53,15 @@ const en = {
 export type SettingsCodeKey = keyof typeof en
 
 const zh: Record<SettingsCodeKey, string> = {
+  "tools.title": "工具并行",
+  "tools.limit": "同时读取和搜索的工具数",
+  "tools.default": "默认",
+  "tools.serial": "串行",
+  "tools.count": "{count} 路",
+  "tools.original": "沿用当前运行时的调度。向右滑动可限制每一步同时进行的读取和搜索。",
+  "tools.hint": "仅内置读取、搜索可并行。改文件、执行命令和操作电脑始终逐项进行。",
+  "tools.save": "保存",
+  "tools.reset": "恢复默认",
   "tiers.title": "子代理模型档位",
   "tiers.hint": "为每档选择模型和推理强度，按角色分别保存。新任务未指定时使用轻量档。",
   "tiers.search": "搜索模型或供应商",

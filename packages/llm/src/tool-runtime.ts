@@ -31,6 +31,8 @@ interface RunOptionsBase {
   readonly request: LLMRequest
   readonly concurrency?: Concurrency
   readonly stopWhen?: StopCondition
+  /** Called once, before dispatch, in local model order. Never wait for execution here. */
+  readonly onToolBatch?: (calls: readonly ToolCallPart[]) => void
 }
 
 export type RunOptions<T extends Tools> = RunOptionsAuto<T & ExecutableTools> | RunOptionsNone<T>
@@ -123,6 +125,7 @@ export const stream = <T extends Tools>(options: StreamOptions<T>): Stream.Strea
             if (state.finishReason !== "tool-calls" || state.toolCalls.length === 0) return finishStream
             if (options.toolExecution === "none") return finishStream
 
+            options.onToolBatch?.(state.toolCalls)
             const dispatched = yield* Effect.forEach(
               state.toolCalls,
               (call) =>

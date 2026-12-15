@@ -630,6 +630,61 @@
   }
 }
 
+.gui-v2-settings-group[data-group="parallel-tools"] .gui-v2-settings-row {
+  flex-wrap: wrap;
+}
+
+.gui-v2-settings-group[data-group="parallel-tools"] .gui-v2-settings-row-copy {
+  flex: 1 1 200px;
+}
+
+.gui-v2-settings-group[data-group="parallel-tools"] .gui-v2-settings-row-control {
+  flex: 1 1 258px;
+  max-width: 100%;
+}
+
+.gui-v2-tool-limit {
+  width: min(258px, 100%);
+  display: grid;
+  gap: 10px;
+  padding-block: 5px;
+  --effort-slider-v2-width: 100%;
+  --effort-slider-v2-height: 18px;
+  --effort-slider-v2-thumb-size: 22px;
+}
+
+.gui-v2-tool-limit-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.gui-v2-tool-limit output {
+  min-width: 4ch;
+  text-align: end;
+  font-size: var(--v2-type-ui);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-tool-limit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 560px) {
+  .gui-v2-settings-group[data-group="parallel-tools"] .gui-v2-settings-row-control {
+    flex-basis: 100%;
+  }
+  .gui-v2-tool-limit {
+    width: 100%;
+  }
+}
+
 .gui-v2-settings-row-value {
   overflow: hidden;
   color: var(--v2-text-text-muted);

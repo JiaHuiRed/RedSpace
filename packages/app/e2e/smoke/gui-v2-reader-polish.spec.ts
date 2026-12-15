@@ -15,11 +15,13 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   const [request, response] = fixture.messages[fixture.sourceID]!
   const meta = { sessionID: fixture.sourceID, messageID: response!.info.id }
   const prose = (id: string, text: string) => ({ ...meta, type: "text", id, text })
-  const tool = (id: string, name: string, path: string, error?: string) => ({
+  const tool = (id: string, name: string, path: string, error?: string, index?: number) => ({
     ...meta, type: "tool", id, tool: name, callID: id,
     state: error
       ? { status: "error", input: { filePath: path }, error, time: { start: 1, end: 2 } }
-      : { status: "completed", input: { filePath: path }, output: `${path}: OK`, title: path, metadata: {}, time: { start: 1, end: 2 } },
+      : { status: "completed", input: { filePath: path }, output: `${path}: OK`, title: path, metadata: index === undefined ? {} : {
+          redspaceBatch: { id: "verify", index, start: index * 400, end: index * 400 + 1000, spans: [[index * 400, index * 400 + 1000]] },
+        }, time: { start: 1, end: 2 } },
   })
   const rows = [
     { ...request!, parts: [{ ...request!.parts[0]!, text: "把会话页做得清爽一点，工具过程先收起来，碰到失败还得一眼能看到。" }] },
@@ -30,8 +32,8 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
       tool("prt_g_03_edit", "apply_patch", "src/session-content.tsx"),
       tool("prt_g_04_fail", "bash", "check", "预览构建超时，稍后重试。"),
       prose("prt_g_05_outro", "工具记录已折叠，失败仍会标出来；右侧的计划和上下文现在共用一个面板。"),
-      tool("prt_g_06_verify", "read", "tests/ui.spec.ts"),
-      tool("prt_g_07_verify", "read", "tests/search.spec.ts"),
+      tool("prt_g_06_verify", "read", "tests/ui.spec.ts", undefined, 0),
+      tool("prt_g_07_verify", "read", "tests/search.spec.ts", undefined, 1),
     ] },
   ]
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: rows }) })
@@ -60,6 +62,10 @@ test("a busy turn has quiet tool groups, one plan panel and a separate stats str
   await expect(first.locator('[data-part-id="prt_g_04_fail"]')).toBeHidden()
   await expect(first.locator('[data-part-id="prt_g_01_read"] .session-reader-status')).toHaveCount(0)
   await expect(groups.last().locator('[data-action="toggle-tool-group"]')).toHaveText(/2 个工具.*读取 2 次/)
+  await expect(first.locator('[data-slot="tool-group-saving"]')).toHaveCount(0)
+  await expect(groups.last().locator('[data-slot="tool-group-elapsed"]')).toContainText("1.4s")
+  await expect(groups.last().locator('[data-slot="tool-group-saving"]')).toContainText("600ms")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await groups.last().screenshot({ path: info.outputPath("timing.png") })
   const stats = main.locator('[data-slot="turn-stats"]')
   await expect(stats).toHaveCSS("font-size", "12px")
   await expect(stats).toHaveCSS("font-variant-numeric", "tabular-nums")

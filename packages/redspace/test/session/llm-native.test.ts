@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { ToolFailure } from "@redcode-ai/llm"
 import type { OpenAIChatBody } from "@redcode-ai/llm/protocols/openai-chat"
 import { LLMClient, RequestExecutor, WebSocketExecutor } from "@redcode-ai/llm/route"
-import { jsonSchema, tool, type ModelMessage, type Tool } from "ai"
+import { jsonSchema, tool, type ModelMessage, type Tool, type ToolExecutionOptions } from "ai"
+import { ToolBatch } from "@/session/tool-batch"
 import { Effect, Layer, Stream } from "effect"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMNative } from "@/session/llm/native-request"
@@ -730,6 +731,72 @@ describe("session.llm-native.request", () => {
         { role: "user", content: "What changed?" },
         { role: "assistant", content: "The parser changed." },
       ])
+    }),
+  )
+
+  it.effect("native dispatch skips missing executors and refills four read slots before an exclusive call", () =>
+    Effect.gen(function* () {
+      const batch = new ToolBatch(4)
+      const order: string[] = []
+      let active = 0
+      let peak = 0
+      const full = Promise.withResolvers<void>()
+      const fifth = Promise.withResolvers<void>()
+      function local(read: boolean): Tool {
+        const execute = async (args: unknown, options: ToolExecutionOptions<Record<string, unknown>>) =>
+          batch.run(execute, options, args, async () => {
+            const id = options.toolCallId
+            order.push(id)
+            if (read) {
+              peak = Math.max(peak, ++active)
+              if (active === 4) full.resolve()
+              if (id === "5") fifth.resolve()
+              await (id === "2" ? full.promise : fifth.promise)
+              active--
+            }
+            return { output: id, metadata: { active } }
+          })
+        batch.bind(execute, read)
+        return { inputSchema: jsonSchema({ type: "object" }), execute }
+      }
+      const calls = ["missing", "read", "read", "read", "read", "read", "write", "read"]
+      const customFetch = Object.assign(
+        async () =>
+          responsesStream([
+            ...calls.map((name, i) => ({
+              type: "response.output_item.done",
+              output_index: i,
+              item: { type: "function_call", id: "fc_" + i, name, call_id: String(i), arguments: "{}" },
+            })),
+            { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1 } } },
+          ]),
+        { preconnect: () => undefined },
+      ) satisfies typeof fetch
+      const native = LLMNativeRuntime.stream({
+        model: baseModel,
+        provider: { ...providerInfo, options: { apiKey: OAUTH_DUMMY_KEY, fetch: customFetch } },
+        auth: { type: "oauth", refresh: "refresh", access: "access", expires: Date.now() + 60_000 },
+        llmClient: yield* LLMClient.Service,
+        messages: [{ role: "user", content: "run" }],
+        tools: { missing: { inputSchema: jsonSchema({ type: "object" }) }, read: local(true), write: local(false) },
+        providerOptions: { instructions: "Use tools." },
+        headers: {},
+        abort: new AbortController().signal,
+      })
+      if (native.type === "unsupported") throw new Error(native.reason)
+      const events = Array.from(
+        yield* native.stream.pipe(
+          Stream.runCollect,
+          Effect.timeout("4 seconds"),
+          Effect.ensuring(Effect.sync(() => batch.finish())),
+        ),
+      )
+      expect(order).toEqual(["1", "2", "3", "4", "5", "6", "7"])
+      expect(peak).toBe(4)
+      const results = events.filter((event) => event.type === "tool-result")
+      expect(results.map((event) => event.id)).toEqual(["0", ...order])
+      expect(results[0].result.type).toBe("error")
+      expect(results[6].result).toMatchObject({ value: { metadata: { active: 0, redspaceBatch: { index: 5 } } } })
     }),
   )
 

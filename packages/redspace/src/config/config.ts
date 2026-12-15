@@ -467,6 +467,12 @@ export const Info = Schema.Struct({
       continue_loop_on_deny: Schema.optional(Schema.Boolean).annotate({
         description: "Continue the agent loop when a tool call is denied",
       }),
+      parallel_tool_limit: Schema.optional(
+        Schema.Union([Schema.Literal("auto"), Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))]),
+      ).annotate({
+        description:
+          "Limit simultaneous built-in read, grep and glob calls per step. Other tools run exclusively. 1 serializes tools. Omit or use auto for runtime defaults.",
+      }),
       repeated_tool_failure_limit: Schema.optional(ConfigToolFailure.Limit),
       repeated_tool_interrupt_limit: Schema.optional(ConfigToolFailure.InterruptLimit),
       requestEvidence: Schema.optional(ConfigRequestEvidence.Info).annotate({

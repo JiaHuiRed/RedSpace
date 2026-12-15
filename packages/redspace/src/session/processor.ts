@@ -37,6 +37,7 @@ import * as XmlToolCall from "./xml-tool-call"
 import * as InstructionEcho from "./instruction-echo"
 import * as RepeatToolReminder from "./repeat-tool-reminder"
 import * as ToolFailureGuard from "./tool-failure-guard"
+import type { ToolBatch } from "./tool-batch"
 import * as ConfigToolFailure from "@/config/tool-failure"
 import { ConfigReasoningStall } from "@/config/reasoning-stall"
 import { computerNames } from "@/computer-use/tools"
@@ -104,6 +105,7 @@ export interface Handle {
 }
 
 type Input = {
+  batch?: ToolBatch
   assistantMessage: MessageV2.Assistant
   sessionID: SessionID
   model: Provider.Model
@@ -1495,17 +1497,20 @@ export const layer = Layer.effect(
             const metadata = "metadata" in part.state && isRecord(part.state.metadata) ? part.state.metadata : {}
             // 261120 Red task 工具同步模式被中断时拼上子会话句柄，避免盲目重派。
             const childHint = interruptedChildHint(metadata)
+            const queued = input.batch?.notStarted(toolCallID)
+            const reason = queued ? "Tool cancelled while queued. It did not run." : interruptedText
             yield* session.updatePart({
               ...part,
               state: {
                 ...part.state,
                 status: "error",
                 error: `${stopped
-                  ? `${interruptedText}（第 ${interruptCount}/${interruptLimit} 次中断；达到上限，停止本轮自动续跑）`
-                  : `${interruptedText}（第 ${interruptCount}/${interruptLimit} 次中断；达到上限将停止本轮自动续跑）`}${childHint}`,
+                  ? `${reason}（第 ${interruptCount}/${interruptLimit} 次中断；达到上限，停止本轮自动续跑）`
+                  : `${reason}（第 ${interruptCount}/${interruptLimit} 次中断；达到上限将停止本轮自动续跑）`}${childHint}`,
                 metadata: {
                   ...metadata,
                   interrupted: true,
+                  ...(queued ? { notStarted: true } : {}),
                   failureGuard: { coreSignature: interruptSignature, count: interruptCount },
                 },
                 time: { start: "time" in part.state ? part.state.time.start : end, end },
@@ -1753,6 +1758,7 @@ export const layer = Layer.effect(
             Effect.onInterrupt(() =>
               Effect.gen(function* () {
                 aborted = true
+                input.batch?.abort()
                 if (!ctx.assistantMessage.error) {
                   yield* halt(new DOMException("Aborted", "AbortError"))
                 }
@@ -1767,6 +1773,7 @@ export const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 toolsStarted: (error) => {
+                  if (input.batch?.dispatched) return true
                   if (!(error instanceof MissingFinishReasonError)) return ctx.toolsStarted
                   const unexecuted = error.unexecutedCalls
                   if (!unexecuted) return true

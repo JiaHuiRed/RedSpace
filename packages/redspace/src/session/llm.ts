@@ -1,4 +1,5 @@
 import { Provider } from "@/provider/provider"
+import { declareTool } from "./tool-batch"
 import { serviceUse } from "@/effect/service-use"
 import * as Log from "@redcode-ai/core/util/log"
 import { Context, Duration, Effect, Layer } from "effect"
@@ -251,7 +252,9 @@ const live: Layer.Layer<
             return { result: "", error: `Unknown tool: ${toolName}` }
           }
           try {
-            const result = await t.execute!(JSON.parse(argsJson), {
+            const args = JSON.parse(argsJson)
+            declareTool(t.execute, _requestID, args, input.abort)
+            const result = await t.execute!(args, {
               toolCallId: _requestID,
               messages: input.messages,
               abortSignal: input.abort,
@@ -477,6 +480,9 @@ const live: Layer.Layer<
       // withContinuation 会把已生成内容作为 assistant 前缀自动发起续写请求。
       const streamOnce = (msgs: ModelMessage[]) =>
         streamText({
+          onToolExecutionStart({ toolCall }) {
+            declareTool(prepared.tools[toolCall.toolName]?.execute, toolCall.toolCallId, toolCall.input, input.abort)
+          },
           onError(event) {
             // 261025 Red APICallError.requestBodyValues 是完整请求体（system+历史+图片 base64，
             // 实测单条 16-44MB、断流重试反复落盘把单日日志吃到 146MB）。只留错误元数据；

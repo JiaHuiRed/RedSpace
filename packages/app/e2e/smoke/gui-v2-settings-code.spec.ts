@@ -213,7 +213,8 @@ test("commands can be added and removed from the keys page", async ({ page }) =>
   expect(saved.ship!.template).toBe("Ship $ARGUMENTS")
 })
 
-test("shortcut remapping preserves the draft, rejects conflicts, and survives reload", async ({ page }) => {
+test("shortcut remapping preserves the draft, rejects conflicts, and survives reload", async ({ page }, info) => {
+  const zh = info.project.use.locale?.startsWith("zh")
   await page.addInitScript(() => {
     if (localStorage.getItem("settings.v3")) return
     localStorage.setItem("settings.v3", JSON.stringify({ keybinds: { "terminal.toggle": "alt+8" } }))
@@ -221,7 +222,7 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
   const editor = page.locator('main textarea[data-slot="draft"]')
-  const dialog = page.getByRole("dialog", { name: "Settings" })
+  const dialog = page.getByRole("dialog", { name: zh ? "设置" : "Settings" })
   const openKeys = async () => {
     await page.locator('[data-action="open-settings"]').click()
     await dialog.locator('[data-section="keys"]').click()
@@ -235,9 +236,9 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await openKeys()
   await edit.click()
   await edit.press("Alt+8")
-  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText("Toggle terminal")
+  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText(zh ? "切换工程终端" : "Toggle terminal")
   await edit.press("ControlOrMeta+c")
-  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText("reserved")
+  await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText(zh ? "保留键" : "reserved")
   await edit.press("Escape")
   await expect(edit).toBeFocused()
   await expect(edit).toHaveAttribute("aria-pressed", "false")
@@ -267,7 +268,7 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await openKeys()
   await edit.click()
   await edit.press("Delete")
-  await expect(edit).toContainText("Unassigned")
+  await expect(edit).toContainText(zh ? "未绑定" : "Unassigned")
 
   const reset = row.locator('[data-action="shortcut-reset"]')
   await reset.click()
@@ -462,4 +463,62 @@ test("tier settings use connected visible models and retain unavailable saved ID
   await expect(light).toContainText("Luna")
   await expect(save).toBeEnabled()
   await expect(panel.locator('[data-tier-role="explore"] .gui-v2-settings-row-hint')).toHaveCount(0)
+})
+
+test("tool concurrency uses the shared slider, saves only on request and can restore runtime defaults", async ({
+  page,
+}, info) => {
+  const calls: unknown[] = []
+  let config = { experimental: { repeated_tool_failure_limit: 5, parallel_tool_limit: "auto" as number | string } }
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/global/config",
+    async (route) => {
+      if (route.request().method() === "GET") return json(route, config)
+      const body = route.request().postDataJSON()
+      calls.push(body)
+      config = { experimental: { ...config.experimental, ...body.experimental } }
+      return json(route, config)
+    },
+  )
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="code"]').click()
+  const group = page.locator('[data-group="parallel-tools"]')
+  const value = group.locator("output")
+  const slider = group.locator('[data-slot="effort-slider-v2-thumb"]')
+  const save = group.locator('[data-action="save-tool-limit"]')
+  await expect(group.locator("select")).toHaveCount(0)
+  await expect(value).toHaveAttribute("data-value", "auto")
+  await expect(slider).toBeVisible()
+  await expect(group.locator("[inert]")).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  await slider.press("ArrowRight")
+  await expect(value).toHaveAttribute("data-value", "1")
+  for (let i = 0; i < 3; i++) await slider.press("ArrowRight")
+  await expect(value).toHaveAttribute("data-value", "4")
+  const track = group.locator('[data-slot="effort-slider-v2"]')
+  expect((await track.boundingBox())!.width).toBeGreaterThanOrEqual(160)
+  const actions = group.locator(".gui-v2-tool-limit-actions button")
+  expect((await actions.first().boundingBox())!.y).toBeCloseTo((await actions.last().boundingBox())!.y, 0)
+  expect(calls).toHaveLength(0)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await group.screenshot({ path: info.outputPath("parallel.png") })
+  await save.click()
+  await expect.poll(() => calls).toEqual([{ experimental: { parallel_tool_limit: 4 } }])
+  await expect(save).toBeDisabled()
+  await expect(group.locator("[inert]")).toHaveCount(0)
+  await expect(value).toHaveAttribute("data-value", "4")
+  await page.setViewportSize({ width: 480, height: 780 })
+  await page.emulateMedia({ colorScheme: "light" })
+  await slider.press("End")
+  await expect(value).toHaveAttribute("data-value", "10")
+  await expect.poll(() => group.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await group.screenshot({ path: info.outputPath("parallel-narrow.png") })
+  await group.locator('[data-action="reset-tool-limit"]').click()
+  await expect(value).toHaveAttribute("data-value", "auto")
+  expect(calls).toHaveLength(1)
+  await save.click()
+  await expect.poll(() => calls[1]).toEqual({ experimental: { parallel_tool_limit: "auto" } })
+  await expect(save).toBeDisabled()
 })

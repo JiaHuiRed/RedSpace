@@ -1,5 +1,6 @@
 import { computerNames, computerTools } from "@/computer-use/tools"
 import * as Recovery from "./recovery"
+import { pauseToolTiming, ToolBatch } from "./tool-batch"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
@@ -67,6 +68,8 @@ const exploreCapabilities = Effect.fn("SessionTools.exploreCapabilities")(functi
 
 // 261017 Red run_code 子调用的唯一入口：宿主把程序发来的名字/参数交回这张 AI SDK 工具表，
 // 于是所有闸门（before/pre 钩子、explore capability、ctx.ask 权限、truncate）都不用重写。
+const nestedBatches = new WeakMap<object, ToolBatch>()
+
 export async function dispatchNestedTool(
   tools: Record<string, AITool>,
   name: string,
@@ -85,12 +88,18 @@ export async function dispatchNestedTool(
       }
     | undefined
   if (typeof target?.execute !== "function") throw new Error(`Unknown tool: ${name}`)
-  const result = (await target.execute(args, {
+  const options = {
     toolCallId,
     messages: parent.messages,
     abortSignal: parent.abortSignal,
     context: {},
-  })) as { output?: unknown; metadata?: { blocked?: unknown } } | undefined
+  }
+  const batch = nestedBatches.get(parent)
+  if (batch && parent.abortSignal) {
+    nestedBatches.set(options, batch)
+    batch.declare(target.execute, toolCallId, args, parent.abortSignal)
+  }
+  const result = (await target.execute(args, options)) as { output?: unknown; metadata?: { blocked?: unknown } } | undefined
   return {
     output: typeof result?.output === "string" ? result.output : "",
     blocked: result?.metadata?.blocked === true,
@@ -98,6 +107,7 @@ export async function dispatchNestedTool(
 }
 
 export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
+  batch?: ToolBatch
   recovery?: Recovery.Run
   agent: Agent.Info
   model: Provider.Model
@@ -172,14 +182,32 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         }
       }),
     ask: (req) =>
-      permission
-        .ask({
-          ...req,
-          sessionID: input.session.id,
-          tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+      Effect.suspend(() => {
+        const signal = options.abortSignal
+        signal?.throwIfAborted()
+        const resume = pauseToolTiming(options)
+        const approval = permission
+          .ask({
+            ...req,
+            sessionID: input.session.id,
+            tool: { messageID: input.processor.message.id, callID: options.toolCallId },
+            ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+          })
+          .pipe(Effect.orDie)
+        if (!signal) return approval
+        // The SDK calls through a separate Effect bridge. Interrupt the permission
+        // fiber too so its finalizer dismisses the outstanding approval in the UI.
+        const cancelled = Effect.callback<never>((done) => {
+          const abort = () => done(Effect.die(signal.reason))
+          if (signal.aborted) return abort()
+          signal.addEventListener("abort", abort, { once: true })
+          return Effect.sync(() => signal.removeEventListener("abort", abort))
         })
-        .pipe(Effect.orDie),
+        return Effect.raceFirst(approval, cancelled).pipe(
+          Effect.ensuring(Effect.sync(() => resume?.())),
+          Effect.tap(() => Effect.sync(() => signal.throwIfAborted())),
+        )
+      }),
   })
 
   const registered = yield* registry.tools({
@@ -267,6 +295,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               metadata: { blocked: true, capability: "child-record" },
             } as any
           }
+          options.abortSignal?.throwIfAborted()
           const result = yield* item.execute(args, ctx).pipe(
             Effect.tapError((error) =>
               plugin
@@ -742,15 +771,21 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   for (const [name, item] of Object.entries(tools)) {
     if (item.type !== "provider") item.strict ??= false
     const execute = item.execute
-    if (!execute || !input.processor.guardToolCall) continue
+    if (!execute || (!input.processor.guardToolCall && !input.batch)) continue
     const guard = input.processor.guardToolCall
-    tools[name] = {
-      ...item,
-      execute: async (args, options) => {
-        const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, builtins.get(item))
+    const kind = builtins.get(item)
+    const wrapped = async (args: unknown, original: ToolExecutionOptions<Record<string, unknown>>) => {
+      const batch = nestedBatches.get(original) ?? input.batch
+      const options = batch ? { ...original } : original
+      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, kind)
+      const dispatch = async (signal?: AbortSignal) => {
+        if (batch) options.abortSignal = signal
+        const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
         try {
-          await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
-          options.abortSignal?.throwIfAborted()
+          signal?.throwIfAborted()
+          if (guard) await run.promise(guard(options.toolCallId, name, Freeform.normalizeInput(name, args) ?? args))
+          signal?.throwIfAborted()
+          if (children) nestedBatches.set(options, children)
           if (call) records.set(options, call)
           call?.dispatch()
           const result = await execute(args, options)
@@ -760,10 +795,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           call?.fail()
           throw error
         } finally {
+          children?.finish()
+          nestedBatches.delete(options)
           records.delete(options)
         }
-      },
+      }
+      // A cancelled waiter stays planned in the recovery journal. No side effect was dispatched.
+      return batch ? batch.run(wrapped, options, args, dispatch) : dispatch(options.abortSignal)
     }
+    input.batch?.bind(wrapped, kind === "read")
+    tools[name] = { ...item, execute: wrapped }
   }
   return tools
 })

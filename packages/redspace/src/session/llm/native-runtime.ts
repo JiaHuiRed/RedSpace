@@ -1,3 +1,4 @@
+import { declareTool } from "../tool-batch"
 import type { Auth } from "@/auth"
 import type { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
@@ -96,6 +97,9 @@ export function stream(input: StreamInput): StreamResult {
       headers: { ...providerHeaders(input.provider.options.headers), ...input.headers },
     }),
     tools: nativeTools(input.tools, input),
+    onToolBatch(calls) {
+      for (const call of calls) declareTool(input.tools[call.name]?.execute, call.id, call.input, input.abort)
+    },
   })
 
   const http = nativeHttp(input, actualFetch)

@@ -27,6 +27,7 @@ import { deliverableAbsolutePath } from "./turn-deliverables-panel"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { guiV2Locale, t, type GuiV2Locale } from "./strings"
 import { TurnUsage } from "./turn-usage"
+import { groupTiming, toolBatchID } from "./tool-group-timing"
 import { workspaceProfile } from "./workspace-settings-profile"
 import { SyntaxPre } from "./syntax-code"
 import "./session-content.css"
@@ -47,6 +48,8 @@ const local = {
     previewClose: "Close preview",
     profile: "Edit your profile",
     elapsed: "Elapsed",
+    saved: "Est. saved",
+    savingHint: "Overlapping tool time, excluding queue and approval waits",
     openChild: "Open subagent",
     openHtml: "Preview HTML",
     tools: (n: number) => n === 1 ? "1 tool" : `${n} tools`,
@@ -67,6 +70,8 @@ const local = {
     previewClose: "关闭预览",
     profile: "编辑我的头像和显示名",
     elapsed: "耗时",
+    saved: "预计省",
+    savingHint: "按工具实际重叠时间估算，已扣除排队与审批等待",
     openChild: "查看子代理",
     openHtml: "预览网页",
     tools: (n: number) => `${n} 个工具`,
@@ -866,12 +871,16 @@ function groupMessageParts(parts: readonly Part[]) {
   const order: string[] = []
   const blocks = new Map<string, Part[]>()
   let run: ToolPart[] | undefined
+  let batch: string | undefined
   for (const part of parts) {
-    if (part.type === "tool" && run) {
+    const next = part.type === "tool" ? toolBatchID(part) : undefined
+    if (part.type === "tool" && run && (!batch || !next || batch === next)) {
+      batch ??= next
       run.push(part)
       continue
     }
     order.push(part.id)
+    batch = next
     if (part.type === "tool") {
       run = [part]
       blocks.set(part.id, run)
@@ -888,6 +897,7 @@ const FILE_EDIT_TOOLS = new Set(["apply_patch", "edit", "write", "multiedit"])
 function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (part: ToolPart) => ReturnType<typeof PartBlock>; view?: SessionViewState }) {
   const group = foldState(props.view, `tool-group:${props.id}`, false)
   const bundled = () => props.parts.length > 1
+  const timing = createMemo(() => groupTiming(props.parts))
   const labels = () => local[guiV2Locale]
   const counts = createMemo(() => {
     let reads = 0
@@ -915,6 +925,23 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
           <strong>{labels().tools(props.parts.length)}</strong>
           <Show when={counts().reads}><span>· {labels().reads(counts().reads)}</span></Show>
           <Show when={counts().edits}><span>· {labels().edits(counts().edits)}</span></Show>
+          <Show when={timing()}>
+            {(span) => (
+              <>
+                <span data-slot="tool-group-elapsed">· {text("elapsed")} {elapsed(0, span().elapsed)}</span>
+                <Show when={span().saved}>
+                  {(ms) => (
+                    <span class="session-reader-tool-saving" data-slot="tool-group-saving" data-v2-tooltip={text("savingHint")}>
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M2 5h8M6 11h8" />
+                      </svg>
+                      {text("saved")} {elapsed(0, ms())}
+                    </span>
+                  )}
+                </Show>
+              </>
+            )}
+          </Show>
           <Show when={counts().failures}>
             <span class="session-reader-tool-failures" data-slot="tool-group-failures">{labels().failures(counts().failures)}</span>
           </Show>

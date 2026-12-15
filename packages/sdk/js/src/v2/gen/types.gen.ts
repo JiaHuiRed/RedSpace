@@ -2525,6 +2525,10 @@ export type Config = {
      */
     continue_loop_on_deny?: boolean
     /**
+     * Limit simultaneous built-in read, grep and glob calls per step. Other tools run exclusively. 1 serializes tools. Omit or use auto for runtime defaults.
+     */
+    parallel_tool_limit?: "auto" | number
+    /**
      * After this many model steps with the same error from the same tool, allow one final correction (default 5, range 1–20).
      */
     repeated_tool_failure_limit?: number

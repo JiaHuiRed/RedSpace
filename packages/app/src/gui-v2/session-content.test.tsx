@@ -908,3 +908,33 @@ test("desktop replay rejects later, unrelated and cross-session references and n
   if (live.state.status !== "completed") throw new Error("expected screenshot")
   expect(live.state.attachments?.[0]?.url).toBe("data:image/png;base64,AAAA")
 })
+
+test("tool history keeps batch boundaries, estimates and expansion independent", () => {
+  const info = base("msg_batches", "assistant")
+  function part(batch: string, index: number) {
+    const p = imageTool(info.id, batch + index)
+    if (p.state.status !== "completed") throw new Error("missing tool")
+    p.state.metadata = {
+      redspaceBatch: {
+        id: batch,
+        index,
+        start: index * 400,
+        end: 1000 + index * 400,
+        spans: [[index * 400, 1000 + index * 400]],
+      },
+    }
+    return p
+  }
+  const view = mount(row(info, [part("alpha", 0), part("alpha", 1), part("beta", 0), part("beta", 1)]))
+  try {
+    const buttons = view.root.querySelectorAll<HTMLButtonElement>('[data-action="toggle-tool-group"]')
+    expect(buttons.length).toBe(2)
+    expect(buttons[0].textContent).toContain("1.4s")
+    expect(buttons[0].textContent).toContain("600ms")
+    buttons[0].click()
+    expect(buttons[0].getAttribute("aria-expanded")).toBe("true")
+    expect(buttons[1].getAttribute("aria-expanded")).toBe("false")
+  } finally {
+    view.dispose()
+  }
+})

@@ -352,6 +352,19 @@
   font-weight: 600;
 }
 
+.session-reader-tool-saving {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--v2-radius-pill);
+  color: color-mix(in srgb, var(--v2-state-fg-success) 70%, var(--v2-text-text-base));
+  background: color-mix(in srgb, var(--v2-state-fg-success) 12%, transparent);
+  font-size: var(--v2-type-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .session-reader-tool-failures {
   margin-inline-start: auto;
   color: var(--v2-state-fg-danger);
