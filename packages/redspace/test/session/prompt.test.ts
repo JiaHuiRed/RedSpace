@@ -720,6 +720,7 @@ it.live("native Chat starts before setup and refreshes saved USER across model c
         })
         const first = (yield* llm.inputs)[0]
         expect(JSON.stringify(first)).toContain("Sort these numbers: 3, 1, 2.")
+        expect(JSON.stringify(first)).toContain("Unavailable in Chat")
         expect(JSON.stringify(first)).toContain(
           "Respond helpfully to the user's messages. Do not assume personal details or a relationship that the user has not shared.",
         )
@@ -1326,6 +1327,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           parts: [{ type: "text", text: "Inspect the requested file." }],
         })
         const childWire = JSON.stringify((yield* llm.inputs)[6])
+        expect(childWire).not.toContain("CUA (built-in Computer Use")
         expect(childWire).toContain("Mira identity sentinel")
         expect(childWire).not.toContain("Engineering memory sentinel")
         expect(childWire).not.toContain("ENGINEERING_PLUGIN_SENTINEL")
@@ -1372,6 +1374,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         })
         const childRequest = (yield* llm.inputs)[8]
         const childWire = JSON.stringify(childRequest)
+        expect(childWire).not.toContain("CUA (built-in Computer Use")
         expectSystemOrder(
           (childRequest.messages as { content: string }[])[0].content,
           "Code identity sentinel",
@@ -1880,81 +1883,138 @@ const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
 
 it.instance(
-  "desktop grants change only the live vision tool set and include observed images on the next model request",
+  "desktop grants change live CUA guidance and tools on the next model request without pinning them",
   () =>
     Effect.gen(function* () {
+      const id = "deepseek-v4.1-flash"
       const { llm } = yield* useServerConfig((url) => {
         const config = providerCfg(url)
         const provider = config.provider.test
-        const vision = { ...provider.models["test-model"], id: "vision", attachment: true }
+        const vision: typeof import("@/config/provider").Model.Type = {
+          ...provider.models["test-model"],
+          id,
+          attachment: true,
+          modalities: { input: ["text", "image"], output: ["text"] },
+        }
         return {
           ...config,
           provider: {
             test: {
               ...provider,
-              models: { ...provider.models, vision: { ...vision, modalities: { input: ["text", "image"], output: ["text"] } } },
+              models: { ...provider.models, [id]: vision, "no-tools": { ...vision, id: "no-tools", tool_call: false } },
             },
           },
         }
       })
       const { prompt, chat } = yield* boot()
-      const send = Effect.fnUntraced(function* (vision = true, agent = "build") {
+      const send = Effect.fnUntraced(function* (modelID = id, agent = "build", tools?: Record<string, boolean>) {
         yield* llm.text("Received.")
         yield* prompt.prompt({
-          agent, sessionID: chat.id, model: vision ? { ...ref, modelID: ModelID.make("vision") } : ref,
+          agent,
+          tools,
+          sessionID: chat.id,
+          model: { ...ref, modelID: ModelID.make(modelID) },
           parts: [{ type: "text", text: "Inspect the test window." }],
         })
         return wireBody((yield* llm.hits).at(-1)!)
       })
       const before = yield* send()
+      const system = (body: WireBody) => JSON.stringify(body.messages.filter((m) => m.role === "system"))
+      expect(system(before)).toMatch(/Unsupported host|No desktop channel/)
       expect(toolDescription(before, "computer_observe")).toBeUndefined()
       const calls: string[] = []
       const regions: unknown[] = []
       const controls: unknown[] = []
-      const unbind = bindAccess((sessionID,_,role) => sessionID === chat.id ? {
-        mode: role, valid: () => true, budget: () => "Images this turn 1/8",
-        run: async (_, request, region, query) => {
-          if (query?.find) controls.push(query.find)
-          if (request?.kind === "click" && "element" in request) controls.push([request.element, request.variant])
-          if (request?.kind === "key") controls.push(request.key)
-          if (region) regions.push(region)
-          else calls.push(request?.observationID ?? "observe")
+      let phase: "off" | "active" | "paused" = "off"
+      let mode: "redmind" | "plan" | "auto" = "redmind"
+      const unbind = bindAccess(
+        (sessionID, _, role) => {
+          mode = role
+          if (sessionID !== chat.id || phase !== "active") return
           return {
-            output: "Observation frame-1",
-            frame: {
-              width: 2, height: 1, bounds: "0,0,2,1", mime: "image/png",
-              data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
+            mode: role,
+            valid: () => true,
+            budget: () => "Images this turn 1/8",
+            run: async (_, request, region, query) => {
+              if (query?.find) controls.push(query.find)
+              if (request?.kind === "click" && "element" in request) controls.push([request.element, request.variant])
+              if (request?.kind === "key") controls.push(request.key)
+              if (region) regions.push(region)
+              else calls.push(request?.observationID ?? "observe")
+              return {
+                output: "Observation frame-1",
+                frame: {
+                  width: 2,
+                  height: 1,
+                  bounds: "0,0,2,1",
+                  mime: "image/png",
+                  data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII=",
+                },
+              }
             },
           }
         },
-      } : undefined)
+        () => (phase === "active" ? mode : phase),
+      )
       yield* Effect.addFinalizer(() => Effect.sync(unbind))
-      expect(toolDescription(yield* send(false), "computer_observe")).toBeUndefined()
+      const idle = yield* send()
+      expect(system(idle)).toContain("授权此窗口")
+      expect(system(idle)).toContain("No external harness needed")
+      expect(idle.tools).toEqual(before.tools)
+      phase = "active"
+      for (const model of ["test-model", "no-tools"]) {
+        const blocked = yield* send(model)
+        expect(system(blocked)).toContain("Window authorized. Unavailable for this model")
+        expect(toolDescription(blocked, "computer_observe")).toBeUndefined()
+      }
+      const denied = yield* send(id, "build", { computer_observe: false })
+      expect(system(denied)).toContain("disabled by tool permissions")
+      expect(denied.tools?.some((t) => t.function?.name?.startsWith("computer_"))).toBe(false)
       const region = { x: 200, y: 0, width: 800, height: 300 }
       yield* llm.tool("computer_observe", { region })
       yield* llm.tool("computer_status", {})
-      const plan = yield* send(true,"plan")
+      const plan = yield* send(id, "plan")
+      expect(system(plan)).toContain("authorized for observation only")
       expect(regions).toEqual([region])
       expect(JSON.stringify(plan.messages)).toContain("Images this turn 1/8")
       expect(toolDescription(plan, "computer_observe")).toContain("read-only")
-      expect(plan.tools?.map(tool=>tool.function?.name).filter(name=>name?.startsWith("computer_"))).toEqual(["computer_observe","computer_status"])
+      expect(plan.tools?.map((tool) => tool.function?.name).filter((name) => name?.startsWith("computer_"))).toEqual([
+        "computer_observe",
+        "computer_status",
+      ])
       yield* llm.tool("computer_observe", { find: "下一页" })
       yield* llm.tool("computer_click", { observationID: "frame-1", element: 2, variant: "double", purpose: "Test" })
       const active = yield* send()
+      expect(system(active)).toContain("authorized under RedMind")
       expect(toolDescription(active, "computer_click")).toContain("999")
       expect(toolDescription(active, "computer_status")).toBeDefined()
       expect(calls).toEqual(["observe", "frame-1"])
-      yield* llm.tool("computer_type", { observationID:"frame-2",text:"RedSpace",purpose:"Search" })
-      yield* llm.tool("computer_key", { observationID:"frame-3",key:"Ctrl+A",purpose:"Select text" })
-      yield* llm.tool("computer_scroll", { observationID:"frame-4",x:100,y:250,delta:1,purpose:"View results" })
-      const automatic=yield* send(true,"auto")
-      for(const name of ["computer_type","computer_key","computer_scroll"]) expect(toolDescription(automatic,name)).toBeDefined()
-      expect(calls).toEqual(["observe","frame-1","frame-2","frame-3","frame-4"])
+      yield* llm.tool("computer_type", { observationID: "frame-2", text: "RedSpace", purpose: "Search" })
+      yield* llm.tool("computer_key", { observationID: "frame-3", key: "Ctrl+A", purpose: "Select text" })
+      yield* llm.tool("computer_scroll", {
+        observationID: "frame-4",
+        x: 100,
+        y: 250,
+        delta: 1,
+        purpose: "View results",
+      })
+      const automatic = yield* send(id, "auto")
+      expect(system(automatic)).toContain("authorized under Auto")
+      for (const name of ["computer_type", "computer_key", "computer_scroll"])
+        expect(toolDescription(automatic, name)).toBeDefined()
+      expect(calls).toEqual(["observe", "frame-1", "frame-2", "frame-3", "frame-4"])
       expect(controls).toEqual(["下一页", [2, "double"], "Ctrl+A"])
       expect(JSON.stringify(active.messages)).toContain("data:image/")
       expect(JSON.stringify(automatic.messages)).toContain("textLength")
+      phase = "paused"
+      const paused = yield* send()
+      expect(system(paused)).toContain("恢复操作")
+      expect(system(paused)).not.toContain("authorized under Auto")
+      expect(paused.tools).toEqual(before.tools)
       unbind()
-      expect((yield* send()).tools).toEqual(before.tools)
+      const after = yield* send()
+      expect(after.tools).toEqual(before.tools)
+      expect(system(after)).toMatch(/Unsupported host|No desktop channel/)
     }),
   { config: cfg },
 )

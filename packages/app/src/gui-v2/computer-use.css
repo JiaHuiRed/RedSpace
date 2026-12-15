@@ -1,3 +1,13 @@
+.gui-v2-button.computer-entry {
+  flex: none;
+  white-space: nowrap;
+}
+
+.computer-entry svg,
+.computer-dialog h2 svg {
+  color: var(--v2-theme-accent);
+}
+
 .computer-controls {
   display: flex;
   flex: none;
@@ -46,13 +56,41 @@
   }
 }
 
+/* Reserve space for the Windows title-bar controls alongside the activity island. */
+@media (590px < width < 1150px) {
+  .gui-v2-header:has(.workbench-island):has(.computer-entry, .computer-controls) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  }
+}
+
+@media (width < 865px) {
+  .gui-v2-header:has(.computer-entry, .computer-controls) .gui-v2-header-context {
+    display: none;
+  }
+  .gui-v2-button.computer-entry {
+    padding: 6px;
+  }
+  .computer-entry span {
+    display: none;
+  }
+}
+
+@media (590px < width < 750px) {
+  .gui-v2-header:has(.computer-entry, .computer-controls) .gui-v2-brand span {
+    display: none;
+  }
+}
+
 .computer-dialog {
-  width: min(430px, calc(100vw - 32px));
+  width: min(540px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
   margin: auto;
-  padding: 20px;
+  padding: clamp(16px, 3vw, 24px);
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  background: var(--v2-surface-panel);
+  background: var(--v2-glass-overlay, var(--v2-surface-panel));
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-overlay);
   font-size: var(--v2-type-ui);
@@ -61,7 +99,15 @@
 }
 
 .computer-dialog::backdrop {
-  background: rgb(0 0 0 / 42%);
+  background: rgb(0 0 0 / 36%);
+}
+
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root:has([data-component="gui-v2"][data-wallpaper]) .computer-dialog {
+    background: var(--v2-glass-panel, var(--v2-surface-panel));
+    backdrop-filter: blur(26px) saturate(130%);
+    box-shadow: var(--v2-elevation-overlay), inset 0 1px rgb(255 255 255 / 16%);
+  }
 }
 
 .computer-dialog h2,
@@ -80,6 +126,10 @@
 
 .computer-dialog small {
   margin-inline-start: auto;
+  padding: 2px 9px;
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-surface-card);
+  font-size: var(--v2-type-secondary);
   font-weight: 400;
 }
 
@@ -92,23 +142,112 @@
   margin: 8px 0;
 }
 
-.computer-dialog > label {
+.computer-picker {
   display: grid;
-  gap: 4px;
-  margin: 12px 0;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+  margin-block: 16px;
 }
 
-.computer-dialog select {
-  min-height: 36px;
-  padding: 0 10px;
+.computer-picker fieldset {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.computer-picker legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.computer-picker legend span {
+  margin-inline-start: 6px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  font-weight: 400;
+}
+
+.computer-options {
+  flex: 1;
+  padding: 4px;
+  min-height: 52px;
+  max-height: clamp(96px, 18dvh, 176px);
+  overflow-y: auto;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  font: inherit;
-  font-family: "Segoe UI", Arial, sans-serif;
-  color: inherit;
-  background: var(--v2-background-bg-base);
-  text-overflow: ellipsis;
+  background: var(--v2-surface-card);
+  font-size: var(--v2-type-secondary);
+  scrollbar-width: thin;
+}
+
+.computer-options label,
+.computer-options [role="status"] {
+  padding: 8px;
+  border-radius: var(--v2-radius-control);
+}
+
+.computer-options [role="status"] {
+  display: block;
+  color: var(--v2-text-text-muted);
+}
+
+.computer-options label {
+  cursor: pointer;
+}
+
+.computer-options label:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+
+.computer-options label:has(:checked) {
+  background: color-mix(in srgb, var(--v2-theme-accent) 16%, transparent);
+  font-weight: 600;
+}
+
+.computer-options label:has(:focus-visible) {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: -2px;
+}
+
+.computer-options input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--v2-theme-accent);
+  cursor: inherit;
+}
+
+@media (forced-colors: none) {
+  .computer-options input {
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    border: 1px solid var(--v2-border-border-base);
+    border-radius: 50%;
+  }
+  .computer-options input:checked {
+    background: var(--v2-text-text-base);
+    color: var(--v2-surface-panel);
+  }
+  .computer-options input:checked::after {
+    content: "";
+    display: block;
+    width: 5px;
+    height: 8px;
+    margin: 1px 4px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+}
+
+@media (width < 480px) {
+  .computer-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .computer-controls b {
@@ -133,7 +272,7 @@
   margin-top: 16px;
   padding: 8px 12px;
   border-radius: var(--v2-radius-control);
-  background: var(--v2-surface-inset);
+  background: var(--v2-surface-card);
   color: var(--v2-text-text-base);
 }
 
@@ -143,7 +282,23 @@
   flex-wrap: wrap;
 }
 
-.computer-dialog :disabled {
+.computer-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: var(--v2-type-secondary);
+  font-weight: 500;
+}
+
+.computer-target svg {
+  flex: none;
+  color: var(--v2-text-text-muted);
+}
+
+.computer-dialog button:disabled,
+.computer-picker fieldset:disabled label {
   opacity: 0.55;
   cursor: default;
 }
@@ -163,4 +318,19 @@
 .computer-dialog [data-action="computer-close"],
 .computer-dialog [data-action="computer-end"] {
   color: var(--v2-state-fg-danger);
+}
+
+@media (height < 620px) {
+  .computer-dialog {
+    padding-block: 14px;
+    scroll-padding-block: 12px;
+  }
+  .computer-dialog h2,
+  .computer-dialog p,
+  .computer-dialog .computer-shortcut,
+  .computer-dialog footer,
+  .computer-picker,
+  .computer-scope {
+    margin-block: 6px;
+  }
 }

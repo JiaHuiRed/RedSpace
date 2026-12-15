@@ -1,21 +1,66 @@
 import { Effect, Schema } from "effect"
-import { computerMode, type ComputerMode } from "@redcode-ai/core/computer-use"
+import { computerMode, supportsComputerUse, type ComputerMode } from "@redcode-ai/core/computer-use"
+import { release } from "node:os"
 import type { Tool } from "@/tool/tool"
 import { OperationError } from "./verification"
-import type { Access } from "./controller"
+import type { Access, Availability } from "./controller"
 import { MAX_CONTROLS } from "./controls"
 import { clickVariants, nativeKeys, type Request } from "./actions"
 
 type Lookup = (sessionID: string, turn: string, role: ComputerMode) => Access | undefined
-let lookup: Lookup | undefined
+type Desktop = { lookup: Lookup; availability: (sessionID: string) => Availability }
+let desktop: Desktop | undefined
 
 // Installed by the private parent port of the local desktop sidecar, never by a route or an MCP server.
-export function bindAccess(next: Lookup) {
-  if (lookup) throw new Error("Desktop controller already installed")
-  lookup = next
+export function bindAccess(lookup: Lookup, availability: Desktop["availability"]) {
+  if (desktop) throw new Error("Desktop controller already installed")
+  const binding = { lookup, availability }
+  desktop = binding
   return () => {
-    if (lookup === next) lookup = undefined
+    if (desktop === binding) desktop = undefined
   }
+}
+
+// Only fixed text enters the prompt. Looking up availability must not call access(), change mode or start a driver.
+const guidance = {
+  chat: "Unavailable in Chat. Use a main Code session on the local Windows desktop.",
+  unsupported: "Unsupported host. Requires the local Windows x64 desktop app (Windows 10 22H2 build 19045 or later).",
+  disconnected: "No desktop channel here. Use the Windows desktop app with its built-in local service.",
+  agent: "Unavailable for this agent. Use Plan, RedMind or Auto in a main Code session.",
+  model: "Unavailable for this model. Choose a model with image input and tool calling.",
+  denied: "Window observation is disabled by tool permissions for this request.",
+  busy: "Unavailable here. Window access is exclusive to the granting session.",
+  off: "Not authorized. No external harness needed. In Code, user clicks top right Computer use (电脑操作) → app → window → Allow access (授权此窗口). Tools appear next request.",
+  setup: "Not authorized. The user must finish choosing a window and confirm in the open Computer use dialog.",
+  paused: "Paused. Only the user can resume from the top bar (恢复操作). Observe again after resuming.",
+  changed: "Access changed. No usable observation tool in this request. Wait for the next request.",
+  readonly: "One window authorized for observation only. No input actions.",
+  redmind: "One window authorized under RedMind. Use only listed desktop tools. Respect approval prompts.",
+  auto: "One window authorized under Auto. Use only listed desktop tools. Respect approval prompts.",
+}
+
+export function computerGuidance(input: {
+  sessionID: string
+  chat: boolean
+  agent: string
+  modelReady: boolean
+  observeAllowed: boolean
+  visible: Record<string, unknown>
+}) {
+  if (input.chat) return guidance.chat
+  if (!desktop)
+    return supportsComputerUse(process.platform, process.arch, release()) ? guidance.disconnected : guidance.unsupported
+  const state = desktop.availability(input.sessionID)
+  if (state === "setup" || state === "paused" || state === "busy") return guidance[state]
+  const access = state === "off" ? "Not authorized. " : "Window authorized. "
+  if (!computerMode(input.agent)) return access + guidance.agent
+  if (!input.modelReady) return access + guidance.model
+  if (!input.observeAllowed) return access + guidance.denied
+  if (state === "off") return guidance.off
+  if (!input.visible.computer_observe) return guidance.changed
+  if (state === "plan" || !Object.keys(schemas).some((key) => key !== "computer_observe" && input.visible[key]))
+    return guidance.readonly
+  return guidance[state]
 }
 
 const coordinate = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(999))
@@ -83,14 +128,14 @@ export function computerTools(
   sessionID: string,
   turn: string,
   agent: string,
-  vision: boolean,
+  modelReady: boolean,
   allowed: (key: string) => boolean,
 ): Tool.Def[] {
-  if (!lookup) return []
+  if (!desktop) return []
   const role = computerMode(agent)
   // Sync reductions even when the next model is text-only or the user switched to a custom agent.
-  const grant = lookup(sessionID, turn, role ?? "plan")
-  if (!grant || !role || !vision || !allowed("computer_observe")) return []
+  const grant = desktop.lookup(sessionID, turn, role ?? "plan")
+  if (!grant || !role || !modelReady || !allowed("computer_observe")) return []
   const access = grant
   const inputAllowed = access.mode !== "plan" && role !== "plan" && allowed("edit")
   const tools: Tool.Def[] = []

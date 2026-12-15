@@ -53,7 +53,7 @@ import { IslandClipboardCapture } from "./island-clipboard-panel"
 import type { MusicLibrary } from "./music-files"
 import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
-import { ComputerContext, ComputerControls, createComputerUse } from "./computer-use"
+import { ComputerContext, ComputerControls, ComputerEntry, createComputerUse } from "./computer-use"
 import { readSessionTabs, rememberSessionTab, SessionTabs, sessionTabKey, writeSessionTabs, type SessionTab } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
 import { filterWorkspaceCatalog, loadWorkspaceCatalog } from "./workspace-catalog"
@@ -1201,6 +1201,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
+            <Show when={mode() === "code" && (computer || ["desktop:local", "sidecar"].includes(props.serverKey))}>
+              <ComputerEntry computer={computer} currentSessionID={route().sessionID} />
+            </Show>
             {computer && <ComputerControls computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>

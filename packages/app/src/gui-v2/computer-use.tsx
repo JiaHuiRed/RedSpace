@@ -31,8 +31,11 @@ const copy = {
     privacy: "仅授权当前会话访问所选窗口。截图和可见控件的名称可能发送给所选模型并保存在会话历史中。请先隐藏敏感内容。",
     app: "运行中的应用",
     window: "目标窗口",
-    choose: "请选择",
-    empty: "暂无可选项",
+    choose: "请先选择应用",
+    empty: "请打开窗口，取消最小化后重新进入",
+    needsSession:
+      "请打开一个 Code 主会话，或先发送第一条消息。选择 Plan、RedMind 或 Auto，使用支持读图和工具调用的模型，再点「电脑操作」选择窗口。",
+    unavailable: "本机电脑操作通道不可用。请使用 Windows 10 22H2（19045）或更新的 x64 系统，以及桌面版的内置本地服务。",
     loading: "正在读取…",
     mode: "会话模式",
     limit: "授权上限",
@@ -67,8 +70,12 @@ const copy = {
       "Only this session can access the selected window. Screenshots and the names of visible controls may be sent to the selected model and saved in chat history. Hide sensitive content first.",
     app: "Running app",
     window: "Target window",
-    choose: "Select…",
-    empty: "No options available",
+    choose: "Choose an app first",
+    empty: "Open or restore a window and try again.",
+    needsSession:
+      "Open a main Code session or send your first message. Select Plan, RedMind or Auto and a model with image input and tool calling. Then click Computer use to choose a window.",
+    unavailable:
+      "The local computer use channel is unavailable. Use the desktop app with its built-in service on Windows 10 22H2 (19045) or later, x64.",
     loading: "Loading…",
     mode: "Session mode",
     limit: "Access limit",
@@ -106,6 +113,8 @@ type Choices = NonNullable<ComputerReply["choices"]>
 
 export function createComputerUse(bridge: ComputerBridge) {
   const [state, publish] = createSignal<ComputerState>({ phase: "off" })
+  // Only mounted main Code readers know the current (possibly unsent) mode.
+  const [readers, setReader] = createStore<Record<string, ComputerMode | undefined>>({})
   const [ui, setUI] = createStore<{
     panel?: string
     setupMode?: ComputerMode
@@ -206,7 +215,21 @@ export function createComputerUse(bridge: ComputerBridge) {
     else if (state().phase === "paused" && ui.panel === sessionID) setUI("panel", undefined)
   }
 
-  return { state, ui, granted, higherMode, syncMode, restoredAgent, request, open, dismiss, pause, resume }
+  return {
+    state,
+    ui,
+    readers,
+    setReader,
+    granted,
+    higherMode,
+    syncMode,
+    restoredAgent,
+    request,
+    open,
+    dismiss,
+    pause,
+    resume,
+  }
 }
 
 type Computer = ReturnType<typeof createComputerUse>
@@ -234,6 +257,11 @@ export function ComputerAccessory(props: { sessionID: string; agent?: string; or
   if (!computer) return null
   const mode = () => computerMode(props.agent ?? "")
   const owner = createMemo(() => computer.granted() && computer.state().sessionID === props.sessionID)
+  createEffect(() => {
+    const id = props.sessionID
+    computer.setReader(id, mode())
+    onCleanup(() => computer.setReader(id, undefined))
+  })
   // Observe only this reader's role and ownership. Tray updates must not trigger mode commands.
   createEffect(
     on([() => props.agent, owner], () => void computer.syncMode(props.sessionID, props.agent, props.originalAgent)),
@@ -254,6 +282,66 @@ export function ComputerAccessory(props: { sessionID: string; agent?: string; or
         <Monitor />
       </button>
     </Show>
+  )
+}
+
+function ComputerTitle() {
+  return (
+    <h2>
+      <Monitor />
+      {copy.title}
+      <small>{copy.experimental} · 0.7</small>
+    </h2>
+  )
+}
+
+export function ComputerEntry(props: { computer?: Computer; currentSessionID?: string }) {
+  const [help, setHelp] = createSignal(false)
+  function open() {
+    const id = props.currentSessionID
+    const c = props.computer
+    const mode = id && c?.readers[id]
+    if (c && id && mode) return c.open(id, mode)
+    setHelp(true)
+  }
+  return (
+    <Show when={!props.computer?.granted()}>
+      <button
+        class="gui-v2-button computer-entry"
+        data-action="computer-open"
+        type="button"
+        aria-label={copy.title}
+        data-v2-tooltip={copy.title}
+        aria-haspopup="dialog"
+        aria-expanded={help() || !!props.computer?.ui.panel}
+        disabled={props.computer?.ui.pending === "close"}
+        onClick={open}
+      >
+        <Monitor />
+        <span>{copy.title}</span>
+      </button>
+      <Show when={help()}>
+        <Portal>
+          <ComputerHelp connected={!!props.computer} dismiss={() => setHelp(false)} />
+        </Portal>
+      </Show>
+    </Show>
+  )
+}
+
+function ComputerHelp(props: { connected: boolean; dismiss: () => void }) {
+  let dialog!: HTMLDialogElement
+  onMount(() => dialog.showModal())
+  return (
+    <dialog class="computer-dialog" ref={dialog} aria-label={copy.title} onCancel={props.dismiss}>
+      <ComputerTitle />
+      <p>{props.connected ? copy.needsSession : copy.unavailable}</p>
+      <footer>
+        <button type="button" class="gui-v2-button" data-action="computer-dismiss" onClick={props.dismiss}>
+          {copy.dismiss}
+        </button>
+      </footer>
+    </dialog>
   )
 }
 
@@ -316,6 +404,42 @@ export function ComputerControls(props: { computer: Computer; currentSessionID?:
   )
 }
 
+function WindowChoices(props: {
+  field: "app" | "window"
+  items: Choices
+  selected: string
+  disabled: boolean
+  placeholder: string
+  pick: (id: string) => void
+}) {
+  return (
+    <fieldset data-field={props.field} disabled={props.disabled}>
+      <legend>
+        {copy[props.field]}
+        <Show when={props.items.length > 0}>
+          <span>{props.items.length}</span>
+        </Show>
+      </legend>
+      <div class="computer-options">
+        <For each={props.items} fallback={<span role="status">{props.placeholder}</span>}>
+          {(item) => (
+            <label>
+              <input
+                type="radio"
+                name={"computer-" + props.field}
+                value={item.id}
+                checked={props.selected === item.id}
+                onChange={() => props.pick(item.id)}
+              />
+              <bdi>{item.label}</bdi>
+            </label>
+          )}
+        </For>
+      </div>
+    </fieldset>
+  )
+}
+
 function ComputerDialog(props: { computer: Computer; sessionID: string; current: boolean }) {
   const c = props.computer
   const sessionID = props.sessionID
@@ -326,6 +450,7 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
     windowID: "",
     confirm: false,
   })
+  const selected = () => selection.windows.find((item) => item.id === selection.windowID)
   const showActionLimits = () =>
     c.granted()
       ? c.state().mode !== "plan" || (props.current && c.state().phase === "active" && c.higherMode())
@@ -360,46 +485,30 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
         c.dismiss()
       }}
     >
-      <h2>
-        <Monitor />
-        {copy.title}
-        <small>{copy.experimental} · 0.6</small>
-      </h2>
+      <ComputerTitle />
       <Show
         when={c.granted()}
         fallback={
           <>
             <p>{copy.privacy}</p>
-            <label>
-              {copy.app}
-              <select
-                data-field="app"
+            <div class="computer-picker">
+              <WindowChoices
+                field="app"
+                items={selection.apps}
+                selected={selection.appID}
                 disabled={!!c.ui.pending}
-                onChange={(e) => void selectApp(e.currentTarget.value)}
-              >
-                <option value="">
-                  {c.ui.pending === "apps" ? copy.loading : selection.apps.length ? copy.choose : copy.empty}
-                </option>
-                <For each={selection.apps}>{(app) => <option value={app.id}>{app.label}</option>}</For>
-              </select>
-            </label>
-            <label>
-              {copy.window}
-              <select
-                data-field="window"
-                disabled={!!c.ui.pending || !selection.windows.length}
-                onChange={(e) => setSelection("windowID", e.currentTarget.value)}
-              >
-                <option value="">
-                  {c.ui.pending === "windows"
-                    ? copy.loading
-                    : selection.appID && !selection.windows.length
-                      ? copy.empty
-                      : copy.choose}
-                </option>
-                <For each={selection.windows}>{(win) => <option value={win.id}>{win.label}</option>}</For>
-              </select>
-            </label>
+                placeholder={c.ui.pending === "apps" ? copy.loading : copy.empty}
+                pick={(id) => void selectApp(id)}
+              />
+              <WindowChoices
+                field="window"
+                items={selection.windows}
+                selected={selection.windowID}
+                disabled={!!c.ui.pending}
+                placeholder={c.ui.pending === "windows" ? copy.loading : selection.appID ? copy.empty : copy.choose}
+                pick={(id) => setSelection("windowID", id)}
+              />
+            </div>
             <Show when={c.ui.setupMode}>
               {(mode) => (
                 <div class="computer-scope">
@@ -463,6 +572,14 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
           when={c.granted()}
           fallback={
             <>
+              <Show when={selected()}>
+                {(target) => (
+                  <span class="computer-target" role="status">
+                    <Monitor />
+                    <bdi>{target().label}</bdi>
+                  </span>
+                )}
+              </Show>
               <button class="gui-v2-button" type="button" data-action="computer-dismiss" onClick={c.dismiss}>
                 {copy.cancel}
               </button>
@@ -471,11 +588,7 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
                 type="button"
                 data-action="computer-start"
                 disabled={
-                  !props.current ||
-                  !c.ui.setupMode ||
-                  !selection.windowID ||
-                  !!c.ui.pending ||
-                  c.state().phase !== "setup"
+                  !props.current || !c.ui.setupMode || !selected() || !!c.ui.pending || c.state().phase !== "setup"
                 }
                 onClick={() =>
                   c.ui.setupMode &&

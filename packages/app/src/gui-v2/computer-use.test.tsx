@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import type { ComputerBridge, ComputerCommand, ComputerReply, ComputerState } from "@redcode-ai/core/computer-use"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import { ComputerAccessory, ComputerContext, ComputerControls, createComputerUse } from "./computer-use"
+import { ComputerAccessory, ComputerContext, ComputerControls, ComputerEntry, createComputerUse } from "./computer-use"
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -28,9 +28,7 @@ async function click(action: string) {
   await tick()
 }
 async function select(field: string, value: string) {
-  const el = document.querySelector<HTMLSelectElement>(`[data-field="${field}"]`)!
-  el.value = value
-  el.dispatchEvent(new Event("change", { bubbles: true }))
+  document.querySelector<HTMLInputElement>(`[data-field="${field}"] input[value="${value}"]`)!.click()
   await tick()
 }
 
@@ -60,6 +58,7 @@ function mount(
     restoredAgent = computer.restoredAgent
     return (
       <ComputerContext.Provider value={computer}>
+        <ComputerEntry computer={computer} currentSessionID={current()} />
         <ComputerControls computer={computer} currentSessionID={current()} />
         <ComputerAccessory sessionID={sessionID} agent={agent()} />
         <ComputerAccessory sessionID="ses_other" agent={otherAgent()} />
@@ -69,9 +68,41 @@ function mount(
   return { calls, publish, setAgent, setOtherAgent, setCurrent, restoredAgent }
 }
 
-test("no desktop bridge exposes no computer control", () => {
-  dispose = render(() => <ComputerAccessory sessionID={sessionID} />, document.body)
+test("the local desktop without a bridge only explains the platform requirement", async () => {
+  dispose = render(
+    () => (
+      <>
+        <ComputerEntry />
+        <ComputerAccessory sessionID={sessionID} />
+      </>
+    ),
+    document.body,
+  )
   expect(button("use")).toBeNull()
+  await click("open")
+  expect(document.querySelector("dialog")?.textContent).toContain("19045")
+  expect(button("start")).toBeNull()
+})
+
+test("the header only starts setup for the current mounted main reader and its actual mode", async () => {
+  const { calls, setCurrent, setAgent } = mount(async () => ({ state: { phase: "setup", sessionID } }))
+  expect(button("open")?.textContent).toContain("Computer use")
+  expect(document.querySelector("dialog")).toBeNull()
+  setCurrent("ses_new")
+  await click("open")
+  expect(document.querySelector("dialog")?.textContent).toContain("first message")
+  await click("dismiss")
+  setCurrent(sessionID)
+  setAgent("custom")
+  await click("open")
+  expect(button("start")).toBeNull()
+  await click("dismiss")
+  expect(calls).toEqual([])
+  setAgent("plan")
+  await click("open")
+  expect(calls).toEqual([{ type: "apps", sessionID }])
+  expect(document.querySelector(".computer-scope")?.textContent).toContain("Plan")
+  expect(button("start")?.disabled).toBe(true)
 })
 
 test("requires a window and uses the current RedMind role without an independent permission picker", async () => {
@@ -84,8 +115,8 @@ test("requires a window and uses the current RedMind role without an independent
   expect(calls).toEqual([])
   await click("use")
   expect(button("start")?.disabled).toBe(true)
-  expect(document.querySelector('input[type="radio"]')).toBeNull()
-  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.6")
+  expect(document.querySelector("dialog input:checked")).toBeNull()
+  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.7")
   expect(document.querySelector("dialog")?.textContent).toContain(
     "names of visible controls may be sent to the selected model",
   )
@@ -102,6 +133,7 @@ test("requires a window and uses the current RedMind role without an independent
     { type: "start", sessionID, windowID: "win", mode: "redmind" },
   ])
   expect(document.querySelector("dialog")).toBeNull()
+  expect(button("open")).toBeNull()
   expect(document.querySelectorAll('[data-action="computer-use"]')).toHaveLength(1)
 })
 
@@ -198,8 +230,10 @@ test("changing the selected app invalidates its previous window and Escape relea
   await select("app", "a")
   await select("window", "a-win")
   expect(button("start")?.disabled).toBe(false)
+  expect(document.querySelector(".computer-target")?.textContent).toBe("Window")
   await select("app", "b")
   expect(button("start")?.disabled).toBe(true)
+  expect(document.querySelector(".computer-target")).toBeNull()
   document.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }))
   await tick()
   expect(calls.at(-1)).toEqual({ type: "close", sessionID })

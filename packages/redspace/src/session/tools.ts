@@ -226,7 +226,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           input.session.id,
           input.processor.message.parentID,
           input.agent.name,
-          input.model.capabilities.input.image,
+          input.model.capabilities.input.image && input.model.capabilities.toolcall,
           (key) => Permission.evaluate(key, "*", input.agent.permission, input.session.permission ?? []).action !== "deny",
         )
       : []

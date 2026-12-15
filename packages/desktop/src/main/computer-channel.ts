@@ -1,4 +1,5 @@
 import { release } from "node:os"
+import { supportsComputerUse } from "@redcode-ai/core/computer-use"
 import type {
   ComputerAsk,
   ComputerCommand,
@@ -8,8 +9,7 @@ import type {
   ComputerState,
 } from "@redcode-ai/core/computer-use"
 
-export const computerSupported =
-  process.platform === "win32" && process.arch === "x64" && Number(release().split(".")[2]) >= 22000
+export const computerSupported = supportsComputerUse(process.platform, process.arch, release())
 
 // Private utilityProcess messages. Approval IDs never cross the preload boundary.
 export type ComputerRequest =

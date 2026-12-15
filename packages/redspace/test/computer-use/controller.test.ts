@@ -1,11 +1,11 @@
 import { UnsupportedCapture } from "../../src/computer-use/native-driver"
 import { afterEach, expect, test } from "bun:test"
-import type { ComputerHost, ComputerMode, ComputerState } from "@redcode-ai/core/computer-use"
+import { supportsComputerUse, type ComputerHost, type ComputerMode, type ComputerState } from "@redcode-ai/core/computer-use"
 import { createController } from "../../src/computer-use/controller"
 import type { NativeAction } from "../../src/computer-use/native-input"
 import type { Driver, Frame } from "../../src/computer-use/driver"
 import type { ControlEvidence, watchWindow } from "../../src/computer-use/window-watch"
-import { bindAccess, computerTools } from "../../src/computer-use/tools"
+import { bindAccess, computerGuidance, computerTools } from "../../src/computer-use/tools"
 
 const fingerprint = (value: number) => Buffer.alloc(3072, value).toString("base64")
 const sample: Frame = {
@@ -124,9 +124,54 @@ function rig(
   }
 }
 
+test("the shared host check admits Windows 10 22H2 x64 and newer builds, failing closed on invalid releases", () => {
+  for (const release of ["10.0.19045", "10.0.19045.5608", "10.0.22000", "10.0.26100"])
+    expect(supportsComputerUse("win32", "x64", release)).toBe(true)
+  for (const release of ["10.0.19044", "10.0.17763", "6.3.9600", "10.0.19045x", "10.0.1e5", "bad", ""])
+    expect(supportsComputerUse("win32", "x64", release)).toBe(false)
+  expect(supportsComputerUse("win32", "arm64", "10.0.26100")).toBe(false)
+  expect(supportsComputerUse("win32", "ia32", "10.0.19045")).toBe(false)
+  expect(supportsComputerUse("linux", "x64", "10.0.19045")).toBe(false)
+})
+
+test("availability is a bounded projection, without window data, capture, or mode changes", async () => {
+  const r = rig()
+  cleanup.push(bindAccess(r.c.access, r.c.availability))
+  const base = { sessionID, chat: false, agent: "redmind", modelReady: true, observeAllowed: true, visible: {} }
+  const view = (diff: Partial<typeof base> = {}) => {
+    const text = computerGuidance({ ...base, ...diff })
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(224)
+    expect(text).not.toMatch(/Private|ses_main|ses_other|Editor|72/)
+    return text
+  }
+  expect(view()).toContain("授权此窗口")
+  expect(view({ chat: true })).toContain("Chat")
+  expect(view({ agent: "custom" })).toContain("Plan, RedMind or Auto")
+  expect(view({ modelReady: false })).toContain("image input")
+  expect(view({ observeAllowed: false })).toContain("permissions")
+  expect(r.state().phase).toBe("off")
+  await r.command("apps")
+  expect(view()).toContain("finish choosing")
+  await r.command("close")
+  await r.start("auto")
+  const visible = { computer_observe: {}, computer_click: {} }
+  expect(view({ sessionID: "ses_other" })).toContain("exclusive")
+  expect(view()).toContain("Access changed")
+  expect(view({ visible: { computer_observe: {} } })).toContain("observation only")
+  expect(view({ visible, agent: "auto" })).toContain("Auto")
+  expect(r.state().mode).toBe("auto")
+  expect(r.events).not.toContain("observe")
+  await r.command("pause")
+  expect(view({ visible })).toContain("Paused")
+  await r.command("resume")
+  expect(view({ visible, agent: "auto" })).toContain("Auto")
+  await r.command("close")
+  expect(view({ visible })).toContain("Not authorized")
+})
+
 test("exclusive desktop setup restricts app, window, session, mode and permissions", async () => {
   const r = rig()
-  cleanup.push(bindAccess(r.c.access))
+  cleanup.push(bindAccess(r.c.access, r.c.availability))
   const names = (deny?: string) =>
     computerTools(sessionID, "first", "redmind", true, (key) => key !== deny).map((tool) => tool.id)
   expect(names()).toEqual([])
@@ -279,7 +324,7 @@ test("a new turn cannot bypass the 40-frame authorization ceiling", async () => 
 
 test("current mode, grant ceiling and ordinary permission rules all limit tools", async () => {
   const r = rig()
-  cleanup.push(bindAccess(r.c.access))
+  cleanup.push(bindAccess(r.c.access, r.c.availability))
   await r.start("auto")
   const names = (role: string, deny = "", vision = true) =>
     computerTools(sessionID, "first", role, vision, (key) => key !== deny).map((t) => t.id)

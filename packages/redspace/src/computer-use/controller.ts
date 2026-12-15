@@ -22,6 +22,7 @@ import { canMutate } from "./protocol"
 import { controlList, controlQuery, matchesElement, type ControlQuery } from "./controls"
 
 type Observation = Omit<Frame, "data" | "mime"> & { id: string; timestamp: number; focusedWindow: string }
+export type Availability = "off" | "busy" | "setup" | "paused" | ComputerMode
 export type Access = {
   mode: ComputerMode
   valid: () => boolean
@@ -325,6 +326,14 @@ export function createController(
       changeMode(grant, cmd.mode)
     } else return setup(cmd, grant)
     return { state }
+  }
+
+  // Projection for prompt assembly. Never disclose window metadata, the owner, or raw pause reasons.
+  function availability(sessionID: string): Availability {
+    checkTime()
+    if (!grant) return "off"
+    if (grant.sessionID !== sessionID) return "busy"
+    return state.phase === "active" ? state.mode ?? "off" : state.phase
   }
 
   // Bind closures to this activation. A late tool call cannot borrow a later grant, even in the same session.
@@ -636,6 +645,7 @@ export function createController(
   }
   return {
     access,
+    availability,
     command,
     heartbeat() {
       checkTime()
@@ -645,5 +655,5 @@ export function createController(
       stopped = true
       close()
     },
-  } satisfies ComputerController & { access: typeof access }
+  } satisfies ComputerController & { access: typeof access; availability: typeof availability }
 }

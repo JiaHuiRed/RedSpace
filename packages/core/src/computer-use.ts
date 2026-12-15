@@ -1,4 +1,11 @@
 // Only the trusted local desktop can issue control commands. Never expose this bridge as an HTTP or model tool.
+// Windows 10 22H2 and Windows 11 both report NT 10.0. The build distinguishes them.
+export function supportsComputerUse(platform: string, arch: string, release: string) {
+  if (platform !== "win32" || arch !== "x64") return false
+  const build = /^10\.0\.(\d{5})(?:\.\d+)?$/.exec(release)?.[1]
+  return Number(build) >= 19045
+}
+
 export type ComputerMode = "plan" | "redmind" | "auto"
 export function computerMode(agent: string): ComputerMode | undefined {
   if (agent === "build") return "redmind"

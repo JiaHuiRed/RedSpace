@@ -9,19 +9,46 @@ test("desktop consent explains visible controls and actions that always need app
 }, info) => {
   const zh = locale?.startsWith("zh")
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.addInitScript(() => {
+  await page.emulateMedia({ colorScheme: zh ? "dark" : "light", reducedMotion: "reduce" })
+  await page.addInitScript((wallpaper) => {
+    if (wallpaper) {
+      const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#25344f"/><stop offset="1" stop-color="#855d85"/></linearGradient></defs><path fill="url(#g)" d="M0 0h800v500H0z"/></svg>'
+      localStorage.setItem(
+        "RedCode.media.dat:settings.media.v1",
+        JSON.stringify({
+          chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+        }),
+      )
+    }
+    const commands: string[] = []
     const computerUse: ComputerBridge = {
       subscribe: () => () => {},
       command: async ({ type, sessionID }) => {
+        commands.push(type)
         if (type === "close") return { state: { phase: "off" } }
+        const target = { sessionID, shortcut: "Ctrl+Alt+F10" }
+        if (type === "start" || type === "pause" || type === "resume")
+          return {
+            state: { ...target, label: "Notes", mode: "redmind", phase: type === "pause" ? "paused" : "active" },
+          }
         return {
-          state: { phase: "setup", sessionID, shortcut: "Ctrl+Alt+F10" },
-          choices: [{ id: "editor", label: "Editor" }],
+          state: { ...target, phase: "setup" },
+          choices:
+            type === "apps"
+              ? ["Editor", "Calculator", "Explorer", "Music", "Calendar", "Photos", "Mail"].map((label) => ({
+                  id: label,
+                  label,
+                }))
+              : [
+                  { id: "notes", label: "Notes" },
+                  { id: "draft", label: "Research draft — Notes from the December design review" },
+                ],
         }
       },
     }
-    Object.assign(window, { computerUse })
-  })
+    Object.assign(window, { computerUse, commands })
+  }, !!zh)
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route("**/verify-v2-host.html", (route) =>
     route.fulfill({
@@ -30,9 +57,17 @@ test("desktop consent explains visible controls and actions that always need app
     }),
   )
   await page.goto(`/verify-v2-host.html#code/${fixture.project.id}/${fixture.sourceID}`)
-  await page.locator('[data-action="computer-use"]').click()
+  const calls = () => page.evaluate(() => (window as Window & { commands?: string[] }).commands)
+  const entry = page.locator('[data-action="computer-open"]')
+  const accessory = page.locator('[data-action="computer-use"]')
+  await expect(entry.locator("span")).toBeVisible()
+  await expect(accessory).toBeVisible()
   const dialog = page.getByRole("dialog", { name: zh ? "电脑操作" : "Computer use" })
-  await expect(dialog).toContainText(zh ? "实验功能 · 0.6" : "Experimental · 0.6")
+  await expect(dialog).toBeHidden()
+  expect(await calls()).toEqual([])
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("entry.png") })
+  await entry.click()
+  await expect(dialog).toContainText(zh ? "实验功能 · 0.7" : "Experimental · 0.7")
   await expect(dialog).toContainText(
     zh
       ? "可见控件的名称可能发送给所选模型并保存在会话历史中"
@@ -43,13 +78,36 @@ test("desktop consent explains visible controls and actions that always need app
   )
   const start = dialog.locator('[data-action="computer-start"]')
   await expect(start).toBeDisabled()
-  await dialog.locator('[data-field="app"]').selectOption("editor")
-  await dialog.locator('[data-field="window"]').selectOption("editor")
+  await dialog.getByRole("radio", { name: "Editor" }).check()
+  await expect(start).toBeDisabled()
+  await dialog.getByRole("radio", { name: "Notes", exact: true }).check()
   await expect(start).toBeEnabled()
+  expect(await calls()).toEqual(["apps", "windows"])
   await expect(start).toBeInViewport()
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("consent.png") })
   await dialog.locator('[data-action="computer-dismiss"]').click()
   await expect(dialog).toBeHidden()
+  await page.setViewportSize({ width: 790, height: 540 })
+  await accessory.click()
+  await expect(start).toBeDisabled()
+  await dialog.getByRole("radio", { name: "Editor" }).check()
+  await dialog.getByRole("radio", { name: /Research draft/ }).check()
+  await expect(dialog.locator("footer")).toContainText("Research draft")
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await start.scrollIntoViewIfNeeded()
+  await expect(start).toBeInViewport()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("narrow.png") })
+  await start.click()
+  await expect(dialog).toBeHidden()
+  await expect(entry).toBeHidden()
+  await page.locator('[data-action="computer-pause"]').click()
+  await page.locator('[data-action="computer-manage"]').click()
+  await dialog.locator('[data-action="computer-resume"]').click()
+  await page.locator('[data-action="computer-manage"]').click()
+  await dialog.locator('[data-action="computer-end"]').click()
+  await dialog.locator('[data-action="computer-close"]').click()
+  await expect(entry).toBeVisible()
+  expect(await calls()).toEqual(["apps", "windows", "close", "apps", "windows", "start", "pause", "resume", "close"])
 })
 
 test("computer history localizes actions and hides control names, search terms and selected text", async ({

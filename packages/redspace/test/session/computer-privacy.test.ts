@@ -116,19 +116,21 @@ it.live("typing executes with real arguments but streams, saves and replays only
           }),
         ).pipe(Effect.forkScoped)
         const received: unknown[] = []
-        const unbind = bindAccess((sessionID) =>
-          sessionID === chat.id
-            ? {
-                mode: "redmind",
-                valid: () => true,
-                run: async (_, request) => {
-                  received.push(request)
-                  if (received.length === 2)
-                    throw new OperationError(`Failed to type ${text}`, { ...record, outcome: "cancelled" })
-                  return { output: "Requested edit observed.", record }
-                },
-              }
-            : undefined,
+        const unbind = bindAccess(
+          (sessionID) =>
+            sessionID === chat.id
+              ? {
+                  mode: "redmind",
+                  valid: () => true,
+                  run: async (_, request) => {
+                    received.push(request)
+                    if (received.length === 2)
+                      throw new OperationError(`Failed to type ${text}`, { ...record, outcome: "cancelled" })
+                    return { output: "Requested edit observed.", record }
+                  },
+                }
+              : undefined,
+          () => "redmind",
         )
         yield* Effect.addFinalizer(() => Effect.sync(unbind))
         yield* llm.tool("computer_type", input)

@@ -1,4 +1,4 @@
-import { computerNames } from "@/computer-use/tools"
+import { computerGuidance, computerNames } from "@/computer-use/tools"
 import { realpath } from "node:fs/promises"
 import {
   DOCUMENT_REFERENCE_MIME,
@@ -160,7 +160,7 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 // stale count; if the plugin's compression wasn't enough, the next real check catches it.
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
 const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
-const GUIDANCE_TOOLS = ["task", "goal_done", "companion_memory", "session_query", ...DCP_TOOLS]
+const GUIDANCE_TOOLS = ["task", "goal_done", "companion_memory", "session_query", ...DCP_TOOLS, ...computerNames]
 
 const log = Log.create({ service: "session.prompt" })
 // 261120 Red 伙伴 AGENTS 的用户覆盖文件：存在且非空时替代内置那份（仍是唯一一份）。
@@ -2595,6 +2595,22 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           system.push(
             `▸ VISION CAPABILITY (authoritative): current model image input support = ${supportsImage}. ${guidance} There is no vision MCP tool.`,
           )
+          if (!stepSettings.session.parentID && agent.mode !== "subagent" && !agent.hidden) {
+            const cua = computerGuidance({
+              sessionID,
+              chat: chatMode || !!stepSettings.session.companionID,
+              agent: agent.name,
+              modelReady: supportsImage && model.capabilities.toolcall,
+              observeAllowed:
+                switches.computer_observe !== false &&
+                Permission.evaluate("computer_observe", "*", rules).action !== "deny",
+              visible,
+            })
+            // injection-registry: computer-capability
+            system.push(
+              `CUA (built-in Computer Use, authoritative this request): ${cua} Answer CUA status directly without probing files or processes. Never self-grant or bypass.`,
+            )
+          }
           // 260629 Red inject per-session canary marker for prompt-injection detection.
           // If it ever appears in model output, terminate the session.
           // 260722 Red reworded after a real false-positive: the old "Session marker: X" phrasing

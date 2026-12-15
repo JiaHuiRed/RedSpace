@@ -46,7 +46,7 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
 
-On Windows 11 x64, the desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口). In Code, choose one window to let the assistant inspect or interact with while you work elsewhere. Press `Ctrl+Alt+F10` to pause. Hide sensitive content first. Screenshots and visible control names may be sent to the model and saved in the conversation.
+The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click **Computer use** at the top right, select an app and a window, then click **Allow access**. You can keep working in other windows. Press `Ctrl+Alt+F10` to pause. Hide sensitive content first. Screenshots and visible control names may be sent to the model and saved in the conversation.
 
 When working across projects, click any session card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
 
