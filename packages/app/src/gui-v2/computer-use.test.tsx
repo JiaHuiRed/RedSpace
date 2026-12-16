@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
-import type { ComputerBridge, ComputerCommand, ComputerReply, ComputerState } from "@redcode-ai/core/computer-use"
+import type {
+  ComputerBridge,
+  ComputerCommand,
+  ComputerPrompt,
+  ComputerReply,
+  ComputerState,
+} from "@redcode-ai/core/computer-use"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ComputerAccessory, ComputerContext, ComputerControls, ComputerEntry, createComputerUse } from "./computer-use"
@@ -36,6 +42,10 @@ function mount(
   command: ComputerBridge["command"],
   initial: ComputerState = { phase: "off" },
   initialAgent = "redmind",
+  prompts?: {
+    subscribePrompt: NonNullable<ComputerBridge["subscribePrompt"]>
+    answerPrompt: NonNullable<ComputerBridge["answerPrompt"]>
+  },
 ) {
   const [agent, setAgent] = createSignal(initialAgent)
   const [otherAgent, setOtherAgent] = createSignal("redmind")
@@ -54,6 +64,7 @@ function mount(
         calls.push(input)
         return command(input)
       },
+      ...prompts,
     })
     restoredAgent = computer.restoredAgent
     return (
@@ -82,6 +93,57 @@ test("the local desktop without a bridge only explains the platform requirement"
   await click("open")
   expect(document.querySelector("dialog")?.textContent).toContain("19045")
   expect(button("start")).toBeNull()
+})
+
+test("approval prompts use the in-app dialog and default to cancel", async () => {
+  let show!: (prompt: ComputerPrompt | undefined) => void
+  const answers: [number, number | undefined][] = []
+  mount(async () => ({ state: active }), active, "redmind", {
+    subscribePrompt(listener) {
+      show = listener
+      return () => {}
+    },
+    answerPrompt(id, answer) {
+      answers.push([id, answer])
+    },
+  })
+  show({
+    id: 7,
+    message: "Allow one background action?\nWindow  A\nControl  Button\nClick (1, 1)",
+    options: ["Allow once", "Deny"],
+  })
+  await tick()
+  const dialog = document.querySelector<HTMLDialogElement>(".computer-prompt-dialog")
+  expect(dialog?.open).toBe(true)
+  expect(dialog?.textContent).toContain("Approval required")
+  expect(dialog?.querySelector(".computer-prompt-question")?.textContent).toBe("Allow one background action?")
+  expect(dialog?.querySelector(".computer-prompt-details")?.textContent).toContain("Window  A")
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[data-action="computer-prompt-option"]')]
+  expect(options.map((option) => option.textContent)).toEqual(["Allow once", "Deny"])
+  expect(options[0]?.getAttribute("data-tone")).toBe("primary")
+  expect(dialog?.querySelector<HTMLButtonElement>('[data-action="computer-prompt-cancel"]')?.textContent).toBe("Cancel")
+  options[0]!.click()
+  await tick()
+  expect(answers).toEqual([[7, 0]])
+  expect(document.querySelector(".computer-prompt-dialog")).toBeNull()
+  show({ id: 8, message: "Allow elevation?", options: ["Allow", "Keep"] })
+  await tick()
+  document.querySelector<HTMLButtonElement>('[data-action="computer-prompt-cancel"]')!.click()
+  await tick()
+  expect(answers).toEqual([
+    [7, 0],
+    [8, undefined],
+  ])
+  show({ id: 9, message: "Allow?", options: ["Allow", "Deny"] })
+  await tick()
+  document
+    .querySelector<HTMLDialogElement>(".computer-prompt-dialog")
+    ?.dispatchEvent(new Event("cancel", { cancelable: true }))
+  await tick()
+  expect(answers.at(-1)).toEqual([9, undefined])
+  show(undefined)
+  await tick()
+  expect(document.querySelector(".computer-prompt-dialog")).toBeNull()
 })
 
 test("the header only starts setup for the current mounted main reader and its actual mode", async () => {

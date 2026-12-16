@@ -4,6 +4,7 @@ import {
   type ComputerBridge,
   type ComputerCommand,
   type ComputerMode,
+  type ComputerPrompt,
   type ComputerReply,
   type ComputerState,
 } from "@redcode-ai/core/computer-use"
@@ -28,6 +29,7 @@ const copy = {
   zh: {
     title: "电脑操作",
     experimental: "实验功能",
+    approval: "需要授权",
     privacy: "仅授权当前会话访问所选窗口。截图和可见控件的名称可能发送给所选模型并保存在会话历史中。请先隐藏敏感内容。",
     app: "运行中的应用",
     window: "目标窗口",
@@ -66,6 +68,7 @@ const copy = {
   en: {
     title: "Computer use",
     experimental: "Experimental",
+    approval: "Approval required",
     privacy:
       "Only this session can access the selected window. Screenshots and the names of visible controls may be sent to the selected model and saved in chat history. Hide sensitive content first.",
     app: "Running app",
@@ -121,6 +124,7 @@ export function createComputerUse(bridge: ComputerBridge) {
     pending?: ComputerCommand["type"]
     error?: string
   }>({})
+  const [prompt, setPrompt] = createSignal<ComputerPrompt>()
   const granted = () => state().phase === "active" || state().phase === "paused"
   function higherMode() {
     const { mode, requested } = state()
@@ -143,9 +147,11 @@ export function createComputerUse(bridge: ComputerBridge) {
     updates++
     setState(value)
   })
+  const unsubscribePrompt = bridge.subscribePrompt?.((value) => setPrompt(value))
   onCleanup(() => {
     serial++
     unsubscribe()
+    unsubscribePrompt?.()
   })
 
   async function request(command: ComputerCommand) {
@@ -206,6 +212,12 @@ export function createComputerUse(bridge: ComputerBridge) {
     }
     setUI("panel", undefined)
   }
+
+  function answerPrompt(id: number, answer?: number) {
+    if (prompt()?.id !== id) return
+    setPrompt(undefined)
+    bridge.answerPrompt?.(id, answer)
+  }
   async function pause() {
     const sessionID = state().sessionID
     if (!sessionID || state().phase !== "active" || ui.pending === "pause") return
@@ -218,6 +230,8 @@ export function createComputerUse(bridge: ComputerBridge) {
   return {
     state,
     ui,
+    prompt,
+    answerPrompt,
     readers,
     setReader,
     granted,
@@ -397,6 +411,13 @@ export function ComputerControls(props: { computer: Computer; currentSessionID?:
         {(sessionID) => (
           <Portal>
             <ComputerDialog computer={c} sessionID={sessionID} current={props.currentSessionID === sessionID} />
+          </Portal>
+        )}
+      </Show>
+      <Show when={c.prompt()} keyed>
+        {(active) => (
+          <Portal>
+            <ComputerPromptDialog prompt={active} answer={(index) => c.answerPrompt(active.id, index)} />
           </Portal>
         )}
       </Show>
@@ -666,6 +687,60 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
             </button>
           </Show>
         </Show>
+      </footer>
+    </dialog>
+  )
+}
+
+
+function ComputerPromptDialog(props: { prompt: ComputerPrompt; answer: (index?: number) => void }) {
+  let dialog!: HTMLDialogElement
+  onMount(() => dialog.showModal())
+  const parts = createMemo(() => {
+    const [question = "", ...details] = props.prompt.message.split("\n")
+    return { question, details: details.join("\n") }
+  })
+  return (
+    <dialog
+      class="computer-dialog computer-prompt-dialog"
+      ref={dialog}
+      aria-label={copy.approval}
+      onCancel={(event) => {
+        event.preventDefault()
+        props.answer()
+      }}
+    >
+      <h2>
+        <Monitor />
+        {copy.approval}
+      </h2>
+      <p class="computer-prompt-question">{parts().question}</p>
+      <Show when={parts().details}>
+        {(details) => <p class="computer-prompt-details">{details()}</p>}
+      </Show>
+      <footer>
+        <button
+          class="gui-v2-button"
+          type="button"
+          data-action="computer-prompt-cancel"
+          onClick={() => props.answer()}
+        >
+          {copy.cancel}
+        </button>
+        <For each={props.prompt.options}>
+          {(label, index) => (
+            <button
+              class="gui-v2-button"
+              type="button"
+              data-action="computer-prompt-option"
+              data-index={index()}
+              data-tone={index() === 0 ? "primary" : undefined}
+              onClick={() => props.answer(index())}
+            >
+              {label}
+            </button>
+          )}
+        </For>
       </footer>
     </dialog>
   )

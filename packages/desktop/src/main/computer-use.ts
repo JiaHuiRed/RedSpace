@@ -1,6 +1,47 @@
-import { BrowserWindow, dialog, globalShortcut, type UtilityProcess } from "electron"
+import { BrowserWindow, globalShortcut, type UtilityProcess } from "electron"
+import type { ComputerAsk } from "@redcode-ai/core/computer-use"
 import { computerSupported } from "./computer-channel"
-import { askComputerPermission, createComputerControl } from "./computer-control"
+import { computerPrompt, createComputerControl, type Client } from "./computer-control"
+
+type PendingPrompt = { client: Client; options: number; finish: (answer?: number) => void }
+let promptSerial = 0
+const prompts = new Map<number, PendingPrompt>()
+
+function askInWindow(client: Client, request: ComputerAsk, signal: AbortSignal) {
+  const view = computerPrompt(request)
+  if (!view || signal.aborted || client.isDestroyed()) return Promise.resolve<number | undefined>(undefined)
+  return new Promise<number | undefined>((resolve) => {
+    const id = ++promptSerial
+    const finish = (answer?: number) => {
+      if (!prompts.has(id)) return
+      prompts.delete(id)
+      signal.removeEventListener("abort", cancel)
+      if (!client.isDestroyed()) {
+        try {
+          client.send("computer:prompt-dismiss", id)
+        } catch {
+          // The window closed while the prompt was settling.
+        }
+      }
+      resolve(answer)
+    }
+    const cancel = () => finish(undefined)
+    prompts.set(id, { client, options: view.options.length, finish })
+    signal.addEventListener("abort", cancel, { once: true })
+    try {
+      client.send("computer:prompt", { id, message: view.message, options: view.options })
+    } catch {
+      finish(undefined)
+    }
+  })
+}
+
+export function answerComputerPrompt(client: Client, id: number, answer?: number) {
+  const pending = prompts.get(id)
+  if (!pending || pending.client !== client) return
+  if (answer !== undefined && (!Number.isInteger(answer) || answer < 0 || answer >= pending.options)) return
+  pending.finish(answer)
+}
 
 export const computerUse = createComputerControl({
   ownWindow(id) {
@@ -18,8 +59,7 @@ export const computerUse = createComputerControl({
     }
   },
   unregister: (key) => globalShortcut.unregister(key),
-  // Keep the workbench usable for pausing while the unparented native dialog is open.
-  ask: (request, signal) => askComputerPermission(request, signal, (options) => dialog.showMessageBox(options)),
+  ask: (request, signal, client) => askInWindow(client, request, signal),
 })
 
 export function bindComputerUse(child: UtilityProcess) {

@@ -31,9 +31,12 @@ export type ComputerCommand =
   | { type: "mode" | "elevate"; sessionID: string; mode: ComputerMode }
   | { type: "pause" | "resume" | "close"; sessionID: string }
 export type ComputerReply = { state: ComputerState; choices?: { id: string; label: string }[]; error?: string }
+export type ComputerPrompt = { id: number; message: string; options: string[] }
 export type ComputerBridge = {
   command: (command: ComputerCommand) => Promise<ComputerReply>
   subscribe: (listener: (state: ComputerState) => void) => () => void
+  subscribePrompt?: (listener: (prompt: ComputerPrompt | undefined) => void) => () => void
+  answerPrompt?: (id: number, answer?: number) => void
 }
 export type ComputerAsk = { message: string; options: string[] }
 export type ComputerHost = {

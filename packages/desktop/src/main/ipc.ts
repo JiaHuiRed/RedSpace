@@ -1,7 +1,7 @@
 import type { ComputerCommand } from "@redcode-ai/core/computer-use"
 import { computerSupported } from "./computer-channel"
 import { localComputerPage, validComputerCommand } from "./computer-control"
-import { computerUse } from "./computer-use"
+import { answerComputerPrompt, computerUse } from "./computer-use"
 import { execFile } from "node:child_process"
 import { access, mkdir, writeFile } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
@@ -146,6 +146,12 @@ export function registerIpcHandlers(deps: Deps) {
   })
   ipcMain.on("computer:heartbeat", (event) => {
     if (isWorkbench(event) && initialized.has(event.sender)) computerUse.heartbeat(event.sender)
+  })
+  ipcMain.on("computer:prompt-answer", (event, id: unknown, answer: unknown) => {
+    if (!isWorkbench(event) || !initialized.has(event.sender)) return
+    if (typeof id !== "number" || !Number.isSafeInteger(id)) return
+    if (answer !== undefined && (typeof answer !== "number" || !Number.isSafeInteger(answer) || answer < 0)) return
+    answerComputerPrompt(event.sender, id, answer)
   })
   ipcMain.handle("kill-sidecar", () => deps.killSidecar())
   // 261021 Red 审计 RC21-06：自动恢复进入 failed 之后，界面上的显式重试走这条；

@@ -307,9 +307,13 @@
 .computer-dialog [data-action="computer-cancel"] {
   margin-inline-end: auto;
 }
+.computer-dialog [data-action="computer-prompt-cancel"] {
+  margin-inline-end: auto;
+}
 
 .computer-dialog [data-action="computer-start"],
-.computer-dialog [data-action="computer-resume"] {
+.computer-dialog [data-action="computer-resume"],
+.computer-dialog [data-action="computer-prompt-option"][data-tone="primary"] {
   background: var(--v2-text-text-base);
   color: var(--v2-background-bg-base);
 }
@@ -318,6 +322,17 @@
 .computer-dialog [data-action="computer-close"],
 .computer-dialog [data-action="computer-end"] {
   color: var(--v2-state-fg-danger);
+}
+.computer-dialog .computer-prompt-question {
+  margin-top: 4px;
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+
+.computer-dialog .computer-prompt-details {
+  margin-top: 6px;
+  white-space: pre-line;
+  color: var(--v2-text-text-muted);
 }
 
 @media (height < 620px) {

@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import { DOCUMENT_REFERENCE_MIME, DOCUMENT_REFERENCE_NAME_BYTES, DOCUMENT_REFERENCE_PATH_BYTES, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { isUserTurn } from "@redcode-ai/core/util/message-turn"
 import { BusEvent } from "@/bus/bus-event"
+import { computerNames } from "@/computer-use/tools"
 import { SessionID, MessageID, PartID } from "./schema"
 import { ImageTokens } from "@/session/image-tokens"
 import { NamedError } from "@redcode-ai/core/util/error"
@@ -69,6 +70,12 @@ function documentReferenceText(part: FilePart) {
 }
 
 export const SYNTHETIC_ATTACHMENT_PROMPT = "Attached media from tool result:"
+function computerAttachmentPrompt(tool: string, output: string) {
+  const observation = /\bObservation ([0-9a-f-]{36})\b/i.exec(output)?.[1]
+  if (observation)
+    return `The attached screenshot is tool output from ${tool} for Observation ${observation}, not a new user message, and does not reset the screenshot budget. Use observationID ${observation} for your next action.`
+  return `The attached screenshot is tool output from ${tool} (read-only view without a usable observationID), not a new user message, and does not reset the screenshot budget. Call computer_observe for a full window before input.`
+}
 // 261024 Red 跨模型剥离推理后，纯思考轮 assistant 的占位文本——保住 user/assistant
 //   交替，同时告诉新模型「这里有段被移除的思考」而不是凭空少一轮。
 export const THINKING_REMOVED_PLACEHOLDER = "[Thinking removed]"
@@ -1103,7 +1110,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 
     if (msg.info.role === "assistant") {
       const differentModel = `${model.providerID}/${model.id}` !== `${msg.info.providerID}/${msg.info.modelID}`
-      const media: Array<{ mime: string; url: string; filename?: string }> = []
+      const media: Array<{ mime: string; url: string; filename?: string; prompt?: string }> = []
 
       // 261104 Red 流式中的 assistant 不出站：并行请求（记忆召回/摘要类）会在主轮流式
       //   中途读库组装 body，把中间态条目带上线；条目收尾后下一请求前缀在该条目分叉、
@@ -1200,7 +1207,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const mediaAttachments = attachments.filter((a) => isMedia(a.mime))
             const extractedMedia = mediaAttachments.filter((a) => !supportsMediaInToolResult(a))
             if (extractedMedia.length > 0) {
-              media.push(...extractedMedia)
+              const prompt = computerNames.has(part.tool) ? computerAttachmentPrompt(part.tool, outputText) : undefined
+              media.push(...extractedMedia.map((attachment) => ({ ...attachment, prompt })))
             }
             const finalAttachments = attachments.filter((a) => !isMedia(a.mime) || supportsMediaInToolResult(a))
 
@@ -1284,6 +1292,9 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
         // Inject pending media as a user message for providers that don't support
         // media (images, PDFs) in tool results
         if (media.length > 0) {
+          const prompts = Array.from(
+            new Set(media.flatMap((attachment) => (attachment.prompt ? [attachment.prompt] : []))),
+          )
           result.push({
             id: MessageID.ascending(),
             role: "user",
@@ -1292,6 +1303,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
                 type: "text" as const,
                 text: SYNTHETIC_ATTACHMENT_PROMPT,
               },
+              ...prompts.map((text) => ({ type: "text" as const, text })),
               ...media.map((attachment) => ({
                 type: "file" as const,
                 // 260807 Red v7 适配（工具结果附件这条路径）；260808 抽成共用的

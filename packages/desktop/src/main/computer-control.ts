@@ -1,4 +1,3 @@
-import type { MessageBoxOptions } from "electron"
 import type {
   ComputerAsk,
   ComputerCommand,
@@ -9,7 +8,7 @@ import type {
 import type { ComputerEvent, ComputerRequest } from "./computer-channel"
 import { isTrustedRendererUrl } from "./renderer-url"
 
-type Client = { send(channel: string, state: ComputerState): void; isDestroyed(): boolean }
+export type Client = { send: (channel: string, payload?: unknown) => void; isDestroyed(): boolean }
 type Owner = {
   grant: number
   client: Client
@@ -47,29 +46,18 @@ export function validComputerCommand(value: ComputerCommand, url: string) {
   return value.type === "apps"
 }
 
-export async function askComputerPermission(
-  { message, options }: ComputerAsk,
-  signal: AbortSignal,
-  show: (options: MessageBoxOptions) => Promise<{ response: number }>,
-) {
-  if (signal.aborted || !options.length || options.length > 12) return
-  // Never let application titles or option labels inject dialog accelerators.
-  const labels = options.map((label) => label.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/&/g, "&&"))
-  const result = await show({
-    type: "question",
-    title: "RedSpace · 电脑操作",
-    message,
-    buttons: ["取消", ...labels],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-    signal,
-  })
-  if (!signal.aborted && result.response > 0 && result.response <= options.length) return result.response - 1
+export function computerPrompt(request: ComputerAsk): { message: string; options: string[] } | undefined {
+  if (typeof request.message !== "string" || request.message.length > 4096) return
+  if (!Array.isArray(request.options) || !request.options.length || request.options.length > 12) return
+  if (!request.options.every((label) => typeof label === "string" && label.length <= 1000)) return
+  return {
+    message: request.message,
+    options: request.options.map((label) => label.replace(/[\p{Cc}\p{Cf}]/gu, " ")),
+  }
 }
 
 export function createComputerControl(deps: {
-  ask: ComputerHost["ask"]
+  ask: (request: ComputerAsk, signal: AbortSignal, client: Client) => Promise<number | undefined>
   ownWindow: (id: string) => boolean
   register: (pause: () => void) => string | undefined
   unregister: (shortcut: string) => void
@@ -217,8 +205,7 @@ export function createComputerControl(deps: {
     const controller = new AbortController()
     dialogs.set(id, controller)
     void deps
-      .ask(request, controller.signal)
-      .catch(() => undefined)
+      .ask(request, controller.signal, owner.client)
       .then((answer) => {
         if (dialogs.get(id) !== controller) return
         dialogs.delete(id)

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { ComputerHost, ComputerState } from "@redcode-ai/core/computer-use"
 import { installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
 import {
-  askComputerPermission,
+  computerPrompt,
   createComputerControl,
   localComputerPage,
   validComputerCommand,
@@ -224,21 +224,13 @@ describe("private computer control", () => {
     expect(other.states.at(-1)?.phase).toBe("off")
   })
 
-  test("native prompts default to cancel, require explicit selection and ignore late approval", async () => {
-    const cancel = new AbortController()
-    const close = await askComputerPermission(ask, cancel.signal, async (options) => {
-      expect(options.buttons).toEqual(["取消", "Allow", "Deny"])
-      expect(options.defaultId).toBe(0)
-      expect(options.cancelId).toBe(0)
-      return { response: 0 }
+  test("renderer prompts reject malformed option lists and strip control characters", () => {
+    expect(computerPrompt({ message: "Approve?", options: ["Allow\u0007", "Deny\tnow"] })).toEqual({
+      message: "Approve?",
+      options: ["Allow ", "Deny now"],
     })
-    expect(close).toBeUndefined()
-    expect(await askComputerPermission(ask, cancel.signal, async () => ({ response: 1 }))).toBe(0)
-    const late = await askComputerPermission(ask, cancel.signal, async () => {
-      cancel.abort()
-      return { response: 1 }
-    })
-    expect(late).toBeUndefined()
+    expect(computerPrompt({ message: "Approve?", options: [] })).toBeUndefined()
+    expect(computerPrompt({ message: "Approve?", options: Array.from({ length: 13 }, () => "ok") })).toBeUndefined()
   })
 
   test("sidecar uses zero-based answers and dismisses aborted dialogs without waiting for a reply", async () => {

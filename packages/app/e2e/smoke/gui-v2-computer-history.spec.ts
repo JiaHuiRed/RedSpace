@@ -22,8 +22,19 @@ test("desktop consent explains visible controls and actions that always need app
       )
     }
     const commands: string[] = []
+    const promptAnswers: [number, number | null][] = []
+    let promptListener: ((prompt: unknown) => void) | undefined
     const computerUse: ComputerBridge = {
       subscribe: () => () => {},
+      subscribePrompt: (listener) => {
+        promptListener = listener
+        return () => {
+          promptListener = undefined
+        }
+      },
+      answerPrompt: (id, answer) => {
+        promptAnswers.push([id, answer ?? null])
+      },
       command: async ({ type, sessionID }) => {
         commands.push(type)
         if (type === "close") return { state: { phase: "off" } }
@@ -47,6 +58,13 @@ test("desktop consent explains visible controls and actions that always need app
         }
       },
     }
+    Object.assign(window, {
+      computerUse,
+      commands,
+      promptAnswers,
+      showPrompt: (prompt: unknown) => promptListener?.(prompt),
+      dismissPrompt: () => promptListener?.(undefined),
+    })
     Object.assign(window, { computerUse, commands })
   }, !!zh)
   await mockRedCodeServer(page, { ...fixture, pageMessages })
@@ -108,6 +126,40 @@ test("desktop consent explains visible controls and actions that always need app
   await dialog.locator('[data-action="computer-close"]').click()
   await expect(entry).toBeVisible()
   expect(await calls()).toEqual(["apps", "windows", "close", "apps", "windows", "start", "pause", "resume", "close"])
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.evaluate(() => {
+    const host = window as Window & { showPrompt?: (prompt: unknown) => void }
+    host.showPrompt?.({
+      id: 1,
+      message:
+        "允许一次后台操作？\n窗口　Notes\n控件　Button 发送\n左键单击　(745, 961) / 1488 × 806\n模型说明　点击发送按钮",
+      options: ["仅允许这一次", "拒绝"],
+    })
+  })
+  const prompt = page.locator(".computer-prompt-dialog")
+  await expect(prompt).toBeVisible()
+  await expect(prompt).toContainText(zh ? "需要授权" : "Approval required")
+  await expect(prompt).toContainText(zh ? "允许一次后台操作？" : "允许一次后台操作？")
+  await expect(prompt).toContainText(zh ? "点击发送按钮" : "点击发送按钮")
+  const option = prompt.locator('[data-action="computer-prompt-option"]')
+  await expect(option).toHaveCount(2)
+  await expect(option.first()).toHaveAttribute("data-tone", "primary")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("prompt.png") })
+  await prompt.locator('[data-action="computer-prompt-cancel"]').click()
+  await expect(prompt).toBeHidden()
+  expect(await page.evaluate(() => (window as Window & { promptAnswers?: unknown }).promptAnswers)).toEqual([
+    [1, null],
+  ])
+  await page.evaluate(() => {
+    const host = window as Window & { showPrompt?: (prompt: unknown) => void; dismissPrompt?: () => void }
+    host.showPrompt?.({ id: 2, message: "Allow?", options: ["Allow", "Deny"] })
+  })
+  await expect(prompt).toBeVisible()
+  await page.evaluate(() => {
+    ;(window as Window & { dismissPrompt?: () => void }).dismissPrompt?.()
+  })
+  await expect(prompt).toBeHidden()
 })
 
 test("computer history localizes actions and hides control names, search terms and selected text", async ({

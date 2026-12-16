@@ -1,4 +1,4 @@
-import type { ComputerState } from "@redcode-ai/core/computer-use"
+import type { ComputerPrompt, ComputerState } from "@redcode-ai/core/computer-use"
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import { preloadLocale } from "../window-locale"
 import type { ElectronAPI, InitStep, SqliteMigrationProgress, WindowDisplayState } from "./types"
@@ -59,6 +59,26 @@ const api: ElectronAPI = {
         ipcRenderer.removeListener("computer:state", update)
       }
     },
+    subscribePrompt: (listener) => {
+      let active: number | undefined
+      const show = (_event: unknown, prompt: ComputerPrompt) => {
+        if (!prompt || typeof prompt.id !== "number" || !Array.isArray(prompt.options)) return
+        active = prompt.id
+        listener(prompt)
+      }
+      const dismiss = (_event: unknown, id: number) => {
+        if (active !== id) return
+        active = undefined
+        listener(undefined)
+      }
+      ipcRenderer.on("computer:prompt", show)
+      ipcRenderer.on("computer:prompt-dismiss", dismiss)
+      return () => {
+        ipcRenderer.removeListener("computer:prompt", show)
+        ipcRenderer.removeListener("computer:prompt-dismiss", dismiss)
+      }
+    },
+    answerPrompt: (id, answer) => ipcRenderer.send("computer:prompt-answer", id, answer),
   } : undefined,
   appVersion: process.env.npm_package_version ?? "unknown",
   desktopPet: {
