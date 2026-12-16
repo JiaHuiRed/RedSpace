@@ -54,6 +54,7 @@ import { z } from "zod"
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { failure, invalidate, observe, safeUrl, trackPage } from "./observation.js"
 import { livePreview } from "./live-preview.js"
 
 // 261019 Red 延迟加载：模块解析放在首次真实调用，省掉未使用时的 63MiB 常驻。
@@ -108,7 +109,18 @@ let context = null
 let page = null
 
 async function getBrowser() {
-  if (!browser) browser = await (await getChromium()).launch({ headless: true, ...(process.env.WEBQA_CHROMIUM_EXECUTABLE ? { executablePath: process.env.WEBQA_CHROMIUM_EXECUTABLE } : {}) })
+  if (browser?.isConnected()) return browser
+  const chromium = await getChromium()
+  const launched = await chromium.launch({
+    headless: true,
+    executablePath: process.env.WEBQA_CHROMIUM_EXECUTABLE || undefined,
+  })
+  browser = launched
+  launched.once("disconnected", () => {
+    if (browser !== launched) return
+    clearIdle()
+    page = context = browser = null
+  })
   return browser
 }
 
@@ -118,7 +130,21 @@ async function getPage() {
     // 260908 Red 必须显式 context：browser.newPage() 造的隐式 context 禁止再 newPage()，
     // tab new 会直接抛 "Please use browser.newContext()"。显式 context 还让多标签
     // 共享 cookie/localStorage，与真实浏览器语义一致。
-    context ??= await b.newContext({ viewport: { width: 1280, height: 800 } })
+    if (!context) {
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } })
+      context = ctx
+      ctx.on("page", (opened) => {
+        trackPage(opened)
+        opened.once("close", () => {
+          if (page !== opened) return
+          page = ctx.pages().at(-1) ?? null
+          invalidate(page)
+        })
+      })
+      ctx.once("close", () => {
+        if (context === ctx) page = context = null
+      })
+    }
     page = context.pages()[0] ?? (await context.newPage())
   }
   return page
@@ -150,16 +176,23 @@ function clearIdle() {
   idleTimer = null
 }
 function touchIdle() {
-  if (!IDLE_CLOSE_MS || !browser) return
+  if (!(IDLE_CLOSE_MS > 0) || !browser) return
   clearIdle()
-  idleTimer = setTimeout(() => void closePage(), IDLE_CLOSE_MS)
+  idleTimer = setTimeout(() => void serialize(closePage), IDLE_CLOSE_MS)
 }
 
 // 261019 Red 串行化：MCP 客户端可能并发投递工具调用，而 interact 共享单例 page，
 // 交错执行会让 goto/click 落到彼此的页面。screenshot 共用同一 browser，一并排队。
 let queue = Promise.resolve()
 function serialize(fn) {
-  const run = queue.then(fn, fn)
+  const run = queue.then(async () => {
+    clearIdle()
+    try {
+      return await fn()
+    } finally {
+      touchIdle()
+    }
+  })
   queue = run.then(
     () => {},
     () => {},
@@ -167,12 +200,33 @@ function serialize(fn) {
   return run
 }
 
-// exit 事件里只能同步收尾：直接 kill chromium 子进程
-process.on("exit", () => {
-  try {
-    if (browser && browser.process) browser.process()?.kill()
-  } catch {}
-}) // 进程已在退出，这里失败没有可恢复的动作
+// Playwright Browser has no process() API. Release its handles on MCP EOF.
+server.server.onclose = () => void serialize(closePage)
+// StdioServerTransport listens to data/error, not the end of its input pipe.
+process.stdin.once("end", () => void server.close())
+
+// Only explicit screenshots go to a vision-capable client. Preview frames stay
+// out of context. Always keep the original path, even for oversized images.
+function screenshots(extra) {
+  let remaining = 2 * 1024 * 1024
+  const images = []
+  return {
+    add(bytes, result) {
+      if (extra?._meta?.["redspace/webqaVision"] !== true) return result
+      if (images.length >= 2 || bytes.length > remaining) return { ...result, inline: false }
+      remaining -= bytes.length
+      images.push({
+        type: "image",
+        mimeType: bytes[0] === 0xff ? "image/jpeg" : "image/png",
+        data: bytes.toString("base64"),
+      })
+      return { ...result, imageIndex: images.length - 1 }
+    },
+    reply(result) {
+      return { content: [{ type: "text", text: JSON.stringify(result) }, ...images] }
+    },
+  }
+}
 
 server.tool(
   "webqa_screenshot",
@@ -188,25 +242,24 @@ server.tool(
     serialize(async () => {
       // 261019 Red 复用已有浏览器，用独立 context 隔离截图与交互页面；
       // 浏览器原本没开时用完立即回收，避免"只截一次图"把 Chromium 留成常驻。
-      const reused = browser !== null
+      const reused = browser?.isConnected()
       const b = await getBrowser()
-      const ctx = await b.newContext({ viewport: { width: width ?? 1280, height: height ?? 800 } })
+      let ctx
       const live = livePreview(extra, url)
       try {
+        ctx = await b.newContext({ viewport: { width: width ?? 1280, height: height ?? 800 } })
         const p = await ctx.newPage()
         live?.show(p)
         await p.goto(url, { waitUntil: waitUntil ?? "networkidle", timeout: 30000 })
         if (waitMs) await p.waitForTimeout(waitMs)
         const out = nextShotPath()
-        await p.screenshot({ path: out, fullPage: fullPage ?? false })
-        return {
-          content: [{ type: "text", text: JSON.stringify({ path: out, width: width ?? 1280, height: height ?? 800 }) }],
-        }
+        const bytes = await p.screenshot({ path: out, fullPage: fullPage ?? false })
+        const shots = screenshots(extra)
+        return shots.reply(shots.add(bytes, { path: out, width: width ?? 1280, height: height ?? 800 }))
       } finally {
         await live?.finish()
-        await ctx.close()
+        await ctx?.close().catch(() => {})
         if (!reused && !page) await closePage()
-        touchIdle()
       }
     }),
 )
@@ -236,7 +289,7 @@ const stepSchema = z.object({
   selector: z
     .string()
     .optional()
-    .describe("click/fill/type/hover/observe/screenshot 用 CSS 或 aria-ref=sXeY（取自最近一次 observe）"),
+    .describe("click/fill/type/hover/observe/screenshot 用 CSS 或 aria-ref=eN（取自最近一次 observe）"),
   value: z
     .string()
     .optional()
@@ -252,12 +305,7 @@ const stepSchema = z.object({
   y: z.number().optional().describe("clickAt/scroll/drag 的视口内 CSS 像素纵坐标"),
   x2: z.number().optional().describe("drag 的终点横坐标"),
   y2: z.number().optional().describe("drag 的终点纵坐标"),
-  steps: z
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe("drag 的 move 插值步数（默认 12），模拟真实拖拽速度"),
+  steps: z.number().int().positive().optional().describe("drag 的 move 插值步数（默认 12），模拟真实拖拽速度"),
   deltaX: z.number().optional().describe("scroll 横向滚轮量，正=右"),
   deltaY: z.number().optional().describe("scroll 纵向滚轮量，正=下"),
   button: z.enum(["left", "right", "middle"]).optional().describe("clickAt 的鼠标键，默认 left"),
@@ -269,6 +317,11 @@ const stepSchema = z.object({
     .positive()
     .optional()
     .describe("observe 输出上限字符（默认 120000）；超出截断并提示用 selector 缩小范围"),
+  diagnostics: z.boolean().optional().describe("observe 附最近 12 条页面、控制台和网络错误"),
+  incremental: z
+    .boolean()
+    .optional()
+    .describe("observe 仅返回同页同范围差异（+ 行可操作，空 diff 无变化），否则完整快照"),
   expr: z.string().optional(),
   mode: z
     .enum(["selector", "loadState", "url"])
@@ -288,8 +341,8 @@ server.tool(
       .array(stepSchema)
       .min(1)
       .describe(
-        "有序步骤，页面跨调用保留，首次请先 goto 或 newpage。纪律：先 observe 拿文本快照（便宜、带 [ref=sXeY]），" +
-          "click/fill 用 aria-ref=sXeY 定位；动作后用 waitFor 或再 observe 验证效果，别只看 URL；" +
+        "有序步骤，页面跨调用保留，首次请先 goto 或 newpage。纪律：先 observe 拿文本快照（便宜、带 [ref=eN]），" +
+          "click/fill 用 aria-ref=eN 定位；动作后用 waitFor 或再 observe 验证效果，别只看 URL；" +
           "只有需要视觉判断（布局/样式/图表）才 screenshot。canvas、终端等自绘控件在 aria 里不可见，" +
           "用 clickAt 坐标点（坐标从截图上量，1 截图像素=1 CSS 像素）。大 DOM 变更后 ref 失效，重新 observe",
       ),
@@ -299,43 +352,39 @@ server.tool(
 
 async function runSteps(steps, extra) {
   const results = []
+  const shots = screenshots(extra)
   let live = livePreview(extra, steps[0]?.action === "goto" ? steps[0].url : page?.url())
   try {
-    const first = steps[0]
-    if (first.action !== "goto" && first.action !== "newpage") {
-      if (!page) {
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify([{ action: first.action, error: "no page open — start with goto or newpage" }]),
-            },
-          ],
-        }
-      }
-    }
     for (const s of steps) {
-      const p = await getPage()
-      if (!live && s.action === "goto") live = livePreview(extra, s.url)
-      live?.show(p)
+      let p = page
       try {
+        if (s.action === "newpage" || s.action === "close") {
+          await closePage()
+          if (s.action === "newpage") await getPage()
+          results.push({ action: s.action, ok: true, url: "about:blank" })
+          continue
+        }
+        if (!page && s.action !== "goto") throw new Error("no page open — start with goto or newpage")
+        p = await getPage()
+        if (!live && s.action === "goto") live = livePreview(extra, s.url)
+        live?.show(p)
         switch (s.action) {
           case "goto":
             await p.goto(s.url, { waitUntil: s.waitUntil ?? "networkidle", timeout: 30000 })
-            results.push({ action: "goto", ok: true, url: p.url() })
+            results.push({ action: "goto", ok: true, url: safeUrl(p.url()) })
             break
           case "click":
             await p.click(s.selector, { timeout: 10000 })
-            results.push({ action: "click", ok: true, url: p.url() })
+            results.push({ action: "click", ok: true, url: safeUrl(p.url()) })
             break
           case "clickAt":
             // 260908 Red aria 快照看不见自绘控件（canvas/终端/图表），坐标是唯一落点
             await p.mouse.click(s.x, s.y, { button: s.button ?? "left" })
-            results.push({ action: "clickAt", x: s.x, y: s.y, ok: true, url: p.url() })
+            results.push({ action: "clickAt", x: s.x, y: s.y, ok: true, url: safeUrl(p.url()) })
             break
           case "hover":
             await p.hover(s.selector, { timeout: s.ms ?? 10000 })
-            results.push({ action: "hover", ok: true, url: p.url() })
+            results.push({ action: "hover", ok: true, url: safeUrl(p.url()) })
             break
           case "scroll": {
             if (s.x !== undefined || s.y !== undefined) await p.mouse.move(s.x ?? 640, s.y ?? 400)
@@ -343,20 +392,26 @@ async function runSteps(steps, extra) {
             // 260908 Red wheel 派发不等滚动完成，紧跟着的 eval/observe 会读到旧 scrollY——
             // 留一拍合成器沉降，避免模型每次都在 scroll 后面补一个 wait
             await p.waitForTimeout(50)
-            results.push({ action: "scroll", deltaX: s.deltaX ?? 0, deltaY: s.deltaY ?? 0, ok: true, url: p.url() })
+            results.push({
+              action: "scroll",
+              deltaX: s.deltaX ?? 0,
+              deltaY: s.deltaY ?? 0,
+              ok: true,
+              url: safeUrl(p.url()),
+            })
             break
           }
           case "fill":
             await p.fill(s.selector, s.value)
-            results.push({ action: "fill", ok: true, url: p.url() })
+            results.push({ action: "fill", ok: true, url: safeUrl(p.url()) })
             break
           case "type":
             await p.type(s.selector, s.value)
-            results.push({ action: "type", ok: true, url: p.url() })
+            results.push({ action: "type", ok: true, url: safeUrl(p.url()) })
             break
           case "press":
             await p.keyboard.press(s.value)
-            results.push({ action: "press", ok: true, url: p.url() })
+            results.push({ action: "press", ok: true, url: safeUrl(p.url()) })
             break
           case "drag": {
             // 261024 Red RC-A04 真实输入管道：合成 PointerEvent 不建立活动指针，
@@ -368,43 +423,30 @@ async function runSteps(steps, extra) {
             await p.mouse.down()
             await p.mouse.move(s.x2, s.y2, { steps: s.steps ?? 12 })
             await p.mouse.up()
-            results.push({ action: "drag", x: s.x, y: s.y, x2: s.x2, y2: s.y2, ok: true, url: p.url() })
+            results.push({ action: "drag", x: s.x, y: s.y, x2: s.x2, y2: s.y2, ok: true, url: safeUrl(p.url()) })
             break
           }
           case "screenshot": {
             const out = s.path ?? nextShotPath()
-            if (s.selector) {
-              // 260908 Red 元素级特写：看清单个组件不必全页截图
-              await p.locator(s.selector).first().screenshot({ path: out, timeout: 10000 })
-            } else {
-              await p.screenshot({ path: out, fullPage: s.fullPage ?? false })
-            }
-            results.push({ action: "screenshot", path: out, viewport: p.viewportSize(), url: p.url() })
+            const bytes = s.selector
+              ? await p.locator(s.selector).first().screenshot({ path: out, timeout: 10000 })
+              : await p.screenshot({ path: out, fullPage: s.fullPage ?? false })
+            results.push(
+              shots.add(bytes, { action: "screenshot", path: out, viewport: p.viewportSize(), url: safeUrl(p.url()) }),
+            )
             break
           }
           case "resize":
             await p.setViewportSize({ width: s.width, height: s.height })
-            results.push({ action: "resize", ok: true, url: p.url() })
+            results.push({ action: "resize", ok: true, url: safeUrl(p.url()) })
             break
           case "wait":
             await p.waitForTimeout(s.ms)
-            results.push({ action: "wait", ok: true, url: p.url() })
+            results.push({ action: "wait", ok: true, url: safeUrl(p.url()) })
             break
-          case "observe": {
-            // 261019 Red 整页 aria 快照可能上万 token；默认上限只防失控，正常页面不触发。
-            const snapshot = await p.locator(s.selector ?? "body").ariaSnapshot({ mode: "ai" })
-            const limit = s.maxChars ?? 120_000
-            results.push({
-              action: "observe",
-              title: await p.title(),
-              snapshot:
-                snapshot.length > limit
-                  ? `${snapshot.slice(0, limit)}\n[truncated ${snapshot.length - limit} chars — use selector to narrow]`
-                  : snapshot,
-              url: p.url(),
-            })
+          case "observe":
+            results.push(await observe(p, s))
             break
-          }
           case "waitFor": {
             // selector → 元素出现；loadState → 页面状态；url → 导航目标（Playwright glob 匹配）
             const mode = s.mode ?? "selector"
@@ -415,11 +457,11 @@ async function runSteps(steps, extra) {
             } else {
               await p.waitForSelector(s.selector, { timeout: s.ms ?? 10000 })
             }
-            results.push({ action: "waitFor", mode, ok: true, url: p.url() })
+            results.push({ action: "waitFor", mode, ok: true, url: safeUrl(p.url()) })
             break
           }
           case "eval":
-            results.push({ action: "eval", value: await p.evaluate(s.expr), url: p.url() })
+            results.push({ action: "eval", value: await p.evaluate(s.expr), url: safeUrl(p.url()) })
             break
           case "tab": {
             // 260908 Red 多标签：弹窗/新标签流用 switch 切过去再操作，list 给出全部下标
@@ -429,8 +471,8 @@ async function runSteps(steps, extra) {
               results.push({
                 action: "tab",
                 mode,
-                pages: ctx.pages().map((pg, i) => ({ index: i, url: pg.url() })),
-                url: p.url(),
+                pages: ctx.pages().map((pg, i) => ({ index: i, url: safeUrl(pg.url()) })),
+                url: safeUrl(p.url()),
               })
             } else if (mode === "new") {
               page = await ctx.newPage()
@@ -440,7 +482,7 @@ async function runSteps(steps, extra) {
                 const oldest = pages.find((pg) => pg !== page)
                 if (oldest) await oldest.close()
               }
-              results.push({ action: "tab", mode, index: ctx.pages().length - 1, ok: true, url: page.url() })
+              results.push({ action: "tab", mode, index: ctx.pages().length - 1, ok: true, url: safeUrl(page.url()) })
             } else if (mode === "switch") {
               const pages = ctx.pages()
               const target =
@@ -449,7 +491,7 @@ async function runSteps(steps, extra) {
                 throw new Error(`no page matches ${s.index !== undefined ? `index ${s.index}` : `url ${s.url}`}`)
               await target.bringToFront()
               page = target
-              results.push({ action: "tab", mode, ok: true, url: page.url() })
+              results.push({ action: "tab", mode, ok: true, url: safeUrl(page.url()) })
             } else {
               await p.close()
               page = null
@@ -458,33 +500,24 @@ async function runSteps(steps, extra) {
                 page = rest[rest.length - 1]
                 await page.bringToFront()
               }
-              results.push({ action: "tab", mode, ok: true, url: page ? page.url() : "about:blank" })
+              results.push({ action: "tab", mode, ok: true, url: page ? safeUrl(page.url()) : "about:blank" })
             }
             break
           }
-          case "newpage":
-            await closePage()
-            await getPage()
-            results.push({ action: "newpage", ok: true, url: "about:blank" })
-            break
-          case "close":
-            await closePage()
-            results.push({ action: "close", ok: true, url: "about:blank" })
-            break
         }
+        if (page !== p) invalidate(page)
         if (page) live?.show(page)
       } catch (e) {
         // 260908 Red 单步容错：状态链一步失败后面全错位，中止并保留已成功的结果，
         // 不让一次坏 selector 把整批 observe/截图一起带走。
-        results.push({ action: s.action, error: String(e?.message ?? e).slice(0, 300), url: p.url() })
+        results.push(await failure(p, s, e))
         break
       }
     }
-    return { content: [{ type: "text", text: JSON.stringify(results) }] }
+    return shots.reply(results)
   } finally {
     // 页面/浏览器保持打开，供下一次调用复用
     await live?.finish()
-    touchIdle()
   }
 }
 

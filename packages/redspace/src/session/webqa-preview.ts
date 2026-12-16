@@ -5,13 +5,17 @@ const TTL = 90_000
 const MAX_FRAME = 240_000
 const MAX_SESSIONS = 8
 
-type Owner = { directory: string; sessionID: string; run: string; call: string }
+type Owner = { directory: string; sessionID: string; run: string; call: string; vision?: boolean; live?: boolean }
 type Snapshot = { run: string; revision: number; active: boolean; jpeg?: string; location?: string }
 type Entry = Snapshot & { time: number; call: string }
 const scope = new AsyncLocalStorage<Owner>()
 const entries = new Map<string, Entry>()
 let revision = 0
 const key = ({ directory, sessionID }: Pick<Owner, "directory" | "sessionID">) => JSON.stringify([directory, sessionID])
+
+export function isWebQaTool(key: string) {
+  return key === "webqa_webqa_interact" || key === "webqa_webqa_screenshot"
+}
 
 export function current() {
   return scope.getStore()

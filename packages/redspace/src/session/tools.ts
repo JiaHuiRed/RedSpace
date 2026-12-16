@@ -682,9 +682,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
             yield* ctx.ask({ permission: key, metadata: {}, patterns: ["*"], always: ["*"] })
             return yield* Effect.promise(() => {
-              if (input.session.mode === "chat" ||
-                (key !== "webqa_webqa_interact" && key !== "webqa_webqa_screenshot")) return execute(args, opts)
+              if (!WebQaPreview.isWebQaTool(key)) return execute(args, opts)
               return WebQaPreview.withPreview({
+                live: input.session.mode !== "chat",
+                vision: input.model.capabilities.input.image,
                 directory: input.session.directory,
                 sessionID: ctx.sessionID,
                 run: input.processor.message.id,

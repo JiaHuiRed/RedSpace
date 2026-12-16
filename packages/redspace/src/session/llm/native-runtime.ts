@@ -80,6 +80,12 @@ export function stream(input: StreamInput): StreamResult {
   if (Object.values(input.tools).some((item) => (item as { type?: string }).type === "provider"))
     return { type: "unsupported", reason: "provider-defined tools are not supported by the native runtime" }
 
+  // Native OpenAI Chat only lowers text. Let the SDK send image inputs instead.
+  if (input.model.api.npm === "@ai-sdk/openai-compatible" &&
+    input.messages.some((m) => m.role === "user" && Array.isArray(m.content) &&
+      m.content.some((p) => p.type === "file" || p.type === "image")))
+    return { type: "unsupported", reason: "OpenAI-compatible media requires the ai-sdk runtime" }
+
   // Integration point with @redcode-ai/llm: native-request lowers session data
   // into an LLMRequest, then LLMClient handles route selection and transport.
   const stream = input.llmClient.stream({

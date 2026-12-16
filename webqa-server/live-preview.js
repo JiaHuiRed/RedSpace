@@ -60,7 +60,10 @@ export function livePreview(extra, target) {
   let current
   let revision = 0
   const navigated = (frame) => {
-    if (frame === current.mainFrame()) revision++
+    if (frame === current.mainFrame()) {
+      revision++
+      wake()
+    }
   }
   let stopped = false
   let last
@@ -73,6 +76,26 @@ export function livePreview(extra, target) {
       .catch(() => {})
   void send("start")
   let pending
+  let timer
+  let quiet = 0
+  let finishing = false
+  const schedule = () => {
+    clearTimeout(timer)
+    if (finishing || extra.signal.aborted) return
+    timer = setTimeout(
+      () => {
+        void sample()
+        schedule()
+      },
+      quiet >= 4 ? 1200 : quiet >= 2 ? 600 : 300,
+    )
+    timer.unref?.()
+  }
+  function wake() {
+    if (!quiet) return
+    quiet = 0
+    schedule()
+  }
   const sample = () => {
     if (pending || stopped || extra.signal.aborted || !current || current.isClosed()) return pending
     const page = current
@@ -98,7 +121,11 @@ export function livePreview(extra, target) {
       const location = at.origin + at.pathname
       if (location.length > 2048) return
       const sample = JSON.stringify({ jpeg: encoded, location })
-      if (sample === last) return
+      if (sample === last) {
+        quiet++
+        return
+      }
+      wake()
       last = sample
       await send(sample)
     })()
@@ -108,10 +135,10 @@ export function livePreview(extra, target) {
       })
     return pending
   }
-  const timer = setInterval(sample, 300)
-  timer.unref?.()
+  schedule()
   return {
     show(page) {
+      wake()
       if (current === page) return
       current?.off("framenavigated", navigated)
       revision++
@@ -123,7 +150,8 @@ export function livePreview(extra, target) {
       }
     },
     async finish() {
-      clearInterval(timer)
+      finishing = true
+      clearTimeout(timer)
       // An in-flight sample can predate the last click/scroll. Wait for it,
       // then sample the finished page once before releasing the tool call.
       if (pending) await pending

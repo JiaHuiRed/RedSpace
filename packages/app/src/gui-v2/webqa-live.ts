@@ -22,6 +22,7 @@ export function createWebQaLive(
       let keepUntil = 0
       let active = false
       let misses = 0
+      let quiet = 0
       let unavailable = false
       const read = async () => {
         if (unavailable || controller.signal.aborted) return
@@ -42,7 +43,11 @@ export function createWebQaLive(
           }
           misses = 0
           active = value.active
-          if (after === value.revision) return
+          if (after === value.revision) {
+            quiet++
+            return
+          }
+          quiet = 0
           after = value.revision
           setSnapshot(value)
         } catch (error) {
@@ -57,12 +62,15 @@ export function createWebQaLive(
         pending = read().finally(() => {
           pending = undefined
           if (!unavailable && !controller.signal.aborted && (active || keepUntil > Date.now())) {
-            timer = setTimeout(request, 280)
+            timer = setTimeout(request, quiet >= 5 ? 1120 : quiet >= 3 ? 560 : 280)
           }
         })
         return pending
       }
-      refresh = request
+      refresh = () => {
+        quiet = 0
+        return request()
+      }
       const stop = events?.listen(
         scope.directory,
         (event) => {
@@ -71,9 +79,9 @@ export function createWebQaLive(
           if (part.type !== "tool" || part.sessionID !== scope.sessionID) return
           if (part.tool !== "webqa_webqa_interact" && part.tool !== "webqa_webqa_screenshot") return
           keepUntil = Date.now() + 1800
-          void request()
+          void refresh()
         },
-        () => void request(),
+        () => void refresh(),
       )
       // A single probe also recovers an already-running call after switching back.
       void request()

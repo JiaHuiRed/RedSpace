@@ -4,6 +4,11 @@ import path from "node:path"
 import { describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { APICallError, type ModelMessage } from "ai"
+import { createOpenAI } from "@ai-sdk/openai"
+import { generateText } from "ai"
+import { Effect } from "effect"
+import { LLMClient } from "@redcode-ai/llm/route"
+import { LLMNative } from "@/session/llm/native-request"
 import { MessageV2 } from "../../src/session/message-v2"
 import { ImageTokens } from "@/session/image-tokens"
 import { ProviderTransform } from "@/provider/transform"
@@ -809,6 +814,58 @@ describe("session.message-v2.toModelMessage", () => {
     // 关键断言：拿到的必须仍是可被 new URL() 解析的 data: URL，而不是裸 base64
     expect(String(file.data.url ?? file.data)).toStartWith("data:image/png;base64,")
     expect(() => new URL(String(file.data.url ?? file.data))).not.toThrow()
+  })
+
+  test("WebQA screenshots reach both request bodies as images and replay as paths on text models", async () => {
+    const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+    const vision = {
+      ...model,
+      capabilities: { ...model.capabilities, input: { ...model.capabilities.input, image: true } },
+    }
+    const input: MessageV2.WithParts[] = [
+      { info: userInfo("u"), parts: [{ ...basePart("u", "p"), type: "text", text: "look" }] },
+      {
+        info: assistantInfo("a", "u"),
+        parts: [{
+          ...basePart("a", "t"),
+          type: "tool",
+          callID: "call_1",
+          tool: "webqa_webqa_screenshot",
+          state: {
+            status: "completed",
+            input: { url: "http://localhost" },
+            output: '{"path":"shot.png"}',
+            title: "",
+            metadata: {},
+            time: { start: 0, end: 1 },
+            attachments: [{ ...basePart("a", "img"), type: "file", mime: "image/png", url: image }],
+          },
+        }] as MessageV2.Part[],
+      },
+    ]
+    const plain = JSON.stringify(await MessageV2.toModelMessages(input, model))
+    expect(plain).toContain("shot.png")
+    expect(plain).not.toContain("base64")
+    const messages = ProviderTransform.message(await MessageV2.toModelMessages(input, vision), vision, {})
+    const native = await Effect.runPromise(
+      LLMClient.prepare(LLMNative.request({ model: vision, messages, apiKey: "offline" })),
+    )
+    let sdk: unknown
+    const provider = createOpenAI({
+      apiKey: "offline",
+      fetch: Object.assign(async (_url: RequestInfo | URL, init?: RequestInit) => {
+        sdk = JSON.parse(String(init?.body))
+        return new Response(JSON.stringify({ error: { message: "offline" } }), { status: 400 })
+      }, { preconnect: () => undefined }),
+    })
+    await generateText({ model: provider.responses(vision.api.id), messages, maxRetries: 0 }).catch(() => {})
+    for (const body of [native.body, sdk]) {
+      const wire = JSON.stringify(body)
+      expect(wire).toContain("shot.png")
+      expect(wire).toContain('"type":"input_image"')
+      expect(wire).toContain('"image_url":"' + image + '"')
+      expect(wire.match(/base64/g)).toHaveLength(1)
+    }
   })
 
   test("converts assistant tool completion into tool-call + tool-result messages with attachments", async () => {
