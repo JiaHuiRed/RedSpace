@@ -2009,7 +2009,8 @@ it.instance(
       expect(calls).toEqual(["observe", "frame-1", "frame-2", "frame-3", "frame-4"])
       expect(controls).toEqual(["下一页", [2, "double"], "Ctrl+A"])
       expect(JSON.stringify(active.messages)).toContain("data:image/")
-      expect(JSON.stringify(automatic.messages)).toContain("textLength")
+      expect(JSON.stringify(automatic.messages)).not.toContain("textLength")
+      expect(JSON.stringify(automatic.messages)).toContain("Historical computer_type arguments are hidden")
       phase = "paused"
       const paused = yield* send()
       expect(system(paused)).toContain("恢复操作")

@@ -390,7 +390,7 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
     providerID: "provider-x",
     planType: "Plus",
     capturedAt: 1,
-    primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: 0 },
+    primary: { usedPercent: 10, windowMinutes: 300, resetAfterSeconds: 0, resetAt: new Date(2027, 0, 2, 0, 5).getTime() / 1000 },
     secondary: { usedPercent: 72, windowMinutes: 10080, resetAfterSeconds: 0, resetAt: 0 },
   }
   const jumps: string[] = []
@@ -451,6 +451,9 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
       "quota",
     )
     expect(view.root.querySelector('[data-slot="quota-peak"]')?.textContent).toBe("72%")
+    const resets = view.root.querySelectorAll(".reader-quota-window time")
+    expect(resets).toHaveLength(1)
+    expect(resets[0]?.textContent).toMatch(/Resets Jan 2.*00:05/)
 
     ;(view.root.querySelector('[data-tab="outline"]') as HTMLButtonElement).click()
     await waitFor(() => view.root.querySelector('[data-action="jump-turn"]') !== null, "outline")

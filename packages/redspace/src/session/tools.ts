@@ -17,7 +17,8 @@ import { ModelID } from "@/provider/schema"
 import { Plugin } from "@/plugin"
 import type { TaskPromptOps } from "@/tool/task"
 import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
+import { ComputerPrivacy } from "./computer-privacy"
 import { MessageV2 } from "./message-v2"
 import * as Session from "./session"
 import { SessionProcessor } from "./processor"
@@ -252,6 +253,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     )
       continue
     const schema = ProviderTransform.schema(input.model, ToolJsonSchema.fromTool(item))
+    const validTypingArgs = ComputerPrivacy.isTyping(item.id) ? Schema.is(item.parameters) : undefined
     // 260902 cc GPT-5 系走 Responses custom tool：入参是裸字符串而不是对象，见 tool/freeform.ts。
     const freeform = Freeform.spec(input.model, item.id)
     const execute = (rawArgs: any, options: ToolExecutionOptions<Record<string, unknown>>) => {
@@ -270,6 +272,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           // AI SDK 会把原始参数传到 execute，后续 Effect Schema 解码才会忽略额外字段。
           // 报错走 throw，与其他工具错误同链（tool part error → 失败预算计数）。
           const unknownKeys = ToolJsonSchema.unknownArgumentKeys(ToolJsonSchema.fromTool(item), args)
+          // Validate the hook's actual arguments before asking or dispatching to the desktop.
+          if (validTypingArgs && (unknownKeys.length > 0 || !validTypingArgs(args))) {
+            throw new ComputerPrivacy.TypingArgumentsError()
+          }
           if (unknownKeys.length > 0) {
             // 参数名列表限长：极端幻觉载荷（几十个垃圾字段）不该把错误文本撑成无界注入。
             const listed = unknownKeys

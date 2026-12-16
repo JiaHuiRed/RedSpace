@@ -519,18 +519,24 @@ export const layer = Layer.effect(
         // 261021 Red 核心签名维度：参数无关字段抖动的同错重试不再重开失败预算（防红线绕过），
         // inputSignature 保留用于诊断与 guardToolCall 的执行前精确拦截。
         const inputSignature = ToolFailureGuard.inputSignature(match.part.tool, match.part.state.input)
-        const message = errorMessage(error)
-        const text = ComputerPrivacy.isTyping(match.part.tool) && message !== ToolFailureGuard.BLOCKED
-          ? ComputerPrivacy.typingError
-          : message
+        const typing = ComputerPrivacy.isTyping(match.part.tool)
+        const argumentsRejected = typing && error instanceof ComputerPrivacy.TypingArgumentsError
+        const typingBlocked = typing && error instanceof ComputerPrivacy.TypingRetryBlockedError
+        const text = argumentsRejected
+          ? ComputerPrivacy.typingArgumentsError
+          : typingBlocked
+            ? ComputerPrivacy.typingRetryBlocked
+            : typing
+              ? ComputerPrivacy.typingError
+              : errorMessage(error)
         const errorSignature = ToolFailureGuard.signature(text)
-        const coreSignature = ToolFailureGuard.coreSignature(match.part.tool, text)
-        const blocked = text === ToolFailureGuard.BLOCKED
+        const coreSignature = ToolFailureGuard.coreSignature(typing ? "computer_type" : match.part.tool, text)
+        const blocked = typingBlocked || text === ToolFailureGuard.BLOCKED
         const key = ToolFailureGuard.target(match.part.tool, match.part.state.input, ctx.assistantMessage.path.cwd)
         const count = blocked ? failureLimit : failures().count(key, coreSignature) + 1
         // 同一响应的同错共享次数；跨步骤修改无关参数继续撞错仍须止损。
         if (count > failureLimit) ctx.toolFailureStopped = true
-        const remind = !blocked && count === failureLimit && !warned.has(coreSignature)
+        const remind = !typing && !blocked && count === failureLimit && !warned.has(coreSignature)
         if (remind) warned.add(coreSignature)
         const reminder = remind ? ToolFailureGuard.reminder(failureLimit) : undefined
         yield* session.updatePart({
@@ -543,6 +549,8 @@ export const layer = Layer.effect(
               ...(computerNames.has(match.part.tool) && match.part.state.metadata?.computer
                 ? { computer: match.part.state.metadata.computer }
                 : {}),
+              ...(argumentsRejected && { typingFailure: count > failureLimit ? "validation-limit" : "arguments" }),
+              ...(typingBlocked && { typingFailure: "retry-blocked" }),
               failureGuard: {
                 inputSignature,
                 coreSignature,
@@ -571,7 +579,8 @@ export const layer = Layer.effect(
 
       // SDK 可先执行 edit、后投递 tool-call；两个入口若各查一次，后者可能把本次写入误判成外部改动。
       const exceedsToolFailureBudget = Effect.fnUntraced(function* (callID: string, name: string, input: unknown) {
-        const signature = ToolFailureGuard.inputSignature(name, ComputerPrivacy.publicInput(name, input))
+        if (ComputerPrivacy.isTyping(name)) return failures().typingRetryBlocked
+        const signature = ToolFailureGuard.inputSignature(name, input)
         const known = budgetChecks.get(callID)
         if (known?.signature === signature) return yield* known.decision
         const key = ToolFailureGuard.target(name, input, ctx.assistantMessage.path.cwd)
@@ -586,7 +595,9 @@ export const layer = Layer.effect(
         if (ctx.assistantMessage.summary || !(yield* exceedsToolFailureBudget(callID, name, input))) return
         ctx.toolFailureStopped = true
         slog.warn("tool.failure.budget", { tool: name, limit: failureLimit })
-        return yield* Effect.die(new Error(ToolFailureGuard.BLOCKED))
+        return yield* Effect.die(
+          ComputerPrivacy.isTyping(name) ? new ComputerPrivacy.TypingRetryBlockedError() : new Error(ToolFailureGuard.BLOCKED),
+        )
       })
 
       // 260728 Red 文本态工具调用打捞：认出 XML、从可见文本里摘掉、记到 ctx 上。
@@ -938,6 +949,9 @@ export const layer = Layer.effect(
               return
             }
 
+            // Redaction preserves length, not text equality. Typing uses the
+            // outcome-based guard instead of the exact-input repeat heuristics.
+            if (ComputerPrivacy.isTyping(value.name)) return
             const parts = previousCalls()
             const current = { tool: value.name, state: { status: "running" as const, input }, failure: undefined }
             const recentParts = [...parts.slice(1 - DOOM_LOOP_THRESHOLD), current]
@@ -982,7 +996,7 @@ export const layer = Layer.effect(
               !exactLoop &&
               // 同批并行的 A、B 不能拼成六次串行重试。
               new Set(cycleHistory.map((part) => part.messageID)).size === CYCLE_WINDOW - 1 &&
-              cycleParts.every((p) => p.state.status !== "pending") &&
+              cycleParts.every((p) => p.state.status !== "pending" && !ComputerPrivacy.isTyping(p.tool)) &&
               // 260725 Only trigger when at least one tool actually errored
               cycleParts.some((p) => p.state.status === "error") &&
               [2, 3].some((len) => {
@@ -1084,7 +1098,7 @@ export const layer = Layer.effect(
             // 连续调用即计数，不要求报错/同输出——轮询类只会走到这里，真空转另有上面
             // tool-call case 的 doom_loop 硬层弹窗兜底。贴 output 尾部，不伪装 user 角色。
             // 取舍与口径详见 repeat-tool-reminder.ts。
-            if (toolCall && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
+            if (toolCall && !ComputerPrivacy.isTyping(toolCall.part.tool) && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
               const inputJSON = RepeatToolReminder.inputKey(toolCall.part.state.input)
               const priorParts = previousCalls()
               const reminder = RepeatToolReminder.reminderFor(

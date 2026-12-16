@@ -307,8 +307,15 @@
 .computer-dialog [data-action="computer-cancel"] {
   margin-inline-end: auto;
 }
-.computer-dialog [data-action="computer-prompt-cancel"] {
+.computer-dialog [data-action="computer-prompt-cancel"],
+.computer-prompt-dialog[data-kind="action"] [data-index="1"] {
   margin-inline-end: auto;
+}
+
+@media (width < 400px) {
+  .computer-prompt-dialog[data-kind="action"] [data-index="2"] {
+    flex-basis: 100%;
+  }
 }
 
 .computer-dialog [data-action="computer-start"],

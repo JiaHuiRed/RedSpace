@@ -387,7 +387,7 @@ export function content(message: MessageV2.WithParts): string {
     if (part.type === "text" && !part.ignored) return [part.text]
     if (part.type === "reasoning") return [part.text]
     if (part.type === "tool") return [
-      `${part.tool}: ${JSON.stringify(part.state.input)}`,
+      `${part.tool}: ${ComputerPrivacy.isTyping(part.tool) ? ComputerPrivacy.hiddenArguments : JSON.stringify(part.state.input)}`,
       ...(part.state.status === "completed" ? [part.state.output] : part.state.status === "error" ? [part.state.error] : []),
     ]
     if (part.type === "file") return [`[Attachment: ${part.filename ?? part.mime}]`]

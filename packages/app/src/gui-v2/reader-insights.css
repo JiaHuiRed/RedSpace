@@ -700,16 +700,27 @@
   overflow-wrap: anywhere;
 }
 
-.reader-quota-window > span:last-child {
-  color: var(--v2-text-text-base);
+.reader-quota-window {
+  flex-wrap: wrap;
+  row-gap: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.reader-quota-window > span:last-child[data-tone="warning"] {
+.reader-quota-window > time,
+.reader-quota-window > [data-tone] {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.reader-quota-window > [data-tone] {
+  color: var(--v2-text-text-base);
+}
+
+.reader-quota-window > [data-tone="warning"] {
   color: var(--v2-state-fg-warning);
 }
 
-.reader-quota-window > span:last-child[data-tone="danger"] {
+.reader-quota-window > [data-tone="danger"] {
   color: var(--v2-state-fg-danger);
 }
 

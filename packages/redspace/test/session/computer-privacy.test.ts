@@ -6,6 +6,7 @@ import { Effect, Layer, Stream } from "effect"
 import { Bus } from "@/bus"
 import { bindAccess } from "@/computer-use/tools"
 import { OperationError } from "@/computer-use/verification"
+import type { Config } from "@/config/config"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { content } from "@/session/context-compaction"
 import { LLMAISDK } from "@/session/llm/ai-sdk"
@@ -100,7 +101,26 @@ test("pending previews and legacy typing state are masked without changing unrel
   expect(MessageV2.fromStoredPart(control)).toBe(control)
 })
 
-it.live("typing executes with real arguments but streams, saves and replays only the length and observation ID", () =>
+const config = (url: string): Partial<Config.Info> => ({
+  provider: {
+    test: {
+      npm: "@ai-sdk/openai-compatible",
+      options: { apiKey: "test-key", baseURL: url },
+      models: {
+        vision: {
+          id: "vision",
+          name: "Vision",
+          attachment: true,
+          tool_call: true,
+          modalities: { input: ["text", "image"], output: ["text"] },
+          limit: { context: 100000, output: 10000 },
+        },
+      },
+    },
+  },
+})
+
+it.live("typing keeps audit length local and does not replay it as an argument", () =>
   provideTmpdirServer(
     ({ llm }) =>
       Effect.gen(function* () {
@@ -161,7 +181,8 @@ it.live("typing executes with real arguments but streams, saves and replays only
           ...db.select().from(EventTable).where(eq(EventTable.aggregate_id, chat.id)).all(),
         ])
         const requests = yield* llm.inputs
-        expect(JSON.stringify(requests.at(-1))).toContain("textLength")
+        expect(JSON.stringify(requests.at(-1))).not.toContain("textLength")
+        expect(JSON.stringify(requests.at(-1))).toContain("Historical computer_type arguments are hidden")
         expect(events.some((event) => event.includes("computer_type"))).toBe(true)
         expect(events.some((event) => event.includes('"field":"raw"'))).toBe(false)
         yield* Effect.promise(PromptPin.flush)
@@ -185,25 +206,106 @@ it.live("typing executes with real arguments but streams, saves and replays only
         expect(content({ info: history[0]!.info, parts: [legacy] })).not.toContain(text)
         expect(legacy.state.input).toEqual(input)
       }),
-    {
-      config: (url) => ({
-        provider: {
-          test: {
-            npm: "@ai-sdk/openai-compatible",
-            options: { apiKey: "test-key", baseURL: url },
-            models: {
-              vision: {
-                id: "vision",
-                name: "Vision",
-                attachment: true,
-                tool_call: true,
-                modalities: { input: ["text", "image"], output: ["text"] },
-                limit: { context: 100000, output: 10000 },
-              },
+    { config },
+  ),
+)
+
+it.live("changing observation IDs cannot prolong invalid typing or repeated expiry", () =>
+  provideTmpdirServer(
+    ({ llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        let attempts = 0
+        const unbind = bindAccess(
+          () => ({
+            mode: "redmind",
+            valid: () => true,
+            run: async (_, request) => {
+              if (!request) return { output: "Observed." }
+              attempts++
+              return { output: "Expired. No action sent.", record: { ...record, outcome: "blocked", reason: "expired" } }
             },
-          },
-        },
+          }),
+          () => "redmind",
+        )
+        yield* Effect.addFinalizer(() => Effect.sync(unbind))
+        for (const invalid of [true, false]) {
+          const chat = yield* sessions.create({ title: "Repeated typing" })
+          for (let step = 0; step < 3; step++) {
+            yield* llm.tool("computer_observe", {})
+            yield* llm.tool("computer_type", {
+              observationID: crypto.randomUUID(),
+              purpose: "draft",
+              ...(invalid ? { textLength: step } : { text }),
+            })
+          }
+          const stopped = yield* prompt.prompt({
+            agent: "build",
+            sessionID: chat.id,
+            model: { providerID: ProviderID.make("test"), modelID: ModelID.make("vision") },
+            parts: [{ type: "text", text: "Edit the test window." }],
+          })
+          expect(stopped.info).toMatchObject({ error: { name: "ToolFailureStoppedError" } })
+          expect(attempts).toBe(invalid ? 0 : 2)
+        }
       }),
-    },
+    { config: (url) => ({ ...config(url), experimental: { repeated_tool_failure_limit: 2 } }) },
+  ),
+)
+
+it.live("a fresh observation can recover rejected input, not replay an uncertain edit", () =>
+  provideTmpdirServer(
+    ({ llm }) =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const prompt = yield* SessionPrompt.Service
+        const chat = yield* sessions.create({ title: "Typing guard" })
+        const send = () =>
+          prompt.prompt({
+            agent: "build",
+            sessionID: chat.id,
+            model: { providerID: ProviderID.make("test"), modelID: ModelID.make("vision") },
+            parts: [{ type: "text", text: "Edit the test window." }],
+          })
+        const received: string[] = []
+        const unbind = bindAccess(
+          () => ({
+            mode: "redmind",
+            valid: () => true,
+            run: async (_, request) => {
+              if (!request) return { output: "Observed." }
+              received.push(request.observationID)
+              if (received.length === 1)
+                return { output: "Expired. No action sent.", record: { ...record, outcome: "blocked", reason: "expired" } }
+              if (received.length === 2)
+                return { output: "Could not verify.", record: { ...record, outcome: "uncertain" } }
+              return { output: "Verified.", record }
+            },
+          }),
+          () => "redmind",
+        )
+        yield* Effect.addFinalizer(() => Effect.sync(unbind))
+        yield* llm.tool("computer_type", { observationID, textLength: 12, purpose: text })
+        yield* llm.tool("computer_observe", {})
+        yield* llm.tool("computer_type", input)
+        yield* llm.tool("computer_observe", {})
+        const fresh = crypto.randomUUID()
+        yield* llm.tool("computer_type", { ...input, observationID: fresh })
+        yield* llm.tool("computer_observe", {})
+        yield* llm.tool("computer_type", { ...input, observationID: crypto.randomUUID() })
+        const stopped = yield* send()
+        const wire = JSON.stringify((yield* llm.inputs).at(-1))
+        expect(wire).toContain("No input sent. Invalid arguments")
+        expect(wire).not.toContain("textLength")
+        expect(wire).not.toContain(text)
+        expect(received).toEqual([observationID, fresh])
+        expect(stopped.info).toMatchObject({ error: { name: "ToolFailureStoppedError" } })
+        yield* llm.tool("computer_type", input)
+        yield* llm.text("Done.")
+        yield* send()
+        expect(received).toEqual([observationID, fresh, observationID])
+      }),
+    { config },
   ),
 )

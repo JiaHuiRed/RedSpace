@@ -493,6 +493,136 @@ test("native approvals follow the target and actual operation, not the model's r
   }
 })
 
+test("a turn grant covers one identified edit field, not submission or another field", async () => {
+  for (const mode of ["redmind", "auto"] as const) {
+    let field = control("消息", "Edit")
+    const prompts: string[][] = []
+    const r = rig({
+      inspect: () => field,
+      sent: "matched",
+      ask: async ({ options }) => {
+        prompts.push(options)
+        return options.length === 3 ? 2 : 0
+      },
+    })
+    await r.start(mode)
+    let { record } = await r.access().run(signal, await r.request())
+    expect(record?.approval).toBe("approved")
+    expect(prompts[0]).toEqual(["仅允许这一次", "拒绝", "本轮允许此输入框"])
+    for (const action of [
+      { kind: "type", text: "hello" },
+      { kind: "key", key: "ArrowLeft" },
+      { kind: "type", text: "!" },
+    ] as const) {
+      const next = await r.access().run(signal, { ...action, observationID: record!.afterID!, purpose: "draft" })
+      record = next.record
+      expect(record?.approval).toBe("auto")
+    }
+    expect(prompts).toHaveLength(1)
+    field = { ...field, id: "3/4" }
+    const next = await r.access().run(signal, {
+      kind: "type",
+      observationID: record!.afterID!,
+      text: "hi",
+      purpose: "draft",
+    })
+    expect(next.record?.approval).toBe("approved")
+    await r.access().run(signal, {
+      kind: "key",
+      observationID: next.record!.afterID!,
+      key: "Enter",
+      purpose: "draft",
+    })
+    expect(prompts.map((options) => options.length)).toEqual([3, 3, 2])
+  }
+})
+
+test("Auto's ordinary text entry preserves the grant for clicks in the same field", async () => {
+  let prompts = 0
+  const r = rig({
+    inspect: () => control("搜索", "Edit"),
+    sent: "matched",
+    ask: async () => {
+      prompts++
+      return 2
+    },
+  })
+  await r.start("auto")
+  const click = await r.request()
+  const first = await r.access().run(signal, click)
+  const typed = await r.access().run(signal, {
+    kind: "type",
+    observationID: first.record!.afterID!,
+    text: "hello",
+    purpose: "search",
+  })
+  const next = await r.access().run(signal, { ...click, observationID: typed.record!.afterID! })
+  expect(next.record?.approval).toBe("auto")
+  expect(prompts).toBe(1)
+})
+
+test("one-time, paused, expired, unverified and previous-turn approvals cannot be reused", async () => {
+  for (const scenario of ["once", "pause", "expired", "unverified", "turn", "mode"]) {
+    let prompts = 0
+    const r = rig({
+      inspect: () => control("消息", "Edit"),
+      sent: scenario === "unverified" ? true : "matched",
+      ask: async () => {
+        if (++prompts === 1 && scenario === "expired") {
+          for (let i = 0; i < 7; i++) r.tick(10000)
+        }
+        return scenario === "once" ? 0 : 2
+      },
+    })
+    await r.start("auto")
+    const type = async (turn: string, text: string) => {
+      const access = r.access(turn)
+      const observationID = (await access.run(signal)).record!.afterID!
+      return access.run(signal, { kind: "type", observationID, purpose: "draft", text })
+    }
+    const first = await type("first", "hello")
+    if (scenario === "expired") expect(first.record?.reason).toBe("expired")
+    if (scenario === "pause") {
+      await r.command("pause")
+      await r.command("resume")
+    }
+    if (scenario === "mode") await r.mode("redmind")
+    await type(scenario === "turn" ? "second" : "first", "world")
+    expect(prompts).toBe(2)
+  }
+})
+
+test("a batch answer is invalid for sensitive or ambiguous operations even after a grant", async () => {
+  for (const action of [
+    { kind: "type", text: "支付" },
+    { kind: "type", text: "ok", purpose: "提交" },
+    { kind: "key", key: "Ctrl+A" },
+    { kind: "key", key: "Tab" },
+    { kind: "click", x: 1, y: 1, variant: "double" },
+    { kind: "click", x: 1, y: 1, variant: "right" },
+  ] as const) {
+    const prompts: number[] = []
+    const r = rig({
+      inspect: () => control("消息", "Edit"),
+      sent: "matched",
+      ask: async ({ options }) => {
+        prompts.push(options.length)
+        return 2
+      },
+    })
+    await r.start()
+    const first = await r.access().run(signal, await r.request())
+    const result = await r.access().run(signal, {
+      purpose: "draft",
+      observationID: first.record!.afterID!,
+      ...action,
+    })
+    expect(prompts).toEqual([3, 2])
+    expect(result.record?.approval).toBe("denied")
+    expect(r.state().phase).toBe("paused")
+  }
+})
+
 test("focus changes, unknown destinations, disabled and password controls fail closed", async () => {
   for (const evidence of [
     undefined,

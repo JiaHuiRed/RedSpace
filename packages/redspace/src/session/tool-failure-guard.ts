@@ -7,6 +7,7 @@ import type { MessageID, SessionID } from "./schema"
 import { MessageTable, PartTable } from "./session.sql"
 import { attachedMessage } from "./message-v2"
 import { inputKey } from "./repeat-tool-reminder"
+import { ComputerPrivacy } from "./computer-privacy"
 
 export function inputSignature(tool: string, input: unknown): string {
   return signature(inputKey({ tool, input }))
@@ -26,6 +27,7 @@ export function signature(text: string): string {
 
 // 以可独立取得进展的目标区分相同错误。无关参数抖动仍归同一条链。
 export function target(tool: string, input: unknown, cwd: string) {
+  if (ComputerPrivacy.isTyping(tool)) return "computer_type"
   const args = input as Record<string, unknown> | null
   let file = args?.filePath
   // edit 的 hashline 模式允许仅传 [path#TAG]。与 edit.parseHashline 的首行语法一致。
@@ -67,6 +69,9 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
         blocked: sql<number | null>`json_extract(${data}, '$.state.metadata.failureGuard.blocked')`,
         required: sql<string | null>`json_extract(${data}, '$.state.metadata.failureGuard.readRequiredPath')`,
         read: sql<string | null>`json_extract(${data}, '$.state.metadata.readPath')`,
+        typingFailure: sql<string | null>`json_extract(${data}, '$.state.metadata.typingFailure')`,
+        computerOutcome: sql<string | null>`json_extract(${data}, '$.state.metadata.computer.outcome')`,
+        computerReason: sql<string | null>`json_extract(${data}, '$.state.metadata.computer.reason')`,
       })
       .from(MessageTable)
       .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
@@ -93,6 +98,8 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
   const failed = new Set<string>()
   let current: MessageID | undefined
   let step = 0
+  let typingRetryBlocked = false
+  let rejectedEdits = 0
   for (const row of rows) {
     if (row.step !== current) {
       current = row.step
@@ -100,10 +107,20 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
       failed.clear()
     }
     const key = target(row.tool, { filePath: row.filePath, task_id: row.task_id, input: row.header }, row.cwd)
+    // Observing again supplies a new frame, not evidence of a previous edit. Only
+    // a confirmed edit or a proven validation failure is safe to follow with typing.
+    if (ComputerPrivacy.isTyping(row.tool)) {
+      if (row.computerOutcome === "blocked" && ["stale", "expired", "unsupported"].includes(row.computerReason ?? "")) {
+        // One fresh observation or corrected line may recover a proven non-dispatch.
+        if (++rejectedEdits > 1) typingRetryBlocked = true
+      } else if (row.status === "completed" && row.computerOutcome === "verified") {
+        rejectedEdits = 0
+      } else if (row.typingFailure !== "arguments") typingRetryBlocked = true
+    }
     if (row.status === "completed") {
       if (row.tool === "read" && row.read) reads.set(row.read, step)
       // 无法识别目标的工具不靠另一个同名调用的成功清空预算。
-      if (key !== row.tool && !failed.has(key)) chains.delete(key)
+      if (!ComputerPrivacy.isTyping(row.tool) && key !== row.tool && !failed.has(key)) chains.delete(key)
       continue
     }
     if (!row.core || !row.input || row.blocked) continue
@@ -122,6 +139,7 @@ export function history(scope: { sessionID: SessionID; parentID: MessageID; mess
   }
 
   return {
+    typingRetryBlocked,
     count: (key: string, core: string) => chains.get(key)?.get(core)?.count ?? 0,
     exhausted(key: string, signature: string, limit: number) {
       const paths: (string | null)[] = []

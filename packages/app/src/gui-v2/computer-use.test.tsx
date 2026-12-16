@@ -95,10 +95,11 @@ test("the local desktop without a bridge only explains the platform requirement"
   expect(button("start")).toBeNull()
 })
 
-test("approval prompts use the in-app dialog and default to cancel", async () => {
+function mountPrompts(mode: "redmind" | "auto" = "redmind") {
   let show!: (prompt: ComputerPrompt | undefined) => void
   const answers: [number, number | undefined][] = []
-  mount(async () => ({ state: active }), active, "redmind", {
+  const state = { ...active, mode, requested: mode }
+  mount(async () => ({ state }), state, mode, {
     subscribePrompt(listener) {
       show = listener
       return () => {}
@@ -107,6 +108,11 @@ test("approval prompts use the in-app dialog and default to cancel", async () =>
       answers.push([id, answer])
     },
   })
+  return { show, answers }
+}
+
+test("generic approval prompts use the in-app dialog and default to cancel", async () => {
+  const { show, answers } = mountPrompts()
   show({
     id: 7,
     message: "Allow one background action?\nWindow  A\nControl  Button\nClick (1, 1)",
@@ -146,6 +152,52 @@ test("approval prompts use the in-app dialog and default to cancel", async () =>
   expect(document.querySelector(".computer-prompt-dialog")).toBeNull()
 })
 
+for (const mode of ["redmind", "auto"] as const) {
+  test(`${mode} edit approval prioritizes denial without changing host answer indices`, async () => {
+    const { show, answers } = mountPrompts(mode)
+    const options = ["仅允许这一次", "拒绝", "本轮允许此输入框"]
+    const prompt = (id: number, choices = options) =>
+      show({ id, message: "允许一次后台操作？\n控件　Edit", options: choices })
+    const buttons = () => [
+      ...document.querySelectorAll<HTMLButtonElement>('dialog [data-action="computer-prompt-option"]'),
+    ]
+    prompt(20)
+    await tick()
+    expect(buttons().map((option) => option.textContent)).toEqual([options[1], options[0], options[2]])
+    expect(
+      buttons()
+        .filter((option) => option.hasAttribute("autofocus"))
+        .map((option) => option.dataset.index),
+    ).toEqual(["1"])
+    expect(
+      buttons()
+        .filter((option) => option.dataset.tone === "primary")
+        .map((option) => option.dataset.index),
+    ).toEqual(["0"])
+    for (const [id, position, index] of [
+      [20, 0, 1],
+      [21, 1, 0],
+      [22, 2, 2],
+    ] as const) {
+      if (id !== 20) {
+        prompt(id)
+        await tick()
+      }
+      buttons()[position]!.click()
+      await tick()
+      expect(answers.at(-1)).toEqual([id, index])
+      expect(buttons()).toHaveLength(0)
+    }
+    prompt(23, options.slice(0, 2))
+    await tick()
+    expect(buttons().map((option) => option.dataset.index)).toEqual(["1", "0"])
+    show(undefined)
+    await tick()
+    expect(buttons()).toHaveLength(0)
+    expect(answers).toHaveLength(3)
+  })
+}
+
 test("the header only starts setup for the current mounted main reader and its actual mode", async () => {
   const { calls, setCurrent, setAgent } = mount(async () => ({ state: { phase: "setup", sessionID } }))
   expect(button("open")?.textContent).toContain("Computer use")
@@ -178,7 +230,7 @@ test("requires a window and uses the current RedMind role without an independent
   await click("use")
   expect(button("start")?.disabled).toBe(true)
   expect(document.querySelector("dialog input:checked")).toBeNull()
-  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.7")
+  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.8")
   expect(document.querySelector("dialog")?.textContent).toContain(
     "names of visible controls may be sent to the selected model",
   )
@@ -431,7 +483,11 @@ for (const [agent, mode] of [
     await select("window", "a")
     const dialog = document.querySelector("dialog")!.textContent!
     expect(dialog.includes("50")).toBe(mode !== "plan")
-    expect(dialog.includes("double-click, right-click and text selection needs your approval")).toBe(mode !== "plan")
+    expect(dialog.includes("the same identified Edit field for this turn")).toBe(mode !== "plan")
+    expect(dialog.includes("pause, switch modes or start a new turn")).toBe(mode !== "plan")
+    expect(dialog.includes("Sensitive actions, Enter, text selection, double-clicks and right-clicks")).toBe(
+      mode !== "plan",
+    )
     if (mode === "plan") expect(dialog).toContain("visible controls only. No actions.")
     await click("start")
     expect(calls.at(-1)).toEqual({ type: "start", sessionID, windowID: "a", mode })

@@ -2,6 +2,39 @@ import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
+test.describe("quota reset times", () => {
+  test.use({ timezoneId: "Asia/Shanghai" })
+  test("the capsule shows local dates even for a short window crossing midnight", async ({ page }, info) => {
+    await page.setViewportSize({ width: 1486, height: 900 })
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+    await page.addInitScript(() => {
+      localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
+    })
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    await page.route((url) => url.pathname === "/provider/quota", (route) =>
+      route.fulfill({
+        json: [{
+          providerID: "opencode-go",
+          planType: "OpenCode Go",
+          capturedAt: Date.UTC(2026, 11, 16, 15),
+          primary: { usedPercent: 4, windowMinutes: 300, resetAt: Date.UTC(2026, 11, 16, 16, 5) / 1000 },
+          secondary: { usedPercent: 76, windowMinutes: 10080, resetAt: Date.UTC(2026, 11, 20, 10, 30) / 1000 },
+          monthly: { usedPercent: 40, windowMinutes: 0, resetAt: Date.UTC(2026, 11, 31, 16) / 1000 },
+        }],
+      }),
+    )
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    const panel = page.locator('[data-slot="capsules-panel"]')
+    await expect(panel.locator('[data-slot="quota-peak"]')).toHaveText("76%")
+    await panel.locator("summary").filter({ hasText: "套餐额度" }).click()
+    await expect(panel.locator(".reader-quota-window time")).toHaveText([
+      "12月17日 00:05 重置", "12月20日 18:30 重置", "1月1日 00:00 重置",
+    ])
+    if (process.env.REDCODE_E2E_CAPTURE_CONTEXT === "1")
+      await panel.screenshot({ path: info.outputPath("quota.png"), animations: "disabled" })
+  })
+})
+
 test("the context capsule copies the exact session ID and loads the actual context breakdown only on demand", async ({ page, context }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
   await page.setViewportSize({ width: 1920, height: 1080 })

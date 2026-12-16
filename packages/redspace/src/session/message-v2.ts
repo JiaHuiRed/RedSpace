@@ -1179,6 +1179,10 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           })
         if (part.type === "tool") {
           toolNames.add(part.tool)
+          // Keep the protocol's tool-call/result pair, not a substitute set of executable arguments.
+          const typing = ComputerPrivacy.isTyping(part.tool)
+          const input = typing ? {} : part.state.input
+          const explain = (text: string) => (typing ? `${ComputerPrivacy.hiddenArguments}\n${text}` : text)
           if (part.state.status === "completed") {
             // 260923 Red 模型侧硬预算：工具结果在**落地那一刻**已经过 tool/truncate.ts
             // 的 result() 闸门，这里是历史消息的第二道 —— 覆盖本次改动之前落库的结果，
@@ -1202,7 +1206,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               model,
               { notice: BUDGET_NOTICE },
             )
-            const outputText = fitted.truncated ? `${fitted.text}${BUDGET_NOTICE}` : fitted.text
+            const outputText = explain(fitted.truncated ? `${fitted.text}${BUDGET_NOTICE}` : fitted.text)
             const attachments = fitted.attachments
 
             // For providers that don't support media in tool results, extract media files
@@ -1229,7 +1233,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               type: ("tool-" + part.tool) as `tool-${string}`,
               state: "output-available",
               toolCallId: part.callID,
-              input: part.state.input,
+              input,
               output,
               ...(part.metadata?.providerExecuted ? { providerExecuted: true } : {}),
               ...(differentModel ? {} : { callProviderMetadata: providerMeta(part.metadata) }),
@@ -1242,7 +1246,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
                 type: ("tool-" + part.tool) as `tool-${string}`,
                 state: "output-available",
                 toolCallId: part.callID,
-                input: part.state.input,
+                input,
                 output,
                 ...(part.metadata?.providerExecuted ? { providerExecuted: true } : {}),
                 ...(differentModel ? {} : { callProviderMetadata: providerMeta(part.metadata) }),
@@ -1252,8 +1256,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
                 type: ("tool-" + part.tool) as `tool-${string}`,
                 state: "output-error",
                 toolCallId: part.callID,
-                input: part.state.input,
-                errorText: part.state.error,
+                input,
+                errorText: explain(part.state.error),
                 ...(part.metadata?.providerExecuted ? { providerExecuted: true } : {}),
                 ...(differentModel ? {} : { callProviderMetadata: providerMeta(part.metadata) }),
               })
@@ -1266,8 +1270,8 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               type: ("tool-" + part.tool) as `tool-${string}`,
               state: "output-error",
               toolCallId: part.callID,
-              input: part.state.input,
-              errorText: "[Tool execution was interrupted]",
+              input,
+              errorText: explain(typing ? ComputerPrivacy.typingError : "[Tool execution was interrupted]"),
               ...(part.metadata?.providerExecuted ? { providerExecuted: true } : {}),
               ...(differentModel ? {} : { callProviderMetadata: providerMeta(part.metadata) }),
             })

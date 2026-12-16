@@ -118,21 +118,25 @@ export function approval(
   if (action.kind === "scroll" && !evidence.scrollID) return "deny"
   const name = evidence.name.normalize("NFKC").trim()
   if ([title, purpose, name].some((value) => sensitive.test(value.normalize("NFKC")))) return "ask"
+  // Only an identified edit field can be offered for this turn. Reclassify
+  // every operation before looking at a previous answer, including its text.
+  const edit = role === "Edit" && evidence.id ? "ask-edit" : "ask"
   switch (action.kind) {
     case "scroll":
       return "allow"
     case "click":
       if (["TabItem", "Button", "Hyperlink", "MenuItem"].includes(role) && navigation.test(name)) return "allow"
       if (mode === "auto" && ["CheckBox", "RadioButton"].includes(role) && localSettings.test(name)) return "allow"
-      return "ask"
+      return edit
     case "type":
-      return mode === "auto" && role === "Edit" && fields.test(name) && !sensitive.test(action.text.normalize("NFKC"))
-        ? "allow"
-        : "ask"
+      if (sensitive.test(action.text.normalize("NFKC"))) return "ask"
+      return mode === "auto" && role === "Edit" && fields.test(name) ? "allow" : edit
     case "key":
       // Enter can activate the window's default button, even while an edit box has focus.
-      if (mode !== "auto" || action.key === "Enter") return "ask"
-      return (role === "Edit" && fields.test(name)) || (role === "TabItem" && navigation.test(name)) ? "allow" : "ask"
+      if (action.key === "Enter") return "ask"
+      if (mode === "auto" && ((role === "Edit" && fields.test(name)) || (role === "TabItem" && navigation.test(name))))
+        return "allow"
+      return ["ArrowLeft", "ArrowRight", "Home", "End"].includes(action.key) ? edit : "ask"
   }
 }
 

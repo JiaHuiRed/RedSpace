@@ -46,6 +46,14 @@ import { readerContextSamples } from "./reader-context-trend"
 import "./reader-insights.css"
 import "./reader-context-weather.css"
 
+const quotaResetFormat = new Intl.DateTimeFormat(guiV2Locale, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+})
+
 /**
  * 这两个组件只消费 reader 已经拿到的窗口与 SDK，不读 V1 全局 store，也不另开 SSE。
  *
@@ -1146,6 +1154,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
               {(entry) => {
                 const percent = () =>
                   typeof entry.window.usedPercent === "number" ? entry.window.usedPercent : 0
+                const reset = new Date(Number(entry.window.resetAt) * 1000)
                 return (
                   <div class="reader-quota-window">
                     <span>{readerText(`quota.${entry.key}` as ReaderInsightsKey)}</span>
@@ -1157,6 +1166,11 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
                             typeof entry.window.windowMinutes === "number" ? entry.window.windowMinutes : 0,
                           )}`}
                     </span>
+                    <Show when={reset.getTime() > 0}>
+                      <time dateTime={reset.toISOString()}>
+                        {readerText("quota.reset", { when: quotaResetFormat.format(reset) })}
+                      </time>
+                    </Show>
                   </div>
                 )
               }}

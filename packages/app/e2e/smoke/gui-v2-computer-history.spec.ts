@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import type { ComputerBridge } from "@redcode-ai/core/computer-use"
+import type { ComputerBridge, ComputerPrompt } from "@redcode-ai/core/computer-use"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -65,7 +65,6 @@ test("desktop consent explains visible controls and actions that always need app
       showPrompt: (prompt: unknown) => promptListener?.(prompt),
       dismissPrompt: () => promptListener?.(undefined),
     })
-    Object.assign(window, { computerUse, commands })
   }, !!zh)
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   await page.route("**/verify-v2-host.html", (route) =>
@@ -85,14 +84,21 @@ test("desktop consent explains visible controls and actions that always need app
   expect(await calls()).toEqual([])
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("entry.png") })
   await entry.click()
-  await expect(dialog).toContainText(zh ? "实验功能 · 0.7" : "Experimental · 0.7")
+  await expect(dialog).toContainText(zh ? "实验功能 · 0.8" : "Experimental · 0.8")
   await expect(dialog).toContainText(
     zh
       ? "可见控件的名称可能发送给所选模型并保存在会话历史中"
       : "names of visible controls may be sent to the selected model and saved in chat history",
   )
   await expect(dialog).toContainText(
-    zh ? "双击、右键单击和选择文本都需要逐次确认" : "double-click, right-click and text selection needs your approval",
+    zh
+      ? "敏感操作、Enter、选择文本、双击和右键单击仍需逐次确认"
+      : "Sensitive actions, Enter, text selection, double-clicks and right-clicks still need individual approval",
+  )
+  await expect(dialog).toContainText(
+    zh
+      ? "暂停、切换模式或开始新的用户轮次后，此许可失效"
+      : "This permission ends when you pause, switch modes or start a new turn",
   )
   const start = dialog.locator('[data-action="computer-start"]')
   await expect(start).toBeDisabled()
@@ -118,6 +124,70 @@ test("desktop consent explains visible controls and actions that always need app
   await start.click()
   await expect(dialog).toBeHidden()
   await expect(entry).toBeHidden()
+
+  const showPrompt = (value: ComputerPrompt) =>
+    page.evaluate((prompt) => {
+      ;(window as Window & { showPrompt: (prompt: ComputerPrompt) => void }).showPrompt(prompt)
+    }, value)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await showPrompt({
+    id: 1,
+    message:
+      "允许一次后台操作？\n窗口　Notes\n控件　Button 发送\n左键单击　(745, 961) / 1488 × 806\n模型说明　点击发送按钮",
+    options: ["仅允许这一次", "拒绝"],
+  })
+  const prompt = page.locator(".computer-prompt-dialog")
+  await expect(prompt).toBeVisible()
+  await expect(prompt).toContainText(zh ? "需要授权" : "Approval required")
+  await expect(prompt).toContainText("允许一次后台操作？")
+  await expect(prompt).toContainText("点击发送按钮")
+  const option = prompt.locator('[data-action="computer-prompt-option"]')
+  await expect(option).toHaveText(["拒绝", "仅允许这一次"])
+  await expect(option.first()).toBeFocused()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("prompt.png") })
+  await page.keyboard.press("Escape")
+  await expect(prompt).toBeHidden()
+
+  const firstLine =
+    "本轮允许此输入框：后续普通单击、输入和左右移动光标（含 Home / End）不再询问。敏感操作和回车仍需确认。暂停即撤销。"
+  const editPrompt = (id: number) =>
+    showPrompt({
+      id,
+      message: `${firstLine}\n窗口　Notes\n控件　Edit 研究笔记\n左键单击　(740, 410) / 1488 × 806\n模型说明　将光标放进笔记输入框`,
+      options: ["仅允许这一次", "拒绝", "本轮允许此输入框"],
+    })
+  await editPrompt(2)
+  await expect(prompt.locator(".computer-prompt-question")).toHaveText(firstLine)
+  await expect(option).toHaveText(["拒绝", "仅允许这一次", "本轮允许此输入框"])
+  await expect(option.first()).toBeFocused()
+  await expect(option.nth(1)).toHaveAttribute("data-tone", "primary")
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("edit-prompt.png") })
+  await page.setViewportSize({ width: 320, height: 540 })
+  expect(await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  for (const choice of await option.all()) await expect(choice).toBeInViewport({ ratio: 1 })
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("edit-prompt-narrow.png") })
+  await page.keyboard.press("Enter")
+  await expect(prompt).toBeHidden()
+  await editPrompt(3)
+  await option.nth(2).click()
+  await expect(prompt).toBeHidden()
+  await editPrompt(4)
+  await option.nth(1).click()
+  await expect(prompt).toBeHidden()
+  expect(await page.evaluate(() => (window as Window & { promptAnswers?: unknown }).promptAnswers)).toEqual([
+    [1, null],
+    [2, 1],
+    [3, 2],
+    [4, 0],
+  ])
+
+  await showPrompt({ id: 5, message: "Allow?", options: ["Allow", "Deny"] })
+  await expect(prompt).toBeVisible()
+  await page.evaluate(() => {
+    ;(window as Window & { dismissPrompt?: () => void }).dismissPrompt?.()
+  })
+  await expect(prompt).toBeHidden()
+  await page.setViewportSize({ width: 790, height: 540 })
   await page.locator('[data-action="computer-pause"]').click()
   await page.locator('[data-action="computer-manage"]').click()
   await dialog.locator('[data-action="computer-resume"]').click()
@@ -126,40 +196,6 @@ test("desktop consent explains visible controls and actions that always need app
   await dialog.locator('[data-action="computer-close"]').click()
   await expect(entry).toBeVisible()
   expect(await calls()).toEqual(["apps", "windows", "close", "apps", "windows", "start", "pause", "resume", "close"])
-
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await page.evaluate(() => {
-    const host = window as Window & { showPrompt?: (prompt: unknown) => void }
-    host.showPrompt?.({
-      id: 1,
-      message:
-        "允许一次后台操作？\n窗口　Notes\n控件　Button 发送\n左键单击　(745, 961) / 1488 × 806\n模型说明　点击发送按钮",
-      options: ["仅允许这一次", "拒绝"],
-    })
-  })
-  const prompt = page.locator(".computer-prompt-dialog")
-  await expect(prompt).toBeVisible()
-  await expect(prompt).toContainText(zh ? "需要授权" : "Approval required")
-  await expect(prompt).toContainText(zh ? "允许一次后台操作？" : "允许一次后台操作？")
-  await expect(prompt).toContainText(zh ? "点击发送按钮" : "点击发送按钮")
-  const option = prompt.locator('[data-action="computer-prompt-option"]')
-  await expect(option).toHaveCount(2)
-  await expect(option.first()).toHaveAttribute("data-tone", "primary")
-  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("prompt.png") })
-  await prompt.locator('[data-action="computer-prompt-cancel"]').click()
-  await expect(prompt).toBeHidden()
-  expect(await page.evaluate(() => (window as Window & { promptAnswers?: unknown }).promptAnswers)).toEqual([
-    [1, null],
-  ])
-  await page.evaluate(() => {
-    const host = window as Window & { showPrompt?: (prompt: unknown) => void; dismissPrompt?: () => void }
-    host.showPrompt?.({ id: 2, message: "Allow?", options: ["Allow", "Deny"] })
-  })
-  await expect(prompt).toBeVisible()
-  await page.evaluate(() => {
-    ;(window as Window & { dismissPrompt?: () => void }).dismissPrompt?.()
-  })
-  await expect(prompt).toBeHidden()
 })
 
 test("computer history localizes actions and hides control names, search terms and selected text", async ({

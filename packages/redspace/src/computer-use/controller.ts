@@ -62,6 +62,7 @@ type Grant = {
   target?: DesktopWindow
   watch?: WindowWatch
   observation?: Observation
+  editGrant?: { turn: string; id: string; name: string }
   observeStreak?: { turn: string; count: number }
   frames: Map<string, number>
   total: number
@@ -116,6 +117,7 @@ export function createController(
     host.publish(state)
   }
   function invalidate(g: Grant) {
+    g.editGrant = undefined
     g.observation = undefined
     g.epoch.abort()
   }
@@ -354,6 +356,7 @@ export function createController(
     if (!g || g.sessionID !== sessionID || state.phase !== "active" || !g.target || !g.driver || !state.mode) return
     // The authoritative server role can reduce access independently of renderer events.
     if (restrictComputerMode(state.mode, role) !== state.mode) changeMode(g, role)
+    if (g.editGrant?.turn !== turn) g.editGrant = undefined
     const epoch = g.epoch.signal
     const mode = state.mode
     const target = g.target
@@ -519,17 +522,37 @@ export function createController(
                 output: "Previous effect unconfirmed. Repeat blocked. Paused. Do not retry.",
               }
             }
-            if (decision === "ask") {
+            // Auto may already allow ordinary typing here. It must not consume
+            // the user's grant for the next single click in that same field.
+            const eligible =
+              decision === "ask-edit" ||
+              (decision === "allow" &&
+                evidence?.role === "Edit" &&
+                (action.kind === "type" || (action.kind === "key" && action.key !== "Tab")))
+                ? evidence
+                : undefined
+            const reuse =
+              eligible &&
+              g.editGrant?.turn === turn &&
+              g.editGrant.id === eligible.id &&
+              g.editGrant.name === eligible.name
+            if (!reuse) g.editGrant = undefined
+            let remember = false
+            if (decision !== "allow" && !reuse) {
               const control = evidence ? caption(evidence.role + " " + evidence.name) : "无法识别，请核对截图坐标"
+              const scope = eligible
+                ? "本轮允许此输入框：后续普通单击、输入和左右移动光标（含 Home / End）不再询问。敏感操作和回车仍需确认。暂停即撤销。"
+                : "允许一次后台操作？"
               const approved = await host.ask(
                 {
-                  message: `允许一次后台操作？\n窗口　${caption(target.label)}\n控件　${control}\n${describe(action)}\n模型说明　${caption(request.purpose)}`,
-                  options: ["仅允许这一次", "拒绝"],
+                  message: `${scope}\n窗口　${caption(target.label)}\n控件　${control}\n${describe(action)}\n模型说明　${caption(request.purpose)}`,
+                  options: eligible ? ["仅允许这一次", "拒绝", "本轮允许此输入框"] : ["仅允许这一次", "拒绝"],
                 },
                 signal,
               )
               current(g, signal)
-              if (approved !== 0) {
+              remember = !!eligible && approved === 2
+              if (approved !== 0 && !remember) {
                 record.approval = "denied"
                 pause("已拒绝操作")
                 return { record: complete("cancelled", "denied"), output: "Action denied. Paused. Do not retry." }
@@ -584,6 +607,20 @@ export function createController(
             )
             record.outcome = result.outcome
             record.reason = result.reason
+            if (eligible && (remember || g.editGrant)) {
+              const confirmed =
+                result.outcome !== "uncertain" && (action.kind !== "type" || result.outcome === "verified")
+              g.editGrant =
+                confirmed &&
+                after?.focused &&
+                after.enabled &&
+                !after.password &&
+                after.role === "Edit" &&
+                after.id === eligible.id &&
+                after.name === eligible.name
+                  ? { turn, id: eligible.id, name: eligible.name }
+                  : undefined
+            }
             g.unresolved = result.outcome === "unchanged" || result.outcome === "uncertain" ? digest : undefined
             const confirmOnly =
               (action.kind === "click" && action.variant !== undefined) ||
@@ -624,6 +661,7 @@ export function createController(
               .toString("utf8")
               .replace(/[\p{Cc}\p{Cf}]/gu, " ")
             if (label && label !== target.label) {
+              g.editGrant = undefined
               target.label = label
               publish({ ...state, label })
             }

@@ -2,7 +2,7 @@ import { InvalidResponseDataError } from "@ai-sdk/provider"
 import { FinishReason, LLMEvent, ProviderMetadata, ToolResultValue } from "@redcode-ai/llm"
 import { responsesIncompleteErrorMessage } from "@redcode-ai/llm/protocols/openai-responses"
 import { Effect, Schema } from "effect"
-import { type streamText } from "ai"
+import { InvalidToolInputError, type streamText } from "ai"
 import { errorMessage } from "@/util/error"
 import { ThinkTagScanner } from "./think-split"
 import { RequestEvidence } from "../request-evidence"
@@ -14,13 +14,13 @@ import { ComputerPrivacy } from "../computer-privacy"
 // 适配层把哨兵调用翻译成一句话：原工具名 + 截断后的原因 + 该怎么重发。
 export const INVALID_TOOL_CALL = "invalid"
 const MAX_UNPARSED_REASON = 300
-const unparsedCalls = new Map<string, { tool: string; reason: string }>()
+const unparsedCalls = new Map<string, { tool: string; reason: string; invalidArguments: boolean }>()
 
-export function noteUnparsedToolCall(id: string, tool: string, reason: string) {
+export function noteUnparsedToolCall(id: string, tool: string, reason: string, invalidArguments = false) {
   // 只留最近 32 条未消费的记录：tool-error 缺席时不能无限攒。
   const oldest = unparsedCalls.keys().next()
   if (unparsedCalls.size >= 32 && !oldest.done) unparsedCalls.delete(oldest.value)
-  unparsedCalls.set(id, { tool, reason: ComputerPrivacy.isTyping(tool) ? ComputerPrivacy.typingError : reason })
+  unparsedCalls.set(id, { tool, reason: ComputerPrivacy.isTyping(tool) ? "" : reason, invalidArguments })
 }
 
 export function unparsedToolCallMessage(tool: string, reason: string) {
@@ -404,8 +404,26 @@ export function toLLMEvents(
         const name =
           state.toolNames[event.toolCallId] ?? unparsed?.tool ?? ("toolName" in event ? event.toolName : "unknown")
         delete state.toolNames[event.toolCallId]
-        if (unparsed && ComputerPrivacy.isTyping(unparsed.tool)) {
-          return [LLMEvent.toolError({ id: event.toolCallId, name: unparsed.tool, message: ComputerPrivacy.typingError })]
+        const typing = unparsed?.tool ?? name
+        if (ComputerPrivacy.isTyping(typing)) {
+          const invalidArguments =
+            unparsed?.invalidArguments ||
+            event.error instanceof ComputerPrivacy.TypingArgumentsError ||
+            (state.invalidToolCallIDs.has(event.toolCallId) && InvalidToolInputError.isInstance(event.error))
+          // Never forward SDK exceptions: even their nested causes can quote the input.
+          const error = invalidArguments
+            ? new ComputerPrivacy.TypingArgumentsError()
+            : event.error instanceof ComputerPrivacy.TypingRetryBlockedError
+              ? new ComputerPrivacy.TypingRetryBlockedError()
+              : undefined
+          return [
+            LLMEvent.toolError({
+              id: event.toolCallId,
+              name: typing,
+              message: error?.message ?? ComputerPrivacy.typingError,
+              error,
+            }),
+          ]
         }
         return [
           LLMEvent.toolError({

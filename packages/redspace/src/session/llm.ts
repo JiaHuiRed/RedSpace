@@ -6,7 +6,15 @@ import { Context, Duration, Effect, Layer } from "effect"
 import * as Stream from "effect/Stream"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
-import { APICallError, streamText, wrapLanguageModel, type AssistantContent, type ModelMessage, type Tool } from "ai"
+import {
+  APICallError,
+  InvalidToolInputError,
+  streamText,
+  wrapLanguageModel,
+  type AssistantContent,
+  type ModelMessage,
+  type Tool,
+} from "ai"
 import { LLMEvent, Usage } from "@redcode-ai/llm"
 import { LLMClient, RequestExecutor, WebSocketExecutor } from "@redcode-ai/llm/route"
 import type { LLMClientService } from "@redcode-ai/llm/route"
@@ -270,7 +278,11 @@ const live: Layer.Layer<
           } catch (e: any) {
             return {
               result: "",
-              error: ComputerPrivacy.isTyping(toolName) ? ComputerPrivacy.typingError : redact(e.message ?? String(e)),
+              error: ComputerPrivacy.isTyping(toolName)
+                ? e instanceof ComputerPrivacy.TypingArgumentsError
+                  ? ComputerPrivacy.typingArgumentsError
+                  : ComputerPrivacy.typingError
+                : redact(e.message ?? String(e)),
             }
           }
         }
@@ -517,7 +529,12 @@ const live: Layer.Layer<
             }
             // 261020 Red 参数解析失败：登记原因后改投哨兵工具名（不执行），由适配层翻译成
             // 「原工具名 + 参数原因 + 该怎么重发」，见 LLMAISDK.unparsedToolCallMessage。
-            LLMAISDK.noteUnparsedToolCall(failed.toolCall.toolCallId, failed.toolCall.toolName, failed.error.message)
+            LLMAISDK.noteUnparsedToolCall(
+              failed.toolCall.toolCallId,
+              failed.toolCall.toolName,
+              failed.error.message,
+              InvalidToolInputError.isInstance(failed.error),
+            )
             return {
               ...failed.toolCall,
               input: JSON.stringify({ tool: failed.toolCall.toolName }),
