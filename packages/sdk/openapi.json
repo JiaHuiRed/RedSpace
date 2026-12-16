@@ -19414,6 +19414,9 @@
               "additionalProperties": false
             }
           },
+          "mcp": {
+            "$ref": "#/components/schemas/FlightRecorderMcpSummary"
+          },
           "coverage": {
             "type": "object",
             "properties": {
@@ -19421,6 +19424,9 @@
                 "$ref": "#/components/schemas/FlightRecorderCoverage"
               },
               "requests": {
+                "$ref": "#/components/schemas/FlightRecorderCoverage"
+              },
+              "mcp": {
                 "$ref": "#/components/schemas/FlightRecorderCoverage"
               }
             },
@@ -19520,6 +19526,36 @@
           }
         },
         "required": ["scanned", "truncated"],
+        "additionalProperties": false
+      },
+      "FlightRecorderMcpSummary": {
+        "type": "object",
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "calls": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["server", "calls"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["calls", "servers"],
         "additionalProperties": false
       },
       "FlightRecorderRequestSummary": {

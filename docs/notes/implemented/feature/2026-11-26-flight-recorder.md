@@ -103,3 +103,11 @@
 
 模型可见影响：三项功能都不改变模型请求。关联号不进入 body、header、query 或供应商字段，有出站字节对照测试；固定前缀新增 0 字节、0 token，KV cache 条件不变；容量上限只作用于本地记录表。
 
+## FR-07 MCP 调用统计
+
+全局面板的 MCP 调用区块按服务器汇总工具调用次数，与 steps/requests 两本账分开。数据只来自 `flight_scope` 的 `kind='mcp'` 行：工具执行入口在 MCP wrapper 内确认归属服务器后写一行（`name` 存服务器名，`id` 为 `sessionID:callID`，同会话同调用重放 `INSERT OR IGNORE` 只记一次；权限拒绝/hook 拦截也算一次尝试）。project/workspace/detached 与级联删除沿用既有触发器，不新增清理路径。
+
+不回填升级前的历史调用：真实库 `part` 里 263k 行 tool 分片的 data 含输出与附件，全量 `json_extract` 实测 26–43 秒，不值得在升级时扫表。统计从引入本版本后开始完整，界面说明里标注不回填。
+
+读侧作为第三账本复用 summary 窗口：当前项目/工作区作用域、`visible=1`、时间/会话过滤；每窗口仍受 `GLOBAL_SCAN_LIMIT`（5000）约束，满窗口由 `coverage.mcp`/`next` 报告，游标按账本分开。provider/model 筛选时按调用所属助手消息的模型过滤，才 join message；普通窗口只扫 `flight_scope` 索引。真实库实测：空窗口 0.04 ms；5000 行窗口不 join 约 2.4 ms，带 provider/model 过滤 join message 约 27 ms；写入一条 `INSERT OR IGNORE` 在 20.7 万行同结构临时表副本上 P50 0.22 ms、P95 0.38 ms。旧的直接读 `part.data` 方案在 RedCode 项目实测 7 天 0.5 秒、全历史 3.2 秒，因此不采用。
+

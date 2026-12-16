@@ -1,4 +1,5 @@
 import { computerNames, computerTools } from "@/computer-use/tools"
+import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
 import * as WebQaPreview from "./webqa-preview"
@@ -615,17 +616,38 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     })
   }
 
-  for (const [key, item] of Object.entries(yield* mcp.tools())) {
+  const mcpTools = yield* mcp.tools()
+  const mcpServers = Object.keys(mcpTools).length
+    ? [
+        ...new Set([
+          ...Object.keys(yield* mcp.clients()),
+          ...Object.entries(yield* mcp.status())
+            .filter(([, status]) => status.status !== "disabled")
+            .map(([name]) => name),
+        ]),
+      ]
+    : []
+  for (const [key, item] of Object.entries(mcpTools)) {
     if (computerNames.has(key)) continue
     const execute = item.execute
     if (!execute) continue
 
+    const server = MCP.toolServerName(key, mcpServers) ?? key
     const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
     const transformed = ProviderTransform.schema(input.model, schema)
     item.inputSchema = jsonSchema(transformed)
     item.execute = (args, opts) => {
       return run.promise(
         Effect.gen(function* () {
+          // 261216 Red 一次实际分发的 MCP 调用记一行；与 tool part 创建同口径，权限拒绝/hook 拦截也算尝试。
+          yield* Effect.sync(() =>
+            recordMcpCall({
+              sessionID: input.session.id,
+              messageID: input.processor.message.id,
+              callID: opts.toolCallId,
+              server,
+            }),
+          )
           // 260811 cc audit Y5：同上，MCP 路径的 args 改写同样要接住返回值
           const beforeHook = yield* plugin.trigger(
             "tool.execute.before",

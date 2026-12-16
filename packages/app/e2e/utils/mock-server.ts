@@ -114,9 +114,11 @@ const emptyGlobalSummary = {
   models: [],
   workspaces: [],
   daily: [],
+  mcp: { calls: 0, servers: [] },
   coverage: {
     steps: { scanned: 0, truncated: false },
     requests: { scanned: 0, truncated: false },
+    mcp: { scanned: 0, truncated: false },
   },
   truncated: false,
   breakdownsTruncated: false,

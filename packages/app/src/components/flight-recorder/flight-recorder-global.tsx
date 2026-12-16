@@ -1384,6 +1384,29 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
               </div>
 
               <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
+                <SectionTitle testid="flight-recorder-global-mcp-title">{t("flightRecorder.global.mcp.title")}</SectionTitle>
+                <Show
+                  when={(data().mcp?.servers.length ?? 0) > 0}
+                  fallback={<div class="text-11-regular text-text-weaker">{t("flightRecorder.global.mcp.none")}</div>}
+                >
+                  <div class="text-11-regular text-text-weaker" data-testid="flight-recorder-global-mcp-total">
+                    {t("flightRecorder.global.mcp.total", { count: format().number(data().mcp?.calls ?? 0) })}
+                  </div>
+                  <For each={data().mcp?.servers ?? []}>
+                    {(group) => (
+                      <div
+                        class="flex items-center justify-between gap-2 text-11-regular"
+                        data-testid={`flight-recorder-global-mcp-${group.server}`}
+                      >
+                        <span class="truncate text-text-strong">{group.server}</span>
+                        <span class="text-text-weak">{format().number(group.calls)}</span>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </div>
+
+              <div class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
                 <SectionTitle testid="flight-recorder-global-models-title">{t("flightRecorder.global.groups.models")}</SectionTitle>
                 <Show
                   when={data().models.length > 0}
@@ -1446,6 +1469,7 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                 <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.hitRate")}</div>
                 <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.stepsCost")}</div>
                 <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.requests")}</div>
+                <div class="text-11-regular text-text-weaker">{t("flightRecorder.global.note.mcp")}</div>
 
                 <div data-testid="flight-recorder-global-window" class="flex flex-col gap-1 rounded-md border border-border-base px-3 py-2">
                   <SectionTitle>{t("flightRecorder.global.window.title")}</SectionTitle>
@@ -1461,6 +1485,16 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
                     format={format()}
                     t={t}
                   />
+                  <Show when={data().coverage.mcp}>
+                    {(coverage) => (
+                      <CoverageLine
+                        label={t("flightRecorder.global.mcp.title")}
+                        coverage={coverage()}
+                        format={format()}
+                        t={t}
+                      />
+                    )}
+                  </Show>
                   <Show when={!props.inspectorLabels && (data().truncated || data().next)}>
                     <div class="text-11-regular" style={{ color: "var(--syntax-warning)" }}>
                       {t("flightRecorder.global.window.truncated")}

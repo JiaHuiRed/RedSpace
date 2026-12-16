@@ -1,0 +1,1 @@
+ALTER TABLE `flight_scope` ADD `name` text;

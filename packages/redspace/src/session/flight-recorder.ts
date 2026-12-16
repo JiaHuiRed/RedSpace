@@ -132,6 +132,17 @@ export const RequestSummary = Schema.Struct({
 }).annotate({ identifier: "FlightRecorderRequestSummary" })
 export type RequestSummary = typeof RequestSummary.Type
 
+export const McpSummary = Schema.Struct({
+  calls: Schema.Int,
+  servers: Schema.Array(
+    Schema.Struct({
+      server: Schema.String,
+      calls: Schema.Int,
+    }),
+  ),
+}).annotate({ identifier: "FlightRecorderMcpSummary" })
+export type McpSummary = typeof McpSummary.Type
+
 export const Coverage = Schema.Struct({
   /** 本作用域命中行里最旧 / 最新的时间；truncated 时 from 之外是未知，不是历史起点。 */
   from: Schema.optional(Schema.Finite),
@@ -175,7 +186,9 @@ export const GlobalSummary = Schema.Struct({
       requests: RequestSummary,
     }),
   ),
-  coverage: Schema.Struct({ steps: Coverage, requests: Coverage }),
+  /** MCP 工具调用次数，按服务器汇总；不回填引入统计前的历史调用。旧 fixture 可以不带，服务端响应始终有值。 */
+  mcp: Schema.optional(McpSummary),
+  coverage: Schema.Struct({ steps: Coverage, requests: Coverage, mcp: Schema.optional(Coverage) }),
   /** 扫描预算用尽：更旧的行没有检查，统计只覆盖当前窗口。 */
   truncated: Schema.Boolean,
   /** 有窗口用满时出现；按账本续查（只包含未扫完的账本）。统计是窗口局部值。 */
@@ -398,6 +411,7 @@ const SummaryCursor = Schema.fromJsonString(
     ...CursorIdentity,
     steps: Schema.optional(ScanCursor),
     requests: Schema.optional(ScanCursor),
+    mcp: Schema.optional(ScanCursor),
   }),
 )
 const decodeSummary = Schema.decodeUnknownOption(SummaryCursor)
@@ -487,7 +501,7 @@ type StepSQLRow = {
 // 261126 Red FR-04 作用域索引：窗口只从 flight_scope 取当前 project/workspace 的可见行。
 // 其他项目/工作区的行既不进入 LIMIT，也不进入 cursor/coverage/scanned；provider/model/
 // session 这些收窄筛选在窗口内完成，不会反向扩大授权范围。
-function scopeConditions(scope: GlobalScope, filters: GlobalFilters, kind: "step" | "request") {
+function scopeConditions(scope: GlobalScope, filters: GlobalFilters, kind: "step" | "request" | "mcp") {
   const conditions = [sql`sc.project_id = ${scope.projectID}`, sql`sc.kind = ${kind}`, sql`sc.visible = 1`]
   if (scope.workspaceID !== undefined) conditions.push(sql`sc.workspace_id = ${scope.workspaceID}`)
   if (filters.workspaceID !== undefined && filters.workspaceID !== scope.workspaceID) {
@@ -655,6 +669,71 @@ function scanRequests(
       ...(data.diagnostics === undefined ? {} : { diagnostics: data.diagnostics }),
     }
   })
+}
+
+type McpSQLRow = {
+  id: string
+  time: number
+  name: string | null
+  provider_id?: string
+  model_id?: string
+}
+
+type McpRow = {
+  id: string
+  time: number
+  name: string | null
+  providerID: string
+  modelID: string
+}
+
+// 261216 Red MCP 统计只读 flight_scope 的 kind='mcp' 行（name = 写入时记下的服务器名），
+// 不读 part 的大 data 列；每账本仍受 GLOBAL_SCAN_LIMIT 约束，结果是窗口局部值。
+// 只有筛 provider/model 时才 join message（约 27ms/5000 行）；普通窗口只扫索引约 2.4ms/5000 行。
+// detached 已由 sc.visible=1（message 触发器维护）排除，不重复读 message.data。
+function scanMcp(
+  scope: GlobalScope,
+  filters: GlobalFilters,
+  cursor: ScanCursor | undefined,
+  budget: number,
+): McpRow[] {
+  const conditions = scopeConditions(scope, filters, "mcp")
+  if (cursor !== undefined) conditions.push(sql`(sc.time_created, sc.id) < (${cursor.time}, ${cursor.id})`)
+  const needsModel = filters.providerID !== undefined || filters.modelID !== undefined
+  const rows = needsModel
+    ? Database.use((db) =>
+        db.all<McpSQLRow>(sql`
+          with window_rows as materialized (
+            select sc.id as id, sc.message_id as message_id, sc.time_created as time, sc.name as name
+            from flight_scope sc
+            where ${sql.join(conditions, sql` and `)}
+            order by sc.time_created desc, sc.id desc
+            limit ${budget}
+          )
+          select w.id as id, w.time as time, w.name as name,
+                 coalesce(substr(json_extract(m.data, '$.providerID'), 1, 256), '') as provider_id,
+                 coalesce(substr(json_extract(m.data, '$.modelID'), 1, 256), '') as model_id
+          from window_rows w
+          join message m on m.id = w.message_id
+          order by w.time desc, w.id desc
+        `),
+      )
+    : Database.use((db) =>
+        db.all<McpSQLRow>(sql`
+          select sc.id as id, sc.time_created as time, sc.name as name
+          from flight_scope sc
+          where ${sql.join(conditions, sql` and `)}
+          order by sc.time_created desc, sc.id desc
+          limit ${budget}
+        `),
+      )
+  return rows.map((row) => ({
+    id: row.id,
+    time: row.time,
+    name: row.name,
+    providerID: row.provider_id ?? "",
+    modelID: row.model_id ?? "",
+  }))
 }
 
 const inScope = (row: WindowRow, scope: GlobalScope, filters: GlobalFilters) =>
@@ -1042,16 +1121,25 @@ const scanBoundary = (rows: { time: number; id: string }[]): ScanCursor | undefi
 export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before?: string): GlobalSummary | undefined {
   const cursor = before === undefined ? undefined : Option.getOrUndefined(decodeSummary(before))
   if (before !== undefined && (!cursor || !sameCursorScope(cursor, scope, filters))) return
-  if (cursor !== undefined && cursor.steps === undefined && cursor.requests === undefined) return
+  if (cursor !== undefined && cursor.steps === undefined && cursor.requests === undefined && cursor.mcp === undefined) return
   // 续查时只扫 next 里带上的账本；没带的账本本次不扫（空统计 + scanned=0）。
   const scanStepLedger = cursor === undefined || cursor.steps !== undefined
   const scanRequestLedger = cursor === undefined || cursor.requests !== undefined
+  const scanMcpLedger = cursor === undefined || cursor.mcp !== undefined
   const stepScan = scanStepLedger ? scanSteps(scope, filters, cursor?.steps, GLOBAL_SCAN_LIMIT) : []
   const requestScan = scanRequestLedger ? scanRequests(scope, filters, cursor?.requests, GLOBAL_SCAN_LIMIT) : []
+  const mcpScan = scanMcpLedger ? scanMcp(scope, filters, cursor?.mcp, GLOBAL_SCAN_LIMIT) : []
   const stepFull = stepScan.length === GLOBAL_SCAN_LIMIT
   const requestFull = requestScan.length === GLOBAL_SCAN_LIMIT
+  const mcpFull = mcpScan.length === GLOBAL_SCAN_LIMIT
   const stepRows = stepScan.filter((row) => inScope(row, scope, filters))
   const requestRows = requestScan.filter((row) => inScope(row, scope, filters))
+  const mcpRows = mcpScan.filter(
+    (row): row is McpRow & { name: string } =>
+      row.name !== null &&
+      (filters.providerID === undefined || row.providerID === filters.providerID) &&
+      (filters.modelID === undefined || row.modelID === filters.modelID),
+  )
 
   const steps = emptySteps()
   const requests = emptyRequests()
@@ -1080,6 +1168,12 @@ export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before
     addRequest(bucketOf(requestWorkspaces, row.workspaceID, emptyRequests), row)
     addRequest(bucketOf(requestDays, localDay(row.time), emptyRequests), row)
   }
+
+  const mcpCounts = new Map<string, number>()
+  for (const row of mcpRows) mcpCounts.set(row.name, (mcpCounts.get(row.name) ?? 0) + 1)
+  const mcpServers = [...mcpCounts.entries()]
+    .map(([server, calls]) => ({ server, calls }))
+    .sort((a, b) => b.calls - a.calls || a.server.localeCompare(b.server))
 
   const models = [...new Set([...stepModels.keys(), ...requestModels.keys()])]
     .map((key) => {
@@ -1116,8 +1210,9 @@ export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before
   const retention = retentionStats().limits
   const nextSteps = stepFull ? scanBoundary(stepScan) : undefined
   const nextRequests = requestFull ? scanBoundary(requestScan) : undefined
+  const nextMcp = mcpFull ? scanBoundary(mcpScan) : undefined
   const next =
-    nextSteps === undefined && nextRequests === undefined
+    nextSteps === undefined && nextRequests === undefined && nextMcp === undefined
       ? undefined
       : encodeSummary({
           projectID: scope.projectID,
@@ -1130,6 +1225,7 @@ export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before
           workspaceFilter: filters.workspaceID,
           ...(nextSteps === undefined ? {} : { steps: nextSteps }),
           ...(nextRequests === undefined ? {} : { requests: nextRequests }),
+          ...(nextMcp === undefined ? {} : { mcp: nextMcp }),
         })
 
   return {
@@ -1144,15 +1240,21 @@ export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before
     models: models.slice(0, MAX_GROUPS),
     workspaces: workspaces.slice(0, MAX_GROUPS),
     daily: daily.slice(-MAX_TREND_DAYS),
+    mcp: { calls: mcpRows.length, servers: mcpServers.slice(0, MAX_GROUPS) },
     coverage: {
       steps: scanStepLedger ? coverageOf(stepScan.length, stepFull, stepRows) : { scanned: 0, truncated: false },
       requests: scanRequestLedger
         ? coverageOf(requestScan.length, requestFull, requestRows)
         : { scanned: 0, truncated: false },
+      mcp: scanMcpLedger ? coverageOf(mcpScan.length, mcpFull, mcpRows) : { scanned: 0, truncated: false },
     },
-    truncated: stepFull || requestFull,
+    truncated: stepFull || requestFull || mcpFull,
     ...(next === undefined ? {} : { next }),
-    breakdownsTruncated: models.length > MAX_GROUPS || workspaces.length > MAX_GROUPS || daily.length > MAX_TREND_DAYS,
+    breakdownsTruncated:
+      models.length > MAX_GROUPS ||
+      workspaces.length > MAX_GROUPS ||
+      mcpServers.length > MAX_GROUPS ||
+      daily.length > MAX_TREND_DAYS,
     limits: { scan: GLOBAL_SCAN_LIMIT, pageScan: PAGE_SCAN_LIMIT, groups: MAX_GROUPS, trendDays: MAX_TREND_DAYS },
     retention: {
       requestsPerSession: retention.requestsPerSession,

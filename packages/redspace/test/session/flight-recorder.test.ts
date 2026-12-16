@@ -9,6 +9,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { ProjectID } from "@/project/schema"
 import { Database } from "@/storage/db"
 import * as Flight from "@/session/flight-recorder"
+import * as FlightMcp from "@/session/flight-mcp"
 import * as FlightRequestWriter from "@/session/flight-request-writer"
 import { FlightRequestTable } from "@/session/flight-request.sql"
 import type { RequestData } from "@/session/flight-recording"
@@ -101,10 +102,38 @@ function steps(rows: { session: SessionID; message: MessageID; time: number; dat
   })
 }
 
+function mcpCalls(
+  rows: {
+    id: string
+    session: SessionID
+    message: MessageID
+    projectID: string
+    workspaceID: string | null
+    time: number
+    server: string
+    visible?: number
+  }[],
+) {
+  Database.use((db) => {
+    for (let index = 0; index < rows.length; index += 200) {
+      const chunk = rows.slice(index, index + 200)
+      db.run(sql`insert or ignore into flight_scope
+        (kind, id, message_id, session_id, project_id, workspace_id, time_created, visible, name)
+        values ${sql.join(
+          chunk.map(
+            (row) =>
+              sql`('mcp', ${row.id}, ${row.message}, ${row.session}, ${row.projectID}, ${row.workspaceID}, ${row.time}, ${row.visible ?? 1}, ${row.server})`,
+          ),
+          sql`, `,
+        )}`)
+    }
+  })
+}
+
 // 261126 Red 全局聚合必须只按实例项目作用域读。这里直接种一个别的项目，证明查询不会
 // 跨项目扫出内容，也方便验证同一形状的数据在目标项目里仍然可见。
-function foreignProjectStep(time: number) {
-  const projectID = ProjectID.make("other-project-global")
+function foreignProjectStep(time: number, key = "other-project-global") {
+  const projectID = ProjectID.make(key)
   const sessionID = SessionID.descending()
   const messageID = MessageID.ascending()
   Database.use((db) =>
@@ -490,6 +519,77 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   }),
 )
 
+it.instance("mcp summary counts recorded server calls by scope, model, window and ignores repeats", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const instance = yield* InstanceState.context
+    const main = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: main.id })
+    const workspaceID = WorkspaceID.make("wrk_flight_mcp")
+    const workspace = yield* sessions.create({ workspaceID })
+    const mainMessage = message(main.id, { providerID: "p-main", modelID: "m-one" })
+    const childMessage = message(child.id, { providerID: "p-child", modelID: "m-one" })
+    const workspaceMessage = message(workspace.id, { providerID: "p-ws", modelID: "m-two" })
+    const detached = message(main.id, { detached: 1, providerID: "p-main", modelID: "m-one" })
+    const foreign = foreignProjectStep(20, "other-project-mcp")
+
+    FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c1", server: "webqa" }, 10)
+    FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c2", server: "webqa" }, 11)
+    FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c3", server: "fff" }, 12)
+    // 同会话同 callID 重放只记一次。
+    FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c1", server: "webqa" }, 13)
+    FlightMcp.recordMcpCall({ sessionID: child.id, messageID: childMessage, callID: "c4", server: "fff" }, 14)
+    FlightMcp.recordMcpCall({ sessionID: child.id, messageID: childMessage, callID: "c5", server: "fff" }, 15)
+    FlightMcp.recordMcpCall({ sessionID: workspace.id, messageID: workspaceMessage, callID: "c6", server: "jcodemunch" }, 16)
+    FlightMcp.recordMcpCall({ sessionID: main.id, messageID: detached, callID: "c7", server: "webqa" }, 17)
+    FlightMcp.recordMcpCall({ sessionID: foreign.sessionID, messageID: foreign.messageID, callID: "c8", server: "webqa" }, 18)
+
+    const all = Flight.overview({ projectID: instance.project.id })!
+    expect(all.mcp).toEqual({
+      calls: 6,
+      servers: [
+        { server: "fff", calls: 3 },
+        { server: "webqa", calls: 2 },
+        { server: "jcodemunch", calls: 1 },
+      ],
+    })
+    // 只在可见窗口内计数：detached（visible=0）与其他项目的行不进入扫描。
+    expect(all.coverage.mcp).toEqual({ from: 10, to: 16, scanned: 6, truncated: false })
+
+    const childOnly = Flight.overview({ projectID: instance.project.id }, { sessionID: child.id })!
+    expect(childOnly.mcp).toEqual({ calls: 2, servers: [{ server: "fff", calls: 2 }] })
+
+    const workspaceOnly = Flight.overview({ projectID: instance.project.id }, { workspaceID })!
+    expect(workspaceOnly.mcp).toEqual({ calls: 1, servers: [{ server: "jcodemunch", calls: 1 }] })
+
+    // from 闭、to 开：11..15 共 4 条。
+    const ranged = Flight.overview({ projectID: instance.project.id }, { from: 11, to: 16 })!
+    expect(ranged.mcp).toEqual({
+      calls: 4,
+      servers: [
+        { server: "fff", calls: 3 },
+        { server: "webqa", calls: 1 },
+      ],
+    })
+
+    // provider/model 取工具调用所属助手消息的模型；scanned 仍是过滤前的窗口行数。
+    const providerOnly = Flight.overview({ projectID: instance.project.id }, { providerID: "p-main" })!
+    expect(providerOnly.mcp).toEqual({
+      calls: 3,
+      servers: [
+        { server: "webqa", calls: 2 },
+        { server: "fff", calls: 1 },
+      ],
+    })
+    expect(providerOnly.coverage.mcp?.scanned).toBe(6)
+    const modelOnly = Flight.overview({ projectID: instance.project.id }, { modelID: "m-two" })!
+    expect(modelOnly.mcp).toEqual({ calls: 1, servers: [{ server: "jcodemunch", calls: 1 }] })
+
+    const foreignOnly = Flight.overview({ projectID: foreign.projectID })!
+    expect(foreignOnly.mcp).toEqual({ calls: 1, servers: [{ server: "webqa", calls: 1 }] })
+  }),
+)
+
 it.instance("global cache stats keep explicit zero apart from missing usage", () =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service
@@ -632,6 +732,17 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
         }
       }),
     )
+    mcpCalls(
+      Array.from({ length: scan + 5 }, (_, index) => ({
+        id: `trunc_mcp_${String(index).padStart(4, "0")}`,
+        session: workers[0]!.id,
+        message: m,
+        projectID: instance.project.id,
+        workspaceID: null,
+        time: 5000,
+        server: index % 2 === 0 ? "webqa" : "fff",
+      })),
+    )
     const cap = 55
     requests([
       ...Array.from({ length: cap }, (_, index) => ({
@@ -657,11 +768,13 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
     const all = Flight.overview({ projectID: instance.project.id })!
     expect(all.steps.samples).toBe(scan)
     expect(all.requests.samples).toBe(scan)
+    expect(all.mcp?.calls).toBe(scan)
     expect(all.steps.sessions).toEqual({ main: 4, sub: 0 })
     expect(all.requests.sessions).toEqual({ main: 4, sub: 0 })
     expect(all.truncated).toBe(true)
     expect(all.coverage.steps).toMatchObject({ scanned: scan, truncated: true })
     expect(all.coverage.requests).toMatchObject({ scanned: scan, truncated: true })
+    expect(all.coverage.mcp).toMatchObject({ scanned: scan, truncated: true })
     expect(all.breakdownsTruncated).toBe(true)
     expect(all.models).toHaveLength(Flight.MAX_GROUPS)
     expect(all.daily).toHaveLength(1)
@@ -677,6 +790,7 @@ it.instance("global scans are bounded, report truncation, and let filtered pages
     const summaryMore = Flight.overview({ projectID: instance.project.id }, {}, all.next)!
     expect(summaryMore.steps.samples).toBe(5)
     expect(summaryMore.requests.samples).toBe(61)
+    expect(summaryMore.mcp?.calls).toBe(5)
     expect(summaryMore.truncated).toBe(false)
     expect(summaryMore.next).toBeUndefined()
 
