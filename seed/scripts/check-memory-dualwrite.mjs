@@ -19,7 +19,7 @@ if (!existsSync(MEMORY_PATH)) {
 }
 if (!existsSync(DB_PATH)) {
   console.log(`(未找到 ${DB_PATH}——记忆库未初始化，跳过核对；初始化后 hook 自动恢复监督)`)
-  process.exit(0)
+  process.exit(process.argv.includes('--strict') ? 1 : 0)
 }
 
 // ── 解析 MEMORY.md 的全局编号索引行：抓所有 "#数字" 后跟空格/行尾的模式 ──

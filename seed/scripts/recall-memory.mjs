@@ -11,32 +11,16 @@
 // 决策记录：docs/notes/implemented/bug-fix/2026-09-15-recall-token-packing.md
 // 决策记录：docs/notes/implemented/bug-fix/2026-09-10-recall-supermemory-db.md
 import { homedir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { join } from "node:path"
 import * as fs from "node:fs"
+
+import { workspaceScope } from "./memory-scope.mjs"
 
 const DB_PATH = process.env.REDCODE_MEMORY_DB || join(homedir(), ".redcode", "supermemory.db")
 const LIMIT = Number(process.env.RECALL_LIMIT) || 5
 const MAX_TOKENS = Number(process.env.RECALL_MAX_TOKENS) || 1125
 const MAX_QUERIES = 24 // 与 memory-recall.js 同上限：查询词再多只是票数噪声
 const isBun = typeof globalThis.Bun !== "undefined"
-
-// 260907 Red 项目记忆只对所属工作区可见（同 memory-recall.js）：linked worktree 的 basename
-// 是临时分支名，需沿 .git 指针回到主 worktree 名称。
-function projectFromWorktree(worktree) {
-  if (!worktree) return ""
-  const fallback = basename(worktree)
-  try {
-    const dotGit = join(worktree, ".git")
-    if (!fs.statSync(dotGit).isFile()) return fallback
-    const target = fs.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)\s*$/m)?.[1]
-    if (!target) return fallback
-    const gitdir = resolve(worktree, target)
-    if (basename(dirname(gitdir)).toLowerCase() !== "worktrees") return fallback
-    return basename(dirname(dirname(dirname(gitdir)))) || fallback
-  } catch {
-    return fallback
-  }
-}
 
 let db = null
 async function getDb() {
@@ -74,33 +58,18 @@ function extractQueries(sentence) {
   return [...new Set(queries)]
 }
 
-// project 为空串 = 搜全库（--all，或 cwd 推断不出项目名）
-function scopeSql(project, fts) {
+// Unknown workspaces see global only. A full scan is an explicit operator choice.
+function select(d, scope, fts, term, limit) {
+  const filter = scope.all ? "" : " AND (m.project = 'global' COLLATE NOCASE OR m.project = ?)"
   const from = fts
     ? "FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ?"
     : "FROM memories m WHERE m.content LIKE ?"
-  // 260913 Red 子串分支没有 join FTS 表，引用 bm25(memories_fts) 会直接报错；此分支按编号降序当新的优先。
-  const order = fts ? " ORDER BY bm25(memories_fts), m.id DESC" : " ORDER BY m.id DESC"
-  if (!project) return `SELECT m.id, m.content, m.project ${from}${order} LIMIT ?`
-  return (
-    `SELECT m.id, m.content, m.project ${from} AND (m.project = 'global' COLLATE NOCASE OR m.project = ? COLLATE NOCASE)` +
-    `${order} LIMIT ?`
-  )
+  const order = fts ? " ORDER BY bm25(memories_fts), m.id DESC" : ""
+  const sql = `SELECT m.id, m.content, m.project ${from}${filter}${order} LIMIT ?`
+  const stmt = isBun ? d.query(sql) : d.prepare(sql)
+  return stmt.all(term, ...(scope.all ? [] : [scope.project?.key ?? null]), limit)
 }
 
-function ftsQuery(d, match, limit, project) {
-  const stmt = isBun ? d.query(scopeSql(project, true)) : d.prepare(scopeSql(project, true))
-  return stmt.all(`"${match.replace(/"/g, '""')}"`, ...(project ? [project] : []), limit)
-}
-
-function likeQuery(d, term, limit, project) {
-  const stmt = isBun ? d.query(scopeSql(project, false)) : d.prepare(scopeSql(project, false))
-  return stmt.all(`%${term}%`, ...(project ? [project] : []), limit)
-}
-
-// 260813 cc trigram 是 3 字滑窗索引，"AB C" 与 "A BC" 共享 trigram 就会互相命中，bm25 只排序
-// 不设下限 → 只要返回任何行就注入（前车：「写个插件要注意什么」命中的是一条无关旧 MCP 笔记）。
-// 这里要求查询词真的出现在正文里；LIKE 分支本身就是子串匹配，天然满足。
 function verify(rows, q) {
   const needle = q.toLowerCase()
   return rows.filter((r) =>
@@ -114,13 +83,13 @@ function estimateTokens(text) {
   return Math.max(0, Math.round((text || "").length / 4))
 }
 
-function packResults(header, ranked) {
+function packResults(header, ranked, project) {
   const parts = [header]
   let used = estimateTokens(header)
 
   for (const [i, r] of ranked.entries()) {
     const [head, ...rest] = String(r.content).split("\n")
-    const entry = `### ${i + 1}. [${r.project}] ${head.trim()}\n${rest.join("\n").trim()}`
+    const entry = `### ${i + 1}. [${r.project === project?.key ? project.label : r.project}] ${head.trim()}\n${rest.join("\n").trim()}`
     const next = `\n\n${entry}`
     if (used + estimateTokens(next) > MAX_TOKENS) continue
     parts.push(entry)
@@ -132,7 +101,7 @@ function packResults(header, ranked) {
 
 const HITS_PER_QUERY = 8 // 261019 Red 3→8：多行同词时 LIMIT 3 是抽签，新条目（现行决策）会被旧条目挤出候选
 
-async function recall(d, userText, project) {
+async function recall(d, userText, scope) {
   const sentences = splitSentences(userText).slice(0, 6)
   // memory id -> { row, votes } —— 被多个不同查询词命中的条目更可能真相关，用票数排序
   const scored = new Map()
@@ -144,14 +113,14 @@ async function recall(d, userText, project) {
       let rows = []
       if (q.length >= 3) {
         try {
-          rows = verify(ftsQuery(d, q, HITS_PER_QUERY, project), q)
+          rows = verify(select(d, scope, true, `"${q.replace(/"/g, '""')}"`, HITS_PER_QUERY), q)
         } catch {
           rows = [] // FTS 语法/索引异常都不该打断召回
         }
       }
       if (rows.length === 0) {
         try {
-          rows = verify(likeQuery(d, q, HITS_PER_QUERY, project), q)
+          rows = verify(select(d, scope, false, `%${q}%`, HITS_PER_QUERY), q)
         } catch {
           rows = []
         }
@@ -192,14 +161,14 @@ if (!fs.existsSync(DB_PATH)) {
 }
 
 // 260913 Red 引擎传入的项目根优先于服务器进程 cwd：GUI 切项目后 cwd 与工作区不一致。
-const project = all ? "" : projectFromWorktree(process.env.REDCODE_PROJECT_ROOT || process.cwd())
+const project = workspaceScope(process.env.REDCODE_PROJECT_ROOT ?? process.cwd())
 const d = await getDb()
-const { ranked } = await recall(d, query, project)
+const { ranked } = await recall(d, query, { all, project })
 
 if (ranked.length === 0) {
   console.log(`(没搜到与「${query}」相关的记忆。换个关键词，或直接查库：${DB_PATH})`)
   process.exit(0)
 }
 
-const scope = all ? "全库" : `global + ${project || "（项目名未识别，仅 global）"}`
-console.log(packResults(`## 召回「${query}」相关记忆（${ranked.length} 条，${scope}）`, ranked))
+const scope = all ? "全库" : project ? `global + ${project.label}` : "仅 global"
+console.log(packResults(`## 召回「${query}」相关记忆（${ranked.length} 条，${scope}）`, ranked, project))

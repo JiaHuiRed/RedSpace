@@ -2,39 +2,51 @@
 // 背景：#192 漏写库被 pre-commit 门禁抓现行；写一条记忆原本要 3-4 个工具调用。
 // 用法：
 //   bun add-memory.mjs "<全文>"                      # 全局记忆，自动分配编号 #N
-//   bun add-memory.mjs --project redcode "<全文>"    # 项目记忆，不自动编号
+//   bun add-memory.mjs --workspace <根目录> "<全文>"    # 项目记忆，不自动编号
 //   bun add-memory.mjs --index "主题：关键词" "<全文>" # 同时往 MEMORY.md 新增暂存区追加索引行
 //   bun add-memory.mjs --dry-run --index "测试" "测试全文"   # 演练，不落库
 //   bun add-memory.mjs --db <path> ...               # 自定义库路径（测试用）
-// 编号数据源是 max(本机 db, MEMORY.md 索引行) 双取最大（261011 修订）：db 兜本机滞后
-// （索引行落后于库，同机并行会话实测 #320 撞号），MEMORY.md 兜跨机（随仓同步、含两机条目）。
-// 单看任何一个都会撞。跨机还需 fetch 私仓比对 origin 快照——见 AGENTS.md「记忆流动」。
+// 全局编号取本机库与本机索引最大值，不跨机同步。
 import { Database } from "bun:sqlite"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { readFileSync, existsSync } from "node:fs"
 import { maxMemoryId } from "./next-memory-id.mjs"
+import { workspaceScope } from "./memory-scope.mjs"
+import { parseArgs } from "node:util"
 
-const args = process.argv.slice(2)
-let project = "global"
-let indexLine = null
-let dryRun = false
-let dbPath = join(homedir(), ".redcode", "supermemory.db")
-let memoryPath = join(homedir(), ".redcode", "MEMORY.md")
-const rest = []
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    workspace: { type: "string" },
+    project: { type: "string" },
+    index: { type: "string" },
+    "dry-run": { type: "boolean" },
+    db: { type: "string" },
+    memory: { type: "string" },
+  },
+})
 
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--project") project = args[++i]
-  else if (args[i] === "--index") indexLine = args[++i]
-  else if (args[i] === "--dry-run") dryRun = true
-  else if (args[i] === "--db") dbPath = args[++i]
-  else if (args[i] === "--memory") memoryPath = args[++i]
-  else rest.push(args[i])
+const scoped = values.project && values.project.toLowerCase() !== "global"
+const root = values.workspace ?? (scoped
+  ? process.env.REDCODE_PROJECT_ROOT ?? (values.memory ? dirname(dirname(resolve(values.memory))) : process.cwd())
+  : undefined)
+const scope = root !== undefined ? workspaceScope(root) : null
+if ((root !== undefined && !scope) || (scoped && values.project.toLowerCase() !== scope?.label.toLowerCase())) {
+  console.error("无法确认项目归属；请用 --workspace <项目根>。旧项目名仅可匹配当前工作区。")
+  process.exit(1)
 }
+const project = scope?.key ?? "global"
+const indexLine = values.index
+const dryRun = values["dry-run"]
+const dbPath = values.db ?? process.env.REDCODE_MEMORY_DB ?? join(homedir(), ".redcode", "supermemory.db")
+const memoryPath = values.memory ?? (root
+  ? join(root, ".redcode", "MEMORY.md")
+  : process.env.REDCODE_MEMORY ?? join(homedir(), ".redcode", "MEMORY.md"))
 
-const content = rest.join(" ").trim()
+const content = positionals.join(" ").trim()
 if (!content) {
-  console.error("用法: bun add-memory.mjs [--project <name>] [--index <索引行>] [--dry-run] \"<全文>\"")
+  console.error('用法: bun add-memory.mjs [--workspace <项目根>] [--index <索引行>] [--dry-run] "<全文>"')
   process.exit(1)
 }
 
@@ -48,7 +60,7 @@ if (existsSync(memoryPath)) {
   process.exit(1)
 }
 if (project === "global") {
-  const nums = [...memoryText.matchAll(/#(\d{1,3})\b/g)].map((m) => parseInt(m[1], 10))
+  const nums = [...memoryText.matchAll(/#(\d+(?:\/\d+)*)(?=\s|$)/g)].flatMap((m) => m[1].split("/").map(Number))
   const mdMax = nums.length ? Math.max(...nums) : 0
   nextNum = Math.max(maxMemoryId(dbPath), mdMax) + 1
 }
