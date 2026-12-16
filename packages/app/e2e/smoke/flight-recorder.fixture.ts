@@ -35,9 +35,17 @@ export const summary = {
   models: [{ providerID: "redcode", modelID: "claude-opus-4-6", steps: { samples: 4, sessions: { main: 2, sub: 1 }, usage: usage(), outcomes: { booked: 4, estimated: 0 }, cost: [] }, requests: { samples: 3, sessions: { main: 1, sub: 1 }, usage: usage(), outcomes: { completed: 1, failed: 1, cancelled: 1, unknown: 0 }, latency: { samples: 0, durationMs: {}, firstEventMs: {} } } }],
   workspaces: [{ workspaceID: null, steps: { samples: 4, sessions: { main: 2, sub: 1 }, usage: usage(), outcomes: { booked: 4, estimated: 0 }, cost: [] }, requests: { samples: 3, sessions: { main: 1, sub: 1 }, usage: usage(), outcomes: { completed: 1, failed: 1, cancelled: 1, unknown: 0 }, latency: { samples: 0, durationMs: {}, firstEventMs: {} } } }],
   daily: [],
+  mcp: {
+    calls: 7,
+    servers: [
+      { server: "webqa", calls: 4 },
+      { server: "fff", calls: 3 },
+    ],
+  },
   coverage: {
     steps: { from: 1700000080000, to: 1700000100000, scanned: 5, truncated: false },
     requests: { from: 1700000200000, to: 1700000200000, scanned: 4, truncated: false },
+    mcp: { from: 1700000080000, to: 1700000200000, scanned: 7, truncated: false },
   },
   truncated: false,
   // 服务端明确说明还有更旧窗口：界面必须显示“只覆盖最新扫描窗口”，不能当成完整历史。

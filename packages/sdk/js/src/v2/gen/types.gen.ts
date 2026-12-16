@@ -1109,9 +1109,11 @@ export type FlightRecorderGlobalSummary = {
     steps: FlightRecorderStepSummary
     requests: FlightRecorderRequestSummary
   }>
+  mcp?: FlightRecorderMcpSummary
   coverage: {
     steps: FlightRecorderCoverage
     requests: FlightRecorderCoverage
+    mcp?: FlightRecorderCoverage
   }
   truncated: boolean
   next?: string
@@ -1134,6 +1136,14 @@ export type FlightRecorderCoverage = {
   to?: number
   scanned: number
   truncated: boolean
+}
+
+export type FlightRecorderMcpSummary = {
+  calls: number
+  servers: Array<{
+    server: string
+    calls: number
+  }>
 }
 
 export type FlightRecorderRequestSummary = {

@@ -59,6 +59,10 @@ const templates: Record<string, string> = {
   "flightRecorder.global.groups.stepsLine": "{{count}} steps hit {{rate}} ({{valid}}) {{cost}}",
   "flightRecorder.global.groups.requestsLine": "{{count}} requests hit {{rate}} ({{valid}}) failed {{failed}} p95 {{p95}}",
   "flightRecorder.global.trend.failed": "{{count}} failed",
+  "flightRecorder.global.mcp.title": "MCP calls",
+  "flightRecorder.global.mcp.total": "{{count}} calls total",
+  "flightRecorder.global.mcp.none": "No MCP calls in this window.",
+  "flightRecorder.global.note.mcp": "recorded from this version; earlier calls are not backfilled",
   "flightRecorder.global.rows.scanned": "scanned {{count}}",
   "flightRecorder.global.rows.scope": "loaded {{count}} oldest {{oldest}}",
   "flightRecorder.global.rows.cap": "client cap {{count}} not loaded",
@@ -284,6 +288,56 @@ test("both ledgers render separately with samples, weighted rate, cost currency 
     // 双账本不能混成一张：步骤卡里没有请求失败，请求卡里没有成本。
     expect(stepsCard.textContent).not.toContain("failed 1")
     expect(requestsCard.querySelector('[data-testid="flight-recorder-global-steps-cost"]')).toBeNull()
+  } finally {
+    harness.dispose()
+  }
+})
+
+test("mcp calls render per-server counts, total, coverage and the no-backfill note", async () => {
+  const base = summary()
+  const harness = mount({
+    summary: () =>
+      summary({
+        mcp: {
+          calls: 7,
+          servers: [
+            { server: "webqa", calls: 4 },
+            { server: "fff", calls: 3 },
+          ],
+        },
+        coverage: {
+          ...base.coverage,
+          mcp: { from: NOW - 1000, to: NOW, scanned: 7, truncated: false },
+        },
+      }),
+  })
+  try {
+    await flush()
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-mcp-title"]')?.textContent).toBe(
+      "MCP calls",
+    )
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-mcp-total"]')?.textContent).toContain(
+      "7 calls total",
+    )
+    const webqa = harness.container.querySelector('[data-testid="flight-recorder-global-mcp-webqa"]')!
+    expect(webqa.textContent).toContain("webqa")
+    expect(webqa.textContent).toContain("4")
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-mcp-fff"]')?.textContent).toContain("3")
+    expect(harness.container.textContent).toContain("earlier calls are not backfilled")
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-window"]')?.textContent).toContain("MCP calls")
+  } finally {
+    harness.dispose()
+  }
+})
+
+test("empty mcp window says there are no mcp calls", async () => {
+  const harness = mount()
+  try {
+    await flush()
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-mcp-title"]')?.textContent).toBe(
+      "MCP calls",
+    )
+    expect(harness.container.textContent).toContain("No MCP calls in this window.")
   } finally {
     harness.dispose()
   }

@@ -770,6 +770,11 @@ export const dict = {
   "flightRecorder.global.trend.requests": "Requests",
   "flightRecorder.global.trend.failed": "{{count}} failed",
   "flightRecorder.global.trend.none": "No daily data in this window.",
+  "flightRecorder.global.mcp.title": "MCP calls",
+  "flightRecorder.global.mcp.total": "{{count}} calls total",
+  "flightRecorder.global.mcp.none": "No MCP calls in this window.",
+  "flightRecorder.global.note.mcp":
+    "MCP calls count tool invocations by server, separate from the billing steps and actual requests ledgers. Recording starts with the version that introduced it; earlier calls are not backfilled.",
   "flightRecorder.global.rows.sources": "Record source",
   "flightRecorder.global.rows.stepsNote":
     "Billing steps are not HTTP request counts and can include older entries without request observations.",

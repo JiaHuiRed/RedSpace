@@ -748,6 +748,11 @@ export const dict = {
   "flightRecorder.global.trend.requests": "实际请求",
   "flightRecorder.global.trend.failed": "失败 {{count}}",
   "flightRecorder.global.trend.none": "当前窗口没有每日数据。",
+  "flightRecorder.global.mcp.title": "MCP 调用",
+  "flightRecorder.global.mcp.total": "共 {{count}} 次调用",
+  "flightRecorder.global.mcp.none": "当前窗口没有 MCP 调用。",
+  "flightRecorder.global.note.mcp":
+    "MCP 调用按服务器统计模型发起的工具调用次数，与账单步骤、实际请求两本账分开；从引入该统计的版本开始记录，不回填升级前的调用。",
   "flightRecorder.global.rows.sources": "记录来源",
   "flightRecorder.global.rows.stepsNote": "账单步骤不是 HTTP 请求数，可能包含没有请求观测的旧记录。",
   "flightRecorder.global.rows.requestsNote": "每行是一次可观察的尝试；不推断重试，也不与账单步骤建立关联。",

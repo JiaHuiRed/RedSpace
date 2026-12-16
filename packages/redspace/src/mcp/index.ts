@@ -308,6 +308,21 @@ function isMcpConfigured(entry: McpEntry): entry is ConfigMCP.Info {
 
 const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_")
 
+// 261216 Red 工具名由 sanitize(server) + "_" + sanitize(tool) 组成；从 server 名找回归属，
+// 长前缀优先（foo_bar_x 属于 foo_bar 而不是 foo）。找不到时返回 undefined。
+export function toolServerName(tool: string, servers: Iterable<string>): string | undefined {
+  let owner: string | undefined
+  let length = -1
+  for (const server of servers) {
+    const prefix = sanitize(server) + "_"
+    if (tool.startsWith(prefix) && prefix.length > length) {
+      owner = server
+      length = prefix.length
+    }
+  }
+  return owner
+}
+
 function remoteURL(key: string, value: string) {
   if (URL.canParse(value)) return new URL(value)
   log.warn("invalid remote mcp url", { key })
