@@ -30,6 +30,7 @@ import { isMedia } from "@/util/media"
 import { isCompleteSummary } from "./summary-complete"
 import { visiblePath } from "./message-tree"
 import { withHistoryReader, type HistoryParts } from "./history-parts"
+import { isWebQaTool } from "./webqa-preview"
 import { ComputerPrivacy } from "./computer-privacy"
 
 export { createHistoryReader } from "./history-parts"
@@ -1178,7 +1179,9 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             // 261024 Red 历史图片驱逐：被标记的图片附件不随工具结果重放，输出文本补一行
             //   说明——否则模型看到「Image read successfully」却没有图，会重读同一张旧图，
             //   一次驱逐省下的 tokens 反手烧回去。
-            const rawAttachments = part.state.attachments ?? []
+            // A session can switch from a vision model to a text-only model.
+            const webqa = isWebQaTool(part.tool)
+            const rawAttachments = webqa && !model.capabilities.input.image ? [] : (part.state.attachments ?? [])
             const keptAttachments = rawAttachments.filter((_, idx) => !evictedMedia.has(`${part.id}#${idx}`))
             const evictedHere = keptAttachments.length !== rawAttachments.length
             const fitted = ImageTokens.fitToolResult(
@@ -1198,11 +1201,13 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             // For providers that don't support media in tool results, extract media files
             // (images, PDFs) to be sent as a separate user message
             const mediaAttachments = attachments.filter((a) => isMedia(a.mime))
-            const extractedMedia = mediaAttachments.filter((a) => !supportsMediaInToolResult(a))
+            // Native and SDK runtimes both accept user media. A file-data tool
+            // result would otherwise be serialized as JSON in the native adapter.
+            const extractedMedia = mediaAttachments.filter((a) => webqa || !supportsMediaInToolResult(a))
             if (extractedMedia.length > 0) {
               media.push(...extractedMedia)
             }
-            const finalAttachments = attachments.filter((a) => !isMedia(a.mime) || supportsMediaInToolResult(a))
+            const finalAttachments = attachments.filter((a) => !extractedMedia.includes(a))
 
             const output =
               finalAttachments.length > 0

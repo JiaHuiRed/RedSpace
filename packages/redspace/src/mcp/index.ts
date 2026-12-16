@@ -420,13 +420,19 @@ function mcpToolExecute(
         if (wasRetry && !replaySafe) throw new Error("MCP tool no longer declares replay safety; call was not retried.")
         // 260603 Red 进度推送：实时记录 MCP 工具调用进度
         let progressLog = ""
-        const preview = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
+        const owner = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
           (mcpTool.name === "webqa_interact" || mcpTool.name === "webqa_screenshot") ? WebQaPreview.current() : undefined
+        const preview = owner?.live === false ? undefined : owner
         return await client.callTool(
           {
             name: mcpTool.name,
             arguments: (args || {}) as Record<string, unknown>,
-            ...(preview ? { _meta: { "redspace/webqaPreview": true } } : {}),
+            ...(owner && {
+              _meta: {
+                ...(preview && { "redspace/webqaPreview": true }),
+                ...(owner.vision && { "redspace/webqaVision": true }),
+              },
+            }),
           },
           CallToolResultSchema,
           {

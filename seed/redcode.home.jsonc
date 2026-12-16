@@ -62,7 +62,7 @@
       "type": "local",
       "command": ["node", "./webqa-server/index.js"],
       "cwd": "$REDCODE_ROOT",
-      // 说明：WebQA v1.4.0 浏览器自动化与视觉验证（Playwright headless）——webqa_interact 跨调用保留页面状态；先 observe 拿 aria 语义快照（带 [ref=sXeY]），再用 aria-ref 定位。支持 click/fill/type/press、clickAt 坐标点击（canvas/终端等自绘控件）、drag 坐标拖拽、scroll、hover、waitFor、tab 多标签、selector 限定的 observe 与元素截图；单步失败保留已执行结果和 error。截图落 Temp/webqa，多模态主模型直接 read 读图。替代旧 browsermcp（已移除）。
+      // 说明：WebQA v1.4.0 浏览器自动化与视觉验证（Playwright headless）——webqa_interact 跨调用保留页面状态；先 observe 拿 aria 语义快照（带 [ref=eN]），再用 aria-ref 定位。支持 click/fill/type/press、clickAt 坐标点击（canvas/终端等自绘控件）、drag 坐标拖拽、scroll、hover、waitFor、tab 多标签、selector 限定的 observe 与元素截图；observe 可选增量和错误诊断。失败保留已执行结果和现场。截图落 Temp/webqa，视觉模型可直接看图。替代旧 browsermcp（已移除）。
       "timeout": 120000,
       "enabled": true,
     },

@@ -849,6 +849,21 @@ describe("session.llm-native.request", () => {
     }),
   )
 
+  test("native text-only OpenAI Chat delegates image turns to the SDK", () => {
+    const native = LLMNativeRuntime.stream({
+      model: { ...openAICompatibleModel, providerID: ProviderID.make("redcode") },
+      provider: { ...providerInfo, options: { apiKey: "offline" } },
+      auth: undefined,
+      llmClient: undefined as never,
+      messages: [{ role: "user", content: [{ type: "file", mediaType: "image/png", data: "data:image/png;base64,Zm9v" }] }],
+      tools: {},
+      headers: {},
+      abort: new AbortController().signal,
+    })
+    expect(native.type).toBe("unsupported")
+    if (native.type === "unsupported") expect(native.reason).toContain("media")
+  })
+
   // 260902 cc provider 工具（GPT-5 的 Responses custom tool）没有 JSON schema 形态，
   // native runtime 的 nativeTools 会把它压成参数是字符串的普通函数工具静默发错。
   // 这条钉住让位行为：带 provider 工具时必须判 unsupported，由 llm.ts 回落到 ai-sdk。

@@ -172,3 +172,31 @@ for (const [reason, invalidate] of [
     assert.equal(fixture.page.listenerCount("framenavigated"), 0)
   })
 }
+
+test("stable frames back off; a new action wakes capture and finish stops all polling", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const { preview, page, messages } = setup()
+  let captures = 0
+  let value = "same"
+  page.screenshot = async () => {
+    captures++
+    return Buffer.from(value)
+  }
+  async function tick(ms) {
+    t.mock.timers.tick(ms)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  for (let i = 0; i < 20; i++) await tick(300)
+  assert.ok(captures < 12 && captures > 4)
+  assert.equal(messages.length, 2)
+  const count = captures
+  value = "changed"
+  preview.show(page)
+  await tick(300)
+  assert.equal(captures, count + 1)
+  assert.equal(messages.length, 3)
+  await preview.finish()
+  await tick(1800)
+  assert.equal(captures, count + 2)
+  t.diagnostic("Static 6s: " + count + " captures vs 20 at fixed rate")
+})
