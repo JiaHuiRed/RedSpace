@@ -5,7 +5,7 @@ description: Use when porting or validating an Android app on Huawei HarmonyOS p
 
 # HarmonyOS Android compatibility workflow
 
-Use this skill for a Huawei phone target when the goal is to get an existing Android app running quickly. This is a validation-and-adaptation workflow, not a promise that every Android API works inside 卓易通.
+Use this workflow to reuse and adapt an existing Android app for the requested workflow on a specific Huawei phone.
 
 ## Choose an available route
 
@@ -15,14 +15,12 @@ Record the exact device model, HarmonyOS version and build, orientation, APK ide
 2. **卓易通 sandbox path (when installed and available)** — install the existing APK inside 卓易通. This is the preferred first attempt on HarmonyOS 6+ devices.
 3. **Native HarmonyOS port** — consider only when the APK paths cannot meet the required workflow, or when native HarmonyOS application/system-service integration is required.
 
-Do not assume any compatibility path exists on every model or OS build. Do not start an ArkUI rewrite before the available APK paths have been tested.
+Choose routes based on the target device and OS build. Escalate only if the required workflow remains unverified or unmet.
 
-Give each route an explicit stop condition:
-
-- **Direct APK path:** stop when installation, launch, and the requested core smoke test pass. Do not continue into the sandbox or a native port just to explore another route; continue only if the user's requirement remains unverified.
-- **卓易通 sandbox path:** stop when the requested core smoke test passes and report the result as sandbox-only. Do not infer that native HarmonyOS apps or system-wide traffic work.
-- **Native HarmonyOS port:** implement only the missing required native capability; stop when that capability and the requested workflow are verified. Do not expand it into a full port without a separate requirement.
-- If a path is unavailable or fails, record the evidence and blocker before considering the next available route. Do not report “unsupported” when the path itself was unavailable.
+- **Direct APK:** verify installation, launch, and the requested core smoke test.
+- **卓易通 sandbox:** verify the requested core workflow inside the sandbox; test native app or system-wide integration separately when required.
+- **Native port:** implement and verify the missing required capability.
+- Record evidence of route availability or failure when it affects route selection. A passing route completes the requested workflow.
 
 ## Reuse the Android artifact
 
@@ -63,15 +61,9 @@ Add feature-specific checks:
 
 ## Output contract
 
-Use the same report shape for every attempted route so results can be compared:
+Report the tested device and route, APK/build identity, smoke-test results, and relevant logs or screenshots. Include a route's unavailability, failure, or unresolved capability when it affects the requested workflow or the next decision. Scope compatibility claims to the exact tested device, OS, route, and capabilities; distinguish sandbox traffic from native-app traffic when relevant.
 
-- **Route:** direct APK, 卓易通 sandbox, or native HarmonyOS; mark unavailable routes as unavailable.
-- **Result:** pass, fail, unavailable, or not run, scoped to the exact tested workflow.
-- **Evidence:** device model; HarmonyOS version/build; APK package, version, and filename or checksum; build command/result (or “reused existing APK”); smoke-test steps and results; relevant logs or screenshots.
-- **Remaining risk:** explicitly list untested paths or capabilities, such as native HarmonyOS app traffic.
-- **Next action:** stop, test another available route, or escalate for a specific missing native capability.
-
-Persist the same device, OS, APK, build, and test details in project memory or a test log. Do not claim “full HarmonyOS support” when only the Android sandbox path was verified.
+Persist device, OS, APK, build, and test evidence in project memory or a test log.
 
 ## Narrow-phone UI adaptation
 
@@ -106,4 +98,4 @@ Do not mix a compatibility-layer fix with a native-port rewrite in the same chan
 
 The workflow was validated on one specific target: a Huawei Enjoy 90 Pro Max running HarmonyOS 6.1. The existing Android APK ran through 卓易通, received the phone-specific compact navigation and single-column home layout, imported a subscription, established TUN, and reached Google. Native HarmonyOS app traffic was not separately certified.
 
-This is an example, not a precedent or compatibility guarantee. Do not generalize the result to another device model, OS build, APK, or route without repeating validation on that target.
+Repeat target-specific validation when the device model, OS build, APK, or route changes.
