@@ -15,6 +15,8 @@
 
 [GUI V2 总纲与施工账本](plans/2026-12-04-gui-v2.md)：完整前端的迁移范围、G01–G10 TODO、当前证据和回退条件。[会话渲染调查](notes/proposed/architecture/2026-12-04-session-rendering.md)保留三仓源码对照。
 
+[Computer Use 1.0 参考调研（2026-12-17）](plans/computer-use-1.0-research.md)：codex 与 deepseek-harness 的 CUA 架构、工具契约、授权与 native 协议对照，以及 1.0 已定方向与待定项。
+
 [GUI V2 第三方复审（2026-12-07）](audits/2026-12-07-gui-v2-third-party-followup.md)：九项问题的修复确认、深链草稿与 token 估算的剩余边界，以及固定提交的 CI 证据和 Windows 原生验收范围。
 
 [master UI 与功能完整审计（2026-12-07）](audits/2026-12-07-master-ui-functionality-audit.md)：基于 `d545708e` 的最新合并复核，关闭上份遗留的深链与估算问题，记录远端文件、伙伴设置错误隔离、恢复入口等七项功能发现，以及九项产品改进、CI 快照和实施顺序。
