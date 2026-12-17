@@ -3,6 +3,7 @@ import { File } from "@/file"
 import { Ripgrep } from "@/file/ripgrep"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
+import { HttpServerRequest } from "effect/http"
 import { InstanceHttpApi } from "../api"
 
 export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handlers) =>
@@ -18,12 +19,15 @@ export const fileHandlers = HttpApiBuilder.group(InstanceHttpApi, "file", (handl
 
     const findFile = Effect.fn("FileHttpApi.findFile")(function* (ctx: {
       query: { query: string; dirs?: "true" | "false"; type?: "file" | "directory"; limit?: number }
+      request: HttpServerRequest.HttpServerRequest
     }) {
+      const signal = ctx.request.source instanceof Request ? ctx.request.source.signal : undefined
       return yield* svc.search({
         query: ctx.query.query,
         limit: ctx.query.limit ?? 10,
         dirs: ctx.query.dirs !== "false",
         type: ctx.query.type,
+        signal,
       })
     })
 

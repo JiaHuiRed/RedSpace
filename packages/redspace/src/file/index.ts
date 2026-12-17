@@ -340,6 +340,7 @@ export interface Interface {
     limit?: number
     dirs?: boolean
     type?: "file" | "directory"
+    signal?: AbortSignal
   }) => Effect.Effect<string[]>
 }
 
@@ -721,9 +722,12 @@ export const layer = Layer.effect(
       limit?: number
       dirs?: boolean
       type?: "file" | "directory"
+      signal?: AbortSignal
     }) {
+      if (input.signal?.aborted) return []
       const { refresh } = yield* InstanceState.get(state)
       const cache = yield* refresh
+      if (input.signal?.aborted) return []
 
       const query = input.query.trim()
       const limit = input.limit ?? 100

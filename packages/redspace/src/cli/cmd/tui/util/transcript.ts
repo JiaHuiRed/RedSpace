@@ -117,6 +117,15 @@ export function formatPart(part: Part, options: TranscriptOptions): string {
     return ""
   }
 
+  if (part.type === "file") {
+    const embedded = part.url.startsWith("data:")
+    // 导出里不回放 base64，只留可读的附件引用。
+    const name = part.filename ?? (embedded ? part.mime : part.url)
+    const meta = part.filename && part.mime ? ` (${part.mime})` : ""
+    const location = !embedded && part.filename && part.url !== part.filename ? ` — ${part.url}` : ""
+    return `**Attachment:** ${name}${meta}${location}\n\n`
+  }
+
   if (part.type === "tool") {
     let result = `**Tool: ${part.tool}**\n`
     if (options.toolDetails && part.state.input) {

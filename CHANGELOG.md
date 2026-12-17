@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **TUI 剪贴板、选区与导出** WSL 剪贴板图片读取支持仅提供 PNG 原始数据的场景，并在未导入 Windows PATH 时按 `wslpath` 解析的安装路径回退 PowerShell；有选区时按 `y` 可复制，焦点自己的选区仍交给输入框。会话导出列出附件引用而不回放 base64；文件模糊搜索接口接入请求取消信号，断连后不再继续搜索。
+
 - **429 重试指引与 hook 诊断** 终止型 429 的最终错误附上 Retry-After 对应的 UTC 重试时间，否则提示稍后重试并检查限额；插件 hook 失败与耗时超过 2 秒的成功调用在日志记录 `durationMs`。
 
 - **粘贴路径、PowerShell 路径与 MCP 错误** TUI 粘贴图片路径按 shell 引号与转义规则解析，保留 `O'Brien.png` 等字面文件名，Windows 路径保留反斜杠；新增 `REDCODE_POWERSHELL_PATH` 与 `config.shell` 覆盖显式 `powershell` 路由；MCP 畸形响应改报不含服务端原值的通用错误，stdio 收到畸形报文立即关闭连接。

@@ -307,6 +307,44 @@ describe("transcript", () => {
       expect(result).toContain("**Error:**")
       expect(result).toContain("Command failed")
     })
+
+    test("formats embedded image attachments without leaking base64", () => {
+      const part: Part = {
+        id: "part_file",
+        sessionID: "ses_123",
+        messageID: "msg_123",
+        type: "file",
+        mime: "image/png",
+        filename: "diagram.png",
+        url: "data:image/png;base64,iVBORw0KGgo=",
+      }
+      const result = formatPart(part, options)
+      expect(result).toBe("**Attachment:** diagram.png (image/png)\n\n")
+      expect(result).not.toContain("iVBORw0KGgo")
+    })
+
+    test("formats attachments without a filename and keeps non-embedded locations", () => {
+      const embedded: Part = {
+        id: "part_file",
+        sessionID: "ses_123",
+        messageID: "msg_123",
+        type: "file",
+        mime: "image/png",
+        url: "data:image/png;base64,AAAA",
+      }
+      expect(formatPart(embedded, options)).toBe("**Attachment:** image/png\n\n")
+
+      const local: Part = {
+        id: "part_file",
+        sessionID: "ses_123",
+        messageID: "msg_123",
+        type: "file",
+        mime: "image/png",
+        filename: "photo.png",
+        url: "/tmp/photo.png",
+      }
+      expect(formatPart(local, options)).toBe("**Attachment:** photo.png (image/png) — /tmp/photo.png\n\n")
+    })
   })
 
   describe("formatMessage", () => {
