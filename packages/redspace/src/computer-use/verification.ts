@@ -90,10 +90,12 @@ export function actionDigest(action: NativeAction, evidence?: ControlEvidence) {
   const target = action.kind === "scroll" ? evidence?.scrollID : evidence && [evidence.id, evidence.role, evidence.name]
   const operation =
     action.kind === "click"
-      ? [action.kind, action.variant ?? "single"]
-      : action.kind === "scroll"
-        ? [action.kind, action.delta]
-        : action
+      ? [action.kind, action.variant === "invoke" ? "single" : (action.variant ?? "single")]
+      : action.kind === "type"
+        ? [action.kind, action.text]
+        : action.kind === "scroll"
+          ? [action.kind, action.delta]
+          : action
   return createHash("sha256")
     .update(JSON.stringify([operation, target ?? point]))
     .digest("hex")

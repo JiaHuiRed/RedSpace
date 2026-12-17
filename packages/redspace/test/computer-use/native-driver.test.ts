@@ -1,3 +1,4 @@
+import { fixtureWire } from "./fixture-wire"
 // Async assert lets Windows service the child pipe before matching a rejection.
 import { rejects } from "node:assert/strict"
 import { describe, expect, test } from "bun:test"
@@ -7,13 +8,16 @@ import { createInterface } from "node:readline"
 import { crc32, deflateSync } from "node:zlib"
 import { connectNative, openDriver, UnsupportedCapture } from "../../src/computer-use/native-driver"
 import { parseTree, treeBytes } from "../../src/computer-use/native-tree"
+import { parsePolicy } from "../../src/computer-use/policy"
 import type { Driver, Frame } from "../../src/computer-use/driver"
+import { createController } from "../../src/computer-use/controller"
+import { monitorWindow } from "../../src/computer-use/window-watch"
 
 const signal = new AbortController().signal
 const encode = (s: string) => Buffer.from(s).toString("base64")
 const title = "普通窗口 | ' $(bad) ; 中文"
-const bounds = `-99,100,600,800,11,22,${encode(title)}`
-const row = `123,${bounds},333,${encode("Class")}`
+const bounds = `-99,100,600,800,11,22,${encode(title)},333,${encode("Class")},96`
+const row = `123,${bounds}`
 const apps = "apps|11,333," + encode("Editor")
 const list = "list|" + row + "|" + row.replace("123,", "124,")
 const observe = "observe 123,11,22,333," + encode("Class")
@@ -49,7 +53,7 @@ function screenshot(width: number, height: number) {
 
 const png = screenshot(600, 800)
 const fingerprint = Buffer.alloc(32 * 32 * 3, 128).toString("base64")
-const frame = `frame|${row}|0,0,600,800|600|800|${fingerprint}|${png}`
+const frame = `frame|${row}|0,0,600,800|600|800|${fingerprint}|${png}|wgc`
 
 type Exchange = [string, string]
 const setup: Exchange[] = [
@@ -59,6 +63,10 @@ const setup: Exchange[] = [
 ]
 
 function helper(...replies: Exchange[]) {
+  return transcript("capture", ...replies)
+}
+
+function transcript(role: "capture" | "watch", ...replies: Exchange[]) {
   // Multiple mock frames can exceed the Windows command-line limit. Keep the same pipe transcript.
   const compressed = deflateSync(JSON.stringify(replies)).toString("base64")
   return spawn(
@@ -68,15 +76,18 @@ function helper(...replies: Exchange[]) {
       `
     const input = require("node:readline").createInterface({ input: process.stdin })
     const replies = JSON.parse(require("node:zlib").inflateSync(Buffer.from("${compressed}", "base64")).toString())
-    input.on("line", line => {
+    ${fixtureWire(role)}
+    input.on("line", raw => receive(raw, line => {
+      if ("${role}" === "watch" && line === "check") return process.stdout.write(respond("ok") + "\\n")
       const [expected, reply] = replies.shift() || []
       if (line !== expected || reply === "exit") process.exit(1)
       if (reply === "stall") return
       if (reply === "large") { process.stdout.write("x".repeat(6 * 1024 * 1024)); return }
-      if (reply === "oversized tree") { process.stdout.write("x".repeat(${treeBytes + 1})); return }
-      process.stdout.write(reply.slice(0, 2))
-      setTimeout(() => process.stdout.write(reply.slice(2) + "\\r\\n"), 5)
-    })
+      if (reply === "oversized tree") { process.stdout.write("x".repeat(${treeBytes + 65})); return }
+      const output = respond(reply)
+      process.stdout.write(output.slice(0, 2))
+      setTimeout(() => process.stdout.write(output.slice(2) + "\\r\\n"), 5)
+    }))
   `,
     ],
     { stdio: "pipe" },
@@ -91,6 +102,91 @@ async function choose(driver: Driver) {
     { id: "124", label: title, bounds },
   ])
 }
+
+test("desktop session through both JSONL children: scoped preview, numbered invoke, changed frame and revocation", async () => {
+  const sessionID = "ses_notes"
+  const select = observe.replace("observe ", "select ") + " " + encode(title)
+  const preview = observe.replace("observe ", "preview ")
+  const local = frame.replace("|600|800|", "|387|516|").replace(png, screenshot(387, 516))
+  const changed = frame.replace(fingerprint, Buffer.alloc(3072, 210).toString("base64"))
+  const proof = "control|7/1|Button|" + encode("Next") + "|0|1|0|"
+  const point = "point 0 799 600 800"
+  const prompts: string[] = []
+  const states: unknown[] = []
+  const c = createController(
+    {
+      publish: (state) => states.push(state),
+      ask: async ({ message }) => {
+        prompts.push(message)
+        return 0
+      },
+    },
+    (lost, lifetime) =>
+      connectNative(
+        () =>
+          helper(
+            ...setup,
+            [select, "selected"],
+            [preview, local],
+            [controls, tree.replace(encode(name), encode("Next"))],
+            [observe, frame],
+            [observe, changed],
+            [observe, changed],
+          ),
+        lost,
+        lifetime,
+      ),
+    (id, pause, signal) =>
+      monitorWindow(
+        transcript(
+          "watch",
+          ["watch 123", "ok"],
+          [point, proof],
+          [point, proof],
+          ["send click " + bounds + " " + proof + " 0 799 600 800 invoke", "sent"],
+          [point, proof],
+        ),
+        id,
+        pause,
+        signal,
+      ),
+    Date.now,
+    async () => {},
+  )
+  try {
+    expect((await c.command({ type: "apps", sessionID })).choices?.length).toBe(1)
+    expect((await c.command({ type: "windows", sessionID, appID: "11" })).choices?.length).toBe(2)
+    const start = await c.command({ type: "start", sessionID, windowID: "123", mode: "auto" })
+    expect(start.state.phase).toBe("active")
+    expect((await c.command({ type: "preview", sessionID })).preview?.width).toBe(387)
+    expect(JSON.stringify(states)).not.toContain("iVBOR")
+    const access = c.access(sessionID, "turn", "auto")!
+    const page = await access.run(signal, undefined, undefined, { find: "Next" })
+    const click = {
+      kind: "click",
+      element: 1,
+      variant: "invoke",
+      purpose: "Next page",
+      observationID: page.record!.afterID!,
+    } as const
+    const result = await access.run(signal, click)
+    expect(result.record).toMatchObject({
+      capture: "wgc",
+      dispatch: "observed",
+      outcome: "changed",
+      approval: "approved",
+      samples: 2,
+    })
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain("Button Next")
+    expect(JSON.stringify(result.record)).not.toContain("Next")
+    expect((await c.command({ type: "pause", sessionID })).state.phase).toBe("paused")
+    await rejects(access.run(signal, click))
+    expect((await c.command({ type: "preview", sessionID })).preview).toBeUndefined()
+  } finally {
+    c.stop()
+  }
+})
 
 const fixture = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -148,8 +244,50 @@ function expectMiddleRGB(image: Frame, x: number, rgb: [number, number, number])
 }
 
 describe("native window capture", () => {
+  test("application policy stays in the trusted driver and binds the allowed PID + process lifetime", async () => {
+    const identity = encode("C:\\Apps\\Notes.exe") + "," + encode("Example.Notes_Family!Notes")
+    const denied = "14,334," + encode("Other") + "," + encode("C:\\Apps\\Other.exe") + ","
+    const policy = parsePolicy('{"fallback":"deny","rules":[{"aumid":"Example.Notes_Family!Notes","cap":"plan"}]}')
+    const driver = await connectNative(
+      () => helper(["ready", "ready"], ["apps policy", apps + "," + identity + "|" + denied], ["list 11", list]),
+      () => {},
+      signal,
+      5000,
+      { policy, check() {} },
+    )
+    try {
+      expect(await driver.apps(signal)).toEqual([{ id: "11", label: "Editor (11)", cap: "plan" }])
+      await rejects(driver.windows("14", signal))
+      const scoped = await driver.windows("11", signal)
+      expect(scoped.map(({ cap }) => cap)).toEqual(["plan", "plan"])
+      expect(JSON.stringify(scoped)).not.toMatch(/Example\.Notes|Notes\.exe/)
+    } finally {
+      await driver.close()
+    }
+  })
+
+  test("local preview has its own bounded capture route; paged controls are tied to the newly observed frame", async () => {
+    const identity = observe.slice(8)
+    const preview = `frame|${row}|0,0,600,800|387|516|${fingerprint}|${screenshot(387, 516)}|print`
+    const driver = await connectNative(
+      () => helper(...setup, ["preview " + identity, preview], [controls + " 96", tree + "|+"], [observe, frame]),
+      () => {},
+      signal,
+    )
+    try {
+      await choose(driver)
+      await rejects(driver.observe("123", signal, undefined, true, 384))
+      expect(await driver.preview!("123", signal)).toMatchObject({ width: 387, height: 516, capture: "print" })
+      const page = await driver.observe("123", signal, undefined, true, 96)
+      expect(page.controls?.length).toBe(4)
+      expect(page.moreControls).toBe(true)
+    } finally {
+      await driver.close()
+    }
+  })
+
   test("requests controls only for explicit whole-window observations and preserves local evidence", async () => {
-    const crop = `frame|${row}|0,0,300,400|300|400|${fingerprint}|${screenshot(300, 400)}`
+    const crop = `frame|${row}|0,0,300,400|300|400|${fingerprint}|${screenshot(300, 400)}|wgc`
     const driver = await connectNative(
       () =>
         helper(
@@ -168,6 +306,7 @@ describe("native window capture", () => {
       expect((await driver.observe("123", signal)).controls).toBeUndefined()
       const result = await driver.observe("123", signal, undefined, true)
       expect(result.data).toBe(png)
+      expect(result.capture).toBe("wgc")
       expect(result.controls).toEqual([
         { id: "7/-3", role: "Pane", name: "", x: 500, y: 499, enabled: true },
         { id: "7/1", parent: "7/-3", role: "Button", name, x: 0, y: 999, enabled: true },
@@ -317,6 +456,7 @@ describe("native window capture", () => {
       await rejects(driver.observe("123\nlist", signal), /窗口/)
       expect(await driver.observe("123", signal)).toEqual({
         bounds: bounds.replace("-99,", "231,"),
+        capture: "wgc",
         width: 600,
         height: 800,
         fingerprint,
@@ -332,7 +472,7 @@ describe("native window capture", () => {
 
   test("rejects invalid regions before writing, including attempts to inject pipe commands", async () => {
     const request = observe + " 999,999,1,1"
-    const tiny = `frame|${row}|599,799,1,1|1|1|${fingerprint}|${screenshot(1, 1)}`
+    const tiny = `frame|${row}|599,799,1,1|1|1|${fingerprint}|${screenshot(1, 1)}|wgc`
     const driver = await connectNative(
       () => helper(...setup, [request, tiny]),
       () => {},
@@ -365,7 +505,7 @@ describe("native window capture", () => {
     const hd = row.replace(",600,800,", ",3840,2160,")
     const region = { x: 351, y: 250, width: 100, height: 250 }
     const request = observe + " 351,250,100,250"
-    const crop = `frame|${hd}|1347,540,385,540|385|540|${fingerprint}|${screenshot(385, 540)}`
+    const crop = `frame|${hd}|1347,540,385,540|385|540|${fingerprint}|${screenshot(385, 540)}|wgc`
     const driver = await connectNative(
       () =>
         helper(
@@ -376,7 +516,7 @@ describe("native window capture", () => {
           [request, crop],
           [
             observe + " 250,250,500,500",
-            `frame|${hd}|960,540,1920,1080|1460|821|${fingerprint}|${screenshot(1460, 821)}`,
+            `frame|${hd}|960,540,1920,1080|1460|821|${fingerprint}|${screenshot(1460, 821)}|wgc`,
           ],
         ),
       () => {},
@@ -446,6 +586,8 @@ describe("native window capture", () => {
       frame.replace(",22,", ",77,"),
       frame.replace(encode("Class"), encode("Other")),
       frame.replace(png, screenshot(1, 1)),
+      frame.replace("|wgc", "|desktop"),
+      frame.replace("|wgc", ""),
       frame.slice(0, -16),
       "locked",
       "gone",
@@ -534,10 +676,17 @@ describe("native window capture", () => {
           expect((await driver.apps(signal)).some((app) => app.id === pid)).toBe(true)
           const target = (await driver.windows(pid, signal)).find((item) => item.id === id)
           expect(target?.label).toBe("RedSpace capture smoke test")
+          await driver.highlight!(id, signal)
           const image = await driver.observe(id, signal)
           expect(image.bounds).toBe(target!.bounds)
           expect(image.width).toBeGreaterThan(100)
           expect(image.mime).toBe("image/png")
+          expect(["wgc", "print"]).toContain(image.capture!)
+          if (process.env.REDSPACE_CUA_REQUIRE_WGC === "1") expect(image.capture).toBe("wgc")
+          const preview = await driver.preview!(id, signal)
+          expect(preview.capture).toBe(image.capture)
+          expect(preview.width * preview.height).toBeLessThanOrEqual(200_000)
+          expect(preview.controls).toBeUndefined()
           expectMiddleRGB(image, 8, [255, 255, 0])
           expectMiddleRGB(image, 24, [0, 0, 255])
           expect(image.controls).toBeUndefined()

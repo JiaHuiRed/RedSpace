@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ComputerHost, ComputerState } from "@redcode-ai/core/computer-use"
 import { installComputerChannel, type ComputerEvent, type ComputerRequest } from "./computer-channel"
-import {
-  computerPrompt,
-  createComputerControl,
-  localComputerPage,
-  validComputerCommand,
-} from "./computer-control"
+import { computerPrompt, createComputerControl, localComputerPage, validComputerCommand } from "./computer-control"
 
 const sessionID = "ses_a"
 const apps = { type: "apps", sessionID } as const
@@ -49,6 +44,9 @@ describe("private computer control", () => {
     expect(localComputerPage("https://remote.example.org/v2.html#code/project/ses_a")).toBe(false)
     expect(localComputerPage("oc://renderer/pet.html")).toBe(false)
     expect(validComputerCommand(apps, url)).toBe(true)
+    expect(validComputerCommand({ type: "preview", sessionID }, url)).toBe(true)
+    expect(validComputerCommand({ type: "preview", sessionID }, url.replace("ses_a", "ses_b"))).toBe(false)
+    expect(validComputerCommand({ type: "preview", sessionID }, url.replace("#code", "#chat"))).toBe(false)
     expect(validComputerCommand(apps, url.replace("ses_a", "ses_b"))).toBe(false)
     expect(validComputerCommand(apps, url.replace("#code", "#chat"))).toBe(false)
     expect(validComputerCommand({ type: "pause", sessionID }, url.replace("#code", "#chat"))).toBe(true)
@@ -63,6 +61,44 @@ describe("private computer control", () => {
     for (const type of ["mode", "elevate", "start"]) {
       expect(validComputerCommand({ type, sessionID, mode: "click", windowID: "101" } as never, url)).toBe(false)
     }
+  })
+
+  test("preview is exclusive, outside state, and a late frame cannot cross pause or grant revocation", async () => {
+    const { source, control, emit, reply, channel, requests } = fixture()
+    const pending = control.command(source, apps)
+    reply(1)
+    await pending
+    const active: ComputerState = { phase: "active", sessionID, mode: "plan", requested: "auto", cap: "plan" }
+    emit({ type: "computer-state", grant: 1, state: active })
+    const preview = { type: "preview", sessionID } as const
+    expect((await control.command(client(), preview)).error).toBeTruthy()
+    expect((await control.command(source, { type: "elevate", mode: "auto", sessionID })).error).toBeTruthy()
+    const shot = control.command(source, preview)
+    const id = requests.at(-1)!
+    if (id.type !== "computer-command") throw new Error("preview request missing")
+    const pause = control.command(source, { type: "pause", sessionID })
+    emit({ type: "computer-state", grant: 1, state: { ...active, phase: "paused" } })
+    reply(id.id + 1, { ...active, phase: "paused" })
+    await pause
+    const resume = control.command(source, { type: "resume", sessionID })
+    emit({ type: "computer-state", grant: 1, state: active })
+    reply(id.id + 2, active)
+    await resume
+    emit({
+      type: "computer-reply",
+      id: id.id,
+      reply: { state: active, preview: { data: "sample", width: 1, height: 1 } },
+    })
+    expect((await shot).preview).toBeUndefined()
+    expect(JSON.stringify(source.states)).not.toContain("sample")
+    const next = control.command(source, preview)
+    emit({
+      type: "computer-reply",
+      id: id.id + 3,
+      reply: { state: active, preview: { data: "live", width: 1, height: 1 } },
+    })
+    expect((await next).preview?.data).toBe("live")
+    channel.disconnect()
   })
 
   test("isolates windows, sessions, state and heartbeats, including identical session IDs", async () => {

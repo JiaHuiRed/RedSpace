@@ -1940,9 +1940,11 @@ it.instance(
             valid: () => true,
             budget: () => "Images this turn 1/8",
             run: async (_, request, region, query) => {
-              if (query?.find) controls.push(query.find)
+              if (query?.find) controls.push([query.find, query.offset])
               if (request?.kind === "click" && "element" in request) controls.push([request.element, request.variant])
               if (request?.kind === "key") controls.push(request.key)
+              if (request?.kind === "type") controls.push(request.replace)
+              if (request?.kind === "scroll") controls.push(request.space)
               if (region) regions.push(region)
               else calls.push(request?.observationID ?? "observe")
               return {
@@ -1963,6 +1965,7 @@ it.instance(
       yield* Effect.addFinalizer(() => Effect.sync(unbind))
       const idle = yield* send()
       expect(system(idle)).toContain("授权此窗口")
+      expect(system(idle)).toContain("monitor by composer")
       expect(system(idle)).toContain("No external harness needed")
       expect(idle.tools).toEqual(before.tools)
       phase = "active"
@@ -1986,19 +1989,20 @@ it.instance(
         "computer_observe",
         "computer_status",
       ])
-      yield* llm.tool("computer_observe", { find: "下一页" })
-      yield* llm.tool("computer_click", { observationID: "frame-1", element: 2, variant: "double", purpose: "Test" })
+      yield* llm.tool("computer_observe", { find: "下一页", offset: 96 })
+      yield* llm.tool("computer_click", { observationID: "frame-1", element: 2, variant: "invoke", purpose: "Test" })
       const active = yield* send()
       expect(system(active)).toContain("authorized under RedMind")
       expect(toolDescription(active, "computer_click")).toContain("999")
       expect(toolDescription(active, "computer_status")).toBeDefined()
       expect(calls).toEqual(["observe", "frame-1"])
-      yield* llm.tool("computer_type", { observationID: "frame-2", text: "RedSpace", purpose: "Search" })
+      yield* llm.tool("computer_type", { observationID: "frame-2", text: "local-fixture-search-3291", replace: true, purpose: "Search" })
       yield* llm.tool("computer_key", { observationID: "frame-3", key: "Ctrl+A", purpose: "Select text" })
       yield* llm.tool("computer_scroll", {
         observationID: "frame-4",
-        x: 100,
-        y: 250,
+        x: 1,
+        y: 0,
+        space: "pixel",
         delta: 1,
         purpose: "View results",
       })
@@ -2007,7 +2011,8 @@ it.instance(
       for (const name of ["computer_type", "computer_key", "computer_scroll"])
         expect(toolDescription(automatic, name)).toBeDefined()
       expect(calls).toEqual(["observe", "frame-1", "frame-2", "frame-3", "frame-4"])
-      expect(controls).toEqual(["下一页", [2, "double"], "Ctrl+A"])
+      expect(controls).toEqual([["下一页", 96], [2, "invoke"], true, "Ctrl+A", "pixel"])
+      expect(JSON.stringify(automatic.messages)).not.toContain("local-fixture-search-3291")
       expect(JSON.stringify(active.messages)).toContain("data:image/")
       expect(JSON.stringify(automatic.messages)).not.toContain("textLength")
       expect(JSON.stringify(automatic.messages)).toContain("Historical computer_type arguments are hidden")

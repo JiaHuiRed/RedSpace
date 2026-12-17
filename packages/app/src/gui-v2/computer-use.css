@@ -1,9 +1,3 @@
-.gui-v2-button.computer-entry {
-  flex: none;
-  white-space: nowrap;
-}
-
-.computer-entry svg,
 .computer-dialog h2 svg {
   color: var(--v2-theme-accent);
 }
@@ -50,35 +44,48 @@
   outline-offset: -2px;
 }
 
-@media (width < 1150px) {
-  .computer-controls[data-phase="active"] span {
-    display: none;
-  }
+/* Same rail and dimensions as the other composer accessories. */
+[data-outer-dock] .computer-controls {
+  width: 36px;
+  flex-direction: column;
+  border-radius: var(--v2-radius-card);
 }
-
-/* Reserve space for the Windows title-bar controls alongside the activity island. */
-@media (590px < width < 1150px) {
-  .gui-v2-header:has(.workbench-island):has(.computer-entry, .computer-controls) {
-    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
-  }
+[data-outer-dock] .computer-controls button {
+  min-height: 34px;
+  justify-content: center;
+  padding: 0;
 }
-
-@media (width < 865px) {
-  .gui-v2-header:has(.computer-entry, .computer-controls) .gui-v2-header-context {
-    display: none;
-  }
-  .gui-v2-button.computer-entry {
-    padding: 6px;
-  }
-  .computer-entry span {
-    display: none;
-  }
+[data-outer-dock] .computer-controls button + button {
+  border-inline-start: none;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 30%, transparent);
 }
-
-@media (590px < width < 750px) {
-  .gui-v2-header:has(.computer-entry, .computer-controls) .gui-v2-brand span {
-    display: none;
-  }
+[data-outer-dock] .computer-controls button span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.computer-controls[data-phase="paused"] svg {
+  opacity: 0.7;
+}
+.computer-filter {
+  margin-bottom: 5px;
+  padding: 6px 9px;
+  color: var(--v2-text-text-base);
+  background: var(--v2-surface-card);
+  border-radius: var(--v2-radius-control);
+  border: 1px solid var(--v2-border-border-base);
+  font-size: var(--v2-type-secondary);
+  min-width: 0;
+}
+.computer-filter:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+}
+.computer-limits summary {
+  color: var(--v2-theme-accent);
+  cursor: pointer;
+  font-size: var(--v2-type-secondary);
 }
 
 .computer-dialog {
@@ -106,7 +113,9 @@
   :root:has([data-component="gui-v2"][data-wallpaper]) .computer-dialog {
     background: var(--v2-glass-panel, var(--v2-surface-panel));
     backdrop-filter: blur(26px) saturate(130%);
-    box-shadow: var(--v2-elevation-overlay), inset 0 1px rgb(255 255 255 / 16%);
+    box-shadow:
+      var(--v2-elevation-overlay),
+      inset 0 1px rgb(255 255 255 / 16%);
   }
 }
 
@@ -162,6 +171,27 @@
   margin-bottom: 6px;
   padding: 0;
   font-weight: 600;
+}
+
+.computer-picker [data-action="computer-refresh"] {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  margin-inline-start: 5px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  color: var(--v2-theme-accent);
+  background: transparent;
+  cursor: pointer;
+}
+.computer-picker [data-action="computer-refresh"]:enabled:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.computer-picker [data-action="computer-refresh"]:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .computer-picker legend span {
@@ -277,7 +307,13 @@
 }
 
 .computer-dialog footer {
-  margin-top: 20px;
+  position: sticky;
+  bottom: -1px;
+  margin-top: 16px;
+  padding-block: 6px;
+  background: var(--v2-surface-panel);
+  border-radius: var(--v2-radius-control);
+  z-index: 1;
   justify-content: flex-end;
   flex-wrap: wrap;
 }
@@ -354,5 +390,97 @@
   .computer-picker,
   .computer-scope {
     margin-block: 6px;
+  }
+}
+
+.computer-preview {
+  font-size: var(--v2-type-secondary);
+  margin-block: 12px;
+}
+.computer-preview > span {
+  color: var(--v2-text-text-muted);
+  margin-inline-start: 10px;
+}
+.computer-preview figure {
+  margin: 10px 0 0;
+}
+.computer-screen {
+  width: min(100%, calc(var(--screen-ratio) * 32dvh));
+  position: relative;
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: var(--v2-radius-control);
+  border: 2px solid var(--v2-theme-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v2-theme-accent) 13%, transparent);
+}
+@media (height < 600px) {
+  .computer-prompt-dialog .computer-screen {
+    width: min(100%, calc(var(--screen-ratio) * 18dvh));
+  }
+  .computer-prompt-dialog .computer-preview {
+    margin-block: 6px;
+  }
+}
+.computer-screen img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.computer-preview figcaption {
+  margin-top: 6px;
+  display: flex;
+  gap: 12px;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+}
+.computer-preview figcaption bdi {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.computer-pointer,
+.computer-pointer::before,
+.computer-pointer::after {
+  position: absolute;
+  pointer-events: none;
+}
+.computer-pointer {
+  color: var(--v2-theme-accent);
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 1px white,
+    0 0 0 1px white,
+    0 1px 5px #0009;
+}
+.computer-pointer[data-pending="true"] {
+  color: var(--v2-state-fg-warning);
+}
+.computer-pointer::before {
+  content: "";
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 16px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 62%, 56% 66%, 36% 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .computer-pointer::after {
+    content: "";
+    inset: -2px;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    animation: computer-landing 0.75s ease-out both;
+  }
+}
+@keyframes computer-landing {
+  to {
+    transform: scale(2.25);
+    opacity: 0;
   }
 }

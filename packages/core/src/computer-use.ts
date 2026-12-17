@@ -18,6 +18,7 @@ export function restrictComputerMode(cap: ComputerMode, role: ComputerMode): Com
 export type ComputerState = {
   phase: "off" | "setup" | "active" | "paused"
   sessionID?: string
+  cap?: ComputerMode
   mode?: ComputerMode
   requested?: ComputerMode
   label?: string
@@ -29,8 +30,22 @@ export type ComputerCommand =
   | { type: "windows"; sessionID: string; appID: string }
   | { type: "start"; sessionID: string; windowID: string; mode: ComputerMode }
   | { type: "mode" | "elevate"; sessionID: string; mode: ComputerMode }
-  | { type: "pause" | "resume" | "close"; sessionID: string }
-export type ComputerReply = { state: ComputerState; choices?: { id: string; label: string }[]; error?: string }
+  | { type: "preview" | "pause" | "resume" | "close"; sessionID: string }
+// Ephemeral, owner-only, bounded PNG. Never include it in ComputerState,
+// history, a model tool result or an approval log.
+export type ComputerPreview = {
+  width: number
+  height: number
+  data: string
+  capture?: "wgc" | "print"
+  point?: { x: number; y: number; pending: boolean; guide?: true; sequence: number }
+}
+export type ComputerReply = {
+  state: ComputerState
+  choices?: { id: string; label: string; cap?: ComputerMode }[]
+  preview?: ComputerPreview
+  error?: string
+}
 export type ComputerPrompt = { id: number; message: string; options: string[] }
 export type ComputerBridge = {
   command: (command: ComputerCommand) => Promise<ComputerReply>
@@ -77,7 +92,12 @@ export type ComputerRecord = {
   approval: "auto" | "approved" | "denied" | "none"
   elapsedMs: number
   point?: { x: number; y: number }
-  variant?: "single" | "double" | "right"
+  variant?: "single" | "double" | "right" | "invoke"
+  replace?: boolean
+  space?: "pixel"
+  imageSize?: { width: number; height: number }
+  dispatch?: "not_sent" | "unconfirmed" | "observed"
+  capture?: "wgc" | "print"
   element?: number
   controls?: number
   role?: string
@@ -99,6 +119,7 @@ export type ComputerRecord = {
     | "capture_failed"
     | "unsupported"
     | "budget"
+    | "cleanup"
     | "busy"
     | "stale"
   samples: number

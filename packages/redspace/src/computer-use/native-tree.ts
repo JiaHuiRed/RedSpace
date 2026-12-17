@@ -47,10 +47,14 @@ export const treeSource = String.raw`
     public StringBuilder Output;
     readonly HashSet<string> seen = new HashSet<string>();
     readonly Stopwatch elapsed = Stopwatch.StartNew();
-    int visits, count;
+    public int Skip;
+    public bool Full;
+    public bool More { get { return count > 0 && scanned < 384 && (Full || visits >= (Skip == 0 ? 256 : 768)); } }
+    int visits, count, scanned;
 
     bool Done() {
-      return visits >= 256 || count >= ${maxItems} || elapsed.ElapsedMilliseconds >= 1500;
+      return Full || visits >= (Skip == 0 ? 256 : 768) || scanned >= 384 ||
+        count >= ${maxItems} || elapsed.ElapsedMilliseconds >= 1500;
     }
 
     bool Visible(AutomationElement element, bool root) {
@@ -104,11 +108,14 @@ export const treeSource = String.raw`
             rect != Read<System.Windows.Rect>(element, AutomationElement.BoundingRectangleProperty)) return;
         int x = Center(rect.Left - Target.Left, rect.Width, Target.Width);
         int y = Center(rect.Top - Target.Top, rect.Height, Target.Height);
-        string row = String.Join(",", id, parent, role, Encode(name), x, y, enabled ? "1" : "0");
-        if (Output.Length + row.Length + 3 > ${treeBytes}) return;
-        Output.Append('|').Append(row);
-        count++;
-        parent = id;
+        if (scanned++ >= Skip) {
+          string row = String.Join(",", id, parent, role, Encode(name), x, y, enabled ? "1" : "0");
+          if (Output.Length + row.Length + 5 > ${treeBytes}) { Full = true; return; }
+          Output.Append('|').Append(row);
+          count++;
+          parent = id;
+          if (count >= ${maxItems}) Full = true;
+        }
         if (field) return;
       }
       if (depth == ${maxDepth} || Done()) return;
@@ -125,17 +132,22 @@ export const treeSource = String.raw`
     }
   }
 
-  static string Controls(string identity) {
+  static string Controls(string command) {
+    var args = command.Split(' ');
+    if (args.Length > 2) return "error";
+    var identity = args[0];
+    int offset = args.Length == 2 ? Int32.Parse(args[1], NumberStyles.None) : 0;
+    if (offset < 0 || offset >= 384) return "error";
     var h = new IntPtr(unchecked((int)UInt32.Parse(identity.Split(',')[0])));
     var target = Inspect(h, true);
     if (target == null || target.Identity != identity) return "gone";
     var tree = new ControlTree {
-      Window = h, Target = target, Owner = target.Pid, Output = new StringBuilder("tree|" + target.Row)
+      Skip = offset, Window = h, Target = target, Owner = target.Pid, Output = new StringBuilder("tree|" + target.Row)
     };
     try { tree.Visit(AutomationElement.FromHandle(h), "", 0); }
     catch (Exception) { return "none"; }
     if (!SameTarget(h, target)) return "gone";
-    return tree.Output.ToString();
+    return tree.Output.ToString() + (tree.More ? "|+" : "");
   }
 `
 

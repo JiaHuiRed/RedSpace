@@ -1,18 +1,20 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { win32 } from "node:path"
+import { guardSource } from "./native-guard"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import { nativeHost, nativePipe, wireSource, cleanupFailed } from "./native-wire"
 import { validComputerRegion, type ComputerRegion } from "@redcode-ai/core/computer-use"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions } from "@/util/media"
-import type { DesktopWindow, Driver, OpenDriver } from "./driver"
+import type { DesktopWindow, Driver, Frame, OpenDriver } from "./driver"
+import { graphicsCaptureSource } from "./native-capture"
+import { outlineSource } from "./native-outline"
+import { ceiling, localPolicy } from "./policy"
 import { parseTree, treeBytes, treeSource } from "./native-tree"
-
-const root = process.env.SystemRoot ?? ""
 
 // A blocked PrintWindow must be killable without taking down the desktop. The script never
 // receives commands as PowerShell source. The pipe carries one ASCII request/reply at a time.
-const source = String.raw`
+export const captureScript = String.raw`
 $ErrorActionPreference = 'Stop'
-$refs = @('System.dll','System.Core.dll','System.Drawing.dll')
+$refs = @('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll')
 $code = @'
 using System;
 using System.Collections.Generic;
@@ -29,6 +31,10 @@ using System.Windows.Automation;
 #endif
 
 public static class RedSpaceCapture {
+  ${wireSource}
+  ${guardSource}
+  ${graphicsCaptureSource}
+  ${outlineSource}
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
   delegate bool Visitor(IntPtr h, IntPtr data);
@@ -40,7 +46,6 @@ public static class RedSpaceCapture {
   [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flag);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
-  [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h, out uint affinity);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect rect);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point point);
@@ -50,29 +55,8 @@ public static class RedSpaceCapture {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder value, int length);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, uint attribute, out int value, int size);
-  [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
-  [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder value, int size, out int needed);
-  [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int info, out IntPtr ptr, out int size);
-  [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr ptr);
-
   static int self, session;
   static string Encode(string value) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(value)); }
-
-  static bool Unlocked() {
-    IntPtr ptr;
-    int size;
-    if (!WTSQuerySessionInformation(IntPtr.Zero, session, 8, out ptr, out size)) return false;
-    try { if (size < 4 || Marshal.ReadInt32(ptr) != 0) return false; }
-    finally { WTSFreeMemory(ptr); }
-    var desk = OpenInputDesktop(0, false, 1);
-    if (desk == IntPtr.Zero) return false;
-    try {
-      var value = new StringBuilder(256);
-      return GetUserObjectInformation(desk, 2, value, value.Capacity * 2, out size)
-        && String.Equals(value.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
-    } finally { CloseDesktop(desk); }
-  }
 
   sealed class Target {
     public int Left, Top, Width, Height;
@@ -118,17 +102,40 @@ public static class RedSpaceCapture {
       }
       var stamp = process.StartTime.ToFileTimeUtc();
       var id = unchecked((uint)h.ToInt64());
-      var bounds = String.Join(",", r.Left, r.Top, w, height, pid, thread, Encode(title.ToString()));
+      var dpi = GetDpiForWindow(h);
+      if (dpi < 48 || dpi > 960) return null;
+      var bounds = String.Join(",", r.Left, r.Top, w, height, pid, thread, Encode(title.ToString()), stamp, Encode(cls.ToString()), dpi);
       return new Target {
         Left = r.Left, Top = r.Top, Width = w, Height = height, Bounds = bounds, Pid = pid,
         Identity = String.Join(",", id, pid, thread, stamp, Encode(cls.ToString())),
-        Row = String.Join(",", id, bounds, stamp, Encode(cls.ToString())),
+        Row = String.Join(",", id, bounds),
         App = String.Join(",", pid, stamp, Encode(name))
       };
     }
   }
 
-  static string ListWindows(uint filter) {
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+  static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder name);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint size);
+  static string PolicyIdentity(uint pid) {
+    var handle = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+    if (handle == IntPtr.Zero) throw new UnauthorizedAccessException();
+    try {
+      var file = new StringBuilder(1025);
+      uint length = (uint)file.Capacity;
+      if (!QueryFullProcessImageName(handle, 0, file, ref length)) throw new InvalidOperationException();
+      var app = new StringBuilder(257);
+      uint size = (uint)app.Capacity;
+      int result = GetApplicationUserModelId(handle, ref size, app);
+      // APPMODEL_ERROR_NO_APPLICATION: ordinary, unpackaged desktop executable.
+      if (result != 0 && result != 15703) throw new InvalidOperationException();
+      return "," + Encode(file.ToString()) + "," + (result == 0 ? Encode(app.ToString()) : "");
+    } finally { CloseHandle(handle); }
+  }
+
+  static string ListWindows(uint filter, bool policy = false) {
     var rows = new List<string>();
     var seen = new HashSet<uint>();
     EnumWindows(delegate(IntPtr h, IntPtr data) {
@@ -137,7 +144,7 @@ public static class RedSpaceCapture {
         if (GetWindowThreadProcessId(h, out pid) == 0 || (filter != 0 && pid != filter) || seen.Contains(pid)) return true;
         var item = Inspect(h);
         if (item != null) {
-          if (filter == 0) { seen.Add(pid); rows.Add(item.App); }
+          if (filter == 0) { seen.Add(pid); rows.Add(item.App + (policy ? PolicyIdentity(pid) : "")); }
           else rows.Add(item.Row);
         }
       } catch (Exception) { /* An inaccessible or exiting process is never a target. */ }
@@ -203,11 +210,11 @@ public static class RedSpaceCapture {
     }
   }
 
-  static string Frame(Bitmap raw, Rectangle area, Target target) {
+  static string Frame(Bitmap raw, Rectangle area, Target target, bool preview) {
     // Crop the physical window before scaling. Isolate pixels at the crop edges so even the
     // bilinear filter's sampling footprint cannot include neighbours outside the selection.
-    double scale = Math.Min(1.0, Math.Min(1920.0 / Math.Max(area.Width, area.Height),
-      Math.Sqrt(1200000.0 / (area.Width * area.Height))));
+    double scale = Math.Min(1.0, Math.Min((preview ? 640.0 : 1920.0) / Math.Max(area.Width, area.Height),
+      Math.Sqrt((preview ? 200000.0 : 1200000.0) / (area.Width * area.Height))));
     int w = Math.Max(1, (int)(area.Width * scale)), h = Math.Max(1, (int)(area.Height * scale));
     using (var image = new Bitmap(w, h, PixelFormat.Format24bppRgb))
     using (var bytes = new MemoryStream()) {
@@ -216,7 +223,8 @@ public static class RedSpaceCapture {
       image.Save(bytes, ImageFormat.Png);
       if (bytes.Length > 3932160) return "error";
       return String.Join("|", "frame", target.Row, String.Join(",", area.X, area.Y, area.Width, area.Height),
-        w, h, Fingerprint(image), Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)));
+        w, h, Fingerprint(image), Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)),
+        graphics == null ? "print" : "wgc");
     }
   }
 
@@ -231,7 +239,7 @@ public static class RedSpaceCapture {
   static string Controls(string identity) { return "none"; }
 #endif
 
-  static string Capture(string request) {
+  static string Capture(string request, bool preview = false) {
     var fields = request.Split(' ');
     if (fields.Length > 2) return "error";
     var identity = fields[0];
@@ -246,7 +254,6 @@ public static class RedSpaceCapture {
       new Rectangle(origin.X - target.Left, origin.Y - target.Top, client.Right, client.Bottom));
     if (body.Width < 2 || body.Height < 2) return "unsupported";
 
-    const uint PW_RENDERFULLCONTENT = 2;
     using (var raw = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppRgb)) {
       for (int attempt = 0; attempt < 2; attempt++) {
         if (attempt != 0) {
@@ -256,14 +263,10 @@ public static class RedSpaceCapture {
           if (!Unlocked()) return "locked";
           if (!SameTarget(h, target)) return "gone";
         }
-        using (var canvas = Graphics.FromImage(raw)) {
-          canvas.Clear(Color.Black);
-          IntPtr dc = canvas.GetHdc();
-          try { if (!PrintWindow(h, dc, PW_RENDERFULLCONTENT)) return "unsupported"; }
-          finally { canvas.ReleaseHdc(dc); }
-        }
+        if (!CaptureWindow(h, target, raw)) return "unsupported";
+        if (!Unlocked()) return "locked";
         if (!SameTarget(h, target)) return "gone";
-        if (!Blank(raw, body)) return Frame(raw, area, target);
+        if (!Blank(raw, body)) return Frame(raw, area, target, preview);
       }
       return "empty";
     }
@@ -273,17 +276,21 @@ public static class RedSpaceCapture {
     System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
     using (var process = Process.GetCurrentProcess()) { self = process.Id; session = process.SessionId; }
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) return;
+    if (!Wire.Hello("capture")) return;
     string request;
-    while ((request = Console.ReadLine()) != null) {
+    while ((request = Wire.ReadCommand(false)) != null) {
       try {
-        if (!Unlocked()) { Console.WriteLine("locked"); continue; }
+        if (!Unlocked()) { Wire.Reply("locked"); continue; }
         string reply = request == "ready" ? "ready" : request == "apps" ? ListWindows(0)
+          : request == "apps policy" ? ListWindows(0, true)
           : request.StartsWith("list ", StringComparison.Ordinal) ? ListWindows(UInt32.Parse(request.Substring(5)))
+          : request.StartsWith("select ", StringComparison.Ordinal) ? Outline.Mark(request.Substring(7))
           : request.StartsWith("controls ", StringComparison.Ordinal) ? Controls(request.Substring(9))
+          : request.StartsWith("preview ", StringComparison.Ordinal) ? Capture(request.Substring(8), true)
           : request.StartsWith("observe ", StringComparison.Ordinal) ? Capture(request.Substring(8)) : "error";
-        Console.WriteLine(Unlocked() ? reply : "locked");
-      } catch (UnauthorizedAccessException) { Console.WriteLine("blocked"); }
-        catch (Exception) { Console.WriteLine("error"); }
+        Wire.Reply(Unlocked() ? reply : "locked");
+      } catch (UnauthorizedAccessException) { Wire.Reply("blocked"); }
+        catch (Exception) { Wire.Reply("error"); }
     }
   }
 }
@@ -323,22 +330,33 @@ function decode(value: string, max: number) {
   return decoded
 }
 
-function parseApps(line: string) {
+function parseApps(line: string, scoped: boolean) {
   const [kind, ...rows] = line.split("|")
   if (kind !== "apps" || rows.length > 256) throw new Error(invalid)
+  const seen = new Set<string>()
   return rows.map((row) => {
     const fields = row.split(",")
-    const [id, stamp, name] = fields
-    if (fields.length !== 3 || !uint(id) || !/^\d{1,19}$/.test(stamp)) throw new Error(invalid)
-    return { id, label: decode(name, 255).replace(/[\p{Cc}\p{Cf}]/gu, " ") + " (" + id + ")", stamp }
+    const [id, stamp, name, exe, aumid] = fields
+    if (fields.length !== (scoped ? 5 : 3) || !uint(id) || seen.has(id) || !/^\d{1,19}$/.test(stamp))
+      throw new Error(invalid)
+    seen.add(id)
+    return {
+      id,
+      label: decode(name, 255).replace(/[\p{Cc}\p{Cf}]/gu, " ") + " (" + id + ")",
+      stamp,
+      identity: scoped ? { exe: decode(exe, 1024), aumid: aumid ? decode(aumid, 256) : "" } : undefined,
+    }
   })
 }
 
 function parseWindow(row: string) {
   const fields = row.split(",")
-  const [id, left, top, width, height, pid, thread, title, stamp, cls] = fields
+  const [id, left, top, width, height, pid, thread, title, stamp, cls, dpi] = fields
   if (
-    fields.length !== 10 ||
+    fields.length !== 11 ||
+    !uint(dpi) ||
+    Number(dpi) < 48 ||
+    Number(dpi) > 960 ||
     ![id, pid, thread, width, height].every(uint) ||
     ![left, top].every((n) => /^-?\d{1,10}$/.test(n) && Math.abs(Number(n)) <= 0x7fffffff) ||
     !/^\d{1,19}$/.test(stamp) ||
@@ -351,7 +369,7 @@ function parseWindow(row: string) {
   const choice: DesktopWindow = {
     id,
     label: decode(title, 1022).replace(/[\p{Cc}\p{Cf}]/gu, " "),
-    bounds: fields.slice(1, 8).join(","),
+    bounds: fields.slice(1).join(","),
   }
   return {
     choice,
@@ -373,12 +391,13 @@ function parseList(line: string) {
   return result
 }
 
-function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?: string) {
+function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?: string, preview = false): Frame {
   const fields = line.split("|")
-  const [kind, row, area, w, h, fingerprint, data] = fields
+  const [kind, row, area, w, h, fingerprint, data, source] = fields
   if (
     kind !== "frame" ||
-    fields.length !== 7 ||
+    fields.length !== 8 ||
+    (source !== "print" && source !== "wgc") ||
     !uint(w) ||
     !uint(h) ||
     fingerprint.length !== fingerprintLength ||
@@ -395,7 +414,11 @@ function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?
   const sw = region ? Math.ceil(((region.x + region.width) * current.width) / 1000) - x : current.width
   const sh = region ? Math.ceil(((region.y + region.height) * current.height) / 1000) - y : current.height
   if (area !== [x, y, sw, sh].join(",")) throw new Error(invalid)
-  const scale = Math.min(1, 1920 / Math.max(sw, sh), Math.sqrt(1_200_000 / (sw * sh)))
+  const scale = Math.min(
+    1,
+    (preview ? 640 : 1920) / Math.max(sw, sh),
+    Math.sqrt((preview ? 200_000 : 1_200_000) / (sw * sh)),
+  )
   const width = Number(w)
   const height = Number(h)
   if (width !== Math.max(1, Math.floor(sw * scale)) || height !== Math.max(1, Math.floor(sh * scale)))
@@ -406,8 +429,19 @@ function parseFrame(line: string, target: Target, region?: ComputerRegion, tree?
   const size = imageDimensions(bytes, mime)
   if (!size || size.animated || size.width !== width || size.height !== height || bytes.toString("base64") !== data)
     throw new Error(invalid)
-  const controls = tree && !region ? parseTree(tree, row) : undefined
-  return { width, height, mime, data, fingerprint, bounds: current.choice.bounds, ...(controls && { controls }) }
+  const more = tree?.endsWith("|+")
+  const controls = tree && !region ? parseTree(more ? tree.slice(0, -2) : tree, row) : undefined
+  return {
+    width,
+    height,
+    mime,
+    data,
+    fingerprint,
+    capture: source,
+    bounds: current.choice.bounds,
+    ...(controls && { controls }),
+    ...(controls && more && { moreControls: true }),
+  }
 }
 
 /** @internal Spawn is injectable for testing the pipe protocol without a Windows desktop. */
@@ -416,110 +450,88 @@ export async function connectNative(
   disconnected: () => void,
   lifetime: AbortSignal,
   timeout = 12_000,
+  policy?: ReturnType<typeof localPolicy>,
 ): Promise<Driver> {
-  let child: ChildProcessWithoutNullStreams | undefined
-  let pending: (PromiseWithResolvers<string> & { limit: number }) | undefined
+  let pipe: ReturnType<typeof nativePipe> | undefined
+  let busy = false
   let closed = false
   let ready = false
-  let apps: ReturnType<typeof parseApps> = []
+  let apps: (ReturnType<typeof parseApps>[number] & { cap?: DesktopWindow["cap"] })[] = []
   let windows: Target[] = []
   let selected: Target | undefined
+  let marked = false
 
-  function resetHelper(error?: Error) {
-    const active = child
-    child = undefined
-    if (error) pending?.reject(error)
-    else pending?.resolve("none")
-    pending = undefined
-    active?.stdin.destroy()
-    active?.kill()
-  }
   function close() {
     closed = true
     lifetime.removeEventListener("abort", close)
-    resetHelper(new Error("窗口捕获已关闭。"))
+    pipe?.cancel(new Error("窗口捕获已关闭。"))
+    pipe = undefined
     apps = []
     windows = []
     selected = undefined
   }
-  function lost(error: Error) {
+  function lost() {
     if (closed) return
-    resetHelper(error)
     close()
     if (ready) disconnected()
-  }
-
-  function launch() {
-    const process = start()
-    const fail = () => {
-      if (process === child) lost(new Error(failed))
-    }
-    process.on("error", fail)
-    process.on("exit", fail)
-    process.stdin.on("error", fail)
-    process.stdout.on("error", fail)
-    process.stderr.on("error", fail)
-    process.stderr.resume()
-    const chunks: Buffer[] = []
-    let length = 0
-    process.stdout.on("data", (chunk: Buffer) => {
-      if (process !== child) return
-      length += chunk.length
-      const eol = chunk.indexOf(10)
-      if (!pending || length > pending.limit || (eol !== -1 && eol !== chunk.length - 1))
-        return lost(new Error(invalid))
-      chunks.push(chunk)
-      if (eol === -1) return
-      const line = Buffer.concat(chunks)
-        .toString("latin1")
-        .replace(/\r?\n$/, "")
-      chunks.length = 0
-      length = 0
-      pending.resolve(line)
-    })
-    return process
   }
 
   async function request(command: string, signal: AbortSignal) {
     signal.throwIfAborted()
     if (closed) throw new Error("窗口捕获已关闭。")
-    if (pending) throw new Error("窗口捕获正在进行。")
-    child ??= launch()
+    if (busy) throw new Error("窗口捕获正在进行。")
+    const first = !pipe
+    const active = (pipe ??= nativePipe(start(), "capture", lost, failed))
     const tree = command.startsWith("controls ")
-    const reply = {
-      ...Promise.withResolvers<string>(),
-      limit: tree ? treeBytes : MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192,
+    const abort = () => {
+      if (pipe === active) pipe = undefined
+      active.cancel(new Error("已取消窗口捕获。"))
     }
-    pending = reply
-    // Pause interrupts even a hung PrintWindow. Only a subsequent explicit observation can
-    // start a new helper. Its first request still carries the original window identity.
-    const abort = () => resetHelper(new Error("已取消窗口捕获。"))
-    const timer = setTimeout(
-      () => {
-        // UIA may block inside a third-party provider. Tear down that helper and take the
-        // still-pending screenshot on a fresh one, which rechecks the target and desktop.
-        if (!tree) return lost(new Error("窗口捕获超时。"))
-        resetHelper()
-      },
-      tree ? Math.min(timeout, 2500) : timeout,
-    )
     signal.addEventListener("abort", abort, { once: true })
+    busy = true
+    let line: string
     try {
-      child.stdin.write(command + "\n")
-      const line = await reply.promise
+      if (first) {
+        await active.request(undefined, timeout)
+        signal.throwIfAborted()
+        if (marked && selected && (await active.request("select " + selected.identity, timeout)) !== "selected")
+          throw new Error(unavailable)
+      }
       signal.throwIfAborted()
       if (closed) throw new Error("窗口捕获已关闭。")
-      if (line === "locked") throw new Error("请先解锁 Windows 并返回交互桌面。")
-      if (line === "gone") throw new Error(unavailable)
-      if (tree && ["empty", "unsupported", "error"].includes(line)) return "none"
-      if (line === "empty" || line === "unsupported" || line === "blocked") throw new UnsupportedCapture()
-      if (line === "error") throw new Error("Windows 无法读取目标窗口。")
-      return line
+      line = await active.request(
+        command,
+        tree ? Math.min(timeout, 2500) : timeout,
+        tree ? treeBytes + 64 : MAX_ATTACHMENT_BASE64_BYTES + fingerprintLength + 8192,
+        "窗口捕获超时。",
+      )
+    } catch (error) {
+      if (pipe === active) pipe = undefined
+      active.terminate(new Error(failed))
+      // UIA is an optional read. A hung provider is killed before we take the
+      // requested screenshot in a fresh host, never before retrying an input.
+      if (
+        tree &&
+        !closed &&
+        !signal.aborted &&
+        error instanceof Error &&
+        (error.message === "窗口捕获超时。" || error.message === cleanupFailed)
+      )
+        return "none"
+      if (!signal.aborted) lost()
+      throw error
     } finally {
       signal.removeEventListener("abort", abort)
-      clearTimeout(timer)
-      if (pending === reply) pending = undefined
+      busy = false
     }
+    signal.throwIfAborted()
+    if (closed) throw new Error("窗口捕获已关闭。")
+    if (line === "locked") throw new Error("请先解锁 Windows 并返回交互桌面。")
+    if (line === "gone") throw new Error(unavailable)
+    if (tree && ["empty", "unsupported", "error"].includes(line)) return "none"
+    if (line === "empty" || line === "unsupported" || line === "blocked") throw new UnsupportedCapture()
+    if (line === "error") throw new Error("Windows 无法读取目标窗口。")
+    return line
   }
 
   lifetime.throwIfAborted()
@@ -533,11 +545,19 @@ export async function connectNative(
   }
 
   return {
+    checkPolicy: policy?.check,
     async apps(signal) {
       if (selected) throw new Error(unavailable)
-      apps = parseApps(await request("apps", signal))
+      const rules = policy?.policy
+      const rows = parseApps(await request(rules ? "apps policy" : "apps", signal), !!rules)
+      apps = []
+      for (const row of rows) {
+        const cap = !rules ? undefined : row.identity ? await ceiling(rules, row.identity, signal) : "deny"
+        signal.throwIfAborted()
+        if (cap !== "deny") apps.push({ ...row, identity: undefined, cap })
+      }
       windows = []
-      return apps.map(({ id, label }) => ({ id, label }))
+      return apps.map(({ id, label, cap }) => ({ id, label, ...(cap && { cap }) }))
     },
     async windows(appID, signal) {
       const app = apps.find((item) => item.id === appID)
@@ -545,9 +565,36 @@ export async function connectNative(
       windows = parseList(await request("list " + app.id, signal)).filter(
         (item) => item.pid === appID && item.stamp === app.stamp,
       )
-      return windows.map((item) => item.choice)
+      return windows.map(({ choice }) => (app.cap ? { ...choice, cap: app.cap } : choice))
     },
-    async observe(windowID, signal, region, controls) {
+    async highlight(windowID, signal) {
+      const target = selected ?? windows.find((item) => item.choice.id === windowID)
+      if (!target || target.choice.id !== windowID || marked) throw new Error(unavailable)
+      // Bind initial approval to the title actually shown in the picker.
+      // A previously granted window can legitimately navigate between reads.
+      const title = selected ? "" : " " + target.choice.bounds.split(",")[6]
+      if ((await request("select " + target.identity + title, signal)) !== "selected") throw new Error(unavailable)
+      signal.throwIfAborted()
+      marked = true
+      selected = target
+      apps = []
+      windows = []
+    },
+    unhighlight() {
+      marked = false
+      pipe?.cancel(new Error("电脑操作已暂停。"))
+      pipe = undefined
+    },
+    async preview(windowID, signal) {
+      const target = selected ?? windows.find((item) => item.choice.id === windowID)
+      if (!target || target.choice.id !== windowID) throw new Error(unavailable)
+      selected = target
+      apps = []
+      windows = []
+      return parseFrame(await request("preview " + target.identity, signal), target, undefined, undefined, true)
+    },
+    async observe(windowID, signal, region, controls, offset = 0) {
+      if (!Number.isInteger(offset) || offset < 0 || offset >= 384) throw new Error(invalid)
       const target = selected ?? windows.find((item) => item.choice.id === windowID)
       if (!target || target.choice.id !== windowID) throw new Error(unavailable)
       const crop = region === undefined ? undefined : { ...region }
@@ -556,7 +603,10 @@ export async function connectNative(
       selected = target
       apps = []
       windows = []
-      const tree = !crop && controls === true ? await request("controls " + target.identity, signal) : undefined
+      const tree =
+        !crop && controls === true
+          ? await request("controls " + target.identity + (offset ? " " + offset : ""), signal)
+          : undefined
       return parseFrame(await request("observe " + target.identity + suffix, signal), target, crop, tree)
     },
     async close() {
@@ -565,18 +615,5 @@ export async function connectNative(
   }
 }
 
-export const openDriver: OpenDriver = async (disconnected, signal) => {
-  if (process.platform !== "win32" || process.arch !== "x64" || !/^[a-z]:[\\/]/i.test(root)) throw new Error(failed)
-  const cwd = win32.join(root, "System32")
-  const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
-  return connectNative(
-    () =>
-      spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Mta", "-Command", source], {
-        cwd,
-        windowsHide: true,
-        stdio: "pipe",
-      }),
-    disconnected,
-    signal,
-  )
-}
+export const openDriver: OpenDriver = (disconnected, signal) =>
+  connectNative(() => nativeHost(captureScript), disconnected, signal, 12000, localPolicy())

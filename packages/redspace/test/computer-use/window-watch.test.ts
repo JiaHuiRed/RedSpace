@@ -1,3 +1,4 @@
+import { fixtureWire } from "./fixture-wire"
 import { fixtureEvidence } from "./fixture-evidence"
 // Async assert lets Windows service the child pipe before matching a rejection.
 import { rejects } from "node:assert/strict"
@@ -18,24 +19,21 @@ function observer(...replies: (string | [command: string, reply: string])[]) {
       "-e",
       `const input = require("node:readline").createInterface({ input: process.stdin })
         const replies = ${JSON.stringify(replies)}
-        let target = false
-        input.on("line", line => {
-          if (!target) {
-            if (line !== "123") process.exit(2)
-            target = true
-            return
-          }
+        ${fixtureWire("watch")}
+        input.on("line", raw => receive(raw, line => {
+          if (count === 1 && line !== "watch 123") process.exit(2)
+          if (count === 1 || line === "check") line = ""
           const entry = replies[0]
           if (Array.isArray(entry) && line === "") {
-            process.stdout.write("ok\\n")
+            process.stdout.write(respond("ok") + "\\n")
             return
           }
           replies.shift()
           const [expected, reply] = Array.isArray(entry) ? entry : ["", entry ?? "ok"]
           if (line !== expected) process.exit(3)
           if (reply === "exit") process.exit(1)
-          if (reply !== "stall") process.stdout.write(reply + "\\n")
-        })`,
+          if (reply !== "stall") process.stdout.write(respond(reply) + "\\n")
+        }))`,
     ],
     { stdio: "pipe" },
   )
@@ -43,7 +41,7 @@ function observer(...replies: (string | [command: string, reply: string])[]) {
 
 describe("single-window intervention watcher", () => {
   const action = { kind: "click" as const, x: 2, y: 4, width: 100, height: 100 }
-  const bounds = "0,0,100,100,17,19,VGVzdA=="
+  const bounds = "0,0,100,100,17,19,VGVzdA==,333,Q2xhc3M=,96"
   const send = "send click " + bounds + " none 2 4 100 100"
 
   test("dispatch is bound to the exact action and only a sent response confirms it", async () => {

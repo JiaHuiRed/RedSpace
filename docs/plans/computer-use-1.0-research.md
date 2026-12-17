@@ -227,6 +227,8 @@ node_repl / cua_repl MCP server（插件提供，实现不在本仓）
 - 先做 **驱动 + 授权 + 体验**。
 - 驱动形态（继续内嵌脚本升级，还是打包独立 .NET helper）待定；决定因素：WGC 截图是否必需、.NET 运行时打包体积与构建签名成本、C# 5 老语法与 PowerShell 启动开销。
 
+2026-12-17 落地选型：内嵌 C# 5 双通道、WGC 优先，按应用限制单窗授权。具体取舍与实际边界见[电脑操作 1.0](../notes/implemented/feature/2026-12-17-computer-use-10.md)。
+
 ## 3.4 待核实项
 
 - deepseek-harness Windows `typeText` 的完整路由（README 称系统输入，`ResolveType` 代码为 `PostMessage(WM_CHAR)`）。

@@ -1,4 +1,5 @@
 import { fixtureEvidence } from "./fixture-evidence"
+import { rejects } from "node:assert/strict"
 import { expect, test } from "bun:test"
 import { spawn } from "node:child_process"
 import { win32 } from "node:path"
@@ -8,7 +9,7 @@ import { openDriver } from "../../src/computer-use/native-driver"
 import { encodeAction, inputSource, type NativeAction } from "../../src/computer-use/native-input"
 import { watchWindow, type ControlEvidence } from "../../src/computer-use/window-watch"
 
-const bounds = "-100,0,100,100,17,19,VGVzdA=="
+const bounds = "-100,0,100,100,17,19,VGVzdA==,333,Q2xhc3M=,96"
 const control: ControlEvidence = {
   id: "42/9/-1",
   role: "Edit",
@@ -72,6 +73,9 @@ test("a numbered target uses only this frame's enabled controls and the same coo
   const frame = { width: 1201, height: 801, controls: [{ ...element, x: 0 }, element] }
   const expected = { kind: "click", x: 1200, y: 400, width: 1201, height: 801 } as const
   expect(resolveAction({ ...args, x: 999, y: 500 }, frame)).toEqual(expected)
+  expect(resolveAction({ ...args, x: 1200, y: 400, space: "pixel" }, frame)).toEqual(expected)
+  for (const x of [1201, -1, 2.5]) expect(() => resolveAction({ ...args, x, y: 400, space: "pixel" }, frame)).toThrow()
+  expect(() => resolveAction({ ...args, x: 1200, y: 400 }, frame)).toThrow()
   expect(resolveAction({ ...args, element: 2, variant: "single" }, frame)).toEqual(expected)
   expect(resolveAction({ ...args, element: 1, variant: "double" }, frame)).toEqual({
     ...expected,
@@ -89,6 +93,25 @@ test("a numbered target uses only this frame's enabled controls and the same coo
     expect(() => resolveAction({ ...numbered, variant } as Request, frame)).toThrow()
     expect(() => encodeAction({ ...click, variant } as NativeAction, bounds, control)).toThrow()
   }
+})
+
+test("semantic actions are exact, explicit and never borrow Auto or a remembered edit", () => {
+  const button = { ...control, role: "Button", name: "Next page" }
+  const invoke = { ...click, variant: "invoke" as const }
+  const replace = { ...type, replace: true }
+  for (const mode of ["auto", "redmind"] as const) {
+    expect(approval(mode, invoke, button, "next", "notes")).toBe("ask")
+    expect(approval(mode, replace, control, "find", "notes")).toBe("ask")
+    expect(approval(mode, invoke, control, "find", "notes")).toBe("deny")
+    expect(approval(mode, replace, { ...control, password: true }, "find", "notes")).toBe("deny")
+  }
+  expect(encodeAction(invoke, bounds, button)).toEndWith(" invoke")
+  expect(encodeAction(replace, bounds, control)).toStartWith("send replace ")
+  const point = { kind: "click", purpose: "read", observationID: "frame", variant: "invoke" } as const
+  expect(() => resolveAction({ ...point, x: 1, y: 2 }, click)).toThrow()
+  expect(() => resolveAction({ ...point, element: 1 }, { ...click, controls: [{ ...control, x: 1, y: 2 }] })).toThrow()
+  expect(() => encodeAction(invoke, bounds, control)).toThrow()
+  expect(() => encodeAction(replace, bounds, { ...control, role: "Document" })).toThrow()
 })
 
 test("right and double clicks require control proof and confirmation even for safe navigation", () => {
@@ -249,6 +272,7 @@ public static class RedSpaceInputFixture {
       }
     };
     edit.TextChanged += delegate {
+      if (edit.Text == "Notes") Console.WriteLine("set value");
       if (edit.Text == "LR\u8d64R") Console.WriteLine("replaced");
       if (edit.Text == "LR\u8d64ZR") Console.WriteLine("inserted");
       if (edit.Text == "LR\u8d64Z?R") Console.WriteLine("transformed");
@@ -307,9 +331,14 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       if (!evidence) await fixtureEvidence(exe, child.pid, id, point.x, point.y)
       expect(evidence?.role).toBe("Button")
       const wrong = before.bounds.split(",")
-      wrong[0] = String(Number(wrong[0]) + 1)
+      wrong[2] = String(Number(wrong[2]) + 1)
       expect(await watch.dispatch(point, wrong.join(","), evidence)).toBe(false)
-      expect(await watch.dispatch(point, before.bounds, evidence)).toBe(true)
+      wrong[2] = before.bounds.split(",")[2]
+      wrong[9] = String(Number(wrong[9]) + 1)
+      expect(await watch.dispatch(point, wrong.join(","), evidence)).toBe(false)
+      const translated = before.bounds.split(",")
+      translated[0] = String(Number(translated[0]) + 20)
+      expect(await watch.dispatch(point, translated.join(","), evidence)).toBe(true)
       expect((await events.next()).value).toBe("clicked 1")
       const after = await driver.observe(id, signal)
       expect(after.data === before.data).toBe(false)
@@ -328,8 +357,6 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       expect(await typeText("!")).toBe(true)
       expect((await events.next()).value).toBe("transformed")
       expect(await watch.inspect()).toEqual(field)
-      expect(await typeText("#")).toBe(false)
-      expect((await events.next()).value).toBe("focus moved")
       for (const variant of ["double", "right"] as const) {
         const button = await watch.inspect(point)
         expect(button?.role).toBe("Button")
@@ -350,6 +377,21 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
         expect((await events.next()).value).toBe("range 0 " + end)
       }
       expect(await select("Shift+ArrowRight")).toBe(false)
+      const target = await watch.inspect(point)
+      expect(await watch.dispatch({ ...point, variant: "invoke" }, after.bounds, target)).toBe(true)
+      expect((await events.next()).value).toBe("clicked 2")
+      const recipient = await watch.inspect()
+      expect(await watch.dispatch({ kind: "type", text: "Notes", replace: true }, after.bounds, recipient)).toBe(
+        "matched",
+      )
+      expect(await watch.dispatch({ kind: "type", text: "Notes", replace: true }, after.bounds, recipient)).toBe(
+        "already",
+      )
+      expect((await events.next()).value).toBe("set value")
+      // WM_CHAR reached the edit, but the fixture changed focus before the
+      // verification pass. It is not safe to report this as never dispatched.
+      await rejects(watch.dispatch({ kind: "type", text: "#" }, after.bounds, recipient), /结果未知/)
+      expect((await events.next()).value).toBe("focus moved")
     } finally {
       clearTimeout(timer)
       close()

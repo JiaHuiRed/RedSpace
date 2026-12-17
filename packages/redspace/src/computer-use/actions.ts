@@ -3,7 +3,7 @@ import type { WindowElement } from "./driver"
 import type { ControlEvidence } from "./window-watch"
 import type { NativeAction } from "./native-input"
 
-export const clickVariants = ["single", "double", "right"] as const
+export const clickVariants = ["single", "double", "right", "invoke"] as const
 export type ClickVariant = (typeof clickVariants)[number]
 const selectionKeys = ["Ctrl+A", "Shift+ArrowLeft", "Shift+ArrowRight"] as const
 export function isSelectionKey(key: string) {
@@ -32,15 +32,20 @@ export function validNativeText(text: string) {
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)
   )
 }
+export function invokable(role: string) {
+  return role === "Button" || role === "Hyperlink" || role === "MenuItem"
+}
+
+type Coordinates = { x: number; y: number; space?: "pixel" | "normalized" }
 export type Request = { observationID: string; purpose: string } & (
-  | ({ kind: "click"; variant?: ClickVariant } & ({ x: number; y: number } | { element: number }))
-  | { kind: "scroll"; x: number; y: number; delta: number }
-  | { kind: "type"; text: string }
+  | ({ kind: "click"; variant?: ClickVariant } & (Coordinates | { element: number }))
+  | ({ kind: "scroll"; delta: number } & Coordinates)
+  | { kind: "type"; text: string; replace?: boolean }
   | { kind: "key"; key: string }
 )
 
 function numberedTarget(req: { element: number }, controls?: WindowElement[]) {
-  if ("x" in req || "y" in req || !Number.isInteger(req.element) || req.element < 1)
+  if ("x" in req || "y" in req || "space" in req || !Number.isInteger(req.element) || req.element < 1)
     throw new Error("Invalid element target")
   const control = controls?.[req.element - 1]
   if (!control?.enabled) throw new Error("Element unavailable in this observation")
@@ -56,7 +61,8 @@ export function resolveAction(
     case "type":
       if (!validNativeText(req.text))
         throw new Error("Expected 1-256 single-line characters without control codes or surrogate pairs")
-      return { kind: "type", text: req.text }
+      if (req.replace !== undefined && typeof req.replace !== "boolean") throw new Error("Invalid edit mode")
+      return { kind: "type", text: req.text, ...(req.replace && { replace: true }) }
     case "key":
       if (!nativeKeys.some((key) => key === req.key)) throw new Error("Unsupported desktop key")
       return { kind: "key", key: req.key }
@@ -66,12 +72,21 @@ export function resolveAction(
         throw new Error("Invalid click variant")
       if (req.kind === "scroll" && ("element" in req || "variant" in req)) throw new Error("Invalid scroll target")
       const target = "element" in req ? numberedTarget(req, frame.controls) : req
-      if (![target.x, target.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 999))
-        throw new Error("Invalid screenshot coordinates")
+      if (req.kind === "click" && req.variant === "invoke" && (!("role" in target) || !invokable(target.role)))
+        throw new Error("Invoke requires an enabled numbered button, hyperlink or menu item")
       const { width, height } = frame
+      const space = "space" in req ? req.space : undefined
+      const pixels = space === "pixel"
+      if (
+        (space !== undefined && !pixels && space !== "normalized") ||
+        ![target.x, target.y].every((n) => Number.isInteger(n) && n >= 0) ||
+        target.x >= (pixels ? width : 1000) ||
+        target.y >= (pixels ? height : 1000)
+      )
+        throw new Error("Invalid screenshot coordinates")
       const point = {
-        x: Math.round((target.x * (width - 1)) / 999),
-        y: Math.round((target.y * (height - 1)) / 999),
+        x: pixels ? target.x : Math.round((target.x * (width - 1)) / 999),
+        y: pixels ? target.y : Math.round((target.y * (height - 1)) / 999),
         width,
         height,
       }
@@ -105,6 +120,9 @@ export function approval(
   title: string,
 ) {
   if (mode === "plan" || evidence?.password || evidence?.enabled === false) return "deny"
+  if (action.kind === "click" && action.variant === "invoke")
+    return evidence && invokable(evidence.role) ? "ask" : "deny"
+  if (action.kind === "type" && action.replace) return evidence?.focused && evidence.role === "Edit" ? "ask" : "deny"
   if (action.kind === "click" && action.variant !== undefined && action.variant !== "single")
     return evidence && clickVariants.includes(action.variant) ? "ask" : "deny"
   if (!evidence) return action.kind === "click" ? "ask" : "deny"
@@ -162,13 +180,14 @@ export function caption(value: string) {
 export function describe(action: NativeAction) {
   switch (action.kind) {
     case "type":
-      return "输入文字　" + JSON.stringify(action.text)
+      return (action.replace ? "替换输入框全部内容　" : "输入文字　") + JSON.stringify(action.text)
     case "key":
       if (isSelectionKey(action.key)) return "选择文本　" + action.key
       return "按键　" + action.key
     case "scroll":
       return `向${action.delta > 0 ? "下" : "上"}滚动（${Math.abs(action.delta) === 1 ? "小幅" : "大幅"}）　(${action.x}, ${action.y})`
     case "click": {
+      if (action.variant === "invoke") return "调用控件的默认操作（UIA Invoke）"
       const button = action.variant === "right" ? "右键单击" : action.variant === "double" ? "左键双击" : "左键单击"
       return `后台${button}　(${action.x}, ${action.y}) / ${action.width} × ${action.height}`
     }

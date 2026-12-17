@@ -15,6 +15,7 @@ import type {
   ComputerController,
   ComputerHost,
   ComputerMode,
+  ComputerPreview,
   ComputerReply,
   ComputerRecord,
   ComputerRegion,
@@ -27,6 +28,7 @@ import { completeImageMime, imageDimensions, MAX_SOURCE_PIXELS } from "@/util/me
 import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver } from "./driver"
 import type { watchWindow, WindowWatch } from "./window-watch"
 import { actionDigest, atEdge, verification, visualChange, OperationError } from "./verification"
+import { cleanupFailed } from "./native-wire"
 import { UnsupportedCapture } from "./native-driver"
 import { canMutate } from "./protocol"
 import { controlList, controlQuery, matchesElement, type ControlQuery } from "./controls"
@@ -61,6 +63,10 @@ type Grant = {
   driver?: Driver
   target?: DesktopWindow
   watch?: WindowWatch
+  previewing?: Promise<void>
+  previewAt?: number
+  point?: { x: number; y: number; bounds: string; time: number; guide?: true }
+  confirming?: boolean
   observation?: Observation
   editGrant?: { turn: string; id: string; name: string }
   observeStreak?: { turn: string; count: number }
@@ -75,6 +81,15 @@ const MAX_BYTES = 32 * 1024 * 1024
 const FRAMES_PER_TURN = 8
 const INPUT_LIMIT = 50
 const INPUT_DURATION = 10 * MINUTE
+// A new title after navigation is expected. Window-relative input survives
+// translation only, never rescaling, owner replacement or a DPI transition.
+function geometry(value: string, includeTitle = false) {
+  return value
+    .split(",")
+    .filter((_, i) => i > 1 && (includeTitle || i !== 6))
+    .join(",")
+}
+
 const names = { plan: "Plan", redmind: "RedMind", auto: "Auto" }
 
 function isMode(value: string): value is ComputerMode {
@@ -119,6 +134,9 @@ export function createController(
   function invalidate(g: Grant) {
     g.editGrant = undefined
     g.observation = undefined
+    g.confirming = false
+    g.point = undefined
+    g.previewAt = undefined
     g.epoch.abort()
   }
   function disarm(g: Grant) {
@@ -130,6 +148,7 @@ export function createController(
   function revoke(g: Grant) {
     invalidate(g)
     disarm(g)
+    g.driver?.unhighlight?.()
   }
   function close(reason?: string) {
     const g = grant
@@ -156,9 +175,18 @@ export function createController(
     else if (idle >= 15 * MINUTE || idle < 0) close("电脑操作授权已过期")
     else if (idle >= 5 * MINUTE && state.phase !== "paused") pause("长时间未操作")
   }
+  function checkPolicy(g: Grant) {
+    try {
+      g.driver?.checkPolicy?.()
+    } catch {
+      if (grant === g) close("电脑操作应用策略已改变或无效，请重新授权")
+      throw new Error("电脑操作应用策略已改变或无效，请重新授权")
+    }
+  }
   function current(g: Grant, signal: AbortSignal) {
     checkTime()
     if (grant !== g || signal.aborted) throw new Error("Computer access revoked")
+    checkPolicy(g)
   }
   // The GUI supplies the selected role. Its ceiling can only decrease without
   // explicit approval. Never revive a stale tool, pending approval or screenshot.
@@ -168,6 +196,7 @@ export function createController(
     const suspended = state.phase === "paused" || g.dispatching
     invalidate(g)
     if (mode === "plan" || suspended) disarm(g)
+    if (suspended) g.driver?.unhighlight?.()
     g.epoch = new AbortController()
     publish({
       ...state,
@@ -208,7 +237,8 @@ export function createController(
       g.busy ||
       state.phase !== "active" ||
       !state.mode ||
-      mode !== state.requested ||
+      !state.requested ||
+      restrictComputerMode(g.target?.cap ?? "auto", state.requested) !== mode ||
       state.mode === mode ||
       restrictComputerMode(state.mode, mode) !== state.mode
     )
@@ -250,9 +280,13 @@ export function createController(
     const signal = g.lifetime.signal
     try {
       if (cmd.type === "apps") {
-        const driver = await open(() => {
-          if (grant === g) close("本机窗口服务中断，已关闭电脑操作")
-        }, signal)
+        g.apps = []
+        g.windows = []
+        const driver =
+          g.driver ??
+          (await open(() => {
+            if (grant === g) close("本机窗口服务中断，已关闭电脑操作")
+          }, signal))
         if (signal.aborted) {
           void driver.close().catch(() => {})
           throw new Error("Cancelled")
@@ -267,19 +301,21 @@ export function createController(
         const windows = await g.driver!.windows(cmd.appID, signal)
         current(g, signal)
         g.windows = windows
-        return { state, choices: windows.map(({ id, label }) => ({ id, label })) }
+        return { state, choices: windows.map(({ id, label, cap }) => ({ id, label, ...(cap && { cap }) })) }
       }
       if (cmd.type === "start" && state.phase === "setup" && isMode(cmd.mode)) {
         g.target = g.windows.find((w) => w.id === cmd.windowID)
         if (!g.target) return { state, error: "请选择当前应用的窗口" }
       } else if (cmd.type !== "resume" || state.phase !== "paused") return { state, error: "授权已变更，请重新选择" }
 
-      const mode = cmd.type === "start" ? cmd.mode : state.mode!
       const target = g.target!
-      const requested = cmd.type === "start" ? mode : state.requested!
+      const mode = cmd.type === "start" ? restrictComputerMode(target.cap ?? "auto", cmd.mode) : state.mode!
+      const requested = cmd.type === "start" ? cmd.mode : state.requested!
+      checkPolicy(g)
       invalidate(g)
       g.epoch = new AbortController()
       const token = g.epoch.signal
+      await g.driver?.highlight?.(target.id, token)
       await arm(g, mode, token)
       if (token.aborted) return { state }
       current(g, token)
@@ -287,12 +323,19 @@ export function createController(
       g.windows = []
       g.unresolved = undefined
       if (mode !== "plan") g.inputStarted ??= now()
-      publish({ phase: "active", mode, requested, sessionID: g.sessionID, label: target.label })
+      publish({
+        phase: "active",
+        mode,
+        requested,
+        sessionID: g.sessionID,
+        label: target.label,
+        ...(target.cap && { cap: target.cap }),
+      })
       return { state }
     } catch (error) {
       if (grant !== g) return { state, error: "授权已取消" }
       if (cmd.type === "resume" && state.phase === "paused") {
-        disarm(g)
+        revoke(g)
         return { state, error: "窗口监视未就绪，仍保持暂停" }
       }
       const reason = error instanceof Error ? error.message.slice(0, 240) : "请检查 Windows 本机窗口权限"
@@ -300,6 +343,49 @@ export function createController(
       return { state, error: reason }
     } finally {
       g.busy = false
+    }
+  }
+  // The workbench pulls frames only while its preview is visible. Keep the
+  // native capture pipe single-flight and give model operations priority.
+  // No observationID, control tree, grant renewal or model screenshot charge.
+  async function preview(g: Grant): Promise<ComputerReply> {
+    if (state.phase !== "active" || !g.driver?.preview || !g.target) return { state, error: "窗口预览不可用" }
+    const epoch = g.epoch.signal
+    if (g.previewing || (g.busy && !g.confirming) || (g.previewAt !== undefined && now() - g.previewAt < 500))
+      return { state }
+    const slot = Promise.withResolvers<void>()
+    g.previewing = slot.promise
+    g.previewAt = now()
+    try {
+      current(g, epoch)
+      const frame = await g.driver.preview(g.target.id, AbortSignal.any([epoch, AbortSignal.timeout(4000)]))
+      current(g, epoch)
+      if (
+        frame.mime !== "image/png" ||
+        frame.data.length > 900_000 ||
+        frame.width > 640 ||
+        frame.height > 640 ||
+        frame.width * frame.height > 200_000
+      )
+        throw new Error("Invalid preview")
+      validate(frame)
+      const { data, width, height, capture } = frame
+      const preview: ComputerPreview = { data, width, height, capture }
+      const p = g.point
+      const strict = g.confirming || p?.guide
+      if (
+        p &&
+        (g.confirming || now() - p.time < (p.guide ? 10000 : 4000)) &&
+        geometry(p.bounds, strict) === geometry(frame.bounds, strict)
+      )
+        preview.point = { x: p.x, y: p.y, pending: !!g.confirming, sequence: p.time, ...(p.guide && { guide: true }) }
+      return { state, preview }
+    } catch {
+      if (grant === g && !epoch.aborted) pause("窗口预览已中断，请核对目标后恢复")
+      return { state, error: "窗口预览已中断" }
+    } finally {
+      g.previewing = undefined
+      slot.resolve()
     }
   }
   async function command(cmd: ComputerCommand): Promise<ComputerReply> {
@@ -328,12 +414,15 @@ export function createController(
       return setup(cmd, grant)
     }
     if (!grant || grant.sessionID !== cmd.sessionID) return { state, error: "请在授权会话中操作" }
+    if (cmd.type === "preview") return preview(grant)
     if (cmd.type === "close") close()
     else if (cmd.type === "pause") {
       if (state.phase === "paused" && grant.busy) revoke(grant)
       pause("用户已暂停")
-    } else if (cmd.type === "apps") return { state, error: "已有窗口授权，请先关闭" }
-    else if (cmd.type === "mode" || cmd.type === "elevate") {
+    } else if (cmd.type === "apps") {
+      if (state.phase === "setup") return setup(cmd, grant)
+      return { state, error: "已有窗口授权，请先关闭" }
+    } else if (cmd.type === "mode" || cmd.type === "elevate") {
       if (!isMode(cmd.mode) || !state.mode) return { state, error: "电脑操作尚未授权" }
       if (cmd.type === "elevate") return elevate(grant, cmd.mode)
       changeMode(grant, cmd.mode)
@@ -346,7 +435,7 @@ export function createController(
     checkTime()
     if (!grant) return "off"
     if (grant.sessionID !== sessionID) return "busy"
-    return state.phase === "active" ? state.mode ?? "off" : state.phase
+    return state.phase === "active" ? (state.mode ?? "off") : state.phase
   }
 
   // Bind closures to this activation. A late tool call cannot borrow a later grant, even in the same session.
@@ -382,6 +471,7 @@ export function createController(
         const record: ComputerRecord = {
           version: 1,
           action: request?.kind ?? "observe",
+          ...(request && { dispatch: "not_sent" as const }),
           mode,
           approval: "none",
           outcome: "observed",
@@ -400,6 +490,8 @@ export function createController(
         function complete(outcome: ComputerRecord["outcome"], reason?: ComputerRecord["reason"]) {
           record.outcome = outcome
           record.reason = reason
+          if (record.dispatch === "unconfirmed" && (outcome === "verified" || outcome === "changed"))
+            record.dispatch = "observed"
           record.elapsedMs = Math.max(0, now() - started)
           return record
         }
@@ -448,7 +540,14 @@ export function createController(
         }
         if (action && request) {
           record.beforeID = observation!.id
-          if ("x" in request) record.point = { x: request.x, y: request.y }
+          if ("x" in request) {
+            record.point = { x: request.x, y: request.y }
+            if (request.space === "pixel") {
+              record.space = "pixel"
+              record.imageSize = { width: observation!.width, height: observation!.height }
+            }
+          }
+          if (action.kind === "type" && action.replace) record.replace = true
           if (element && "element" in request) {
             record.element = request.element
             record.point = { x: element.x, y: element.y }
@@ -456,7 +555,7 @@ export function createController(
           if (action.kind === "scroll") record.delta = action.delta
           if (action.kind === "type") record.textLength = action.text.length
         }
-        if (!request && region === undefined && find === undefined) {
+        if (!request && region === undefined && find === undefined && !query?.offset) {
           const count = g.observeStreak?.turn === turn ? g.observeStreak.count + 1 : 1
           if (count > 3 && observation && fresh())
             return {
@@ -474,14 +573,16 @@ export function createController(
         }
         signal.addEventListener("abort", interrupt, { once: true })
         const capture = async () => {
+          if (g.previewing) await g.previewing
           current(g, signal)
           record.samples++
           g.samples++
-          const frame = await driver.observe(target.id, signal, record.region, find !== undefined)
+          const frame = await driver.observe(target.id, signal, record.region, find !== undefined, query?.offset)
           current(g, signal)
           validate(frame)
+          if (frame.capture) record.capture = frame.capture
           // Titles may change on navigation. Geometry, owner and thread cannot.
-          if (action && observation && frame.bounds.split(",", 6).join() !== observation.bounds.split(",", 6).join())
+          if (action && observation && geometry(frame.bounds) !== geometry(observation.bounds))
             throw fail("Target changed during verification. Do not retry.", "target_changed")
           return frame
         }
@@ -538,11 +639,18 @@ export function createController(
               g.editGrant.name === eligible.name
             if (!reuse) g.editGrant = undefined
             let remember = false
+            g.point = point && {
+              x: (point.x + 0.5) / point.width,
+              y: (point.y + 0.5) / point.height,
+              bounds: observation.bounds,
+              time: now(),
+            }
             if (decision !== "allow" && !reuse) {
               const control = evidence ? caption(evidence.role + " " + evidence.name) : "无法识别，请核对截图坐标"
               const scope = eligible
                 ? "本轮允许此输入框：后续普通单击、输入和左右移动光标（含 Home / End）不再询问。敏感操作和回车仍需确认。暂停即撤销。"
                 : "允许一次后台操作？"
+              g.confirming = true
               const approved = await host.ask(
                 {
                   message: `${scope}\n窗口　${caption(target.label)}\n控件　${control}\n${describe(action)}\n模型说明　${caption(request.purpose)}`,
@@ -550,6 +658,7 @@ export function createController(
                 },
                 signal,
               )
+              g.confirming = false
               current(g, signal)
               remember = !!eligible && approved === 2
               if (approved !== 0 && !remember) {
@@ -568,19 +677,41 @@ export function createController(
                 }
               }
             } else record.approval = "auto"
+            if (g.previewing) await g.previewing
+            current(g, signal)
             await watch.check()
             current(g, signal)
             if (!fresh())
               return { record: complete("blocked", "expired"), output: "Expired. No action sent. Observe again." }
-            g.attempts++
-            g.dispatching = true
-            const sent = await watch.dispatch(action, observation.bounds, evidence)
+            const sent = await watch.dispatch(action, observation.bounds, evidence, () => {
+              // Last synchronous barrier at native prepare, after the queue and
+              // before the only frame that allows an effectful operation.
+              current(g, signal)
+              if (!fresh() || !valid()) throw new Error("Stale window authorization")
+              g.attempts++
+              if (g.point) g.point.time = now()
+              g.dispatching = true
+              record.dispatch = "unconfirmed"
+              g.unresolved = digest
+            })
             current(g, signal)
-            if (!sent) {
-              pause("无法确认后台操作，请手动核对窗口")
+            if (sent === "already") {
+              record.dispatch = "not_sent"
+              g.dispatching = false
+              g.unresolved = undefined
               return {
-                record: complete("uncertain", "unverified"),
-                output: "Action unconfirmed. Paused. Do not retry.",
+                record: complete("verified"),
+                output: "Field already matched. No write sent. Observe before another action.",
+              }
+            }
+            if (!sent) {
+              record.dispatch = "not_sent"
+              g.dispatching = false
+              g.unresolved = undefined
+              pause("窗口或控件已变化，或不支持此操作。请核对后恢复")
+              return {
+                record: complete("blocked", "target_changed"),
+                output: "Native target rejected the action before input. Nothing sent. Paused. Do not retry.",
               }
             }
             // Only captures repeat. An unchanged first sample is common during page loads.
@@ -623,6 +754,7 @@ export function createController(
             }
             g.unresolved = result.outcome === "unchanged" || result.outcome === "uncertain" ? digest : undefined
             const confirmOnly =
+              (action.kind === "type" && action.replace) ||
               (action.kind === "click" && action.variant !== undefined) ||
               (action.kind === "key" && isSelectionKey(action.key))
             if (confirmOnly && result.outcome === "uncertain") {
@@ -642,8 +774,21 @@ export function createController(
           record.bytes = frame.data.length
           const id = (record.afterID = randomUUID())
           const { controls, ...image } = frame
-          const list = find !== undefined && usable ? controlList(controls, find) : undefined
+          const list =
+            find !== undefined && usable ? controlList(controls, find, query?.offset, frame.moreControls) : undefined
           if (list) record.controls = list.controls.length
+          // A read-only, single match on this page is useful for "show me
+          // where". No synthetic click, focus change or extra model image.
+          if (!action) {
+            const match = find && list?.controls.length === 1 ? list.controls[0] : undefined
+            g.point = match && {
+              guide: true,
+              x: match.x / 999,
+              y: match.y / 999,
+              time: now(),
+              bounds: frame.bounds,
+            }
+          }
           if (usable)
             g.observation = {
               controls: list?.controls,
@@ -677,26 +822,30 @@ export function createController(
         } catch (error) {
           const unsupported = error instanceof UnsupportedCapture
           const reason =
-            error instanceof OperationError
-              ? error.record.reason
-              : unsupported
-                ? "unsupported"
-                : signal.aborted
-                  ? "interrupted"
-                  : "capture_failed"
+            error instanceof Error && error.message.includes(cleanupFailed)
+              ? "cleanup"
+              : error instanceof OperationError
+                ? error.record.reason
+                : unsupported
+                  ? "unsupported"
+                  : signal.aborted
+                    ? "interrupted"
+                    : "capture_failed"
           if (valid())
             pause(
               unsupported
                 ? error.message
                 : reason === "target_changed"
-                  ? "窗口位置或大小已改变，请核对后恢复"
+                  ? "窗口大小、缩放或身份已改变，请核对后恢复"
                   : reason === "budget"
                     ? "截图配额不足，请重新授权"
                     : "窗口操作失败，请核对目标后恢复",
             )
           throw new OperationError(
             action
-              ? "Action interrupted or result unknown. Do not retry."
+              ? g.dispatching
+                ? "Action interrupted or result unknown. Do not retry."
+                : "Action interrupted. Nothing sent. Do not retry."
               : unsupported
                 ? "Window unavailable for background capture. Do not retry."
                 : "Observation failed or cancelled. Check desktop status.",
@@ -704,6 +853,8 @@ export function createController(
           )
         } finally {
           signal.removeEventListener("abort", interrupt)
+          g.confirming = false
+          if (record.dispatch === "not_sent") g.point = undefined
           g.dispatching = false
           g.busy = false
           if (grant === g && g.attempts >= INPUT_LIMIT) close("已达到 50 次操作上限，请重新授权")

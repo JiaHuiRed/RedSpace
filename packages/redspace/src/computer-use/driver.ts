@@ -1,6 +1,6 @@
-import type { ComputerRegion } from "@redcode-ai/core/computer-use"
+import type { ComputerRegion, ComputerMode } from "@redcode-ai/core/computer-use"
 
-export type DesktopApp = { id: string; label: string }
+export type DesktopApp = { id: string; label: string; cap?: ComputerMode }
 export type DesktopWindow = DesktopApp & { bounds: string }
 /** UI Automation runtime IDs are local evidence only, never model-facing identifiers. */
 export type WindowElement = {
@@ -17,14 +17,26 @@ export type Frame = {
   height: number
   mime: string
   data: string
+  capture?: "wgc" | "print"
   fingerprint?: string
   bounds: string
+  moreControls?: boolean
   controls?: WindowElement[]
 }
 export type Driver = {
   apps(signal: AbortSignal): Promise<DesktopApp[]>
   windows(appID: string, signal: AbortSignal): Promise<DesktopWindow[]>
-  observe(windowID: string, signal: AbortSignal, region?: ComputerRegion, controls?: boolean): Promise<Frame>
+  highlight?(windowID: string, signal: AbortSignal): Promise<void>
+  unhighlight?(): void
+  observe(
+    windowID: string,
+    signal: AbortSignal,
+    region?: ComputerRegion,
+    controls?: boolean,
+    offset?: number,
+  ): Promise<Frame>
+  preview?(windowID: string, signal: AbortSignal): Promise<Frame>
+  checkPolicy?: () => void
   close(): Promise<void>
 }
 export type OpenDriver = (disconnected: () => void, signal: AbortSignal) => Promise<Driver>

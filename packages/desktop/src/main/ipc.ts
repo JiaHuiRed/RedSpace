@@ -132,14 +132,21 @@ export function registerIpcHandlers(deps: Deps) {
     const source = BrowserWindow.fromWebContents(event.sender)
     return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
   }
-  ipcMain.handle("computer:command", (event, command: ComputerCommand) => {
+  ipcMain.handle("computer:command", async (event, command: ComputerCommand) => {
     if (!isWorkbench(event) || !initialized.has(event.sender)) {
       return { state: { phase: "off" }, error: "电脑操作仅支持本地 Code 会话" }
     }
     if (!validComputerCommand(command, event.sender.getURL())) {
       return { state: computerUse.state(event.sender), error: "请在授权的 Code 会话中操作" }
     }
-    return computerUse.command(event.sender, command)
+    const reply = await computerUse.command(event.sender, command)
+    // The active tab can change while a window frame is being sampled.
+    if (
+      reply.preview &&
+      (event.sender.isDestroyed() || !isWorkbench(event) || !validComputerCommand(command, event.sender.getURL()))
+    )
+      return { state: { phase: "off" } }
+    return reply
   })
   ipcMain.on("computer:subscribe", (event) => {
     if (isWorkbench(event)) event.sender.send("computer:state", computerUse.state(event.sender))

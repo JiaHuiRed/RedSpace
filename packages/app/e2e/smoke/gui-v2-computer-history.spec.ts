@@ -23,6 +23,8 @@ test("desktop consent explains visible controls and actions that always need app
     }
     const commands: string[] = []
     const promptAnswers: [number, number | null][] = []
+    let samples = 0
+    let confirming = false
     let promptListener: ((prompt: unknown) => void) | undefined
     const computerUse: ComputerBridge = {
       subscribe: () => () => {},
@@ -36,6 +38,34 @@ test("desktop consent explains visible controls and actions that always need app
         promptAnswers.push([id, answer ?? null])
       },
       command: async ({ type, sessionID }) => {
+        if (type === "preview") {
+          // Local canvas fixture. No real desktop data or external resources.
+          const canvas = document.createElement("canvas")
+          canvas.width = 640
+          canvas.height = 320
+          const ctx = canvas.getContext("2d")!
+          ctx.fillStyle = "#f8fafc"
+          ctx.fillRect(0, 0, 640, 320)
+          ctx.fillStyle = "#e5edf8"
+          ctx.fillRect(0, 0, 640, 44)
+          ctx.fillStyle = "#24334d"
+          ctx.font = "18px sans-serif"
+          ctx.fillText(wallpaper ? "研究笔记.txt  ·  记事本" : "Research notes.txt  ·  Notes", 22, 29)
+          ctx.fillText(wallpaper ? "本周计划" : "This week", 25, 92)
+          ctx.fillText(wallpaper ? "1.  整理照片素材" : "1.  Organize photos", 25, 140)
+          ctx.fillText(wallpaper ? "2.  核对设计稿" : "2.  Review mockups", 25, 185)
+          samples++
+          return {
+            state: { sessionID, label: "Notes", mode: "redmind", phase: "active" },
+            preview: {
+              width: 640,
+              height: 320,
+              data: canvas.toDataURL("image/png").split(",")[1]!,
+              capture: "wgc",
+              point: { x: 0.183, y: 0.558, pending: confirming, guide: !confirming, sequence: 1 },
+            },
+          }
+        }
         commands.push(type)
         if (type === "close") return { state: { phase: "off" } }
         const target = { sessionID, shortcut: "Ctrl+Alt+F10" }
@@ -61,8 +91,12 @@ test("desktop consent explains visible controls and actions that always need app
     Object.assign(window, {
       computerUse,
       commands,
+      previewSamples: () => samples,
       promptAnswers,
-      showPrompt: (prompt: unknown) => promptListener?.(prompt),
+      showPrompt: (prompt: unknown) => {
+        confirming = true
+        promptListener?.(prompt)
+      },
       dismissPrompt: () => promptListener?.(undefined),
     })
   }, !!zh)
@@ -77,14 +111,14 @@ test("desktop consent explains visible controls and actions that always need app
   const calls = () => page.evaluate(() => (window as Window & { commands?: string[] }).commands)
   const entry = page.locator('[data-action="computer-open"]')
   const accessory = page.locator('[data-action="computer-use"]')
-  await expect(entry.locator("span")).toBeVisible()
+  await expect(entry).toHaveCount(0)
   await expect(accessory).toBeVisible()
   const dialog = page.getByRole("dialog", { name: zh ? "电脑操作" : "Computer use" })
   await expect(dialog).toBeHidden()
   expect(await calls()).toEqual([])
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("entry.png") })
-  await entry.click()
-  await expect(dialog).toContainText(zh ? "实验功能 · 0.8" : "Experimental · 0.8")
+  await accessory.click()
+  await expect(dialog).toContainText(zh ? "实验功能 · 1.0" : "Experimental · 1.0")
   await expect(dialog).toContainText(
     zh
       ? "可见控件的名称可能发送给所选模型并保存在会话历史中"
@@ -130,6 +164,19 @@ test("desktop consent explains visible controls and actions that always need app
       ;(window as Window & { showPrompt: (prompt: ComputerPrompt) => void }).showPrompt(prompt)
     }, value)
   await page.setViewportSize({ width: 1280, height: 800 })
+  const samples = () => page.evaluate(() => (window as Window & { previewSamples: () => number }).previewSamples())
+  expect(await samples()).toBe(0)
+  await page.locator('[data-action="computer-manage"]').click()
+  await dialog.locator('[data-action="computer-preview"]').click()
+  await expect(dialog.locator(".computer-screen img")).toBeVisible()
+  await expect(dialog.locator(".computer-pointer")).toBeVisible()
+  await expect(dialog.locator("figcaption")).toContainText(zh ? "本页匹配位置" : "Match on this page")
+  await expect(dialog.locator("figcaption")).toContainText("WGC")
+  await expect(dialog.locator('[data-action="computer-pause"]')).toBeInViewport()
+  if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("preview.png") })
+  await dialog.locator('[data-action="computer-dismiss"]').click()
+  await expect(dialog.locator(".computer-screen img")).toHaveCount(0)
+  expect(await samples()).toBeGreaterThan(0)
   await showPrompt({
     id: 1,
     message:
@@ -161,11 +208,16 @@ test("desktop consent explains visible controls and actions that always need app
   await expect(option).toHaveText(["拒绝", "仅允许这一次", "本轮允许此输入框"])
   await expect(option.first()).toBeFocused()
   await expect(option.nth(1)).toHaveAttribute("data-tone", "primary")
+  await prompt.locator('[data-action="computer-preview"]').click()
+  await expect(prompt.locator(".computer-screen img")).toBeVisible()
+  await expect(prompt.locator(".computer-pointer")).toHaveAttribute("data-pending", "true")
+  await expect(prompt.locator("figcaption")).toContainText(zh ? "计划落点" : "Proposed target")
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("edit-prompt.png") })
   await page.setViewportSize({ width: 320, height: 540 })
   expect(await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   for (const choice of await option.all()) await expect(choice).toBeInViewport({ ratio: 1 })
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("edit-prompt-narrow.png") })
+  await option.first().focus()
   await page.keyboard.press("Enter")
   await expect(prompt).toBeHidden()
   await editPrompt(3)
@@ -194,7 +246,7 @@ test("desktop consent explains visible controls and actions that always need app
   await page.locator('[data-action="computer-manage"]').click()
   await dialog.locator('[data-action="computer-end"]').click()
   await dialog.locator('[data-action="computer-close"]').click()
-  await expect(entry).toBeVisible()
+  await expect(accessory).toBeVisible()
   expect(await calls()).toEqual(["apps", "windows", "close", "apps", "windows", "start", "pause", "resume", "close"])
 })
 

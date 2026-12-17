@@ -1,6 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { win32 } from "node:path"
-import { createInterface } from "node:readline"
+import { guardSource } from "./native-guard"
+import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import { nativeHost, nativePipe, wireSource, dispatchUnknown } from "./native-wire"
 import { isSelectionKey } from "./actions"
 import { encodeAction, inputSource, type NativeAction } from "./native-input"
 
@@ -17,16 +17,21 @@ export type ControlEvidence = {
   selected?: boolean
 }
 type ScreenshotPoint = { x: number; y: number; width: number; height: number }
-type DispatchResult = boolean | "matched" | "unchanged"
+type DispatchResult = boolean | "matched" | "unchanged" | "already"
 export type WindowWatch = (() => void) & {
   check: () => Promise<void>
   inspect: (point?: ScreenshotPoint) => Promise<ControlEvidence | undefined>
-  dispatch: (action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) => Promise<DispatchResult>
+  dispatch: (
+    action: NativeAction,
+    bounds: string,
+    evidence: ControlEvidence | undefined,
+    prepare?: () => void,
+  ) => Promise<DispatchResult>
 }
 
 // Fixed script. Stdin accepts a decimal HWND, blank heartbeat, focus, screenshot coordinates or a framed action.
 // Never query global UIA focus / FromPoint, key contents or password labels. Text verification stays inside the host.
-const source = String.raw`
+export const watchScript = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 $refs = @('System.dll', [System.Windows.Automation.AutomationElement].Assembly.Location,
@@ -39,6 +44,9 @@ using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Text;
 public static class RedSpaceWindowWatch {
+  ${wireSource}
+  static int session;
+  ${guardSource}
   [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] struct GuiInfo {
@@ -187,7 +195,7 @@ public static class RedSpaceWindowWatch {
     if ((uint)Read<int>(current, AutomationElement.NativeWindowHandleProperty) != (uint)target.ToInt64()) return null;
     var walker = TreeWalker.ControlViewWalker;
     var native = target;
-    int budget = 256;
+    int budget = 768;
     for (int depth = 0; depth < 32; depth++) {
       if (!Owned(current, target, owner)) return null;
       var handle = current.GetCurrentPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
@@ -278,6 +286,9 @@ public static class RedSpaceWindowWatch {
 
   static string Observe(IntPtr target, uint owner, uint thread) {
     uint pid;
+    uint affinity;
+    if (!Unlocked()) return "locked";
+    if (GetWindowDisplayAffinity(target, out affinity) ? affinity != 0 : (GetWindowLong(target, -20) & 0x80000) != 0) return "blocked";
     if (thread == 0 || owner == 0 || ProtectedWindow(target, owner) || !IsWindow(target) || !IsWindowVisible(target) || IsIconic(target)
         || GetAncestor(target, 2) != target || GetWindowThreadProcessId(target, out pid) != thread || pid != owner) return "gone";
     if (!IsWindowEnabled(target) || !EnumWindows(NoPopup, target)) return "blocked";
@@ -310,30 +321,33 @@ public static class RedSpaceWindowWatch {
 
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
-    var target = new IntPtr(unchecked((int)UInt32.Parse(Console.ReadLine())));
+    System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+    using (var self = System.Diagnostics.Process.GetCurrentProcess()) session = self.SessionId;
+    if (!Wire.Hello("watch")) return;
+    var start = Wire.ReadCommand(false);
+    if (start == null || !start.StartsWith("watch ", StringComparison.Ordinal)) return;
+    var target = new IntPtr(unchecked((int)UInt32.Parse(start.Substring(6))));
     uint owner;
     var thread = GetWindowThreadProcessId(target, out owner);
-    string command;
-    while ((command = Console.ReadLine()) != null) {
+    string command = "check";
+    do {
       string response = "ok";
       Sample(target, owner, thread);
-      if (status == "ok" && command != "") {
+      if (status == "ok" && command != "check") {
         var send = command.StartsWith("send ", StringComparison.Ordinal);
         try { response = send ? Dispatch(command, target, thread, owner) : Inspect(command, target, thread, owner); }
-        catch (Exception) { response = send ? "rejected" : "none"; }
+        catch (Exception) { response = send ? "unknown" : "none"; }
         Sample(target, owner, thread);
       }
-      Console.WriteLine(status == "ok" ? response : status);
-      Console.Out.Flush();
+      Wire.Reply(status == "ok" ? response : status);
       if (status != "ok") return;
-    }
+    } while ((command = Wire.ReadCommand(true)) != null);
   }
 }
 '@
 [RedSpaceWindowWatch]::Run()
-`.replace(/^[ \t]+/gm, "") // Leave room for Windows quoting under the CreateProcess command-line limit.
+`
 
-const root = process.env.SystemRoot ?? "C:\\Windows"
 const failed = "窗口监视失效，已暂停电脑操作"
 
 function runtimeID(text: string) {
@@ -385,15 +399,7 @@ export async function watchWindow(
   signal.throwIfAborted()
   if (!/^[1-9][0-9]{0,9}$/.test(windowID) || Number(windowID) > 0xffffffff) throw new Error("无效的窗口 ID")
   if (process.platform !== "win32") throw new Error("窗口监视仅支持 Windows")
-  if (!/^[A-Za-z]:[\\/]/.test(root)) throw new Error(failed)
-  const cwd = win32.join(root, "System32")
-  const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
-  const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Mta", "-Command", source], {
-    cwd,
-    windowsHide: true,
-    stdio: "pipe",
-  })
-  return monitorWindow(child, windowID, pause, signal)
+  return monitorWindow(nativeHost(watchScript), windowID, pause, signal)
 }
 
 /** @internal One outstanding sample at a time. An explicit check always requests a fresh sample. */
@@ -404,46 +410,72 @@ export async function monitorWindow(
   signal: AbortSignal,
   timeout = 1500,
 ): Promise<WindowWatch> {
-  const lines = createInterface({ input: child.stdout })
   let ready = false
   let stopped: Error | undefined
   type Result = { evidence?: ControlEvidence; sent?: DispatchResult }
-  let pending: (PromiseWithResolvers<Result> & { kind: string }) | undefined
+  let pending: Promise<Result> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  const pipe = nativePipe(child, "watch", (error) => stop(error.message, true), failed)
 
-  function stop(message: string, notify: boolean) {
-    if (stopped) return
+  function stop(message: string, notify: boolean): Error {
+    if (stopped) return stopped
     stopped = new Error(message)
     clearTimeout(timer)
     signal.removeEventListener("abort", close)
-    pending?.reject(stopped)
-    pending = undefined
-    lines.close()
-    child.stdin.destroy()
-    child.kill()
+    pipe.cancel(stopped)
     if (notify && ready) pause(message)
+    return stopped
   }
 
   function close() {
     stop("窗口监视已关闭", false)
   }
 
-  function lost() {
-    stop(failed, true)
+  function parse(line: string, kind: string) {
+    if (line === "locked") throw stop("桌面已锁定，已暂停电脑操作", true)
+    if (line === "busy") throw stop("检测到用户正在操作目标窗口，已暂停电脑操作", true)
+    if (line === "blocked") throw stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", true)
+    if (line === "gone") throw stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
+    if (line === "unknown") throw new Error(dispatchUnknown)
+    const result: Result = {}
+    if (kind === "replace") {
+      if (line !== "matched" && line !== "already" && line !== "rejected") throw new Error(failed)
+      result.sent = line === "rejected" ? false : line
+    } else if (kind === "select") {
+      if (line !== "matched" && line !== "rejected") throw new Error(failed)
+      result.sent = line === "matched" ? line : false
+    } else if (kind === "type" && (line === "matched" || line === "unchanged")) {
+      result.sent = line
+    } else if (kind === "send" || kind === "type") {
+      if (line !== "sent" && line !== "rejected") throw new Error(failed)
+      result.sent = line === "sent"
+    } else if (kind === "focus" || kind === "point") {
+      if (line !== "none") {
+        const evidence = control(line)
+        if (!evidence || (kind === "focus" && (!evidence.focused || evidence.scrollID))) throw new Error(failed)
+        result.evidence = evidence
+      }
+    } else if (line !== "ok") throw new Error(failed)
+    return result
   }
 
-  async function probe(command: string, kind = command.split(" ", 1)[0]) {
-    while (pending) await pending.promise
+  async function probe(command: string, kind = command.split(" ", 1)[0], prepare?: () => void) {
+    while (pending) await pending
     if (stopped) throw stopped
     clearTimeout(timer)
-    const request = Promise.withResolvers<Result>()
-    pending = { ...request, kind }
     const deadline = command ? 5000 : timeout
-    timer = setTimeout(lost, ready ? deadline : 12000)
-    child.stdin.write(ready ? command + "\n" : windowID + "\n\n")
-    const result = await request.promise
-    if (stopped) throw stopped
-    return result
+    pending = pipe
+      .request(command || "check", deadline, 8192, failed, prepare)
+      .then((line) => parse(line, kind))
+      .catch((error: Error) => {
+        stop(error.message, true)
+        throw error
+      })
+      .finally(() => {
+        pending = undefined
+        if (!stopped) timer = setTimeout(() => void check().catch(() => {}), 100)
+      })
+    return pending
   }
 
   async function check() {
@@ -462,51 +494,36 @@ export async function monitorWindow(
     return (await probe(["point", x, y, width, height].join(" "))).evidence
   }
 
-  async function dispatch(action: NativeAction, bounds: string, evidence: ControlEvidence | undefined) {
+  async function dispatch(
+    action: NativeAction,
+    bounds: string,
+    evidence: ControlEvidence | undefined,
+    prepare?: () => void,
+  ) {
     const command = encodeAction(action, bounds, evidence)
     if (!command.startsWith("send ") || /[\r\n\0]/.test(command)) throw new Error("窗口操作无效")
     const kind =
-      action.kind === "type" ? "type" : action.kind === "key" && isSelectionKey(action.key) ? "select" : "send"
-    return (await probe(command, kind)).sent ?? false
+      action.kind === "type"
+        ? action.replace
+          ? "replace"
+          : "type"
+        : action.kind === "key" && isSelectionKey(action.key)
+          ? "select"
+          : "send"
+    return (await probe(command, kind, prepare)).sent ?? false
   }
 
-  lines.on("line", (line) => {
-    if (!pending) return lost()
-    if (line === "busy") return stop("检测到用户正在操作目标窗口，已暂停电脑操作", true)
-    if (line === "blocked") return stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", true)
-    if (line === "gone") return stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
-    const result: Result = {}
-    if (pending.kind === "select") {
-      if (line !== "matched" && line !== "rejected") return lost()
-      result.sent = line === "matched" ? line : false
-    } else if (pending.kind === "type" && (line === "matched" || line === "unchanged")) {
-      result.sent = line
-    } else if (pending.kind === "send" || pending.kind === "type") {
-      if (line !== "sent" && line !== "rejected") return lost()
-      result.sent = line === "sent"
-    } else if (pending.kind === "focus" || pending.kind === "point") {
-      if (line !== "none") {
-        const evidence = control(line)
-        if (!evidence || (pending.kind === "focus" && (!evidence.focused || evidence.scrollID))) return lost()
-        result.evidence = evidence
-      }
-    } else if (line !== "ok") return lost()
-    clearTimeout(timer)
-    ready = true
-    pending.resolve(result)
-    pending = undefined
-    timer = setTimeout(() => void check().catch(lost), 100)
-  })
-  lines.on("close", lost)
-  lines.on("error", lost)
-  child.on("error", lost)
-  child.on("exit", lost)
-  child.stdin.on("error", lost)
-  child.stdout.on("error", lost)
-  child.stderr.on("error", lost)
-  child.stderr.resume()
   signal.addEventListener("abort", close, { once: true })
   if (signal.aborted) close()
-  await check()
+  try {
+    if (stopped) throw stopped
+    await pipe.request(undefined, 12000)
+    signal.throwIfAborted()
+    await probe("watch " + windowID)
+    ready = true
+  } catch (error) {
+    close()
+    throw error
+  }
   return Object.assign(close, { check, inspect, dispatch })
 }

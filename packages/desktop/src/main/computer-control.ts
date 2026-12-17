@@ -1,3 +1,4 @@
+import { restrictComputerMode } from "@redcode-ai/core/computer-use"
 import type {
   ComputerAsk,
   ComputerCommand,
@@ -16,6 +17,7 @@ type Owner = {
   state: ComputerState
   shortcut?: string
   interrupt?: number
+  epoch: number
 }
 const off: ComputerState = { phase: "off" }
 
@@ -41,7 +43,7 @@ export function validComputerCommand(value: ComputerCommand, url: string) {
   if (new URL(url).hash.match(/^#code\/[^/]+\/([^/?#]+)(?:\?.*)?$/)?.[1] !== value.sessionID) return false
   const valid = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 1024
   if (value.type === "start") return valid(value.windowID)
-  if (value.type === "elevate") return true
+  if (value.type === "elevate" || value.type === "preview") return true
   if (value.type === "windows") return valid(value.appID)
   return value.type === "apps"
 }
@@ -94,8 +96,10 @@ export function createComputerControl(deps: {
       state.phase === "paused" ||
       state.mode !== current.state.mode ||
       state.requested !== current.state.requested
-    )
+    ) {
+      current.epoch++
       cancelDialogs()
+    }
     current.state = state
     if (!current.client.isDestroyed()) current.client.send("computer:state", state)
   }
@@ -132,7 +136,14 @@ export function createComputerControl(deps: {
     if (!owner) {
       if (command.type !== "apps") return { state: off, error: "请先选择应用" }
       const sessionID = command.sessionID
-      owner = { grant: id, client, sessionID, state: { phase: "setup", sessionID }, shortcut: deps.register(pause) }
+      owner = {
+        grant: id,
+        epoch: 0,
+        client,
+        sessionID,
+        state: { phase: "setup", sessionID },
+        shortcut: deps.register(pause),
+      }
       publish(owner.state)
       arm()
     }
@@ -146,15 +157,25 @@ export function createComputerControl(deps: {
     if (command.type === "elevate") {
       if (current.state.phase !== "active" || current.interrupt !== undefined)
         return { state: current.state, error: "请先恢复电脑操作并等待模式同步完成" }
-      if (command.mode !== current.state.requested) return { state: current.state, error: "会话模式已变更，请重新确认" }
+      if (
+        !current.state.requested ||
+        command.mode !== restrictComputerMode(current.state.cap ?? "auto", current.state.requested)
+      )
+        return { state: current.state, error: "会话模式已变更，请重新确认" }
     }
+    if (command.type === "preview" && (current.state.phase !== "active" || current.interrupt !== undefined))
+      return { state: current.state, error: "窗口预览不可用" }
     // A role change or pause overtakes any pending ask. Reject in-flight
     // questions until the sidecar has processed the latest change.
     const interrupt =
       command.type === "pause" ||
       command.type === "close" ||
       (command.type === "mode" && (current.interrupt !== undefined || command.mode !== current.state.requested))
-    if (interrupt) current.interrupt = id
+    if (interrupt) {
+      current.interrupt = id
+      current.epoch++
+    }
+    const epoch = current.epoch
     return new Promise((resolve) => {
       const timeout = setTimeout(() => {
         if (owner === current) end()
@@ -165,6 +186,16 @@ export function createComputerControl(deps: {
         clearTimeout(timeout)
         if (current.interrupt === id) current.interrupt = undefined
         if (owner === current && reply.state.phase === "off") publish(reply.state)
+        if (
+          reply.preview &&
+          (command.type !== "preview" ||
+            epoch !== current.epoch ||
+            owner !== current ||
+            current.interrupt !== undefined ||
+            current.state.phase !== "active" ||
+            client.isDestroyed())
+        )
+          return resolve({ state: current.state })
         if (command.type === "windows" && reply.choices) {
           reply = { ...reply, choices: reply.choices.filter((window) => !deps.ownWindow(window.id)) }
         }
@@ -204,13 +235,11 @@ export function createComputerControl(deps: {
     }
     const controller = new AbortController()
     dialogs.set(id, controller)
-    void deps
-      .ask(request, controller.signal, owner.client)
-      .then((answer) => {
-        if (dialogs.get(id) !== controller) return
-        dialogs.delete(id)
-        post({ type: "computer-answer", id, answer })
-      })
+    void deps.ask(request, controller.signal, owner.client).then((answer) => {
+      if (dialogs.get(id) !== controller) return
+      dialogs.delete(id)
+      post({ type: "computer-answer", id, answer })
+    })
   }
 
   return {

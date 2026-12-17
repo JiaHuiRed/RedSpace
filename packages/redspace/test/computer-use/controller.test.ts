@@ -1,6 +1,11 @@
 import { UnsupportedCapture } from "../../src/computer-use/native-driver"
 import { afterEach, expect, test } from "bun:test"
-import { supportsComputerUse, type ComputerHost, type ComputerMode, type ComputerState } from "@redcode-ai/core/computer-use"
+import {
+  supportsComputerUse,
+  type ComputerHost,
+  type ComputerMode,
+  type ComputerState,
+} from "@redcode-ai/core/computer-use"
 import { createController } from "../../src/computer-use/controller"
 import type { NativeAction } from "../../src/computer-use/native-input"
 import type { Driver, Frame } from "../../src/computer-use/driver"
@@ -33,7 +38,7 @@ function rig(
     monitor?: typeof watchWindow
     inspect?: () => ControlEvidence | undefined
     delay?: (ms: number, signal: AbortSignal) => Promise<void>
-    sent?: boolean | "matched" | "unchanged"
+    sent?: boolean | "matched" | "unchanged" | "already"
   } = {},
 ) {
   const events: string[] = []
@@ -78,7 +83,13 @@ function rig(
           },
           {
             inspect: async () => options.inspect?.(),
-            dispatch: async (action: NativeAction, bounds: string) => {
+            dispatch: async (
+              action: NativeAction,
+              bounds: string,
+              _evidence?: ControlEvidence,
+              prepare?: () => void,
+            ) => {
+              prepare?.()
               events.push([action.kind, bounds, ...("x" in action ? [action.x, action.y] : [])].join(" "))
               return options.sent ?? true
             },
@@ -663,7 +674,7 @@ test("authorization wall clock and attempt caps survive pauses and mode changes"
   }
   expect(r.state().phase).toBe("off")
   await r.start("auto")
-  for (let i = 0; i < 50; ) {
+  for (let i = 0; i < 50;) {
     const run = r.access(String(i)).run
     let frame = await run(signal)
     for (let j = 0; j < 7 && i < 50; j++, i++) {
@@ -841,7 +852,7 @@ test("pause between samples, changed bounds and unsupported captures never repla
         observe: async () => {
           if (++count === 1) return sample
           if (scenario === "blank") throw new UnsupportedCapture()
-          return scenario === "geometry" ? { ...sample, bounds: "0,1,2,1" } : sample
+          return scenario === "geometry" ? { ...sample, bounds: "0,1,3,1" } : sample
         },
       },
       delay: async () => {
@@ -988,4 +999,195 @@ test("new gestures always ask in Auto, pause on uncertainty and never reuse prea
     expect(result.record).toMatchObject({ approval: "approved", key, outcome: "verified" })
     expect(r.events.filter((e) => e.startsWith("key "))).toHaveLength(1)
   }
+})
+
+test("application cap survives a role cycle; policy changes revoke an in-progress approval", async () => {
+  const limited = rig({
+    driver: { windows: async () => [{ id: "72", label: "Private", bounds: sample.bounds, cap: "redmind" }] },
+  })
+  await limited.start("auto")
+  expect(limited.access().mode).toBe("redmind")
+  expect((await limited.elevate("auto")).error).toBeDefined()
+  await limited.mode("plan")
+  await limited.mode("auto")
+  expect(limited.access().mode).toBe("plan")
+  expect((await limited.elevate("redmind")).state.mode).toBe("redmind")
+  let allowed = true
+  const r = rig({
+    driver: {
+      checkPolicy: () => {
+        if (!allowed) throw new Error("changed")
+      },
+    },
+    ask: async () => {
+      allowed = false
+      return 0
+    },
+  })
+  await r.start()
+  const error = await r
+    .access()
+    .run(signal, await r.request())
+    .catch((e) => e)
+  expect(error.record).toMatchObject({ dispatch: "not_sent" })
+  expect(r.state().phase).toBe("off")
+  expect(r.events.some((event) => event.startsWith("click "))).toBe(false)
+})
+
+test("Plan points out a single page match locally without acting and clears it on expiry or a new view", async () => {
+  let matches = tree.slice(0, 2)
+  const r = rig({
+    driver: {
+      observe: async () => ({ ...sample, controls: matches }),
+      preview: async () => sample,
+    },
+  })
+  await r.start("plan")
+  const access = r.access("first", "plan")
+  const find = () => access.run(signal, undefined, undefined, { find: "Next page" })
+  const preview = async () => (await r.c.command({ type: "preview", sessionID })).preview
+  const view = await find()
+  expect(view.frame).toEqual(sample)
+  expect((await preview())?.point).toEqual({ x: 1, y: 0, pending: false, guide: true, sequence: 0 })
+  r.tick(10500)
+  expect((await preview())?.point).toBeUndefined()
+  matches = tree
+  await find()
+  r.tick(501)
+  expect((await preview())?.point).toBeUndefined()
+  expect(r.events).toEqual([])
+})
+
+test("the local preview is single-flight, uncharged, ephemeral, and cannot replace an observation", async () => {
+  let calls = 0
+  const late = Promise.withResolvers<Frame>()
+  const r = rig({ driver: { preview: async () => (++calls === 1 ? sample : late.promise) } })
+  await r.start()
+  const request = await r.request()
+  const before = r.access().budget!()
+  expect((await r.c.command({ type: "preview", sessionID: "other" })).error).toBeDefined()
+  const preview = () => r.c.command({ type: "preview", sessionID })
+  expect((await preview()).preview).toEqual({ data: sample.data, width: 2, height: 1 })
+  expect((await preview()).preview).toBeUndefined()
+  expect(calls).toBe(1)
+  expect(r.access().budget!()).toEqual(before)
+  expect(JSON.stringify(r.state())).not.toContain(sample.data)
+  const result = await r.access().run(signal, { ...request, x: 1, y: 0, space: "pixel" })
+  expect(result.record).toMatchObject({
+    point: { x: 1, y: 0 },
+    imageSize: { width: 2, height: 1 },
+    space: "pixel",
+    dispatch: "unconfirmed",
+  })
+  r.tick(650)
+  const pending = preview()
+  expect((await preview()).preview).toBeUndefined()
+  expect(calls).toBe(2)
+  await r.command("pause")
+  late.resolve(sample)
+  expect((await pending).preview).toBeUndefined()
+  expect((await preview()).error).toBeDefined()
+  expect(calls).toBe(2)
+})
+
+test("the approval preview shows the exact pending pixel; denial dispatches nothing", async () => {
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  const r = rig({
+    driver: { preview: async () => sample },
+    ask: async () => {
+      asked.resolve()
+      return answer.promise
+    },
+  })
+  await r.start()
+  const click = await r.request()
+  const pending = r.access().run(signal, click)
+  await asked.promise
+  const image = await r.c.command({ type: "preview", sessionID })
+  expect(image.preview?.point).toMatchObject({ x: 0.75, y: 0.5, pending: true })
+  answer.resolve(1)
+  expect((await pending).record).toMatchObject({ dispatch: "not_sent", approval: "denied", samples: 0 })
+  expect(r.events.some((event) => event.startsWith("click "))).toBe(false)
+})
+
+test("paged searches return a bounded continuation, invalidate older numbers and invoke exactly once", async () => {
+  const pages: number[] = []
+  const r = rig({
+    driver: {
+      observe: async (_id, _signal, _region, controls, offset = 0) => {
+        if (!controls) return sample
+        pages.push(offset)
+        return { ...sample, controls: tree, moreControls: true }
+      },
+    },
+    inspect: () => control("Next page"),
+  })
+  await r.start("auto")
+  const access = r.access()
+  const read = (offset: number) => access.run(signal, undefined, undefined, { offset, find: "Next page" })
+  for (const bad of [-1, 1.5, 384]) await expect(read(bad)).rejects.toThrow()
+  const old = await read(0)
+  const view = await read(96)
+  expect(pages).toEqual([0, 96])
+  expect(view.output).toContain("next offset=" + (96 + tree.length))
+  const invoke = (observationID: string) =>
+    access.run(signal, { kind: "click", variant: "invoke", element: 1, observationID, purpose: "Open next" })
+  await expect(invoke(old.record!.afterID!)).rejects.toThrow("stale")
+  const result = await invoke(view.record!.afterID!)
+  expect(result.record).toMatchObject({ variant: "invoke", approval: "approved", dispatch: "unconfirmed" })
+  expect(r.events.filter((event) => event.startsWith("click "))).toHaveLength(1)
+  expect(r.state().phase).toBe("paused")
+})
+
+test("refresh invalidates the chosen window without reopening the native process or retargeting an active grant", async () => {
+  const r = rig()
+  await r.command("apps")
+  const windows = { type: "windows", sessionID, appID: "editor" } as const
+  const start = { type: "start", sessionID, mode: "plan", windowID: "72" } as const
+  await r.c.command(windows)
+  expect((await r.command("apps")).choices).toHaveLength(1)
+  expect((await r.c.command(start)).error).toBeTruthy()
+  await r.c.command(windows)
+  expect((await r.c.command(start)).state.phase).toBe("active")
+  expect((await r.command("apps")).choices).toBeUndefined()
+})
+
+test("a verified identical replacement consumes the ID without a write or extra screenshot", async () => {
+  const r = rig({ sent: "already", inspect: () => control("Search", "Edit") })
+  await r.start("auto")
+  const access = r.access()
+  const { observationID } = await r.request()
+  const action = { kind: "type", observationID, text: "fixture", purpose: "replace", replace: true } as const
+  const result = await access.run(signal, action)
+  expect(result.record).toMatchObject({ outcome: "verified", dispatch: "not_sent", samples: 0, approval: "approved" })
+  expect(result.frame).toBeUndefined()
+  expect(result.output).not.toContain("fixture")
+  await expect(access.run(signal, action)).rejects.toThrow("stale")
+  expect(r.state().phase).toBe("active")
+})
+
+test("whole-field replacement gets a one-shot approval and redacted audit even in Auto", async () => {
+  const r = rig({
+    inspect: () => control("Search", "Edit"),
+    sent: "matched",
+    ask: async ({ message, options }) => {
+      expect(message).toContain("替换输入框全部内容")
+      expect(options).toHaveLength(2)
+      return 0
+    },
+  })
+  await r.start("auto")
+  const { observationID } = await r.request()
+  const result = await r
+    .access()
+    .run(signal, { kind: "type", observationID, purpose: "Find notes", text: "Draft", replace: true })
+  expect(result.record).toMatchObject({
+    outcome: "verified",
+    replace: true,
+    textLength: 5,
+    approval: "approved",
+    dispatch: "observed",
+  })
+  expect(JSON.stringify(result)).not.toContain("Draft")
 })

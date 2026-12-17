@@ -8,7 +8,7 @@ import type {
 } from "@redcode-ai/core/computer-use"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
-import { ComputerAccessory, ComputerContext, ComputerControls, ComputerEntry, createComputerUse } from "./computer-use"
+import { ComputerAccessory, ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -69,8 +69,7 @@ function mount(
     restoredAgent = computer.restoredAgent
     return (
       <ComputerContext.Provider value={computer}>
-        <ComputerEntry computer={computer} currentSessionID={current()} />
-        <ComputerControls computer={computer} currentSessionID={current()} />
+        <ComputerDialogs computer={computer} currentSessionID={current()} />
         <ComputerAccessory sessionID={sessionID} agent={agent()} />
         <ComputerAccessory sessionID="ses_other" agent={otherAgent()} />
       </ComputerContext.Provider>
@@ -79,20 +78,10 @@ function mount(
   return { calls, publish, setAgent, setOtherAgent, setCurrent, restoredAgent }
 }
 
-test("the local desktop without a bridge only explains the platform requirement", async () => {
-  dispose = render(
-    () => (
-      <>
-        <ComputerEntry />
-        <ComputerAccessory sessionID={sessionID} />
-      </>
-    ),
-    document.body,
-  )
+test("no setup entry without a trusted bridge", () => {
+  dispose = render(() => <ComputerAccessory sessionID={sessionID} />, document.body)
+  expect(button("open")).toBeNull()
   expect(button("use")).toBeNull()
-  await click("open")
-  expect(document.querySelector("dialog")?.textContent).toContain("19045")
-  expect(button("start")).toBeNull()
 })
 
 function mountPrompts(mode: "redmind" | "auto" = "redmind") {
@@ -198,22 +187,18 @@ for (const mode of ["redmind", "auto"] as const) {
   })
 }
 
-test("the header only starts setup for the current mounted main reader and its actual mode", async () => {
+test("setup is only available beside the current Code composer", async () => {
   const { calls, setCurrent, setAgent } = mount(async () => ({ state: { phase: "setup", sessionID } }))
-  expect(button("open")?.textContent).toContain("Computer use")
+  expect(button("open")).toBeNull()
   expect(document.querySelector("dialog")).toBeNull()
   setCurrent("ses_new")
-  await click("open")
-  expect(document.querySelector("dialog")?.textContent).toContain("first message")
-  await click("dismiss")
+  expect(button("use")).toBeNull()
   setCurrent(sessionID)
   setAgent("custom")
-  await click("open")
-  expect(button("start")).toBeNull()
-  await click("dismiss")
+  expect(button("use")).toBeNull()
   expect(calls).toEqual([])
   setAgent("plan")
-  await click("open")
+  await click("use")
   expect(calls).toEqual([{ type: "apps", sessionID }])
   expect(document.querySelector(".computer-scope")?.textContent).toContain("Plan")
   expect(button("start")?.disabled).toBe(true)
@@ -230,7 +215,7 @@ test("requires a window and uses the current RedMind role without an independent
   await click("use")
   expect(button("start")?.disabled).toBe(true)
   expect(document.querySelector("dialog input:checked")).toBeNull()
-  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 0.8")
+  expect(document.querySelector("dialog small")?.textContent).toBe("Experimental · 1.0")
   expect(document.querySelector("dialog")?.textContent).toContain(
     "names of visible controls may be sent to the selected model",
   )
@@ -238,8 +223,9 @@ test("requires a window and uses the current RedMind role without an independent
   expect(document.querySelector("dialog")?.textContent).toContain("50")
   expect(document.querySelector("dialog")?.textContent).toContain(target.shortcut)
   await select("app", "app")
-  expect(button("start")?.disabled).toBe(true)
-  await select("window", "win")
+  expect(button("start")?.disabled).toBe(false)
+  expect(document.querySelector<HTMLInputElement>('[value="win"]')?.checked).toBe(true)
+  expect(calls.map((command) => command.type)).toEqual(["apps", "windows"])
   await click("start")
   expect(calls).toEqual([
     { type: "apps", sessionID },
@@ -248,7 +234,8 @@ test("requires a window and uses the current RedMind role without an independent
   ])
   expect(document.querySelector("dialog")).toBeNull()
   expect(button("open")).toBeNull()
-  expect(document.querySelectorAll('[data-action="computer-use"]')).toHaveLength(1)
+  expect(button("use")).toBeNull()
+  expect(document.querySelectorAll('[data-action="computer-manage"]')).toHaveLength(1)
 })
 
 test("one click pauses, a separate panel resumes, and ending needs explicit confirmation", async () => {
@@ -299,7 +286,7 @@ test("cancelling an in-flight setup releases it and drops its stale result", asy
   await tick()
   expect(calls.map((call) => call.type)).toEqual(["apps", "close"])
   expect(document.querySelector("dialog")).toBeNull()
-  expect(document.querySelectorAll('[data-action="computer-use"]')).toHaveLength(2)
+  expect(document.querySelectorAll('[data-action="computer-use"]')).toHaveLength(1)
 })
 
 test("surfaces desktop errors and prevents authorization", async () => {
@@ -337,7 +324,14 @@ test("changing the selected app invalidates its previous window and Escape relea
           { id: "b", label: "B" },
         ],
       }
-    if (input.type === "windows") return { state: setup, choices: [{ id: input.appID + "-win", label: "Window" }] }
+    if (input.type === "windows")
+      return {
+        state: setup,
+        choices: [
+          { id: input.appID + "-win", label: "Window" },
+          { id: input.appID + "-win2", label: "Other" },
+        ],
+      }
     return { state: { phase: "off" } }
   })
   await click("use")
@@ -345,6 +339,12 @@ test("changing the selected app invalidates its previous window and Escape relea
   await select("window", "a-win")
   expect(button("start")?.disabled).toBe(false)
   expect(document.querySelector(".computer-target")?.textContent).toBe("Window")
+  await click("refresh")
+  expect(button("start")?.disabled).toBe(true)
+  expect(document.querySelector(".computer-target")).toBeNull()
+  expect(calls.at(-1)).toEqual({ type: "apps", sessionID })
+  await select("app", "a")
+  await select("window", "a-win")
   await select("app", "b")
   expect(button("start")?.disabled).toBe(true)
   expect(document.querySelector(".computer-target")).toBeNull()

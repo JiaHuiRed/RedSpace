@@ -29,6 +29,7 @@ const clicks = {
   single: actions.click,
   double: label("双击", "Double-click"),
   right: label("右键单击", "Right-click"),
+  invoke: label("调用控件", "Invoke control"),
 } satisfies Record<NonNullable<ComputerRecord["variant"]>, string>
 const selections = {
   "Ctrl+A": label("全选", "Select all"),
@@ -65,6 +66,7 @@ const reasons = {
   capture_failed: label("无法获取有效截图", "Could not capture a valid screenshot"),
   unsupported: label("目标不支持此操作", "The target does not support this action"),
   budget: label("已用完截图额度", "Screenshot budget exhausted"),
+  cleanup: label("驱动清理未确认，需重新授权", "Driver cleanup unconfirmed. Authorize again."),
   busy: label("已有操作正在执行", "Another action was in progress"),
   stale: label("需要新的整窗截图", "A new full-window screenshot is needed"),
 } satisfies Record<NonNullable<ComputerRecord["reason"]>, string>
@@ -139,11 +141,29 @@ export function computerDetail(part: ToolPart) {
   const done = state.status === "completed" || state.status === "error"
   const elapsed = record?.elapsedMs ?? (done ? state.time.end - state.time.start : undefined)
   const point = record?.point
+  const max = record?.space === "pixel" ? 1919 : 999
   const target =
-    (action === "click" || action === "scroll") && count(point?.x, 999) && count(point?.y, 999) ? point : undefined
+    (action === "click" || action === "scroll") && count(point?.x, max) && count(point?.y, max) ? point : undefined
+  function marker() {
+    if (!target || record?.space !== "pixel") return target
+    const size = record.imageSize
+    if (
+      !size ||
+      !count(size.width, 1920) ||
+      !count(size.height, 1920) ||
+      target.x >= size.width ||
+      target.y >= size.height
+    )
+      return
+    return { x: (999 * (target.x + 0.5)) / size.width, y: (999 * (target.y + 0.5)) / size.height }
+  }
   const click = action === "click" ? lookup(clicks, record?.variant) : undefined
   const selection = action === "key" ? lookup(selections, record?.key) : undefined
-  const detail = [click ?? selection ?? name]
+  const detail = [
+    action === "type" && record?.replace === true
+      ? label("替换全部内容", "Replace entire field")
+      : (click ?? selection ?? name),
+  ]
   if (action === "observe" && count(record?.controls)) {
     const n = record.controls
     detail.push(label(`${n} 个控件`, `${n} ${n === 1 ? "control" : "controls"}`))
@@ -161,7 +181,11 @@ export function computerDetail(part: ToolPart) {
   if (action === "key" && record?.key && (selection || keys.has(record.key))) detail.push(record.key)
   if (action === "scroll" && record?.delta && [-2, -1, 1, 2].includes(record.delta))
     detail.push((record.delta > 0 ? "↓ " : "↑ ") + Math.abs(record.delta))
-  if (target) detail.push(`(${target.x}, ${target.y}) / 999`)
+  if (target) detail.push(`(${target.x}, ${target.y})` + (record?.space === "pixel" ? " px" : " / 999"))
+  if (record?.dispatch === "not_sent") detail.push(label("未派发", "Not sent"))
+  if (record?.dispatch === "unconfirmed") detail.push(label("效果未确认", "Effect unconfirmed"))
+  if (record?.capture === "wgc") detail.push("WGC")
+  if (record?.capture === "print") detail.push("PrintWindow")
   if (action === "observe" && validComputerRegion(record?.region)) {
     const r = record.region
     detail.push(label("只读区域", "Read-only region"), `(${r.x}, ${r.y}) · ${r.width} × ${r.height} / 1000`)
@@ -183,7 +207,7 @@ export function computerDetail(part: ToolPart) {
     outcome,
     facts: facts.filter(Boolean).join(" · "),
     reason: lookup(reasons, record?.reason),
-    target,
+    target: marker(),
     observe: action === "observe",
     beforeID: record?.beforeID,
     done,
