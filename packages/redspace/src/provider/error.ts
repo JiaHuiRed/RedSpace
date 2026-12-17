@@ -190,6 +190,44 @@ function subscriptionUsageLimit(
   return undefined
 }
 
+// Retry-After 原始等待时长（毫秒，不封顶）。session/retry.ts 的自动退避与终止型 429 的
+// 展示共用同一套解析，避免两边对毫秒、秒和 HTTP 日期口径不一致。
+export function retryAfterMs(headers: Record<string, string> | undefined, now = Date.now()): number | undefined {
+  if (!headers) return undefined
+  const rawMs = headers["retry-after-ms"]
+  if (rawMs) {
+    const parsed = Number.parseFloat(rawMs)
+    if (!Number.isNaN(parsed)) return Math.max(0, parsed)
+  }
+  const raw = headers["retry-after"]
+  if (raw) {
+    const seconds = Number.parseFloat(raw)
+    if (!Number.isNaN(seconds)) return Math.max(0, Math.ceil(seconds * 1000))
+    const at = Date.parse(raw)
+    if (!Number.isNaN(at) && at > now) return at - now
+  }
+  return undefined
+}
+
+// 261217 Red 终止型 429 的可操作指引（上游 codex 618c41b905）：重试耗尽或供应商明确
+// 终止后，最终错误给出等待时刻或排查方向。只在终态（processor.halt）调用，不进入自动
+// 重试的状态文字；已有额度耗尽的中文提示自带指引，不重复追加。
+export function terminalRateLimitGuidance(
+  input: { message: string; statusCode?: number; responseHeaders?: Record<string, string> },
+  now = Date.now(),
+): string | undefined {
+  if (input.statusCode !== 429) return undefined
+  if (/已停止自动重试|请稍后重试|请于 .+ UTC 后重试/.test(input.message)) return undefined
+  const base = input.message.trimEnd()
+  const wait = retryAfterMs(input.responseHeaders, now)
+  if (wait !== undefined) {
+    const deadline = new Date(Math.ceil((now + wait) / 1000) * 1000)
+    const at = `${deadline.toISOString().slice(0, 19).replace("T", " ")} UTC`
+    return `${base} 请于 ${at} 后重试，或切换模型。`
+  }
+  return `${base} 请稍后重试；若持续出现，请检查该供应商的速率限制。`
+}
+
 // Use the same classification as provider error normalization; HTTP 429 alone is not exhaustion.
 export function isQuotaExhausted(data: { message: string; statusCode?: number; responseBody?: string }) {
   return Boolean(subscriptionUsageLimit(json(data.responseBody), undefined, data.message, data.statusCode))

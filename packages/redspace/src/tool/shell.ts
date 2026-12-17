@@ -958,7 +958,7 @@ export const ShellTool = Tool.define(
               // 261010 Red 单次显式选择：参数 > shellRouting.agentDefault > 工具默认。
               // 请求的 Shell 解析不到时明确报错，绝不静默换解释器；选中的值贯穿
               // 路径解析、语法解析、权限扫描与执行，保证「描述/解析器/执行同源」。
-              const resolved = Shell.choose(params.shell, cfg.shellRouting?.agentDefault, shell)
+              const resolved = Shell.choose(params.shell, cfg.shellRouting?.agentDefault, shell, cfg.shell)
               if (!resolved) {
                 throw new Error(
                   `Shell "${params.shell}" is not available on this machine. Install Git for Windows (bash) or PowerShell 7 (pwsh), or omit the shell parameter to use ${name}.`,

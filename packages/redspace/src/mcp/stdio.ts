@@ -4,6 +4,7 @@ import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/s
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
 import { Process, type Child } from "@/util/process"
+import { isMalformedMcpResponse } from "./response-error"
 
 export class WindowsJobStdioClientTransport implements Transport {
   private readonly server: StdioServerParameters
@@ -44,13 +45,20 @@ export class WindowsJobStdioClientTransport implements Transport {
     child.stdout?.on("data", (chunk: Buffer) => {
       try {
         this.readBuffer.append(chunk)
+        this.processReadBuffer()
       } catch (error) {
         // 260908 Red ReadBuffer overflow is fatal for this transport; report it before closing the Job.
-        this.onerror?.(error instanceof Error ? error : new Error(String(error)))
+        // 261217 Red 畸形 JSON / 报文校验失败同样致命：与 SDK StdioClientTransport 一致，报错并
+        // 关闭，让在途请求立刻失败；错误文案不带服务端原文。
+        this.onerror?.(
+          isMalformedMcpResponse(error)
+            ? new Error("MCP stdio transport received a malformed message.")
+            : error instanceof Error
+              ? error
+              : new Error(String(error)),
+        )
         void this.close()
-        return
       }
-      this.processReadBuffer()
     })
     if (this.stderrStream && child.stderr) child.stderr.pipe(this.stderrStream)
     void child.exited.catch((error: unknown) =>
@@ -85,13 +93,9 @@ export class WindowsJobStdioClientTransport implements Transport {
 
   private processReadBuffer() {
     while (true) {
-      try {
-        const message = this.readBuffer.readMessage()
-        if (message === null) return
-        this.onmessage?.(message)
-      } catch (error) {
-        this.onerror?.(error instanceof Error ? error : new Error(String(error)))
-      }
+      const message = this.readBuffer.readMessage()
+      if (message === null) return
+      this.onmessage?.(message)
     }
   }
 

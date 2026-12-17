@@ -1,7 +1,7 @@
 import type { NamedError } from "@redcode-ai/core/util/error"
 import { Cause, Clock, Duration, Effect, Schedule } from "effect"
 import { MessageV2 } from "./message-v2"
-import { isQuotaExhausted } from "@/provider/error"
+import { isQuotaExhausted, retryAfterMs } from "@/provider/error"
 import { iife } from "@/util/iife"
 import { isRecord } from "@/util/record"
 import { MissingFinishReasonError } from "./llm/ai-sdk"
@@ -54,27 +54,8 @@ export function delay(attempt: number, error?: MessageV2.APIError) {
   if (error) {
     const headers = error.data.responseHeaders
     if (headers) {
-      const retryAfterMs = headers["retry-after-ms"]
-      if (retryAfterMs) {
-        const parsedMs = Number.parseFloat(retryAfterMs)
-        if (!Number.isNaN(parsedMs)) {
-          return cap(parsedMs)
-        }
-      }
-
-      const retryAfter = headers["retry-after"]
-      if (retryAfter) {
-        const parsedSeconds = Number.parseFloat(retryAfter)
-        if (!Number.isNaN(parsedSeconds)) {
-          // convert seconds to milliseconds
-          return cap(Math.ceil(parsedSeconds * 1000))
-        }
-        // Try parsing as HTTP date format
-        const parsed = Date.parse(retryAfter) - Date.now()
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          return cap(Math.ceil(parsed))
-        }
-      }
+      const fromHeader = retryAfterMs(headers)
+      if (fromHeader !== undefined) return cap(fromHeader)
 
       // 261108 Red 有响应头但没有有效 retry-after 时，走无响应头的快退避（15s 封顶），
       // 不要回到无封顶指数增长——之前这里漏了 RETRY_MAX_DELAY_NO_HEADERS，attempt 4 起就 24s/48s/… 往上翻。

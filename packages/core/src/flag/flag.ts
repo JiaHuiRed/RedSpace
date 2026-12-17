@@ -82,6 +82,10 @@ export const Flag = {
   get REDCODE_PLUGIN_META_FILE() {
     return process.env["REDCODE_PLUGIN_META_FILE"]
   },
+  // 261217 Red 显式指定非 PATH 安装的 PowerShell（pwsh/powershell）路径，见 shell/shell.ts 的 pick。
+  get REDCODE_POWERSHELL_PATH() {
+    return process.env["REDCODE_POWERSHELL_PATH"]
+  },
   get REDCODE_CLIENT() {
     return process.env["REDCODE_CLIENT"] ?? "cli"
   },

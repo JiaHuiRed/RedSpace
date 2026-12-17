@@ -14,7 +14,6 @@ import type { CommandContext } from "@opentui/keymap"
 import { createEffect, createMemo, onMount, createSignal, onCleanup, on, Show, Switch, Match } from "solid-js"
 import { TerminalSpinner } from "@tui/component/terminal-spinner"
 import path from "path"
-import { fileURLToPath } from "url"
 import { Filesystem } from "@/util/filesystem"
 import { useLocal } from "@tui/context/local"
 import { tint, useTheme } from "@tui/context/theme"
@@ -40,6 +39,7 @@ import { MessageID, PartID } from "@/session/schema"
 import { SessionRetry } from "@/session/retry"
 import { createStore, produce, unwrap } from "solid-js/store"
 import { usePromptHistory, type PromptInfo } from "./history"
+import { normalizePastedPath } from "./paste-path"
 import { createSubmissionController, scheduleNewSessionHandoff } from "./submission"
 import { computePromptTraits } from "./traits"
 import { assign, expandPastedTextPlaceholders } from "./part"
@@ -1694,20 +1694,9 @@ export function Prompt(props: PromptProps) {
     // 再 pasteText，粘贴代码时首行缩进/末尾空行被静默删掉；短文本分支用的却是原文，
     // 同一内容跨过阈值后行为不一致。
     const trimmed = normalizedText.trim()
-    const filepath = iife(() => {
-      const raw = trimmed.replace(/^['"]+|['"]+$/g, "")
-      if (raw.startsWith("file://")) {
-        try {
-          return fileURLToPath(raw)
-        } catch {
-          // 261015 Red 畸形 file:// URI → 回流到下面的裸路径分支
-        }
-      }
-      if (process.platform === "win32") return raw
-      return raw.replace(/\\(.)/g, "$1")
-    })
-    const isUrl = /^(https?):\/\//.test(filepath)
-    if (!isUrl) {
+    const filepath = normalizePastedPath(trimmed)
+    const isUrl = filepath !== undefined && /^(https?):\/\//.test(filepath)
+    if (filepath !== undefined && !isUrl) {
       try {
         const mime = await Filesystem.mimeType(filepath)
         const filename = path.basename(filepath)

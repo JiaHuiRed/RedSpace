@@ -1,4 +1,5 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
+import * as Log from "@redcode-ai/core/util/log"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
@@ -151,6 +152,55 @@ describe("plugin.trigger", () => {
       ].join("\n"),
       Effect.gen(function* () {
         expect(yield* triggerSystemTransform()).toEqual(["async"])
+      }),
+    ),
+  )
+
+  // 261217 Red 慢 hook 诊断（上游 codex 09f5a3ca21）
+  it.live("records durationMs for failed hooks", () =>
+    withProject(
+      `export default async () => ({
+        "tool.definition": async () => { await Bun.sleep(25); throw new Error("boom") },
+      })`,
+      Effect.gen(function* () {
+        const log = Log.create({ service: "plugin" })
+        const errorSpy = spyOn(log, "error")
+        try {
+          const plugin = yield* Plugin.Service
+          const out = { description: "before", parameters: {} }
+          yield* plugin.trigger("tool.definition", { toolID: "example" }, out)
+          expect(out.description).toBe("before")
+          const call = errorSpy.mock.calls.find(([message]) => message === "plugin hook failed")
+          expect(call).toBeDefined()
+          expect(call?.[1]).toMatchObject({ hook: "tool.definition", error: "boom" })
+          expect(call?.[1]?.durationMs).toBeGreaterThanOrEqual(20)
+        } finally {
+          errorSpy.mockRestore()
+        }
+      }),
+    ),
+  )
+
+  it.live("warns with durationMs when a hook is slower than 2 seconds", () =>
+    withProject(
+      `export default async () => ({
+        "tool.definition": async (_input, output) => { await Bun.sleep(2050); output.description = "slow" },
+      })`,
+      Effect.gen(function* () {
+        const log = Log.create({ service: "plugin" })
+        const warnSpy = spyOn(log, "warn")
+        try {
+          const plugin = yield* Plugin.Service
+          const out = { description: "before", parameters: {} }
+          yield* plugin.trigger("tool.definition", { toolID: "example" }, out)
+          expect(out.description).toBe("slow")
+          const call = warnSpy.mock.calls.find(([message]) => message === "plugin hook slow")
+          expect(call).toBeDefined()
+          expect(call?.[1]).toMatchObject({ hook: "tool.definition" })
+          expect(call?.[1]?.durationMs).toBeGreaterThanOrEqual(2000)
+        } finally {
+          warnSpy.mockRestore()
+        }
       }),
     ),
   )

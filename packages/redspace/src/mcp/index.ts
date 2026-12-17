@@ -44,6 +44,7 @@ import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { createStdioClientTransport, WindowsJobStdioClientTransport } from "./stdio"
 import { McpRetry } from "./retry"
 import { McpReconnectPolicy } from "./reconnect-policy"
+import { malformedMcpResponse, redactedMcpErrorMessage } from "./response-error"
 
 const log = Log.create({ service: "mcp" })
 const DEFAULT_TIMEOUT = 30_000
@@ -378,7 +379,10 @@ function listTools(key: string, client: MCPClient, timeout: number) {
    Effect.catch((error) => {
       if (!isOutputSchemaValidationError(error)) return Effect.fail(error)
 
-      log.warn("failed to validate MCP tool output schemas, retrying without output schema validation", { key, error })
+      log.warn("failed to validate MCP tool output schemas, retrying without output schema validation", {
+        key,
+        error: malformedMcpResponse(key, error) ?? error,
+      })
       return Effect.tryPromise({
         try: () =>
           paginate(
@@ -468,7 +472,11 @@ function mcpToolExecute(
             signal: toolOptions?.abortSignal,
           },
         ).catch((error: unknown) => {
-          if (replaySafe || toolOptions?.abortSignal?.aborted) throw error
+          if (toolOptions?.abortSignal?.aborted) throw error
+          // 261217 Red 响应解码失败（ZodError / 畸形 JSON）换成不含服务端原值的通用错误。
+          const malformed = malformedMcpResponse(serverName, error, mcpTool.name)
+          if (malformed) throw malformed
+          if (replaySafe) throw error
           const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout
           if (error instanceof McpError && error.code !== ErrorCode.ConnectionClosed && !timedOut) throw error
           if (retryMode !== "none" && !timedOut && state.clients[serverName] === client)
@@ -628,7 +636,7 @@ function convertMcpToolCached(
 function defs(key: string, client: MCPClient, timeout?: number) {
   return listTools(key, client, timeout ?? DEFAULT_TIMEOUT).pipe(
     Effect.catch((err) => {
-      log.error("failed to get tools from client", { key, phase: "startup", error: err })
+      log.error("failed to get tools from client", { key, phase: "startup", error: malformedMcpResponse(key, err) ?? err })
       return Effect.succeed(undefined)
     }),
   )
@@ -648,7 +656,10 @@ function fetchFromClient<T extends { name: string }>(
       if (e instanceof McpError && e.code === ErrorCode.MethodNotFound) {
         log.debug(`${label} not supported by server`, { clientName })
       } else {
-        log.error(`failed to get ${label}`, { clientName, error: e.message })
+        log.error(`failed to get ${label}`, {
+          clientName,
+          error: malformedMcpResponse(clientName, e)?.message ?? e.message,
+        })
       }
       return e
     },
@@ -1042,7 +1053,10 @@ export const layer = Layer.effect(
         if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt
         const error = Cause.squash(cause)
         return Effect.succeed<CreateResult>({
-          status: { status: "failed", error: error instanceof Error ? error.message : String(error) },
+          status: {
+            status: "failed",
+            error: redactedMcpErrorMessage(error) ?? (error instanceof Error ? error.message : String(error)),
+          },
         })
       }),
     )

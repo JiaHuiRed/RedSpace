@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import fs from "node:fs/promises"
+import os from "node:os"
 import path from "path"
 import { Shell } from "../../src/shell/shell"
 import { Filesystem } from "@/util/filesystem"
@@ -127,6 +129,46 @@ describe("shell", () => {
       if (bash && pwsh) {
         expect(Shell.name(Shell.choose("bash", "powershell", fallback)!)).toBe("bash")
         expect(Shell.name(Shell.choose("powershell", "git-bash", fallback)!)).toBe("pwsh")
+      }
+    })
+
+    // 261217 Red PowerShell 路径覆盖（上游 codex 8bd2ff1847）
+    test("powershell override honors an absolute exe path and rejects unsafe or non-exe paths", async () => {
+      const fallback = Shell.pick("powershell")
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "redcode-pwsh-"))
+      const prev = process.env["REDCODE_POWERSHELL_PATH"]
+      try {
+        const exe = path.join(dir, "PwSh.EXE")
+        await Bun.write(exe, "MZ")
+        const expected = path.win32.normalize(exe)
+
+        const base = fallback ?? ""
+        process.env["REDCODE_POWERSHELL_PATH"] = exe
+        expect(Shell.pick("powershell")).toBe(expected)
+        expect(Shell.choose(undefined, "powershell", base)).toBe(expected)
+        expect(Shell.choose("powershell", undefined, base)).toBe(expected)
+
+        // config.shell 本身是 PowerShell 时可供显式 powershell 路由使用，非 PowerShell 忽略
+        delete process.env["REDCODE_POWERSHELL_PATH"]
+        expect(Shell.choose("powershell", undefined, base, exe)).toBe(expected)
+        expect(Shell.choose("powershell", undefined, base, "C:\\Windows\\System32\\cmd.exe")).toBe(fallback)
+
+        // 共享、设备、驱动器相对路径以及非 exe / 不存在的文件不是可接受覆盖，回落常规探测
+        for (const bad of [
+          String.raw`\\server\share\pwsh.exe`,
+          String.raw`\\?\UNC\server\share\pwsh.exe`,
+          String.raw`\\.\pipe\pwsh.exe`,
+          "C:pwsh.exe",
+          path.join(dir, "pwsh.txt"),
+          path.join(dir, "missing", "pwsh.exe"),
+        ]) {
+          process.env["REDCODE_POWERSHELL_PATH"] = bad
+          expect(Shell.pick("powershell"), bad).toBe(fallback)
+        }
+      } finally {
+        if (prev === undefined) delete process.env["REDCODE_POWERSHELL_PATH"]
+        else process.env["REDCODE_POWERSHELL_PATH"] = prev
+        await fs.rm(dir, { recursive: true, force: true })
       }
     })
   }

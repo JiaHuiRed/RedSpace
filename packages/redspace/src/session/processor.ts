@@ -16,7 +16,7 @@ import { isOverflow } from "./overflow"
 import { PartID } from "./schema"
 import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
-import { isQuotaExhausted } from "@/provider/error"
+import { isQuotaExhausted, terminalRateLimitGuidance } from "@/provider/error"
 import { SessionStatus } from "./status"
 import { SessionSummary } from "./summary"
 import { wantsStepAnchor } from "./system"
@@ -1550,7 +1550,19 @@ export const layer = Layer.effect(
           chain: errorChain(e),
           stack: e instanceof Error ? e.stack : undefined,
         })
-        const error = parse(e)
+        const parsed = parse(e)
+        // 261217 Red 终止型 429 在最终错误上给等待时刻或排查方向（上游 codex 618c41b905）；
+        // 只在 halt 等终态处理，自动重试中的状态文字保持原样，已有额度提示不重复追加。
+        const error =
+          MessageV2.APIError.isInstance(parsed) && parsed.data.statusCode === 429
+            ? new MessageV2.APIError(
+                {
+                  ...parsed.data,
+                  message: terminalRateLimitGuidance(parsed.data) ?? parsed.data.message,
+                },
+                { cause: e },
+              ).toObject()
+            : parsed
         if (MessageV2.ContextOverflowError.isInstance(error)) {
           ctx.needsCompaction = true
           yield* bus.publish(Session.Event.Error, { sessionID: ctx.sessionID, error })

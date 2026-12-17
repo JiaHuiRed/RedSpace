@@ -141,12 +141,28 @@ export function gitbash() {
   }
 }
 
+// 261217 Red PowerShell 路径覆盖（上游 codex 8bd2ff1847）：允许显式指定不在 PATH 的
+// pwsh / powershell。只认绝对盘符路径且文件名为 pwsh.exe / powershell.exe（忽略大小写），
+// 拒绝共享、设备和驱动器相对路径；无效或文件不存在时回落常规探测（与 gitbash 的 Flag 口径一致）。
+function powerShellPath(file: string | undefined) {
+  if (!file) return
+  const normalized = path.win32.normalize(Filesystem.windowsPath(file))
+  if (!/^[A-Za-z]:\\/.test(normalized)) return
+  const base = path.win32.basename(normalized).toLowerCase()
+  if (base !== "pwsh.exe" && base !== "powershell.exe") return
+  return Filesystem.stat(normalized)?.size ? normalized : undefined
+}
+
 // 261010 Red 双 Shell 显式选择：只返回经过验证的可执行文件，找不到返回 undefined，
 // 由调用方明确报错 —— 绝不静默降级（bash 不落到别的解释器、powershell 不落到 5.1）。
 // 非 Windows 返回 undefined（枚举参数被忽略，沿用平台默认逻辑）。
-export function pick(kind: "bash" | "powershell") {
+// 261217 Red powershell 优先取 REDCODE_POWERSHELL_PATH，其次 config.shell（本身是
+// PowerShell 可执行文件时），最后 PATH 里的 pwsh。
+export function pick(kind: "bash" | "powershell", configShell?: string) {
   if (process.platform !== "win32") return
   if (kind === "bash") return gitbash()
+  const configured = powerShellPath(Flag.REDCODE_POWERSHELL_PATH) ?? powerShellPath(configShell)
+  if (configured) return full(configured)
   const pwsh = which("pwsh")
   if (!pwsh) return
   return full(pwsh)
@@ -158,11 +174,12 @@ export function choose(
   param: "default" | "bash" | "powershell" | undefined,
   agentDefault: "git-bash" | "powershell" | "legacy" | undefined,
   fallback: string,
+  configShell?: string,
 ) {
   if (process.platform !== "win32") return fallback
   const want = param && param !== "default" ? param : agentDefault === "git-bash" ? "bash" : agentDefault
   if (!want || want === "legacy") return fallback
-  return pick(want)
+  return pick(want, configShell)
 }
 
 function fallback() {

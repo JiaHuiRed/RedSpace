@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { APICallError, streamText } from "ai"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
-import { parseAPICallError, parseStreamError } from "@/provider/error"
+import { parseAPICallError, parseStreamError, terminalRateLimitGuidance } from "@/provider/error"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionRetry } from "@/session/retry"
 import { ProviderID } from "../../src/provider/schema"
@@ -313,5 +313,60 @@ describe("parseAPICallError stream failure wording", () => {
     expect(result.type).toBe("api_error")
     if (result.type !== "api_error") throw new Error("expected api_error")
     expect(result.message).toBe("Free usage exceeded")
+  })
+})
+
+// 261217 Red 终止型 429 给等待时刻或排查方向（上游 codex 618c41b905）。
+describe("terminalRateLimitGuidance", () => {
+  const now = Date.UTC(2026, 11, 17, 8, 0, 0)
+
+  test("adds a UTC retry time from Retry-After seconds", () => {
+    expect(
+      terminalRateLimitGuidance(
+        { message: "Too Many Requests", statusCode: 429, responseHeaders: { "retry-after": "125" } },
+        now,
+      ),
+    ).toBe("Too Many Requests 请于 2026-12-17 08:02:05 UTC 后重试，或切换模型。")
+  })
+
+  test("honors millisecond headers and HTTP dates", () => {
+    expect(
+      terminalRateLimitGuidance(
+        { message: "rate limited", statusCode: 429, responseHeaders: { "retry-after-ms": "2500" } },
+        now,
+      ),
+    ).toBe("rate limited 请于 2026-12-17 08:00:03 UTC 后重试，或切换模型。")
+    expect(
+      terminalRateLimitGuidance(
+        { message: "rate limited", statusCode: 429, responseHeaders: { "retry-after": "Thu, 17 Dec 2026 08:05:00 GMT" } },
+        now,
+      ),
+    ).toBe("rate limited 请于 2026-12-17 08:05:00 UTC 后重试，或切换模型。")
+  })
+
+  test("falls back to generic advice without a usable Retry-After", () => {
+    expect(terminalRateLimitGuidance({ message: "Too Many Requests", statusCode: 429 }, now)).toBe(
+      "Too Many Requests 请稍后重试；若持续出现，请检查该供应商的速率限制。",
+    )
+    expect(
+      terminalRateLimitGuidance(
+        { message: "Too Many Requests", statusCode: 429, responseHeaders: { "retry-after": "not-a-date" } },
+        now,
+      ),
+    ).toBe("Too Many Requests 请稍后重试；若持续出现，请检查该供应商的速率限制。")
+  })
+
+  test("leaves non-429 and already-actionable quota messages untouched", () => {
+    expect(terminalRateLimitGuidance({ message: "Server Error", statusCode: 500 }, now)).toBeUndefined()
+    expect(
+      terminalRateLimitGuidance(
+        {
+          message: "ChatGPT 订阅 5 小时窗口额度已用完。已停止自动重试，请切换模型或等待重置后继续。",
+          statusCode: 429,
+          responseHeaders: { "retry-after": "60" },
+        },
+        now,
+      ),
+    ).toBeUndefined()
   })
 })

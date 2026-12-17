@@ -37,6 +37,10 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 
 const log = Log.create({ service: "plugin" })
 
+// 261217 Red 慢 hook 诊断（上游 codex 09f5a3ca21）：慢于 2 秒的成功 hook 与失败的 hook
+// 记录实际耗时，便于从日志区分「插件 hook 慢」和「等待模型/工具」。
+const SLOW_HOOK_MS = 2_000
+
 type State = {
   hooks: Hooks[]
 }
@@ -397,21 +401,28 @@ export const layer = Layer.effect(
         // 路径的防御口径：超时放行 + 异常吞掉记日志（fail-open；safe-shell 等否决语义走
         // output 字段改写，不靠 throw，不受影响）。超时只是不再等它，底层 promise 会继续
         // 跑完，不截断插件的副作用。
+        const plugin = hookOwner.get(hook) ?? "unknown"
+        const started = Date.now()
+        let failed = false
         yield* Effect.tryPromise({
           try: () => Promise.resolve(fn(context, output)),
           catch: (err) => err,
         }).pipe(
           Effect.timeout("30 seconds"),
           Effect.catch((err) =>
-            Effect.sync(() =>
+            Effect.sync(() => {
+              failed = true
               log.error("plugin hook failed", {
                 hook: name,
-                plugin: hookOwner.get(hook) ?? "unknown",
+                plugin,
+                durationMs: Date.now() - started,
                 error: errorMessage(err) || String(err),
-              }),
-            ),
+              })
+            }),
           ),
         )
+        const durationMs = Date.now() - started
+        if (!failed && durationMs >= SLOW_HOOK_MS) log.warn("plugin hook slow", { hook: name, plugin, durationMs })
       }
       return output
     })
