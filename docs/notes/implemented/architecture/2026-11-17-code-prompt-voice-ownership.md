@@ -82,3 +82,26 @@ Soul 正文描述人物、关系与说话习惯。展示名和提交署名沿用
 - 执行与验证归默认工作流，项目与个人工程要求归对应 AGENTS。Conversation 保留相处方式、关键进展、分歧、纠错、经历来源与实际跟进能力。通用技能目录不指定对用户的称呼。
 - 按 LF、UTF-8 计，Conversation 从 1712 缩至 824 字节。正常绑定的 Code 单列署名含分隔符增加 5 字节，Chat 减少 23 字节加署名长度。同步种子且可见时，goal-automation 描述另减 49 字节。原目录或原身份位置之前的文本保持稳定。
 - 会话重启、分叉和子任务仍使用已固定的内容与署名。请求测试检查 Code 与 Chat 的主、子会话和工具轮次。模型的实际口吻需另做对照评估。
+
+## 12 月 18 日：本地二审后的技能与记忆保真改动
+
+知微的《RedSpace 双仓提示词提案 v1》经元英按本机项目记忆、全局记忆、`docs/notes` 与现行装配代码二审，结论与候选文本见 `.redcode/docs/RedSpace-双仓提示词提案-v2.md`（本机私有文档，不入主仓）。
+
+**已落地**
+
+- 私仓 `~/.redcode/AGENTS.md`「工程协作」改第一人称，保留 `764afcb` 的“正确废话”原意，授权“你自己想个更好的办法”可推翻随口做法，边界为明确约定的产品行为先说明得失、方向不清或刚被纠正先问或小步验证；其余段落保持原文。私仓 `afa0b47`。
+- `seed/skill/diagnose/SKILL.md` 精简为“排查问题”，删除固定失败次数表与“用户明确要求直接修”捷径；保留根因明确小修直接处理、修复失败也是证据、不堆补丁、连续失败先整理事实；描述未改。`b8163e9d`。
+- `seed/skill/memory/` 采纳“接手的人”开场与搜索词复核，保留决策/教训/交接落点表与引用来源；新增移走索引前核对正文、唯一未入库存正文；`references/redspace.md` 末句把日常整理与 Dreaming 分开。技能描述未改。`f5bf0990`。
+- `agent/prompt/memory-flush.md` 增补原话保真三句：只引用说话人的直接消息，只有摘要时转述并保留不确定性；仅默认关的 `REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH=1` 主 Chat 压缩前提取 pass。`f5bc6c4e`。
+- `compaction.ts` 的 `SUMMARY_TEMPLATE` Rules 并入原话保真四句（原生与传统压缩共用，`agent/prompt/compaction.md` 未改）；`docs/injection-registry.jsonc` 新增 `compaction-summary-template` 行，`docs/prompt-patches.yml` 补四条复核记录。`30f84dfe`。
+
+**退回**：`conversation.md`、`default.md`、`gpt.md` 的整篇替换。候选删掉或弱化了有出处的条款（如 `b16f3ba4` 的“即使以提问形式提出也照做”、`gpt-delta` 的编辑器选择与无诊断失败安全复跑一次、Conversation 12 月 15 日刚保留的具体触点），详见 v2 第 03 节。Soul、`working-style`、`work-rules` 与其它模型文件未动。
+
+**模型可见四问**
+
+1. 行为与对象：私仓 AGENTS 只影响 Code 全局指令；diagnose/memory 为按需加载 skill，描述未变；memory-flush 与压缩模板仅影响对应内部辅助请求（前者默认关）。个人 Chat 的 `agent.prompt` 经 `companion.ts` 走 `CHAT_PROMPT`（`llm/request.ts` 优先用 `agent.prompt`），不受 Code 提示词影响。
+2. 大小（UTF-8，另注按 chars/4 粗估）：AGENTS 5477→5800（+323，约 +80 估算 token）；diagnose 4633→1352（−3281，约 −357）；memory skill 1699→2161（+462，约 +39），redspace.md 末句 +84；memory-flush 1229→1564（+335，约 +84）；compaction.ts 70974→71242（+268，约 +67）。估算非 provider tokenizer 实测。
+3. 首个缓存变化位置：AGENTS 在 instructions 区全局 AGENTS 段；两个 skill 的 skills-listing 不变、触发时才加载正文；memory-flush 与压缩模板只在各自辅助请求起始；主会话前缀、工具表与历史尾部不动。
+4. 上限：均为固定源码/静态文件，无新增动态输入；AGENTS 沿用 `instruction.ts` 预算，skill 沿用 `skill-bodies`，memory-flush 摘录沿用 12000 字节硬上限，压缩摘要输出沿用 `spec.summaryMaxTokens` 与主模型 output 上限取小。
+
+**验证**：`packages/redspace` `bun run typecheck` 通过；`test/session/compaction.test.ts` 110 pass、`test/companion/memory-flush.test.ts` 7 pass；`script/sync-home.bat` 完成且 `seed/skill/{memory,diagnose}` 与 `~/.redcode/skill` 副本一致；注入登记表自检通过。真实模型行为收益仍待后续代表性任务验收，不由静态文本或单次顺滑回复证明。
