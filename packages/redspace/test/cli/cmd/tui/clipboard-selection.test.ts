@@ -93,3 +93,86 @@ describe("TUI clipboard selection", () => {
     expect(harness.cleared()).toBe(0)
   })
 })
+
+describe("selection key handling", () => {
+  function keyEvent(name: string, ctrl = false) {
+    const calls = { preventDefault: 0, stopPropagation: 0 }
+    return {
+      event: {
+        name,
+        ctrl,
+        preventDefault: () => {
+          calls.preventDefault += 1
+        },
+        stopPropagation: () => {
+          calls.stopPropagation += 1
+        },
+      },
+      calls,
+    }
+  }
+
+  function selectionHarness(input: { text?: string; focusedOwnsSelection?: boolean } = {}) {
+    const text = input.text ?? "selected text"
+    const focus = {
+      hasSelection: () => Boolean(input.focusedOwnsSelection),
+    }
+    let cleared = 0
+    const writes: string[] = []
+    const selection = {
+      getSelectedText: () => text,
+      selectedRenderables: [focus],
+      anchor: { x: 1, y: 1 },
+      focus: { x: 2, y: 1 },
+    }
+    return {
+      renderer: {
+        getSelection: () => selection,
+        clearSelection: () => {
+          cleared += 1
+        },
+        currentFocusedRenderable: focus,
+      },
+      toast: { show: () => {}, error: () => {} },
+      writes,
+      cleared: () => cleared,
+      writeClipboard: (value: string) => {
+        writes.push(value)
+        return Promise.resolve()
+      },
+    }
+  }
+
+  test("y copies the active selection", () => {
+    const harness = selectionHarness()
+    const { event, calls } = keyEvent("y")
+
+    Selection.handleSelectionKey(harness.renderer, harness.toast, event, harness.writeClipboard)
+
+    expect(harness.writes).toEqual(["selected text"])
+    expect(calls.preventDefault).toBe(1)
+    expect(calls.stopPropagation).toBe(1)
+  })
+
+  test("leaves y to a focused input that owns the selection", () => {
+    const harness = selectionHarness({ focusedOwnsSelection: true })
+    const { event, calls } = keyEvent("y")
+
+    Selection.handleSelectionKey(harness.renderer, harness.toast, event, harness.writeClipboard)
+
+    expect(harness.writes).toEqual([])
+    expect(calls.preventDefault).toBe(0)
+    expect(harness.cleared()).toBe(0)
+  })
+
+  test("clears the selection when y has nothing to copy", () => {
+    const harness = selectionHarness({ text: "" })
+    const { event, calls } = keyEvent("y")
+
+    Selection.handleSelectionKey(harness.renderer, harness.toast, event, harness.writeClipboard)
+
+    expect(harness.writes).toEqual([])
+    expect(harness.cleared()).toBe(1)
+    expect(calls.preventDefault).toBe(0)
+  })
+})

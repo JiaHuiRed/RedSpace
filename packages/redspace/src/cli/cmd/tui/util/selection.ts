@@ -82,12 +82,17 @@ export function copyText(renderer: Renderer, toast: Toast, text: string, writeCl
     .catch(toast.error)
 }
 
-export function handleSelectionKey(renderer: Renderer, toast: Toast, event: SelectionKeyEvent) {
+export function handleSelectionKey(
+  renderer: Renderer,
+  toast: Toast,
+  event: SelectionKeyEvent,
+  writeClipboard = Clipboard.copy,
+) {
   const selection = renderer.getSelection()
   if (!selection) return
 
   if (event.ctrl && event.name === "c") {
-    if (!copy(renderer, toast)) {
+    if (!copy(renderer, toast, writeClipboard)) {
       renderer.clearSelection()
       return
     }
@@ -105,7 +110,20 @@ export function handleSelectionKey(renderer: Renderer, toast: Toast, event: Sele
   }
 
   const focus = renderer.currentFocusedRenderable
+  // 焦点自己的选区（如输入框）交给组件处理按键。
   if (focus?.hasSelection() && selection.selectedRenderables.includes(focus)) return
+
+  // Vim 式 y：有选区时复制，不依赖 ctrl。yy/yw/y$ 等 motion 需要先有 transcript 选择模式。
+  if (!event.ctrl && event.name === "y") {
+    if (!copy(renderer, toast, writeClipboard)) {
+      renderer.clearSelection()
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
 
   renderer.clearSelection()
 }

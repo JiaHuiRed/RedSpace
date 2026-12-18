@@ -160,7 +160,10 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 // stale count; if the plugin's compression wasn't enough, the next real check catches it.
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
 const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
-const GUIDANCE_TOOLS = ["task", "goal_done", "companion_memory", "session_query", ...DCP_TOOLS, ...computerNames]
+const GUIDANCE_TOOLS = [
+  "task", "goal_done", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs",
+  ...DCP_TOOLS, ...computerNames,
+]
 
 const log = Log.create({ service: "session.prompt" })
 // 261120 Red 伙伴 AGENTS 的用户覆盖文件：存在且非空时替代内置那份（仍是唯一一份）。
@@ -2505,6 +2508,18 @@ export const layer = Layer.effect(
           const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
           // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
           const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
+          if (!chatMode && (visible.code_context || visible.code_symbol || visible.code_refs)) {
+            // injection-registry: rci-routing
+            system.push(
+              [
+                "Workspace search: read known files directly. Prefer live source over cached indexes.",
+                visible.code_context && "Unknown entry point: code_context with task keywords.",
+                visible.code_symbol && "Definition: code_symbol by name; file alone gives an outline.",
+                visible.code_refs && "Before changing shared symbols, check code_refs and verify text candidates against callers.",
+                "When available, use fff or grep for literal matches, IndexGraph for UI traces, and jcodemunch for extra graph evidence. Index setup is not a prerequisite for live search.",
+              ].filter(Boolean).join(" "),
+            )
+          }
           // 260929 Red 收窄到 step-3.x：铁律本是 step-3.7-flash 实测坑（无视 compress nudge
           // 不调用 compress）；step-5-preview 指令遵循已跟上，1M 窗口 + DCP 新线
           // （min 140k / max 220k）下不需要 MUST 级压迫，absoluteNudge 16k 收益档兜底。

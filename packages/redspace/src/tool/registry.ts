@@ -35,6 +35,8 @@ import { WebSearchTool } from "./websearch"
 import { RepoCloneTool } from "./repo_clone"
 import { RepoOverviewTool } from "./repo_overview"
 import { AstGrepTool } from "./ast_grep"
+import { CodeContextTool, CodeSymbolTool } from "./rci"
+import { CodeRefsTool } from "./rci-refs"
 import { GitTool } from "./git"
 import { GitHubTool } from "./github"
 import { EnvTool } from "./env"
@@ -185,6 +187,9 @@ export const layer = Layer.effect(
     const edit = yield* EditTool
     const greptool = yield* GrepTool
     const astGreptool = yield* AstGrepTool
+    const codeContext = yield* CodeContextTool
+    const codeSymbol = yield* CodeSymbolTool
+    const codeRefs = yield* CodeRefsTool
     const gittool = yield* GitTool
     const githubtool = yield* GitHubTool
     const envtool = yield* EnvTool
@@ -348,6 +353,9 @@ export const layer = Layer.effect(
           glob: Tool.init(globtool),
           grep: Tool.init(greptool),
           ast_grep: Tool.init(astGreptool),
+          code_context: Tool.init(codeContext),
+          code_symbol: Tool.init(codeSymbol),
+          code_refs: Tool.init(codeRefs),
           git: Tool.init(gittool),
           github: Tool.init(githubtool),
           env: Tool.init(envtool),
@@ -467,6 +475,9 @@ export const layer = Layer.effect(
             tool.glob,
             tool.grep,
             tool.ast_grep,
+            tool.code_context,
+            tool.code_symbol,
+            tool.code_refs,
             tool.git,
             tool.env,
             tool.edit,

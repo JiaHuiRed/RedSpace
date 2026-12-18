@@ -1,0 +1,223 @@
+import path from "node:path"
+import type { SgNode } from "@ast-grep/napi"
+import { Parser } from "htmlparser2"
+
+type Symbol = { name: string; start: number; end: number; kind: string; candidate?: boolean }
+type Script = "ts" | "tsx" | "js"
+
+const scripts: Record<string, Script | undefined> = {
+  ".ts": "ts",
+  ".mts": "ts",
+  ".cts": "ts",
+  ".tsx": "tsx",
+  ".js": "js",
+  ".mjs": "js",
+  ".cjs": "js",
+  ".jsx": "js",
+}
+
+const scriptType =
+  /^(?:module|(?:text|application)\/(?:x-)?(?:javascript|ecmascript)(?:1\.[0-5])?|text\/(?:jscript|livescript))$/
+
+export async function symbols(file: string, source: string): Promise<Symbol[]> {
+  const ext = path.extname(file).toLowerCase()
+  const text = source.replace(/\r\n?/g, "\n")
+  const script = scripts[ext]
+  if (script) return scriptSymbols(script, text)
+  if (ext === ".html" || ext === ".htm" || ext === ".xhtml") {
+    const blocks: { text: string; offset: number }[] = []
+    const newline = /\n/g
+    let next = newline.exec(text)
+    let offset = 0
+    let start: number | undefined
+    const parser = new Parser({
+      onopentag(name, attrs) {
+        if (name !== "script" || Object.hasOwn(attrs, "src")) return
+        const type = (attrs.type ?? (attrs.language ? `text/${attrs.language}` : "")).trim().toLowerCase()
+        if (!type || scriptType.test(type)) start = parser.endIndex + 1
+      },
+      onclosetag(name) {
+        if (name !== "script" || start === undefined) return
+        while (next && next.index < start) {
+          offset++
+          next = newline.exec(text)
+        }
+        blocks.push({ text: text.slice(start, parser.startIndex), offset })
+        start = undefined
+      },
+    })
+    parser.end(text)
+    return (await Promise.all(blocks.map((block) => scriptSymbols("js", block.text, block.offset)))).flat()
+  }
+  if (ext === ".py" || ext === ".pyi" || ext === ".pyw") return pythonCandidates(text)
+  return candidates(ext, text)
+}
+
+const declarations: Record<string, string | undefined> = {
+  function_declaration: "function",
+  generator_function_declaration: "function",
+  function_signature: "function",
+  method_definition: "method",
+  method_signature: "method",
+  abstract_method_signature: "method",
+  class_declaration: "class",
+  abstract_class_declaration: "class",
+  interface_declaration: "interface",
+  type_alias_declaration: "type",
+  enum_declaration: "enum",
+  enum_assignment: "member",
+  internal_module: "namespace",
+  module: "namespace",
+  property_signature: "property",
+}
+
+const inferredKinds = new Set([
+  "variable_declarator",
+  "public_field_definition",
+  "field_definition",
+  "pair",
+  "assignment_expression",
+])
+
+function callable(node: SgNode | null): string | undefined {
+  if (!node) return
+  const tag = node.kind()
+  if (tag === "arrow_function" || tag === "function_expression" || tag === "generator_function") return "function"
+  if (tag === "class") return "class"
+  if (tag === "parenthesized_expression" || tag === "as_expression" || tag === "satisfies_expression")
+    return callable(node.children().find((child) => child.isNamed() && child.kind() !== "comment") ?? null)
+}
+
+async function scriptSymbols(lang: Script, source: string, offset = 0): Promise<Symbol[]> {
+  try {
+    // The native addon is optional in compiled distributions; do not load it at startup.
+    const { parse, Lang } = await import("@ast-grep/napi")
+    const syntax = lang === "ts" ? Lang.TypeScript : lang === "tsx" ? Lang.Tsx : Lang.JavaScript
+    const output: Symbol[] = []
+    const pending: SgNode[] = [parse(syntax, source).root()]
+    while (pending.length) {
+      const node = pending.pop()
+      if (!node) break
+      const tag = node.kind()
+      if (typeof tag !== "string" || tag === "ERROR" || tag === "comment") continue
+      const children = node.children()
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (children[i].isNamed() && !children[i].isLeaf()) pending.push(children[i])
+      }
+
+      let kind = declarations[tag]
+      if (!kind && !inferredKinds.has(tag)) continue
+      let name = node.field("name")
+      let span = node
+      if (tag === "variable_declarator") {
+        kind = callable(node.field("value")) ?? "variable"
+        if (name?.kind() !== "identifier") continue
+        if (!node.prev() && !node.next()) span = node.parent() ?? node
+      }
+      if (tag === "public_field_definition" || tag === "field_definition") {
+        name ??= node.field("property")
+        kind = callable(node.field("value")) ?? "property"
+      }
+      if (tag === "pair") {
+        name = node.field("key")
+        kind = callable(node.field("value"))
+      }
+      if (tag === "assignment_expression") {
+        const left = node.field("left")
+        if (left?.kind() !== "member_expression") continue
+        name = left.field("property")
+        kind = callable(node.field("right"))
+      }
+      if (!name || !kind) continue
+      const raw = name.text()
+      if (!raw) continue
+      for (let parent = span.parent(); parent; parent = parent.parent()) {
+        if (parent.kind() !== "ambient_declaration" && parent.kind() !== "export_statement") break
+        span = parent
+      }
+      const range = span.range()
+      const start = offset + range.start.line + 1
+      const end = offset + range.end.line + (range.end.column === 0 ? 0 : 1)
+      output.push({ name: name.kind() === "string" ? raw.slice(1, -1) : raw, kind, start, end: Math.max(start, end) })
+    }
+    return output
+  } catch {
+    return candidates(".ts", source, offset)
+  }
+}
+
+function pythonCandidates(source: string): Symbol[] {
+  // The Python grammar in parsers-config.ts is a remote TUI asset, not a bundled parser.
+  // Mask strings/comments and use indentation only to estimate candidate spans.
+  const text = source.replace(
+    /#[^\n]*|("""|''')(?:(?!\1)[^\\]|\\[\s\S])*(?:\1|\\?$)|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'/g,
+    (token) => (token.startsWith("#") ? "" : "_" + token.replace(/[^\n]/g, "\0")),
+  )
+  const output: Symbol[] = []
+  const open: { indent: number; symbol: Symbol }[] = []
+  let previous = 0
+  let depth = 0
+  let continuation = false
+  for (const [i, row] of text.split("\n").entries()) {
+    const code = row.trimStart()
+    if (!code) continue
+    if (depth === 0 && !continuation && !code.startsWith("\0")) {
+      const indent = row.slice(0, row.length - code.length).replace(/\t/g, "        ").length
+      while (open.length && open[open.length - 1].indent >= indent) open.pop()!.symbol.end = previous
+      const match = /^(?:async\s+)?(def|class)\s+([_\p{ID_Start}][\p{ID_Continue}]*)(?=\s*(?:[(:]|\[|$))/u.exec(code)
+      if (match) {
+        const symbol = {
+          name: match[2],
+          kind: match[1] === "def" ? "function" : "class",
+          start: i + 1,
+          end: i + 1,
+          candidate: true,
+        }
+        output.push(symbol)
+        open.push({ indent, symbol })
+      }
+    }
+    for (const token of code.matchAll(/[()[\]{}]/g)) {
+      depth = Math.max(0, depth + ("([{".includes(token[0]) ? 1 : -1))
+    }
+    continuation = code.trimEnd().endsWith("\\")
+    previous = i + 1
+  }
+  for (const entry of open) entry.symbol.end = previous
+  return output
+}
+
+const patterns: Record<string, RegExp | undefined> = {
+  ".ts":
+    /^\s*(?:(?:export|default|declare|abstract|async)\s+)*(function|class|interface|enum|type|const|let|var)\s+([$A-Z_a-z][$\w]*)/,
+  ".go": /^\s*(func|type|const|var)\s+(?:\([^)]*\)\s*)?([A-Z_a-z]\w*)/,
+  ".rs":
+    /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+fn))\s+)*(fn|struct|enum|trait|mod|type|const|static)\s+([A-Z_a-z]\w*)/,
+  ".java":
+    /^\s*(?:(?:public|private|protected|static|abstract|final|sealed)\s+)*(class|interface|enum|record)\s+([A-Z_a-z]\w*)/,
+  ".cs":
+    /^\s*(?:(?:public|internal|private|protected|static|abstract|partial|sealed)\s+)*(class|interface|enum|struct|record)\s+([A-Z_a-z]\w*)/,
+  ".rb": /^\s*(def|class|module)\s+([\w:]+[!?=]?)/,
+  ".sh": /^\s*(?:(function)\s+)?([A-Z_a-z]\w*)\s*\(\s*\)/,
+  ".ps1": /^\s*(function|filter|class|enum)\s+([\w:-]+)/i,
+}
+
+function candidates(ext: string, source: string, offset = 0): Symbol[] {
+  const pattern = patterns[ext]
+  if (!pattern) return []
+  return source.split("\n").flatMap((line, i) => {
+    const match = pattern.exec(line)
+    if (!match) return []
+    const kind = match[1]?.toLowerCase()
+    const n = offset + i + 1
+    return [
+      {
+        name: match[2],
+        start: n,
+        end: n,
+        kind: !kind || ["func", "fn", "def"].includes(kind) ? "function" : kind,
+        candidate: true,
+      },
+    ]
+  })
+}

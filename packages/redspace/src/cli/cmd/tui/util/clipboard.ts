@@ -43,21 +43,135 @@ function writeOsc52(text: string): void {
   process.stdout.write(sequence)
 }
 
-// Validate decoded image buffer by checking magic bytes (PNG / JPEG / BMP / GIF / WebP)
-function isValidImageBuffer(buf: Buffer): boolean {
-  if (buf.length < 4) return false
-  // PNG: 89 50 4E 47
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true
-  // JPEG: ff d8 ff
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true
-  // BMP: 42 4d
-  if (buf[0] === 0x42 && buf[1] === 0x4d) return true
-  // GIF: 47 49 46 38
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true
-  // WebP: RIFF....WEBP
-  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return true
-  return false
+const MAX_CLIPBOARD_IMAGE_BYTES = 1024 * 1024 * 1024
+
+// PNG signature + IHDR; pixel cap matches the WSL helper (512 MiB even for 16-bit RGBA).
+export function isValidClipboardPng(buf: Buffer): boolean {
+  if (buf.length < 24) return false
+  if (buf.subarray(0, 16).toString("hex") !== "89504e470d0a1a0a0000000d49484452") return false
+  const width = buf.readUInt32BE(16)
+  const height = buf.readUInt32BE(20)
+  return width > 0 && height > 0 && width * height <= (512 * 1024 * 1024) / 8
 }
+
+// WSL 未必导入 Windows PATH：先试 PATH 上的 PowerShell，失败再按 wslpath 解析的
+// Windows 安装路径补位（与上游 codex 的 WSL 剪贴板候选同口径）。
+async function powerShellCandidates(wsl: boolean): Promise<string[]> {
+  if (!wsl) return ["powershell.exe", "pwsh"]
+  const onPath = ["powershell.exe", "pwsh", "powershell", "pwsh.exe"]
+  const resolved = await Process.text(["wslpath", "-u", "C:\\"], { nothrow: true })
+  let root = resolved.code === 0 ? resolved.text.trim().replace(/\/+$/, "") : ""
+  if (!root.startsWith("/")) {
+    root = await fs
+      .stat("/mnt/c")
+      .then((stat) => (stat.isDirectory() ? "/mnt/c" : ""))
+      .catch(() => "")
+  }
+  if (!root) return onPath
+  return [
+    ...onPath,
+    `${root}/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`,
+    `${root}/Program Files/PowerShell/7/pwsh.exe`,
+  ]
+}
+
+// 脚本以 exit 0 + 空输出表示「跑通了但剪贴板没有内容」；非零才换下一个候选。
+async function runPowerShell(candidates: string[], script: string, wsl: boolean) {
+  for (const exe of candidates) {
+    const result = await Process.run([exe, "-NonInteractive", "-NoProfile", "-Command", script], {
+      nothrow: true,
+      cwd: wsl ? "/" : undefined,
+      maxOutputBytes: MAX_CLIPBOARD_IMAGE_BYTES,
+    })
+    if (result.code === 0) return result
+  }
+  return undefined
+}
+
+// 上游 codex 的 WSL 剪贴板脚本：优先 GetImage() 位图；重定向剪贴板可能只给
+// image/png 或 PNG 原始字节，按序尝试并在解码前做大小/头部/像素数限制。
+const WSL_IMAGE_SCRIPT = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$img = [System.Windows.Forms.Clipboard]::GetImage()
+$source = $null
+$png = $null
+try {
+    if ($null -eq $img) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class ClipboardPng
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
+    [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr handle);
+
+    public static MemoryStream Read(string name)
+    {
+        uint format = RegisterClipboardFormat(name);
+        if (format == 0 || !OpenClipboard(IntPtr.Zero)) return null;
+        try {
+            IntPtr handle = GetClipboardData(format);
+            if (handle == IntPtr.Zero) return null;
+            IntPtr data = GlobalLock(handle);
+            if (data == IntPtr.Zero) return null;
+            try {
+                return Copy(data, GlobalSize(handle).ToUInt64());
+            } finally {
+                GlobalUnlock(handle);
+            }
+        } finally {
+            CloseClipboard();
+        }
+    }
+
+    public static MemoryStream Copy(IntPtr data, ulong length)
+    {
+        if (length < 33 || length > 1024UL * 1024 * 1024) return null;
+        byte[] bytes = new byte[(int)length];
+        Marshal.Copy(data, bytes, 0, bytes.Length);
+        if (BitConverter.ToString(bytes, 0, 16) != "89-50-4E-47-0D-0A-1A-0A-00-00-00-0D-49-48-44-52")
+            return null;
+        int width = System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(bytes, 16));
+        int height = System.Net.IPAddress.NetworkToHostOrder(BitConverter.ToInt32(bytes, 20));
+        if (width <= 0 || height <= 0 || (long)width * height > 512L * 1024 * 1024 / 8)
+            return null;
+        return new MemoryStream(bytes, false);
+    }
+}
+'@
+        foreach ($format in 'image/png', 'PNG') {
+            $source = [ClipboardPng]::Read($format)
+            if ($null -eq $source) { continue }
+            try {
+                $img = [System.Drawing.Image]::FromStream($source, $false, $true)
+                if ($img.RawFormat.Guid -eq [System.Drawing.Imaging.ImageFormat]::Png.Guid) { break }
+            } catch {
+            }
+            if ($null -ne $img) { $img.Dispose(); $img = $null }
+            $source.Dispose()
+            $source = $null
+        }
+        if ($null -eq $img) { exit 0 }
+    }
+    $png = [System.IO.MemoryStream]::new()
+    $img.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
+    if ($png.Length -gt 1GB) { exit 0 }
+    $png.WriteTo([Console]::OpenStandardOutput())
+} finally {
+    if ($null -ne $png) { $png.Dispose() }
+    if ($null -ne $img) { $img.Dispose() }
+    if ($null -ne $source) { $source.Dispose() }
+}`
+
+const WINDOWS_TEXT_SCRIPT = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard"
 
 export interface Content {
   data: string
@@ -104,34 +218,19 @@ export async function read(): Promise<Content | undefined> {
 
   // Windows/WSL: probe clipboard for images via PowerShell.
   // Bracketed paste can't carry image data so we read it directly.
-  if (os === "win32" || release().includes("WSL")) {
-    const script =
-      "Add-Type -AssemblyName System.Windows.Forms; $img = [System.Windows.Forms.Clipboard]::GetImage(); if ($img) { $ms = New-Object System.IO.MemoryStream; $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); [System.Convert]::ToBase64String($ms.ToArray()) }"
-    const base64 = await Process.text(["powershell.exe", "-NonInteractive", "-NoProfile", "-command", script], {
-      nothrow: true,
-    })
-    if (base64.text) {
-      // PowerShell stdout may embed newlines in long base64 strings; strip ALL whitespace to avoid decode corruption
-      const cleaned = base64.text.replace(/\s/g, "")
-      const imageBuffer = Buffer.from(cleaned, "base64")
-      // Validate: PNG starts with \x89PNG, JPEG starts with \xff\xd8\xff — reject garbage
-      if (imageBuffer.length > 0 && isValidImageBuffer(imageBuffer)) {
-        return { data: imageBuffer.toString("base64"), mime: "image/png" }
-      }
+  const wsl =
+    release().toLowerCase().includes("wsl") || Boolean(process.env["WSL_DISTRO_NAME"] || process.env["WSL_INTEROP"])
+  if (os === "win32" || wsl) {
+    const candidates = await powerShellCandidates(wsl)
+    const image = await runPowerShell(candidates, WSL_IMAGE_SCRIPT, wsl)
+    if (image?.stdout.byteLength && !image.stdoutTruncated && isValidClipboardPng(image.stdout)) {
+      return { data: image.stdout.toString("base64"), mime: "image/png" }
     }
 
-    const text = await Process.text(
-      [
-        "powershell.exe",
-        "-NonInteractive",
-        "-NoProfile",
-        "-Command",
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-Clipboard",
-      ],
-      { nothrow: true },
-    )
-    if (text.text?.trim()) {
-      return { data: text.text.trim(), mime: "text/plain" }
+    const text = await runPowerShell(candidates, WINDOWS_TEXT_SCRIPT, wsl)
+    const value = text?.stdout.toString().trim()
+    if (value) {
+      return { data: value, mime: "text/plain" }
     }
   }
 

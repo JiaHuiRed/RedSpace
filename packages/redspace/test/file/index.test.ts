@@ -39,6 +39,7 @@ const search = Effect.fn("FileTest.search")(function* (input: {
   limit?: number
   dirs?: boolean
   type?: "file" | "directory"
+  signal?: AbortSignal
 }) {
   const file = yield* File.Service
   return yield* file.search(input)
@@ -756,6 +757,21 @@ describe("file/index Filesystem patterns", () => {
           yield* Effect.promise(() => fs.writeFile(path.join(test.directory, "fresh.ts"), "fresh", "utf-8"))
 
           expect(yield* search({ query: "fresh", type: "file" })).toContain("fresh.ts")
+        }),
+      { git: true },
+    )
+
+    it.instance(
+      "skips the search when the request is already aborted",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          yield* setupSearchableRepo(test.directory)
+          yield* init()
+
+          const controller = new AbortController()
+          controller.abort()
+          expect(yield* search({ query: "index", type: "file", signal: controller.signal })).toEqual([])
         }),
       { git: true },
     )
