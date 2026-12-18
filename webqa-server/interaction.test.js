@@ -12,6 +12,15 @@ async function fixture(t, idle = 0) {
     if (req.url.startsWith("/broken")) return req.socket.destroy()
     if (req.url.startsWith("/api")) return res.writeHead(403).end("private-body")
     res.setHeader("Content-Type", "text/html")
+    if (req.url.startsWith("/preferences")) {
+      const links = Array.from({ length: 48 }, (_, i) => '<li><a href="/option/' + i + '">Option ' + i + "</a></li>")
+      res.end(
+        '<title>Preferences</title><button onclick="this.textContent=\'Saved\';' +
+          'document.querySelector(\'#review\').setAttribute(\'href\', \'/updated\')">Save</button>' +
+          "<ul>" + links.join("") + '</ul><a id="review" href="/before">Review</a>',
+      )
+      return
+    }
     res.end(
       '<title>WebQA</title><h1>Test</h1><input value="private-form">' +
         '<button id="a" onclick="this.textContent=\'Saved\'">Save</button>' +
@@ -39,7 +48,7 @@ async function fixture(t, idle = 0) {
     assert.ok(!result.isError, result.content[0].text)
     const data = JSON.parse(result.content[0].text)
     for (const item of steps ? data : [data]) if (item.path) t.after(() => unlink(item.path))
-    return { data, images: result.content.slice(1) }
+    return { data, images: result.content.slice(1), textBytes: Buffer.byteLength(result.content[0].text) }
   }
   const go = { action: "goto", url: url + "/?token=private-query#private-fragment", waitUntil: "load" }
   const steps = async (...actions) => (await run(actions)).data
@@ -126,6 +135,29 @@ test("real MCP: incremental ARIA refs work and navigation, tabs, selector or tru
   for (const i of [1, 4, 5, 6, 7]) assert.ok(next[i].snapshot, JSON.stringify(next[i]))
   assert.match(next[6].snapshot, /truncated/)
   t.diagnostic("Full snapshot " + base.snapshot.length + " chars, delta " + changed.diff.length + " chars")
+})
+
+test("real MCP: incremental observations omit unchanged content between distant edits", async (t) => {
+  const { steps, run, go } = await fixture(t)
+  const [, base] = await steps({ ...go, url: new URL("/preferences", go.url).href }, observe)
+  const selector = (name, tree) =>
+    "aria-ref=" + tree.split("\n").find((line) => line.includes(name)).match(/\[ref=([^\]]+)\]/)[1]
+  await steps({ action: "click", selector: selector('button "Save"', base.snapshot) })
+  const { data: [changed], textBytes } = await run([delta])
+  t.diagnostic("Incremental MCP observation: " + textBytes + " UTF-8 bytes")
+  assert.equal(changed.snapshot, undefined)
+  assert.equal(changed.diff.match(/^@@/gm).length, 2)
+  assert.match(changed.diff, /\+ .*button "Saved" .*?\[ref=/)
+  assert.match(changed.diff, /\+ .*link "Review" .*?\[ref=/)
+  assert.match(changed.diff, /\+ .*\/url: \/updated/)
+  assert.doesNotMatch(changed.diff, /Option \d+/)
+  const [full] = await steps({ ...delta, incremental: false })
+  assert.match(full.snapshot, /Option 24/)
+  assert.match(full.snapshot, /\/url: \/updated/)
+  const additions = changed.diff.split("\n").filter((line) => line.startsWith("+ ")).join("\n")
+  const [, moved] = await steps({ action: "click", selector: selector('link "Review"', additions) }, delta)
+  assert.match(moved.url, /\/updated$/)
+  assert.ok(moved.snapshot)
 })
 
 test("real MCP: explicit screenshot bytes match paths; non-vision and excess screenshots are path-only", async (t) => {

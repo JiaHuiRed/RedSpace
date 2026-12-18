@@ -71,8 +71,27 @@ export function invalidate(page) {
   if (state) state.baseline = undefined
 }
 
-// One linear splice. Compare literal lines (including refs) so every added line
-// carries a current, clickable ref. Fall back to the full snapshot on broad changes.
+// Keep the owning ARIA node with property-only edits (for example, /url)
+// so the model can associate the new value with a current ref.
+function splice(before, after, start, end, next) {
+  const property = /^\s*- \/\w+:/
+  while (
+    start > 0 &&
+    before[start - 1] === after[start - 1] &&
+    (property.test(before[start] ?? "") || property.test(after[start] ?? ""))
+  ) {
+    start--
+  }
+  return [
+    "@@ -" + (start + 1) + "," + (end - start) + " +" + (start + 1) + "," + (next - start) + " @@",
+    ...before.slice(start, end).map((line) => "- " + line),
+    ...after.slice(start, next).map((line) => "+ " + line),
+  ].join("\n")
+}
+
+// Compare literal lines, including refs. Try independent aligned edits before
+// re-sending a large unchanged middle. Keep the linear splice for insertions,
+// removals, or small gaps where splitting would cost more.
 function difference(previous, snapshot) {
   if (previous === snapshot) return ""
   const before = previous.split("\n")
@@ -85,11 +104,22 @@ function difference(previous, snapshot) {
     end--
     next--
   }
-  return [
-    "@@ -" + (start + 1) + "," + (end - start) + " +" + (start + 1) + "," + (next - start) + " @@",
-    ...before.slice(start, end).map((line) => "- " + line),
-    ...after.slice(start, next).map((line) => "+ " + line),
-  ].join("\n")
+  const span = splice(before, after, start, end, next)
+  if (end !== next) return span
+
+  const hunks = []
+  for (let i = start; i < end;) {
+    if (before[i] === after[i]) {
+      i++
+      continue
+    }
+    const first = i++
+    while (i < end && before[i] !== after[i]) i++
+    hunks.push(splice(before, after, first, i, i))
+  }
+  if (hunks.length < 2) return span
+  const split = hunks.join("\n")
+  return split.length < span.length ? split : span
 }
 
 export async function observe(page, step) {
