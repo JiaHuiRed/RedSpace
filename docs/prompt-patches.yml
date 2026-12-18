@@ -130,3 +130,13 @@ patches:
     review_after: 2027-03-01
     status: >-
       261205 只保留进程管理，交付、失败恢复和可视核验由 default.md 维护；GPT/Step 的装配位置不变。
+
+  - id: diagnose-slim
+    file: seed/skill/diagnose/SKILL.md
+    anchor: '# 排查问题'
+    intent: 难复现与跨模块故障按证据收敛，简单局部修复不被流程拉长
+    review_after: 2027-03-01
+    status: >-
+      261218 按元英二审 v2 精简：删除固定失败次数表与“用户明确要求直接修”的捷径；
+      保留根因明确小修直接处理、修复失败也是证据、不堆补丁、连续失败先停下整理事实；
+      RedSpace 日志路径保留，工具路径归项目指引。行为收益待简单修与难复现两类真实任务验收。
