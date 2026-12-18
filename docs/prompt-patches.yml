@@ -160,3 +160,13 @@ patches:
       261218 按元英二审 v2 增补三句，仅 REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH=1
       的绑定主 Chat 压缩前提取 pass；JSON 输出、最多三条、每条 <512 字符与 12000 字节
       摘录上限不变。验收用夹具核对原话/转述/摘要、说话人、条数与长度，临时库不写真库。
+
+  - id: compaction-verbatim
+    file: packages/redspace/src/session/compaction.ts
+    anchor: 'Keep a brief original phrase when it resolves an ambiguity'
+    intent: 压缩摘要歧义处保留原话、说话人与适用范围，不以摘要冒充引用，并沿用后续更正
+    review_after: 2027-03-01
+    status: >-
+      261218 按元英二审 v2 并入 SUMMARY_TEMPLATE 的 Rules 段（原生与传统压缩共用），
+      不改 compaction.md 的 system prompt、章节结构或摘要提交边界；新增登记行
+      compaction-summary-template。验收看原生与传统压缩夹具的说话人、更正与原意保留。

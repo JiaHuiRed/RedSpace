@@ -142,6 +142,7 @@ Rules:
 - Keep every section, even when empty.
 - Use terse bullets, not prose paragraphs.
 - Preserve meaningful conversational continuity even when it adds no engineering information. Do not copy the Soul biography or manufacture feelings, relationship changes or shared history. Distinguish direct statements from interpretations, imagined scenes and dreams from events, and promises from completed or scheduled actions. Preserve requests not to save personal information; this checkpoint is session context, not permission to write a personal archive.
+- Keep a brief original phrase when it resolves an ambiguity that would change the next action or the meaning of a relationship. Preserve who said it and what it applied to. Never turn a summary into a verbatim quote. Carry corrections forward over superseded claims.
 - Preserve exact file paths, commands, error strings, and identifiers when known.
 - Do not mention the summary process or that context was compacted.
 - If the conversation already contains a prior checkpoint summary, merge it instead of copying it forward: keep facts that are still true, drop stale ones, and fold newer information into one consolidated summary.
