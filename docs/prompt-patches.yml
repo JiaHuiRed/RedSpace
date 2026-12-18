@@ -150,3 +150,13 @@ patches:
       261218 按元英二审 v2：采纳“接手的人”开场与搜索词复核，保留现行决策/教训/交接
       落点表、引用来源与根因未证实写现象的规则；新增移走索引前核对正文、唯一未入库记录
       先存正文。技能描述未改；引用页末句把日常整理与 Dreaming 分开。行为收益待接手任务验收。
+
+  - id: memory-flush-verbatim
+    file: packages/redspace/src/agent/prompt/memory-flush.md
+    anchor: 'When the wording itself carries a lasting preference'
+    intent: 个人记忆提取在措辞本身承载长期含义时保留说话人短原话，不把摘要当引用
+    review_after: 2027-03-01
+    status: >-
+      261218 按元英二审 v2 增补三句，仅 REDCODE_EXPERIMENTAL_COMPANION_MEMORY_FLUSH=1
+      的绑定主 Chat 压缩前提取 pass；JSON 输出、最多三条、每条 <512 字符与 12000 字节
+      摘录上限不变。验收用夹具核对原话/转述/摘要、说话人、条数与长度，临时库不写真库。
