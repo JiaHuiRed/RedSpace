@@ -66,3 +66,13 @@ describe("RCI context ranking", () => {
     expect(rank(["retry"], [])).toEqual([])
   })
 })
+
+test("GDScript declarations outrank otherwise identical usage hits", () => {
+  for (const text of ["static func find_slot():", "signal find_slot()", "@export var find_slot: int"]) {
+    const hits = [
+      { file: "a.gd", line: 1, text: "find_slot()" },
+      { file: "z.gd", line: 1, text },
+    ]
+    expect(rank(["find_slot"], hits)[0].file).toBe("z.gd")
+  }
+})

@@ -2,7 +2,7 @@ import path from "node:path"
 import type { SgNode } from "@ast-grep/napi"
 import { Parser } from "htmlparser2"
 
-type Symbol = { name: string; start: number; end: number; kind: string; candidate?: boolean }
+type Symbol = { name: string; start: number; end: number; kind: string; line: number; column: number; candidate?: boolean }
 type Script = "ts" | "tsx" | "js"
 
 const scripts: Record<string, Script | undefined> = {
@@ -25,10 +25,11 @@ export async function symbols(file: string, source: string): Promise<Symbol[]> {
   const script = scripts[ext]
   if (script) return scriptSymbols(script, text)
   if (ext === ".html" || ext === ".htm" || ext === ".xhtml") {
-    const blocks: { text: string; offset: number }[] = []
+    const blocks: { text: string; offset: number; column: number }[] = []
     const newline = /\n/g
     let next = newline.exec(text)
     let offset = 0
+    let lineStart = 0
     let start: number | undefined
     const parser = new Parser({
       onopentag(name, attrs) {
@@ -40,16 +41,18 @@ export async function symbols(file: string, source: string): Promise<Symbol[]> {
         if (name !== "script" || start === undefined) return
         while (next && next.index < start) {
           offset++
+          lineStart = next.index + 1
           next = newline.exec(text)
         }
-        blocks.push({ text: text.slice(start, parser.startIndex), offset })
+        blocks.push({ text: text.slice(start, parser.startIndex), offset, column: start - lineStart })
         start = undefined
       },
     })
     parser.end(text)
-    return (await Promise.all(blocks.map((block) => scriptSymbols("js", block.text, block.offset)))).flat()
+    return (await Promise.all(blocks.map((block) => scriptSymbols("js", block.text, block.offset, block.column)))).flat()
   }
-  if (ext === ".py" || ext === ".pyi" || ext === ".pyw") return pythonCandidates(text)
+  if (ext === ".py" || ext === ".pyi" || ext === ".pyw") return indentedCandidates(text, false)
+  if (ext === ".gd") return indentedCandidates(text, true)
   return candidates(ext, text)
 }
 
@@ -88,7 +91,7 @@ function callable(node: SgNode | null): string | undefined {
     return callable(node.children().find((child) => child.isNamed() && child.kind() !== "comment") ?? null)
 }
 
-async function scriptSymbols(lang: Script, source: string, offset = 0): Promise<Symbol[]> {
+async function scriptSymbols(lang: Script, source: string, offset = 0, firstColumn = 0): Promise<Symbol[]> {
   try {
     // The native addon is optional in compiled distributions; do not load it at startup.
     const { parse, Lang } = await import("@ast-grep/napi")
@@ -138,20 +141,31 @@ async function scriptSymbols(lang: Script, source: string, offset = 0): Promise<
       const range = span.range()
       const start = offset + range.start.line + 1
       const end = offset + range.end.line + (range.end.column === 0 ? 0 : 1)
-      output.push({ name: name.kind() === "string" ? raw.slice(1, -1) : raw, kind, start, end: Math.max(start, end) })
+      const quoted = name.kind() === "string"
+      const pos = name.range().start
+      output.push({
+        name: quoted ? raw.slice(1, -1) : raw,
+        kind,
+        start,
+        end: Math.max(start, end),
+        line: offset + pos.line + 1,
+        column: (pos.line === 0 ? firstColumn : 0) + pos.column + (quoted ? 2 : 1),
+      })
     }
     return output
   } catch {
-    return candidates(".ts", source, offset)
+    return candidates(".ts", source, offset, firstColumn)
   }
 }
 
-function pythonCandidates(source: string): Symbol[] {
-  // The Python grammar in parsers-config.ts is a remote TUI asset, not a bundled parser.
+const python = /^(?:async\s+)?(def|class)\s+([_\p{ID_Start}][\p{ID_Continue}]*)(?=\s*(?:[(:]|\[|$))/u
+const gd = /^(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(class_name|class|func|signal|enum|var|const)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
+
+function indentedCandidates(source: string, godot: boolean): Symbol[] {
   // Mask strings/comments and use indentation only to estimate candidate spans.
   const text = source.replace(
     /#[^\n]*|("""|''')(?:(?!\1)[^\\]|\\[\s\S])*(?:\1|\\?$)|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'/g,
-    (token) => (token.startsWith("#") ? "" : "_" + token.replace(/[^\n]/g, "\0")),
+    (token) => (token.startsWith("#") ? "" : "_" + token.slice(1).replace(/[^\n]/g, "\0")),
   )
   const output: Symbol[] = []
   const open: { indent: number; symbol: Symbol }[] = []
@@ -164,11 +178,14 @@ function pythonCandidates(source: string): Symbol[] {
     if (depth === 0 && !continuation && !code.startsWith("\0")) {
       const indent = row.slice(0, row.length - code.length).replace(/\t/g, "        ").length
       while (open.length && open[open.length - 1].indent >= indent) open.pop()!.symbol.end = previous
-      const match = /^(?:async\s+)?(def|class)\s+([_\p{ID_Start}][\p{ID_Continue}]*)(?=\s*(?:[(:]|\[|$))/u.exec(code)
-      if (match) {
+      const match = (godot ? gd : python).exec(code)
+      // In GDScript local variables and constants belong to the function body, not the class outline.
+      if (match && (!godot || !open.length || open[open.length - 1].symbol.kind === "class")) {
         const symbol = {
           name: match[2],
-          kind: match[1] === "def" ? "function" : "class",
+          kind: match[1] === "def" || match[1] === "func" ? "function" : match[1],
+          line: i + 1,
+          column: row.length - code.length + match[0].length - match[2].length + 1,
           start: i + 1,
           end: i + 1,
           candidate: true,
@@ -202,7 +219,7 @@ const patterns: Record<string, RegExp | undefined> = {
   ".ps1": /^\s*(function|filter|class|enum)\s+([\w:-]+)/i,
 }
 
-function candidates(ext: string, source: string, offset = 0): Symbol[] {
+function candidates(ext: string, source: string, offset = 0, firstColumn = 0): Symbol[] {
   const pattern = patterns[ext]
   if (!pattern) return []
   return source.split("\n").flatMap((line, i) => {
@@ -213,6 +230,8 @@ function candidates(ext: string, source: string, offset = 0): Symbol[] {
     return [
       {
         name: match[2],
+        line: n,
+        column: (i === 0 ? firstColumn : 0) + match[0].length - match[2].length + 1,
         start: n,
         end: n,
         kind: !kind || ["func", "fn", "def"].includes(kind) ? "function" : kind,

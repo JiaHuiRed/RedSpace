@@ -22,28 +22,28 @@ test("extracts TS declarations and keeps same-name definitions separate", async 
     "",
   ].join("\r\n")
   expect(await symbols("Model.TS", source)).toEqual([
-    { name: "Model", kind: "interface", start: 2, end: 4 },
-    { name: "load", kind: "method", start: 3, end: 3 },
-    { name: "Name", kind: "type", start: 5, end: 5 },
-    { name: "A", kind: "namespace", start: 6, end: 10 },
-    { name: "load", kind: "function", start: 7, end: 9 },
-    { name: "B", kind: "class", start: 11, end: 13 },
-    { name: "load", kind: "method", start: 12, end: 12 },
-    { name: "make", kind: "function", start: 14, end: 16 },
+    { name: "Model", kind: "interface", start: 2, end: 4, line: 2, column: 18 },
+    { name: "load", kind: "method", start: 3, end: 3, line: 3, column: 3 },
+    { name: "Name", kind: "type", start: 5, end: 5, line: 5, column: 13 },
+    { name: "A", kind: "namespace", start: 6, end: 10, line: 6, column: 18 },
+    { name: "load", kind: "function", start: 7, end: 9, line: 7, column: 19 },
+    { name: "B", kind: "class", start: 11, end: 13, line: 11, column: 14 },
+    { name: "load", kind: "method", start: 12, end: 12, line: 12, column: 3 },
+    { name: "make", kind: "function", start: 14, end: 16, line: 14, column: 14 },
   ])
 })
 
 test("recognizes TSX, JSX in .js and CommonJS functions", async () => {
   expect(await symbols("Widget.tsx", "export const Widget = (p: Props) => (\n  <span>{p.title}</span>\n)\n")).toEqual([
-    { name: "Widget", kind: "function", start: 1, end: 3 },
+    { name: "Widget", kind: "function", start: 1, end: 3, line: 1, column: 14 },
   ])
   expect(await symbols("view.js", "const View = () => <main />;\nexports.render = function () {};\n")).toEqual([
-    { name: "View", kind: "function", start: 1, end: 1 },
-    { name: "render", kind: "function", start: 2, end: 2 },
+    { name: "View", kind: "function", start: 1, end: 1, line: 1, column: 7 },
+    { name: "render", kind: "function", start: 2, end: 2, line: 2, column: 9 },
   ])
   expect(await symbols("view.mjs", "const first = 1,\n  second = () => 2\n")).toEqual([
-    { name: "first", kind: "variable", start: 1, end: 1 },
-    { name: "second", kind: "function", start: 2, end: 2 },
+    { name: "first", kind: "variable", start: 1, end: 1, line: 1, column: 7 },
+    { name: "second", kind: "function", start: 2, end: 2, line: 2, column: 3 },
   ])
 })
 
@@ -62,9 +62,9 @@ test("maps inline scripts back to HTML lines and skips non-JS and external scrip
     "<script>function third() {}</script>",
   ].join("\r\n")
   expect(await symbols("sample.html", source)).toEqual([
-    { name: "first", kind: "function", start: 5, end: 7 },
-    { name: "second", kind: "function", start: 9, end: 9 },
-    { name: "third", kind: "function", start: 11, end: 11 },
+    { name: "first", kind: "function", start: 5, end: 7, line: 5, column: 32 },
+    { name: "second", kind: "function", start: 9, end: 9, line: 9, column: 9 },
+    { name: "third", kind: "function", start: 11, end: 11, line: 11, column: 18 },
   ])
 })
 
@@ -87,20 +87,74 @@ test("Python candidates follow indentation and ignore comments and quoted declar
     "",
   ].join("\n")
   expect(await symbols("server.py", source)).toEqual([
-    { name: "Server", kind: "class", start: 5, end: 12, candidate: true },
-    { name: "load", kind: "function", start: 6, end: 11, candidate: true },
-    { name: "save", kind: "function", start: 12, end: 12, candidate: true },
-    { name: "main", kind: "function", start: 14, end: 14, candidate: true },
+    { name: "Server", kind: "class", start: 5, end: 12, line: 5, column: 7, candidate: true },
+    { name: "load", kind: "function", start: 6, end: 11, line: 6, column: 15, candidate: true },
+    { name: "save", kind: "function", start: 12, end: 12, line: 12, column: 9, candidate: true },
+    { name: "main", kind: "function", start: 14, end: 14, line: 14, column: 5, candidate: true },
   ])
 })
 
 test("labels other-language hits as candidates and returns no symbols for plain text", async () => {
   expect(await symbols("server.go", "// func Fake() {}\nfunc (s Server) Run() {}\n")).toEqual([
-    { name: "Run", kind: "function", start: 2, end: 2, candidate: true },
+    { name: "Run", kind: "function", start: 2, end: 2, line: 2, column: 17, candidate: true },
   ])
   expect(await symbols("main.rs", "pub(crate) async fn run() {}\n")).toEqual([
-    { name: "run", kind: "function", start: 1, end: 1, candidate: true },
+    { name: "run", kind: "function", start: 1, end: 1, line: 1, column: 21, candidate: true },
   ])
   expect(await symbols("readme.txt", "def demo(): pass")).toEqual([])
   expect(await symbols("empty.ts", "// function demo() {}")).toEqual([])
+})
+
+test("anchors point at the identifier, independent of spans, Unicode prefixes and inline script offsets", async () => {
+  const source = [
+    "export",
+    "  /*星😀*/ function 计算() {}",
+    'const api = { "load": () => 1 }',
+  ].join("\r\n")
+  const html = "😀<script>const 开始 = 1</script><script>function again() {}</script>"
+  for (const [file, text, names] of [
+    ["a.ts", source, ["计算", "api", "load"]],
+    ["b.html", html, ["开始", "again"]],
+  ] as const) {
+    const items = await symbols(file, text)
+    expect(items.map((item) => item.name)).toEqual([...names])
+    for (const item of items) {
+      const line = text.split("\r\n")[item.line - 1]
+      expect(line.slice(item.column - 1, item.column - 1 + item.name.length)).toBe(item.name)
+    }
+  }
+})
+
+test("GDScript outlines include member declarations and omit strings, comments and locals", async () => {
+  const source = [
+    "class_name Team",
+    "extends Node",
+    "signal changed(slot: int)",
+    "enum Mode { FOLLOW, WAIT }",
+    '@export_enum("甲😀", "乙") var style: int',
+    '@onready var sprite := $"Sprite"',
+    "const MAX_LEVEL := 120",
+    "class Slot:",
+    "\tvar stored: int",
+    "\tstatic func 选中(",
+    "\t\tindex: int,",
+    "\t) -> int:",
+    "\t\tvar local := 1",
+    "\t\treturn index + local",
+    "# func ignored():",
+    'const NOTE := """',
+    "func hidden():",
+    '"""',
+    "func _ready(): pass",
+  ].join("\r\n")
+  const items = await symbols("Team.GD", source)
+  expect(items.map((item) => item.name)).toEqual([
+    "Team", "changed", "Mode", "style", "sprite", "MAX_LEVEL", "Slot", "stored", "选中", "NOTE", "_ready",
+  ])
+  expect(items.find((item) => item.name === "选中")).toMatchObject({ start: 10, end: 14, kind: "function" })
+  for (const item of items) {
+    expect(item.candidate).toBe(true)
+    const row = source.split("\r\n")[item.line - 1]
+    expect(row.slice(item.column - 1, item.column - 1 + item.name.length)).toBe(item.name)
+  }
 })

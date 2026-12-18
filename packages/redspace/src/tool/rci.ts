@@ -126,7 +126,7 @@ export const CodeSymbolTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Find exact declarations and source by name, optionally in one workspace file. Pass only file for an outline.",
+        "Find exact declarations and source by name, optionally in one workspace file. Pass only file for an outline. @line:column marks the name (1-based UTF-16) for code_refs.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -144,7 +144,7 @@ export const CodeSymbolTool = Tool.define(
             for (const entry of declarations) {
               if (name && name !== entry.name) continue
               const loc = `${file}:${entry.start}-${entry.end}`
-              const label = `${loc} ${entry.candidate ? "candidate " : ""}${entry.kind} ${entry.name}`
+              const label = `${loc} ${entry.candidate ? "candidate " : ""}${entry.kind} ${entry.name} @${entry.line}:${entry.column}`
               if (entry.end - entry.start >= 100 && name) partial = true
               const block = name
                 ? `${label}\n${lines.slice(entry.start - 1, Math.min(entry.end, entry.start + 99)).join("\n")}`

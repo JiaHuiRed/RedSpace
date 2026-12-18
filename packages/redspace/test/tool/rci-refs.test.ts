@@ -11,6 +11,7 @@ import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Permission } from "@/permission"
 import { MessageID, SessionID } from "@/session/schema"
+import { CodeSymbolTool } from "@/tool/rci"
 import { CodeRefsTool } from "@/tool/rci-refs"
 import { Tool } from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
@@ -51,6 +52,35 @@ function permissions(denied?: string) {
 }
 
 describe("tool.code_refs", () => {
+  it.instance(
+    "passes the symbol anchor directly to references across UTF-16 text and a multiline export",
+    () =>
+      Effect.gen(function* () {
+        const symbol = yield* init(yield* CodeSymbolTool)
+        const refs = yield* init(yield* CodeRefsTool)
+        const name = "绘图"
+        const file = "anchor.ts"
+        const found = yield* symbol.execute({ name, file }, ctx)
+        const match = /@(\d+):(\d+)/.exec(found.output)
+        if (!match) throw new Error(found.output)
+        const line = Number(match[1])
+        const column = Number(match[2])
+        const lsp = Layer.mock(LSP.Service, {
+          hasClients: () => Effect.succeed(true),
+          touchFile: () => Effect.void,
+          references: (pos) =>
+            Effect.sync(() => {
+              expect(pos.line).toBe(1)
+              expect(pos.character).toBe("/*🌊*/ function ".length)
+              return [{ uri: pathToFileURL(pos.file).href, range: { start: { line: pos.line, character: pos.character } } }]
+            }),
+        })
+        const result = yield* refs.execute({ name, file, line, column }, ctx).pipe(Effect.provide(lsp))
+        expect(result.metadata.mode).toBe("semantic")
+      }),
+    { files: { "anchor.ts": "export\r\n/*🌊*/ function 绘图() {}\r\n" } },
+  )
+
   it.instance(
     "finds exact text candidates in TSX, Python and inline HTML without needing LSP permissions",
     () =>

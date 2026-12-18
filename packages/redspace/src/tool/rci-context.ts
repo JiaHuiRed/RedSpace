@@ -39,6 +39,7 @@ export function terms(query: string): string[] {
 
 const declaration =
   /^\s*(?:<script\b[^>]*>\s*)?(?:(?:export|default|declare|abstract|async)\s+)*(?:function(?:\s*\*\s*|\s+)|(?:class|interface|type|enum|namespace|const|let|var|def)\s+)([\p{L}\p{N}_$]+)/u
+const gdDeclaration = /^\s*(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(?:func|class_name|signal|var|const|enum)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
 const method =
   /^\s*(?:(?:public|private|protected|static|async|override)\s+)*([\p{L}_$][\p{L}\p{N}_$]*)\s*\([^)]*\)\s*(?::[^={\r\n]+)?\s*\{/u
 const nearbyLines = 6
@@ -50,9 +51,10 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     const matched = query.filter((word) => text.includes(word))
     if (!matched.length) return []
 
-    const name = (declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1])?.toLowerCase()
-    const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
     const file = hit.file.toLowerCase()
+    const gd = file.endsWith(".gd") ? gdDeclaration.exec(hit.text)?.[1] : undefined
+    const name = (gd ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1])?.toLowerCase()
+    const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
     const score =
       10 * matched.length +
       (matched.some((word) => name?.includes(word)) ? 4 : 0) +
