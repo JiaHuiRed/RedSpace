@@ -38,6 +38,9 @@ permission:
     "*.env.*": ask
     "*.env.example": allow
   grep: allow
+  code_context: allow
+  code_symbol: allow
+  code_refs: allow
   glob: allow
   list: allow
   bash: allow

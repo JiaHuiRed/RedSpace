@@ -271,6 +271,24 @@ describe("tool.registry", () => {
     }),
   )
 
+  it.instance("exposes RCI to build and both subagents", () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const agents = yield* Agent.Service
+      for (const name of ["build", "explore", "execute"]) {
+        const agent = yield* agents.get(name)
+        if (!agent) throw new Error(`missing agent ${name}`)
+        const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent })
+        for (const id of ["code_context", "code_symbol", "code_refs"]) {
+          expect(tools.map((tool) => tool.id)).toContain(id)
+          if (name === "explore" || name === "execute") {
+            expect(capabilityDeniedForSet(profileCapabilitySet(name), id)).toBeUndefined()
+          }
+        }
+      }
+    }),
+  )
+
   // 261026 Red 模型侧 gated 工具激活出口（dsh-ops discovery 的最小等价）：
   // search_tools 列出 gated 候选并标注，{"enable"} 激活后下一请求进工具表。
   it.instance("search_tools lists gated tools and activates them on request", () =>

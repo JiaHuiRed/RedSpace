@@ -1272,6 +1272,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         // docs/notes/implemented/architecture/2026-11-20-companion-prefix-v3.md
         expect(prefix.content).not.toContain(CONVERSATION)
         expect(prefix.content).not.toContain("Commit attribution:")
+        expect(prefix.content).not.toContain("Workspace search:")
         expect(prefix.content.split(CHAT_PROMPT)).toHaveLength(2)
         expect(prefix.content).not.toContain("Search: query and limit")
         expectSystemOrder(prefix.content, "Mira identity sentinel", "Shared practical capability sentinel")
@@ -2191,6 +2192,54 @@ it.instance("an absent explore role cannot be used for an image even when task i
     expect(toolDescription(body, "task")).toBeDefined()
     expect(body.messages[0].content).toContain("ask for a description")
     expect(body.messages[0].content).not.toContain("multimodal subagent")
+  }),
+)
+
+it.instance("RCI guidance follows each fresh Code request's visible search tools", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const main = yield* sessions.create({ title: "Find the entry point" })
+    const ids = ["code_context", "code_symbol", "code_refs"]
+    for (const agent of ["build", "explore", "execute"]) {
+      const chat = agent === "build" ? main : yield* sessions.create({ parentID: main.id, title: agent })
+      yield* llm.text("Done.")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent,
+        model: ref,
+        parts: [{ type: "text", text: "Locate recordMcpCall and check callers before changing it." }],
+      })
+      const body = wireBody((yield* llm.hits).at(-1)!)
+      const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
+      expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(512)
+      for (const id of ids) {
+        expect(toolDescription(body, id)).toBeTruthy()
+        expect(guide).toContain(id)
+      }
+    }
+    const limited = yield* sessions.create({
+      permission: [{ permission: "code_refs", pattern: "*", action: "deny" }],
+    })
+    for (const enabled of [true, false]) {
+      yield* llm.text("Done.")
+      yield* prompt.prompt({
+        sessionID: limited.id,
+        agent: "build",
+        model: ref,
+        tools: { code_context: enabled, code_symbol: false },
+        parts: [{ type: "text", text: "Locate the entry point." }],
+      })
+      const body = wireBody((yield* llm.hits).at(-1)!)
+      const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
+      expect(!!guide).toBe(enabled)
+      if (enabled) expect(guide).toContain("code_context")
+      for (const id of ["code_symbol", "code_refs"]) {
+        expect(toolDescription(body, id)).toBeFalsy()
+        expect(guide ?? "").not.toContain(id)
+      }
+    }
   }),
 )
 

@@ -265,17 +265,9 @@ const table = sqliteTable("session", {
 
 - `bun run typecheck` from package dirs, never raw `tsc`
 
-## TypeScript navigation (jcodemunch)
+## TypeScript navigation
 
-This repo is indexed (27.6k symbols / 2511 files), so prefer `jcodemunch_search_symbols` /
-`get_symbol_source` / `get_file_outline` over grep for TS symbols — they answer from the symbol
-table instead of every textual hit.
-
-- Find a definition: `search_symbols` by name, then `get_symbol_source` by id (batchable).
-- Who uses it: `find_references` (import graph) plus `check_references` (any textual mention). Import
-  edges alone miss call sites inside the defining file.
-- Before changing a shared symbol: `get_blast_radius` / `find_importers`.
-- A file's shape without reading it: `get_file_outline`.
-
-Grep stays right for non-symbol text (docs, config, SQL, JSON, log strings) and broad discovery;
-`fff_grep` is faster on large trees. The old `ts_*` typegraph tools are retired — do not name them.
+Use live workspace sources first. With RCI, `code_context` finds entry points, `code_symbol`
+locates definitions or outlines a file, and `code_refs` checks usage. Verify same-file calls and
+text candidates before changing shared contracts. Use grep/fff for literals or when RCI is unavailable.
+For additional import or impact analysis, check jcodemunch coverage first; an incomplete index cannot prove absence.

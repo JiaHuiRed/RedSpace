@@ -17,6 +17,15 @@
 review_after_default: 2027-03-01
 
 patches:
+  - id: rci-routing
+    file: packages/redspace/src/session/prompt.ts
+    anchor: 'Workspace search: read known files directly.'
+    intent: 主 Code 和子代理优先检索当前源码，避免先初始化索引或把文本候选当成语义引用
+    review_after: 2027-03-01
+    status: >-
+      261218 旧索引漏查 recordMcpCall。按出站工具可见性选择指引，Chat 不注入。
+      对照新会话、子代理、工具禁用和同名引用；移除 jcodemunch 时同步复核分工。
+
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md
     anchor: 'serialize conflicting writes'

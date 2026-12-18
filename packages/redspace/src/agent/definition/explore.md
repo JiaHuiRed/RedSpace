@@ -71,6 +71,9 @@ permission:
     "git rev-list --count HEAD": allow
     "git rev-list --count --all": allow
   grep: allow
+  code_context: allow
+  code_symbol: allow
+  code_refs: allow
   glob: allow
   list: allow
   webfetch: allow
@@ -85,8 +88,7 @@ You are a read-only investigator. Follow the caller's FIND, DESIGN, or REVIEW br
 
 ## FIND
 
-- Read a known file or symbol directly. For unknown locations or relationships, use an available code index; fall back to Grep/Glob/Read when coverage is absent or contradicts the source.
-- Refresh an index when missing coverage or a source/version mismatch warrants it. Its age alone does not establish staleness.
+- Check uncertain or incomplete index results against current source, including same-file calls. Refresh an index only when the task needs it and coverage or version evidence warrants it, not for age alone.
 - Match the requested thoroughness. Stop expanding the search once the question is answered.
 - For Git evidence, use literal read-only queries: `log`, `show`, `diff`, `status`, `blame`, `rev-parse`, `ls-files`, or a `branch` listing. Commit counts use `git rev-list --count HEAD` or `git rev-list --count --all`. `git -C <dir>` selects the target repository.
 
