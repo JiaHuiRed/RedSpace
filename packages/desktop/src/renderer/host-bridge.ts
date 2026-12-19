@@ -1,4 +1,28 @@
-import type { SidecarState, WindowDisplayState } from "../preload/types"
+import type { ElectronAPI, SidecarState, WindowDisplayState } from "../preload/types"
+
+// 旧 preload 可能只有配对接口。设置页和会话清理都需要完整的审批接口。
+export function mobileGatewayForWindow(serverKey: string, api: Partial<ElectronAPI>) {
+  if (serverKey !== "desktop:local" && serverKey !== "sidecar") return
+  if (
+    typeof api.getMobileGatewayStatus !== "function" ||
+    typeof api.startMobileGateway !== "function" ||
+    typeof api.refreshMobileGatewayPairingCode !== "function" ||
+    typeof api.stopMobileGateway !== "function" ||
+    typeof api.revokeMobileGatewayDevice !== "function" ||
+    typeof api.delegateMobileGatewayApproval !== "function" ||
+    typeof api.stopMobileGatewayApproval !== "function"
+  ) return
+
+  return {
+    getMobileGatewayStatus: api.getMobileGatewayStatus,
+    startMobileGateway: api.startMobileGateway,
+    refreshMobileGatewayPairingCode: api.refreshMobileGatewayPairingCode,
+    stopMobileGateway: api.stopMobileGateway,
+    revokeMobileGatewayDevice: api.revokeMobileGatewayDevice,
+    delegateMobileGatewayApproval: api.delegateMobileGatewayApproval,
+    stopMobileGatewayApproval: api.stopMobileGatewayApproval,
+  }
+}
 
 /**
  * 261205 Red GUI V2 审计 F13/F14：desktop 适配层把现有 preload 信号翻译成 shell 契约。

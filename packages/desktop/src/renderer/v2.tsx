@@ -29,7 +29,13 @@ import { platformFetch } from "./fetch"
 import { subscribeDeepLinks } from "./deep-link-listener"
 import { notifyDesktop } from "./notifications"
 import { checkUpdateForWindow, installUpdateForWindow } from "./update-bridge"
-import { sidecarFailure, trackHostSignal, trackWindowDisplayState, type SidecarFailure } from "./host-bridge"
+import {
+  mobileGatewayForWindow,
+  sidecarFailure,
+  trackHostSignal,
+  trackWindowDisplayState,
+  type SidecarFailure,
+} from "./host-bridge"
 
 const root = document.getElementById("root")
 
@@ -285,17 +291,7 @@ function App() {
           revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
           openPath={active()?.type === "http" ? undefined : window.api.openPath}
           computerUse={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.computerUse : undefined}
-          mobileGateway={["desktop:local", "sidecar"].includes(activeKey()) &&
-            window.api.getMobileGatewayStatus && window.api.startMobileGateway && window.api.refreshMobileGatewayPairingCode &&
-            window.api.stopMobileGateway && window.api.revokeMobileGatewayDevice ? {
-              getMobileGatewayStatus: window.api.getMobileGatewayStatus,
-              startMobileGateway: window.api.startMobileGateway,
-              refreshMobileGatewayPairingCode: window.api.refreshMobileGatewayPairingCode,
-              stopMobileGateway: window.api.stopMobileGateway,
-              revokeMobileGatewayDevice: window.api.revokeMobileGatewayDevice,
-              delegateMobileGatewayApproval: window.api.delegateMobileGatewayApproval,
-              stopMobileGatewayApproval: window.api.stopMobileGatewayApproval,
-            } : undefined}
+          mobileGateway={mobileGatewayForWindow(activeKey(), window.api)}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}
           pathForSelectedFile={window.api.pathForSelectedFile}

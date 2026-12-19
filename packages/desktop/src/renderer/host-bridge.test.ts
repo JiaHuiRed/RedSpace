@@ -1,6 +1,48 @@
 import { describe, expect, test } from "bun:test"
 import type { WindowDisplayState } from "../preload/types"
-import { safeSidecarReason, sidecarFailure, trackHostSignal, trackWindowDisplayState } from "./host-bridge"
+import {
+  mobileGatewayForWindow,
+  safeSidecarReason,
+  sidecarFailure,
+  trackHostSignal,
+  trackWindowDisplayState,
+} from "./host-bridge"
+
+describe("mobile gateway for the active server", () => {
+  const method = () => (): never => {
+    throw new Error("checking the bridge must not invoke IPC")
+  }
+  const gateway = {
+    getMobileGatewayStatus: method(),
+    startMobileGateway: method(),
+    refreshMobileGatewayPairingCode: method(),
+    stopMobileGateway: method(),
+    revokeMobileGatewayDevice: method(),
+    delegateMobileGatewayApproval: method(),
+    stopMobileGatewayApproval: method(),
+  }
+
+  test("passes only the gateway methods through for both local keys", () => {
+    const api = { ...gateway, openPath: method() }
+    for (const key of ["desktop:local", "sidecar"]) {
+      expect(mobileGatewayForWindow(key, api)).toEqual(gateway)
+    }
+  })
+
+  test("does not expose the local gateway to other connections", () => {
+    for (const key of ["http://localhost:4096", "wsl:Ubuntu", "ssh:host", ""]) {
+      expect(mobileGatewayForWindow(key, gateway)).toBeUndefined()
+    }
+  })
+
+  test("rejects incomplete preload APIs and non-callable methods, including approval controls", () => {
+    expect(mobileGatewayForWindow("desktop:local", {})).toBeUndefined()
+    for (const name of Object.keys(gateway)) {
+      expect(mobileGatewayForWindow("sidecar", { ...gateway, [name]: undefined })).toBeUndefined()
+      expect(mobileGatewayForWindow("sidecar", { ...gateway, [name]: true })).toBeUndefined()
+    }
+  })
+})
 
 const state = (visible: boolean, minimized: boolean, maximized: boolean): WindowDisplayState => ({
   visible,
