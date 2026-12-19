@@ -120,6 +120,55 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
+    "distinguishes Godot declarations, comments, calls and connection candidates without inferring bindings",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const result = yield* tool.execute({ name: "on_hit" }, ctx)
+        expect(result.metadata.mode).toBe("text")
+        expect(result.output).toContain("not verified bindings")
+        const sites = result.output
+          .split("\n")
+          .filter((line) => /^(actor\.gd|event\.gd|level\.tscn):\d+:\d+ /.test(line))
+        expect(sites.map((line) => line.replace(/:\d+ \[(\S+)\].*$/, " $1")).sort()).toEqual([
+          "actor.gd:1 comment",
+          "actor.gd:2 declaration",
+          "actor.gd:4 call",
+          "actor.gd:5 connection",
+          "actor.gd:6 connection",
+          "actor.gd:7 call",
+          "actor.gd:8 string",
+          "actor.gd:9 comment",
+          "event.gd:1 declaration",
+          "level.tscn:1 connection",
+          "level.tscn:2 string",
+          "level.tscn:3 string",
+        ])
+      }),
+    {
+      files: {
+        "actor.gd": [
+          "# on_hit()",
+          "func on_hit(): pass",
+          "func bind(event):",
+          "  on_hit()",
+          "  event.connect(on_hit)",
+          "  event.connect(self.on_hit, CONNECT_ONE_SHOT)",
+          "  event.connect(on_hit())",
+          '  const label = "# on_hit()"',
+          '  print("#") # on_hit()',
+        ].join("\n"),
+        "event.gd": "signal on_hit()",
+        "level.tscn": [
+          '[connection signal="pressed" from="Button" to="." method="on_hit"]',
+          '[connection signal="on_hit" from="Button" to="." method="other"]',
+          '[node name="on_hit" type="Node"]',
+        ].join("\n"),
+      },
+    },
+  )
+
+  it.instance(
     "falls back without an LSP service and sees edits and empty results on the same instance",
     () =>
       Effect.gen(function* () {

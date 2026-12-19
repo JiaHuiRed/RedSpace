@@ -215,7 +215,7 @@ const patterns: Record<string, RegExp | undefined> = {
   ".cs":
     /^\s*(?:(?:public|internal|private|protected|static|abstract|partial|sealed)\s+)*(class|interface|enum|struct|record)\s+([A-Z_a-z]\w*)/,
   ".rb": /^\s*(def|class|module)\s+([\w:]+[!?=]?)/,
-  ".sh": /^\s*(?:(function)\s+)?([A-Z_a-z]\w*)\s*\(\s*\)/,
+  ".sh": /^\s*(?:(function)\s+)?([A-Z_a-z]\w*)(?=\s*\(\s*\))/,
   ".ps1": /^\s*(function|filter|class|enum)\s+([\w:-]+)/i,
 }
 

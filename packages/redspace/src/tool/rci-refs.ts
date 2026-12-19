@@ -76,17 +76,31 @@ function displayPath(root: string, file: string) {
 
 function clue(file: string, text: string, column: number) {
   const mark = column - 1
-  const python = /\.pyi?$/i.test(file)
+  const gd = /\.gd$/i.test(file)
+  const scene = /\.tscn$/i.test(file) && /^\s*\[connection\s/.test(text)
   if (/^\s*(?:\* |#!)/.test(text)) return "comment"
-  const tokens = python
-    ? /#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
-    : /\/\/.*|\/\*.*?(?:\*\/|$)|<!--.*?(?:-->|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g
+  const tokens =
+    gd || /\.pyi?$/i.test(file)
+      ? /#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
+      : /\/\/.*|\/\*.*?(?:\*\/|$)|<!--.*?(?:-->|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g
   for (const token of text.matchAll(tokens)) {
     if (token.index > mark) break
+    if (
+      scene &&
+      mark === token.index + 1 &&
+      /^"[$\p{ID_Continue}\u200C\u200D]+"$/u.test(token[0]) &&
+      /\smethod\s*=\s*$/.test(text.slice(0, token.index))
+    )
+      return "connection"
     if (mark < token.index + token[0].length) return /^(?:#|\/\/|\/\*|<!--)/.test(token[0]) ? "comment" : "string"
   }
   const before = text.slice(0, mark)
   const after = text.slice(mark)
+  if (gd) {
+    if (/\b(?:func|signal|class_name)\s+$/.test(before)) return "declaration"
+    if (/\.connect\s*\(\s*(?:self\.)?$/.test(before) && /^[$\p{ID_Continue}\u200C\u200D]+\s*[,)]/u.test(after))
+      return "connection"
+  }
   if (/^\s*(?:import\b(?!\s*\()|from\s+\S+\s+import\b|export\s+(?:type\s+)?\{)/.test(text)) return "import/export"
   if (/\b(?:function\s*\*?|def|class|interface|type|enum|const|let|var|fn)\s+$/.test(before)) return "declaration"
   if (/^[$\p{ID_Continue}\u200C\u200D]+\s*(?:\?\.\s*)?\(/u.test(after)) return "call"

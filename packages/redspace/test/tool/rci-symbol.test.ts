@@ -125,6 +125,30 @@ test("anchors point at the identifier, independent of spans, Unicode prefixes an
   }
 })
 
+test("points Shell anchors at the name even with short names, indentation and spaced parentheses", async () => {
+  const lines = [
+    "total() { echo 2; }",
+    "x() { :; }",
+    "  function sum ( ) { :; }",
+    "\tgo  (  ) { :; }",
+    "function f() { :; }",
+    "plain argument",
+    "# fake() { :; }",
+  ]
+  const items = await symbols("tasks.sh", lines.join("\r\n"))
+  expect(items.map((item) => [item.name, item.column])).toEqual([
+    ["total", 1],
+    ["x", 1],
+    ["sum", 12],
+    ["go", 2],
+    ["f", 10],
+  ])
+  for (const item of items) {
+    expect(item.candidate).toBe(true)
+    expect(lines[item.line - 1].slice(item.column - 1, item.column - 1 + item.name.length)).toBe(item.name)
+  }
+})
+
 test("GDScript outlines include member declarations and omit strings, comments and locals", async () => {
   const source = [
     "class_name Team",
