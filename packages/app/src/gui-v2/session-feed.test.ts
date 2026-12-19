@@ -54,7 +54,7 @@ async function waitFor(assertion: () => boolean, timeout = 3000) {
 }
 
 function createStream(signal: AbortSignal) {
-  const queue: StreamEvent[] = []
+  const queue: (StreamEvent & { delivered?: () => void })[] = []
   let wake: (() => void) | undefined
   let closed = false
   let consumed = 0
@@ -70,7 +70,10 @@ function createStream(signal: AbortSignal) {
     while (!closed && !signal.aborted) {
       if (queue.length > 0) {
         consumed++
-        yield queue.shift()!
+        const event = queue.shift()!
+        yield event
+        // The SSE reader requests the next event only after dispatching this one.
+        event.delivered?.()
         continue
       }
       await new Promise<void>((resolve) => {
@@ -86,6 +89,12 @@ function createStream(signal: AbortSignal) {
     push(directory: string, payload: Event) {
       queue.push({ directory, payload })
       notify()
+    },
+    pushAndWait(directory: string, payload: Event) {
+      return new Promise<void>((delivered) => {
+        queue.push({ directory, payload, delivered })
+        notify()
+      })
     },
     close() {
       closed = true
@@ -1066,10 +1075,11 @@ describe("createSessionFeed", () => {
     reset = true
     harness.stream()!.push("/gui-v2/session-feed", connected())
     await firstRead
-    harness.stream()!.push("/gui-v2/session-feed", messageRemoved("msg_150"))
-    await settleMicrotasks()
-    resolveFirst(history.find((row) => row.info.id === "msg_041"))
-    await settleMicrotasks(200)
+    // The reader can yield to a timer before dispatch, even after consuming the event.
+    await harness.stream()!.pushAndWait("/gui-v2/session-feed", messageRemoved("msg_150"))
+    const anchor = history.find((row) => row.info.id === "msg_041")!
+    resolveFirst({ info: anchor.info, parts: [textPart("ses_feed", anchor.info.id, "prt_fresh", "fresh")] })
+    await waitFor(() => harness.feed.rows[0]?.parts[0]?.id === "prt_fresh")
 
     const ids = harness.feed.rows.map((row) => row.info.id)
     expect(ids).not.toContain("msg_150")
@@ -1880,6 +1890,16 @@ describe("createSessionFeed", () => {
     const previous = { ...message(sessionID, "msg_1", "assistant", 100), error }
     const harness = setup({ messages: async () => page([{ info: previous, parts: [] }]) })
     const push = (item: Event) => harness.stream()!.push("/gui-v2/session-feed", item)
+    // Wait for the last event of each batch, including phases after a failure.
+    const flushThrough = (item: Event) =>
+      new Promise<void>((resolve) => {
+        const off = harness.feed.subscribe((payload) => {
+          if (payload !== item) return
+          off()
+          resolve()
+        })
+        push(item)
+      })
     const status = (id: string, status: object) => event({ type: "session.status", properties: { sessionID: id, status } })
     try {
       await waitFor(() => harness.feed.status === "ready" && !!harness.stream())
@@ -1887,36 +1907,30 @@ describe("createSessionFeed", () => {
       push(status(sessionID, { type: "idle" }))
       push(status("ses_other", { type: "busy", since: 200 }))
       await waitFor(() => harness.feed.lastError?.id === "evt_abort")
-      push(status(sessionID, { type: "busy", since: 200 }))
-      await flushTick()
+      await flushThrough(status(sessionID, { type: "busy", since: 200 }))
       expect(harness.feed.lastError).toBeUndefined()
       expect(harness.feed.rows[0]!.info).toMatchObject({ error })
 
       push(sessionError("evt_new", sessionID, "new failure"))
       push(status(sessionID, { type: "busy", since: 200, phase: "awaiting" }))
-      push(messageUpdated(previous))
-      await flushTick()
+      await flushThrough(messageUpdated(previous))
       expect(harness.feed.lastError?.message).toBe("new failure")
       // The start event may have been missed on a reconnect; a new live reply is sufficient.
-      push(messageUpdated(message(sessionID, "msg_2", "assistant", 300)))
-      await flushTick()
+      await flushThrough(messageUpdated(message(sessionID, "msg_2", "assistant", 300)))
       expect(harness.feed.lastError).toBeUndefined()
 
       // A single SSE flush can contain the start, a failure and another phase of the same run.
       push(status(sessionID, { type: "busy", since: 400, phase: "preparing" }))
       push(sessionError("evt_current", sessionID, "current failure"))
-      push(status(sessionID, { type: "busy", since: 400, phase: "awaiting" }))
-      await flushTick()
+      await flushThrough(status(sessionID, { type: "busy", since: 400, phase: "awaiting" }))
       expect(harness.feed.lastError?.id).toBe("evt_current")
 
       // Older servers without since still signal a run boundary via idle.
       push(status(sessionID, { type: "busy" }))
-      push(sessionError("evt_legacy", sessionID, "legacy failure"))
-      await flushTick()
+      await flushThrough(sessionError("evt_legacy", sessionID, "legacy failure"))
       expect(harness.feed.lastError?.id).toBe("evt_legacy")
       push(status(sessionID, { type: "idle" }))
-      push(status(sessionID, { type: "busy" }))
-      await flushTick()
+      await flushThrough(status(sessionID, { type: "busy" }))
       expect(harness.feed.lastError).toBeUndefined()
     } finally {
       harness.dispose()
