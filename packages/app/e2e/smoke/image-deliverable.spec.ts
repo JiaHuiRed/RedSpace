@@ -1,11 +1,6 @@
 import { expect, test } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
-
-// V1 已退役：本用例用 `/v1/...` 深链打开会话，并断言 V1 的 `data-timeline-part-id`。
-// 待按 V2 入口与选择器重写后，再删掉这行跳过。
-test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
 
 // 1x1 PNG; the UI must show the original returned by the file service, not an inline
 // attachment or a data URL carried in tool metadata.
@@ -103,19 +98,10 @@ test("completed image generation becomes a deliverable that opens the original o
     sessions: [{ ...fixture.sessions[0]!, id: sessionID, title: "Image deliverable smoke" }],
     pageMessages: () => ({ items: messages }),
   })
-  await page.route(`**/session/${sessionID}/outline?**`, (route) =>
-    route.fulfill({ json: { entries: [] }, headers: { "access-control-allow-origin": "*" } }),
-  )
-  await page.route(`**/session/${sessionID}/query?**`, (route) =>
-    route.fulfill({
-      headers: { "access-control-allow-origin": "*" },
-      json: { results: [], scannedParts: 4 },
-    }),
-  )
-  const requested: string[] = []
+  const requested: [string | null, string | null][] = []
   await page.route("**/file/content?**", (route) => {
     const url = new URL(route.request().url())
-    requested.push(url.searchParams.get("path") ?? "")
+    requested.push([url.searchParams.get("directory"), url.searchParams.get("path")])
     return route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -123,26 +109,39 @@ test("completed image generation becomes a deliverable that opens the original o
       body: JSON.stringify({ type: "text", content: png, mimeType: "image/png", encoding: "base64" }),
     })
   })
-  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+  await page.locator('main [data-component="session-reader"]').waitFor()
   const panel = page.locator('[data-component="turn-deliverables"]')
-  await expect(panel).toBeVisible()
-  // Failed and external images are not deliverables; only the completed workspace image is.
+  // A failed call and a successful write outside the project must not offer a preview.
   await expect(panel.locator("article")).toHaveCount(1)
-  await expect(panel.getByText("image-gen.png", { exact: true })).toBeVisible()
-  await expect(page.locator('[data-timeline-part-id="prt_image_failed"]')).toContainText("Failed")
-  // The card itself must not preload the original.
+  await expect(panel.locator("article")).toHaveAttribute("data-kind", "image")
+  const card = panel.locator('[data-action="open-deliverable"]')
+  await expect(card).toHaveAccessibleName(/^(View|查看) \.redcode\/temp\/image-gen\.png$/)
+  await expect(card.getByText("image-gen.png", { exact: true })).toBeVisible()
+  const toolPart = (id: string) => page.locator(`[data-slot="tool"][data-part-id="${id}"]`)
+  const source = toolPart("prt_image_done")
+  await panel.locator('[data-action="deliverable-source"]').click()
+  await expect(source).toBeInViewport()
+  await expect(source).toHaveAttribute("data-search-target", "")
+  await expect(source.locator('[data-slot="tool-output"]')).toContainText(absolute)
+  await expect(toolPart("prt_image_failed")).toHaveAttribute("data-status", "error")
+  await expect(toolPart("prt_image_failed")).toContainText("Image provider failed")
+  await expect(toolPart("prt_image_external")).toHaveAttribute("data-status", "completed")
+  await expect(panel.locator("img")).toHaveCount(0)
+  await expect(source.locator("img")).toHaveCount(0)
   expect(requested).toEqual([])
-  // The tool card keeps metadata as the path and opens the same preview; it must not
-  // render a second inline copy of the image.
-  const toolPart = page.locator('[data-timeline-part-id="prt_image_done"]')
-  await expect(toolPart.locator("img")).toHaveCount(0)
-  await toolPart.locator('[data-slot="basic-tool-tool-subtitle"]').click()
-  const image = page.locator(`#review-panel img[alt="${imagePath}"]`)
+
+  // The V2 source action locates the exact tool. Only opening the card reads the original.
+  await card.click()
+  const preview = page.locator('.gui-v2-side [data-slot="file-image"]')
+  const image = preview.getByRole("img", { name: imagePath, exact: true })
   await expect(image).toBeVisible()
-  await expect(image).toHaveAttribute("src", /^data:image\/png;base64,/)
-  expect(requested).toEqual([imagePath])
-  await panel.getByRole("button", { name: `View preview ${imagePath}` }).click()
-  await expect(page.getByRole("tab", { name: "image-gen.png" })).toHaveAttribute("aria-selected", "true")
-  await expect(image).toBeVisible()
+  await expect(image).toHaveAttribute("src", `data:image/png;base64,${png}`)
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)
+  expect(requested).toEqual([[fixture.directory, imagePath]])
+  await page.locator('[data-action="close-side-pane"]').click()
+  await expect(preview).toHaveCount(0)
+  await expect(card).toBeFocused()
+  await expect(source.locator("img")).toHaveCount(0)
   expect(errors).toEqual([])
 })

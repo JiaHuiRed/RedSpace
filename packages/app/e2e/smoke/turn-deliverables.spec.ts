@@ -3,10 +3,6 @@ import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
 
-// V1 已退役：三个用例都用 `/v1/...` 深链，并断言 V1 的 `data-timeline-part-id`。
-// 待按 V2 入口与选择器重写后，再删掉这行跳过。
-test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
-
 test("turn outputs open a document and retain the producing tool as the return target", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
@@ -108,113 +104,102 @@ test("turn outputs open a document and retain the producing tool as the return t
     route.fulfill({
       headers: { "access-control-allow-origin": "*" },
       json: {
-        results: [{ messageID: assistantID, partID: "prt_output_0", createdAt: now + 1, role: "assistant", text: needle }],
+        results: [{ sessionID, messageID: assistantID, partID: "prt_output_0", createdAt: now + 1, role: "assistant", text: needle, offset: 0 }],
         scannedParts: parts.length,
       },
     }),
   )
-  await page.route("**/file/content?**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({
-        type: "text",
-        content: "# Delivery brief\n\nThis is the actual rendered document.",
-        mimeType: "text/markdown",
-      }),
-    }),
-  )
-  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
+  const contents = new Map([
+    ["docs/brief.md", "# Delivery brief\n\nThis is the actual rendered document."],
+    ["src/three.ts", "export const third = 3"],
+    ["prototype/index.html", "<!doctype html><html><body><h1>Prototype preview</h1></body></html>"],
+  ])
+  const reads: string[] = []
+  await page.route("**/file/content?**", (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const path = params.get("path") ?? ""
+    reads.push(path)
+    if (params.get("directory") !== fixture.directory || !contents.has(path)) return route.fulfill({ status: 404 })
+    return route.fulfill({ json: { type: "text", content: contents.get(path) } })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${sessionID}`)
+  await page.locator('main [data-component="session-reader"]').waitFor()
   const panel = page.locator('[data-component="turn-deliverables"]')
+  const card = (path: string) => panel.locator(`[data-action="open-deliverable"][aria-label$=" ${path}"]`)
+  const origin = (path: string) => panel.locator(`[data-action="deliverable-source"][aria-label$=" ${path}"]`)
+  const tool = (index: number) => page.locator(`[data-slot="tool"][data-part-id="prt_output_${index}"]`)
   await expect(panel).toBeVisible()
+  await expect(panel.locator('[data-slot="deliverable-count"]')).toHaveText("5")
   await expect(panel.locator("article")).toHaveCount(4)
-  await page.setViewportSize({ width: 1279, height: 720 })
-  await expect.poll(async () => {
-    const cards = await panel.boundingBox()
-    const side = await page.locator("#review-panel").boundingBox()
-    return !!cards && !!side && cards.x + cards.width <= side.x
-  }).toBe(true)
-  const sidePanel = page.locator("#review-panel.session-side-panel__capsule--wide.session-side-panel__capsule--open")
-  for (const width of [1280, 1440, 1600]) {
-    await page.setViewportSize({ width, height: 720 })
-    await expect(sidePanel).toBeVisible()
+  await expect(card("src/three.ts")).toHaveCount(0)
+  await panel.locator('[data-action="deliverable-more"]').click()
+  await expect(panel.locator("article")).toHaveCount(5)
+  await expect(card("src/three.ts")).toBeVisible()
+  expect(reads).toEqual([])
+
+  // V2 uses a split preview instead of V1's dock / float modes and review tabs.
+  const pane = page.locator(".gui-v2-side")
+  const close = pane.locator('[data-action="close-side-pane"]')
+  const preview = pane.locator('[data-component="workspace-file-preview"]')
+  const brief = card("docs/brief.md")
+  await brief.click()
+  await expect(preview.getByRole("heading", { name: "Delivery brief", exact: true })).toBeVisible()
+  await expect(preview).toContainText("This is the actual rendered document.")
+  for (const width of [1279, 1280, 1440, 1600]) {
+    await page.setViewportSize({ width, height: 820 })
     await expect.poll(async () => {
-      const cards = await panel.boundingBox()
-      const side = await sidePanel.boundingBox()
-      return !!cards && !!side && cards.x + cards.width <= side.x
+      const [cards, side] = await Promise.all([panel.boundingBox(), pane.boundingBox()])
+      return !!cards && !!side && cards.x + cards.width <= side.x + 1 && side.x + side.width <= width + 1
     }).toBe(true)
   }
-  await page.getByRole("button", { name: "Dock workspace beside chat" }).click()
-  await expect(page.locator("#review-panel")).toHaveClass(/session-side-panel__capsule--docked/)
-  await expect(page.locator("#session-chat-panel")).toHaveCSS("padding-right", "0px")
-  await page.getByRole("button", { name: "Return to capsule" }).click()
-  await page.getByRole("button", { name: "Float workspace" }).click()
-  await expect(page.locator("#review-panel")).toHaveClass(/session-side-panel__capsule--floating/)
-  await expect(page.locator("#session-chat-panel")).toHaveCSS("padding-right", "0px")
-  await page.getByRole("button", { name: "Return to capsule" }).click()
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await page.getByRole("button", { name: "Collapse panel" }).click()
-  await expect(page.locator("#session-chat-panel")).toHaveCSS("padding-right", "348px")
-  await page.getByRole("button", { name: "Expand panel" }).click()
-  await expect(sidePanel).toBeVisible()
-  await panel.getByRole("button", { name: /Show 1 more|再看 1 个/ }).click()
-  await expect(panel.locator("article")).toHaveCount(5)
-  const open = panel.getByRole("button", { name: /^(Read document|阅读文档) docs\/brief.md$/ })
-  await open.click()
-  await expect(page.getByRole("heading", { name: "Delivery brief", exact: true })).toBeVisible()
-  await expect(page.getByRole("tab", { name: "brief.md" })).toHaveAttribute("aria-selected", "true")
-  await page.getByRole("tab", { name: "brief.md" }).focus()
-  await page.keyboard.press("Control+Shift+r")
-  await expect(page.getByRole("button", { name: "Expand panel" })).toBeVisible()
-  await expect(page.getByRole("tab", { name: "Context" })).toBeFocused()
-  await expect(page.getByRole("tab", { name: "Context" })).toHaveAttribute("aria-selected", "true")
-  await page.getByRole("tab", { name: "Review" }).click()
-  await expect(page.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true")
-  await page.getByRole("tab", { name: "Context" }).click()
-  await expect(page.getByRole("tab", { name: "Context" })).toHaveAttribute("aria-selected", "true")
-  await page.getByRole("button", { name: "Expand panel" }).click()
-  const openCode = panel.getByRole("button", { name: /^(Open file|打开文件) src\/three.ts$/ })
-  await openCode.focus()
-  await expect(openCode).toBeFocused()
-  await openCode.press("Enter")
-  await expect(page.getByRole("tab", { name: "three.ts" })).toHaveAttribute("aria-selected", "true")
-  const source = page.locator('[data-timeline-part-id="prt_output_0"]')
-  await expect(source.getByText(needle, { exact: false })).toHaveCount(0)
-  await page.getByRole("tab", { name: "Turns" }).click()
-  const search = page.getByRole("textbox", { name: /Search this session's history/ })
+  await close.click()
+  await expect(brief).toBeFocused()
+  const code = card("src/three.ts")
+  await code.focus()
+  await code.press("Enter")
+  await expect(preview.locator('[data-slot="file-text"]')).toContainText("export const third = 3")
+  await close.click()
+  await expect(code).toBeFocused()
+  await panel.locator('[data-action="deliverable-less"]').click()
+  await expect(panel.locator("article")).toHaveCount(4)
+
+  // Locate a folded write by output text, then ensure the next source action
+  // replaces its highlight with the exact producer even when every tool is write.
+  await expect(tool(0).locator('[data-slot="tool-output"]')).toHaveCount(0)
+  const capsule = page.locator('[data-component="reader-capsules"]')
+  if (!(await capsule.locator('[data-slot="capsules-panel"]').isVisible()))
+    await capsule.locator('[data-action="open-capsules"]').click()
+  const tab = (name: string) => capsule.locator(`[data-action="capsule-tab"][data-tab="${name}"]`)
+  for (const name of ["review", "context", "outline"]) {
+    await tab(name).click()
+    await expect(tab(name)).toHaveAttribute("aria-selected", "true")
+  }
+  const search = page.locator('[data-slot="session-search-input"]')
   await search.fill(needle)
   await search.press("Enter")
-  await page.getByRole("button", { name: new RegExp(needle) }).click()
-  await expect(source.getByText(needle, { exact: false })).toBeVisible()
-  await expect(source).toBeInViewport()
-  await expect
-    .poll(() => page.evaluate(() => CSS.highlights.get("redcode-locate")?.size ?? 0))
-    .toBeGreaterThan(0)
-  await source.locator('[data-slot="message-part-title-filename"]').click()
-  await expect(page.getByRole("heading", { name: "Delivery brief", exact: true })).toBeVisible()
-  await page
-    .locator("#session-chat-panel")
-    .getByRole("region", { name: "scrollable content" })
-    .evaluate((root) => {
-      root.scrollTop = root.scrollHeight
-    })
-  await expect(source).not.toBeInViewport()
-  await page.getByRole("button", { name: /返回工具|Back to tool/ }).click()
-  await expect(source.getByText(needle, { exact: false })).toBeVisible()
-  await expect(source).toBeInViewport()
-  await expect.poll(() => page.evaluate(() => CSS.highlights.has("redcode-locate"))).toBe(false)
-  await panel.getByRole("button", { name: /^(View source step|查看来源) prototype\/index.html$/ }).click()
-  await expect(page.locator('[data-timeline-part-id="prt_output_1"]')).toBeVisible()
-  await panel.getByRole("button", { name: /^(Open file|打开文件) prototype\/index.html$/ }).click()
-  await expect(page.getByRole("tab", { name: "index.html" })).toHaveAttribute("aria-selected", "true")
-  await expect(page.getByRole("tab", { name: "brief.md" })).toHaveCount(0)
-  await page.getByRole("tab", { name: "Review" }).click()
-  await expect(page.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true")
+  await page.locator('[data-action="locate-search-hit"][data-part-id="prt_output_0"]').click()
+  const highlight = () => page.evaluate(() => {
+    const first = CSS.highlights.get("gui-v2-search")?.values().next().value as Range | undefined
+    return [first?.toString(), first?.startContainer.parentElement?.closest("[data-part-id]")?.getAttribute("data-part-id")]
+  })
+  await expect(tool(0)).toBeInViewport()
+  await expect(tool(0).locator('[data-slot="tool-output"]')).toContainText(needle)
+  await expect.poll(highlight).toEqual([needle, "prt_output_0"])
+  await origin("prototype/index.html").click()
+  await expect(tool(1)).toBeInViewport()
+  await expect(tool(1).locator('[data-slot="tool-output"]')).toContainText("Wrote prototype/index.html")
+  await expect(tool(0)).not.toHaveAttribute("data-search-target", "")
+  await expect.poll(highlight).toEqual(["write", "prt_output_1"])
+  await card("prototype/index.html").click()
+  await expect(pane.locator("iframe")).toHaveAttribute("sandbox", "allow-scripts")
+  await expect(pane.frameLocator("iframe").getByRole("heading", { name: "Prototype preview" })).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  expect(reads).toEqual(["docs/brief.md", "src/three.ts", "prototype/index.html"])
   expect(errors).toEqual([])
 })
 
-test("chat deliverable opens a standalone reading dialog with the document body", async ({ page }) => {
+test("Chat opens a diary deliverable in the reading pane and returns focus to its card", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
   const sessionID = "ses_chat_deliverable"
@@ -311,19 +296,22 @@ test("chat deliverable opens a standalone reading dialog with the document body"
       }),
     }),
   )
-  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${sessionID}`)
-  const opener = page.getByRole("button", { name: /^(Read document|阅读文档) memory\/2026-11-21\.md$/ })
+  await page.goto(`/v2.html#chat/${profile.id}/${sessionID}`)
+  const opener = page.locator('[data-action="open-deliverable"][aria-label$=" memory/2026-11-21.md"]')
   await opener.click()
-  const dialog = page.getByRole("dialog", { name: /memory\/2026-11-21\.md/ })
-  // 方案一验收：断言正文里的独有文字，不能只断言弹窗存在。
-  await expect(dialog.getByText("A line only the reading dialog can show.")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(dialog).toBeHidden()
+  const pane = page.locator(".gui-v2-side")
+  const document = pane.locator('[data-slot="file-markdown"]')
+  await expect(document.getByRole("heading", { name: "Diary title" })).toBeVisible()
+  await expect(document.getByText("A line only the reading dialog can show.")).toBeVisible()
+  await pane.locator('[data-action="close-side-pane"]').click()
+  await expect(pane).toHaveCount(0)
   await expect(opener).toBeFocused()
+  await expect(page).toHaveURL(/#chat\/scribe\/ses_chat_deliverable$/)
   expect(errors).toEqual([])
 })
 
 test("reading dialog survives background refreshes without losing the reading spot", async ({ page }) => {
+  test.skip(true, "V2 成果卡使用 WorkspaceFilePreview，未订阅 file.watcher.updated；项目抽屉的刷新不能验证 V1 阅读弹窗在途补读和锚段保持")
   // 261121 Red 方案④验收：读到中段，连续两次原子保存（第二次发生在第一次读取在途时）。
   // 旧实现会把正文顶成加载占位（阅读被打断、滚动归零），且第二次保存的补读被在途
   // promise 复用吞掉——末次改动永远不上屏。现在正文不卸载（锚段节点全程 connected）、
