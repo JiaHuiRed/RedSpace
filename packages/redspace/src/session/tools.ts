@@ -96,7 +96,8 @@ export async function dispatchNestedTool(
     toolCallId,
     messages: parent.messages,
     abortSignal: signal,
-    context: {},
+    // A program cannot resolve "unchanged since your last read" from the model's history.
+    context: { programmaticRead: name === "read" },
   }
   const batch = nestedBatches.get(parent)
   if (batch && signal) {
@@ -162,6 +163,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       goal: input.goal,
+      ...(name === "read" && options.context?.programmaticRead === true && { programmaticRead: true }),
       ...(name === "code_refs" && {
         lspDenied: Permission.evaluate("lsp", "*", input.agent.permission, input.session.permission ?? []).action === "deny",
       }),

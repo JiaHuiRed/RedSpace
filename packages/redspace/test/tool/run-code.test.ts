@@ -127,7 +127,8 @@ describe("run_code nested dispatch bridge", () => {
     const seen: string[] = []
     const tools = {
       read: {
-        execute: async (_args: Record<string, unknown>, options: { toolCallId: string }) => {
+        execute: async (_args: Record<string, unknown>, options: { toolCallId: string; context: unknown }) => {
+          expect(options.context).toMatchObject({ programmaticRead: true })
           seen.push(options.toolCallId)
           return { title: "read", metadata: {}, output: "file body" }
         },

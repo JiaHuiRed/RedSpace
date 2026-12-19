@@ -12,7 +12,8 @@ import { mobileRead, prepareMobileRead, readMobileSnippet } from "@/permission/m
 import { writeFile } from "node:fs/promises"
 import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "../../src/permission"
-import { SessionID, MessageID } from "../../src/session/schema"
+import { SessionID, MessageID, PartID } from "../../src/session/schema"
+import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Instruction } from "../../src/session/instruction"
 import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/read"
 import { Truncate } from "@/tool/truncate"
@@ -780,6 +781,108 @@ describe("read.折叠重读", () => {
     expect(folded).toContain("lines 1-30 unchanged")
   })
 })
+
+function history(...results: Tool.ExecuteResult[]): Tool.Context["messages"] {
+  return results.map((result) => {
+    const id = MessageID.ascending()
+    return {
+      info: {
+        id,
+        sessionID: ctx.sessionID,
+        role: "assistant",
+        agent: "build",
+        mode: "build",
+        parentID: ctx.messageID,
+        time: { created: 0 },
+        modelID: ModelID.make("test"),
+        providerID: ProviderID.make("test"),
+        path: { cwd: ".", root: "." },
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      parts: [
+        {
+          type: "tool",
+          tool: "read",
+          callID: id,
+          id: PartID.ascending(),
+          sessionID: ctx.sessionID,
+          messageID: id,
+          state: {
+            status: "completed",
+            title: result.title,
+            output: result.output,
+            input: {},
+            metadata: result.metadata,
+            time: { start: 0, end: 1 },
+          },
+        },
+      ],
+    }
+  })
+}
+
+const rows = Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 行 contains unique data for the test case`)
+
+it.instance("folds overlapping visible pages by absolute line and still allows an exact reread", () =>
+  Effect.gen(function* () {
+    const filePath = path.join((yield* TestInstance).directory, "pages.txt")
+    yield* put(filePath, rows.join("\n"))
+    const a = yield* run({ filePath, offset: 11, limit: 20 })
+    const b = yield* run({ filePath, offset: 31, limit: 20 })
+    const ask = asks()
+    const next = { ...ask.next, messages: history(a, b) }
+    const params = { filePath, offset: 21, limit: 40 }
+    const slice = yield* run(params, next)
+    expect(slice.output).toContain("lines 21-47 unchanged")
+    expect(slice.output).toContain("48: 第 48 行")
+    expect(slice.output).toContain("60: 第 60 行")
+    expect(slice.output).toContain("Use offset=61")
+    expect(slice.output).toContain("expand=true")
+    expect(slice.metadata.readPath).toBe(a.metadata.readPath)
+    expect(ask.items.some((req) => req.permission === "read")).toBe(true)
+    const expanded = yield* run({ ...params, expand: true }, next)
+    expect(expanded.output).toContain("21: 第 21 行")
+    expect(expanded.output).not.toContain("unchanged")
+    const program = yield* run(params, { ...next, extra: { programmaticRead: true } })
+    expect(program.output).toBe(expanded.output)
+    expect(Buffer.byteLength(slice.output)).toBeLessThan(Buffer.byteLength(expanded.output) * 0.7)
+    const end = yield* run({ filePath, offset: 61 })
+    const again = yield* run({ filePath, offset: 61 }, { ...ctx, messages: history(end) })
+    expect(again.output).toContain("lines 61-100 unchanged")
+    expect(again.output).toContain("End of file - total 100 lines")
+  }),
+)
+
+it.instance("does not fold a revised page, another session, or invisible and partial evidence", () =>
+  Effect.gen(function* () {
+    const filePath = path.join((yield* TestInstance).directory, "snapshot.txt")
+    yield* put(filePath, rows.join("\n"))
+    const params = { filePath, offset: 24, limit: 40 }
+    const first = yield* run(params)
+    const messages = history(first)
+    const other = yield* run(params, { ...ctx, sessionID: SessionID.make("ses_different"), messages })
+    expect(other.output).toContain("24: 第 24 行")
+    const part = messages[0].parts[0]
+    if (part.type !== "tool" || part.state.status !== "completed") throw new Error("expected a completed read")
+    part.state.time.compacted = 10
+    expect((yield* run(params, { ...ctx, messages })).output).toContain("24: 第 24 行")
+    const clipped = history({ ...first, output: first.output.replace("40: 第", "41: 第") })
+    expect((yield* run(params, { ...ctx, messages: clipped })).output).toContain("24: 第 24 行")
+    const edited = [...rows]
+    edited[30] = "changed"
+    yield* put(filePath, edited.join("\n"))
+    const next = yield* run(params, { ...ctx, messages: history(first) })
+    expect(next.output).toContain("31: changed")
+    expect(next.output).toContain("24: 第 24 行")
+    expect(next.output).toContain(`#${Hash.fileTag(edited.join("\n"))}]`)
+    const full = yield* run({ filePath })
+    yield* put(filePath, rows.join("\n"))
+    const restored = yield* run({ filePath }, { ...ctx, messages: history(full) })
+    expect(restored.output).toContain("lines 1-27 unchanged")
+    expect(restored.output).toContain("31: 第 31 行")
+  }),
+)
 
 test("mobile source excerpts reject past EOF and paginate on intact lines without splitting Unicode", async () => {
   await using dir = await tmpdir()
