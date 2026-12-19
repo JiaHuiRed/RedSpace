@@ -162,6 +162,25 @@ it.instance(
   },
 )
 
+it.instance(
+  "retains nearby calls just outside either edge of the definition excerpt",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const result = yield* context.execute({ query: "drawMarker" }, ctx)
+      expect(result.metadata).toMatchObject({ truncated: false, blocks: 1 })
+      expect(result.output).toContain("1: drawMarker()")
+      expect(result.output).toContain("5: export function drawMarker")
+      expect(result.output).toContain("10: drawMarker()")
+      expect(result.output).toContain("11: drawMarker()")
+    }),
+  {
+    files: {
+      "view.ts": "drawMarker()\n\n\n\nexport function drawMarker() {}\n\n\n\n\ndrawMarker()\ndrawMarker()\n",
+    },
+  },
+)
+
 it.instance("merges overlapping windows from the same file", () =>
   Effect.gen(function* () {
     const { directory } = yield* TestInstance
@@ -179,6 +198,29 @@ it.instance("merges overlapping windows from the same file", () =>
     expect(result.output.split(label).length - 1).toBe(1)
     expect(result.output.split("\n").filter((line) => line.startsWith("14: "))).toHaveLength(1)
   }),
+)
+
+it.instance(
+  "merges both stronger excerpts when a lower-ranked match bridges them",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const result = yield* context.execute({ query: "drawMarker" }, ctx)
+      expect(result.metadata).toMatchObject({ truncated: false, blocks: 1 })
+      expect(result.output.split("\n")[0]).toBe("bridge.ts:1")
+      expect(result.output.match(/^\d+:/gm)).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 1}:`))
+    }),
+  {
+    files: {
+      "bridge.ts": [
+        "export function drawMarker(): void",
+        ...Array(4).fill("// body"),
+        "// drawMarker()",
+        ...Array(4).fill("// body"),
+        "export function drawMarker() {}",
+      ].join("\n"),
+    },
+  },
 )
 
 it.instance("rejects direct and linked workspace escapes", () =>

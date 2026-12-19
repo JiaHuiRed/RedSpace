@@ -56,7 +56,9 @@ const gdDeclaration =
   /^\s*(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(?:func|class_name|signal|var|const|enum)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
 const method =
   /^\s*(?:(?:public|private|protected|static|async|override)\s+)*([\p{L}_$][\p{L}\p{N}_$]*)\s*\([^)]*\)\s*(?::[^={\r\n]+)?\s*\{/u
-const nearbyLines = 6
+// Suppress only hits already included in the stronger anchor's excerpt.
+export const contextBefore = 3
+export const contextAfter = 4
 
 export function rank(words: string[], hits: Hit[]): Hit[] {
   const query = [...new Set(words.filter(Boolean).map((word) => word.toLowerCase()))]
@@ -97,7 +99,7 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     .flatMap(({ hit, score }) => {
       const file = files.get(hit.file) ?? { blocked: new Set<number>(), count: 0 }
       if (file.blocked.has(hit.line)) return []
-      for (let offset = -nearbyLines; offset <= nearbyLines; offset++) file.blocked.add(hit.line + offset)
+      for (let offset = -contextBefore; offset <= contextAfter; offset++) file.blocked.add(hit.line + offset)
       files.set(hit.file, file)
       // Diversify comparably relevant snippets without pushing strong matches behind weak ones.
       return [{ hit, score: score - 2 * Math.min(file.count++, 2) }]

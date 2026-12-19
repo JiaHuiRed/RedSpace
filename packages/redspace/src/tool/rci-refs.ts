@@ -169,7 +169,12 @@ export const CodeRefsTool = Tool.define(
 
       const pattern = name.replaceAll("$", "\\$")
       const whole = new RegExp(`(?<!${IDENTIFIER_PART})${pattern}(?!${IDENTIFIER_PART})`, "gu")
-      const lsp = yield* Effect.serviceOption(LSP.Service)
+      // An optional semantic lookup must not prevent an allowed text search.
+      // Once we ask for LSP, any rejection still terminates the call.
+      const lsp = ctx.extra?.lspDenied === true ? undefined : yield* Effect.serviceOption(LSP.Service)
+      const unavailable = lsp
+        ? "No LSP service available; using text candidates."
+        : "LSP disabled by policy; using text candidates."
       let fallback = ""
       const details: string[] = []
 
@@ -308,8 +313,8 @@ export const CodeRefsTool = Tool.define(
         const requested = AppFileSystem.resolveFrom(alias, file)
         const anchor = yield* getFile(requested)
         if (!anchor) throw new Error("Expected an existing anchor file inside the current workspace")
-        fallback = "No LSP service available; using text candidates."
-        if (lsp._tag === "Some") {
+        fallback = unavailable
+        if (lsp?._tag === "Some") {
           yield* ctx.ask({
             permission: "lsp",
             patterns: ["*"],
@@ -390,8 +395,8 @@ export const CodeRefsTool = Tool.define(
             )
           if (!matchesAnchor) {
             fallback = "The declaration could not be verified on disk; using text candidates."
-          } else if (lsp._tag === "None") {
-            fallback = "No LSP service available; using text candidates."
+          } else if (lsp?._tag !== "Some") {
+            fallback = unavailable
           } else {
             fallback = "LSP was unavailable or returned no locations; using text candidates."
             const available = yield* lsp.value

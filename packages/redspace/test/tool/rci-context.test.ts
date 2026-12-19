@@ -47,7 +47,7 @@ describe("RCI context ranking", () => {
 
   test("keeps the strongest nearby anchor and diversifies the remaining snippets", () => {
     const hits = [
-      { file: "a.ts", line: 3, text: "retry()" },
+      { file: "a.ts", line: 4, text: "retry()" },
       { file: "a.ts", line: 7, text: "function retry() {" },
       { file: "a.ts", line: 30, text: "function retry() {" },
       { file: "a.ts", line: 7, text: "function retry() {" },

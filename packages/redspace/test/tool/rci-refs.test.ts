@@ -334,6 +334,25 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
+    "keeps both text paths usable when the effective policy rules out LSP",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        for (const args of [{ name: "draw" }, { name: "draw", file: "paint.ts", line: 1, column: 17 }]) {
+          const { next, scopes } = permissions("lsp")
+          const result = yield* tool
+            .execute(args, { ...next, extra: { lspDenied: true } })
+            .pipe(Effect.provide(Layer.mock(LSP.Service, {})))
+          expect(result.metadata.mode).toBe("text")
+          expect(result.output).toContain("not verified bindings")
+          expect(result.output).toContain("use.ts:1:1 [call]")
+          expect(scopes()).toEqual(["grep", "read"])
+        }
+      }),
+    { files: { "paint.ts": "export function draw() {}\n", "use.ts": "draw()\n" } },
+  )
+
+  it.instance(
     "propagates LSP permission denial for an auto-resolved declaration",
     () =>
       Effect.gen(function* () {

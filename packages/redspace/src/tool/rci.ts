@@ -4,7 +4,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
 import { excludes, Scope, workspace } from "./rci-workspace"
-import { rank, terms } from "./rci-context"
+import { contextAfter, contextBefore, rank, terms } from "./rci-context"
 import { symbols } from "./rci-symbol"
 import * as Tool from "./tool"
 
@@ -24,8 +24,6 @@ const symbolParams = Schema.Struct({
 const notice = "\n[Partial results: search, source or output limit; missing results do not prove absence.]"
 const maxBlocks = 16
 const maxLineColumns = 200
-const contextBefore = 3
-const contextAfter = 4
 
 function result(
   title: string,
@@ -136,7 +134,7 @@ export const CodeContextTool = Tool.define(
           const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
           let partial = data.partial
           type Window = { file: string; line: number; start: number; end: number }
-          const windows: Window[] = []
+          const windows = new Set<Window>()
           const byFile = new Map<string, Window[]>()
           for (const hit of data.ranked) {
             const src = lines.get(hit.file)
@@ -148,15 +146,23 @@ export const CodeContextTool = Tool.define(
             const start = Math.max(1, hit.line - contextBefore)
             const end = Math.min(src.length, hit.line + contextAfter)
             const list = byFile.get(hit.file) ?? []
-            const overlap = list.find((window) => start <= window.end + 1 && end >= window.start - 1)
+            // A lower-ranked hit can bridge two earlier windows. Keep the
+            // strongest anchor in its original position and emit each line once.
+            const [overlap, ...others] = list.filter((window) => start <= window.end + 1 && end >= window.start - 1)
             if (overlap) {
               overlap.start = Math.min(overlap.start, start)
               overlap.end = Math.max(overlap.end, end)
+              for (const other of others) {
+                overlap.start = Math.min(overlap.start, other.start)
+                overlap.end = Math.max(overlap.end, other.end)
+                list.splice(list.indexOf(other), 1)
+                windows.delete(other)
+              }
               continue
             }
             const window = { file: hit.file, line: hit.line, start, end }
             list.push(window)
-            windows.push(window)
+            windows.add(window)
             byFile.set(hit.file, list)
           }
           // Guarantee the best window per file, then fill remaining slots in rank order.
@@ -176,7 +182,7 @@ export const CodeContextTool = Tool.define(
               if (selected.length === maxBlocks) break
             }
           }
-          let truncated = selected.length < windows.length
+          let truncated = selected.length < windows.size
           const maxBytes = params.maxBytes ?? 8192
           const available = maxBytes - Buffer.byteLength(notice)
           const blocks: string[] = []

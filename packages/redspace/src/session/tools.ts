@@ -162,6 +162,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       goal: input.goal,
+      ...(name === "code_refs" && {
+        lspDenied: Permission.evaluate("lsp", "*", input.agent.permission, input.session.permission ?? []).action === "deny",
+      }),
       ...(name === "run_code"
         ? {
             runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal) =>
