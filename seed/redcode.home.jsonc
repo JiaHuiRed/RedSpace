@@ -17,38 +17,7 @@
   "default_agent": "redmind",
   "mcp": {
     // ⚠ #103：块结构必须完整（type/command 必填），tools 是内嵌白名单。
-    "jcodemunch": {
-      "type": "local",
-      "command": ["uvx", "jcodemunch-mcp"],
-      "environment": { "JCODEMUNCH_USE_AI_SUMMARIES": "false", "PYTHONIOENCODING": "utf-8" },
-      "timeout": 300000,
-      // 261128 Red mcp 块没有 description 字段（见 src/config/mcp.ts 的 Local/Remote）：写在这里
-      // 不影响模型，模型看到的是 MCP 服务 tools/list 返回的那份。以下各家说明统一留作注释。
-      // 说明：代码符号检索/仓库理解首选——找定义、调用链、改动影响面比 grep 准（search_symbols/search_text/get_symbol_source/get_file_outline/find_references/find_importers 等）。改代码前先用它摸清依赖，grep/read 兜底。
-      "enabled": true,
-      "tools": [
-        "index_repo",
-        "index_folder",
-        "get_index_job",
-        "list_repos",
-        "resolve_repo",
-        "get_file_tree",
-        "get_file_outline",
-        "get_symbol_source",
-        "get_file_content",
-        "search_symbols",
-        "search_text",
-        "get_repo_outline",
-        "find_importers",
-        "find_references",
-        "get_context_bundle",
-        "get_ranked_context",
-        "assemble_task_context",
-        "check_references",
-        "get_blast_radius",
-        "find_dead_code",
-      ],
-    },
+    // 261219 退役 jcodemunch：由原生 RCI 三工具替代（docs/notes/implemented/feature/2026-12-18-rci.md）。
     "markitdown": {
       "type": "local",
       "command": ["markitdown-mcp"],
@@ -70,7 +39,7 @@
       "type": "local",
       "command": ["node", "./seed/search-server/index.js"],
       "cwd": "$REDCODE_ROOT",
-      // 说明：联网搜实时信息——知识截止后的新事物、最新文档/版本、外部事实查证时用；本地代码问题用 jcodemunch/grep，不要搜网。
+      // 说明：联网搜实时信息——知识截止后的新事物、最新文档/版本、外部事实查证时用；本地代码问题用 code_context/code_symbol/code_refs 或 grep，不要搜网。
       "timeout": 120000,
       "enabled": true,
     },
@@ -226,7 +195,6 @@
     "explore": {
       "model": "openai/gpt-6.1-terra",
       "permission": {
-        "jcodemunch_*": "allow",
         "indexgraph_*": "allow",
         "web-search_*": "allow",
         "vision_*": "allow"

@@ -126,7 +126,7 @@ export const CodeContextTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Find ranked source excerpts in the current workspace from task keywords or identifiers. maxBytes defaults to 8192.",
+        "Use first for task keywords or unknown entry points: return ranked source excerpts from the live workspace, no index setup needed. maxBytes defaults to 8192.",
       parameters: contextParams,
       execute: (params: typeof contextParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -228,7 +228,7 @@ export const CodeSymbolTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Find exact declarations and source by name, optionally in one workspace file. Pass only file for an outline. @line:column marks the name (1-based UTF-16) for code_refs.",
+        "Use for definitions or a file outline: find exact declarations and source by name in the live workspace; pass only file for an outline. Prefer this over shell grep for symbols. @line:column marks the name (1-based UTF-16) for code_refs.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {

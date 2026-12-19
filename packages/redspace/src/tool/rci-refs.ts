@@ -436,7 +436,7 @@ export const CodeRefsTool = Tool.define(
 
     return {
       description:
-        "Find references to an exact identifier in the current workspace. A name alone tries LSP only for a unique parsed declaration after an uncapped scan. Use scope to limit results; pass file, line and column for an explicit anchor (it can be outside scope). Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
+        "Use before changing shared symbols or to find callers and imports: find references to an exact identifier in the live workspace. A name alone tries LSP only for a unique parsed declaration after an uncapped scan. Use scope to limit results; pass file, line and column for an explicit anchor (it can be outside scope). Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
       parameters: Parameters,
       execute,
     }

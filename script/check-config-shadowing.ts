@@ -10,7 +10,7 @@
 // 退出码：0 = 无漂移；1 = jsonc 与 seed 存在未登记的结构差异；2 = 配置文件解析失败。
 // 注意：local 遮蔽 jsonc 的冲突不等于错误（本机 venv 路径、私有 provider 都是有意
 // 覆盖），local 层不参与判定。判定只针对 jsonc 与 seed：模板只补缺不覆盖已有，
-// live 改了不跟，新机器就少一块能力（261111 实测：jcodemunch 白名单少三个工具、
+// live 改了不跟，新机器就少一块能力（261111 实测：MCP 白名单漏同步、
 // su-prememory 白名单留空）。确有本机理由的差异登记到 LOCAL_OVERRIDES 并写清原因；
 // 不登记就失败——宁可响，不静默跳过。
 import { homedir } from "os"
@@ -51,7 +51,6 @@ function display(path: string, value: unknown) {
 
 // 261111 Red 允许的本机覆盖：值不同但合法。新增条目必须写清为什么模板不该跟。
 const LOCAL_OVERRIDES = new Map<string, string>([
-  ["mcp.jcodemunch.command", "本机用 venv 绝对路径启动，模板给通用 uvx"],
   ["disabled_providers", "本机禁用列表按可用账号调整"],
   ["mcp.web-search.environment.HTTP_PROXY", "本机代理端口，模板不能写死"],
   ["experimental.repeated_tool_failure_limit", "本机显式保留 2 步止损，模板默认已调整为 5 步"],
