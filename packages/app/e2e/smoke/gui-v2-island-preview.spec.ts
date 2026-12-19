@@ -69,3 +69,23 @@ test("the short island keeps explicit paging visible and never requests later pa
   await expect(search).toBeFocused()
   await expect(idle.locator("b")).toHaveText("21")
 })
+
+test("opening the session panel before project discovery keeps it open when the first project arrives", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const gate = Promise.withResolvers<void>()
+  await page.route((url) => ["/project", "/project/current"].includes(url.pathname), async (route) => {
+    await gate.promise
+    await route.fallback()
+  })
+  await page.goto("/v2.html")
+  const toggle = page.locator('[data-action="island-toggle"]')
+  try {
+    await toggle.click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  } finally {
+    gate.resolve()
+  }
+  await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
+  await expect(page.locator('[data-island-tab="idle"] b')).not.toHaveText("")
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+})

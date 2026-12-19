@@ -977,3 +977,22 @@ test("worktree activity keeps the current page when the home target republishes 
   expect(calls.list).toHaveLength(1)
   expect(calls.status).toHaveLength(1)
 })
+
+test("first home project attaches to a pinned panel, changing the project closes it", async () => {
+  const { client } = createIslandClient()
+  const [project, setProject] = createSignal<string>()
+  cleanups.push(
+    render(
+      () => <WorkbenchSessionIsland mode="code" client={client} directory={directory} projectID={project()} />,
+      document.body,
+    ),
+  )
+  const toggle = document.querySelector<HTMLButtonElement>('[data-action="island-toggle"]')!
+  toggle.click()
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  setProject(projectID)
+  await waitFor(() => islandTab("idle").querySelector("b")?.textContent === "0")
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  setProject("proj_2")
+  expect(toggle.getAttribute("aria-expanded")).toBe("false")
+})

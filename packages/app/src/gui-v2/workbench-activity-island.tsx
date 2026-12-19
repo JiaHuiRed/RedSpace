@@ -286,10 +286,12 @@ export function ActivityIsland(props: { sessions?: IslandSessions; music?: Music
   createEffect(
     on(
       [() => props.sessions?.projectID, () => props.sessions?.currentSessionID, () => props.mode],
-      () => {
+      ([project, session, mode], previous) => {
+        // The header can be used before the home project's first response. Publishing that
+        // initial scope is not navigation. A real project, session or mode change still closes it.
+        if (!previous || (!previous[0] && project && !session && previous[2] === mode)) return
         if (open() !== "music" && open() !== "clipboard") close()
       },
-      { defer: true },
     ),
   )
   createEffect(
