@@ -1,4 +1,4 @@
-import org.gradle.api.tasks.Copy
+import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.Exec
 
 plugins {
@@ -7,22 +7,27 @@ plugins {
 }
 
 val webApp = rootProject.projectDir.resolve("../../packages/app").canonicalFile
+val relayWebAssets = webApp.resolve("mobile-build/dist")
 val bundledWebAssets = layout.buildDirectory.dir("generated/assets/web")
 
 val buildWebApp by tasks.registering(Exec::class) {
   workingDir(webApp)
-  commandLine("bun", "run", "build")
+  commandLine("bun", "run", "build", "--mode", "mobile")
   inputs.files(
     fileTree(webApp) {
-      include("index.html", "vite.config.ts", "vite.ts", "package.json", "src/**", "public/**")
+      include("mobile.html", "vite.config.ts", "vite.js", "package.json", "src/**")
     },
   )
-  outputs.dir(webApp.resolve("dist"))
+  inputs.files(
+    fileTree(rootProject.projectDir.resolve("../../packages/sdk/js")) { include("src/**") },
+    fileTree(rootProject.projectDir.resolve("../../packages/core")) { include("src/**") },
+  )
+  outputs.dir(relayWebAssets)
 }
 
-val copyWebAssets by tasks.registering(Copy::class) {
+val copyWebAssets by tasks.registering(Sync::class) {
   dependsOn(buildWebApp)
-  from(webApp.resolve("dist"))
+  from(relayWebAssets)
   into(bundledWebAssets)
 }
 
@@ -34,8 +39,8 @@ android {
     applicationId = "ai.redcode.mobile"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.12.15"
+    versionCode = 2
+    versionName = "0.1.0-lan"
   }
 
   sourceSets.getByName("main").assets.srcDir(bundledWebAssets)

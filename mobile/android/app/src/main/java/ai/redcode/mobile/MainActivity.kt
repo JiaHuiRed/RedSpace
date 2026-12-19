@@ -4,11 +4,14 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -31,7 +34,14 @@ class MainActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(true)
+    if (Build.VERSION.SDK_INT >= 30) {
+      window.setDecorFitsSystemWindows(false)
+      window.statusBarColor = Color.TRANSPARENT
+      window.navigationBarColor = Color.TRANSPARENT
+      val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+      window.insetsController?.setSystemBarsAppearance(light, light)
+    }
     tokenStore = TokenStore(this)
     CookieManager.getInstance().setAcceptCookie(true)
 
@@ -92,6 +102,18 @@ class MainActivity : Activity() {
       setPadding(dp(24), dp(32), dp(24), dp(24))
       setBackgroundColor(Color.rgb(247, 247, 247))
     }
+    val island = text(getString(R.string.mobile_unpaired_island), 14f, Color.WHITE).apply {
+      gravity = Gravity.CENTER
+      setPadding(dp(16), dp(8), dp(16), dp(8))
+      background = GradientDrawable().apply {
+        setColor(Color.rgb(36, 28, 34))
+        cornerRadius = dp(24).toFloat()
+      }
+    }
+    content.addView(island, LinearLayout.LayoutParams(-2, -2).apply {
+      gravity = Gravity.CENTER_HORIZONTAL
+      bottomMargin = dp(18)
+    })
     val title = text(getString(R.string.mobile_pair_title), 25f, Color.rgb(24, 24, 24)).apply {
       typeface = Typeface.DEFAULT_BOLD
     }
@@ -180,6 +202,7 @@ class MainActivity : Activity() {
       addView(content)
     }
     setContentView(scroll)
+    applySafeInsets(scroll)
   }
 
   @Suppress("DEPRECATION")
@@ -239,24 +262,6 @@ class MainActivity : Activity() {
       orientation = LinearLayout.VERTICAL
       setBackgroundColor(Color.WHITE)
     }
-    val toolbar = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(16), dp(2), dp(8), dp(2))
-      setBackgroundColor(Color.rgb(247, 247, 247))
-    }
-    toolbar.addView(
-      text(getString(R.string.app_name), 16f, Color.rgb(24, 24, 24)).apply {
-        typeface = Typeface.DEFAULT_BOLD
-      },
-      LinearLayout.LayoutParams(0, dp(52), 1f).apply { gravity = Gravity.CENTER_VERTICAL },
-    )
-    toolbar.addView(Button(this).apply {
-      text = getString(R.string.mobile_forget)
-      setOnClickListener { clearSavedPairing(config) }
-    })
-    root.addView(toolbar, matchWrap())
-
     val browser = WebView(this).apply {
       setBackgroundColor(Color.WHITE)
       settings.javaScriptEnabled = true
@@ -270,9 +275,12 @@ class MainActivity : Activity() {
       settings.displayZoomControls = false
       settings.javaScriptCanOpenWindowsAutomatically = false
       settings.userAgentString = "${settings.userAgentString} RedCodeMobileCompanion/1"
-      webViewClient = MobileWebViewClient(this@MainActivity, config) {
-        onGatewayUnauthorized(config)
-      }
+      webViewClient = MobileWebViewClient(
+        this@MainActivity,
+        config,
+        onUnauthorized = { onGatewayUnauthorized(config) },
+        onForget = { if (paired == config) clearSavedPairing(config) },
+      )
     }
     CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false)
     root.addView(browser, LinearLayout.LayoutParams(
@@ -282,6 +290,7 @@ class MainActivity : Activity() {
     ))
     webView = browser
     setContentView(root)
+    applySafeInsets(root)
 
     CookieManager.getInstance().setCookie(
       config.baseUrl,
@@ -289,6 +298,20 @@ class MainActivity : Activity() {
     ) {
       if (!it || paired != config || isFinishing || isDestroyed) return@setCookie
       browser.loadUrl(sessionUrl)
+    }
+  }
+
+  private fun applySafeInsets(root: View) {
+    if (Build.VERSION.SDK_INT >= 30) {
+      root.setOnApplyWindowInsetsListener { view, insets ->
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsets.Type.ime())
+        view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
+        insets
+      }
+      root.requestApplyInsets()
+    } else {
+      root.fitsSystemWindows = true
     }
   }
 

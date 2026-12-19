@@ -15,6 +15,7 @@ class MobileWebViewClient(
   context: Context,
   private val gateway: PairedGateway,
   private val onUnauthorized: () -> Unit,
+  private val onForget: () -> Unit,
 ) : WebViewClient() {
   private val endpoint = GatewayEndpointParser.parse(gateway.baseUrl)
     ?: throw IllegalArgumentException("Saved Gateway address is invalid.")
@@ -22,21 +23,26 @@ class MobileWebViewClient(
     .setDomain(endpoint.host)
     .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
     .build()
-  private val projectPathPrefix = GatewayEndpointParser.sessionUrl(endpoint, gateway.directory, gateway.sessionID)
-    ?.let { Uri.parse(it).encodedPath?.substringBefore("/session") }
+  private val sessionPath = GatewayEndpointParser.sessionUrl(endpoint, gateway.directory, gateway.sessionID)
+    ?.let { Uri.parse(it).encodedPath }
     ?: throw IllegalArgumentException("Saved workspace route is invalid.")
 
   override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
     if (!sameOrigin(request.url)) return blockedResponse()
     if (request.method != "GET") return null
-    if (request.isForMainFrame && isAppRoute(request.url.encodedPath.orEmpty())) {
-      return indexResponse(context = view.context)
+    if (request.isForMainFrame) {
+      return if (request.url.encodedPath == sessionPath) indexResponse(context = view.context) else blockedResponse()
     }
-    return assetLoader.shouldInterceptRequest(request.url)
+    return if (request.url.encodedPath.orEmpty().startsWith("/assets/"))
+      assetLoader.shouldInterceptRequest(request.url)
+    else null
   }
 
   override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-    return !sameOrigin(request.url)
+    if (!sameOrigin(request.url)) return true
+    if (!request.isForMainFrame) return false
+    if (request.url.encodedPath == "/__mobile/forget" && request.hasGesture()) onForget()
+    return request.url.encodedPath != sessionPath
   }
 
   override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: SslError) {
@@ -71,10 +77,6 @@ class MobileWebViewClient(
     return CertificatePins.matches(gateway.fingerprint, der)
   }
 
-  private fun isAppRoute(path: String): Boolean {
-    return path == projectPathPrefix || path.startsWith("$projectPathPrefix/")
-  }
-
   private fun sameOrigin(uri: Uri): Boolean {
     return uri.scheme == "https" &&
       uri.host?.equals(endpoint.host, ignoreCase = true) == true &&
@@ -85,7 +87,7 @@ class MobileWebViewClient(
     return WebResourceResponse(
       "text/html",
       "UTF-8",
-      context.assets.open("index.html"),
+      context.assets.open("mobile.html"),
     )
   }
 

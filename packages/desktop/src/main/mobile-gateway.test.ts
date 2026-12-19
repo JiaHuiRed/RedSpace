@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { PassThrough } from "node:stream"
 import { request as httpsRequest } from "node:https"
+import { X509Certificate } from "node:crypto"
 import {
   createMobileGateway,
   createMobileGatewayAuth,
@@ -154,9 +155,7 @@ describe("mobile gateway proxy", () => {
       new AbortController(),
       () => {},
     )
-    const frames = [1, 2, 3].map((id) =>
-      `data: ${JSON.stringify({ directory: "C:\\work", payload: { id } })}\n\n`,
-    )
+    const frames = [1, 2, 3].map((id) => `data: ${JSON.stringify({ directory: "C:\\work", payload: { id } })}\n\n`)
 
     upstream.emit("data", Buffer.from(frames.join("")))
     expect(writes).toEqual([frames[0]])
@@ -212,8 +211,9 @@ describe("mobile gateway proxy", () => {
   test("one large chunk of many small SSE frames is drained, not disconnected", () => {
     const { upstream, writes, state } = sseMocks()
     // 每帧约 1KB，1100 帧 ≈ 1.15MB —— 单个 chunk 就超过 MAX_SSE_FRAME_BYTES
-    const frames = Array.from({ length: 1100 }, (_, id) =>
-      `data: ${JSON.stringify({ directory: "C:\\work", payload: { id, pad: "x".repeat(1000) } })}\n\n`,
+    const frames = Array.from(
+      { length: 1100 },
+      (_, id) => `data: ${JSON.stringify({ directory: "C:\\work", payload: { id, pad: "x".repeat(1000) } })}\n\n`,
     )
 
     upstream.emit("data", Buffer.from(frames.join("")))
@@ -299,14 +299,19 @@ describe("mobile gateway proxy", () => {
     }) as ServerResponse["write"]
     let untracked = 0
     const finished = new Promise<void>((resolve) => response.once("finish", resolve))
-    filterGlobalEvents(upstream as IncomingMessage, response as unknown as ServerResponse, "C:\\work", {
-      sessions: new Set(),
-      questions: new Set(),
-    }, controller, () => untracked++)
-
-    const frames = [1, 2, 3].map((id) =>
-      `data: ${JSON.stringify({ directory: "C:\\work", payload: { id } })}\n\n`,
+    filterGlobalEvents(
+      upstream as IncomingMessage,
+      response as unknown as ServerResponse,
+      "C:\\work",
+      {
+        sessions: new Set(),
+        questions: new Set(),
+      },
+      controller,
+      () => untracked++,
     )
+
+    const frames = [1, 2, 3].map((id) => `data: ${JSON.stringify({ directory: "C:\\work", payload: { id } })}\n\n`)
     upstream.end(frames.join(""))
     await finished
 
@@ -612,6 +617,128 @@ describe("mobile gateway proxy", () => {
     }
   })
 
+  test("LAN relay pairs, streams only the selected session, sends, aborts and immediately revokes", async () => {
+    const directory = "C:\\开发\\RedSpace"
+    const id = "ses_current"
+    const commands: { url: string; body: any }[] = []
+    let stream: ServerResponse | undefined
+    const emit = (dir: string | undefined, type: string, properties: unknown) =>
+      stream?.write("data: " + JSON.stringify({ directory: dir, payload: { id: type, type, properties } }) + "\n\n")
+    const sidecar = createServer((request, response) => {
+      const url = new URL(request.url!, "http://localhost")
+      if (url.pathname === "/global/event") {
+        stream = response
+        response.writeHead(200, { "content-type": "text/event-stream" })
+        emit(undefined, "server.connected", {})
+        emit(directory, "message.updated", { info: { id: "m1", sessionID: "ses_unselected", title: "omit this" } })
+        emit(directory, "permission.asked", { sessionID: id, title: "omit permission" })
+        emit(directory, "session.status", { sessionID: id, status: { type: "idle" } })
+        return
+      }
+      void collect(request).then((body) => {
+        expect(url.searchParams.get("directory")).toBe(directory)
+        commands.push({ url: url.pathname, body: JSON.parse(body || "{}") })
+        if (url.pathname.endsWith("/prompt_async")) {
+          emit(directory, "message.part.delta", {
+            sessionID: id,
+            messageID: "m1",
+            partID: "p1",
+            field: "text",
+            delta: "局域网回复",
+          })
+          response.writeHead(204).end()
+        } else if (url.pathname.endsWith("/abort")) {
+          emit(directory, "session.idle", { sessionID: id })
+          response.writeHead(200, { "content-type": "application/json" }).end("true")
+        } else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, directory }))
+      })
+    })
+    await listen(sidecar)
+    const gateway = createMobileGateway({
+      host: "127.0.0.1",
+      tls,
+      sidecar: {
+        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port,
+        username: "redcode",
+        password: "test-only",
+      },
+      scope: { directory, initialSessionID: id, relayOnly: true, agent: "redmind" },
+    })
+    try {
+      const info = await gateway.start()
+      expect(info.fingerprint).toBe(new X509Certificate(tls.cert).fingerprint256.replaceAll(":", "").toLowerCase())
+      const paired = await httpsCall(info.port, tls.cert, {
+        path: "/__mobile/pair",
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Preview Phone", code: info.pairingCode }),
+      })
+      expect(paired.status).toBe(200)
+      const phone = JSON.parse(paired.body)
+      expect(phone).toMatchObject({ directory, sessionID: id })
+      const cookie = "rc_device=" + phone.token
+      const origin = "https://127.0.0.1:" + info.port
+      const headers = { cookie, origin, "content-type": "application/json" }
+      const streamResponse = await httpsStream(info.port, tls.cert, { path: "/global/event", headers: { cookie } })
+      const chunks: string[] = []
+      streamResponse.on("data", (chunk) => chunks.push(chunk.toString()))
+      streamResponse.resume()
+      expect(
+        (await httpsCall(info.port, tls.cert, { path: "/session/ses_unselected", method: "GET", headers })).status,
+      ).toBe(403)
+      expect(
+        (await httpsCall(info.port, tls.cert, { path: "/permission/req/reply", method: "POST", headers, body: "{}" }))
+          .status,
+      ).toBe(403)
+      const path = "/session/" + id
+      expect(
+        (
+          await httpsCall(info.port, tls.cert, {
+            path: path + "/prompt_async",
+            method: "POST",
+            headers,
+            body: JSON.stringify({ agent: "auto", parts: [{ type: "text", text: "not accepted" }] }),
+          })
+        ).status,
+      ).toBe(400)
+      expect(
+        (
+          await httpsCall(info.port, tls.cert, {
+            path: path + "/prompt_async",
+            method: "POST",
+            headers,
+            body: JSON.stringify({ parts: [{ type: "text", text: "继续工作" }] }),
+          })
+        ).status,
+      ).toBe(204)
+      expect(
+        (await httpsCall(info.port, tls.cert, { path: path + "/abort", method: "POST", headers, body: "{}" })).status,
+      ).toBe(200)
+      for (let i = 0; i < 20 && !chunks.join("").includes("session.idle"); i++) await Bun.sleep(20)
+      const trace = chunks.join("")
+      expect(trace).toContain("server.connected")
+      expect(trace).toContain("局域网回复")
+      expect(trace).toContain("session.idle")
+      expect(trace).not.toContain("omit this")
+      expect(trace).not.toContain("omit permission")
+      expect(commands[0]).toMatchObject({
+        url: path + "/prompt_async",
+        body: {
+          parts: [{ type: "text", text: "继续工作" }],
+          agent: "redmind",
+          tools: { computer_observe: false, computer_click: false },
+        },
+      })
+      const closed = new Promise((done) => streamResponse.once("close", done))
+      expect(gateway.revoke(phone.deviceID)).toBe(true)
+      await closed
+      expect((await httpsCall(info.port, tls.cert, { path, method: "GET", headers })).status).toBe(401)
+    } finally {
+      await gateway.stop()
+      await close(sidecar)
+    }
+  })
+
   test("filters global SSE, scopes live question replies, and revokes the device token", async () => {
     const sidecar = createServer((request, response) => {
       if (request.url === "/global/event") {
@@ -663,7 +790,11 @@ describe("mobile gateway proxy", () => {
       })
       const firstChunk = await firstData(response)
 
-      const data = firstChunk.split(/\r?\n/).find((line) => line.startsWith("data:"))?.slice(5).trimStart()
+      const data = firstChunk
+        .split(/\r?\n/)
+        .find((line) => line.startsWith("data:"))
+        ?.slice(5)
+        .trimStart()
       expect(JSON.parse(data ?? "{}").directory).toBe("C:\\work")
       expect(firstChunk).not.toContain("other")
 
@@ -726,12 +857,16 @@ function collect(request: IncomingMessage) {
   })
 }
 
-function httpsCall(port: number, ca: Buffer, input: {
-  path: string
-  method: string
-  headers?: Record<string, string>
-  body?: string
-}) {
+function httpsCall(
+  port: number,
+  ca: Buffer,
+  input: {
+    path: string
+    method: string
+    headers?: Record<string, string>
+    body?: string
+  },
+) {
   return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
     const request = httpsRequest(
       {
@@ -745,9 +880,7 @@ function httpsCall(port: number, ca: Buffer, input: {
       (response) => {
         const chunks: Buffer[] = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
-        response.on("end", () =>
-          resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") }),
-        )
+        response.on("end", () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") }))
       },
     )
     request.on("error", reject)

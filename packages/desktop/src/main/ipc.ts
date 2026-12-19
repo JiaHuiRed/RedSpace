@@ -242,17 +242,36 @@ export function registerIpcHandlers(deps: Deps) {
   )
   ipcMain.handle("weixin-chat:pin", (event, id: string, code: string) => chatWindow(event).pin(id, code))
   ipcMain.handle("weixin-chat:stop", (event, id: string) => chatWindow(event).stop(id))
-  ipcMain.handle("get-mobile-gateway-status", () => deps.getMobileGatewayStatus())
-  ipcMain.handle(
-    "start-mobile-gateway",
-    (_event: IpcMainInvokeEvent, host: string, directory: string, sessionID: string) =>
-      deps.startMobileGateway(host, directory, sessionID),
-  )
-  ipcMain.handle("refresh-mobile-gateway-pairing-code", () => deps.refreshMobileGatewayPairingCode())
-  ipcMain.handle("stop-mobile-gateway", () => deps.stopMobileGateway())
-  ipcMain.handle("revoke-mobile-gateway-device", (_event: IpcMainInvokeEvent, id: string) =>
-    deps.revokeMobileGatewayDevice(id),
-  )
+  function assertLanWindow(event: IpcMainInvokeEvent) {
+    const source = BrowserWindow.fromWebContents(event.sender)
+    if (!source || !getMainWindows().includes(source) || event.senderFrame !== event.sender.mainFrame ||
+        !localComputerPage(event.senderFrame?.url ?? ""))
+      throw new Error("LAN relay is only available in the local desktop workbench")
+  }
+  ipcMain.handle("get-mobile-gateway-status", (event) => {
+    assertLanWindow(event)
+    return deps.getMobileGatewayStatus()
+  })
+  ipcMain.handle("start-mobile-gateway", (event, host: string, directory: string, sessionID: string) => {
+    assertLanWindow(event)
+    if (typeof host !== "string" || typeof directory !== "string" || typeof sessionID !== "string" ||
+        host === "127.0.0.1" || directory.length > 4096)
+      throw new Error("Choose a private IPv4 interface and an existing session")
+    return deps.startMobileGateway(host, directory, sessionID)
+  })
+  ipcMain.handle("refresh-mobile-gateway-pairing-code", (event) => {
+    assertLanWindow(event)
+    return deps.refreshMobileGatewayPairingCode()
+  })
+  ipcMain.handle("stop-mobile-gateway", (event) => {
+    assertLanWindow(event)
+    return deps.stopMobileGateway()
+  })
+  ipcMain.handle("revoke-mobile-gateway-device", (event, id: string) => {
+    assertLanWindow(event)
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return false
+    return deps.revokeMobileGatewayDevice(id)
+  })
   ipcMain.handle("store-get", (_event: IpcMainInvokeEvent, name: string, key: string) => {
     try {
       const store = getStore(name)

@@ -1346,7 +1346,7 @@ export const dict = {
   "settings.general.section.display": "Display",
   "settings.general.section.tts": "Text to Speech",
 
-  "settings.mobileGateway.title": "Mobile companion",
+  "settings.mobileGateway.title": "LAN relay",
   "settings.title": "Settings",
   "settings.search.placeholder": "Search settings",
   "titlebar.tabs.all": "All open sessions",
@@ -1363,7 +1363,7 @@ export const dict = {
   "settings.mobileGateway.start": "Enable mobile relay",
   "settings.mobileGateway.stop": "Stop relay and revoke all devices",
   "settings.mobileGateway.sessionScope":
-    "The paired device can browse sessions in this workspace, send messages, and abort runs. Permission approvals remain on this PC.",
+    "The paired device can read and continue only the session shown here. Permission approvals remain on this PC.",
   "settings.mobileGateway.sessionRequired": "Open a session in this workspace before enabling mobile access.",
   "settings.mobileGateway.qrTitle": "Pair Android device by QR",
   "settings.mobileGateway.qrDescription":

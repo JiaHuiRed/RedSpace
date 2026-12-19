@@ -19,6 +19,8 @@ export type MobileGatewayStartInfo = {
   pairingCode: string
   pairingExpiresAt: number
   fingerprint: string
+  directory?: string
+  sessionID?: string
 }
 export type MobileGatewayStatus = {
   hosts: MobileGatewayHost[]

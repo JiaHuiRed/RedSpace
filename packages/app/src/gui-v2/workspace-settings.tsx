@@ -33,6 +33,8 @@ import { WorkspaceThemeGallery } from "./workspace-theme-gallery"
 import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./workspace-settings-ui"
 import { createReleaseHighlights, ReleaseHighlightsDialog } from "./release-highlights"
 import { SettingsServers, type SettingsServersProps } from "./workspace-settings-servers"
+import type { MobileGatewayBridge } from "@/context/platform"
+import { SettingsMobileGateway } from "./workspace-settings-mobile"
 import "./workspace-settings.css"
 import "./workspace-settings-catalog.css"
 
@@ -52,6 +54,7 @@ export type WorkspaceSettingsSection =
   | "files"
   | "reminders"
   | "servers"
+  | "mobileGateway"
   | "service"
 
 const SETTINGS_GROUPS = [
@@ -81,6 +84,7 @@ const SETTINGS_GROUPS = [
       { value: "code", label: "settings.code.title", icon: "terminal" },
       { value: "service", label: "settings.service.title", icon: "server" },
       { value: "servers", label: "settings.servers.tab", icon: "dot-grid" },
+      { value: "mobileGateway", label: "settings.mobileGateway.title", icon: "dot-grid" },
       { value: "keys", label: "settings.keys.tab", icon: "bullet-list" },
       { value: "reminders", label: "settings.reminders", icon: "bell" },
     ],
@@ -103,6 +107,7 @@ function sectionFromDetail(detail: SettingsDetail | undefined): WorkspaceSetting
     value === "appearance" ||
     value === "general" ||
     value === "servers" ||
+    value === "mobileGateway" ||
     value === "service" ||
     value === "reminders"
   )
@@ -126,6 +131,8 @@ export function WorkspaceSettings(
     appVersion?: string
     // 服务器切换：列表、真实切换与健康检查由宿主提供；不传时该页只显示说明。
     servers?: SettingsServersProps
+    sessionID?: string
+    mobileGateway?: MobileGatewayBridge
     closeRail: () => void
     // 侧栏当前是否展开；收起时设置入口只剩图标，需要气泡补名称。
     railExpanded?: boolean
@@ -182,6 +189,8 @@ export function WorkspaceSettings(
                 serverKey={props.serverKey}
                 directory={props.directory}
                 servers={props.servers}
+                sessionID={props.sessionID}
+                mobileGateway={props.mobileGateway}
                 connectIntent={connectIntent()}
                 onConnectHandled={() => setConnectIntent(false)}
                 onNavigate={setSection}
@@ -393,6 +402,8 @@ function SettingsDialog(
     serverKey?: string
     directory?: string
     servers?: SettingsServersProps
+    sessionID?: string
+    mobileGateway?: MobileGatewayBridge
     connectIntent: boolean
     onConnectHandled: () => void
     onNavigate: (section: WorkspaceSettingsSection) => void
@@ -411,7 +422,8 @@ function SettingsDialog(
   })
   const groups = () => SETTINGS_GROUPS.map((group) => ({
     title: group.title,
-    items: group.items.filter((item) => item.value !== "servers" || !!props.servers),
+    items: group.items.filter((item) => (item.value !== "servers" || !!props.servers) &&
+      (item.value !== "mobileGateway" || !!props.mobileGateway)),
   }))
   const entries = (): SettingSearchEntry<WorkspaceSettingsSection>[] => {
     const panes: SettingSearchEntry<WorkspaceSettingsSection>[] = groups().flatMap((group) =>
@@ -451,6 +463,7 @@ function SettingsDialog(
     row("code", t("settings.code.permissions"))
     for (const key of ["edit", "bash", "webfetch"] as const) row("code", t(`settings.code.permissions.${key}`))
     row("code", t("settings.code.mcp"), "MCP")
+    row("mobileGateway", t("settings.mobileGateway.qrTitle"), "局域网 手机 安卓 Wi-Fi LAN Android QR")
     row("service", settingsServiceT("status.version"), "版本 version")
     row("service", settingsServiceT("upgrade.label"), "升级 update upgrade")
     row("service", settingsServiceT("restart.label"), "重启 restart")
@@ -600,6 +613,11 @@ function SettingsDialog(
                       <ReminderSettingsPanel api={api} />
                     </Suspense>
                   )}
+                </Show>
+              </Match>
+              <Match when={props.section === "mobileGateway"}>
+                <Show when={props.mobileGateway} keyed>
+                  {(bridge) => <SettingsMobileGateway bridge={bridge} directory={props.directory} sessionID={props.sessionID} />}
                 </Show>
               </Match>
               <Match when={props.section === "servers"}>

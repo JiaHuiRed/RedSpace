@@ -1,0 +1,33 @@
+.lan-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+.lan-qr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 12px;
+}
+.lan-qr img {
+  display: block;
+  max-width: 100%;
+  border-radius: 8px;
+}
+.lan-qr dl {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.lan-qr dd {
+  margin: 0 0 8px;
+}
+.lan-pin {
+  overflow-wrap: anywhere;
+  user-select: all;
+}

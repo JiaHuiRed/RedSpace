@@ -2,7 +2,7 @@ import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { LanguageProvider, useLanguage } from "@/context/language"
-import { PlatformProvider } from "@/context/platform"
+import { PlatformProvider, type MobileGatewayBridge } from "@/context/platform"
 import { pathKey } from "@/utils/path-key"
 import type { ProductMode } from "@/utils/product-mode"
 import { isNewSessionRoute, sessionDisplayTitle, workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
@@ -46,6 +46,7 @@ type RailProps = Pick<DesktopLifecycle, "checkDesktopUpdate" | "installDesktopUp
   appVersion?: string
   // 服务器列表与真实切换（桌面宿主提供）。
   servers?: SettingsServersProps
+  mobileGateway?: MobileGatewayBridge
   // 文件树面板：不常驻，侧栏按钮开合，状态归外壳。
   projectOpen?: boolean
   onToggleProject?: () => void
@@ -586,6 +587,8 @@ function RailBody(props: RailProps) {
           directory={props.directory}
           appVersion={props.appVersion}
           servers={props.servers}
+          sessionID={props.sessionID}
+          mobileGateway={props.mobileGateway}
           railExpanded={props.expanded}
           closeRail={() => {
             if (narrow() && props.expanded) close()

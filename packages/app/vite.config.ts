@@ -20,22 +20,25 @@ const sentry =
       })
     : false
 
-export default defineConfig({
-  plugins: [desktopPlugin, sentry] as any,
-  server: {
-    host: "0.0.0.0",
-    allowedHosts: true,
-    port: 3000,
-  },
-  build: {
-    target: "esnext",
-    sourcemap: true,
-    rollupOptions: {
-      // V2 is the only SPA entry now; /v2.html stays a valid published entry.
-      input: {
-        main: fileURLToPath(new URL("./index.html", import.meta.url)),
-        v2: fileURLToPath(new URL("./v2.html", import.meta.url)),
+export default defineConfig(({ mode }) => {
+  const mobile = mode === "mobile"
+  return {
+    plugins: [desktopPlugin, mobile ? false : sentry] as any,
+    publicDir: mobile ? false : undefined,
+    server: { host: "0.0.0.0", allowedHosts: true, port: 3000 },
+    build: {
+      target: "esnext",
+      sourcemap: !mobile,
+      outDir: mobile ? "mobile-build/dist" : undefined,
+      rollupOptions: {
+        // Android needs only the session relay and its dependency graph, not the desktop shell.
+        input: mobile
+          ? { mobile: fileURLToPath(new URL("./mobile.html", import.meta.url)) }
+          : {
+              main: fileURLToPath(new URL("./index.html", import.meta.url)),
+              v2: fileURLToPath(new URL("./v2.html", import.meta.url)),
+            },
       },
     },
-  },
+  }
 })

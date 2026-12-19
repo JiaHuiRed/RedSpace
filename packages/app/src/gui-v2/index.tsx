@@ -39,6 +39,7 @@ import type { ProductMode } from "@/utils/product-mode"
 import { t } from "./strings"
 import type { RegisterHandoff, SeedDraft } from "./session-draft"
 import { ReaderReflow, WorkspaceRail } from "./workspace-rail"
+import type { MobileGatewayBridge } from "@/context/platform"
 import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
@@ -139,6 +140,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   musicLibrary?: MusicLibrary
   desktopPet?: DesktopPetBridge
   computerUse?: ComputerBridge
+  mobileGateway?: MobileGatewayBridge
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
   revealPath?: (path: string) => Promise<void>
@@ -1301,6 +1303,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
           appVersion={props.appVersion}
           servers={props.servers}
+          mobileGateway={props.mobileGateway}
           directory={
             codeHome() ? homeTarget()?.directory : (readerDirectory() ?? draftDirectory() ?? owner()?.directory)
           }

@@ -377,10 +377,11 @@ async function startMobileGateway(host: string, directory: string, sessionID: st
     if (!/^ses_[A-Za-z0-9_-]{1,128}$/.test(sessionID)) throw new Error("Open a session before enabling mobile access")
 
     const upstream = `http://${currentConfig.hostname}:${currentConfig.port}`
-    const response = await fetch(new URL(`/session/${sessionID}`, upstream), {
+    const url = new URL("/session/" + sessionID, upstream)
+    url.searchParams.set("directory", directory)
+    const response = await fetch(url, {
       headers: {
         authorization: `Basic ${Buffer.from(`redcode:${currentConfig.password}`).toString("base64")}`,
-        "x-redcode-directory": directory,
       },
       signal: AbortSignal.timeout(5_000),
     })
@@ -399,7 +400,11 @@ async function startMobileGateway(host: string, directory: string, sessionID: st
     const gateway = createMobileGateway({
       host,
       sidecar: { url: upstream, username: "redcode", password: currentConfig.password },
-      scope: { directory, initialSessionID: sessionID },
+      scope: {
+        directory, initialSessionID: sessionID, relayOnly: true,
+        agent: (session && typeof session === "object" && "agent" in session &&
+          typeof session.agent === "string" && session.agent.length <= 128) ? session.agent : undefined,
+      },
     })
     const info = await gateway.start()
     if (generation !== mobileGatewayStartGeneration || server !== currentServer || sidecarSpawnCfg !== currentConfig) {

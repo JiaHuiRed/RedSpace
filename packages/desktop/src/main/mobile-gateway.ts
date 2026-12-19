@@ -27,6 +27,8 @@ const DEVICE_COOKIE = "rc_device"
 export type MobileGatewayScope = {
   directory: string
   initialSessionID?: string
+  relayOnly?: boolean
+  agent?: string
 }
 
 export type MobileGatewayDevice = {
@@ -171,6 +173,7 @@ export function mobileGatewayRoute(method: string, pathname: string): MobileGate
 
 export function isSafeMobileGatewayHost(host: string) {
   if (host === "127.0.0.1") return true
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(host)) return false
   const parts = host.split(".").map(Number)
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false
   if (parts[0] === 10) return true
@@ -203,31 +206,35 @@ export async function createMobileGatewayTlsIdentity(host: string): Promise<Mobi
 
   try {
     // 261019 Red Android trusts this self-signed identity only after an out-of-band SHA-256 pin match.
-    await execFileAsync(resolveOpenSSL(), [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:P-256",
-      "-nodes",
-      "-keyout",
-      keyPath,
-      "-out",
-      certPath,
-      "-days",
-      "3650",
-      "-subj",
-      "/CN=RedCode Mobile",
-      "-addext",
-      `subjectAltName=${subjectAltName}`,
-      "-addext",
-      "basicConstraints=critical,CA:TRUE",
-      "-addext",
-      "extendedKeyUsage=serverAuth",
-      "-addext",
-      "keyUsage=critical,digitalSignature,keyCertSign,cRLSign",
-    ], { timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true })
+    await execFileAsync(
+      resolveOpenSSL(),
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-keyout",
+        keyPath,
+        "-out",
+        certPath,
+        "-days",
+        "3650",
+        "-subj",
+        "/CN=RedCode Mobile",
+        "-addext",
+        `subjectAltName=${subjectAltName}`,
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "extendedKeyUsage=serverAuth",
+        "-addext",
+        "keyUsage=critical,digitalSignature,keyCertSign,cRLSign",
+      ],
+      { timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true },
+    )
     const cert = await readFile(certPath)
     return {
       key: await readFile(keyPath),
@@ -276,6 +283,8 @@ export type MobileGatewayStartInfo = {
   pairingCode: string
   pairingExpiresAt: number
   fingerprint: string
+  directory?: string
+  sessionID?: string
 }
 
 export function createMobileGateway(options: MobileGatewayOptions) {
@@ -288,6 +297,8 @@ export function createMobileGateway(options: MobileGatewayOptions) {
     async start(): Promise<MobileGatewayStartInfo> {
       if (server && startInfo) return startInfo
       if (!isSafeMobileGatewayHost(options.host)) throw new Error("Select a loopback or private IPv4 interface")
+      if (options.scope.relayOnly && !/^ses_[A-Za-z0-9_-]{1,128}$/.test(options.scope.initialSessionID ?? ""))
+        throw new Error("Select a session before enabling LAN relay")
       const sidecar = new URL(options.sidecar.url)
       if (sidecar.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(sidecar.hostname))
         throw new Error("Mobile Gateway upstream must be the local GUI sidecar")
@@ -299,6 +310,7 @@ export function createMobileGateway(options: MobileGatewayOptions) {
       access = {
         sessions: new Set(options.scope.initialSessionID ? [options.scope.initialSessionID] : []),
         questions: new Set(),
+        ...(options.scope.relayOnly && { selectedSession: options.scope.initialSessionID }),
       }
       const activeAccess = access
       server = createServer({ key: tls.key, cert: tls.cert }, (request, response) => {
@@ -343,6 +355,8 @@ export function createMobileGateway(options: MobileGatewayOptions) {
         pairingCode,
         pairingExpiresAt,
         fingerprint: tls.fingerprint,
+        directory: options.scope.directory,
+        sessionID: options.scope.initialSessionID,
       }
       return startInfo
     },
@@ -388,6 +402,7 @@ type RequestContext = {
 type MobileGatewayAccess = {
   sessions: Set<string>
   questions: Set<string>
+  selectedSession?: string
 }
 
 async function handleRequest(context: RequestContext) {
@@ -397,7 +412,8 @@ async function handleRequest(context: RequestContext) {
   //   Gateway 只对 loopback/局域网接口监听，校验 Host 挡的是 DNS rebinding 把浏览器
   //   请求伪装成合法主机名打到 Gateway 上的场景
   const host = request.headers.host?.toLowerCase()
-  const allowedHost = host === `localhost:${request.socket.localPort}` ||
+  const allowedHost =
+    host === `localhost:${request.socket.localPort}` ||
     host === `127.0.0.1:${request.socket.localPort}` ||
     host === `${request.socket.localAddress}:${request.socket.localPort}`
   if (!allowedHost) return writeJson(response, 421, { error: "Unexpected Gateway host" })
@@ -423,7 +439,8 @@ async function handleRequest(context: RequestContext) {
   }
 
   const route = mobileGatewayRoute(request.method ?? "", url.pathname)
-  if (!route) return writeJson(response, 403, { error: "This route is not available to mobile devices" })
+  if (!route || (scope.relayOnly && !relayRoute(route.kind, url.pathname, scope.initialSessionID!)))
+    return writeJson(response, 403, { error: "This route is not available to mobile devices" })
 
   const token = cookie(request.headers.cookie, DEVICE_COOKIE)
   const device = auth.authenticate(token)
@@ -439,28 +456,43 @@ async function handleRequest(context: RequestContext) {
     route.kind === "abort"
   ) {
     const sessionID = url.pathname.split("/")[2]
-    if (!access.sessions.has(sessionID ?? "")) return writeJson(response, 403, { error: "Session is not available to this device" })
+    if (!access.sessions.has(sessionID ?? ""))
+      return writeJson(response, 403, { error: "Session is not available to this device" })
   }
   if (route.kind === "question" && !access.questions.has(url.pathname.split("/")[2] ?? "")) {
     return writeJson(response, 403, { error: "Question is not available to this device" })
   }
   const requestDirectory = request.headers["x-redcode-directory"]
-  if (requestDirectory && requestDirectory !== scope.directory)
+  if (
+    requestDirectory &&
+    requestDirectory !== scope.directory &&
+    requestDirectory !== encodeURIComponent(scope.directory)
+  )
     return writeJson(response, 403, { error: "This device is limited to its paired workspace" })
   const requestedDirectories = url.searchParams.getAll("directory")
   if (requestedDirectories.some((directory) => directory !== scope.directory))
     return writeJson(response, 403, { error: "This device is limited to its paired workspace" })
-  const body = await readBody(request, route.maxBodyBytes).catch((error: unknown) => {
+  let body = await readBody(request, route.maxBodyBytes).catch((error: unknown) => {
     writeJson(response, error instanceof RequestBodyError ? error.status : 400, { error: "Invalid request body" })
     return undefined
   })
   if (!body) return
-  if (route.kind === "prompt" && !validPromptBody(body, url.pathname.split("/")[2]))
-    return writeJson(response, 400, { error: "Prompt session does not match the requested session" })
+  if (route.kind === "prompt") {
+    if (scope.relayOnly) {
+      const prompt = relayPromptBody(body, scope.agent)
+      if (!prompt) return writeJson(response, 400, { error: "Only one plain-text message is supported" })
+      body = prompt
+    } else if (!validPromptBody(body, url.pathname.split("/")[2])) {
+      return writeJson(response, 400, { error: "Prompt session does not match the requested session" })
+    }
+  }
 
-  const sidecarURL = new URL(sidecar.url)
-  const upstreamPath = new URL(request.url ?? "/", sidecarURL)
+  // Forward only the already-validated path/query to the fixed loopback origin.
+  const upstreamPath = new URL(sidecar.url)
+  upstreamPath.pathname = url.pathname
+  upstreamPath.search = url.search
   upstreamPath.searchParams.delete("directory")
+  if (scope.relayOnly) upstreamPath.searchParams.set("directory", scope.directory)
   if (route.kind === "projects") {
     upstreamPath.pathname = "/project/current"
     upstreamPath.search = ""
@@ -468,13 +500,14 @@ async function handleRequest(context: RequestContext) {
   if (request.method === "GET" && url.pathname === "/session") upstreamPath.searchParams.set("scope", "project")
   const headers: Record<string, string> = {
     accept: request.headers.accept ?? "*/*",
-    "x-redcode-directory": scope.directory,
+    ...(!scope.relayOnly && { "x-redcode-directory": scope.directory }),
     "user-agent": "RedCode Mobile Gateway",
   }
   for (const name of ["content-type", "if-none-match", "last-event-id"] as const) {
     const value = request.headers[name]
     if (typeof value === "string") headers[name] = value
   }
+  if (route.kind === "prompt" && scope.relayOnly) headers["content-type"] = "application/json"
   if (body.length) headers["content-length"] = String(body.length)
 
   const controller = new AbortController()
@@ -490,9 +523,9 @@ async function handleRequest(context: RequestContext) {
   const untrack = auth.track(device.id, abortUpstream)
   const upstream = httpRequest(
     {
-      protocol: sidecarURL.protocol,
-      hostname: sidecarURL.hostname,
-      port: sidecarURL.port,
+      protocol: upstreamPath.protocol,
+      hostname: upstreamPath.hostname,
+      port: upstreamPath.port,
       path: `${upstreamPath.pathname}${upstreamPath.search}`,
       method: request.method,
       auth: `${sidecar.username}:${sidecar.password}`,
@@ -537,7 +570,12 @@ async function handleRequest(context: RequestContext) {
           .finally(untrack)
         return
       }
-      if (route.kind === "question" && result.statusCode !== undefined && result.statusCode >= 200 && result.statusCode < 300) {
+      if (
+        route.kind === "question" &&
+        result.statusCode !== undefined &&
+        result.statusCode >= 200 &&
+        result.statusCode < 300
+      ) {
         access.questions.delete(url.pathname.split("/")[2] ?? "")
       }
       result.pipe(response)
@@ -661,6 +699,23 @@ function eventInScope(frame: string, directory: string, access: MobileGatewayAcc
     .join("\n")
   if (!data) return false
   const envelope = parseObject(Buffer.from(data))
+  if (access.selectedSession) {
+    const payload = envelope?.payload
+    if (!isRecord(payload) || !isRecord(payload.properties) || typeof payload.type !== "string") return false
+    const { type, properties } = payload
+    // The sidecar sends transport frames without a workspace; only those two empty
+    // events are safe to share. The V2 reader uses connected for catch-up.
+    if ((type === "server.connected" || type === "server.heartbeat") && Object.keys(properties).length === 0)
+      return envelope?.directory === undefined
+    if (envelope?.directory !== directory || !relayEvents.has(type)) return false
+    const sessionID =
+      type === "message.updated" && isRecord(properties.info)
+        ? properties.info.sessionID
+        : type === "message.part.updated" && isRecord(properties.part)
+          ? properties.part.sessionID
+          : properties.sessionID
+    return sessionID === access.selectedSession
+  }
   if (envelope?.directory !== directory) return false
   if (!isRecord(envelope.payload) || !isRecord(envelope.payload.properties)) return true
 
@@ -671,10 +726,7 @@ function eventInScope(frame: string, directory: string, access: MobileGatewayAcc
   if (type === "question.asked" && typeof sessionID === "string" && typeof properties.id === "string") {
     access.questions.add(properties.id)
   }
-  if (
-    (type === "question.replied" || type === "question.rejected") &&
-    typeof properties.requestID === "string"
-  ) {
+  if ((type === "question.replied" || type === "question.rejected") && typeof properties.requestID === "string") {
     access.questions.delete(properties.requestID)
   }
   return true
@@ -792,7 +844,9 @@ function providerConfigResponse(body: Buffer) {
     const source = ["env", "config", "custom", "api"].includes(String(provider.source)) ? provider.source : "config"
     return [{ id: provider.id, name: provider.name, source, env: [], options: {}, models }]
   })
-  const defaults = Object.fromEntries(Object.entries(payload.default).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+  const defaults = Object.fromEntries(
+    Object.entries(payload.default).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  )
   return JSON.stringify({ providers, default: defaults })
 }
 
@@ -824,9 +878,68 @@ function parseArray(body: Buffer) {
   return value as unknown[]
 }
 
+const relayEvents = new Set([
+  "message.updated",
+  "message.removed",
+  "message.part.updated",
+  "message.part.delta",
+  "message.part.removed",
+  "session.idle",
+  "session.status",
+  "session.error",
+])
+
+function relayRoute(kind: MobileGatewayRoute["kind"], path: string, session: string) {
+  if (kind === "event" || kind === "session-status" || kind === "prompt" || kind === "abort") return true
+  const target = "/session/" + session
+  return (
+    kind === "read" &&
+    (path === target ||
+      path === target + "/changes" ||
+      path === target + "/message" ||
+      path.startsWith(target + "/message/"))
+  )
+}
+
+const relayTools = Object.fromEntries(
+  ["computer_observe", "computer_status", "computer_click", "computer_type", "computer_key", "computer_scroll"].map(
+    (key) => [key, false],
+  ),
+)
+
+function relayPromptBody(body: Buffer, agent?: string) {
+  const payload = parseObject(body)
+  if (
+    !payload ||
+    Object.keys(payload).some((key) => key !== "parts") ||
+    !Array.isArray(payload.parts) ||
+    payload.parts.length !== 1
+  )
+    return
+  const part = payload.parts[0]
+  if (
+    !isRecord(part) ||
+    part.type !== "text" ||
+    typeof part.text !== "string" ||
+    !part.text.trim() ||
+    part.text.length > 16_000 ||
+    Object.keys(part).some((key) => key !== "type" && key !== "text")
+  )
+    return
+  // Never pass client-selected model/role/tools. These deny switches are scoped to
+  // this user turn and cannot acquire or reuse a desktop Computer Use grant.
+  return Buffer.from(
+    JSON.stringify({ parts: [{ type: "text", text: part.text }], ...(agent && { agent }), tools: relayTools }),
+  )
+}
+
 function validPromptBody(body: Buffer, sessionID: string | undefined) {
   const payload = parseObject(body)
-  return !!payload && Array.isArray(payload.parts) && (!Object.hasOwn(payload, "sessionID") || payload.sessionID === sessionID)
+  return (
+    !!payload &&
+    Array.isArray(payload.parts) &&
+    (!Object.hasOwn(payload, "sessionID") || payload.sessionID === sessionID)
+  )
 }
 
 function cookie(header: string | undefined, name: string) {

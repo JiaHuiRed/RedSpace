@@ -37,6 +37,8 @@ export type MobileGatewayStartInfo = {
   pairingCode: string
   pairingExpiresAt: number
   fingerprint: string
+  directory?: string
+  sessionID?: string
 }
 export type MobileGatewayStatus = {
   hosts: MobileGatewayHost[]
@@ -44,6 +46,11 @@ export type MobileGatewayStatus = {
   info: MobileGatewayStartInfo | null
   devices: MobileGatewayDevice[]
 }
+
+export type MobileGatewayBridge = Required<Pick<Platform,
+  "getMobileGatewayStatus" | "startMobileGateway" | "refreshMobileGatewayPairingCode" |
+  "stopMobileGateway" | "revokeMobileGatewayDevice"
+>>
 
 export type LogDirectories = {
   desktop: string

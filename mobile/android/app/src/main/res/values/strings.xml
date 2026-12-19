@@ -1,7 +1,7 @@
 <resources>
   <string name="app_name">RedCode Mobile</string>
   <string name="mobile_pair_title">Pair this device</string>
-  <string name="mobile_pair_description">Start Mobile Companion on the RedCode desktop and scan its pairing QR code. Camera access is requested only when you scan.</string>
+  <string name="mobile_pair_description">Open Settings → LAN relay in RedSpace and scan the pairing QR code. Camera access is requested only when you scan.</string>
   <string name="mobile_scan_qr">Scan pairing QR</string>
   <string name="mobile_scan_prompt">Scan the QR code shown in RedCode desktop settings</string>
   <string name="mobile_manual_pairing">Enter details manually</string>
@@ -18,4 +18,5 @@
   <string name="mobile_forget">Clear saved pairing</string>
   <string name="mobile_desktop_revoked">Gateway stopped or device access was revoked. Pair again to reconnect.</string>
   <string name="mobile_error">Could not connect</string>
+  <string name="mobile_unpaired_island">RedSpace · Not paired</string>
 </resources>

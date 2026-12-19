@@ -1,0 +1,192 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px system-ui,
+    sans-serif;
+  background: #f7f4f0;
+  color: #26212a;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+textarea {
+  font: inherit;
+}
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-shell {
+  height: 100vh;
+  height: var(--relay-height, 100dvh);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.mobile-header {
+  padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 6px
+    max(14px, env(safe-area-inset-left));
+}
+.mobile-island {
+  min-height: 38px;
+  display: flex;
+  width: max-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto 12px;
+  padding: 7px 13px;
+  border-radius: 29px;
+  background: #241c22;
+  color: #fff;
+  font-size: 0.81rem;
+}
+.mobile-island strong {
+  color: #fff;
+}
+.mobile-island-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #80d9ae;
+}
+.mobile-island[data-state="offline"] .mobile-island-dot,
+.mobile-island[data-state="revoked"] .mobile-island-dot {
+  background: #fa9b9b;
+}
+.mobile-island[data-state="generating"] .mobile-island-dot,
+.mobile-island[data-state="waiting"] .mobile-island-dot {
+  background: #ffca77;
+}
+.mobile-island button {
+  background: #493843;
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+  padding: 4px 8px;
+  min-height: 34px;
+}
+.mobile-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mobile-title h1 {
+  margin: 1px 0 5px;
+  font-size: clamp(1.03rem, 5vw, 1.44rem);
+  overflow-wrap: anywhere;
+}
+.mobile-title p {
+  margin: 0;
+  color: #665966;
+  font-size: 0.79rem;
+}
+.mobile-title a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  flex-shrink: 0;
+  color: #775179;
+  font-size: 0.8rem;
+}
+.mobile-thread {
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px max(14px, env(safe-area-inset-right)) 12px max(14px, env(safe-area-inset-left));
+}
+.mobile-message {
+  min-width: 0;
+  width: min(96%, 620px);
+  padding: 12px 14px;
+  border-radius: 14px 14px 14px 3px;
+  background: #fff;
+}
+.mobile-message[data-role="user"] {
+  align-self: end;
+  border-radius: 14px 14px 3px 14px;
+  background: #eadff0;
+  width: fit-content;
+  max-width: 88%;
+}
+.mobile-message span {
+  font-size: 0.72rem;
+  color: #795f7a;
+}
+.mobile-message p {
+  margin: 3px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.52;
+}
+.mobile-note {
+  color: #665966;
+  font-size: 0.78rem;
+  margin: 0 0 6px;
+}
+.mobile-footer {
+  background: #f7f4f0;
+  border-top: 1px solid #e4dbe2;
+  padding: 7px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
+}
+.mobile-footer form {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.mobile-footer textarea {
+  flex: 1;
+  width: 0;
+  min-height: 50px;
+  resize: none;
+  border: 1px solid #d9cdd8;
+  border-radius: 12px;
+  padding: 7px 10px;
+  background: #fff;
+  color: #26212a;
+}
+.mobile-footer button {
+  border: 0;
+  background: #724776;
+  color: #fff;
+  font-weight: 600;
+  border-radius: 12px;
+  min-width: 56px;
+  padding: 0 10px;
+}
+.mobile-footer button[data-action="abort"] {
+  background: #9b4053;
+}
+.mobile-footer button:disabled {
+  opacity: 0.54;
+}
+@media (prefers-color-scheme: dark) {
+  :root,
+  .mobile-footer {
+    background: #1e1820;
+    color: #f4ebf4;
+  }
+  .mobile-message {
+    background: #2b222f;
+  }
+  .mobile-message[data-role="user"] {
+    background: #413147;
+  }
+  .mobile-title p,
+  .mobile-message span,
+  .mobile-note,
+  .mobile-title a {
+    color: #d2bfd7;
+  }
+}

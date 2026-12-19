@@ -1211,7 +1211,7 @@ export const dict = {
   "settings.general.section.display": "显示",
   "settings.general.section.tts": "文字转语音",
 
-  "settings.mobileGateway.title": "移动接力",
+  "settings.mobileGateway.title": "局域网互联",
   "settings.title": "设置",
   "settings.search.placeholder": "搜索设置",
   "titlebar.tabs.all": "全部已开会话",
@@ -1226,8 +1226,7 @@ export const dict = {
   "settings.mobileGateway.hostDescription": "仅绑定回环地址或私人 IPv4 网卡。",
   "settings.mobileGateway.start": "开启移动接力",
   "settings.mobileGateway.stop": "停止接力并撤销所有设备",
-  "settings.mobileGateway.sessionScope":
-    "配对设备可以浏览此工作区中的会话、发送消息和中止运行；权限批准仍需在这台电脑上完成。",
+  "settings.mobileGateway.sessionScope": "手机只能继续这里显示的一个会话，可以看回复、发文字和中止。权限审批留在电脑。",
   "settings.mobileGateway.sessionRequired": "请先打开工作区中的一个会话，再开启移动接力。",
   "settings.mobileGateway.qrTitle": "扫描二维码配对 Android 设备",
   "settings.mobileGateway.qrDescription":
