@@ -61,9 +61,11 @@ import { createWorkspaceHistory } from "./workspace-history"
 import { desktopV1Store, importV1Drafts, webV1Store } from "./v1-draft-import"
 import { CompanionHome } from "./companion-home"
 import { SidecarNotice, type DesktopLifecycle } from "./desktop-lifecycle"
+import { soulRoster } from "./soul-roster"
 import {
   WorkspaceSessions,
   isNewSessionRoute,
+  preloadSessionReader,
   workspaceHref,
   workspaceLink,
   type AttachmentWriter,
@@ -1020,6 +1022,12 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (disposed) return
     setConnection({ status: "ready", client })
     startLoad(client)
+    // Code home will need both even while the project catalog is still loading.
+    // Do not wait for them here: the shell and existing roster/picker own fallback and retry.
+    if (mode() === "code" && !route().sessionID) {
+      void preloadSessionReader().catch(() => undefined)
+      void soulRoster(client).souls.read().catch(() => undefined)
+    }
   }
 
   function connect() {

@@ -26,6 +26,7 @@ import { SessionMenu } from "./session-menu"
 import { ChatCompanionTools } from "./chat-companion-tools"
 import "./workspace-sessions.css"
 const SessionReader = lazy(() => import("./session-reader").then(({ SessionReader: view }) => ({ default: view })))
+export const preloadSessionReader = () => SessionReader.preload()
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
 export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string; sandboxes?: string[] }
