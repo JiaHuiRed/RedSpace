@@ -3,7 +3,8 @@ type Hit = { file: string; line: number; text: string }
 const documentationExtensions =
   /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|json5|yml|yaml|toml|ini|cfg|conf|csv|tsv|xml|svg)$/i
 const testPath =
-  /(?:^|[\\/])(?:__tests__|tests?|specs?|e2e)(?:[\\/]|$)|(?:^|[\\/])[^\\/]*\.(?:test|spec|e2e)\.[^\\/]+$/i
+  /(?:^|[\\/])(?:__tests__|tests?|specs?|e2e)(?:[\\/]|$)|(?:^|[\\/])(?:test_[^\\/]+\.py|[^\\/]+_test\.\w+|[^\\/]*\.(?:test|spec|e2e)\.[^\\/]+)$/i
+const testing = /^(?:tests?|testing|specs?|unittests?|e2e|测试|单测|用例|断言|回归)$/i
 const tierBonus = { source: 4, test: 0, docs: -4 } as const
 
 // Expects a workspace-relative path so ancestor directories of the workspace cannot change a file's tier.
@@ -50,6 +51,24 @@ export function terms(query: string): string[] {
   return [...words.values()].sort((a, b) => Number(identifier(b)) - Number(identifier(a))).slice(0, 12)
 }
 
+// Added only while resolving a query; these hints never enter the model prefix.
+export function concepts(query: string, keywords: string[]) {
+  const dictionary = [
+    ["脱敏", "redact"],
+    ["侧聊", "sideChat"],
+    ["重试", "retry"],
+    ["退避", "backoff"],
+    ["并发", "concurrency"],
+    ["提示词", "prompt"],
+    ["序列化", "serialize"],
+    ["压缩", "compact"],
+  ]
+  return [...new Set([...keywords, ...dictionary.filter(([word]) => query.includes(word)).map(([, id]) => id)])].slice(
+    0,
+    12,
+  )
+}
+
 const declaration =
   /^\s*(?:<script\b[^>]*>\s*)?(?:(?:export|default|declare|abstract|async)\s+)*(?:function(?:\s*\*\s*|\s+)|(?:class|interface|type|enum|namespace|const|let|var|def)\s+)([\p{L}\p{N}_$]+)/u
 const gdDeclaration =
@@ -68,6 +87,25 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
       "u",
     ),
   }))
+  const multilingual = query.length > 1 && words.some((w) => /[a-zA-Z]/.test(w))
+  const wantsTests = words.some((word) => testing.test(word))
+  const identifiers = new Set(words.filter((w) => /[_$]|[a-z][A-Z]/.test(w)).map((w) => w.toLowerCase()))
+  const lines = new Map<string, Map<number, string[]>>()
+  const frequency = new Map<string, Set<string>>()
+  if (multilingual) {
+    for (const hit of hits) {
+      const text = hit.text.toLowerCase()
+      const matched = query.filter((w) => text.includes(w))
+      const rows = lines.get(hit.file) ?? new Map<number, string[]>()
+      rows.set(hit.line, matched)
+      lines.set(hit.file, rows)
+      for (const word of matched) {
+        const seen = frequency.get(word) ?? new Set<string>()
+        seen.add(hit.file)
+        frequency.set(word, seen)
+      }
+    }
+  }
   const scored = hits.flatMap((hit) => {
     const text = hit.text.toLowerCase()
     const matched = query.filter((word) => text.includes(word))
@@ -79,12 +117,43 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
     const comment = /^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text)
     const call = !comment && !name && callers.some((caller) => caller.pattern.test(text))
+    const tier = fileTier(hit.file)
+    let extra = wantsTests && tier === "test" ? 12 : 0
+    if (multilingual) {
+      const nearby = new Set<string>()
+      const rows = lines.get(hit.file)!
+      for (let offset = -contextBefore; offset <= contextAfter; offset++) {
+        for (const word of rows.get(hit.line + offset) ?? []) nearby.add(word)
+      }
+      const pathTokens = new Set(file.split(/[^a-z0-9]+/))
+      for (const word of nearby) {
+        const rare = Math.log2((lines.size + 1) / ((frequency.get(word)?.size ?? 0) + 1))
+        extra += Math.min(4, 1 + rare)
+        if (pathTokens.has(word)) extra += 1.25
+        if (tokens.has(word)) extra += 0.75
+        if (identifiers.has(word) && tokens.has(word)) extra += 17
+      }
+      if (name && matched.some((w) => name.includes(w))) extra += 2
+      if (comment || /^\s*(?:["'`]|(?:\/\/|#|\/\*))/.test(hit.text)) extra -= 2
+    }
+    if (!comment && /\.(?:java|cs|[ch](?:pp|xx)?|cc|hh|go|rs|kt|swift|dart|php)$/i.test(file)) {
+      const method =
+        /(?:\b(?:fn|fun|func|function)\s+(?:\([^()]*\)\s+)?|[\w*?>\]]\s+\*?)([_\p{ID_Start}][\p{ID_Continue}]*)(?:<[^<>()]+>)?\s*\(/gu
+      for (const m of hit.text.slice(0, 1024).matchAll(method)) {
+        if (/^(return|new|throw|if|else)\b/.test(m[0]) || /^(?:if|while|for|switch|catch|return)$/.test(m[1])) continue
+        const id = m[1].toLowerCase()
+        if (multilingual && query.some((w, i) => i > 0 && id.replaceAll("_", "").includes(query[i - 1] + w))) extra += 8
+        if (query.includes(id)) extra += 7
+        else if (multilingual) extra += Math.min(8, matched.filter((w) => id.includes(w)).length * 3)
+      }
+    }
     const score =
+      extra +
       10 * matched.length +
       (matched.some((word) => name?.includes(word)) ? 4 : 0) +
       (matched.some((word) => tokens.has(word)) ? 2 : 0) +
       (matched.some((word) => file.includes(word)) ? 1 : 0) +
-      tierBonus[fileTier(hit.file)] -
+      tierBonus[tier] -
       (comment ? 1 : 0) +
       (call ? 2 : 0)
     return [{ hit, score }]

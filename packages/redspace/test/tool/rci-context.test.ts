@@ -91,3 +91,17 @@ test("GDScript declarations outrank otherwise identical usage hits", () => {
     expect(rank(["find_slot"], hits)[0].file).toBe("z.gd")
   }
 })
+
+test("explicit test intent promotes tests and a compound identifier beats noisy prose", () => {
+  const hits = [
+    { file: "src/store.go", line: 1, text: "func saveRow() {}" },
+    { file: "src/store_test.go", line: 1, text: "saveRow()" },
+  ]
+  expect(rank(["saveRow", "测试"], hits)[0].file).toContain("_test.go")
+  expect(rank(["saveRow"], hits)[0].file).toBe("src/store.go")
+  const cases = [
+    { file: "a.md", line: 2, text: "// Cache the route result now" },
+    { file: "z.ts", line: 4, text: "export function loadCache() {" },
+  ]
+  expect(rank(["loadCache", "cache", "route", "result"], cases)[0].file).toBe("z.ts")
+})

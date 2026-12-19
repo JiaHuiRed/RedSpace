@@ -4,17 +4,21 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
 import { excludes, Scope, workspace } from "./rci-workspace"
-import { contextAfter, contextBefore, rank, terms } from "./rci-context"
+import { concepts, contextAfter, contextBefore, rank, terms } from "./rci-context"
+import { outline } from "./rci-outline"
 import { symbols } from "./rci-symbol"
+import { importHints } from "./rci-imports"
 import * as Tool from "./tool"
 
 const budget = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 512, maximum: 16384 })))
 const contextParams = Schema.Struct({
+  imports: Schema.optional(Schema.Boolean),
   query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
   scope: Scope,
   maxBytes: budget,
 })
 const symbolParams = Schema.Struct({
+  semantic: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   file: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
   scope: Scope,
@@ -126,31 +130,66 @@ const sources = Effect.fnUntraced(function* (
   exact = false,
   scope?: string,
 ) {
-  const { root, alias, scopeFor, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+  const access = yield* workspace(fs, ctx)
+  const { root, alias, scopeFor, getFile, askRead, readSource } = access
   const area = yield* scopeFor(scope)
   let partial = false
   const hits: { file: string; line: number; text: string }[] = []
   if (!file) {
-    const pattern = (exact ? "" : "(?i)") + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
-    yield* ctx.ask({
-      permission: "grep",
-      patterns: [pattern],
-      always: ["*"],
-      metadata: { pattern, path: area.directory },
+    const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const literals = words.map(escape)
+    const pattern = exact
+      ? literals.join("|")
+      : literals
+          .map((w, i) => {
+            // Short Latin terms such as PR must not spend the match budget on every "private".
+            if (/^[a-zA-Z]{1,2}$/.test(words[i])) return `(?i:\\b${w}\\b)|${words[i].toUpperCase()}`
+            return `(?i:${w})`
+          })
+          .join("|")
+    const lookup = Effect.fnUntraced(function* (pattern: string, maxMatches: number, totalBytes: number) {
+      yield* ctx.ask({
+        permission: "grep",
+        patterns: [pattern],
+        always: ["*"],
+        metadata: { pattern, path: area.directory },
+      })
+      return yield* rg.search({
+        cwd: root,
+        pattern,
+        glob: excludes,
+        file: area.paths,
+        signal: ctx.abort,
+        maxMatches,
+        budget: { recordBytes: 128 * 1024, totalBytes },
+      })
     })
-    const found = yield* rg.search({
-      cwd: root,
-      pattern,
-      glob: excludes,
-      file: area.paths,
-      signal: ctx.abort,
-      maxMatches: 3000,
-      budget: { recordBytes: 128 * 1024, totalBytes: 8 * 1024 * 1024 },
-    })
+    const found = yield* lookup(pattern, 3000, 8 * 1024 * 1024)
     partial = !!(found.partial || found.capped || found.oversized || found.byteLimit)
-    for (const hit of found.items) {
-      hits.push({ file: path.normalize(hit.path.text), line: hit.line_number, text: hit.lines.text.trimEnd() })
+    const batches = [found]
+    if (!exact && (found.capped || found.byteLimit)) {
+      // A bounded second query can recover a precise anchor beyond the broad scan's cutoff.
+      const ids = literals.filter((_, i) => /[_$]|[a-z][A-Z]/.test(words[i]))
+      const pairs = literals
+        .slice(1)
+        .flatMap((w, i) => (/^[a-zA-Z0-9]+$/.test(words[i] + words[i + 1]) ? [literals[i] + "_?" + w] : []))
+      const focused = ids.length
+        ? ids.join("|")
+        : pairs.length
+          ? "(?i:" + pairs.join("|") + ")"
+          : literals.map((w) => "\\b" + w + "\\b").join("|")
+      if (focused !== pattern) batches.unshift(yield* lookup(focused, 500, 1024 * 1024))
     }
+    const seen = new Set<string>()
+    for (const batch of batches)
+      for (const hit of batch.items) {
+        if (hits.length === 3000) break
+        const file = path.normalize(hit.path.text)
+        const key = file + "\0" + hit.line_number
+        if (seen.has(key)) continue
+        seen.add(key)
+        hits.push({ file, line: hit.line_number, text: hit.lines.text.trimEnd() })
+      }
   }
   const ranked = rank(words, hits)
   const files = file ? [AppFileSystem.resolveFrom(alias, file)] : [...new Set(ranked.map((hit) => hit.file))]
@@ -173,7 +212,15 @@ const sources = Effect.fnUntraced(function* (
     }
     loaded.set(file ? path.relative(root, target.physical) : key, source)
   }
-  return { ranked, loaded, scope: area.label, partial: partial || files.length > limit }
+  return {
+    access,
+    directory: area.directory,
+    root,
+    ranked,
+    loaded,
+    scope: area.label,
+    partial: partial || files.length > limit,
+  }
 })
 
 export const CodeContextTool = Tool.define(
@@ -182,11 +229,11 @@ export const CodeContextTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description: `Use first for task keywords or unknown entry points: return ranked source excerpts from the live workspace, no index setup needed. maxBytes defaults to ${contextBudget}.`,
+      description: `Rank live source by task keywords. imports=true adds local import hints. Default maxBytes ${contextBudget}.`,
       parameters: contextParams,
       execute: (params: typeof contextParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
-          const words = terms(params.query)
+          const words = concepts(params.query, terms(params.query))
           if (!words.length) throw new Error("Provide source keywords or identifiers")
           const data = yield* sources(fs, rg, ctx, words, undefined, false, params.scope)
           const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
@@ -240,14 +287,46 @@ export const CodeContextTool = Tool.define(
             }
           }
           const maxBytes = params.maxBytes ?? contextBudget
-          const shown = excerpts(selected, seenFiles.size, lines, words, maxBytes)
+          const hints: string[] = []
+          const best = selected[0]
+          if (best && best.line > contextBefore + 1 && maxBytes >= 2048) {
+            const src = data.loaded.get(best.file)!
+            if (src.length <= 128 * 1024) {
+              const items = yield* Effect.promise(() => symbols(best.file, src))
+              const parent = items.findLast(
+                (item) =>
+                  item.start < best.line - contextBefore &&
+                  item.end >= best.line &&
+                  /^(?:function|method|constructor)$/.test(item.kind),
+              )
+              if (parent && parent.name.length <= 80)
+                hints.push(
+                  `${parent.candidate ? "Possible scope" : "Scope"} at first hit: ${JSON.stringify(parent.name)} @${parent.line}`,
+                )
+            }
+          }
+          if (params.imports) {
+            const imports = yield* importHints(data.access, rg, ctx, data.directory, data.loaded)
+            const limit = Math.min(1024, Math.floor(maxBytes / 3))
+            if (imports) {
+              const rows = imports.split("\n")
+              while (rows.length > 1 && Buffer.byteLength(rows.join("\n")) > limit) {
+                rows.pop()
+                partial = true
+              }
+              if (rows.length > 1) hints.push(rows.join("\n"))
+            }
+          }
+          const reserved = hints.reduce((bytes, text) => bytes + Buffer.byteLength(text) + 2, 0)
+          const shown = excerpts(selected, seenFiles.size, lines, words, maxBytes - reserved)
+          if (shown.blocks.length) shown.blocks.push(...hints)
           return result(
             params.query,
             shown.blocks,
             partial || selected.length < windows.size || shown.truncated,
             maxBytes,
             {
-              blocks: shown.blocks.length,
+              blocks: Math.max(0, shown.blocks.length - hints.length),
               files: shown.files,
               scope: data.scope,
             },
@@ -264,35 +343,19 @@ export const CodeSymbolTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Use for definitions or a file outline: find exact declarations and source by name in the live workspace; pass only file for an outline. Prefer this over shell grep for symbols. @line:column marks the name (1-based UTF-16) for code_refs.",
+        "Find definitions by name (or Owner.method), file for outline. Short unique bodies inline. @line:column is 1-based UTF-16. semantic=true adds verified LSP symbols.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
-          const name = params.name?.trim()
+          const parts = params.name?.trim().split(".")
+          const name = parts?.pop()
           if (!name && !params.file) throw new Error("Provide a name or file")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
-          const blocks: string[] = []
-          let partial = data.partial
-          let remaining = params.maxBytes ?? 8192
-          for (const [file, src] of data.loaded) {
-            if (remaining < 0) break
-            ctx.abort.throwIfAborted()
-            const lines = src.split(/\r\n?|\n/)
-            const declarations = yield* Effect.promise(() => symbols(file, src))
-            for (const entry of declarations) {
-              if (name && name !== entry.name) continue
-              const loc = `${file}:${entry.start}-${entry.end}`
-              const label = `${loc} ${entry.candidate ? "candidate " : ""}${entry.kind} ${entry.name} @${entry.line}:${entry.column}`
-              if (entry.end - entry.start >= 100 && name) partial = true
-              const block = name
-                ? `${label}\n${lines.slice(entry.start - 1, Math.min(entry.end, entry.start + 99)).join("\n")}`
-                : label
-              blocks.push(block)
-              remaining -= Buffer.byteLength(block)
-              if (remaining < 0) break
-            }
-          }
-          return result(name || params.file || "Outline", blocks, partial, params.maxBytes, { scope: data.scope })
+          const view = yield* outline(data, ctx, params, name, parts?.join("."))
+          return result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
+            scope: data.scope,
+            matches: view.count,
+          })
         }).pipe(Effect.orDie),
     }
   }),

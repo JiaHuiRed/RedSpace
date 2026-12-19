@@ -1,8 +1,19 @@
 import path from "node:path"
+import { braceLanguage, braced } from "./rci-braces"
 import type { SgNode } from "@ast-grep/napi"
 import { Parser } from "htmlparser2"
 
-type Symbol = { name: string; start: number; end: number; kind: string; line: number; column: number; candidate?: boolean }
+type Symbol = OutlineItem
+export type OutlineItem = {
+  owner?: string
+  name: string
+  start: number
+  end: number
+  kind: string
+  line: number
+  column: number
+  candidate?: boolean
+}
 type Script = "ts" | "tsx" | "js"
 
 const scripts: Record<string, Script | undefined> = {
@@ -24,17 +35,19 @@ export async function symbols(file: string, source: string): Promise<Symbol[]> {
   const text = source.replace(/\r\n?/g, "\n")
   const script = scripts[ext]
   if (script) return scriptSymbols(script, text)
-  if (ext === ".html" || ext === ".htm" || ext === ".xhtml") {
-    const blocks: { text: string; offset: number; column: number }[] = []
+  if ([".html", ".htm", ".xhtml", ".vue", ".svelte"].includes(ext)) {
+    const blocks: { lang: Script; text: string; offset: number; column: number }[] = []
     const newline = /\n/g
     let next = newline.exec(text)
     let offset = 0
     let lineStart = 0
     let start: number | undefined
+    let syntax: Script = "js"
     const parser = new Parser({
       onopentag(name, attrs) {
         if (name !== "script" || Object.hasOwn(attrs, "src")) return
         const type = (attrs.type ?? (attrs.language ? `text/${attrs.language}` : "")).trim().toLowerCase()
+        syntax = attrs.lang === "ts" ? "ts" : attrs.lang === "tsx" ? "tsx" : "js"
         if (!type || scriptType.test(type)) start = parser.endIndex + 1
       },
       onclosetag(name) {
@@ -44,15 +57,18 @@ export async function symbols(file: string, source: string): Promise<Symbol[]> {
           lineStart = next.index + 1
           next = newline.exec(text)
         }
-        blocks.push({ text: text.slice(start, parser.startIndex), offset, column: start - lineStart })
+        blocks.push({ lang: syntax, text: text.slice(start, parser.startIndex), offset, column: start - lineStart })
         start = undefined
       },
     })
     parser.end(text)
-    return (await Promise.all(blocks.map((block) => scriptSymbols("js", block.text, block.offset, block.column)))).flat()
+    return (
+      await Promise.all(blocks.map((block) => scriptSymbols(block.lang, block.text, block.offset, block.column)))
+    ).flat()
   }
   if (ext === ".py" || ext === ".pyi" || ext === ".pyw") return indentedCandidates(text, false)
   if (ext === ".gd") return indentedCandidates(text, true)
+  if (braceLanguage.test(ext)) return braced(ext, text)
   return candidates(ext, text)
 }
 
@@ -159,7 +175,8 @@ async function scriptSymbols(lang: Script, source: string, offset = 0, firstColu
 }
 
 const python = /^(?:async\s+)?(def|class)\s+([_\p{ID_Start}][\p{ID_Continue}]*)(?=\s*(?:[(:]|\[|$))/u
-const gd = /^(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(class_name|class|func|signal|enum|var|const)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
+const gd =
+  /^(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(class_name|class|func|signal|enum|var|const)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
 
 function indentedCandidates(source: string, godot: boolean): Symbol[] {
   // Mask strings/comments and use indentation only to estimate candidate spans.
@@ -207,14 +224,10 @@ function indentedCandidates(source: string, godot: boolean): Symbol[] {
 const patterns: Record<string, RegExp | undefined> = {
   ".ts":
     /^\s*(?:(?:export|default|declare|abstract|async)\s+)*(function|class|interface|enum|type|const|let|var)\s+([$A-Z_a-z][$\w]*)/,
-  ".go": /^\s*(func|type|const|var)\s+(?:\([^)]*\)\s*)?([A-Z_a-z]\w*)/,
-  ".rs":
-    /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+fn))\s+)*(fn|struct|enum|trait|mod|type|const|static)\s+([A-Z_a-z]\w*)/,
-  ".java":
-    /^\s*(?:(?:public|private|protected|static|abstract|final|sealed)\s+)*(class|interface|enum|record)\s+([A-Z_a-z]\w*)/,
-  ".cs":
-    /^\s*(?:(?:public|internal|private|protected|static|abstract|partial|sealed)\s+)*(class|interface|enum|struct|record)\s+([A-Z_a-z]\w*)/,
-  ".rb": /^\s*(def|class|module)\s+([\w:]+[!?=]?)/,
+  ".lua": /^\s*(?:local\s+)?(function)\s+(?:[\w]+[.:])*([_\w]+)/,
+  ".sql":
+    /^\s*create\s+(?:or\s+replace\s+)?(?:temporary\s+|unique\s+)?(table|view|function|procedure|index|trigger|type)\s+(?:if\s+not\s+exists\s+)?(?:[\w"]+\.)?["`\[]?([_\w]+)/i,
+  ".rb": /^\s*(def|class|module)\s+(?:self\.)?([\w:]+[!?=]?)/,
   ".sh": /^\s*(?:(function)\s+)?([A-Z_a-z]\w*)(?=\s*\(\s*\))/,
   ".ps1": /^\s*(function|filter|class|enum)\s+([\w:-]+)/i,
 }

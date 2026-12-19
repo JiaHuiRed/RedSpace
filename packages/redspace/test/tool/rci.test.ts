@@ -274,3 +274,80 @@ it.instance(
     ),
   },
 )
+
+it.instance(
+  "summarizes overloads without unrelated bodies and supports qualified member names",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeSymbolTool).init()
+      const many = yield* tool.execute({ name: "load" }, ctx)
+      expect(many.output).toContain("in Cache")
+      expect(many.output).toContain("in Disk")
+      expect(many.output).toContain("load(int id)")
+      expect(many.output).not.toContain("return 8")
+      const one = yield* tool.execute({ name: "Disk.load" }, ctx)
+      expect(one.output).toContain("return 8")
+      expect(one.output).not.toContain("Cache")
+    }),
+  {
+    files: {
+      "Store.java":
+        "class Cache {\n public int load(int id) { return 3; }\n public int load(String id) { return 4; }\n}\nclass Disk {\n public int load(int id) { return 8; }\n}",
+    },
+  },
+)
+
+it.instance("recovers precise identifiers past capped broad hits, including short acronyms in both orders", () =>
+  Effect.gen(function* () {
+    const tool = yield* (yield* CodeContextTool).init()
+    const { directory } = yield* TestInstance
+    const filler = "const privateValue = 0 // common\n".repeat(3100)
+    const marker = "export function locateReview() { return 'PR' }\n"
+    for (const text of [filler + marker, marker + filler]) {
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "reviews.ts"), text))
+      for (const query of ["PR 评论", "pr 评论", "locateReview common"]) {
+        const result = yield* tool.execute({ query }, ctx)
+        expect(result.output).toContain("function locateReview")
+        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+      }
+    }
+  }),
+)
+
+it.instance(
+  "offers one hop of relative import candidates without ignored files or out-of-scope imports",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const asked: string[] = []
+      const result = yield* tool.execute(
+        { query: "renderView", imports: true, scope: "src" },
+        {
+          ...ctx,
+          ask: (req) =>
+            Effect.sync(() => {
+              asked.push(req.permission)
+            }),
+        },
+      )
+      expect(asked).toContain("glob")
+      expect(result.output).toContain("Local import candidates")
+      expect(result.output).toContain("item.ts")
+      expect(result.output.split("Local import candidates").at(-1)).not.toMatch(/hidden|outside|other|grandchild/)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+      const plain = yield* tool.execute({ query: "renderView" }, ctx)
+      expect(plain.output).not.toContain("Local import")
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "src/hidden.ts\n",
+      "src/view.ts":
+        "import {item} from './item'\nimport './hidden'\nimport '../outside'\nexport function renderView(){return item}\n",
+      "src/item.ts": "import './grandchild'\nexport const item = true",
+      "src/grandchild.ts": "export const value=1",
+      "src/hidden.ts": "export const value=2",
+      "outside.ts": "export const value=3",
+    },
+  },
+)

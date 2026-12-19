@@ -164,7 +164,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       promptOps: input.promptOps,
       goal: input.goal,
       ...(name === "read" && options.context?.programmaticRead === true && { programmaticRead: true }),
-      ...(name === "code_refs" && {
+      ...((name === "code_refs" || name==="code_symbol") && {
         lspDenied: Permission.evaluate("lsp", "*", input.agent.permission, input.session.permission ?? []).action === "deny",
       }),
       ...(name === "run_code"

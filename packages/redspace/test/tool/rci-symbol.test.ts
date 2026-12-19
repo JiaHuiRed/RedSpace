@@ -96,7 +96,7 @@ test("Python candidates follow indentation and ignore comments and quoted declar
 
 test("labels other-language hits as candidates and returns no symbols for plain text", async () => {
   expect(await symbols("server.go", "// func Fake() {}\nfunc (s Server) Run() {}\n")).toEqual([
-    { name: "Run", kind: "function", start: 2, end: 2, line: 2, column: 17, candidate: true },
+    { name: "Run", owner: "Server", kind: "function", start: 2, end: 2, line: 2, column: 17, candidate: true },
   ])
   expect(await symbols("main.rs", "pub(crate) async fn run() {}\n")).toEqual([
     { name: "run", kind: "function", start: 1, end: 1, line: 1, column: 21, candidate: true },
