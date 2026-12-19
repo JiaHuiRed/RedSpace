@@ -1,0 +1,126 @@
+.gui-v2-flight-recorder-body {
+  .flight-views, .flight-runtime, .flight-empty {
+    max-width: 1000px;
+    margin-inline: auto;
+    padding: clamp(12px, 3cqi, 26px);
+  }
+  .flight-views {
+    display: flex;
+    gap: 18px;
+    padding-block: 0;
+    border-bottom: 1px solid var(--rec-line);
+    background: var(--rec-card);
+  }
+  .flight-views button {
+    padding: 11px 2px 9px;
+    color: var(--rec-muted);
+    border: none;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+  }
+  .flight-views button[aria-pressed="true"] {
+    color: var(--rec-steps);
+    border-color: currentColor;
+    font-weight: 600;
+  }
+
+  .flight-runtime {
+    display: grid;
+    gap: 14px;
+    color: var(--rec-muted);
+    b, strong, dd { color: var(--v2-text-text-base); }
+    b, dd { font-weight: 500; }
+    strong { font-weight: 600; font-size: var(--v2-type-ui); }
+    section {
+      min-width: 0;
+      border: 1px solid var(--rec-line);
+      border-radius: var(--v2-radius-card);
+      padding: 14px clamp(12px, 3cqi, 20px);
+      background: var(--rec-card);
+    }
+    .runtime-head, .runtime-heap, .runtime-role {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+    }
+    .runtime-head {
+      margin-bottom: 10px;
+      strong { margin-right: auto; }
+      time { font-size: var(--v2-type-meta); }
+      button { color: var(--v2-text-text-base); }
+      [data-action="flight-tree"] { color: var(--rec-requests); }
+    }
+    .runtime-totals {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr));
+      gap: 12px;
+      margin-bottom: 10px;
+      background: color-mix(in srgb, var(--rec-requests) 7%, var(--rec-card));
+      border-radius: var(--v2-radius-control);
+      padding: 12px;
+      b { display: block; font-size: clamp(16px, 3.8cqi, 24px); font-weight: 600; letter-spacing: -.03em; }
+      > :first-child b { color: var(--rec-requests); }
+    }
+    .runtime-heap, .runtime-role { justify-content: space-between; }
+    .runtime-heap { gap: 3px 12px; }
+    .runtime-note { font-size: var(--v2-type-meta); margin-top: 4px; }
+    .runtime-warn { color: var(--v2-state-fg-warning); }
+    [role="status"] { margin-bottom: 8px; }
+    .runtime-groups {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(max(195px, 43%), 100%), 1fr));
+      column-gap: 24px;
+    }
+    .runtime-group, .runtime-processes {
+      border-top: 1px solid var(--rec-line);
+      margin-top: 13px;
+      padding-top: 12px;
+    }
+    dl {
+      display: grid;
+      gap: 5px;
+      margin: 7px 0 0;
+      > div { display: flex; justify-content: space-between; gap: 12px; }
+      dd { text-align: right; margin: 0; }
+    }
+    .runtime-processes {
+      summary {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, .9fr) minmax(7em, auto);
+        gap: 10px;
+        align-items: center;
+        padding: 6px 2px;
+        border-radius: var(--v2-radius-badge);
+        list-style: none;
+        color: var(--v2-text-text-base);
+      }
+      summary > span:first-child::before {
+        content: "";
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        margin: 0 9px 2px 2px;
+        border-right: 1px solid;
+        border-bottom: 1px solid;
+        transform: rotate(-45deg);
+      }
+      details[open] summary > span:first-child::before { transform: rotate(45deg); }
+      small { color: var(--rec-muted); font-size: inherit; }
+      b { text-align: end; }
+      details .runtime-role { margin: 0 2px 5px 18px; }
+    }
+    .runtime-bar {
+      background: var(--rec-soft);
+      border-radius: var(--v2-radius-badge);
+      overflow: hidden;
+      i { display: block; height: 5px; background: var(--rec-requests); }
+    }
+  }
+}
+
+@container recorder (max-width: 365px) {
+  .gui-v2-flight-recorder-body .flight-runtime .runtime-processes summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .gui-v2-flight-recorder-body .flight-runtime .runtime-bar { display: none; }
+}

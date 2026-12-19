@@ -19,6 +19,8 @@ import {
   type FlightRecorderGlobalRowsInput,
 } from "./flight-recorder-global"
 import type { FlightRecorderTranslate } from "@/components/flight-recorder/flight-recorder-ui"
+import { dict as en } from "@/i18n/en"
+import { dict as zh } from "@/i18n/zh"
 import * as flightRecorderGlobalModule from "./flight-recorder-global"
 
 // 261126 Red FR-04 全局面板的离线覆盖：懒加载一次、双账本独立、时间/会话筛选、
@@ -39,7 +41,7 @@ const templates: Record<string, string> = {
   "flightRecorder.global.stat.hitRate": "Weighted cache hit rate",
   "flightRecorder.global.stat.hitRateDetail": "read {{read}} / input {{input}}",
   "flightRecorder.global.stat.hitSamples": "{{samples}} valid / {{invalid}} invalid / {{incomplete}} incomplete",
-  "flightRecorder.global.stat.ownershipValue": "{{main}} main / {{sub}} sub / {{output}} output",
+  "flightRecorder.global.stat.ownershipValue": "{{main}} main / {{sub}} sub",
   "flightRecorder.global.stat.booked": "booked {{count}}",
   "flightRecorder.global.stat.estimated": "estimated {{count}}",
   "flightRecorder.global.stat.failed": "failed {{count}}",
@@ -92,8 +94,8 @@ const templates: Record<string, string> = {
   "flightRecorder.global.request.retry": "retry request search",
 }
 
-const t: FlightRecorderTranslate = (key, params) =>
-  (templates[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params?.[name] ?? `{{${name}}}`))
+const translate = (dict: Record<string, string>): FlightRecorderTranslate => (key, params) =>
+  (dict[key] ?? key).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params?.[name] ?? `{{${name}}}`))
 
 const usage = (overrides: Partial<FlightRecorderGlobalUsage> = {}): FlightRecorderGlobalUsage => ({
   samples: 1,
@@ -197,6 +199,7 @@ type Harness = {
 }
 
 function mount(options: {
+  inspector?: Record<string, string>
   summary?: FlightRecorderGlobalLoadSummary
   rows?: FlightRecorderGlobalLoadRows
   workspaces?: FlightRecorderGlobalLoadWorkspaces
@@ -216,7 +219,8 @@ function mount(options: {
         projectName="test-project"
         now={() => NOW}
         locale={() => "en-US"}
-        t={t}
+        t={translate(options.inspector ?? templates)}
+        inspectorLabels={options.inspector && { filters: "Filters", metrics: "Metrics", notes: "Notes" }}
         pageSize={options.pageSize}
         maxRows={options.maxRows}
         loadSummary={async (filters) => {
@@ -288,6 +292,79 @@ test("both ledgers render separately with samples, weighted rate, cost currency 
     // 双账本不能混成一张：步骤卡里没有请求失败，请求卡里没有成本。
     expect(stepsCard.textContent).not.toContain("failed 1")
     expect(requestsCard.querySelector('[data-testid="flight-recorder-global-steps-cost"]')).toBeNull()
+  } finally {
+    harness.dispose()
+  }
+})
+
+test("inspector shows reported totals separately from valid hit-rate samples without another query", async () => {
+  for (const dict of [en, zh]) {
+    const harness = mount({
+      inspector: dict,
+      summary: () => summary({
+        steps: steps({
+          samples: 3,
+          usage: usage({
+            samples: 3,
+            input: 12345,
+            output: 234,
+            cacheRead: 11200,
+            cacheWrite: 45,
+            cacheMiss: 1100,
+            cache: { input: 100, read: 90, samples: 1, excluded: { invalid: 0, incomplete: 2 } },
+          }),
+        }),
+      }),
+    })
+    try {
+      await flush()
+      const billing = harness.container.querySelector<HTMLDetailsElement>('[data-ledger="steps"] .recorder-metrics')!
+      const actual = harness.container.querySelector<HTMLDetailsElement>('[data-ledger="requests"] .recorder-metrics')!
+      expect(billing.hasAttribute("open")).toBe(false)
+      expect(actual.hasAttribute("open")).toBe(false)
+      billing.open = true
+      actual.open = true
+      await flush()
+      const values = (el: Element) => Array.from(el.querySelectorAll("dl dd"), (field) => field.textContent)
+      expect(values(billing)).toEqual(["12,345", "234", "11,200", "45", "1,100"])
+      expect(values(actual)).toEqual(["200", "10", "40", "0", "160"])
+      expect(billing.textContent).toContain(dict["context.flightRecorder.field.cacheMiss.steps"])
+      expect(actual.textContent).toContain(dict["context.flightRecorder.field.cacheMiss"])
+      expect(billing.textContent).toContain(
+        translate(dict)("flightRecorder.global.stat.hitRateDetail", { read: 90, input: 100 }),
+      )
+      for (const key of ["completed", "durationSamples"]) {
+        const text = translate(dict)(`flightRecorder.global.stat.${key}`, { count: 1 })
+        expect(actual.textContent).toContain(text)
+        expect(billing.textContent).not.toContain(text)
+      }
+      expect(harness.summaryCalls).toHaveLength(1)
+      expect(harness.rowCalls).toHaveLength(1)
+    } finally {
+      harness.dispose()
+    }
+  }
+})
+
+test("empty usage has no token totals and missing durations do not hide observed first events", async () => {
+  const harness = mount({
+    inspector: en,
+    summary: () => summary({
+      steps: steps({
+        samples: 0,
+        usage: usage({ samples: 0, cache: { samples: 0, input: 0, read: 0, excluded: { invalid: 0, incomplete: 0 } } }),
+      }),
+      requests: requests({ latency: { samples: 0, durationMs: {}, firstEventMs: { p50: 150 } } }),
+    }),
+  })
+  try {
+    await flush()
+    const fields = harness.container.querySelectorAll('[data-ledger="steps"] .recorder-metrics dl dd')
+    expect(Array.from(fields, (field) => field.textContent)).toEqual(["—", "—", "—", "—", "—"])
+    expect(harness.container.querySelector('[data-ledger="steps"]')?.textContent).toContain("Σ read — / Σ input —")
+    const text = harness.container.querySelector('[data-ledger="requests"] .recorder-metrics')?.textContent
+    expect(text).toContain("Valid duration samples —")
+    expect(text).toContain("First event p50 150 ms")
   } finally {
     harness.dispose()
   }

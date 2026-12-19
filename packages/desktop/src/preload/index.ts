@@ -27,8 +27,8 @@ ipcRenderer.on("save-context-image", () => {
 })
 
 // The server selection is fixed at document creation. Changing servers reloads the workbench.
-function localComputerUse() {
-  if (!process.argv.includes("--redspace-computer-use") || !process.isMainFrame) return false
+function localWorkbench() {
+  if (!process.isMainFrame) return false
   try {
     const server = window.localStorage.getItem("RedCode.gui-v2.server-key")
     return !server || server === "desktop:local" || server === "sidecar"
@@ -37,9 +37,11 @@ function localComputerUse() {
   }
 }
 
+const local = localWorkbench()
 const api: ElectronAPI = {
   initialLocale: preloadLocale(process.argv),
-  computerUse: localComputerUse() ? {
+  getRuntimeSnapshot: local ? (mode) => ipcRenderer.invoke("get-runtime-snapshot", mode) : undefined,
+  computerUse: local && process.argv.includes("--redspace-computer-use") ? {
     command: (command) => ipcRenderer.invoke("computer:command", command),
     subscribe: (listener) => {
       let pulse: ReturnType<typeof setInterval> | undefined

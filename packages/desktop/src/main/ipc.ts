@@ -12,6 +12,7 @@ import type { WeixinChatBridge, WeixinChatTarget } from "@redcode-ai/app/weixin-
 import type { DesktopPetSnapshot } from "@redcode-ai/ui/desktop-pet"
 
 import type {
+  DesktopRuntimeSnapshot,
   InitStep,
   FatalRendererError,
   ServerReadyData,
@@ -42,6 +43,7 @@ import {
 } from "./windows"
 import { openPathChecked } from "./path-actions"
 import { windowDisplayState } from "./window-display-state"
+import { sampleForWorkbench } from "./runtime-snapshot"
 
 const pickerFilters = (ext?: string[], name?: string) => {
   if (!ext || ext.length === 0) return undefined
@@ -57,6 +59,7 @@ type Deps = {
   killSidecar: () => Promise<void> | void
   restartSidecar: () => Promise<void> | void
   getSidecarState: () => SidecarState
+  getRuntimeSnapshot: (mode: DesktopRuntimeSnapshot["scope"]) => Promise<DesktopRuntimeSnapshot>
   awaitInitialization: (sendStep: (step: InitStep) => void) => Promise<ServerReadyData>
   getWindowConfig: () => Promise<WindowConfig> | WindowConfig
   consumeInitialDeepLinks: () => Promise<string[]> | string[]
@@ -128,12 +131,20 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   // Only the main workbench document that initialized the built-in server may control it.
-  const initialized = new WeakSet<Electron.WebContents>()
-  const isWorkbench = (event: IpcMainEvent | IpcMainInvokeEvent) => {
-    if (!computerSupported || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+  const initialized = new WeakMap<Electron.WebContents, { ready: boolean }>()
+  const isLocalWorkbench = (event: IpcMainEvent | IpcMainInvokeEvent) => {
+    if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
     const source = BrowserWindow.fromWebContents(event.sender)
     return !!source && getMainWindows().includes(source) && localComputerPage(event.senderFrame.url)
   }
+  const isWorkbench = (event: IpcMainEvent | IpcMainInvokeEvent) => computerSupported && isLocalWorkbench(event)
+  ipcMain.handle("get-runtime-snapshot", (event, mode: unknown) =>
+    sampleForWorkbench(
+      mode,
+      () => (isLocalWorkbench(event) ? initialized.get(event.sender) : undefined),
+      deps.getRuntimeSnapshot,
+    ),
+  )
   ipcMain.handle("computer:command", async (event, command: ComputerCommand) => {
     if (!isWorkbench(event) || !initialized.has(event.sender)) {
       return { state: { phase: "off" }, error: "电脑操作仅支持本地 Code 会话" }
@@ -169,11 +180,12 @@ export function registerIpcHandlers(deps: Deps) {
   // 261205 Red GUI V2 审计 F13：renderer 晚挂载/刷新时没有历史事件可听，先读 supervisor
   // 现有事实；之后的恢复由 sidecar-state 广播续接。V1 不调用这条，行为不变。
   ipcMain.handle("get-sidecar-state", () => deps.getSidecarState())
-  ipcMain.handle("await-initialization", (event: IpcMainInvokeEvent) => {
+  ipcMain.handle("await-initialization", async (event: IpcMainInvokeEvent) => {
     const send = (step: InitStep) => event.sender.send("init-step", step)
     const client = event.sender
-    if (isWorkbench(event) && !initialized.has(client)) {
-      initialized.add(client)
+    const local = isLocalWorkbench(event)
+    if (local && !initialized.has(client)) {
+      initialized.set(client, { ready: false })
       const reset = () => {
         initialized.delete(client)
         client.off("did-start-navigation", navigate)
@@ -188,7 +200,10 @@ export function registerIpcHandlers(deps: Deps) {
       client.once("render-process-gone", reset)
       client.once("destroyed", reset)
     }
-    return deps.awaitInitialization(send)
+    const document = local ? initialized.get(client) : undefined
+    const ready = await deps.awaitInitialization(send)
+    if (document) document.ready = true
+    return ready
   })
   ipcMain.handle("get-window-config", () => deps.getWindowConfig())
   ipcMain.handle("consume-initial-deep-links", () => deps.consumeInitialDeepLinks())
@@ -245,10 +260,7 @@ export function registerIpcHandlers(deps: Deps) {
   ipcMain.handle("weixin-chat:pin", (event, id: string, code: string) => chatWindow(event).pin(id, code))
   ipcMain.handle("weixin-chat:stop", (event, id: string) => chatWindow(event).stop(id))
   function assertLanWindow(event: IpcMainInvokeEvent) {
-    const source = BrowserWindow.fromWebContents(event.sender)
-    if (!source || !getMainWindows().includes(source) || event.senderFrame !== event.sender.mainFrame ||
-        !localComputerPage(event.senderFrame?.url ?? ""))
-      throw new Error("LAN relay is only available in the local desktop workbench")
+    if (!isLocalWorkbench(event)) throw new Error("LAN relay is only available in the local desktop workbench")
   }
   ipcMain.handle("get-mobile-gateway-status", (event) => {
     assertLanWindow(event)

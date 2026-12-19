@@ -1,4 +1,5 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { DesktopSampler } from "./flight-runtime"
 import { Icon } from "@redcode-ai/ui/icon"
 import { ResizeHandle } from "@redcode-ai/ui/resize-handle"
 import {
@@ -89,6 +90,7 @@ const labels = {
 
 export function WorkspaceSplit(props: {
   children: JSX.Element
+  desktopSampler?: DesktopSampler
   client?: OpencodeClient
   serverKey: string
   directory?: string
@@ -465,6 +467,7 @@ export function WorkspaceSplit(props: {
               </Show>
               <Show when={activeFlight()}>
                 <FlightRecorderPane
+                  desktopSampler={props.desktopSampler}
                   client={props.client!}
                   directory={props.directory ?? ""}
                   onOpenSession={(directory, sessionID) => {
