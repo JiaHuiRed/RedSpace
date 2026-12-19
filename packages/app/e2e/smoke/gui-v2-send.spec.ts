@@ -400,13 +400,18 @@ test("a queued message waits above the editor and can be edited or withdrawn", a
   )
   await page.setViewportSize({ width: 1280, height: 760 })
   await page.goto(`/v2.html#code/${fixture.project.id}/${session.id}`)
-  const items = page.locator('[data-slot="queue-item"]')
+  const composer = page.locator(".session-reader-composer")
+  const queue = composer.locator('[data-slot="queue"]')
+  const draft = composer.getByRole("textbox", { name: "Message draft" })
+  const items = queue.locator('[data-slot="queue-item"]')
   await expect(page.locator('[data-component="session-reader"]')).toHaveAttribute("data-state", "ready")
   await expect(items).toHaveCount(2)
   // 队列条贴在输入框上方、输入区之内；预览取正文第一行。
-  await expect(page.locator('.session-reader-composer > [data-slot="queue"] + textarea[data-slot="draft"]')).toHaveCount(
-    1,
-  )
+  await expect(queue).toBeVisible()
+  await expect(draft).toBeVisible()
+  const [queueBox, draftBox] = await Promise.all([queue.boundingBox(), draft.boundingBox()])
+  if (!queueBox || !draftBox) throw Error("Queue or message draft has no geometry")
+  expect(queueBox.y + queueBox.height).toBeLessThanOrEqual(draftBox.y)
   await expect(items.nth(0).locator(".session-reader-queue-state")).toHaveText("After this turn")
   await expect(items.nth(0).locator('[data-slot="queue-text"]')).toHaveText("Summarise the uncommitted changes")
   await expect(items.nth(1).locator(".session-reader-queue-state")).toHaveText("At the next step")
@@ -469,7 +474,6 @@ test("a queued message waits above the editor and can be edited or withdrawn", a
   // 焦点原本在被撤回的那条里：交给队列里的下一条，不丢到页面上。
   await expect(items.nth(0).locator('[data-action="queue-edit"]')).toBeFocused()
   await expect(page.locator('[data-action="queue-send"]')).toHaveCount(0)
-  const draft = page.getByRole("textbox", { name: "Message draft" })
   await draft.fill("Keep my new draft")
   await items.nth(0).locator('[data-action="queue-withdraw"]').click()
   await expect(items).toHaveCount(0)
