@@ -1,16 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import type { FlightRecorderRow } from "@redcode-ai/sdk/v2/client"
 import { trackPageErrors } from "../utils/errors"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { json, mockRedCodeServer } from "../utils/mock-server"
+import { summary } from "./flight-recorder.fixture"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
-// V1 已退役：openSession() 走 `/v1` 与 `home-project-row`，该入口和组件已删除。
-// 待按 V2 的 `#code/<projectID>/<sessionID>` 与 V2 选择器重写后，再删掉这行跳过。
-test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
-
-// 261126 Red Flight Recorder 浏览器验收：现有 Context 入口懒加载、steps/requests
-// 切换、32.1% 低点详情的前缀证据、旧账翻页。全部走离线 mock，不碰真实库或模型。
+// V2 把会话记录仪并入项目侧栏。按会话筛选后切换来源、定位低点、翻页，
+// 每次都核对实际请求的会话 ID，防止旧步骤或其他会话被混入。
 
 const stepPage1: FlightRecorderRow[] = [
   {
@@ -129,111 +125,119 @@ const requestRows: FlightRecorderRow[] = [
   },
 ]
 
-type RecorderCall = { sessionID: string; source: string; before?: string }
-
-async function configureSmokePage(page: Page, directory: string) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "settings.v3",
-      JSON.stringify({
-        general: {
-          editToolPartsExpanded: true,
-          shellToolPartsExpanded: true,
-          showReasoningSummaries: true,
-          showSessionProgressBar: true,
-        },
-      }),
-    )
-  })
-  await page.addInitScript((directory) => {
-    localStorage.setItem(
-      "RedCode.global.dat:server",
-      JSON.stringify({
-        projects: { local: [{ worktree: directory, expanded: true }] },
-        lastProject: { local: directory },
-      }),
-    )
-  }, directory)
-}
+type RecorderCall = { sessionID: string | null; source: string | null; before: string | null }
 
 async function openSession(page: Page) {
-  await page.goto("/v1")
-  await page
-    .locator('[data-component="home-project-row"]')
-    .filter({ hasText: new RegExp(fixture.project.name, "i") })
-    .click()
-  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
-  await page.locator('[data-system-tab="context"]').click()
-  await expect(page.getByTestId("flight-recorder-toggle")).toBeVisible()
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await expect(page.locator('main [data-slot="context-panel"]')).toBeVisible()
+}
+
+async function filterSession(page: Page) {
+  const filters = page.locator(".recorder-filters > summary")
+  await filters.click()
+  await page.getByTestId("flight-recorder-global-session-input").fill(fixture.sourceID)
+  await page.getByTestId("flight-recorder-global-session-apply").click()
+  await filters.click()
 }
 
 test.describe("smoke: flight recorder", () => {
   test.setTimeout(120_000)
 
-  test("context entry stays lazy, both sources load, low point reveals prefix, history pages", async ({ page }) => {
+  test("session-filtered ledgers load on demand, reveal the request prefix at the low point and page earlier steps", async ({
+    page,
+  }) => {
     const errors = trackPageErrors(page)
     const calls: RecorderCall[] = []
+    const summaries: (string | null)[] = []
+    const sessionID = fixture.sourceID
     await mockRedCodeServer(page, {
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
+      ...fixture,
       pageMessages,
-      flightRecorder: (sessionID, source, before) => {
-        calls.push({ sessionID, source, before })
-        if (source === "requests") return { items: requestRows }
-        if (!before) return { items: stepPage1, next: "steps-cursor-2" }
-        if (before === "steps-cursor-2") return { items: stepPage2 }
-        return { items: [] }
+      flightRecorderSummary: (query) => {
+        summaries.push(query.get("sessionID"))
+        return { ...summary, retention: undefined }
+      },
+      flightRecorderRows: (query) => {
+        const selected = query.get("sessionID")
+        const source = query.get("source")
+        const before = query.get("before")
+        calls.push({ sessionID: selected, source, before })
+        if (!selected) return { items: [], scanned: 0, truncated: false }
+        const rows = source === "requests" ? requestRows : before ? stepPage2 : stepPage1
+        return {
+          items: rows.map((row) => ({ ...row, sessionID, sub: false })),
+          scanned: rows.length,
+          truncated: false,
+          next: source === "steps" && !before ? "steps-cursor-2" : undefined,
+        }
       },
     })
-    await configureSmokePage(page, fixture.directory)
     await openSession(page)
+    await page
+      .locator('[data-slot="context-panel"] summary')
+      .filter({ has: page.locator('[data-slot="cumulative-total"]') })
+      .click()
+    expect(summaries).toEqual([])
+    expect(calls).toEqual([])
 
-    // 入口默认折叠：Context tab 已打开并渲染入口，但不能发 flight-recorder 请求。
-    await page.waitForTimeout(500)
-    expect(calls).toHaveLength(0)
+    await page.locator('[data-action="rail-flight"]').click()
+    await expect(page.getByTestId("flight-recorder-global-rows-empty")).toBeVisible()
+    expect(calls).toEqual([{ sessionID: null, source: "steps", before: null }])
+    await filterSession(page)
+    const row = page.getByTestId("flight-recorder-global-row")
+    await expect(row).toHaveCount(stepPage1.length)
+    expect(summaries).toEqual([null, sessionID])
+    expect(calls.at(-1)).toEqual({ sessionID, source: "steps", before: null })
 
-    await page.getByTestId("flight-recorder-toggle").click()
-    const panel = page.getByTestId("flight-recorder-panel")
-    await expect(panel).toBeVisible()
-    await expect(page.getByTestId("flight-recorder-row")).toHaveCount(stepPage1.length)
-    expect(calls).toEqual([{ sessionID: fixture.sourceID, source: "steps", before: undefined }])
+    await page.getByTestId("flight-recorder-global-source-requests").click()
+    await expect(row).toHaveCount(requestRows.length)
+    expect(calls.at(-1)).toEqual({ sessionID, source: "requests", before: null })
+    await expect(page.getByTestId("flight-recorder-global-rows-scope")).toContainText("Loaded 3 rows")
+    const notes = page.locator("details.recorder-notes > summary")
+    await notes.click()
+    await expect(page.getByTestId("flight-recorder-global-window")).toContainText("does not assume a fixed limit")
+    await notes.click()
+    await expect(page.getByTestId("flight-recorder-global-rows-end")).toContainText(
+      "whether earlier records were evicted is unknown",
+    )
+    const low = page.getByTestId("flight-recorder-global-lowest")
+    await expect(low).toContainText("32.1%")
+    await low.click()
+    const detail = page.locator('[data-testid="flight-recorder-global-detail"][data-detail-id="req-low"]')
+    await expect(detail).toBeInViewport()
+    await expect(detail).toContainText(sessionID)
+    await expect(detail).toContainText("msg_req_low")
+    const prefix = detail.getByTestId("flight-recorder-prefix")
+    await expect(prefix).toBeVisible()
+    for (const value of ["System: baseline", "Tools: append", "History: rewind"])
+      await expect(prefix).toContainText(value)
+    await expect(detail.getByText("new compaction observed", { exact: true })).toBeVisible()
 
-    // 新来源：实际请求。低点 32.1%，点击后详情和前缀证据必须滚进视口。
-    await page.getByTestId("flight-recorder-source-requests").click()
-    await expect(page.getByTestId("flight-recorder-row")).toHaveCount(requestRows.length)
-    expect(calls.at(-1)).toEqual({ sessionID: fixture.sourceID, source: "requests", before: undefined })
-    await expect(page.getByTestId("flight-recorder-note")).toContainText("does not assume a fixed limit")
-    await expect(page.getByTestId("flight-recorder-scope")).toContainText("Loaded 3 records")
-    await expect(page.getByTestId("flight-recorder-end")).toContainText("whether earlier records were evicted is unknown")
-    const lowPoint = page.getByTestId("flight-recorder-low-point")
-    await expect(lowPoint).toContainText("32.1%")
-    await lowPoint.click()
-    const lowDetail = page.locator('[data-testid="flight-recorder-detail"][data-detail-id="req-low"]')
-    await expect(lowDetail).toBeVisible()
-    await expect(lowDetail).toBeInViewport()
-    await expect(lowDetail).toContainText("msg_req_low")
-    await expect(page.getByTestId("flight-recorder-prefix")).toBeVisible()
-
-    // 旧来源：账单步骤。切回后首次请求重置分页，手动加载下一页。
-    await page.getByTestId("flight-recorder-source-steps").click()
-    await expect(page.getByTestId("flight-recorder-row")).toHaveCount(stepPage1.length)
-    const beforeLoadMore = calls.length
-    await page.getByTestId("flight-recorder-load-more").click()
-    await expect.poll(() => calls.length).toBe(beforeLoadMore + 1)
-    expect(calls.at(-1)).toEqual({
-      sessionID: fixture.sourceID,
-      source: "steps",
-      before: "steps-cursor-2",
-    })
-    await expect(page.locator('[data-row-id="step-3"]')).toBeVisible()
-    await expect(page.getByTestId("flight-recorder-row")).toHaveCount(stepPage1.length + stepPage2.length)
-
+    await page.getByTestId("flight-recorder-global-source-steps").click()
+    await expect(row).toHaveCount(stepPage1.length)
+    await expect(detail).toHaveCount(0)
+    await page.getByTestId("flight-recorder-global-load-more").click()
+    await expect(row).toHaveCount(stepPage1.length + stepPage2.length)
+    expect(await row.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")))).toEqual([
+      "step-1",
+      "step-2",
+      "step-3",
+      "step-4",
+    ])
+    expect(calls.slice(1)).toEqual([
+      { sessionID, source: "steps", before: null },
+      { sessionID, source: "requests", before: null },
+      { sessionID, source: "steps", before: null },
+      { sessionID, source: "steps", before: "steps-cursor-2" },
+    ])
+    await expect(page.getByTestId("flight-recorder-global-rows-end")).toBeVisible()
     expect(errors).toEqual([])
   })
 
-  test("Chinese sidebar shows the session totals and distinguishes both recorder entries", async ({ page }) => {
+  test("Chinese context shows session and child totals and the recorder distinguishes project and session scopes", async ({
+    page,
+  }) => {
     const parent = {
       ...fixture.sessions[0]!,
       tokens: { input: 400, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -245,40 +249,50 @@ test.describe("smoke: flight recorder", () => {
       tokens: { input: 80, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
     }
     await mockRedCodeServer(page, {
+      ...fixture,
       sessions: [parent, ...fixture.sessions.slice(1)],
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
       pageMessages,
+      flightRecorderRows: (query) => {
+        const items = [parent, child]
+          .filter(({ id }) => !query.has("sessionID") || id === query.get("sessionID"))
+          .map(({ id }, i) => ({ ...stepPage1[i], sessionID: id, sub: id === child.id }))
+        return { items, scanned: items.length, truncated: false }
+      },
     })
     await page.route(
       (url) => url.pathname === `/session/${parent.id}/children`,
-      (route) => route.fulfill({ json: [child] }),
+      (route) => json(route, [child]),
     )
-    await configureSmokePage(page, fixture.directory)
     await page.addInitScript(() => {
       localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
     })
     await openSession(page)
+    const totals = page
+      .locator('[data-slot="context-panel"] details')
+      .filter({ has: page.locator('[data-slot="cumulative-total"]') })
+    await expect(totals.locator("summary")).toContainText("累计用量")
+    await expect(totals.locator('[data-slot="cumulative-total"]')).toContainText("600")
+    await totals.locator("summary").click()
+    for (const [label, value] of [
+      ["本会话", "500"],
+      ["子代理", "100"],
+    ] as const)
+      await expect(totals.getByText(label, { exact: true }).locator("..")).toContainText(value)
 
-    const totals = page.locator('[aria-controls="session-context-context-details"]')
-    await expect(totals).toContainText("600")
-    if ((await totals.getAttribute("aria-expanded")) === "false") await totals.click()
-    const details = page.locator("#session-context-context-details")
-    for (const [label, value] of [["总 token", "600"], ["本会话用量", "500"], ["子代理用量", "100"]] as const) {
-      await expect(details.getByText(label, { exact: true }).locator("..")).toContainText(value)
-    }
-
-    const sessionToggle = page.getByTestId("flight-recorder-toggle")
-    await expect(sessionToggle).toHaveAccessibleName(/飞行记录仪\s*展开/)
-    await expect(sessionToggle).toHaveAttribute("aria-expanded", "false")
-    await page.getByRole("button", { name: "打开项目飞行记录仪", exact: true }).click()
-    const dialog = page.getByRole("dialog", { name: "飞行记录仪", exact: true })
-    await expect(dialog.getByTestId("flight-recorder-global-scope")).toContainText(fixture.project.name)
-    await page.keyboard.press("Escape")
-    await expect(dialog).toBeHidden()
-    await expect(sessionToggle).toHaveAttribute("aria-expanded", "false")
-    await sessionToggle.click()
-    await expect(page.getByTestId("flight-recorder-panel")).toBeVisible()
+    const entry = page.locator('[data-action="rail-flight"]')
+    await expect(entry).toHaveAccessibleName("飞行记录仪")
+    await entry.click()
+    const scope = page.getByTestId("flight-recorder-global-scope")
+    const rows = page.getByTestId("flight-recorder-global-row")
+    await expect(scope).toContainText(fixture.directory)
+    await expect(rows).toHaveCount(2)
+    await filterSession(page)
+    await expect(scope).toContainText(/会话 .*source/)
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toHaveAttribute("data-row-id", "step-1")
+    await page.locator('[data-action="close-side-pane"]').click()
+    await expect(scope).toHaveCount(0)
+    await page.getByRole("button", { name: "打开会话胶囊" }).click()
+    await expect(totals.locator('[data-slot="cumulative-total"]')).toContainText("600")
   })
 })
