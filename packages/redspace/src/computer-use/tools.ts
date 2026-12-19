@@ -197,9 +197,16 @@ export function computerTools(
               ),
             catch: (error) => error,
           }).pipe(
-            Effect.tapError((error) =>
-              error instanceof OperationError ? ctx.metadata({ metadata: { computer: error.record } }) : Effect.void,
-            ),
+            Effect.tapError((error) => {
+              if (!(error instanceof OperationError)) return Effect.void
+              const computer = error.record
+              if (
+                computer.dispatch === "not_sent" &&
+                (computer.outcome === "blocked" || computer.outcome === "cancelled")
+              )
+                ctx.checkpoint?.denied()
+              return ctx.metadata({ metadata: { computer } })
+            }),
             Effect.orDie,
           )
           return {

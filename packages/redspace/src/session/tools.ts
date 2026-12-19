@@ -128,7 +128,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   using _ = log.time("resolveTools")
   const tools: Record<string, AITool> = {}
   const records = new WeakMap<object, Recovery.Call>()
-  const builtins = new WeakMap<object, "read" | "write">()
+  const builtins = new WeakMap<object, Tool.BuiltinExecution>()
   const run = yield* EffectBridge.make()
   const plugin = yield* Plugin.Service
   const permission = yield* Permission.Service
@@ -812,11 +812,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const execute = item.execute
     if (!execute || (!input.processor.guardToolCall && !input.batch)) continue
     const guard = input.processor.guardToolCall
-    const kind = builtins.get(item)
+    const execution = builtins.get(item)
     const wrapped = async (args: unknown, original: ToolExecutionOptions<Record<string, unknown>>) => {
       const batch = nestedBatches.get(original) ?? input.batch
       const options = batch ? { ...original } : original
-      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, kind)
+      const call = input.recovery && Recovery.plan(input.recovery, input.processor.message.id, name, execution?.kind)
       const dispatch = async (signal?: AbortSignal) => {
         if (batch) options.abortSignal = signal
         const children = batch && name === "run_code" ? new ToolBatch(batch.limit) : undefined
@@ -842,7 +842,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       // A cancelled waiter stays planned in the recovery journal. No side effect was dispatched.
       return batch ? batch.run(wrapped, options, args, dispatch) : dispatch(options.abortSignal)
     }
-    input.batch?.bind(wrapped, kind === "read")
+    input.batch?.bind(wrapped, execution?.kind === "read" && execution.parallel)
     tools[name] = { ...item, execute: wrapped }
   }
   return tools

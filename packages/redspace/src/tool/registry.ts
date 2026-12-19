@@ -146,7 +146,7 @@ type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
 
 type State = {
-  execution: WeakMap<object, "read" | "write">
+  execution: WeakMap<object, Tool.BuiltinExecution>
   custom: Tool.Def[]
   builtin: Tool.Def[]
   task: TaskDef
@@ -471,8 +471,15 @@ export const layer = Layer.effect(
 
         return {
           custom,
-          execution: new WeakMap<object, "read" | "write">([
-            [tool.read, "read"], [tool.grep, "read"], [tool.glob, "read"], [tool.write, "write"],
+          execution: new WeakMap<object, Tool.BuiltinExecution>([
+            [tool.read, { kind: "read", parallel: true }],
+            [tool.grep, { kind: "read", parallel: true }],
+            [tool.glob, { kind: "read", parallel: true }],
+            [tool.code_context, { kind: "read", parallel: false }],
+            [tool.code_symbol, { kind: "read", parallel: false }],
+            [tool.code_refs, { kind: "read", parallel: false }],
+            [tool.write, { kind: "write" }],
+            [tool.edit, { kind: "write" }],
           ]),
           builtin: [
             tool.invalid,

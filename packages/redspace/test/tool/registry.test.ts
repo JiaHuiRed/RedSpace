@@ -280,7 +280,7 @@ describe("tool.registry", () => {
         if (!agent) throw new Error(`missing agent ${name}`)
         const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent })
         for (const id of ["code_context", "code_symbol", "code_refs"]) {
-          expect(tools.map((tool) => tool.id)).toContain(id)
+          expect(tools.find((tool) => tool.id === id)?.builtinExecution).toEqual({ kind: "read", parallel: false })
           if (name === "explore" || name === "execute") {
             expect(capabilityDeniedForSet(profileCapabilitySet(name), id)).toBeUndefined()
           }

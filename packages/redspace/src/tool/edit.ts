@@ -5,7 +5,7 @@
 
 import * as path from "path"
 import { Effect, Schema } from "effect"
-import { fileVersion, verifyFile, withFileLock } from "./file-lock"
+import { fileVersion, withFileLock, writeLockedFile } from "./file-lock"
 export { fileLockCount } from "./file-lock"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
@@ -158,12 +158,13 @@ export const EditTool = Tool.define(
                   if (bloat)
                     return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
                 }
-                yield* verifyFile(afs, filePath, version, existed ? source : undefined, ctx.abort)
-                yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
-                if (yield* format.file(filePath)) {
-                  contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
-                }
-                yield* FileTime.record(ctx.sessionID, filePath)
+                contentNew = yield* writeLockedFile(afs, format, ctx, {
+                  file: filePath,
+                  version,
+                  source: existed ? source : undefined,
+                  text: contentNew,
+                  bom: desiredBom,
+                })
                 yield* bus.publish(File.Event.Edited, { file: filePath })
                 yield* bus.publish(FileWatcher.Event.Updated, {
                   file: filePath,
@@ -256,12 +257,13 @@ export const EditTool = Tool.define(
                 if (bloat)
                   return yield* Effect.fail(new Error(`拒绝写入 ${filePath}：${bloat}。这是行尾转换 bug，请报告。`))
               }
-              yield* verifyFile(afs, filePath, version, source, ctx.abort)
-              yield* afs.writeWithDirs(filePath, Bom.join(contentNew, desiredBom))
-              if (yield* format.file(filePath)) {
-                contentNew = yield* Bom.syncFile(afs, filePath, desiredBom)
-              }
-              yield* FileTime.record(ctx.sessionID, filePath)
+              contentNew = yield* writeLockedFile(afs, format, ctx, {
+                file: filePath,
+                version,
+                source,
+                text: contentNew,
+                bom: desiredBom,
+              })
               yield* bus.publish(File.Event.Edited, { file: filePath })
               yield* bus.publish(FileWatcher.Event.Updated, {
                 file: filePath,
@@ -648,14 +650,15 @@ const executeHashline = (
           if (bloat)
             return yield* Effect.fail(new Error(`拒绝写入 ${resolvedPath}：${bloat}。这是行尾转换 bug，请报告。`))
         }
-        yield* verifyFile(afs, resolvedPath, version, source, ctx.abort)
-        yield* afs.writeWithDirs(resolvedPath, Bom.join(contentNew, desiredBom))
-        if (yield* format.file(resolvedPath)) {
-          contentNew = yield* Bom.syncFile(afs, resolvedPath, desiredBom)
-        }
         // 260810 cc audit R2: hashline 有 TAG 内容哈希校验（比 mtime 更强），不重复上
         // FileTime.assert；但写完要刷新记录，否则后续经典路径编辑会被误判为外部改动。
-        yield* FileTime.record(ctx.sessionID, resolvedPath)
+        contentNew = yield* writeLockedFile(afs, format, ctx, {
+          file: resolvedPath,
+          version,
+          source,
+          text: contentNew,
+          bom: desiredBom,
+        })
         yield* bus.publish(File.Event.Edited, { file: resolvedPath })
         yield* bus.publish(FileWatcher.Event.Updated, { file: resolvedPath, event: "change" })
 

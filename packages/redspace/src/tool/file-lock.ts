@@ -5,6 +5,9 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { createKeyedLock } from "@/util/keyed-lock"
 import * as Bom from "@/util/bom"
 import { identity } from "@/session/recovery-proof"
+import { FileTime } from "@/file/time"
+import type { Format } from "@/format"
+import type * as Tool from "./tool"
 
 const locks = createKeyedLock<string>()
 export const fileLockCount = locks.size
@@ -37,7 +40,7 @@ export const verifyFile = Effect.fn("FileLock.verifyFile")(function* (
   fs: AppFileSystem.Interface,
   file: string,
   version: string,
-  source: { text: string; bom: boolean; encoding: string } | undefined,
+  source: Bom.Decoded | undefined,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted()
@@ -54,4 +57,26 @@ export const verifyFile = Effect.fn("FileLock.verifyFile")(function* (
       throw new Error("File changed while awaiting permission. Read the current file and try again.")
   }
   signal.throwIfAborted()
+})
+
+// Called inside withFileLock. Both write and edit must journal in disk order,
+// including the final bytes after formatting and BOM restoration.
+export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
+  fs: AppFileSystem.Interface,
+  format: Format.Interface,
+  ctx: Tool.Context,
+  input: { file: string; version: string; source: Bom.Decoded | undefined; text: string; bom: boolean },
+) {
+  const { file, version, source, text, bom } = input
+  yield* verifyFile(fs, file, version, source, ctx.abort)
+  const content = Bom.join(text, bom)
+  ctx.abort.throwIfAborted()
+  const checkpoint = ctx.checkpoint
+  checkpoint?.writing(file, source ? Bom.join(source.text, source.bom) : null, content)
+  yield* fs.writeWithDirs(file, content)
+  const formatted = yield* format.file(file)
+  const result = formatted ? yield* Bom.syncFile(fs, file, bom) : text
+  if (checkpoint) yield* Effect.promise(() => checkpoint.written(formatted))
+  yield* FileTime.record(ctx.sessionID, file)
+  return result
 })

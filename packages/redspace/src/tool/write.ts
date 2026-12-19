@@ -15,7 +15,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { trimDiff } from "./edit"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
-import { fileVersion, verifyFile, withFileLock } from "./file-lock"
+import { fileVersion, withFileLock, writeLockedFile } from "./file-lock"
 import { FileTime } from "@/file/time"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
@@ -98,15 +98,13 @@ export const WriteTool = Tool.define(
             Effect.gen(function* () {
               ctx.abort.throwIfAborted()
               if (exists) yield* FileTime.assert(ctx.sessionID, filepath)
-              yield* verifyFile(fs, filepath, original, exists ? source : undefined, ctx.abort)
-              const content = Bom.join(contentNew, desiredBom)
-              ctx.abort.throwIfAborted()
-              ctx.checkpoint?.writing(filepath, exists ? Bom.join(contentOld, source.bom) : null, content)
-              yield* fs.writeWithDirs(filepath, content)
-              const formatted = yield* format.file(filepath)
-              if (formatted) yield* Bom.syncFile(fs, filepath, desiredBom)
-              if (ctx.checkpoint) yield* Effect.promise(() => ctx.checkpoint!.written(!!formatted))
-              yield* FileTime.record(ctx.sessionID, filepath)
+              yield* writeLockedFile(fs, format, ctx, {
+                file: filepath,
+                version: original,
+                source: exists ? source : undefined,
+                text: contentNew,
+                bom: desiredBom,
+              })
             }),
           )
           yield* bus.publish(File.Event.Edited, { file: filepath })

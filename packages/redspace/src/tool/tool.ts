@@ -95,12 +95,15 @@ export interface ExecuteResult<M extends Metadata = Metadata> {
   attachments?: Omit<MessageV2.FilePart, "id" | "sessionID" | "messageID">[]
 }
 
+// A read-only failure is safe for recovery even if the tool must run serially.
+export type BuiltinExecution = { kind: "read"; parallel: boolean } | { kind: "write" }
+
 export interface Def<
   Parameters extends Schema.Decoder<unknown> = Schema.Decoder<unknown>,
   M extends Metadata = Metadata,
 > {
   id: string
-  builtinExecution?: "write" | "read"
+  builtinExecution?: BuiltinExecution
   description: string
   parameters: Parameters
   jsonSchema?: JSONSchema7

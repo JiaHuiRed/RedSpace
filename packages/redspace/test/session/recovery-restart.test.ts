@@ -103,7 +103,11 @@ cliIt.live(
       ] as const) {
         if (stage === "unknown") yield* llm.tool("bash", { command: "echo local", description: "local test" })
         else yield* llm.tool("write", { filePath: file(stage), content: "\uFEFFmarker\r\n" })
-        if (!marker) yield* llm.hang
+        if (stage === "done") {
+          yield* llm.tool("edit", { filePath: file(stage), oldString: "marker", newString: "edited" })
+          yield* llm.tool("code_symbol", { file: "missing.ts" })
+          yield* llm.hang
+        }
         yield* Effect.promise(async () => {
           const sessionID = (await client.create({ title: "Crash recovery " + stage, mode: "code" }, opts)).data.id
           ids[stage] = sessionID
@@ -124,7 +128,7 @@ cliIt.live(
           expect((await client.recovery({ sessionID }, opts)).data.pending).toBeUndefined()
         })
       }
-      yield* llm.wait(5)
+      yield* llm.wait(7)
       warm.kill("SIGKILL")
       yield* Effect.promise(() => warm.exited)
       const cold = sdk((yield* start()).url)
@@ -134,7 +138,14 @@ cliIt.live(
       const version = yield* Effect.promise(async () => {
         expect((await inspect(ids.planned))?.planned).toBe(1)
         expect(await Bun.file(file("planned")).exists()).toBe(false)
-        expect((await inspect(ids.done))?.completed).toBe(1)
+        const done = await inspect(ids.done)
+        expect(done).toMatchObject({ completed: 2, failed: 1, uncertain: 0 })
+        expect(done?.items).toContainEqual(expect.objectContaining({ tool: "code_symbol", state: "failed" }))
+        expect(done?.items).toContainEqual(expect.objectContaining({ tool: "edit", path: "done.txt" }))
+        expect(await fs.readFile(file("done"), "utf8")).toBe("\uFEFFedited\r\n")
+        await fs.writeFile(file("done"), "\uFEFFmarker\r\n")
+        expect(await decide(ids.done, done!.version)).toBe("changed")
+        await fs.writeFile(file("done"), "\uFEFFedited\r\n")
         const unknown = await inspect(ids.unknown)
         expect(unknown?.uncertain).toBe(1)
         expect(await decide(ids.unknown, unknown!.version)).toBe("unverified")
@@ -151,13 +162,13 @@ cliIt.live(
         await fs.writeFile(file("written"), original)
         return written!.version
       })
-      expect((yield* llm.hits).length).toBe(5)
+      expect((yield* llm.hits).length).toBe(7)
       yield* llm.text("Verified.")
       const results = yield* Effect.promise(() =>
         Promise.all([decide(ids.written, version), decide(ids.written, version)]),
       )
       expect(results.sort()).toEqual(["resuming", "stale"])
-      yield* llm.wait(6)
+      yield* llm.wait(8)
       yield* Effect.promise(async () => {
         const deadline = Date.now() + 6000
         while ((await cold.status({}, opts)).data[ids.written] && Date.now() < deadline) await Bun.sleep(25)
@@ -167,12 +178,18 @@ cliIt.live(
         expect(await fs.readFile(file("external"), "utf8")).toBe("1")
       })
       const hits = yield* llm.hits
-      expect(hits.length).toBe(6)
+      expect(hits.length).toBe(8)
       const tail = (hits.at(-1)!.body.messages as { content: string }[]).at(-1)!.content
       expect(tail).toContain("verified")
       expect(tail).toContain("written.txt")
       expect(tail).not.toContain("marker")
       expect(Buffer.byteLength(tail)).toBeLessThanOrEqual(4096)
+      yield* llm.text("Finished edits.")
+      yield* Effect.promise(async () => {
+        const done = await inspect(ids.done)
+        expect(await decide(ids.done, done!.version)).toBe("resuming")
+      })
+      yield* llm.wait(9)
     }),
   90000,
 )

@@ -1,6 +1,8 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
 import path from "node:path"
+import { bindAccess, computerTools } from "@/computer-use/tools"
+import { OperationError } from "@/computer-use/verification"
 import { ModelID, ProviderID } from "@/provider/schema"
 import * as Recovery from "@/session/recovery"
 import { MessageID, PartID } from "@/session/schema"
@@ -127,6 +129,62 @@ it.instance("a permission refusal is distinct from a still-running external comm
     yield* Effect.promise(() => upcoming.promise)
     expect(Recovery.view(run.session_id)?.items.map((item) => item.state)).toEqual(["completed", "blocked"])
     expect((yield* Effect.promise(() => resume(run))).result).toBe("resuming")
+  }),
+)
+
+it.instance("desktop failures only unblock recovery with explicit evidence that no input was sent", () =>
+  Effect.gen(function* () {
+    for (const [outcome, dispatch, state] of [
+      ["blocked", "not_sent", "blocked"],
+      ["cancelled", "not_sent", "blocked"],
+      ["cancelled", undefined, "uncertain"],
+      ["uncertain", "unconfirmed", "uncertain"],
+    ] as const) {
+      const run = yield* begin
+      const unbind = bindAccess(
+        () => ({
+          mode: "redmind",
+          valid: () => true,
+          run: async () => {
+            throw new OperationError("interrupted", {
+              version: 1,
+              action: "type",
+              mode: "redmind",
+              outcome,
+              dispatch,
+              approval: "none",
+              elapsedMs: 1,
+              samples: 0,
+              bytes: 0,
+            })
+          },
+        }),
+        () => "redmind",
+      )
+      const tools = computerTools(run.session_id, run.user_id, "build", true, () => true)
+      unbind()
+      const tool = tools.find((item) => item.id === "computer_type")!
+      const checkpoint = Recovery.plan(run, run.user_id, tool.id)
+      checkpoint.dispatch()
+      const input = { observationID: crypto.randomUUID(), text: "hello", purpose: "Enter greeting" }
+      const exit = yield* Effect.exit(
+        tool.execute(input, {
+          sessionID: run.session_id,
+          messageID: run.user_id,
+          agent: "build",
+          messages: [],
+          abort: new AbortController().signal,
+          checkpoint,
+          ask: () => Effect.void,
+          metadata: () => Effect.void,
+        }),
+      )
+      expect(exit._tag).toBe("Failure")
+      checkpoint.fail()
+      Recovery.release(run)
+      expect(Recovery.view(run.session_id)?.items[0].state).toBe(state)
+      expect((yield* Effect.promise(() => resume(run))).result).toBe(state === "blocked" ? "resuming" : "unverified")
+    }
   }),
 )
 
