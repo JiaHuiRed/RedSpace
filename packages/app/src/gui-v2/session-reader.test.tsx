@@ -3199,7 +3199,7 @@ test("waiting messages are listed above the editor and marked in the transcript 
     const composer = view.root.querySelector<HTMLElement>(".session-reader-composer")!
     const list = composer.querySelector('[data-slot="queue"]')!
     expect(composer.firstElementChild === list).toBe(true)
-    expect(list.nextElementSibling?.matches('[data-slot="draft"]')).toBe(true)
+    expect(list.nextElementSibling?.contains(draftField(composer))).toBe(true)
     const [queued, steering] = queueItems(view.root)
     expect(queueItems(view.root).map((item) => item.dataset.messageId)).toEqual(["msg_queued", "msg_steering"])
     expect(queued!.querySelector('[data-slot="queue-text"]')?.textContent).toBe("first line")
@@ -3937,7 +3937,7 @@ test("Code only offers a fresh failed-test next step and Tab fills the draft wit
     const suggestion = () => view.root.querySelector('[data-slot="composer-next-step"]')
     feed.putRow(answer)
     expect(suggestion()).toBeNull()
-    feed.pushEvent({ id: "evt_suggest", type: "message.updated", properties: { info: answer.info } })
+    feed.pushEvent({ id: "evt_suggest", type: "message.updated", properties: { sessionID, info: answer.info } })
     await waitFor(() => !!suggestion(), "next step")
     expect(suggestion()?.textContent).toContain("src/picker.test.ts")
     expect(editor.value).toBe("")
@@ -3946,7 +3946,7 @@ test("Code only offers a fresh failed-test next step and Tab fills the draft wit
     expect(suggestion()).toBeNull()
     expect(calls).toHaveLength(0)
     typeDraft(view.root, "")
-    feed.pushEvent({ id: "evt_duplicate", type: "message.updated", properties: { info: answer.info } })
+    feed.pushEvent({ id: "evt_duplicate", type: "message.updated", properties: { sessionID, info: answer.info } })
     expect(suggestion()).toBeNull()
   } finally {
     view.dispose()
