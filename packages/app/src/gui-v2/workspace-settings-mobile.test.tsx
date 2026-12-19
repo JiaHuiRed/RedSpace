@@ -28,6 +28,7 @@ const initial: MobileGatewayStartInfo = {
   pairingExpiresAt: Date.now() + 300_000,
   directory: dir,
   sessionID: id,
+  sourceApproval: true,
 }
 
 test("desktop QR encodes exactly the Android payload, including a leading zero and full pin", () => {
@@ -114,6 +115,15 @@ test("V2 LAN pane starts only the current local session, renders scope, refreshe
   expect(document.body.textContent).toContain("Test handset")
   expect(button("lan-approval-delegate").disabled).toBe(true)
   setSession(id)
+  status = { ...status, info: { ...initial, sourceApproval: false } }
+  button("lan-refresh-devices").click()
+  await tick()
+  expect(button("lan-approval-delegate").disabled).toBe(true)
+  expect(document.body.textContent).toMatch(/Code (主会话|session)/)
+  status = { ...status, info: initial }
+  button("lan-refresh-devices").click()
+  await tick()
+  expect(button("lan-approval-delegate").disabled).toBe(false)
   button("lan-approval-delegate").click()
   expect(events).not.toContain("delegate:device-1")
   button("lan-approval-confirm").click()

@@ -39,6 +39,7 @@ export type MobileGatewayStartInfo = {
   fingerprint: string
   directory?: string
   sessionID?: string
+  sourceApproval?: boolean
 }
 export type MobileGatewayStatus = {
   hosts: MobileGatewayHost[]

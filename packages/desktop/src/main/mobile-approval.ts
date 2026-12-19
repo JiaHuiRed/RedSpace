@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 
 const DURATION = 5 * 60_000
 const MAX_SEEN = 128
-type Scope = { directory: string; initialSessionID?: string; relayOnly?: boolean }
+type Scope = { directory: string; initialSessionID?: string; relayOnly?: boolean; sourceApproval?: boolean }
 type Sidecar = { url: string; username: string; password: string }
 type Card = { requestID: string; ticket: string; path: string; line: number; lines: number; expiresAt: number }
 type Offer = Card & { id: string }
@@ -19,6 +19,7 @@ type Lease = {
 }
 
 export function createMobileApprovals(scope: Scope, sidecar: Sidecar, now = Date.now) {
+  const eligible = scope.relayOnly === true && !!scope.initialSessionID && scope.sourceApproval === true
   let lease: Lease | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
   function clear(device?: string) {
@@ -121,8 +122,9 @@ export function createMobileApprovals(scope: Scope, sidecar: Sidecar, now = Date
     return current.poll
   }
   return {
+    eligible,
     enable(device: string) {
-      if (!scope.relayOnly || !scope.initialSessionID) return
+      if (!eligible) return
       clear()
       const created = now()
       lease = { device, created, expiresAt: created + DURATION, abort: new AbortController(), seen: new Set() }

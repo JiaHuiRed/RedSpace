@@ -29,6 +29,7 @@ export type MobileGatewayScope = {
   directory: string
   initialSessionID?: string
   relayOnly?: boolean
+  sourceApproval?: boolean
   agent?: string
 }
 
@@ -186,6 +187,10 @@ export function mobileGatewaySessionInScope(session: unknown, sessionID: string,
   return isRecord(session) && session.id === sessionID && session.directory === directory
 }
 
+export function mobileGatewayCanDelegate(session: unknown) {
+  return isRecord(session) && session.mode === "code" && session.parentID == null && session.companionID == null
+}
+
 export function listMobileGatewayHosts() {
   const hosts = new Map<string, string>([["127.0.0.1", "USB / loopback only"]])
   for (const [name, addresses] of Object.entries(networkInterfaces())) {
@@ -287,6 +292,7 @@ export type MobileGatewayStartInfo = {
   fingerprint: string
   directory?: string
   sessionID?: string
+  sourceApproval?: boolean
 }
 
 export function createMobileGateway(options: MobileGatewayOptions) {
@@ -361,6 +367,7 @@ export function createMobileGateway(options: MobileGatewayOptions) {
         fingerprint: tls.fingerprint,
         directory: options.scope.directory,
         sessionID: options.scope.initialSessionID,
+        sourceApproval: approvals.eligible,
       }
       return startInfo
     },
@@ -583,6 +590,9 @@ async function handleRequest(context: RequestContext) {
         const value = result.headers[name]
         if (typeof value === "string") response.setHeader(name, value)
       }
+      const cursor = result.headers["x-next-cursor"]
+      if (route.kind === "read" && url.pathname.endsWith("/message") && typeof cursor === "string")
+        response.setHeader("x-next-cursor", cursor)
       response.setHeader("cache-control", result.headers["cache-control"] ?? "no-store")
       if (url.pathname === "/global/event" && result.statusCode === 200) {
         return filterGlobalEvents(result, response, scope.directory, access, controller, untrack)

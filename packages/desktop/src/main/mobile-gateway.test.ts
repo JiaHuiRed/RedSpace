@@ -11,6 +11,7 @@ import {
   filterGlobalEvents,
   isSafeMobileGatewayHost,
   mobileGatewayRoute,
+  mobileGatewayCanDelegate,
   mobileGatewaySessionInScope,
   type MobileGatewayTlsIdentity,
 } from "./mobile-gateway"
@@ -87,6 +88,15 @@ describe("mobile gateway boundary", () => {
     expect(mobileGatewaySessionInScope(session, "ses_other", "C:\\work")).toBe(false)
     expect(mobileGatewaySessionInScope(session, "ses_123", "C:\\other")).toBe(false)
     expect(mobileGatewaySessionInScope(null, "ses_123", "C:\\work")).toBe(false)
+  })
+
+  test("only a top-level Code session is eligible for phone approvals", () => {
+    expect(mobileGatewayCanDelegate({ mode: "code" })).toBe(true)
+    expect(mobileGatewayCanDelegate({ mode: "code", parentID: "ses_parent" })).toBe(false)
+    expect(mobileGatewayCanDelegate({ mode: "code", companionID: "companion" })).toBe(false)
+    expect(mobileGatewayCanDelegate({ mode: "chat" })).toBe(false)
+    expect(mobileGatewayCanDelegate({})).toBe(false)
+    expect(mobileGatewayCanDelegate(null)).toBe(false)
   })
 
   test("binds only to loopback or private IPv4 addresses", () => {
@@ -635,6 +645,12 @@ describe("mobile gateway proxy", () => {
         emit(directory, "session.status", { sessionID: id, status: { type: "idle" } })
         return
       }
+      if (url.pathname === "/session/" + id + "/message") {
+        expect(url.searchParams.get("directory")).toBe(directory)
+        expect(url.searchParams.get("before")).toBe("msg_42")
+        response.writeHead(200, { "content-type": "application/json", "x-next-cursor": "msg_2" }).end("[]")
+        return
+      }
       void collect(request).then((body) => {
         expect(url.searchParams.get("directory")).toBe(directory)
         commands.push({ url: url.pathname, body: JSON.parse(body || "{}") })
@@ -676,6 +692,8 @@ describe("mobile gateway proxy", () => {
       expect(paired.status).toBe(200)
       const phone = JSON.parse(paired.body)
       expect(phone).toMatchObject({ directory, sessionID: id })
+      expect(info.sourceApproval).toBe(false)
+      expect(gateway.delegateApproval(phone.deviceID)).toBeUndefined()
       const cookie = "rc_device=" + phone.token
       const origin = "https://127.0.0.1:" + info.port
       const headers = { cookie, origin, "content-type": "application/json" }
@@ -691,6 +709,12 @@ describe("mobile gateway proxy", () => {
           .status,
       ).toBe(403)
       const path = "/session/" + id
+      const page = await httpsCall(info.port, tls.cert, {
+        path: path + "/message?before=msg_42",
+        method: "GET",
+        headers,
+      })
+      expect(page.cursor).toBe("msg_2")
       expect(
         (
           await httpsCall(info.port, tls.cert, {
@@ -779,7 +803,7 @@ describe("mobile gateway proxy", () => {
         username: "redcode",
         password: "test-only",
       },
-      scope: { directory, initialSessionID: sessionID, relayOnly: true },
+      scope: { directory, initialSessionID: sessionID, relayOnly: true, sourceApproval: true },
     })
     try {
       const info = await gateway.start()
@@ -796,6 +820,7 @@ describe("mobile gateway proxy", () => {
         expect(paired.status).toBe(200)
         return JSON.parse(paired.body) as { token: string; deviceID: string }
       }
+      expect(info.sourceApproval).toBe(true)
       const a = await pair(info.pairingCode)
       const b = await pair(gateway.refreshPairingCode()!.pairingCode)
       const peek = async (token: string) =>
@@ -980,7 +1005,7 @@ function httpsCall(
     body?: string
   },
 ) {
-  return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number | undefined; body: string; cursor?: string | string[] }>((resolve, reject) => {
     const request = httpsRequest(
       {
         hostname: "127.0.0.1",
@@ -993,7 +1018,13 @@ function httpsCall(
       (response) => {
         const chunks: Buffer[] = []
         response.on("data", (chunk: Buffer) => chunks.push(chunk))
-        response.on("end", () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf8") }))
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode,
+            body: Buffer.concat(chunks).toString("utf8"),
+            cursor: response.headers["x-next-cursor"],
+          }),
+        )
       },
     )
     request.on("error", reject)

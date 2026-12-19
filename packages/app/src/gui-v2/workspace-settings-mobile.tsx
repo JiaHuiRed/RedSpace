@@ -52,7 +52,10 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
     return grant && clock() < grant.expiresAt ? grant : undefined
   }
   const canDelegate = () =>
-    !!props.sessionID && info()?.sessionID === props.sessionID && info()?.directory === props.directory
+    info()?.sourceApproval === true &&
+    !!props.sessionID &&
+    info()?.sessionID === props.sessionID &&
+    info()?.directory === props.directory
   const validInfo = () => {
     const active = info()
     return active && clock() < active.pairingExpiresAt ? active : undefined
@@ -105,6 +108,7 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
           grant: "委托此设备 5 分钟",
           stop: "停止手机审批",
           help: "仅当前会话的工作区源码读取。每条单独允许或拒绝，命令、写入、外部文件和电脑操作继续留在电脑。",
+          ineligible: "仅 Code 主会话可以委托手机审批。当前会话仍可使用手机接力。",
           confirm: "确认委托",
           cancel: "取消",
           active: "审批委托有效至",
@@ -114,6 +118,7 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
           grant: "Delegate to this device for 5 minutes",
           stop: "Stop phone approvals",
           help: "Only workspace source reads in this session. Decide each request once. Commands, edits, external files and desktop control remain on the computer.",
+          ineligible: "Only a top-level Code session can delegate approvals. You can still use phone relay here.",
           confirm: "Confirm delegation",
           cancel: "Cancel",
           active: "Delegated until",
@@ -240,7 +245,10 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
             </SettingsGroup>
           )}
         </Show>
-        <SettingsGroup title={approvalText.title} description={approvalText.help}>
+        <SettingsGroup
+          title={approvalText.title}
+          description={info()?.sourceApproval === true ? approvalText.help : approvalText.ineligible}
+        >
           <Show when={delegated()}>
             {(grant) => (
               <SettingsRow label={approvalText.active} value={new Date(grant().expiresAt).toLocaleTimeString()}>

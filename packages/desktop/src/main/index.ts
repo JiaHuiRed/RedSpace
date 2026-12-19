@@ -68,6 +68,7 @@ import { rendererEntry } from "./renderer-url"
 import {
   createMobileGateway,
   listMobileGatewayHosts,
+  mobileGatewayCanDelegate,
   mobileGatewaySessionInScope,
   type MobileGatewayStartInfo,
 } from "./mobile-gateway"
@@ -402,7 +403,10 @@ async function startMobileGateway(host: string, directory: string, sessionID: st
       host,
       sidecar: { url: upstream, username: "redcode", password: currentConfig.password },
       scope: {
-        directory, initialSessionID: sessionID, relayOnly: true,
+        directory,
+        initialSessionID: sessionID,
+        relayOnly: true,
+        sourceApproval: mobileGatewayCanDelegate(session),
         agent: (session && typeof session === "object" && "agent" in session &&
           typeof session.agent === "string" && session.agent.length <= 128) ? session.agent : undefined,
       },
