@@ -25,7 +25,7 @@ test("desktop consent explains visible controls and actions that always need app
     const promptAnswers: [number, number | null][] = []
     let samples = 0
     let confirming = false
-    let promptListener: ((prompt: unknown) => void) | undefined
+    let promptListener: ((prompt: ComputerPrompt | undefined) => void) | undefined
     const computerUse: ComputerBridge = {
       subscribe: () => () => {},
       subscribePrompt: (listener) => {
@@ -62,7 +62,7 @@ test("desktop consent explains visible controls and actions that always need app
               height: 320,
               data: canvas.toDataURL("image/png").split(",")[1]!,
               capture: "wgc",
-              point: { x: 0.183, y: 0.558, pending: confirming, guide: !confirming, sequence: 1 },
+              point: { x: 0.183, y: 0.558, pending: confirming, guide: confirming ? undefined : true, sequence: 1 },
             },
           }
         }
@@ -93,7 +93,7 @@ test("desktop consent explains visible controls and actions that always need app
       commands,
       previewSamples: () => samples,
       promptAnswers,
-      showPrompt: (prompt: unknown) => {
+      showPrompt: (prompt: ComputerPrompt) => {
         confirming = true
         promptListener?.(prompt)
       },
@@ -161,10 +161,17 @@ test("desktop consent explains visible controls and actions that always need app
 
   const showPrompt = (value: ComputerPrompt) =>
     page.evaluate((prompt) => {
-      ;(window as Window & { showPrompt: (prompt: ComputerPrompt) => void }).showPrompt(prompt)
+      const host: Window & { showPrompt?: (value: ComputerPrompt) => void } = window
+      if (!host.showPrompt) throw new Error("Computer prompt fixture is missing")
+      host.showPrompt(prompt)
     }, value)
   await page.setViewportSize({ width: 1280, height: 800 })
-  const samples = () => page.evaluate(() => (window as Window & { previewSamples: () => number }).previewSamples())
+  const samples = () =>
+    page.evaluate(() => {
+      const host: Window & { previewSamples?: () => number } = window
+      if (!host.previewSamples) throw new Error("Computer preview fixture is missing")
+      return host.previewSamples()
+    })
   expect(await samples()).toBe(0)
   await page.locator('[data-action="computer-manage"]').click()
   await dialog.locator('[data-action="computer-preview"]').click()

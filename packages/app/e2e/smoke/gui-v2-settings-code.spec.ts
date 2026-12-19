@@ -1,5 +1,6 @@
 // 设置的工程页：agents、permissions、MCP 都从 /global/config 读写。
 import { expect, test } from "@playwright/test"
+import type { Model } from "@redcode-ai/sdk/v2/client"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
@@ -350,12 +351,13 @@ test("subagent menus stay next to their own button when settings scroll or resiz
 
 test("subagent tiers share the composer picker, save effort per model and reset", async ({ page }) => {
   const provider = structuredClone(fixture.provider)
-  const models = provider.all[0]!.models
-  const original = models["claude-opus-4-6"]!
+  const first = provider.all[0]!
+  const original = first.models["claude-opus-4-6"]
+  const models: Record<string, typeof original & Pick<Model, "variants">> = first.models
   models.luna = { ...original, id: "luna", name: "Luna", variants: {} }
   models.terra = { ...original, id: "terra", name: "Terra", variants: { low: {}, high: {} } }
   for (const key of ["small", "medium", "large"]) models[key] = { ...original, id: key, name: key }
-  const id = provider.all[0]!.id
+  const id = first.id
   const calls: unknown[] = []
   let config: object = {}
   await mockRedCodeServer(page, { ...fixture, provider, pageMessages })

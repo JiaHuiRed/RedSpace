@@ -3,8 +3,8 @@
   "compilerOptions": {
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "rootDir": "..",
-    "types": ["node", "bun"]
+    "rootDir": "../..",
+    "types": ["node"]
   },
-  "include": ["./**/*.ts"]
+  "include": ["./**/*.ts", "../../redspace/src/session/webqa-preview.ts"]
 }

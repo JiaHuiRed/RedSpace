@@ -95,8 +95,9 @@ test("Office shows the roster before the snapshot and reopens without waking ina
   await expect(office.locator('[data-state="idle"]')).toHaveCount(0)
   // The task ends while the old snapshot is in flight. Its reply must not resurrect the task.
   await page.evaluate(({ directory, id }) => {
-    const emit = (window as Window & { officeEmit: (event: unknown) => void }).officeEmit
-    emit({ directory, payload: { type: "session.idle", properties: { sessionID: id } } })
+    const host: Window & { officeEmit?: (event: unknown) => void } = window
+    if (!host.officeEmit) throw new Error("Office event stream is missing")
+    host.officeEmit({ directory, payload: { type: "session.idle", properties: { sessionID: id } } })
   }, first)
   release()
   await expect(sync).toContainText("已同步")

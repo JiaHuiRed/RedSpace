@@ -112,7 +112,9 @@ test("verified child transcript uses its bound Soul and docks flush under the he
     `,
     })
     await page.screenshot({ path: info.outputPath("RedSpace-dock-before.png"), clip, animations: "disabled" })
-    await baseline.evaluate((el) => el.remove())
+    await baseline.evaluate((el) => {
+      el.parentNode?.removeChild(el)
+    })
     await page.screenshot({ path: info.outputPath("RedSpace-dock-after.png"), clip, animations: "disabled" })
   }
 
