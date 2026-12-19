@@ -8,7 +8,7 @@ import { createServer } from "node:http"
 import { homedir } from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { _electron } from "@playwright/test"
+import { _electron, expect } from "@playwright/test"
 
 if (process.platform !== "win32" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
   throw new Error("This test needs a disposable GitHub-hosted Windows profile")
@@ -83,6 +83,16 @@ async function open({ firstLaunch = false } = {}) {
     { timeout: 90000 },
   )
   await page.locator("#root:not([inert]) [data-component=gui-v2]").waitFor({ state: "visible", timeout: 90000 })
+  // A rendered workbench inside a hidden or minimized native window is not usable.
+  const native = await desktop.browserWindow(page)
+  try {
+    await expect.poll(() => native.evaluate((win) => win.isVisible() && !win.isMinimized()), {
+      message: "The V2 renderer must belong to a visible desktop window",
+      timeout: 15000,
+    }).toBe(true)
+  } finally {
+    await native.dispose()
+  }
   if (firstLaunch) await page.locator("[data-component=workbench-home]").waitFor({ state: "visible", timeout: 90000 })
   const status = await page.evaluate(async () => {
     const sidecar = await window.api.getSidecarState()
@@ -95,7 +105,7 @@ async function open({ firstLaunch = false } = {}) {
     }
   })
   assert.deepEqual(status, { phase: "running", running: false, approval: "function", revoke: "function" })
-  console.log("Electron rendered the V2 workbench with a running sidecar and an idle mobile gateway.")
+  console.log("Electron displayed the V2 workbench in a visible native window with a running sidecar and an idle mobile gateway.")
   const server = await page.evaluate(() => window.api.awaitInitialization(() => {}))
   const authorization = "Basic " + Buffer.from(`${server.username ?? "redcode"}:${server.password}`).toString("base64")
   return async (method, route, data, directory = project) => {
