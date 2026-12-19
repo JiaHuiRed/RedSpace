@@ -57,7 +57,7 @@ const user = (id: string) => {
 }
 
 describe("getSessionContextMetrics", () => {
-  test("total 是会话累计；usage 用最后一条的 tokens.context 算窗口占用率", () => {
+  test("total、cost 和显示名来自有累计用量、无真实窗口的历史", () => {
     const messages = [
       user("u1"),
       assistant("a1", { input: 0, output: 0, reasoning: 0, read: 0, write: 0 }, 0.5),
@@ -334,12 +334,6 @@ describe("上下文窗口口径", () => {
     expect(m.window).toBe(40_000)
     expect(m.usage).toBe(40) // 修复前是 (124500/100000)*100 = 125
     expect(m.total).toBeGreaterThan(100_000) // total 仍是累计，标签本来就对，不动
-  })
-
-  test("历史消息没有 tokens.context 时 window/usage 都为空（UI 侧不显示）", () => {
-    const m = getSessionContextMetrics([withContext("a", undefined, 10_000)], providers).context!
-    expect(m.window).toBeUndefined()
-    expect(m.usage).toBeNull()
   })
 
   // 260819 cc 档位由服务端算好随消息发来，metrics 只负责透传（GUI 的圈按它着色，纯装饰）

@@ -192,7 +192,7 @@ async function openRowDetail() {
   await waitFor(() => document.querySelector('[data-testid="flight-recorder-global-open-session"]') !== null)
 }
 
-test("mounts the V1 panel against the current directory and never polls", async () => {
+test("uses the current directory on mount and after changing filters, without polling", async () => {
   const fake = fakeClient()
   await mounted(fake)
   expect(fake.calls.summary[0]).toEqual({ directory: DIRECTORY })
@@ -206,11 +206,6 @@ test("mounts the V1 panel against the current directory and never polls", async 
   expect(fake.calls.summary.length).toBe(1)
   expect(fake.calls.rows.length).toBe(1)
   expect(fake.calls.workspaces.length).toBe(1)
-})
-
-test("time and model filters re-request with the same directory scope", async () => {
-  const fake = fakeClient()
-  await mounted(fake)
 
   click('[data-testid="flight-recorder-global-range-7d"]')
   await waitFor(() => fake.calls.summary.length === 2 && fake.calls.rows.length === 2)
@@ -231,37 +226,32 @@ test("time and model filters re-request with the same directory scope", async ()
   expect(fake.calls.rows.at(-1)).toMatchObject({ directory: DIRECTORY, modelID: "alt-model" })
 })
 
-test("opening a row resolves the real session directory before the callback", async () => {
-  const fake = fakeClient({ get: async () => ({ data: { directory: REAL_DIRECTORY } }) })
-  const view = await mounted(fake)
-
-  await openRowDetail()
-  click('[data-testid="flight-recorder-global-open-session"]')
-  await waitFor(() => view.opened.length === 1)
-  expect(fake.calls.get[0]).toEqual({ directory: DIRECTORY, sessionID: "ses_main" })
-  expect(view.opened[0]).toEqual([REAL_DIRECTORY, "ses_main"])
-})
-
-test("a failed or directory-less session lookup shows the panel error and never guesses", async () => {
+test("row opening rejects failed and directory-less lookups, then retries in the resolved directory", async () => {
+  let attempt = 0
   const fake = fakeClient({
     get: async () => {
-      throw new Error("session lookup failed")
+      attempt++
+      if (attempt === 1) throw new Error("session lookup failed")
+      if (attempt === 2) return { data: {} }
+      return { data: { directory: REAL_DIRECTORY } }
     },
   })
   const view = await mounted(fake)
 
   await openRowDetail()
-  click('[data-testid="flight-recorder-global-open-session"]')
-  await waitFor(() => document.querySelector('[role="alert"]') !== null)
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain("session lookup failed")
-  expect(view.opened.length).toBe(0)
+  const target = '[data-testid="flight-recorder-global-open-session"]'
+  const error = () => document.querySelector('[role="alert"]')?.textContent
+  click(target)
+  await waitFor(() => error()?.includes("session lookup failed") === true)
+  expect(view.opened).toEqual([])
 
-  const missing = fakeClient({ get: async () => ({ data: {} }) })
-  cleanups.splice(0).forEach((dispose) => dispose())
-  document.body.replaceChildren()
-  const second = await mounted(missing)
-  await openRowDetail()
-  click('[data-testid="flight-recorder-global-open-session"]')
-  await waitFor(() => document.querySelector('[role="alert"]') !== null)
-  expect(second.opened.length).toBe(0)
+  click(target)
+  await waitFor(() => attempt === 2 && !!error() && !error()?.includes("session lookup failed"))
+  expect(view.opened).toEqual([])
+
+  click(target)
+  await waitFor(() => view.opened.length === 1)
+  expect(error()).toBeUndefined()
+  expect(fake.calls.get).toEqual(Array.from({ length: 3 }, () => ({ directory: DIRECTORY, sessionID: "ses_main" })))
+  expect(view.opened[0]).toEqual([REAL_DIRECTORY, "ses_main"])
 })

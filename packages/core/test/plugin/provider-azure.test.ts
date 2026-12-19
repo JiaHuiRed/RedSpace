@@ -107,46 +107,26 @@ describe("AzurePlugin", () => {
     ),
   )
 
-  it.effect("falls back to env when configured resourceName is blank", () =>
+  it.effect("falls back to env for empty and whitespace-only configured resourceName", () =>
     withEnv({ AZURE_RESOURCE_NAME: "from-env" }, () =>
       Effect.gen(function* () {
         const plugin = yield* PluginV2.Service
         const catalog = yield* Catalog.Service
         yield* plugin.add(AzurePlugin)
         const load = yield* catalog.loader()
-        yield* load((catalog) => {
+        for (const resourceName of ["", "   "]) {
           const azure = provider("azure", {
             endpoint: { type: "aisdk", package: "@ai-sdk/azure" },
-            options: { headers: {}, body: {}, aisdk: { provider: { resourceName: "" }, request: {} } },
+            options: { headers: {}, body: {}, aisdk: { provider: { resourceName }, request: {} } },
           })
-          catalog.provider.update(azure.id, (item) => {
-            item.endpoint = azure.endpoint
-            item.options = azure.options
+          yield* load((catalog) => {
+            catalog.provider.update(azure.id, (item) => {
+              item.endpoint = azure.endpoint
+              item.options = azure.options
+            })
           })
-        })
-        expect((yield* catalog.provider.get(ProviderV2.ID.azure)).options.aisdk.provider.resourceName).toBe("from-env")
-      }),
-    ),
-  )
-
-  it.effect("falls back to env when configured resourceName is whitespace", () =>
-    withEnv({ AZURE_RESOURCE_NAME: "from-env" }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        const catalog = yield* Catalog.Service
-        yield* plugin.add(AzurePlugin)
-        const load = yield* catalog.loader()
-        yield* load((catalog) => {
-          const azure = provider("azure", {
-            endpoint: { type: "aisdk", package: "@ai-sdk/azure" },
-            options: { headers: {}, body: {}, aisdk: { provider: { resourceName: "   " }, request: {} } },
-          })
-          catalog.provider.update(azure.id, (item) => {
-            item.endpoint = azure.endpoint
-            item.options = azure.options
-          })
-        })
-        expect((yield* catalog.provider.get(ProviderV2.ID.azure)).options.aisdk.provider.resourceName).toBe("from-env")
+          expect((yield* catalog.provider.get(ProviderV2.ID.azure)).options.aisdk.provider.resourceName).toBe("from-env")
+        }
       }),
     ),
   )

@@ -32,9 +32,9 @@ afterEach(async () => {
 })
 
 describe("file HttpApi", () => {
-  test("serves read endpoints", async () => {
+  test("serves read and search endpoints from the same workspace", async () => {
     await using tmp = await tmpdir({ git: true })
-    await Bun.write(path.join(tmp.path, "hello.txt"), "hello")
+    await Bun.write(path.join(tmp.path, "hello.txt"), "needle")
 
     const [list, content, status] = await Promise.all([
       request(FilePaths.list, tmp.path, { path: "." }),
@@ -48,15 +48,11 @@ describe("file HttpApi", () => {
     )
 
     expect(content.status).toBe(200)
-    expect(await content.json()).toMatchObject({ type: "text", content: "hello" })
+    expect(await content.json()).toMatchObject({ type: "text", content: "needle" })
 
     expect(status.status).toBe(200)
     expect(await status.json()).toContainEqual({ path: "hello.txt", added: 1, removed: 0, status: "added" })
-  })
 
-  test("serves search endpoints", async () => {
-    await using tmp = await tmpdir({ git: true })
-    await Bun.write(path.join(tmp.path, "hello.txt"), "needle")
 
     const [text, files, symbols] = await Promise.all([
       request(FilePaths.findText, tmp.path, { pattern: "needle" }),

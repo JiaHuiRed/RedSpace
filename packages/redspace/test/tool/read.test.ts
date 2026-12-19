@@ -327,21 +327,6 @@ describe("tool.read env file permissions", () => {
 })
 
 describe("tool.read truncation", () => {
-  it.instance("truncates large file by bytes and sets truncated metadata", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const base = yield* load(path.join(FIXTURES_DIR, "models-api.json"))
-      const target = 60 * 1024
-      const content = base.length >= target ? base : base.repeat(Math.ceil(target / base.length))
-      yield* put(path.join(test.directory, "large.json"), content)
-
-      const result = yield* run({ filePath: path.join(test.directory, "large.json") })
-      expect(result.metadata.truncated).toBe(true)
-      expect(result.output).toContain("Output capped at")
-      expect(result.output).toContain("Use offset=")
-    }),
-  )
-
   // 260728 Karina 这个用例原来只断言"总字节数 < 全文一半"，而当时 read 是用 fs.readFile
   // （不经过这里的 stream 计数）把整个文件读进内存算 fileTag 的 —— 全文其实一直在读，
   // 只是没被计数器看见。现在改成按每趟流分别计数，把两件事分开钉住：
@@ -376,7 +361,7 @@ describe("tool.read truncation", () => {
     Effect.gen(function* () {
       const test = yield* TestInstance
       const filepath = path.join(test.directory, "huge.txt")
-      const content = `${"x".repeat(80)}\n`.repeat(50_000)
+      const content = `${"x".repeat(80)}\n`.repeat(4_096)
       yield* put(filepath, content)
       const total = Buffer.byteLength(content, "utf-8")
 
@@ -384,6 +369,7 @@ describe("tool.read truncation", () => {
 
       expect(result.metadata.truncated).toBe(true)
       expect(result.output).toContain("Output capped at")
+      expect(result.output).toContain("Use offset=")
       expect(passes).toHaveLength(2)
       expect(passes[0]).toBeLessThan(total / 2)
       expect(passes[1]).toBe(total)
@@ -402,6 +388,7 @@ describe("tool.read truncation", () => {
       const { result, passes } = yield* streamBytes(run({ filePath: filepath }))
 
       expect(result.metadata.truncated).toBe(false)
+      expect(result.output).toContain("End of file")
       // 没截断 ⇒ 收集那趟已经流过全文，指纹顺路算出来，不再多读一遍
       expect(passes).toHaveLength(1)
       expect(passes[0]).toBe(Buffer.byteLength(content, "utf-8"))
@@ -423,17 +410,6 @@ describe("tool.read truncation", () => {
       expect(result.output).toContain("line0")
       expect(result.output).toContain("line9")
       expect(result.output).not.toContain("line10")
-    }),
-  )
-
-  it.instance("does not truncate small file", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      yield* put(path.join(test.directory, "small.txt"), "hello world")
-
-      const result = yield* run({ filePath: path.join(test.directory, "small.txt") })
-      expect(result.metadata.truncated).toBe(false)
-      expect(result.output).toContain("End of file")
     }),
   )
 
@@ -703,7 +679,7 @@ describe("tool.read 编码检测", () => {
     0xa3, 0xba, 0xcf, 0xee, 0xc4, 0xbf, 0xb1, 0xa8, 0xb1, 0xed, 0x0a,
   ])
 
-  it.instance("GBK 文件按检测出的遗留编码解，不再满屏 U+FFFD", () =>
+  it.instance("GBK 文本和全文指纹都使用 edit 侧同一解码", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
       const filepath = path.join(test.directory, "gbk.txt")
@@ -717,17 +693,6 @@ describe("tool.read 编码检测", () => {
         expect(result.output).toContain(line)
       }
       expect(result.output).not.toContain("�")
-    }),
-  )
-
-  it.instance("GBK 文件的 tag 与 edit 侧 Bom.decode 算出来的一致", () =>
-    Effect.gen(function* () {
-      const test = yield* TestInstance
-      const filepath = path.join(test.directory, "gbk.txt")
-      yield* put(filepath, GBK)
-
-      const result = yield* run({ filePath: filepath })
-
       expect(result.output).toContain(`#${Hash.fileTag(Bom.decode(GBK).text)}]`)
     }),
   )

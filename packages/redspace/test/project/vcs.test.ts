@@ -79,19 +79,6 @@ describe("Vcs", () => {
     await disposeAllInstances()
   })
 
-  it.instance(
-    "branch() returns current branch name",
-    () =>
-      Effect.gen(function* () {
-        const vcs = yield* init()
-        const branch = yield* vcs.branch()
-
-        expect(branch).toBeDefined()
-        expect(typeof branch).toBe("string")
-      }),
-    { git: true },
-  )
-
   it.instance("branch() returns undefined for non-git directories", () =>
     Effect.gen(function* () {
       const vcs = yield* init()
@@ -102,15 +89,16 @@ describe("Vcs", () => {
   )
 
   it.instance(
-    "publishes BranchUpdated when .git/HEAD changes",
+    "reads the initial branch and updates both the BranchUpdated event and cached branch on HEAD change",
     () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
-        const branch = `test-${Math.random().toString(36).slice(2)}`
+        const branch = "vcs-test-next"
+        yield* git(test.directory, ["branch", "-M", "vcs-test-initial"])
         yield* git(test.directory, ["branch", branch])
 
         const vcs = yield* init()
-        yield* vcs.branch()
+        expect(yield* vcs.branch()).toBe("vcs-test-initial")
         const pending = yield* nextBranchUpdate()
 
         const head = path.join(test.directory, ".git", "HEAD")
@@ -119,29 +107,7 @@ describe("Vcs", () => {
 
         const updated = yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))
         expect(updated).toBe(branch)
-      }),
-    { git: true },
-  )
-
-  it.instance(
-    "branch() reflects the new branch after HEAD change",
-    () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const branch = `test-${Math.random().toString(36).slice(2)}`
-        yield* git(test.directory, ["branch", branch])
-
-        const vcs = yield* init()
-        yield* vcs.branch()
-        const pending = yield* nextBranchUpdate()
-
-        const head = path.join(test.directory, ".git", "HEAD")
-        yield* write(head, `ref: refs/heads/${branch}\n`)
-        yield* publishHeadChangeUntil(pending, head)
-        yield* Deferred.await(pending).pipe(Effect.timeout("2 seconds"))
-
-        const current = yield* vcs.branch()
-        expect(current).toBe(branch)
+        expect(yield* vcs.branch()).toBe(branch)
       }),
     { git: true },
   )

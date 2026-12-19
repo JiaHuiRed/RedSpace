@@ -104,8 +104,8 @@ test("real MCP: document errors, redaction, bounded failure scene, isolated tabs
   assert.doesNotMatch(JSON.stringify(denied.diagnostics), /private-/)
 })
 
-test("real MCP: incremental ARIA refs work and navigation, tabs, selector or truncation reset the baseline", async (t) => {
-  const { steps, go } = await fixture(t)
+test("real MCP: incremental ARIA refs, baseline resets, and compact distant edits", async (t) => {
+  const { steps, run, go } = await fixture(t)
   const [, base, same] = await steps(go, observe, delta)
   assert.equal(same.diff, "")
   assert.ok(!("diagnostics" in base))
@@ -135,27 +135,25 @@ test("real MCP: incremental ARIA refs work and navigation, tabs, selector or tru
   for (const i of [1, 4, 5, 6, 7]) assert.ok(next[i].snapshot, JSON.stringify(next[i]))
   assert.match(next[6].snapshot, /truncated/)
   t.diagnostic("Full snapshot " + base.snapshot.length + " chars, delta " + changed.diff.length + " chars")
-})
 
-test("real MCP: incremental observations omit unchanged content between distant edits", async (t) => {
-  const { steps, run, go } = await fixture(t)
-  const [, base] = await steps({ ...go, url: new URL("/preferences", go.url).href }, observe)
-  const selector = (name, tree) =>
+  // A real navigation starts an independent baseline without starting another browser.
+  const [, preferences] = await steps({ ...go, url: new URL("/preferences", go.url).href }, observe)
+  const selectorFor = (name, tree) =>
     "aria-ref=" + tree.split("\n").find((line) => line.includes(name)).match(/\[ref=([^\]]+)\]/)[1]
-  await steps({ action: "click", selector: selector('button "Save"', base.snapshot) })
-  const { data: [changed], textBytes } = await run([delta])
+  await steps({ action: "click", selector: selectorFor('button "Save"', preferences.snapshot) })
+  const { data: [disjoint], textBytes } = await run([delta])
   t.diagnostic("Incremental MCP observation: " + textBytes + " UTF-8 bytes")
-  assert.equal(changed.snapshot, undefined)
-  assert.equal(changed.diff.match(/^@@/gm).length, 2)
-  assert.match(changed.diff, /\+ .*button "Saved" .*?\[ref=/)
-  assert.match(changed.diff, /\+ .*link "Review" .*?\[ref=/)
-  assert.match(changed.diff, /\+ .*\/url: \/updated/)
-  assert.doesNotMatch(changed.diff, /Option \d+/)
+  assert.equal(disjoint.snapshot, undefined)
+  assert.equal(disjoint.diff.match(/^@@/gm).length, 2)
+  assert.match(disjoint.diff, /\+ .*button "Saved" .*?\[ref=/)
+  assert.match(disjoint.diff, /\+ .*link "Review" .*?\[ref=/)
+  assert.match(disjoint.diff, /\+ .*\/url: \/updated/)
+  assert.doesNotMatch(disjoint.diff, /Option \d+/)
   const [full] = await steps({ ...delta, incremental: false })
   assert.match(full.snapshot, /Option 24/)
   assert.match(full.snapshot, /\/url: \/updated/)
-  const additions = changed.diff.split("\n").filter((line) => line.startsWith("+ ")).join("\n")
-  const [, moved] = await steps({ action: "click", selector: selector('link "Review"', additions) }, delta)
+  const additions = disjoint.diff.split("\n").filter((line) => line.startsWith("+ ")).join("\n")
+  const [, moved] = await steps({ action: "click", selector: selectorFor('link "Review"', additions) }, delta)
   assert.match(moved.url, /\/updated$/)
   assert.ok(moved.snapshot)
 })
