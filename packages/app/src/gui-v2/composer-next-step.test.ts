@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { createComposerNextStep, type Intent, type Turn } from "./composer-next-step"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createComposerNextStep, setSuggestionMode, suggestionMode, type Intent, type Turn } from "./composer-next-step"
 
 test("a canceled optional model request stays invisible and is not retried when the draft clears", async () => {
   const pending = Promise.withResolvers<Intent>()
@@ -37,4 +38,13 @@ test("a canceled optional model request stays invisible and is not retried when 
   } finally {
     view.dispose()
   }
+})
+
+test("global settings readback is immediately visible to the next composer attempt", async () => {
+  const client = { global: { config: { get: async () => ({ data: {} }) } } } as unknown as OpencodeClient
+  expect(await suggestionMode(client)).toBe("rules")
+  setSuggestionMode(client, "model")
+  expect(await suggestionMode(client)).toBe("model")
+  setSuggestionMode(client, "off")
+  expect(await suggestionMode(client)).toBe("off")
 })

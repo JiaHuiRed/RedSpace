@@ -506,6 +506,27 @@ for (const name of ["redcode.json", "redcode.jsonc"] as const)
     )
   })
 
+it.effect("persists composer settings globally without changing the main model", () =>
+  withGlobalConfig({ name: "redcode.jsonc", config: { model: "test/main" } }, ({ dir }) =>
+    Effect.gen(function* () {
+      const next = { mode: "model", model: "test/composer", variant: "low" } as const
+      yield* Config.use.updateGlobal({ composer_suggestions: next })
+      expect((yield* Config.use.getGlobal()).composer_suggestions).toEqual(next)
+      yield* Config.use.updateGlobal({ composer_suggestions: { mode: "off" } })
+      expect((yield* Config.use.getGlobal()).composer_suggestions).toMatchObject({ mode: "off" })
+      yield* Config.use.updateGlobal({
+        composer_suggestions: { mode: "model", model: "test/replacement", variant: "default" },
+      })
+      const file = path.join(dir, "redcode.jsonc")
+      const text = yield* AppFileSystem.use.readFileString(file)
+      expect(ConfigParse.jsonc(text, file)).toMatchObject({
+        model: "test/main",
+        composer_suggestions: { mode: "model", model: "test/replacement", variant: "default" },
+      })
+    }),
+  ),
+)
+
 // 261031 Red 权限面板：把某个工具改回「继承」时前端传空对象（REST 请求体传不了 undefined），
 // 由 updateGlobal 在落盘前翻成删键；同一次 patch 里其它规则必须保留。
 it.effect("writes permission rules and drops a tool set back to inherit", () =>

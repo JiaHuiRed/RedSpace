@@ -14,7 +14,6 @@ import "./workspace-settings-tiers.css"
 
 type Tiers = NonNullable<Config["subagent_models"]>
 type Pair = Exclude<Tiers["explore"], "inherit" | undefined>
-type Tier = "light" | "strong"
 type Catalog = Awaited<ReturnType<typeof readModelCatalog>>
 
 export function SettingsModelTiers(props: {
@@ -114,9 +113,10 @@ export function SettingsModelTiers(props: {
                       return model()?.name ?? settingsCodeT("tiers.unavailable", { id: value() })
                     }
                     return (
-                      <TierPicker
-                        role={role}
-                        tier={tier}
+                      <SettingsModelPicker
+                        label={`${role} · ${settingsCodeT(`tiers.${tier}`)}`}
+                        caption={settingsCodeT(`tiers.${tier}`)}
+                        item={{ "data-subagent-tier": `${role}-${tier}` }}
                         name={name()}
                         provider={choices()?.names.get(model()?.providerID ?? "")}
                         model={model()}
@@ -139,9 +139,11 @@ export function SettingsModelTiers(props: {
   )
 }
 
-function TierPicker(props: {
-  role: string
-  tier: Tier
+export function SettingsModelPicker(props: {
+  label: string
+  caption?: string
+  align?: "end"
+  item?: Record<string, string>
   name: string
   provider?: string
   model?: Catalog["models"][number]
@@ -153,8 +155,6 @@ function TierPicker(props: {
 }) {
   const id = createUniqueId()
   const [open, setOpen] = createSignal(false)
-  const tier = () => settingsCodeT(`tiers.${props.tier}`)
-  const label = () => `${props.role} · ${tier()}`
   const current = createMemo(() => {
     const model = props.model
     return model && { providerID: model.providerID, modelID: model.id }
@@ -187,7 +187,8 @@ function TierPicker(props: {
       const up = below < maxHeight && above > below
       const top = up ? anchor.top - height - gap : anchor.bottom + gap
       panel.style.setProperty("--picker-height", `${Math.min(maxHeight, up ? above : below)}px`)
-      panel.style.left = `${fit(anchor.left, window.innerWidth - width)}px`
+      const left = props.align === "end" ? anchor.right - width : anchor.left
+      panel.style.left = `${fit(left, window.innerWidth - width)}px`
       panel.style.top = `${fit(top, window.innerHeight - height)}px`
     }
     place()
@@ -204,13 +205,13 @@ function TierPicker(props: {
   })
   return (
     <div class="tier-choice">
-      <span>{tier()}</span>
+      <Show when={props.caption}>{(value) => <span>{value()}</span>}</Show>
       <button
         ref={trigger}
         type="button"
         popovertarget={id}
-        data-subagent-tier={`${props.role}-${props.tier}`}
-        aria-label={`${label()}: ${props.name} ${props.provider ?? ""} ${props.variant ?? ""}`}
+        {...props.item}
+        aria-label={`${props.label}: ${props.name} ${props.provider ?? ""} ${props.variant ?? ""}`}
         disabled={props.disabled}
       >
         <Show when={props.model} fallback={<Icon name="providers" />}>
@@ -229,7 +230,7 @@ function TierPicker(props: {
         popover="auto"
         class="gui-v2-mep-popover tier-popover"
         role="group"
-        aria-label={label()}
+        aria-label={props.label}
         on:toggle={(event) => {
           // Let the browser restore focus to the invoker before unmounting the focused control.
           setOpen(event.newState === "open")

@@ -121,3 +121,16 @@
 .tier-popover .mep-flyout {
   max-height: min(312px, 100dvh - 48px);
 }
+
+[data-setting="composer-next-step-model"] .gui-v2-settings-row-control {
+  flex: 1 1 240px;
+}
+[data-setting="composer-next-step-model"] .tier-choice {
+  flex: 0 1 180px;
+  max-width: 100%;
+}
+[data-setting="composer-next-step-model"] .tier-choice > button {
+  margin-top: 0;
+  min-height: 36px;
+  padding: 5px 8px;
+}

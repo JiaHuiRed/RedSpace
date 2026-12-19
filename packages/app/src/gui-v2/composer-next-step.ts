@@ -48,6 +48,10 @@ export function failureSuggestion(checks: readonly TurnCheck[]) {
 }
 
 const preferences = new WeakMap<OpencodeClient, { until: number; request: Promise<Mode> }>()
+export function setSuggestionMode(client: OpencodeClient, mode: Mode) {
+  preferences.set(client, { until: Date.now() + TTL, request: Promise.resolve(mode) })
+}
+
 export function suggestionMode(client: OpencodeClient): Promise<Mode> {
   const cached = preferences.get(client)
   if (cached && Date.now() < cached.until) return cached.request

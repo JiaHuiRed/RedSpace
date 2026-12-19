@@ -7,6 +7,17 @@ import type { GuiV2Locale } from "./strings"
 import { guiV2Locale } from "./strings"
 
 const en = {
+  "composer.title": "Next-step suggestions",
+  "composer.off": "Off",
+  "composer.rules": "Rules only",
+  "composer.model": "Independent model",
+  "composer.enable": "Save and enable",
+  "composer.charge": "Requests use this provider’s quota.",
+  "composer.empty": "No eligible model in this workspace.",
+  "composer.catalogFailed": "Couldn't load models.",
+  "composer.readFailed": "Couldn't read this setting.",
+  "composer.saveFailed": "Couldn't apply this setting.",
+
   "tools.title": "Parallel tools",
   "tools.limit": "Concurrent reads and searches",
   "tools.default": "Default",
@@ -53,6 +64,17 @@ const en = {
 export type SettingsCodeKey = keyof typeof en
 
 const zh: Record<SettingsCodeKey, string> = {
+  "composer.title": "下一步联想",
+  "composer.off": "关闭",
+  "composer.rules": "仅规则",
+  "composer.model": "独立模型",
+  "composer.enable": "保存并启用",
+  "composer.charge": "请求计入所选供应商额度。",
+  "composer.empty": "当前没有符合条件的模型。",
+  "composer.catalogFailed": "没能读取模型列表。",
+  "composer.readFailed": "没能读取这项设置。",
+  "composer.saveFailed": "没能应用这项设置。",
+
   "tools.title": "工具并行",
   "tools.limit": "同时读取和搜索的工具数",
   "tools.default": "默认",

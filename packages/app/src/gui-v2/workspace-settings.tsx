@@ -20,6 +20,7 @@ import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
 import { t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
+import { SettingsComposer } from "./workspace-settings-composer"
 import { settingsCodeT } from "./workspace-settings-code.strings"
 import { SettingsService } from "./workspace-settings-service"
 import { settingsServiceT } from "./workspace-settings-service.strings"
@@ -429,6 +430,7 @@ function SettingsDialog(
     row("general", language.t("settings.general.row.avatar.title"), "头像 avatar")
     if (pet) row("general", language.t("settings.general.row.petEnabled.title"), "赤 桌宠 desktop pet")
     row("general", language.t("settings.general.row.releaseNotes.title"), "新功能 发行说明 release notes")
+    if (props.client) row("general", settingsCodeT("composer.title"), "输入提示 下一步 Tab 独立模型 suggestion")
     if (props.checkDesktopUpdate) {
       row("general", t("desktop.update.check"), "更新 update")
       for (const key of ["desktop.notify.general", "desktop.notify.approval", "desktop.notify.error"] as const) row("general", t(key))
@@ -606,7 +608,12 @@ function SettingsDialog(
                 </Show>
               </Match>
               <Match when={props.section === "general"}>
-                <GeneralSection desktop={!!props.checkDesktopUpdate} />
+                <GeneralSection
+                  desktop={!!props.checkDesktopUpdate}
+                  client={props.client}
+                  directory={props.directory}
+                  serverKey={props.serverKey}
+                />
                 <Show when={props.checkDesktopUpdate}>
                   <DesktopUpdateSettings
                     checkDesktopUpdate={props.checkDesktopUpdate}
@@ -720,7 +727,7 @@ function DesktopUpdateSettings(props: DesktopUpdates) {
   )
 }
 
-function GeneralSection(props: { desktop: boolean }) {
+function GeneralSection(props: { desktop: boolean; client?: OpencodeClient; directory?: string; serverKey?: string }) {
   const language = useLanguage()
   const settings = useSettings()
   const pet = useContext(WorkspacePetContext)
@@ -853,6 +860,9 @@ function GeneralSection(props: { desktop: boolean }) {
             onChange={(event) => settings.general.setReleaseNotes(event.currentTarget.checked)}
           />
         </SettingsRow>
+        <Show when={props.client} keyed>
+          {(client) => <SettingsComposer client={client} directory={props.directory} serverKey={props.serverKey} />}
+        </Show>
       </SettingsGroup>
       <SoundsSection />
     </SettingsPanel>

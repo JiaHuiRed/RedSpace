@@ -1,3 +1,4 @@
+import { canSuggestWith, suggestionEffort } from "@redcode-ai/core/composer-suggestion-policy"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
 import type { PickerModelKey } from "@/utils/model-picker"
@@ -7,7 +8,12 @@ import { sessionModelT } from "./session-model.strings"
 export type CatalogModel = PickerModel & { variants: string[] }
 
 // 工程设置与输入框共用项目的可见目录；选择和保存仍归各自的宿主。
-export async function readModelCatalog(client: OpencodeClient, directory?: string, signal?: AbortSignal) {
+export async function readModelCatalog(
+  client: OpencodeClient,
+  directory?: string,
+  signal?: AbortSignal,
+  purpose?: "composer-suggestion",
+) {
   const [{ data }, visibility] = await Promise.all([
     client.config.providers({ directory }, { throwOnError: true, signal }),
     readModelVisibility(),
@@ -18,12 +24,16 @@ export async function readModelCatalog(client: OpencodeClient, directory?: strin
     const start = models.length
     for (const model of Object.values(provider.models)) {
       if (modelHidden(visibility, provider.id, model.id)) continue
+      if (purpose === "composer-suggestion" && !canSuggestWith(model)) continue
+      const variants = Object.entries(model.variants ?? {})
+        .filter(([, value]) => purpose !== "composer-suggestion" || suggestionEffort(value))
+        .map(([key]) => key)
       models.push({
         providerID: provider.id,
         id: model.id,
         name: model.name || model.id,
         cost: model.cost,
-        variants: Object.keys(model.variants ?? {}),
+        variants,
       })
     }
     if (models.length > start) {
