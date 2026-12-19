@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/electron-windows.yml"
       - "packages/app/e2e/standalone-windows.mjs"
+      - "packages/app/e2e/memory-windows.mjs"
 
 permissions:
   contents: read
@@ -29,6 +30,14 @@ jobs:
       - name: Build the Windows x64 installer
         working-directory: packages/desktop
         run: bun run release:win
+      - name: Prepare the repository's local MCP fixtures
+        shell: pwsh
+        run: |
+          npm ci --prefix webqa-server --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --replace-registry-host=always
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Junction -Path plugins/mcp-su-prememory-local/node_modules -Target (Resolve-Path webqa-server/node_modules).Path | Out-Null
+          npm install --prefix plugins/mcp-process-mgmt --ignore-scripts --no-audit --no-fund --omit=dev --no-save @modelcontextprotocol/sdk@1.30.0 zod@3.25.76 bun-pty@0.4.10
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install and exercise the real Electron application
         shell: pwsh
         run: |
@@ -37,5 +46,5 @@ jobs:
           $installed = Join-Path $env:RUNNER_TEMP 'RedSpaceInstalled'
           $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList "/S /D=$installed" -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
-          node packages/app/e2e/standalone-windows.mjs "$installed/RedSpace.exe"
+          node packages/app/e2e/standalone-windows.mjs "$installed/RedSpace.exe" --memory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

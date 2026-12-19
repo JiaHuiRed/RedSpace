@@ -46,12 +46,19 @@ const steps = [
 ]
 let index = 0
 let replayedMemory = false
+const memory = process.argv.includes("--memory") ? await import("./memory-windows.mjs") : undefined
+const hold = { pending: new Set() }
 const provider = createServer(async (request, response) => {
   let raw = ""
   for await (const chunk of request) raw += chunk
   const body = JSON.parse(raw)
   const messages = JSON.stringify(body.messages)
   const tools = body.tools?.map((item) => item.function.name) ?? []
+  const marker = messages.match(/MEMORY_RUN_[01]/)?.[0]
+  if (marker && tools.length && hold.release) {
+    hold.pending.add(marker)
+    await hold.release
+  }
   const recall = messages.includes("Recall the saved preferences")
   if (recall && tools.length) {
     replayedMemory ||= messages.includes("Release labels use amber.") && messages.includes("Use a short final summary.")
@@ -136,6 +143,7 @@ async function turn(api, text) {
 }
 try {
   const api = await open({ firstLaunch: true })
+  if (memory) await memory.sample(desktop, "clean-install")
   const link = "redspace://open-project?" + new URLSearchParams({ directory: project })
   const second = spawn(exe, [link], { cwd: project })
   assert.equal((await once(second, "exit"))[0], 0)
@@ -188,6 +196,15 @@ try {
   assert.ok((await stat(path.join(globalRoot, "data", "redspace.db"))).size > 0)
   for (const file of sentinels) assert.equal(await readFile(file, "utf8"), "development sentinel")
   console.log("Installed desktop opened an empty project, completed a tool-driven task and restored both memories after restart.")
+  if (memory) {
+    await memory.sample(desktop, "stock-two")
+    await memory.seedTools(restarted, fixture, project, sibling)
+    await memory.sample(desktop, "cold-tools")
+    await desktop.close()
+    desktop = undefined
+    const measured = await open()
+    await memory.benchmark({ app: desktop, api: measured, project, sibling, hold })
+  }
 } finally {
   try { await desktop?.close() } finally { provider.closeAllConnections(); provider.close() }
 }
