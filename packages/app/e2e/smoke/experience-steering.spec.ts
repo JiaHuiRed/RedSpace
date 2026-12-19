@@ -1,138 +1,153 @@
 import { expect, test } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
-import { mockRedCodeServer } from "../utils/mock-server"
-
-// V1 已退役：本用例用 `/v1/<目录>/session/<id>` 深链打开会话，该入口不再解析。
-// 待按 V2 的 `#code/<projectID>/<sessionID>` 与 V2 选择器重写后，再删掉这行跳过。
-test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+import { json, mockRedCodeServer } from "../utils/mock-server"
 
 test("user guidance preserves drafts, retries the same request, and never restarts an ended task", async ({ page }) => {
   const failures: string[] = []
-  const network: string[] = []
-  const consoleErrors: string[] = []
+  const prompts: string[] = []
   page.on("pageerror", (error) => failures.push(error.message))
-  page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text())
-  })
   page.on("request", (request) => {
-    if (!["fetch", "xhr"].includes(request.resourceType())) return
-    const url = new URL(request.url())
-    network.push(`${url.origin}${url.pathname}`)
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/(prompt_async|message)$/.test(path)) prompts.push(path)
   })
-  const directory = fixture.directory
-  const parentID = "ses_guidance_parent"
-  const children = ["ses_guidance_a", "ses_guidance_b"]
-  const sessions = [parentID, ...children].map((id, index) => ({
-    ...fixture.sessions[0]!,
+
+  const parent = fixture.sessions[0]!
+  const children = ["ses_guidance_a", "ses_guidance_b"].map((id, index) => ({
+    ...parent,
     id,
-    title: index === 0 ? "Guidance parent" : `Guidance child ${index}`,
-    ...(index === 0 ? {} : { parentID }),
+    parentID: parent.id,
+    title: `Guidance child ${index + 1}`,
   }))
-  const model = { providerID: "redcode", modelID: "claude-opus-4-6" }
-  const seed = (sessionID: string) => [{
-    info: {
-      id: `msg_seed_${sessionID}`,
-      sessionID,
-      role: "user",
-      time: { created: 1700000000000 },
-      agent: "build",
-      model,
-    },
-    parts: [{
-      id: `prt_seed_${sessionID}`,
-      messageID: `msg_seed_${sessionID}`,
-      sessionID,
-      type: "text",
-      text: `Task for ${sessionID}`,
-    }],
-  }]
-  await mockRedCodeServer(page, {
-    sessions,
-    provider: fixture.provider,
-    directory,
-    project: fixture.project,
-    pageMessages: (sessionID) => ({ items: seed(sessionID) }),
-  })
-  let running = true
-  let delivery = "queued"
-  const requests: { sessionID: string; requestID: string; message: string }[] = []
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    const reply = (body: unknown, status = 200) => route.fulfill({
-      status,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
-      body: JSON.stringify(body),
-    })
-    if (route.request().method() === "OPTIONS") return reply({})
-    if (url.pathname === "/background") return reply(children.map((id, index) => ({
-      id,
-      type: "task",
-      title: `Guidance child ${index + 1}`,
-      status: running ? "running" : "completed",
-      sessionID: id,
-      parentSessionID: parentID,
-      startedAt: 1700000000000,
-    })))
-    const steer = url.pathname.match(/^\/background\/tasks\/([^/]+)\/steer$/)
-    if (steer) {
-      const body = route.request().postDataJSON() as { requestID: string; message: string }
-      requests.push({ sessionID: steer[1]!, ...body })
-      if (requests.length === 1) return reply({ message: "temporary guidance failure" }, 500)
-      return reply({ messageID: `msg_guidance_${requests.length}`, state: "queued" })
+  const tasks = children.map((child, index) => {
+    const messageID = `msg_task_${index}`
+    return {
+      info: { ...fixture.messages[parent.id]![1]!.info, id: messageID, time: { created: 1700000001000 + index } },
+      parts: [
+        {
+          id: `prt_${child.id}`,
+          messageID,
+          sessionID: parent.id,
+          type: "tool",
+          tool: "task",
+          callID: `call_${index}`,
+          state: {
+            status: "running",
+            title: child.title,
+            input: {},
+            metadata: { sessionId: child.id },
+            time: { start: 1 },
+          },
+        },
+      ],
     }
-    const receipt = url.pathname.match(/^\/session\/([^/]+)\/message\/(msg_guidance_\d+)$/)
-    if (receipt) return reply({
-      info: { ...seed(receipt[1]!)[0]!.info, id: receipt[2], delivery },
-      parts: [],
-    })
-    return route.fallback()
   })
-  const open = async (id: string) => {
-    await page.goto(`/v1/${base64Encode(directory)}/session/${id}`)
-    await page.locator('[data-action="subagent-guidance"]').click({ timeout: 30000 })
-  }
-  const composer = page.locator('[data-component="task-steering"]')
+  const guidance = "只核查 KH 的同步入口，先别看归档"
+  const requests: { sessionID: string; requestID: string; message: string }[] = []
+  let delivered = false
+  let ended = false
+  await mockRedCodeServer(page, {
+    ...fixture,
+    sessions: [parent, ...children],
+    pageMessages: (sessionID) => {
+      if (sessionID === parent.id) return { items: [fixture.messages[parent.id]![0], ...tasks] }
+      // V2 derives the receipt from the child transcript, including on remount.
+      const items = requests.slice(1).flatMap((request, index) => {
+        if (request.sessionID !== sessionID) return []
+        const id = `msg_guidance_${index + 2}`
+        const delivery = index === 0 && delivered ? "delivered" : "queued"
+        return [
+          {
+            info: {
+              ...fixture.messages[parent.id]![0]!.info,
+              id,
+              sessionID,
+              delivery,
+              time: { created: 1700000002000 + index },
+            },
+            parts: [{ id: `prt_${id}`, type: "text", messageID: id, sessionID, text: request.message }],
+          },
+        ]
+      })
+      return { items }
+    },
+  })
+  await page.route(
+    (url) => url.pathname === `/session/${parent.id}/children`,
+    (route) => json(route, children),
+  )
+  await page.route(
+    (url) => url.pathname === "/background",
+    (route) =>
+      json(
+        route,
+        children.map(({ id, title }) => ({
+          id,
+          title,
+          type: "task",
+          status: ended && id === children[0]!.id ? "completed" : "running",
+          sessionID: id,
+          parentSessionID: parent.id,
+          startedAt: 1700000000000,
+        })),
+      ),
+  )
+  await page.route(/\/background\/tasks\/[^/]+\/steer(?:\?|$)/, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    const sessionID = new URL(route.request().url()).pathname.split("/")[3]!
+    requests.push({ sessionID, ...route.request().postDataJSON() })
+    if (requests.length === 1) return json(route, { message: "temporary guidance failure" }, 500)
+    return json(route, { messageID: `msg_guidance_${requests.length}`, state: "queued" })
+  })
+
+  await page.goto(`/v2.html#code/${fixture.project.id}/${parent.id}`)
+  const side = page.locator(".gui-v2-side")
+  const composer = side.locator(".child-session-compose")
   const input = composer.locator("textarea")
-  const send = composer.locator("button").last()
+  const send = composer.locator('[data-action="send-child-guidance"]')
+  const receipt = composer.locator(".child-session-receipt")
+  const open = async (child: (typeof children)[number]) => {
+    if (await input.isVisible()) await side.locator('[data-action="close-side-pane"]').click()
+    await page.locator(`main [data-part-id="prt_${child.id}"] [data-action="open-child-session"]`).click()
+    await expect(input).toBeVisible()
+  }
   await open(children[0]!)
-  await expect(input).toBeVisible().catch((error: unknown) => {
-    throw new Error(`${String(error)}\nClient evidence: ${JSON.stringify({ failures, consoleErrors, network })}`)
-  })
-  await expect(input).toBeEnabled()
-  await input.fill("只核查 KH 的同步入口，先别看归档")
+  await input.fill(guidance)
   await send.click()
-  await expect(composer.getByRole("alert")).toBeVisible().catch((error: unknown) => {
-    throw new Error(`${String(error)}\nDelivery evidence: ${JSON.stringify({ requests, consoleErrors, failures, network })}`)
-  })
-  await expect(input).toHaveValue("只核查 KH 的同步入口，先别看归档")
+  await expect(composer.getByRole("alert")).toHaveAttribute("data-state", "warning")
+  await expect(input).toHaveValue(guidance)
   await send.click()
   await expect(input).toHaveValue("")
-  await expect.poll(() => requests.length).toBe(2)
-  expect(requests[1]!.requestID).toBe(requests[0]!.requestID)
-  expect(requests.every((request) => request.sessionID === children[0])).toBe(true)
-  delivery = "delivered"
-  await expect(composer.getByRole("status")).toContainText(/Delivered|已送达/)
+  await expect(receipt).toHaveAttribute("data-state", "queued")
+  expect(requests).toHaveLength(2)
+  expect(requests[0]).toMatchObject({ sessionID: children[0]!.id, requestID: expect.any(String), message: guidance })
+  expect(requests[1]).toEqual(requests[0])
+  delivered = true
+  await open(children[0]!)
+  await expect(receipt).toHaveAttribute("data-state", "delivered")
+  await expect(receipt).toContainText(/Delivered|已送达/)
 
-  delivery = "queued"
-  await input.fill("只核查 KH 的同步入口，先别看归档")
+  await input.fill(guidance)
   await send.click()
-  await expect.poll(() => requests.length).toBe(3)
+  await expect(receipt).toHaveAttribute("data-state", "queued")
+  expect(requests).toHaveLength(3)
   expect(requests[2]!.requestID).not.toBe(requests[1]!.requestID)
-  running = false
-  await expect(composer.getByRole("status")).toContainText(/ended|已结束/)
-  await composer.getByRole("status").getByRole("button").click()
-  await expect(input).toHaveValue("只核查 KH 的同步入口，先别看归档")
+  expect(requests[2]).toMatchObject({ sessionID: children[0]!.id, message: guidance })
+  ended = true
+  await expect(side.locator(".child-session-status")).toHaveAttribute("data-state", "ended", { timeout: 10_000 })
+  await expect(receipt).toContainText(/Not delivered|未送达/)
+  await composer.locator('[data-action="restore-guidance"]').click()
+  await expect(input).toHaveValue(guidance)
   await expect(send).toBeDisabled()
+
   await open(children[1]!)
-  await expect(input).toBeVisible()
+  await expect(input).toHaveValue("")
   await input.fill("B 的未发送草稿")
   await open(children[0]!)
-  await expect(input).toHaveValue("只核查 KH 的同步入口，先别看归档")
+  await expect(input).toHaveValue(guidance)
+  await expect(send).toBeDisabled()
   await open(children[1]!)
   await expect(input).toHaveValue("B 的未发送草稿")
   expect(requests).toHaveLength(3)
+  expect(prompts).toEqual([])
   expect(failures).toEqual([])
 })
