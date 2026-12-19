@@ -208,7 +208,8 @@ it.instance(
       const result = yield* context.execute({ query: "drawMarker" }, ctx)
       expect(result.metadata).toMatchObject({ truncated: false, blocks: 1 })
       expect(result.output.split("\n")[0]).toBe("bridge.ts:1")
-      expect(result.output.match(/^\d+:/gm)).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 1}:`))
+      const lines = Array.from(result.output.match(/^\d+:/gm) ?? [])
+      expect(lines).toEqual(Array.from({ length: 11 }, (_, i) => `${i + 1}:`))
     }),
   {
     files: {

@@ -50,7 +50,7 @@ test("two-character LIKE recall orders by recency before limiting candidates", (
   for (const args of [["代理"], ["--all", "代理"]]) {
     const result = recall(db, args, { RECALL_LIMIT: "5" })
     expect(result.exitCode).toBe(0)
-    expect(result.stdout.match(/#\d+/g)).toEqual(["#12", "#11", "#10", "#9", "#8"])
+    expect(Array.from(result.stdout.match(/#\d+/g) ?? [])).toEqual(["#12", "#11", "#10", "#9", "#8"])
   }
 })
 
