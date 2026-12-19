@@ -103,6 +103,15 @@ export function createPetHostRegistry(deps: {
       return pickActive()
     },
 
+    // An explicit null from the GUI means the setting is off. Registration is
+    // still live until the first snapshot. A TUI or another GUI may need the host.
+    needsHost(): boolean {
+      for (const source of sources.values()) {
+        if (source.connected && (source.kind === "tui" || !source.sequence || source.snapshot !== null)) return true
+      }
+      return false
+    },
+
     connectedCount(): number {
       let count = 0
       for (const source of sources.values()) if (source.connected) count++

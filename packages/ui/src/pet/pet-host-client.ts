@@ -52,6 +52,8 @@ export function createPetHostClient(deps: {
   let connection: Connection | undefined
   let connecting: Promise<boolean> | undefined
   let pendingActivate = false
+  // The GUI window may focus before the renderer has read the pet setting.
+  let wantsHost = deps.kind === "tui"
   let disposed = false
 
   function authHeaders(token: string): Record<string, string> {
@@ -157,7 +159,7 @@ export function createPetHostClient(deps: {
     }
     // 宿主未运行或不应答：有 spawn 登记就拉起（detached，GUI 退出不影响宿主），轮询登记文件
     const install = validatePetInstallFile(readJson(PET_HOST_INSTALL_FILE))
-    if (disposed || !install) return false
+    if (disposed || !wantsHost || !install) return false
     if (running) {
       try {
         process.kill(running.pid, 0)
@@ -200,6 +202,9 @@ export function createPetHostClient(deps: {
       if (disposed) return false
       // 序号按调用顺序分配，连接期间切项目后，旧快照不能反过来覆盖新项目。
       const current = ++sequence
+      wantsHost = deps.kind === "tui" || snapshot !== null
+      // A disabled source still clears its existing snapshot. Never spawn just to hide it.
+      if (!wantsHost && !connection && !connecting) return true
       const ok = await ensureConnected()
       const host = ok ? validatePetHostFile(readJson(PET_HOST_FILE)) : undefined
       const conn = connection
@@ -229,6 +234,7 @@ export function createPetHostClient(deps: {
       if (disposed) return
       pendingActivate = true
       // 首次激活由 openConnection 补发一次。再次发送可能抢回已切到 GUI 的桌宠。
+      if (!connection && !wantsHost) return
       if (!connection) return void ensureConnected()
       const host = validatePetHostFile(readJson(PET_HOST_FILE))
       if (host) void sendActivate(host, connection)

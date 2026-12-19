@@ -213,6 +213,7 @@ try {
     const probe = await turn(measured, "MEMORY_FIRST_USE", hold.probe)
     assert.deepEqual(probe.tools.map(t => [t.tool, t.state.status]), [[hold.probe, "completed"]])
     await memory.verifyFirstUse(measured, project, desktop)
+    await memory.verifyPetLifetime(desktop)
   }
 } finally {
   try { await desktop?.close() } finally { provider.closeAllConnections(); provider.close() }

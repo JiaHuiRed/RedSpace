@@ -87,3 +87,23 @@ test("a stale response cannot tear down a newer project's stream", async () => {
   expect(h.calls.filter((call) => call === "register")).toHaveLength(1)
   h.client.dispose()
 })
+
+test("a GUI focus and disabled snapshot do not launch a pet host, enabling still does", async () => {
+  const launches: string[][] = []
+  const client = createPetHostClient({
+    kind: "gui",
+    log: () => {},
+    readJson: (name) => name === PET_HOST_FILE
+      ? undefined
+      : { protocol: 1, version: "test", command: ["RedSpace.exe", "--pet-host"] },
+    sleep: async () => {},
+    spawnHost: (command) => launches.push(command),
+  })
+  client.activate()
+  await client.push(null)
+  client.activate()
+  expect(launches).toEqual([])
+  await client.push({ kind: "idle", outfit: "default", behavior: resolvePetBehavior() })
+  expect(launches).toEqual([["RedSpace.exe", "--pet-host"]])
+  client.dispose()
+})

@@ -127,12 +127,58 @@ export async function verifyFirstUse(api, project, app) {
     assert.equal(status[key]?.status, key === "mcp-process-mgmt" ? "connected" : "deferred")
   }
   console.log("A real cached tool ran successfully. Only its own MCP service started.")
+  const rows = await processRoles(app)
+  console.log("RS_ROLES " + JSON.stringify(rows))
+  assert.equal(rows.filter(r => r.Role === "Process manager").length, 1)
+  assert.ok(rows.some(r => r.Role === "Renderer" && r.PrivateWS_MiB > 0))
+}
+
+async function processRoles(app) {
   const { stdout } = await exec("pwsh", [
     "-NoProfile", "-NonInteractive", "-File", "script/windows-process-snapshot.ps1",
     "-RootProcessId", String(app.process().pid), "-AsJson",
   ], { timeout: 15000, windowsHide: true })
-  const rows = JSON.parse(stdout.trim())
-  console.log("RS_ROLES " + JSON.stringify(rows))
-  assert.equal(rows.filter(r => r.Role === "Process manager").length, 1)
-  assert.ok(rows.some(r => r.Role === "Renderer" && r.PrivateWS_MiB > 0))
+  return JSON.parse(stdout.trim())
+}
+
+// This is deliberately outside the nine A/B stages. Compare with the same
+// settings screen open and no TUI source. Exercise the real settings control.
+export async function verifyPetLifetime(app) {
+  const page = await app.firstWindow()
+  await page.locator('[data-action="open-settings"]').click({ timeout: 15000 })
+  await page.locator('.gui-v2-settings [data-section="general"]').click({ timeout: 15000 })
+  const toggle = page.locator('[data-action="settings-desktop-pet"]')
+  await toggle.waitFor({ state: "attached", timeout: 15000 })
+  assert.ok(await toggle.isChecked())
+  const before = await processRoles(app)
+  const pet = before.find(r => r.Role === "Pet host")
+  assert.ok(pet, "Expected the desktop pet to be running")
+  const children = before.filter(r => r.Parent === pet.PID)
+  await toggle.uncheck({ timeout: 15000 })
+  await delay(18000)
+  const after = await processRoles(app)
+  console.log("RS_PET " + JSON.stringify({ before, after }))
+  assert.ok(!after.some(r => r.Role === "Pet host"))
+  const pids = [pet, ...children].map(row => row.PID)
+  assert.ok(pids.every(pid => Number.isSafeInteger(pid) && pid > 0))
+  const remaining = await exec("pwsh", [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "(@(Get-Process | Where-Object { $_.Id -in @(" + pids.join(",") + ") })).Count",
+  ], { timeout: 15000, windowsHide: true })
+  assert.equal(remaining.stdout.trim(), "0", "The old pet subtree must also be gone outside the app tree")
+  await page.evaluate(() => window.api.desktopPet.activate())
+  await delay(2000)
+  assert.ok(!(await processRoles(app)).some(r => r.Role === "Pet host"))
+  await toggle.check({ timeout: 15000 })
+  for (let i = 0; i < 16; i++) {
+    await delay(750)
+    const current = await processRoles(app)
+    const host = current.find(r => r.Role === "Pet host")
+    if (host && current.some(r => r.Parent === host.PID && r.Role === "Renderer")) {
+      assert.equal(current.filter(r => r.Role === "Pet host").length, 1)
+      console.log("The disabled pet host exited, stayed stopped on activation and reopened on demand.")
+      return
+    }
+  }
+  assert.fail("The pet did not return after enabling it")
 }

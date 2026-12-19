@@ -79,7 +79,7 @@ export async function runPetHost(): Promise<void> {
 
   let idleTimer: NodeJS.Timeout | undefined
   function syncIdleExit() {
-    if (registry.connectedCount() > 0) {
+    if (registry.needsHost()) {
       if (idleTimer) {
         clearTimeout(idleTimer)
         idleTimer = undefined
