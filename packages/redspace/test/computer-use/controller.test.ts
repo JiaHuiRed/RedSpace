@@ -1167,6 +1167,31 @@ test("a verified identical replacement consumes the ID without a write or extra 
   expect(r.state().phase).toBe("active")
 })
 
+test("whole-field replacement stops before dispatch when the native approval snapshot is stale", async () => {
+  const checks: unknown[] = []
+  const r = rig({
+    monitor: async () =>
+      Object.assign(() => {}, {
+        check: async () => {},
+        inspect: async (query?: unknown) => {
+          checks.push(query)
+          return query === "replace-check" ? undefined : control("Search", "Edit")
+        },
+        dispatch: async () => {
+          throw Error("stale replacement reached dispatch")
+        },
+      }),
+  })
+  await r.start("auto")
+  const { observationID } = await r.request()
+  const result = await r
+    .access()
+    .run(signal, { kind: "type", observationID, purpose: "Find", text: "A", replace: true })
+  expect(checks).toEqual(["replace-begin", "replace-check"])
+  expect(result.record).toMatchObject({ outcome: "blocked", reason: "target_changed", dispatch: "not_sent" })
+  expect(r.state().phase).toBe("paused")
+})
+
 test("whole-field replacement gets a one-shot approval and redacted audit even in Auto", async () => {
   const r = rig({
     inspect: () => control("Search", "Edit"),
@@ -1198,6 +1223,7 @@ test("Plan guides a unique visible control; ambiguity, stale pages and pause can
   const r = rig({
     driver: {
       observe: async () => frame,
+      preview: async () => sample,
       guide: async (id, point) => {
         r.events.push(point ? "guide " + id + " " + point.x + "," + point.y : "clear")
         return true
@@ -1214,7 +1240,56 @@ test("Plan guides a unique visible control; ambiguity, stale pages and pause can
   expect(r.events).toEqual(["guide 72 123,345", "clear"])
   frame = { ...frame, controls: [item], moreControls: true }
   await access.run(signal, undefined, undefined, { find: "导出" })
+  const { preview } = await r.c.command({ type: "preview", sessionID })
+  expect(preview).toBeDefined()
+  expect(preview?.point).toBeUndefined()
   await r.command("pause")
   expect(access.valid()).toBe(false)
   expect(r.events).toEqual(["guide 72 123,345", "clear", "unhighlight"])
+})
+
+test("a stale second selection, mode change and elevation each retire the previous Plan guide", async () => {
+  const item = { id: "1/2", name: "Export", role: "Button", enabled: true, x: 100, y: 345 }
+  const elements = [item, { ...item, id: "1/3", x: 800 }]
+  let bounds = sample.bounds
+  let clearable = true
+  const r = rig({
+    ask: async () => 0,
+    driver: {
+      controls: async () => ({ elements, bounds, more: false }),
+      preview: async () => sample,
+      guide: async (_, point) => {
+        r.events.push(point ? "mark " + point.x : "clear")
+        return !!point || clearable
+      },
+      unhighlight: () => r.events.push("unhighlight"),
+    },
+  })
+  await r.start("plan")
+  const show = (candidate: string) => r.c.command({ type: "guide-show", sessionID, candidate })
+  async function mark() {
+    const reply = await r.c.command({ type: "guide-find", sessionID, name: "Export" })
+    const [a, b] = reply.guide!.candidates!
+    expect((await show(a.id)).guide?.marked).toBe(true)
+    return b.id
+  }
+  const b = await mark()
+  bounds = "0,0,4,1"
+  expect((await show(b)).error).toBeDefined()
+  expect(r.events).toEqual(["mark 100", "clear"])
+  const { preview } = await r.c.command({ type: "preview", sessionID })
+  expect(preview).toBeDefined()
+  expect(preview?.point).toBeUndefined()
+  bounds = sample.bounds
+  await mark()
+  await r.mode("auto")
+  expect(r.events.at(-1)).toBe("clear")
+  await mark()
+  expect((await r.elevate("auto")).state.mode).toBe("auto")
+  expect(r.events.at(-1)).toBe("clear")
+  await r.mode("plan")
+  const next = await mark()
+  clearable = false
+  expect((await show(next)).state.phase).toBe("paused")
+  expect(r.events.slice(-2)).toEqual(["clear", "unhighlight"])
 })

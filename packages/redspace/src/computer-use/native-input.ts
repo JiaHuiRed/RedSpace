@@ -342,11 +342,35 @@ export const inputSource = String.raw`
     return true;
   }
 
+  // One pending approval inside this watcher only. Neither the old value nor a
+  // derivative of it leaves the native process. Heartbeats keep the snapshot.
+  sealed class Replacement {
+    public string Proof, Value;
+    public bool Checked;
+    public readonly System.Diagnostics.Stopwatch Age = System.Diagnostics.Stopwatch.StartNew();
+  }
+  static Replacement replacement;
+  static string CheckReplacement(IntPtr target, uint thread, uint owner, bool begin) {
+    var prior = replacement;
+    replacement = null;
+    var proof = Inspect("focus", target, thread, owner);
+    var control = proof.Split('|');
+    if (control.Length < 8 || control[2] != "Edit" || control[4] != "0" || control[5] != "1" || control[6] != "1")
+      return "none";
+    var value = EditValue(target, thread, owner, Focus(target, thread, owner), control[1]);
+    if (value == null || (!begin && (prior == null || prior.Checked || prior.Proof != proof || prior.Value != value)))
+      return "none";
+    replacement = begin ? new Replacement { Proof = proof, Value = value } : prior;
+    replacement.Checked = !begin;
+    return proof;
+  }
+
   static string Replace(IntPtr target, uint thread, uint owner, IntPtr focus, string bounds, string proof,
                         string[] control, string text) {
-    if (control[2] != "Edit" || !SingleLine(text)) return "rejected";
+    if (replacement == null || !replacement.Checked || replacement.Proof != proof ||
+        control[2] != "Edit" || !SingleLine(text)) return "rejected";
     var before = EditValue(target, thread, owner, focus, control[1]);
-    if (before == null) return "rejected";
+    if (before == null || before != replacement.Value) return "rejected";
     object pattern;
     bool masked;
     var item = Keyboard(focus, target, owner, out masked);

@@ -828,6 +828,13 @@ test("desktop history never shows raw typed text, titles, errors or unexpected r
   }
 })
 
+test("a capped observation does not claim a new screenshot", () => {
+  const item = (samples: number, bytes: number) =>
+    computerDetail(desktopTool("observe", "prt_view", { outcome: "observed", samples, bytes }))?.outcome
+  expect(item(0, 0)).toBe("No new screenshot")
+  expect(item(1, 2048)).toBe("Screenshot captured")
+})
+
 test("desktop history shows only the observation count, control number and known actions", () => {
   const title = (action: string, record: Record<string, unknown>) =>
     computerDetail(desktopTool(action, "prt_action", { name: "private-name", find: "private-query", ...record }))?.title

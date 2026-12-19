@@ -535,3 +535,51 @@ test("Plan local finder displays duplicate choices, marks the selected control, 
   expect(document.querySelector('[data-action="computer-guide-candidate"]')).toBeNull()
   expect(calls.some((call) => call.type === "preview")).toBe(false)
 })
+
+test("a new Plan lookup hides the old preview pointer and marked status even if revalidation fails", async () => {
+  const plan = { ...active, mode: "plan", requested: "plan" } as const
+  let marked = false
+  const retry = Promise.withResolvers<ComputerReply>()
+  mount(
+    async (cmd) => {
+      if (cmd.type === "guide-find")
+        return { state: plan, guide: { candidates: [{ id: "id", label: "Export", role: "Button", x: 100, y: 100 }] } }
+      if (cmd.type === "guide-show") {
+        if (marked) return retry.promise
+        marked = true
+        return { state: plan, guide: { marked: true } }
+      }
+      if (cmd.type === "preview" && marked)
+        return {
+          state: plan,
+          preview: {
+            width: 10,
+            height: 10,
+            data: "AA==",
+            point: { x: 0.1, y: 0.1, pending: false, guide: true, sequence: 1 },
+          },
+        }
+      return { state: plan }
+    },
+    plan,
+    "plan",
+  )
+  await click("manage")
+  const input = document.querySelector<HTMLInputElement>('[data-action="computer-guide-name"]')!
+  input.value = "Export"
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  input.closest("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }))
+  await tick()
+  await click("guide-candidate")
+  await click("preview")
+  expect(document.querySelector(".computer-pointer")).not.toBeNull()
+  expect(button("guide-clear")).not.toBeNull()
+  await click("guide-candidate")
+  expect(document.querySelector(".computer-pointer")).toBeNull()
+  expect(button("guide-clear")).toBeNull()
+  marked = false
+  retry.resolve({ state: plan, error: "stale selection" })
+  await tick()
+  expect(document.querySelector(".computer-pointer")).toBeNull()
+  expect(button("guide-clear")).toBeNull()
+})

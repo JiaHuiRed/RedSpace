@@ -610,7 +610,9 @@ export async function connectNative(
       if (!row) return
       const reported = parseWindow(row)
       if (reported.identity !== target.identity) throw new Error(unavailable)
-      return { bounds: reported.choice.bounds, elements: parseTree(line, row) ?? [], more }
+      const elements = line === "tree|" + row ? [] : parseTree(line, row)
+      if (!elements) return
+      return { bounds: reported.choice.bounds, elements, more }
     },
     async preview(windowID, signal) {
       const target = selected ?? windows.find((item) => item.choice.id === windowID)

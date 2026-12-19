@@ -201,6 +201,7 @@ export function createController(
     if (!state.mode || state.requested === requested) return
     const mode = restrictComputerMode(state.mode, requested)
     const suspended = state.phase === "paused" || g.dispatching
+    const clear = state.mode === "plan" && !suspended && (g.point?.guide || g.busy)
     invalidate(g)
     if (mode === "plan" || suspended) disarm(g)
     if (suspended) g.driver?.unhighlight?.()
@@ -216,6 +217,7 @@ export function createController(
           ? state.reason
           : undefined,
     })
+    if (clear) return localGuide(g, { type: "guide-clear" })
   }
 
   async function arm(g: Grant, mode: ComputerMode, signal: AbortSignal) {
@@ -223,8 +225,9 @@ export function createController(
     const watching = (g.monitor = new AbortController())
     const watch = await monitor(
       g.target!.id,
-      (reason) => {
+      (reason, action) => {
         if (grant !== g || watching.signal.aborted) return
+        if (action === "revoke") return close(reason)
         if (state.phase === "paused") watching.abort()
         else pause(reason)
       },
@@ -264,6 +267,7 @@ export function createController(
       )
       current(g, signal)
       if (answer !== 0) return { state }
+      if (state.mode === "plan" && g.point?.guide) await clearGuide(g, signal)
       await arm(g, mode, signal)
       current(g, signal)
       invalidate(g)
@@ -277,6 +281,7 @@ export function createController(
       return { state, error: "权限未提升" }
     } finally {
       g.busy = false
+      settleGuideClear(g)
     }
   }
 
@@ -395,6 +400,22 @@ export function createController(
       slot.resolve()
     }
   }
+  // Called under the same single-flight lock as capture and control lookup.
+  // Retire the old point before revalidation, even when the new choice fails.
+  async function clearGuide(g: Grant, signal: AbortSignal) {
+    g.point = undefined
+    if (g.previewing) await g.previewing
+    current(g, signal)
+    if (!g.driver?.guide) return
+    try {
+      if (!(await g.driver.guide(g.target!.id, undefined, signal))) throw new Error()
+      current(g, signal)
+    } catch (error) {
+      if (grant === g && !signal.aborted) pause("无法撤下窗口标记，请核对后恢复")
+      throw error
+    }
+  }
+
   async function localGuide(
     g: Grant,
     cmd: Extract<ComputerCommand, { type: "guide-find" | "guide-show" }> | { type: "guide-clear" },
@@ -404,7 +425,7 @@ export function createController(
       g.guideChoices = undefined
       g.guideWork?.abort()
     }
-    if (state.phase !== "active" || state.mode !== "plan" || !target || !driver?.controls || !driver.guide)
+    if (state.phase !== "active" || state.mode !== "plan" || !target || !driver?.guide)
       return cmd.type === "guide-clear" ? { state } : { state, error: "请先在 Plan 中授权目标窗口" }
     if (g.busy) {
       if (cmd.type !== "guide-clear") return { state, error: "请等待当前窗口操作完成" }
@@ -415,18 +436,12 @@ export function createController(
     const signal = AbortSignal.any([g.epoch.signal, work.signal])
     g.busy = true
     try {
-      if (g.previewing) await g.previewing
+      if (cmd.type === "guide-clear" || g.point?.guide) await clearGuide(g, signal)
+      else if (g.previewing) await g.previewing
       current(g, signal)
-      if (cmd.type !== "guide-clear") g.lastUsed = now()
-      if (cmd.type === "guide-clear" || cmd.type === "guide-find") {
-        if (cmd.type === "guide-clear" || g.point?.guide) {
-          g.point = undefined
-          await driver.guide(target.id, undefined, signal)
-          current(g, signal)
-        }
-        g.guideChoices = undefined
-      }
       if (cmd.type === "guide-clear") return { state }
+      if (!driver.controls) return { state, error: "暂时无法读取本机控件，请重试" }
+      g.lastUsed = now()
       if (cmd.type === "guide-show") {
         const choices = g.guideChoices
         const choice = choices?.items.get(cmd.candidate)
@@ -449,6 +464,7 @@ export function createController(
         g.point = { guide: true, x: live.x / 999, y: live.y / 999, bounds: page.bounds, time: now() }
         return { state, guide: { marked: true } }
       }
+      g.guideChoices = undefined
       if (typeof cmd.name !== "string" || cmd.name.length > 80) return { state, error: "请输入短控件名称" }
       let name: string
       try {
@@ -543,7 +559,7 @@ export function createController(
     } else if (cmd.type === "mode" || cmd.type === "elevate") {
       if (!isMode(cmd.mode) || !state.mode) return { state, error: "电脑操作尚未授权" }
       if (cmd.type === "elevate") return elevate(grant, cmd.mode)
-      changeMode(grant, cmd.mode)
+      return changeMode(grant, cmd.mode) ?? { state }
     } else return setup(cmd, grant)
     return { state }
   }
@@ -562,7 +578,7 @@ export function createController(
     const g = grant
     if (!g || g.sessionID !== sessionID || state.phase !== "active" || !g.target || !g.driver || !state.mode) return
     // The authoritative server role can reduce access independently of renderer events.
-    if (restrictComputerMode(state.mode, role) !== state.mode) changeMode(g, role)
+    if (restrictComputerMode(state.mode, role) !== state.mode) void changeMode(g, role)
     if (g.editGrant?.turn !== turn) g.editGrant = undefined
     const epoch = g.epoch.signal
     const mode = state.mode
@@ -711,7 +727,8 @@ export function createController(
           if (action && observation && request) {
             const watch = g.watch!
             const point = "x" in action ? action : undefined
-            const evidence = await watch.inspect(point)
+            const replacing = action.kind === "type" && action.replace
+            const evidence = await watch.inspect(replacing ? "replace-begin" : point)
             current(g, signal)
             if (evidence && /^[A-Za-z]{1,40}$/.test(evidence.role)) record.role = evidence.role
             if (element && !matchesElement(element, evidence))
@@ -785,7 +802,7 @@ export function createController(
                 return { record: complete("cancelled", "denied"), output: "Action denied. Paused. Do not retry." }
               }
               record.approval = "approved"
-              const latest = await watch.inspect(point)
+              const latest = await watch.inspect(replacing ? "replace-check" : point)
               current(g, signal)
               if (!sameControl(evidence, latest)) {
                 pause("审批期间目标已改变，请核对后恢复")
@@ -884,7 +901,10 @@ export function createController(
             }
             usable = stable
             note = `Action dispatched once. ${result.note} Do not repeat if uncertain. `
-          } else frame = await capture()
+          } else {
+            if (mode === "plan" && g.point?.guide) await clearGuide(g, signal)
+            frame = await capture()
+          }
           if (g.bytes + frame.data.length > MAX_BYTES) throw fail("Screenshot budget exhausted", "budget")
           g.bytes += frame.data.length
           g.total++
@@ -895,20 +915,15 @@ export function createController(
           const list =
             find !== undefined && usable ? controlList(controls, find, query?.offset, frame.moreControls) : undefined
           if (list) record.controls = list.controls.length
-          // A read-only, single match on this page is useful for "show me
-          // where". No synthetic click, focus change or extra model image.
+          // A partial scan cannot establish uniqueness, even for the preview.
           if (!action) {
-            const match = find && list?.controls.length === 1 ? list.controls[0] : undefined
-            const priorGuide = g.point?.guide
-            if (mode === "plan") {
-              // A truncated page is not proof of an unambiguous target. Keep the preview
-              // fallback, but don't make a potentially misleading real-window highlight.
-              const guide = match?.enabled && !frame.moreControls && !query?.offset ? match : undefined
-              if (
-                (guide || priorGuide) &&
-                (await driver.guide?.(target.id, guide && { ...guide, bounds: frame.bounds }, signal))
-              )
-                note += guide ? "Read-only desktop guide updated. The user clicks. " : ""
+            const match =
+              find && !frame.moreControls && !query?.offset && list?.controls.length === 1
+                ? list.controls[0]
+                : undefined
+            if (mode === "plan" && match?.enabled) {
+              if (await driver.guide?.(target.id, { ...match, bounds: frame.bounds }, signal))
+                note += "Read-only desktop guide updated. The user clicks. "
               current(g, signal)
             }
             g.point = match && {

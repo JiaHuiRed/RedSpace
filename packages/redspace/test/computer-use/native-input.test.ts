@@ -284,6 +284,14 @@ public static class RedSpaceInputFixture {
       edit.Focus();
       var p = button.PointToScreen(new Point(button.Width/2,button.Height/2));
       Console.WriteLine(String.Join(" ", (uint)form.Handle.ToInt64(), p.X - form.Left, p.Y - form.Top));
+      System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+        for (int i = 0; i < 2 && Console.ReadLine() == "change"; i++) {
+          form.Invoke(new Action(delegate {
+            edit.Text = i == 0 ? "Draft" : "Other";
+            Console.WriteLine("changed");
+          }));
+        }
+      });
     };
     Application.Run(form);
   }
@@ -380,13 +388,27 @@ test.if(process.platform === "win32" && process.arch === "x64" && process.env.RE
       const target = await watch.inspect(point)
       expect(await watch.dispatch({ ...point, variant: "invoke" }, after.bounds, target)).toBe(true)
       expect((await events.next()).value).toBe("clicked 2")
-      const recipient = await watch.inspect()
-      expect(await watch.dispatch({ kind: "type", text: "Notes", replace: true }, after.bounds, recipient)).toBe(
-        "matched",
-      )
-      expect(await watch.dispatch({ kind: "type", text: "Notes", replace: true }, after.bounds, recipient)).toBe(
-        "already",
-      )
+      const recipient = await watch.inspect("replace-begin")
+      expect(recipient).toEqual(field)
+      const replace = () => watch.dispatch({ kind: "type", text: "Notes", replace: true }, after.bounds, recipient)
+      // Background application changes do not alter focus, identity or the window title.
+      child.stdin.write("change\n")
+      expect((await events.next()).value).toBe("changed")
+      expect(await watch.inspect("replace-check")).toBeUndefined()
+      const confirm = async () => {
+        expect(await watch.inspect("replace-begin")).toEqual(recipient)
+        await watch.check()
+        expect(await watch.inspect("replace-check")).toEqual(recipient)
+      }
+      await confirm()
+      child.stdin.write("change\n")
+      expect((await events.next()).value).toBe("changed")
+      expect(await replace()).toBe(false)
+      await confirm()
+      expect(await replace()).toBe("matched")
+      expect(await replace()).toBe(false)
+      await confirm()
+      expect(await replace()).toBe("already")
       expect((await events.next()).value).toBe("set value")
       // WM_CHAR reached the edit, but the fixture changed focus before the
       // verification pass. It is not safe to report this as never dispatched.

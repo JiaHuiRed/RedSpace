@@ -367,18 +367,18 @@ describe("single-window intervention watcher", () => {
   })
 
   for (const reply of ["exit", "failed", "unexpected", "stall"]) {
-    test("monitor failure blocks dispatch and pauses once: " + reply, async () => {
-      const paused: string[] = []
+    test("monitor failure requests revocation once: " + reply, async () => {
+      const stops: string[] = []
       const watch = await monitorWindow(
         observer("ok", reply),
         "123",
-        (s) => paused.push(s),
+        (_reason, action) => stops.push(action ?? "pause"),
         new AbortController().signal,
         200,
       )
       try {
         await rejects(watch.check(), /监视失效/)
-        expect(paused).toHaveLength(1)
+        expect(stops).toEqual(["revoke"])
       } finally {
         watch()
       }

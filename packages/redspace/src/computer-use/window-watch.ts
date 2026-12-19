@@ -17,10 +17,11 @@ export type ControlEvidence = {
   selected?: boolean
 }
 type ScreenshotPoint = { x: number; y: number; width: number; height: number }
+type OnStop = (reason: string, action?: "pause" | "revoke") => void
 type DispatchResult = boolean | "matched" | "unchanged" | "already"
 export type WindowWatch = (() => void) & {
   check: () => Promise<void>
-  inspect: (point?: ScreenshotPoint) => Promise<ControlEvidence | undefined>
+  inspect: (point?: ScreenshotPoint | "replace-begin" | "replace-check") => Promise<ControlEvidence | undefined>
   dispatch: (
     action: NativeAction,
     bounds: string,
@@ -29,7 +30,7 @@ export type WindowWatch = (() => void) & {
   ) => Promise<DispatchResult>
 }
 
-// Fixed script. Stdin accepts a decimal HWND, blank heartbeat, focus, screenshot coordinates or a framed action.
+// Fixed script. Stdin accepts a decimal HWND, heartbeat, focus/replace checks, screenshot coordinates or a framed action.
 // Never query global UIA focus / FromPoint, key contents or password labels. Text verification stays inside the host.
 export const watchScript = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -332,11 +333,20 @@ public static class RedSpaceWindowWatch {
     string command = "check";
     do {
       string response = "ok";
+      // An expired observation or cancelled approval may not reach dispatch.
+      if (replacement != null && replacement.Age.ElapsedMilliseconds >= 90000) replacement = null;
       Sample(target, owner, thread);
       if (status == "ok" && command != "check") {
         var send = command.StartsWith("send ", StringComparison.Ordinal);
-        try { response = send ? Dispatch(command, target, thread, owner) : Inspect(command, target, thread, owner); }
+        try {
+          if (command == "replace-begin" || command == "replace-check")
+            response = CheckReplacement(target, thread, owner, command == "replace-begin");
+          else response = send ? Dispatch(command, target, thread, owner) : Inspect(command, target, thread, owner);
+        }
         catch (Exception) { response = send ? "unknown" : "none"; }
+        finally {
+          if (command != "replace-begin" && command != "replace-check") replacement = null;
+        }
         Sample(target, owner, thread);
       }
       Wire.Reply(status == "ok" ? response : status);
@@ -348,7 +358,7 @@ public static class RedSpaceWindowWatch {
 [RedSpaceWindowWatch]::Run()
 `
 
-const failed = "窗口监视失效，已暂停电脑操作"
+const failed = "窗口监视失效，请重新授权"
 
 function runtimeID(text: string) {
   const parts = text.split("/")
@@ -391,22 +401,18 @@ function control(line: string): ControlEvidence | undefined {
   }
 }
 
-export async function watchWindow(
-  windowID: string,
-  pause: (reason: string) => void,
-  signal: AbortSignal,
-): Promise<WindowWatch> {
+export async function watchWindow(windowID: string, onStop: OnStop, signal: AbortSignal): Promise<WindowWatch> {
   signal.throwIfAborted()
   if (!/^[1-9][0-9]{0,9}$/.test(windowID) || Number(windowID) > 0xffffffff) throw new Error("无效的窗口 ID")
   if (process.platform !== "win32") throw new Error("窗口监视仅支持 Windows")
-  return monitorWindow(nativeHost(watchScript), windowID, pause, signal)
+  return monitorWindow(nativeHost(watchScript), windowID, onStop, signal)
 }
 
 /** @internal One outstanding sample at a time. An explicit check always requests a fresh sample. */
 export async function monitorWindow(
   child: ChildProcessWithoutNullStreams,
   windowID: string,
-  pause: (reason: string) => void,
+  onStop: OnStop,
   signal: AbortSignal,
   timeout = 1500,
 ): Promise<WindowWatch> {
@@ -415,27 +421,27 @@ export async function monitorWindow(
   type Result = { evidence?: ControlEvidence; sent?: DispatchResult }
   let pending: Promise<Result> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  const pipe = nativePipe(child, "watch", (error) => stop(error.message, true), failed)
+  const pipe = nativePipe(child, "watch", (error) => stop(error.message, "revoke"), failed)
 
-  function stop(message: string, notify: boolean): Error {
+  function stop(message: string, action?: "pause" | "revoke"): Error {
     if (stopped) return stopped
     stopped = new Error(message)
     clearTimeout(timer)
     signal.removeEventListener("abort", close)
     pipe.cancel(stopped)
-    if (notify && ready) pause(message)
+    if (action && ready) onStop(message, action)
     return stopped
   }
 
   function close() {
-    stop("窗口监视已关闭", false)
+    stop("窗口监视已关闭")
   }
 
   function parse(line: string, kind: string) {
-    if (line === "locked") throw stop("桌面已锁定，已暂停电脑操作", true)
-    if (line === "busy") throw stop("检测到用户正在操作目标窗口，已暂停电脑操作", true)
-    if (line === "blocked") throw stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", true)
-    if (line === "gone") throw stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", true)
+    if (line === "locked") throw stop("桌面已锁定，已暂停电脑操作", "pause")
+    if (line === "busy") throw stop("检测到用户正在操作目标窗口，已暂停电脑操作", "pause")
+    if (line === "blocked") throw stop("目标窗口被禁用或有弹窗，请检查后恢复电脑操作", "pause")
+    if (line === "gone") throw stop("目标窗口已关闭、隐藏或发生变化，已暂停电脑操作", "pause")
     if (line === "unknown") throw new Error(dispatchUnknown)
     const result: Result = {}
     if (kind === "replace") {
@@ -468,7 +474,7 @@ export async function monitorWindow(
       .request(command || "check", deadline, 8192, failed, prepare)
       .then((line) => parse(line, kind))
       .catch((error: Error) => {
-        stop(error.message, true)
+        stop(error.message, "revoke")
         throw error
       })
       .finally(() => {
@@ -482,8 +488,9 @@ export async function monitorWindow(
     await probe("")
   }
 
-  async function inspect(point?: ScreenshotPoint) {
+  const inspect: WindowWatch["inspect"] = async (point) => {
     if (!point) return (await probe("focus")).evidence
+    if (point === "replace-begin" || point === "replace-check") return (await probe(point, "focus")).evidence
     const { x, y, width, height } = point
     if (
       ![x, y, width, height].every((n) => Number.isInteger(n) && n >= 0 && n <= 2147483647) ||

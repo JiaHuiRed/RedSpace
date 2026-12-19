@@ -453,12 +453,14 @@ function LocalPreview(props: { computer: Computer }) {
   document.addEventListener("visibilitychange", visibility)
   onCleanup(() => document.removeEventListener("visibilitychange", visibility))
   const c = props.computer
+  const guiding = createMemo(() => !!c.ui.pending?.startsWith("guide-"))
   // Deliberately bypass the command queue: a slow thumbnail must never delay
   // Pause, confirmation or closing. A late frame cannot restore a stale grant.
   createEffect(() => {
     const sessionID = c.current()
     const state = c.state()
-    if (!opened() || !visible() || !sessionID || sessionID !== state.sessionID || state.phase !== "active") return
+    if (!opened() || !visible() || guiding() || !sessionID || sessionID !== state.sessionID || state.phase !== "active")
+      return
     let timer: ReturnType<typeof setTimeout>
     let closed = false
     let previous = ""
@@ -891,6 +893,8 @@ function LocalGuide(props: { computer: Computer; sessionID: string }) {
   const [name, setName] = createSignal("")
   const [guide, setGuide] = createSignal<ComputerGuide>()
   const c = props.computer
+  const requested = createMemo(() => c.state().requested)
+  createEffect(on(requested, () => setGuide(undefined), { defer: true }))
   async function find(event: SubmitEvent) {
     event.preventDefault()
     if (!name().trim() || c.ui.pending) return
@@ -899,12 +903,14 @@ function LocalGuide(props: { computer: Computer; sessionID: string }) {
     if (reply?.guide) setGuide(reply.guide)
   }
   async function show(candidate: string) {
+    setGuide((previous) => previous && { ...previous, marked: undefined })
     const reply = await c.request({ type: "guide-show", sessionID: props.sessionID, candidate })
     if (reply?.guide?.marked) setGuide((previous) => ({ ...previous, marked: true }))
+    else setGuide(undefined)
   }
   async function clear() {
-    await c.request({ type: "guide-clear", sessionID: props.sessionID })
     setGuide(undefined)
+    await c.request({ type: "guide-clear", sessionID: props.sessionID })
   }
   return (
     <details class="computer-guide">

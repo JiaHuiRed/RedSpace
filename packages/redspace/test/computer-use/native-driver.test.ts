@@ -137,6 +137,7 @@ test("local Export search resolves duplicates, rechecks the chosen control and c
     "7/1,,Button," + encode("Export") + ",250,375,1",
     "7/2,,Button," + encode("Export") + ",800,900,1",
   ].join("|")
+  const partial = controlPage.slice(0, controlPage.lastIndexOf("|")) + "|+"
   const controller = createController(
     {
       publish: () => {},
@@ -150,6 +151,10 @@ test("local Export search resolves duplicates, rechecks the chosen control and c
           helper(
             ...setup,
             ["select " + identity + " " + encode(title), "selected"],
+            [controls, partial],
+            [controls + " 1", "tree|" + row + "|+"],
+            [controls, partial],
+            [controls + " 1", "tree|" + row + "|invalid"],
             [controls, controlPage],
             [controls, controlPage],
             ["guide " + identity + " " + bounds + " 800,900", "guide-ready"],
@@ -171,7 +176,14 @@ test("local Export search resolves duplicates, rechecks the chosen control and c
     expect(
       (await controller.command({ type: "guide-find", sessionID: "ses_other", name: "Export" })).error,
     ).toBeDefined()
-    const result = await controller.command({ type: "guide-find", sessionID, name: "Export" })
+    const find = () => controller.command({ type: "guide-find", sessionID, name: "Export" })
+    // A timed-out empty continuation or invalid tree cannot establish uniqueness.
+    for (const result of [await find(), await find()]) {
+      expect(result.guide?.candidates).toHaveLength(1)
+      expect(result.guide?.partial).toBe(true)
+      expect(result.guide?.marked).toBeUndefined()
+    }
+    const result = await find()
     const choices = result.guide?.candidates ?? []
     expect(choices.map(({ label, x, y }) => [label, x, y])).toEqual([
       ["Export", 250, 375],
@@ -186,6 +198,53 @@ test("local Export search resolves duplicates, rechecks the chosen control and c
     expect((await controller.command({ type: "guide-show", sessionID, candidate: choices[1]!.id })).error).toBeDefined()
     await controller.command({ type: "pause", sessionID })
     expect((await controller.command({ type: "guide-find", sessionID, name: "Export" })).error).toBeDefined()
+  } finally {
+    controller.stop()
+  }
+})
+
+test("a lost watch after dispatch revokes the grant, unlike an ordinary pause", async () => {
+  const sessionID = "ses_lost"
+  const proof = "control|7/1|Button|" + encode("Home") + "|0|1|0|"
+  const controller = createController(
+    { publish: () => {}, ask: async () => 0 },
+    (lost, signal) =>
+      connectNative(
+        () =>
+          helper(
+            ...setup,
+            [observe.replace("observe ", "select ") + " " + encode(title), "selected"],
+            [observe, frame],
+          ),
+        lost,
+        signal,
+      ),
+    (id, pause, signal) =>
+      monitorWindow(
+        transcript(
+          "watch",
+          ["watch 123", "ok"],
+          ["point 0 0 600 800", proof],
+          ["send click " + bounds + " " + proof + " 0 0 600 800", "exit"],
+        ),
+        id,
+        pause,
+        signal,
+      ),
+  )
+  try {
+    await controller.command({ type: "apps", sessionID })
+    await controller.command({ type: "windows", sessionID, appID: "11" })
+    await controller.command({ type: "start", sessionID, windowID: "123", mode: "auto" })
+    const access = controller.access(sessionID, "first", "auto")!
+    const observationID = (await access.run(signal)).record!.afterID!
+    const attempt = access.run(signal, { kind: "click", observationID, x: 0, y: 0, purpose: "Home" })
+    expect(await attempt.catch((error: unknown) => error)).toMatchObject({
+      record: { dispatch: "unconfirmed", outcome: "uncertain" },
+    })
+    expect(controller.availability(sessionID)).toBe("off")
+    expect((await controller.command({ type: "resume", sessionID })).state.phase).toBe("off")
+    expect(controller.access(sessionID, "next", "auto")).toBeUndefined()
   } finally {
     controller.stop()
   }

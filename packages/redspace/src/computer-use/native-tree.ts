@@ -49,7 +49,9 @@ export const treeSource = String.raw`
     readonly Stopwatch elapsed = Stopwatch.StartNew();
     public int Skip;
     public bool Full;
-    public bool More { get { return count > 0 && scanned < 384 && (Full || visits >= (Skip == 0 ? 256 : 768)); } }
+    // Every budget stop, including elapsed time or an empty partial page,
+    // prevents the caller from inferring that a match is unique.
+    public bool More { get { return Done(); } }
     int visits, count, scanned;
 
     bool Done() {

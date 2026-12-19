@@ -193,7 +193,9 @@ export function computerDetail(part: ToolPart) {
   const role = lookup(roles, record?.role)
   if (role) detail.push(role)
   const outcome =
-    lookup(outcomes, record?.outcome) ?? (done ? label("无验证记录", "No verification record") : undefined)
+    action === "observe" && record?.outcome === "observed" && record.bytes === 0 && record.samples === 0
+      ? label("本次未生成新截图", "No new screenshot")
+      : (lookup(outcomes, record?.outcome) ?? (done ? label("无验证记录", "No verification record") : undefined))
   const facts = [
     lookup(modes, record?.mode),
     lookup(approvals, record?.approval),
