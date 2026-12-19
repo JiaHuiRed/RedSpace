@@ -1,5 +1,5 @@
 import { createOpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
 import { render } from "solid-js/web"
 import { createSessionFeed } from "./gui-v2/session-feed"
 import { createEventSource } from "./gui-v2/session-event-source"
@@ -16,6 +16,8 @@ const copy = zh
       title: "接力会话",
       local: "局域网 · 仅当前会话",
       empty: "这里还没有消息。",
+      older: "加载更早消息",
+      latest: "回到最新",
       you: "你",
       assistant: "RedSpace",
       retry: "重连",
@@ -34,6 +36,7 @@ const copy = zh
       reject: "拒绝",
       dismiss: "稍后",
       approvalFailed: "未能确认处理结果，请在电脑查看。不会自动重试。",
+      approvalGone: "原审批已失效或已处理。文件或权限可能已变化，请在电脑核对。",
       fail: "请求未完成，请检查连接或回到电脑。",
       invalid: "请从 Android 配对页打开会话。",
     }
@@ -46,6 +49,8 @@ const copy = zh
       title: "Relay session",
       local: "LAN · this session only",
       empty: "No messages yet.",
+      older: "Load earlier messages",
+      latest: "Back to latest",
       you: "You",
       assistant: "RedSpace",
       retry: "Reconnect",
@@ -64,6 +69,7 @@ const copy = zh
       reject: "Reject",
       dismiss: "Later",
       approvalFailed: "Result could not be confirmed. Check the computer. No automatic retry.",
+      approvalGone: "This request expired or was handled. Check the computer for file or permission changes.",
       fail: "Request failed. Check the connection or return to the computer.",
       invalid: "Open a session from Android pairing.",
     }
@@ -126,7 +132,7 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
   const [approval, setApproval] = createSignal<Approval>()
   const [approvalOpen, openApproval] = createSignal(false)
   const [approvalWriting, approvalBusy] = createSignal(false)
-  const [approvalIssue, setApprovalIssue] = createSignal(false)
+  const [approvalIssue, setApprovalIssue] = createSignal<string>()
   let host!: HTMLDivElement
   let history!: HTMLElement
   onMount(() => {
@@ -167,7 +173,9 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
   })
   const source = createEventSource(client, generation)
   const feed = createSessionFeed(client, props.directory, id, { source, following })
+  let statusRevision = 0
   const refresh = async () => {
+    const revision = ++statusRevision
     try {
       const [session, statuses] = await Promise.all([
         client.session.get({ sessionID: id }, { signal: life.signal }),
@@ -175,26 +183,27 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
       ])
       if (life.signal.aborted) return
       if (session.data?.title) setTitle(session.data.title)
-      const status = statuses.data?.[id]?.type
+      // A newer event, write or connection owns the session state now.
+      if (!statuses.data || revision !== statusRevision) return
+      const status = statuses.data[id]?.type
       setBusy(!!status && status !== "idle")
     } catch {}
   }
   const unsubscribe = source.listenGlobal(
     (event, directory) => {
       if (directory !== props.directory) return
-      if (event.type === "session.status" && event.properties.sessionID === id)
-        setBusy(event.properties.status.type !== "idle")
-      if (event.type === "session.idle" && event.properties.sessionID === id) setBusy(false)
-      if (event.type === "session.error" && event.properties.sessionID === id) {
-        setError(true)
-        setBusy(false)
-      }
+      if (event.type !== "session.status" && event.type !== "session.idle" && event.type !== "session.error") return
+      if (event.properties.sessionID !== id) return
+      statusRevision++
+      if (event.type === "session.error") setError(true)
+      setBusy(event.type === "session.status" && event.properties.status.type !== "idle")
     },
     () => {
       setConnection("paired")
       void refresh()
     },
     () => {
+      statusRevision++
       if (connection() !== "revoked") setConnection("offline")
     },
   )
@@ -207,13 +216,38 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
     rows.at(-1)?.parts.forEach((part) => {
       if (part.type === "text") void part.text.length
     })
-    if (!following()) return
+    if (!following() || feed.newer) return
     const frame = requestAnimationFrame(() => {
       if (history) history.scrollTop = history.scrollHeight
     })
     onCleanup(() => cancelAnimationFrame(frame))
   })
+  const [jumping, setJumping] = createSignal(false)
+  async function older() {
+    if (feed.loadingOlder || jumping()) return
+    follow(false)
+    const anchor = history.querySelector("article")
+    const top = anchor?.getBoundingClientRect().top
+    await feed.loadOlder()
+    if (life.signal.aborted || jumping() || !anchor?.isConnected || top === undefined) return
+    history.scrollTop += anchor.getBoundingClientRect().top - top
+  }
+  async function latest() {
+    if (jumping()) return
+    setJumping(true)
+    try {
+      if (feed.newer || feed.loadingOlder) await feed.loadLatest()
+      if (life.signal.aborted) return
+      follow(true)
+      history.scrollTop = history.scrollHeight
+    } catch {
+      if (!life.signal.aborted) setError(true)
+    } finally {
+      setJumping(false)
+    }
+  }
   let approveJob: AbortController | undefined
+  let approvalRevision = 0
   createEffect(() => {
     if (connection() !== "paired") {
       setApproval(undefined)
@@ -224,19 +258,32 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
     approveJob = check
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
+      const revision = approvalRevision
       try {
+        if (untrack(approvalWriting)) return
         const response = await fetch("/__mobile/approval", {
           signal: AbortSignal.any([check.signal, AbortSignal.timeout(5000)]),
         })
         if (check.signal.aborted) return
         if (response.status === 401) setConnection("revoked")
-        const current = response.ok ? await response.json() : undefined
-        if (check.signal.aborted) return
+        if (!response.ok) throw new Error("Approval unavailable")
+        const current = await response.json()
+        if (check.signal.aborted || revision !== approvalRevision) return
         const next = parseApproval(current?.request, props.directory, id)
-        if (next?.id !== approval()?.id) openApproval(false)
-        if (!approvalWriting()) setApproval(next)
+        const previous = approval()
+        if (
+          previous?.id === next?.id &&
+          previous?.path === next?.path &&
+          previous?.line === next?.line &&
+          previous?.lines === next?.lines &&
+          previous?.expiresAt === next?.expiresAt
+        )
+          return
+        setApprovalIssue(previous ? copy.approvalGone : undefined)
+        openApproval(false)
+        setApproval(next)
       } catch {
-        if (!check.signal.aborted) {
+        if (!check.signal.aborted && revision === approvalRevision) {
           setApproval(undefined)
           openApproval(false)
         }
@@ -255,8 +302,10 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
     const current = approval()
     const signal = approveJob?.signal
     if (!current || approvalWriting() || connection() !== "paired" || !signal || Date.now() >= current.expiresAt) return
+    // A poll started before this decision cannot put its card back afterwards.
+    approvalRevision++
     approvalBusy(true)
-    setApprovalIssue(false)
+    setApprovalIssue(undefined)
     try {
       const response = await fetch("/__mobile/approval", {
         method: "POST",
@@ -267,7 +316,7 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
       if (response.status === 401) setConnection("revoked")
       if (!response.ok || (await response.json())?.ok !== true) throw new Error("Not confirmed")
     } catch {
-      setApprovalIssue(true)
+      setApprovalIssue(copy.approvalFailed)
     } finally {
       setApproval(undefined)
       openApproval(false)
@@ -277,6 +326,7 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
   const indicator = () => (connection() === "paired" && busy() ? "generating" : connection())
   async function write(action: "prompt_async" | "abort", text?: string) {
     if (writing() || connection() !== "paired") return
+    const revision = ++statusRevision
     setWriting(true)
     setError(false)
     try {
@@ -290,15 +340,17 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
       if (!response.ok) throw new Error("Request rejected")
       if (action === "prompt_async") {
         if (draft().trim() === text) setDraft("")
-        follow(true)
-        if (history) history.scrollTop = history.scrollHeight
-        setBusy(true)
-        void refresh()
-      } else {
-        setBusy(false)
+        void latest()
+      }
+      if (revision === statusRevision) {
+        setBusy(action === "prompt_async")
+        if (action === "prompt_async") void refresh()
       }
     } catch {
-      if (!life.signal.aborted) setError(true)
+      if (!life.signal.aborted) {
+        setError(true)
+        if (revision === statusRevision) void refresh()
+      }
     } finally {
       setWriting(false)
     }
@@ -312,10 +364,7 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
             <span class="mobile-island-dot" aria-hidden="true" />
             {copy[indicator()]}
           </span>
-          <Show
-            when={connection() === "offline" || connection() === "revoked"}
-            fallback={<a href="/__mobile/forget">{copy.forget}</a>}
-          >
+          <Show when={connection() === "offline" || connection() === "revoked"}>
             <button
               class="mobile-retry"
               type="button"
@@ -328,6 +377,7 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
               {copy.retry}
             </button>
           </Show>
+          <a href="/__mobile/forget">{copy.forget}</a>
         </div>
         <Show when={approval()}>
           <button class="mobile-approval-notice" type="button" onClick={() => openApproval(true)}>
@@ -350,9 +400,20 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
         ref={history}
         onScroll={(event) => {
           const el = event.currentTarget
-          follow(el.scrollHeight - el.scrollTop - el.clientHeight < 64)
+          follow(!feed.newer && el.scrollHeight - el.scrollTop - el.clientHeight < 64)
         }}
       >
+        <Show when={feed.more}>
+          <button
+            type="button"
+            class="mobile-history"
+            data-action="older"
+            disabled={feed.loadingOlder || jumping() || connection() !== "paired"}
+            onClick={() => void older()}
+          >
+            {copy.older}
+          </button>
+        </Show>
         <Show
           when={feed.rows.length}
           fallback={<p class="mobile-note">{connection() === "waiting" ? copy.waiting : copy.empty}</p>}
@@ -374,8 +435,19 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
         </Show>
       </main>
       <footer class="mobile-footer">
+        <Show when={feed.newer || !following()}>
+          <button
+            type="button"
+            class="mobile-history"
+            data-action="latest"
+            disabled={jumping() || (feed.newer && connection() !== "paired")}
+            onClick={() => void latest()}
+          >
+            {copy.latest}
+          </button>
+        </Show>
         <p class="mobile-note" role={approvalIssue() || error() || feed.lastError ? "alert" : "note"}>
-          {approvalIssue() ? copy.approvalFailed : error() || feed.lastError ? copy.fail : copy.hint}
+          {approvalIssue() ?? (error() || feed.lastError ? copy.fail : copy.hint)}
         </p>
         <form
           onSubmit={(event) => {
