@@ -1191,3 +1191,30 @@ test("whole-field replacement gets a one-shot approval and redacted audit even i
   })
   expect(JSON.stringify(result)).not.toContain("Draft")
 })
+
+test("Plan guides a unique visible control; ambiguity, stale pages and pause cannot keep the mark", async () => {
+  const item = { id: "1/2", name: "导出", role: "Button", enabled: true, x: 123, y: 345 }
+  let frame: Frame = { ...sample, controls: [item] }
+  const r = rig({
+    driver: {
+      observe: async () => frame,
+      guide: async (id, point) => {
+        r.events.push(point ? "guide " + id + " " + point.x + "," + point.y : "clear")
+        return true
+      },
+      unhighlight: () => r.events.push("unhighlight"),
+    },
+  })
+  await r.start("plan")
+  const access = r.access()
+  expect((await access.run(signal, undefined, undefined, { find: "导出" })).output).toContain("The user clicks")
+  expect(r.events).toEqual(["guide 72 123,345"])
+  frame = { ...frame, controls: [item, { ...item, id: "1/3" }] }
+  await access.run(signal, undefined, undefined, { find: "导出" })
+  expect(r.events).toEqual(["guide 72 123,345", "clear"])
+  frame = { ...frame, controls: [item], moreControls: true }
+  await access.run(signal, undefined, undefined, { find: "导出" })
+  await r.command("pause")
+  expect(access.valid()).toBe(false)
+  expect(r.events).toEqual(["guide 72 123,345", "clear", "unhighlight"])
+})

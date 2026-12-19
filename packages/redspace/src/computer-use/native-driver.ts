@@ -285,6 +285,7 @@ public static class RedSpaceCapture {
           : request == "apps policy" ? ListWindows(0, true)
           : request.StartsWith("list ", StringComparison.Ordinal) ? ListWindows(UInt32.Parse(request.Substring(5)))
           : request.StartsWith("select ", StringComparison.Ordinal) ? Outline.Mark(request.Substring(7))
+          : request.StartsWith("guide ", StringComparison.Ordinal) ? Outline.Guide(request.Substring(6))
           : request.StartsWith("controls ", StringComparison.Ordinal) ? Controls(request.Substring(9))
           : request.StartsWith("preview ", StringComparison.Ordinal) ? Capture(request.Substring(8), true)
           : request.StartsWith("observe ", StringComparison.Ordinal) ? Capture(request.Substring(8)) : "error";
@@ -584,6 +585,18 @@ export async function connectNative(
       marked = false
       pipe?.cancel(new Error("电脑操作已暂停。"))
       pipe = undefined
+    },
+    async guide(windowID, point, signal) {
+      const target = selected
+      if (!marked || !target || target.choice.id !== windowID) return false
+      if (!point) return (await request("guide -", signal)) === "guide-cleared"
+      const xy = [point.x, point.y]
+      if (xy.some((n) => !Number.isInteger(n) || n < 0 || n > 999)) return false
+      const observed = parseWindow(windowID + "," + point.bounds)
+      if (observed.identity !== target.identity) return false
+      return (
+        (await request("guide " + target.identity + " " + point.bounds + " " + xy.join(","), signal)) === "guide-ready"
+      )
     },
     async preview(windowID, signal) {
       const target = selected ?? windows.find((item) => item.choice.id === windowID)

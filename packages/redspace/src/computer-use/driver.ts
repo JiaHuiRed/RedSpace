@@ -28,6 +28,11 @@ export type Driver = {
   windows(appID: string, signal: AbortSignal): Promise<DesktopWindow[]>
   highlight?(windowID: string, signal: AbortSignal): Promise<void>
   unhighlight?(): void
+  guide?(
+    windowID: string,
+    point: (Pick<WindowElement, "x" | "y"> & { bounds: string }) | undefined,
+    signal: AbortSignal,
+  ): Promise<boolean>
   observe(
     windowID: string,
     signal: AbortSignal,

@@ -781,6 +781,18 @@ export function createController(
           // where". No synthetic click, focus change or extra model image.
           if (!action) {
             const match = find && list?.controls.length === 1 ? list.controls[0] : undefined
+            const priorGuide = g.point?.guide
+            if (mode === "plan") {
+              // A truncated page is not proof of an unambiguous target. Keep the preview
+              // fallback, but don't make a potentially misleading real-window highlight.
+              const guide = match?.enabled && !frame.moreControls && !query?.offset ? match : undefined
+              if (
+                (guide || priorGuide) &&
+                (await driver.guide?.(target.id, guide && { ...guide, bounds: frame.bounds }, signal))
+              )
+                note += guide ? "Read-only desktop guide updated. The user clicks. " : ""
+              current(g, signal)
+            }
             g.point = match && {
               guide: true,
               x: match.x / 999,

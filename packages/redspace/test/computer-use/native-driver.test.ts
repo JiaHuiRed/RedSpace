@@ -103,6 +103,31 @@ async function choose(driver: Driver) {
   ])
 }
 
+test("native guide uses only the approved window and sends no input over the pipe", async () => {
+  const identity = observe.slice("observe ".length)
+  const driver = await connectNative(
+    () =>
+      helper(
+        ...setup,
+        ["select " + identity + " " + encode(title), "selected"],
+        ["guide " + identity + " " + bounds + " 250,375", "guide-ready"],
+        ["guide -", "guide-cleared"],
+      ),
+    () => {},
+    signal,
+  )
+  try {
+    await choose(driver)
+    await driver.highlight!("123", signal)
+    expect(await driver.guide!("124", { bounds, x: 250, y: 375 }, signal)).toBe(false)
+    expect(await driver.guide!("123", { bounds, x: 1000, y: 375 }, signal)).toBe(false)
+    expect(await driver.guide!("123", { bounds, x: 250, y: 375 }, signal)).toBe(true)
+    expect(await driver.guide!("123", undefined, signal)).toBe(true)
+  } finally {
+    await driver.close()
+  }
+})
+
 test("desktop session through both JSONL children: scoped preview, numbered invoke, changed frame and revocation", async () => {
   const sessionID = "ses_notes"
   const select = observe.replace("observe ", "select ") + " " + encode(title)
