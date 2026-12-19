@@ -8,6 +8,54 @@ import { cliIt } from "../lib/cli-process"
 import { testProviderConfig } from "../lib/test-provider"
 
 cliIt.live(
+  "a crash before the first queue receipt resumes the claimed user, never the completed turn",
+  ({ redcode, llm, home }) =>
+    Effect.gen(function* () {
+      const env = { REDCODE_DB: path.join(home, "queue.db") }
+      const start = () => redcode.serve({ env, hostname: "127.0.0.1" })
+      const sdk = (baseUrl: string) => createOpencodeClient({ baseUrl, directory: home }).session
+      const warm = yield* start()
+      const client = sdk(warm.url)
+      const options = { throwOnError: true } as const
+      const sessionID = yield* Effect.promise(async () =>
+        (await client.create({ title: "Queue recovery", mode: "code" }, options)).data.id,
+      )
+      const turn = { sessionID, agent: "build", model: { providerID: "test", modelID: "test-model" } }
+      yield* llm.text("Finished A")
+      yield* Effect.promise(() => client.prompt({ ...turn, parts: [{ type: "text", text: "Task A" }] }, options))
+      yield* llm.hang
+      yield* Effect.promise(() =>
+        client.promptAsync({ ...turn, delivery: "queue", parts: [{ type: "text", text: "Queued task B" }] }, options),
+      )
+      yield* llm.wait(2)
+      const before = yield* Effect.promise(async () => (await client.messages({ sessionID }, options)).data)
+      const queued = before.find(({ info }) => info.role === "user" && info.delivery === "queued")!.info.id
+      expect(before.at(-1)!.info).toMatchObject({ role: "assistant", parentID: queued })
+      warm.kill("SIGKILL")
+      yield* Effect.promise(() => warm.exited)
+
+      const cold = sdk((yield* start()).url)
+      yield* llm.text("Finished B")
+      yield* Effect.promise(async () => {
+        const pending = (await cold.recovery({ sessionID }, options)).data.pending!
+        const result = await cold.decideRecovery({ sessionID, version: pending.version, action: "resume" }, options)
+        expect(result.data).toBe("resuming")
+      })
+      yield* llm.wait(3)
+      expect(JSON.stringify((yield* llm.hits)[2].body.messages)).toContain("Queued task B")
+      yield* Effect.promise(async () => {
+        const deadline = Date.now() + 6000
+        while ((await cold.status({}, options)).data[sessionID] && Date.now() < deadline) await Bun.sleep(25)
+        const after = (await cold.messages({ sessionID }, options)).data
+        expect(after.find(({ info }) => info.id === queued)!.info).toMatchObject({ delivery: "delivered" })
+        expect(after.at(-1)!.info).toMatchObject({ role: "assistant", parentID: queued, finish: "stop" })
+      })
+      expect(yield* llm.hits).toHaveLength(3)
+    }),
+  90000,
+)
+
+cliIt.live(
   "Code crash recovery verifies writes, refuses ambiguous effects and admits a single continuation",
   ({ redcode, llm, home }) =>
     Effect.gen(function* () {

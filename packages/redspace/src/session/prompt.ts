@@ -1570,8 +1570,8 @@ export const layer = Layer.effect(
     })
 
     const runLoop = (sessionID: SessionID, recovery?: Recovery.Run) => {
-      const ownership: TurnOwnership = { recovery }
-      return Effect.scoped(runLoopImpl(sessionID, ownership)).pipe(
+      const ownership: TurnOwnership = {}
+      return Effect.scoped(runLoopImpl(sessionID, ownership, recovery)).pipe(
         Effect.ensuring(Effect.sync(() => Recovery.finish(ownership.recovery))),
         Effect.ensuring(settleCommitment(ownership)),
         Effect.ensuring(
@@ -1588,15 +1588,16 @@ export const layer = Layer.effect(
     const runLoopImpl = Effect.fn("SessionPrompt.run")(function* (
       sessionID: SessionID,
       ownership: TurnOwnership,
+      recovery?: Recovery.Run,
     ) {
       const ctx = yield* InstanceState.context
       const slog = elog.with({ sessionID })
       let historyReader: ReturnType<typeof MessageV2.createHistoryReader> | undefined
       let personalRecall: { userID: MessageID; text?: string } | undefined
       let structured: unknown
-      let step = ownership.recovery?.step ?? 0
+      let step = recovery?.step ?? 0
       // 260801 Red Goal token 记账：runLoop 全程累计，收尾写回 goal.tokens_used
-      let usageTokens = ownership.recovery?.tokens ?? 0
+      let usageTokens = recovery?.tokens ?? 0
       // 260710 Red 跨 step 文本重复检测（loop recovery）
       const loopTracker = new LoopRecoveryTracker()
       let loopRecoveryPrompt: string | undefined
@@ -1628,11 +1629,21 @@ export const layer = Layer.effect(
       const remindedUserIDs = new Set<MessageID>()
       // 261006 Red queued claims start a fresh turn; rebuild the cached prefix because their messages insert mid-history.
       // See docs/notes/implemented/feature/2026-08-14-busy-enter-steer-or-queue.md.
-      const resetQueuedTurn = (messageID: MessageID) => {
+      const ownQueuedTurn = (messageID: MessageID) => {
         claimedUserID = messageID
         ownedQueuedMessageID = messageID
         ownership.messageID = messageID
         _caches.modelMsgs.delete(sessionID)
+      }
+      if (recovery) {
+        // Restore the reservation and its finalizer together, preserving the recovered step budget.
+        yield* sessions.claimQueuedMessage(sessionID, recovery).pipe(
+          Effect.tap((user) => user ? Effect.sync(() => ownQueuedTurn(user.id)) : Effect.void),
+          Effect.uninterruptible,
+        )
+      }
+      const resetQueuedTurn = (messageID: MessageID) => {
+        ownQueuedTurn(messageID)
         step = 0
         loopTracker.reset()
         loopRecoveryPrompt = undefined
@@ -1670,7 +1681,7 @@ export const layer = Layer.effect(
         // 261031 Red 引导领取：每步组装前把全部 pending_steer 转 steer。领取前它们被下方
         // queued 同款过滤排除在模型视野之外；转后 reminder 收集（delivery==="steer"、晚于
         // 轮起点、去重）与组装自然包含。与编辑/撤回在 queueLock 上串行。
-        yield* sessions.promotePendingSteer(sessionID)
+        if (!recovery) yield* sessions.promotePendingSteer(sessionID)
         const nativeSpec = NativeCompaction.resolve(nativeConfig.compaction?.native)
         const nativeRevision = nativeSpec.enabled ? NativeRuntime.revision(sessionID) : undefined
         // 261105 Red 同一 step 读一次活跃块快照，history/project 共用：此前两者各
@@ -1727,6 +1738,13 @@ export const layer = Layer.effect(
           !(latestUser?.delivery === "steer" && MessageV2.compareTime(latestUser, claimed) > 0)
             ? claimed
             : latestUser
+
+        // A stale ticket must not fall through to an older turn or close its journal.
+        if (recovery) {
+          if (lastUser?.id !== recovery.user_id) throw new Error("Recovery target is no longer selected")
+          ownership.recovery = recovery
+          recovery = undefined
+        }
 
         // 261007 Red 中断或请求失败会留下未完成的 assistant；下一次显式 loop 优先领取仍 queued 的 turn，
         // 不重放旧用户消息。失败当次不会自动续跑，见 docs/notes/implemented/feature/2026-08-14-busy-enter-steer-or-queue.md。
@@ -3105,7 +3123,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
     const loop: (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) => Effect.Effect<MessageV2.WithParts> = Effect.fn(
       "SessionPrompt.loop",
     )(function* (input: LoopInput, onCancelled?: Effect.Effect<void>, recovery?: Recovery.Run) {
-      if (recovery && !Recovery.admitted(recovery)) throw new Error("Recovery ticket is no longer current")
       return yield* state.ensureRunning(
         input.sessionID,
         lastAssistant(input.sessionID),

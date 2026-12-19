@@ -191,8 +191,35 @@ export function advance(row: Run | undefined, leaf_id: MessageID, step: number, 
   Object.assign(row, change)
 }
 
-export function admitted(row: Run) {
-  return Database.use((db) => get(db, row.session_id)?.version === row.version && current(db, row))
+function turnUser(db: Db, row: Row) {
+  const user = db
+    .select()
+    .from(MessageTable)
+    .where(
+      and(
+        eq(MessageTable.id, row.user_id),
+        eq(MessageTable.session_id, row.session_id),
+        sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
+      ),
+    )
+    .get()?.data
+  return user?.role === "user" && user.delivery !== "pending_steer" ? user : undefined
+}
+
+// Revalidate after acquiring the runner and the queue lock. A pending ticket
+// does not by itself reserve its user against cancellation or branch changes.
+export function resumeTarget(row: Run) {
+  return Database.use((db) => {
+    const live = get(db, row.session_id)
+    if (
+      live?.version !== row.version ||
+      live.pid !== process.pid ||
+      live.user_id !== row.user_id ||
+      live.leaf_id !== row.leaf_id ||
+      !current(db, live)
+    ) return
+    return turnUser(db, live)
+  })
 }
 
 export function plan(row: Run, messageID: MessageID, name: string, builtin?: "write" | "read") {
@@ -309,12 +336,7 @@ export function source(id: SessionID, version: string) {
   return Database.use((db) => {
     const row = pending(db, id)
     if (row?.version !== version) return
-    const user = db
-      .select()
-      .from(MessageTable)
-      .where(and(eq(MessageTable.id, row.user_id), eq(MessageTable.session_id, id)))
-      .get()?.data
-    return user?.role === "user" ? user : undefined
+    return turnUser(db, row)
   })
 }
 

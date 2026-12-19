@@ -33,6 +33,7 @@ import { MessageV2 } from "./message-v2"
 import { ComputerPrivacy } from "./computer-privacy"
 import { hasExplicitBranches, materialize, visiblePath } from "./message-tree"
 import { PromptPin } from "./prompt-pin"
+import * as Recovery from "./recovery"
 import * as ContextCompaction from "./context-compaction"
 import type { InstanceContext } from "../project/instance-context"
 import { InstanceState } from "@/effect/instance-state"
@@ -621,7 +622,7 @@ export interface Interface {
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
-  readonly claimQueuedMessage: (sessionID: SessionID) => Effect.Effect<MessageV2.User | undefined>
+  readonly claimQueuedMessage: (sessionID: SessionID, recovery?: Recovery.Run) => Effect.Effect<MessageV2.User | undefined>
   readonly acknowledgeQueuedMessage: (input: {
     sessionID: SessionID
     messageID: MessageID
@@ -907,9 +908,18 @@ export const layer: Layer.Layer<
     // 261007 Red 领取只占用内存 reservation；只有收到真实模型响应后才写 delivered，
     // 进程中断会让持久 queued 状态留给下一次显式 loop。
     const claimQueuedMessage: Interface["claimQueuedMessage"] = Effect.fn("Session.claimQueuedMessage")(
-      function* (sessionID) {
+      function* (sessionID, recovery) {
         return yield* queueLock(sessionID)(
           Effect.gen(function* () {
+            if (recovery) {
+              const user = Recovery.resumeTarget(recovery)
+              if (sessionID !== recovery.session_id || queuedReservations.has(sessionID) || !user)
+                throw new Error("Recovery ticket is no longer current")
+              // The interrupted turn is already linked. Never rewire it or take a different FIFO item.
+              if (user.delivery !== "queued") return
+              queuedReservations.set(sessionID, recovery.user_id)
+              return { ...user, id: recovery.user_id, sessionID }
+            }
             if (queuedReservations.has(sessionID)) return
             const row = Database.use((db) =>
               db
