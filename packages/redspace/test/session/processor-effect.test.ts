@@ -388,6 +388,121 @@ testEffect(
   { config: { ...cfg, experimental: { reasoningStall: { idleMs: 10_000, idleAfterUsageMs: 1_000 } } } },
 )
 
+const readCall = (id: string, filePath: string) => LLMEvent.toolCall({ id, name: "read", input: { filePath } })
+const readResult = (id: string, filePath: string) =>
+  LLMEvent.toolResult({ id, name: "read", result: { type: "text", value: `bytes of ${filePath}` } })
+
+function withToolEvents(...events: LLMEvent[]) {
+  return testEffect(
+    processorLayer.pipe(Layer.provide(Layer.succeed(LLM.Service, { stream: () => Stream.fromIterable(events) }))),
+  )
+}
+
+const readSteps = Effect.fn("test.readSteps")(function* () {
+  const { directory } = yield* TestInstance
+  const { processors, session, provider } = yield* boot()
+  const chat = yield* session.create({})
+  const parent = yield* user(chat.id, "read files")
+  const model = yield* provider.getModel(ref.providerID, ref.modelID)
+  const step = Effect.fnUntraced(function* () {
+    const msg = yield* assistant(chat.id, parent.id, directory)
+    const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+    const calls = () => MessageV2.parts(msg.id).filter((part) => part.type === "tool")
+    const request = { user: parent, sessionID: chat.id, model, agent: agent(), system: [], messages: [], tools: {} }
+    return { handle, calls, request, msg }
+  })
+  return { step, session }
+})
+
+withToolEvents(
+  readCall("same", "A.md"),
+  readCall("same", "B.md"),
+  readResult("same", "A.md"),
+  readResult("same", "B.md"),
+).instance(
+  "session.processor stops on an ambiguous tool ID before replacing the original input",
+  Effect.gen(function* () {
+    const { step } = yield* readSteps()
+    const { handle, request, calls } = yield* step()
+    const outcome = yield* handle.process(request)
+    expect(calls()).toHaveLength(1)
+    expect(calls()[0]?.state).toMatchObject({
+      status: "error",
+      input: { filePath: "A.md" },
+      metadata: { interrupted: true },
+    })
+    expect(outcome).toBe("stop")
+    expect(handle.message.error?.data).toMatchObject({ message: expect.stringContaining("Duplicate tool call ID") })
+  }),
+  { config: cfg },
+)
+
+withToolEvents(readCall("a", "A.md"), readCall("b", "B.md"), readResult("b", "B.md"), readResult("a", "A.md")).instance(
+  "session.processor accepts reversed results and reuse in a later message, but only one dispatch per ID",
+  Effect.gen(function* () {
+    const { step } = yield* readSteps()
+    for (let i = 0; i < 2; i++) {
+      const { handle, request, calls } = yield* step()
+      const guard = handle.guardToolCall!
+      yield* guard("a", "read", { filePath: "A.md" })
+      const duplicate = yield* Effect.exit(guard("a", "read", { filePath: "B.md" }))
+      expect(Exit.isFailure(duplicate)).toBe(true)
+      yield* guard("b", "read", { filePath: "B.md" })
+      yield* guard("parent", "run_code", {})
+      yield* guard("parent:rc1", "read", { filePath: "A.md" })
+      yield* guard("parent:rc2", "read", { filePath: "B.md" })
+      expect(yield* handle.process(request)).toBe("continue")
+      expect(calls().map((part) => part.state)).toMatchObject([
+        { status: "completed", input: { filePath: "A.md" }, output: "bytes of A.md" },
+        { status: "completed", input: { filePath: "B.md" }, output: "bytes of B.md" },
+      ])
+    }
+  }),
+  { config: cfg },
+)
+
+withToolEvents(
+  LLMEvent.toolInputStart({ id: "a", name: "read" }),
+  LLMEvent.toolInputDelta({ id: "a", name: "read", text: "{}" }),
+  LLMEvent.toolInputEnd({ id: "a", name: "read" }),
+  readCall("a", "A.md"),
+  readResult("a", "A.md"),
+  LLMEvent.toolError({ id: "a", name: "read", message: "late error" }),
+).instance(
+  "session.processor keeps completed and interrupted parts read-only on replay",
+  Effect.gen(function* () {
+    const { step, session } = yield* readSteps()
+    for (const status of ["completed", "error"] as const) {
+      const { handle, msg, request, calls } = yield* step()
+      const input = { filePath: "A.md" }
+      const time = { start: 1, end: 2 }
+      yield* session.updatePart({
+        id: PartID.ascending(),
+        messageID: msg.id,
+        sessionID: msg.sessionID,
+        type: "tool",
+        callID: "a",
+        tool: "read",
+        state:
+          status === "completed"
+            ? { status, input, time, output: "original", metadata: {}, title: "read" }
+            : { status, input, time, error: "original", metadata: { interrupted: true } },
+      })
+      const original = calls()
+      expect(yield* handle.process(request)).toBe("continue")
+      const repeated = yield* Effect.exit(handle.guardToolCall!("a", "read", input))
+      expect(Exit.isFailure(repeated)).toBe(true)
+      expect(calls()).toEqual(original)
+      expect(
+        yield* handle.updateToolCall("a", "read", () => {
+          throw new Error("late metadata")
+        }),
+      ).toEqual(original[0])
+    }
+  }),
+  { config: cfg },
+)
+
 // 261006 Red 静态规则把 doom_loop 压成 deny 时（explore 白名单 "*": deny 的真实形态），
 // 拒绝要落成工具报错让模型自救，而不是炸掉整个 step：旧实现 halt 后 assistant 消息
 // 挂 error、process 返回 "stop"，子代理临交报告被拦就整场交白卷。

@@ -150,6 +150,8 @@ const byteLength = (text: string) => Buffer.byteLength(text.toWellFormed(), "utf
 const TOOL_INPUT_PUSH_INTERVAL = 400
 const TOOL_INPUT_PUSH_CHARS = 2048
 
+const DUPLICATE_TOOL_CALL = "Duplicate tool call ID in one assistant message. Stopped to avoid mismatched tool results."
+
 // 261122 Red 第二批：慢轮次摘要阈值。桌面 sidecar 默认 WARN 级日志，info 的 llm.setup/ttft
 // 不会落盘；超过该阈值的 step 用 warn 记一条有界摘要（关联号 + 各段耗时），默认配置就能取证。
 const SLOW_TURN_MS = 30_000
@@ -291,7 +293,7 @@ export const layer = Layer.effect(
         assistantMessage: input.assistantMessage,
         sessionID: input.sessionID,
         model: input.model,
-        toolcalls: {},
+        toolcalls: Object.create(null),
         shouldBreak: false,
         snapshot: initialSnapshot,
         blocked: false,
@@ -331,6 +333,10 @@ export const layer = Layer.effect(
       }
       let aborted = false
       const shellExits = new Map<string, Promise<BackgroundShellExit>>()
+      // SDK execution may precede the stream declaration. Claim each ID once per
+      // entry point and assistant message, even after settleToolCall forgets it.
+      const dispatched = new Set<string>()
+      const declared = new Set<string>()
       let previousFailures: ReturnType<typeof ToolFailureGuard.history> | undefined
       const failures = () =>
         (previousFailures ??= ToolFailureGuard.history({
@@ -592,6 +598,8 @@ export const layer = Layer.effect(
       // 261130 Red 补读同一个文件能解除写前条件，工具执行时仍会在写锁内再次校验。
       // 失败预算见 docs/notes/implemented/bug-fix/2026-10-15-tool-failure-budget.md。
       const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown) {
+        if (dispatched.has(callID)) return yield* Effect.die(new Error(DUPLICATE_TOOL_CALL))
+        dispatched.add(callID)
         if (ctx.assistantMessage.summary || !(yield* exceedsToolFailureBudget(callID, name, input))) return
         ctx.toolFailureStopped = true
         slog.warn("tool.failure.budget", { tool: name, limit: failureLimit })
@@ -653,7 +661,8 @@ export const layer = Layer.effect(
       }) {
         const existing = yield* readToolCall(input.id)
         if (existing) {
-          if (!input.providerExecuted || existing.part.metadata?.providerExecuted) return existing
+          if (existing.call.sealed || declared.has(input.id) || !input.providerExecuted || existing.part.metadata?.providerExecuted)
+            return existing
           const part = yield* session.updatePart({
             ...existing.part,
             metadata: { ...existing.part.metadata, providerExecuted: true },
@@ -871,7 +880,8 @@ export const layer = Layer.effect(
             // TUI 全程只有一行 "Preparing..."，和卡死分不开）。纯 bus 推送不落库，
             // 完成时 state 切 running 不带 raw，自然清场。
             const call = ctx.toolcalls[value.id]
-            if (!call || call.privateInput || ComputerPrivacy.isTyping(value.name)) return
+            if (!call || call.sealed || declared.has(value.id) || call.privateInput || ComputerPrivacy.isTyping(value.name))
+              return
             const text = value.text ?? ""
             if (!text) return
             call.rawBuffer = (call.rawBuffer ?? "") + text
@@ -896,6 +906,7 @@ export const layer = Layer.effect(
 
           case "tool-input-end": {
             const toolCall = yield* ensureToolCall(value)
+            if (toolCall.call.sealed || declared.has(value.id)) return
             // 261101 Red 收尾 flush：节流窗口里攒的尾段推出去，客户端预览不缺结尾
             const tail = toolCall.call.rawBuffer
             if (tail && !toolCall.call.privateInput && !ComputerPrivacy.isTyping(value.name)) {
@@ -917,6 +928,11 @@ export const layer = Layer.effect(
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
             const toolCall = yield* ensureToolCall(value)
+            if (toolCall.call.sealed) return
+            // Results and errors carry no execution identity beyond the ID. Never
+            // overwrite an earlier declaration or guess by completion order.
+            if (declared.has(value.id)) throw new Error(DUPLICATE_TOOL_CALL)
+            declared.add(value.id)
             const args = toolInput(value.input, value.name)
             const input = toolCall.call.privateInput || ComputerPrivacy.isTyping(value.name)
               ? ComputerPrivacy.typingInput(args)
@@ -1053,6 +1069,7 @@ export const layer = Layer.effect(
 
           case "tool-result": {
             const toolCall = yield* readToolCall(value.id)
+            if (!toolCall || toolCall.call.sealed) return
             const rawOutput = toolResultOutput(value)
             const normalized = yield* Effect.forEach(rawOutput.attachments ?? [], (attachment) =>
               shouldNormalizeToolImage(attachment)
@@ -1098,7 +1115,7 @@ export const layer = Layer.effect(
             // 连续调用即计数，不要求报错/同输出——轮询类只会走到这里，真空转另有上面
             // tool-call case 的 doom_loop 硬层弹窗兜底。贴 output 尾部，不伪装 user 角色。
             // 取舍与口径详见 repeat-tool-reminder.ts。
-            if (toolCall && !ComputerPrivacy.isTyping(toolCall.part.tool) && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
+            if (!ComputerPrivacy.isTyping(toolCall.part.tool) && !RepeatToolReminder.EXCLUDED_TOOLS.has(toolCall.part.tool)) {
               const inputJSON = RepeatToolReminder.inputKey(toolCall.part.state.input)
               const priorParts = previousCalls()
               const reminder = RepeatToolReminder.reminderFor(
@@ -1479,13 +1496,13 @@ export const layer = Layer.effect(
         ctx.reasoningMap = {}
 
         yield* Effect.forEach(
-          Object.values(ctx.toolcalls),
+          Object.values(ctx.toolcalls).filter((call) => !call.sealed),
           (call) => Deferred.await(call.done).pipe(Effect.timeout("250 millis"), Effect.ignore),
           { concurrency: "unbounded" },
         )
 
         const interruptedText = "Tool execution was interrupted before it settled; the operation may have taken effect"
-        const interrupted = Object.keys(ctx.toolcalls)
+        const interrupted = Object.keys(ctx.toolcalls).filter((id) => !ctx.toolcalls[id].sealed)
         if (interrupted.length > 0) {
           // 261108 Red 审计 RC-P2-05：预算单位是「连续中断的 step」，不是工具调用数。
           // 此前每个 part 各查一次库、边写边累加，同一步六个并行中断会一路涨到 6，
@@ -1505,7 +1522,7 @@ export const layer = Layer.effect(
           if (stopped) ctx.toolFailureStopped = true
           for (const toolCallID of interrupted) {
             const match = yield* readToolCall(toolCallID)
-            if (!match) continue
+            if (!match || match.part.state.status === "completed" || match.part.state.status === "error") continue
             const part = match.part
             const end = Date.now()
             const metadata = "metadata" in part.state && isRecord(part.state.metadata) ? part.state.metadata : {}
@@ -1532,7 +1549,7 @@ export const layer = Layer.effect(
             })
           }
         }
-        ctx.toolcalls = {}
+        ctx.toolcalls = Object.create(null)
         ctx.assistantMessage.time.completed = Date.now()
         yield* session.updateMessage(ctx.assistantMessage)
         if (compactionTiming && cleanupStartedAt !== undefined) {
@@ -1611,7 +1628,11 @@ export const layer = Layer.effect(
         // 260625 Red 基线快照：进入本 step 前已存在的 part。重试时据此删掉失败那次新建的所有 part。
         // 一次 process() = 一个 step = 一条流（见 prompt.ts），断流必发生在 step-finish 之前，
         // 故失败那次不会改 message.cost/tokens，无需回滚计费；仅需清掉它落库的 part 与在途追踪。
-        const baseline = new Set(MessageV2.parts(ctx.assistantMessage.id).map((p) => p.id))
+        const baseline = new Set<PartID>()
+        for (const part of MessageV2.parts(ctx.assistantMessage.id)) {
+          baseline.add(part.id)
+          if (part.type === "tool") dispatched.add(part.callID)
+        }
         // 261122 Red 第二批：step 出口的有界慢轮次摘要（WARN 级，默认桌面日志可见）。
         // 只在总耗时超过阈值时记一条，带关联号与首事件/首正文节点；中断与失败也经过这里。
         const summarizeTiming = Effect.sync(() => {
@@ -1647,7 +1668,7 @@ export const layer = Layer.effect(
             // 丢弃在途追踪，避免 cleanup 触碰已删除的 part（readToolCall 对已删 part 返回 null 而跳过）。
             ctx.currentText = undefined
             ctx.reasoningMap = {}
-            ctx.toolcalls = {}
+            ctx.toolcalls = Object.create(null)
             ctx.toolsStarted = false
             // 260728 Red 重试会从头重跑，上一次打捞的结果一并作废
             ctx.salvaged = []
@@ -1657,6 +1678,7 @@ export const layer = Layer.effect(
             yield* status.set(ctx.sessionID, { type: "busy", phase: "preparing" })
             if (compactionTiming) compactionTiming.attempts++
             for (let attempt = 0; attempt < 2; attempt++) {
+              declared.clear()
               budgetChecks.clear()
               warned.clear()
               reminded.clear()
@@ -1772,7 +1794,7 @@ export const layer = Layer.effect(
               }
               ctx.currentText = undefined
               ctx.reasoningMap = {}
-              ctx.toolcalls = {}
+              ctx.toolcalls = Object.create(null)
               ctx.salvaged = []
               ctx.leakHold = undefined
               ctx.leakPending = ""
