@@ -16,11 +16,12 @@ export type McpCallInput = {
 // 写一行 kind='mcp'。不回填旧 part 的 tool 分片：真实库读 263k 行 data 的 JSON 要 26–43 秒，
 // 升级时不能做这种全表 JSON 提取；统计从引入本版本后开始完整。project/workspace/visible 的
 // 后续变化由 flight_scope 既有触发器（session 迁移、message detached/删除）维护。
-// 同一会话同一 callID 只记一次（恢复/重放时 OR IGNORE）；失败只告警，不影响工具执行。
+// 提供方可能在下一条消息复用 callID。只去重同消息重放，并兼容升级前已写入的旧键。
 export function recordMcpCall(input: McpCallInput, time = Date.now()): boolean {
   if (!Database.Client.loaded()) return false
   try {
-    const id = `${input.sessionID}:${input.callID}`
+    const id = JSON.stringify([input.sessionID, input.messageID, input.callID])
+    const legacy = `${input.sessionID}:${input.callID}`
     Database.use((db) =>
       db.run(sql`
         insert or ignore into flight_scope
@@ -31,6 +32,10 @@ export function recordMcpCall(input: McpCallInput, time = Date.now()): boolean {
         from session s
         left join message m on m.id = ${input.messageID}
         where s.id = ${input.sessionID}
+          and not exists (
+            select 1 from flight_scope
+            where kind = 'mcp' and id = ${legacy} and message_id = ${input.messageID}
+          )
       `),
     )
     return true

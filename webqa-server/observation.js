@@ -29,7 +29,7 @@ function clean(value, limit = 200) {
 }
 
 export function trackPage(page) {
-  const state = { errors: [] }
+  const state = { errors: [], requests: new WeakSet() }
   pages.set(page, state)
   function add(entry) {
     if (state.errors.length === MAX_ERRORS) state.errors.shift()
@@ -37,13 +37,12 @@ export function trackPage(page) {
   }
   // The main document response can precede framenavigated. Preserve that
   // failure while clearing unrelated errors, including on history transitions.
-  let documentError
   page.on("framenavigated", (frame) => {
     if (frame !== page.mainFrame()) return
     state.baseline = undefined
     state.errors.length = 0
-    if (documentError && documentError.url === safeUrl(frame.url()).slice(0, 240)) add(documentError)
-    documentError = undefined
+    if (state.documentError?.url === safeUrl(frame.url()).slice(0, 240)) add(state.documentError)
+    state.documentError = undefined
   })
   page.on("pageerror", (error) => add({ type: "pageerror", message: clean(error.message) }))
   page.on("console", (msg) => {
@@ -55,15 +54,28 @@ export function trackPage(page) {
       ...(location.url && { url: safeUrl(location.url).slice(0, 240), line: location.lineNumber + 1 }),
     })
   })
+  page.on("request", (req) => state.requests.add(req))
   page.on("requestfailed", (req) => {
+    if (!state.requests.has(req)) return
     add({ type: "requestfailed", url: safeUrl(req.url()).slice(0, 240), message: clean(req.failure()?.errorText) })
   })
   page.on("response", (res) => {
-    if (res.status() < 400) return
+    if (res.status() < 400 || !state.requests.has(res.request())) return
     const entry = { type: "http", status: res.status(), url: safeUrl(res.url()).slice(0, 240) }
     add(entry)
-    if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) documentError = entry
+    if (res.request().isNavigationRequest() && res.frame() === page.mainFrame()) state.documentError = entry
   })
+}
+
+// The browser is shared by the workspace. A new reader must start with a full
+// snapshot and no old diagnostics, including requests still in flight.
+export function resetObservation(page) {
+  const state = pages.get(page)
+  if (!state) return
+  state.baseline = undefined
+  state.errors.length = 0
+  state.requests = new WeakSet()
+  state.documentError = undefined
 }
 
 export function invalidate(page) {

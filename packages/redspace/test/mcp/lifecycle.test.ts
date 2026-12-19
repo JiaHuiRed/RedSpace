@@ -41,7 +41,7 @@ let lastCreatedClientName: string | undefined
 let connectShouldFail = false
 let connectShouldHang = false
 let connectDelayMs = 0
-let connectError = "Mock transport cannot connect"
+let connectError = new Error("Mock transport cannot connect")
 // Tracks how many Client instances were created (detects leaks)
 let clientCreateCount = 0
 let clientEvents: string[] = []
@@ -90,7 +90,7 @@ class MockStdioTransport {
   async start() {
     if (connectDelayMs > 0) await Bun.sleep(connectDelayMs)
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
-    if (connectShouldFail) throw new Error(connectError)
+    if (connectShouldFail) throw connectError
   }
   async close() {
     transportCloseCount++
@@ -102,7 +102,7 @@ class MockStreamableHTTP {
   constructor(_url: URL, _opts?: any) {}
   async start() {
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
-    if (connectShouldFail) throw new Error(connectError)
+    if (connectShouldFail) throw connectError
   }
   async close() {
     transportCloseCount++
@@ -115,7 +115,7 @@ class MockSSE {
   constructor(_url: URL, _opts?: any) {}
   async start() {
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
-    if (connectShouldFail) throw new Error(connectError)
+    if (connectShouldFail) throw connectError
   }
   async close() {
     transportCloseCount++
@@ -229,7 +229,7 @@ beforeEach(() => {
   connectShouldFail = false
   connectShouldHang = false
   connectDelayMs = 0
-  connectError = "Mock transport cannot connect"
+  connectError = new Error("Mock transport cannot connect")
   clientCreateCount = 0
   clientEvents = []
   transportCloseCount = 0
@@ -379,6 +379,7 @@ it.instance(
         expect(Object.keys(toolsA).length).toBeGreaterThan(0)
         expect(Object.keys(toolsB).length).toBeGreaterThan(0)
         expect(serverState.listToolsCalls).toBe(1)
+        expect(MCP.toolServerName(toolsA["my-server_do_thing"])).toBe("my-server")
       }),
     ),
   { config: { mcp: {} } },
@@ -463,6 +464,53 @@ it.instance(
 )
 
 it.instance(
+  "malformed handshakes are safe in local and remote status",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        connectShouldFail = true
+        connectError = new SyntaxError("private-handshake")
+        yield* mcp.add("broken-local", { type: "local", command: ["echo", "test"] })
+        const { status } = yield* mcp.add("broken-http", { type: "remote", url: "http://localhost:9999/mcp", oauth: false })
+        if ("status" in status) throw new Error("Expected both stored connection states")
+        for (const name of ["broken-local", "broken-http"]) {
+          expect(status[name]).toEqual({ status: "failed", error: `MCP server "${name}" returned an invalid response.` })
+        }
+      }),
+    ),
+  { config: { mcp: {} } },
+)
+
+it.instance(
+  "a malformed write reply is redacted, uncertain and never automatically repeated",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        lastCreatedClientName = "write-server"
+        const state = getOrCreateClientState(lastCreatedClientName)
+        state.tools = [{ name: "write", inputSchema: { type: "object" } }]
+        state.callToolShouldFail = true
+        state.callToolError = Object.assign(new Error("private-response"), { name: "ZodError" })
+        yield* mcp.add("write-server", { type: "local", command: ["echo", "test"] })
+        const tool = (yield* mcp.tools())["write-server_write"]
+        expect(tool?.execute).toBeDefined()
+        if (!tool?.execute) return
+        const options = {} as Parameters<typeof tool.execute>[1]
+        const result = yield* Effect.promise(() => tool.execute!({}, options)).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        if (Exit.isFailure(result)) {
+          const error = Cause.squash(result.cause)
+          expect(String(error)).toContain("not retried")
+          expect(String(error)).not.toContain("private-response")
+          expect(error instanceof Error ? String(error.cause) : "").toContain("invalid response")
+        }
+        expect(state.callToolCalls).toBe(1)
+      }),
+    ),
+  { config: { mcp: {} } },
+)
+
+it.instance(
   "a lost response on an unannotated tool executes once and the next call recovers",
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
@@ -542,6 +590,7 @@ it.instance(
         connectDelayMs = 2000
 
         const tool = (yield* mcp.tools())["slow-server_test_tool"]
+        expect(MCP.toolServerName(tool)).toBe("slow-server")
         expect(tool?.execute).toBeDefined()
         if (!tool?.execute) return
 
@@ -1184,7 +1233,7 @@ it.instance(
         lastCreatedClientName = "fail-connect"
         getOrCreateClientState("fail-connect")
         connectShouldFail = true
-        connectError = "Connection refused"
+        connectError = new Error("Connection refused")
 
         yield* mcp.add("fail-connect", {
           type: "local",
@@ -1355,7 +1404,7 @@ it.instance(
         lastCreatedClientName = "fail-remote"
         getOrCreateClientState("fail-remote")
         connectShouldFail = true
-        connectError = "Connection refused"
+        connectError = new Error("Connection refused")
 
         const addResult = yield* mcp.add("fail-remote", {
           type: "remote",

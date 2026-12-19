@@ -627,22 +627,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   }
 
   const mcpTools = yield* mcp.tools()
-  const mcpServers = Object.keys(mcpTools).length
-    ? [
-        ...new Set([
-          ...Object.keys(yield* mcp.clients()),
-          ...Object.entries(yield* mcp.status())
-            .filter(([, status]) => status.status !== "disabled")
-            .map(([name]) => name),
-        ]),
-      ]
-    : []
   for (const [key, item] of Object.entries(mcpTools)) {
     if (computerNames.has(key)) continue
     const execute = item.execute
     if (!execute) continue
 
-    const server = MCP.toolServerName(key, mcpServers) ?? key
+    const server = MCP.toolServerName(item) ?? key
     const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
     const transformed = ProviderTransform.schema(input.model, schema)
     item.inputSchema = jsonSchema(transformed)
@@ -805,6 +795,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           if (opts.abortSignal?.aborted) {
             yield* input.processor.completeToolCall(opts.toolCallId, output)
           }
+          if (!opts.abortSignal?.aborted && !metadata.truncated && !metadata.isError)
+            WebQaPreview.delivered(result, fitted.output)
           return output
         }),
       )

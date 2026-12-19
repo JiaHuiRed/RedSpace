@@ -309,19 +309,17 @@ function isMcpConfigured(entry: McpEntry): entry is ConfigMCP.Info {
 
 const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_")
 
-// 261216 Red 工具名由 sanitize(server) + "_" + sanitize(tool) 组成；从 server 名找回归属，
-// 长前缀优先（foo_bar_x 属于 foo_bar 而不是 foo）。找不到时返回 undefined。
-export function toolServerName(tool: string, servers: Iterable<string>): string | undefined {
-  let owner: string | undefined
-  let length = -1
-  for (const server of servers) {
-    const prefix = sanitize(server) + "_"
-    if (tool.startsWith(prefix) && prefix.length > length) {
-      owner = server
-      length = prefix.length
-    }
-  }
-  return owner
+// Underscores and sanitization make the wire key ambiguous. Keep ownership
+// on the exact registered object, out of the AI SDK's serialized tool schema.
+const toolOwners = new WeakMap<Tool, string>()
+
+export function registerTool(tools: Record<string, Tool>, server: string, name: string, tool: Tool) {
+  tools[sanitize(server) + "_" + sanitize(name)] = tool
+  toolOwners.set(tool, server)
+}
+
+export function toolServerName(tool: Tool) {
+  return toolOwners.get(tool)
 }
 
 function remoteURL(key: string, value: string) {
@@ -442,12 +440,14 @@ function mcpToolExecute(
         const owner = serverName === "webqa" && localPreviewTransports.has(client.transport) &&
           (mcpTool.name === "webqa_interact" || mcpTool.name === "webqa_screenshot") ? WebQaPreview.current() : undefined
         const preview = owner?.live === false ? undefined : owner
-        return await client.callTool(
+        const observation = owner && mcpTool.name === "webqa_interact" ? WebQaPreview.beginObservation(owner) : undefined
+        const result = await client.callTool(
           {
             name: mcpTool.name,
             arguments: (args || {}) as Record<string, unknown>,
             ...(owner && {
               _meta: {
+                ...(observation && { "redspace/webqaScope": observation.token }),
                 ...(preview && { "redspace/webqaPreview": true }),
                 ...(owner.vision && { "redspace/webqaVision": true }),
               },
@@ -472,19 +472,20 @@ function mcpToolExecute(
             signal: toolOptions?.abortSignal,
           },
         ).catch((error: unknown) => {
-          if (toolOptions?.abortSignal?.aborted) throw error
-          // 261217 Red 响应解码失败（ZodError / 畸形 JSON）换成不含服务端原值的通用错误。
-          const malformed = malformedMcpResponse(serverName, error, mcpTool.name)
-          if (malformed) throw malformed
-          if (replaySafe) throw error
-          const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout
-          if (error instanceof McpError && error.code !== ErrorCode.ConnectionClosed && !timedOut) throw error
+          // Decoding can fail after a write committed. Sanitize even the nested cause,
+          // then apply the same uncertainty and connection rules as for a lost reply.
+          const cause = malformedMcpResponse(serverName, error, mcpTool.name) ?? error
+          if (toolOptions?.abortSignal?.aborted || replaySafe) throw cause
+          const timedOut = cause instanceof McpError && cause.code === ErrorCode.RequestTimeout
+          if (cause instanceof McpError && cause.code !== ErrorCode.ConnectionClosed && !timedOut) throw cause
           if (retryMode !== "none" && !timedOut && state.clients[serverName] === client)
             state.invalid.set(serverName, client)
           throw new Error("MCP tool may have already executed. Result unknown; not retried. Check before repeating.", {
-            cause: error,
+            cause,
           })
         })
+        observation?.received(result)
+        return result
       },
       reconnect: reconnectFn,
       onFailure: ({ error, attempt }) => {
@@ -847,7 +848,7 @@ export const layer = Layer.effect(
         const result = yield* connectTransport(transport, connectTimeout).pipe(
           Effect.map((client) => ({ client, transportName: name })),
           Effect.catch((error) => {
-            const lastError = error instanceof Error ? error : new Error(String(error))
+            const lastError = malformedMcpResponse(key, error) ?? error
             const isAuthError =
               error instanceof UnauthorizedError || (authProvider && lastError.message.includes("OAuth"))
 
@@ -884,7 +885,6 @@ export const layer = Layer.effect(
             log.debug("transport connection failed", {
               key,
               transport: name,
-              url: mcp.url,
               error: lastError.message,
             })
             lastStatus = { status: "failed" as const, error: lastError.message }
@@ -981,8 +981,8 @@ export const layer = Layer.effect(
           status: { status: "connected" },
         })),
         Effect.catch((error): Effect.Effect<{ client: MCPClient | undefined; status: Status }> => {
-          const msg = error instanceof Error ? error.message : String(error)
-          const detailed = McpEvidence.describeLocalFailure(msg, evidence.recent())
+          const detailed =
+            malformedMcpResponse(key, error)?.message ?? McpEvidence.describeLocalFailure(error.message, evidence.recent())
           log.error("local mcp startup failed", {
             key,
             // 261105 Red 命令行参数可能带 --api-key/-H Authorization 凭据，日志里不能出现原值。
@@ -1580,7 +1580,7 @@ export const layer = Layer.effect(
             for (const mcpTool of listed) {
               if (allow && !allow.includes(mcpTool.name)) continue
               if (disabled?.includes(mcpTool.name)) continue
-              result[sanitize(clientName) + "_" + sanitize(mcpTool.name)] = convertMcpTool(
+              const tool = convertMcpTool(
                 mcpTool,
                 s,
                 clientName,
@@ -1588,6 +1588,7 @@ export const layer = Layer.effect(
                 timeout,
                 entry?.retry,
               )
+              registerTool(result, clientName, mcpTool.name, tool)
             }
           }),
         // 260623 Red sequential to stabilize tool insertion order for DeepSeek prefix cache
@@ -1626,7 +1627,7 @@ export const layer = Layer.effect(
         for (const mcpTool of cached) {
           if (allow && !allow.includes(mcpTool.name)) continue
           if (disabled?.includes(mcpTool.name)) continue
-          result[sanitize(serverName) + "_" + sanitize(mcpTool.name)] = convertMcpToolCached(
+          const tool = convertMcpToolCached(
             mcpTool,
             serverName,
             waitUntilConnected,
@@ -1635,6 +1636,7 @@ export const layer = Layer.effect(
             cachedTimeout,
             entry.retry,
           )
+          registerTool(result, serverName, mcpTool.name, tool)
         }
       }
 
@@ -1763,9 +1765,14 @@ export const layer = Layer.effect(
         DEFAULT_TIMEOUT
       return yield* Effect.tryPromise({
         try: () => fn(client, timeout),
-        catch: (e: any) => {
-          log.error(`failed to ${label}`, { clientName, ...meta, error: e?.message })
-          return e
+        catch: (error) => {
+          const cause = malformedMcpResponse(clientName, error) ?? error
+          log.error(`failed to ${label}`, {
+            clientName,
+            ...meta,
+            error: cause instanceof Error ? cause.message : String(cause),
+          })
+          return cause
         },
       }).pipe(Effect.orElseSucceed(() => undefined))
     })
@@ -1856,7 +1863,7 @@ export const layer = Layer.effect(
             pendingOAuthTransports.set(mcpName, transport)
             return Effect.succeed({ authorizationUrl: capturedUrl.toString(), oauthState } satisfies AuthResult)
           }
-          return Effect.die(error)
+          return Effect.die(malformedMcpResponse(mcpName, error) ?? error)
         }),
       )
     })
@@ -1926,8 +1933,9 @@ export const layer = Layer.effect(
       const result = yield* Effect.tryPromise({
         try: () => transport.finishAuth(authorizationCode).then(() => true as const),
         catch: (error) => {
-          log.error("failed to finish oauth", { mcpName, error })
-          return error
+          const cause = malformedMcpResponse(mcpName, error) ?? error
+          log.error("failed to finish oauth", { mcpName, error: cause })
+          return cause
         },
       }).pipe(Effect.option)
 

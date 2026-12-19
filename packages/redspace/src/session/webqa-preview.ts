@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { randomUUID } from "node:crypto"
 
 export const PREFIX = "redspace:webqa:"
 const TTL = 90_000
@@ -12,6 +13,37 @@ const scope = new AsyncLocalStorage<Owner>()
 const entries = new Map<string, Entry>()
 let revision = 0
 const key = ({ directory, sessionID }: Pick<Owner, "directory" | "sessionID">) => JSON.stringify([directory, sessionID])
+
+type Observation = { token: string; complete: boolean }
+const observations = new Map<string, Observation>()
+const pending = new WeakMap<object, { observation: Observation; text: string }>()
+
+// A local WebQA server can serve several sessions in the same directory. Only
+// reuse its baseline after the original text has survived hooks and fitting.
+export function beginObservation(owner: Owner) {
+  const id = key(owner)
+  const previous = observations.get(id)
+  const observation = { token: previous?.complete ? previous.token : randomUUID(), complete: false }
+  observations.delete(id)
+  observations.set(id, observation)
+  while (observations.size > MAX_SESSIONS) observations.delete(observations.keys().next().value!)
+  return {
+    token: observation.token,
+    received(result: unknown) {
+      if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) return
+      const first = result.content[0]
+      if (first?.type === "text" && typeof first.text === "string") pending.set(result, { observation, text: first.text })
+    },
+  }
+}
+
+export function delivered(result: object, output: string) {
+  const receipt = pending.get(result)
+  if (!receipt) return
+  pending.delete(result)
+  // Late completion of an overlapping call can only touch its own entry.
+  receipt.observation.complete = receipt.text === output
+}
 
 export function isWebQaTool(key: string) {
   return key === "webqa_webqa_interact" || key === "webqa_webqa_screenshot"

@@ -58,6 +58,20 @@ test("MCP health failure survives later cycles and does not suppress other clien
     ])
   }).pipe(Effect.scoped, Effect.runPromise))
 
+test("health probes suppress malformed server values in stored failures and warnings", async () => {
+  const input = fixture({
+    demo: {
+      request: async () => {
+        throw new SyntaxError("private-response")
+      },
+    },
+  })
+  await Effect.runPromise(input.cycle())
+  const message = 'MCP server "demo" returned an invalid response.'
+  expect(input.failures.get("demo")?.error).toBe(message)
+  expect(input.warnings).toEqual([["demo", 1, message]])
+})
+
 test("MCP successful probe resets consecutive failures", () =>
   Effect.gen(function* () {
     let offline = true

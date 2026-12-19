@@ -519,6 +519,38 @@ it.instance("global summary keeps both ledgers separate, counts owners once, and
   }),
 )
 
+it.instance("MCP calls deduplicate per message, including replays across an upgrade", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const { project } = yield* InstanceState.context
+    const { id } = yield* sessions.create({})
+    const first = message(id)
+    const next = message(id)
+    const last = message(id)
+    const call = { sessionID: id, callID: "call_0", server: "webqa" }
+    mcpCalls([
+      {
+        id: `${id}:call_0`,
+        session: id,
+        message: first,
+        projectID: project.id,
+        workspaceID: null,
+        server: call.server,
+        time: 1,
+      },
+    ])
+    for (const messageID of [first, next, next, last]) {
+      FlightMcp.recordMcpCall({ ...call, messageID })
+    }
+    const calls = () => Flight.overview({ projectID: project.id }, { sessionID: id })?.mcp?.calls
+    expect(calls()).toBe(3)
+    Database.use((db) =>
+      db.run(sql`update message set data = json_set(data, '$.detached', 1) where id = ${first}`),
+    )
+    expect(calls()).toBe(2)
+  }),
+)
+
 it.instance("mcp summary counts recorded server calls by scope, model, window and ignores repeats", () =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service
@@ -536,7 +568,7 @@ it.instance("mcp summary counts recorded server calls by scope, model, window an
     FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c1", server: "webqa" }, 10)
     FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c2", server: "webqa" }, 11)
     FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c3", server: "fff" }, 12)
-    // 同会话同 callID 重放只记一次。
+    // 同消息同 callID 重放只记一次。
     FlightMcp.recordMcpCall({ sessionID: main.id, messageID: mainMessage, callID: "c1", server: "webqa" }, 13)
     FlightMcp.recordMcpCall({ sessionID: child.id, messageID: childMessage, callID: "c4", server: "fff" }, 14)
     FlightMcp.recordMcpCall({ sessionID: child.id, messageID: childMessage, callID: "c5", server: "fff" }, 15)

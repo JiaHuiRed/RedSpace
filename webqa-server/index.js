@@ -13,8 +13,7 @@
 //   - 截图文件名加 pid+序号，避免同毫秒覆盖。
 //
 // 260819 优化（跨调用保留页面状态）：
-//   - browser/page 提升为进程级单例（每客户端会话独立进程，见 RedCode mcp/index.ts clients
-//     按 Instance 隔离），interact 调用之间页面、DOM、localStorage 不再重置；
+//   - browser/page 提升为进程级单例（按 Instance 隔离），interact 调用之间页面、DOM、localStorage 不再重置；
 //   - 新增 press action（page.keyboard.press，支持 "Enter"/"Tab"/"Escape" 等键名），
 //     补上 type 无法可靠模拟的特殊键；
 //   - 新增 newpage（重置到空白页）/ close（关闭页面与浏览器）管理生命周期；
@@ -54,7 +53,7 @@ import { z } from "zod"
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { failure, invalidate, observe, safeUrl, trackPage } from "./observation.js"
+import { failure, invalidate, observe, resetObservation, safeUrl, trackPage } from "./observation.js"
 import { livePreview } from "./live-preview.js"
 
 // 261019 Red 延迟加载：模块解析放在首次真实调用，省掉未使用时的 63MiB 常驻。
@@ -103,10 +102,11 @@ const nextShotPath = () => path.join(OUT_DIR, `shot-${process.pid}-${++shotSeq}.
 
 const server = new McpServer({ name: "webqa", version: "1.4.0" })
 
-// ---- 单例浏览器/页面：跨 interact 调用保留状态（per-session 进程，无并发共享） ----
+// ---- 单例浏览器/页面：跨 interact 调用保留状态，同一工作区的会话可能共用进程 ----
 let browser = null
 let context = null
 let page = null
+let observationScope
 
 async function getBrowser() {
   if (browser?.isConnected()) return browser
@@ -351,6 +351,12 @@ server.tool(
 )
 
 async function runSteps(steps, extra) {
+  const token = extra?._meta?.["redspace/webqaScope"]
+  const scope = typeof token === "string" && token.length <= 64 ? token : undefined
+  if (!scope || scope !== observationScope) {
+    for (const tab of context?.pages() ?? []) resetObservation(tab)
+  }
+  observationScope = scope
   const results = []
   const shots = screenshots(extra)
   let live = livePreview(extra, steps[0]?.action === "goto" ? steps[0].url : page?.url())

@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { malformedMcpResponse } from "./response-error"
 
 export type HealthFailure<Client> = { client: Client; count: number; error: string }
 
@@ -31,7 +32,7 @@ export function checkHealthCycle<Client>(input: {
                 : { healthy: false as const, error: `Timed out after ${timeout}ms` },
             onFailure: (error) => ({
               healthy: false as const,
-              error: error instanceof Error ? error.message : String(error),
+              error: (malformedMcpResponse(name, error) ?? error).message,
             }),
           }),
         )

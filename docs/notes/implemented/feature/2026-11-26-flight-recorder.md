@@ -105,7 +105,7 @@
 
 ## FR-07 MCP 调用统计
 
-全局面板的 MCP 调用区块按服务器汇总工具调用次数，与 steps/requests 两本账分开。数据只来自 `flight_scope` 的 `kind='mcp'` 行：工具执行入口在 MCP wrapper 内确认归属服务器后写一行（`name` 存服务器名，`id` 为 `sessionID:callID`，同会话同调用重放 `INSERT OR IGNORE` 只记一次；权限拒绝/hook 拦截也算一次尝试）。project/workspace/detached 与级联删除沿用既有触发器，不新增清理路径。
+全局面板的 MCP 调用区块按服务器汇总工具调用次数，与 steps/requests 两本账分开。数据只来自 `flight_scope` 的 `kind='mcp'` 行：已连接和缓存工具均在注册时绑定服务器，执行入口按实际工具记录 `name`。新行的 `id` 使用 `[sessionID, messageID, callID]` 的 JSON 编码，重放按同消息同调用去重。旧键 `sessionID:callID` 也核对所属消息，不影响下一条消息复用调用 ID。权限拒绝或 hook 拦截也算一次尝试。project/workspace/detached 与级联删除沿用既有触发器，不新增清理路径。
 
 不回填升级前的历史调用：真实库 `part` 里 263k 行 tool 分片的 data 含输出与附件，全量 `json_extract` 实测 26–43 秒，不值得在升级时扫表。统计从引入本版本后开始完整，界面说明里标注不回填。
 

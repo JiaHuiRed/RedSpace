@@ -39,11 +39,11 @@ async function fixture(t, idle = 0) {
     }),
   )
   t.after(() => client.close())
-  async function run(steps, vision = false) {
+  async function run(steps, vision = false, scope = "reader-a") {
     const result = await client.callTool({
       name: steps ? "webqa_interact" : "webqa_screenshot",
       arguments: steps ? { steps } : { url, waitUntil: "load" },
-      _meta: { "redspace/webqaVision": vision },
+      _meta: { "redspace/webqaVision": vision, ...(scope && { "redspace/webqaScope": scope }) },
     })
     assert.ok(!result.isError, result.content[0].text)
     const data = JSON.parse(result.content[0].text)
@@ -156,6 +156,19 @@ test("real MCP: incremental ARIA refs, baseline resets, and compact distant edit
   const [, moved] = await steps({ action: "click", selector: selectorFor('link "Review"', additions) }, delta)
   assert.match(moved.url, /\/updated$/)
   assert.ok(moved.snapshot)
+})
+
+test("real MCP: switching readers or losing delivery resets diagnostics and the diff baseline", async (t) => {
+  const { run, go } = await fixture(t)
+  const { data } = await run([go, { action: "eval", expr: "console.error('first reader')" }, errors])
+  assert.match(JSON.stringify(data.at(-1).diagnostics), /first reader/)
+  const read = async (scope) => (await run([{ ...delta, diagnostics: true }], false, scope)).data[0]
+  assert.equal((await read("reader-a")).diff, "")
+  for (const scope of ["reader-b", "reader-a", "after-truncation", "", ""]) {
+    const item = await read(scope)
+    assert.ok(item.snapshot)
+    assert.deepEqual(item.diagnostics, [])
+  }
 })
 
 test("real MCP: explicit screenshot bytes match paths; non-vision and excess screenshots are path-only", async (t) => {
