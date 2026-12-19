@@ -20,7 +20,7 @@ class MobileWebViewClient(
   private val endpoint = GatewayEndpointParser.parse(gateway.baseUrl)
     ?: throw IllegalArgumentException("Saved Gateway address is invalid.")
   private val assetLoader = WebViewAssetLoader.Builder()
-    .setDomain(endpoint.host)
+    .setDomain(endpoint.authority)
     .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
     .build()
   private val sessionPath = GatewayEndpointParser.sessionUrl(endpoint, gateway.directory, gateway.sessionID)
@@ -34,7 +34,7 @@ class MobileWebViewClient(
       return if (request.url.encodedPath == sessionPath) indexResponse(context = view.context) else blockedResponse()
     }
     return if (request.url.encodedPath.orEmpty().startsWith("/assets/"))
-      assetLoader.shouldInterceptRequest(request.url)
+      assetLoader.shouldInterceptRequest(request.url) ?: blockedResponse()
     else null
   }
 

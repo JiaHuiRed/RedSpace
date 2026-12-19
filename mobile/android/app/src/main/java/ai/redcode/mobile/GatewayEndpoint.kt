@@ -9,7 +9,10 @@ data class GatewayEndpoint(
   val baseUrl: String,
   val host: String,
   val port: Int,
-)
+) {
+  // AndroidX compares the complete Uri authority for bundled resource requests.
+  val authority: String get() = "$host:$port"
+}
 
 object GatewayEndpointParser {
   fun parse(value: String): GatewayEndpoint? {
