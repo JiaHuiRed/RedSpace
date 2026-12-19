@@ -348,13 +348,29 @@ public static class RedSpaceCaptureFixture {
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  sealed class SlowButton : Button {
+    public bool Armed;
+    protected override void WndProc(ref Message message) {
+      // Only the probe responds slowly to WM_GETOBJECT or WM_GETTEXT, once.
+      if (Armed && (message.Msg == 0x003D || message.Msg == 0x000D)) {
+        Armed = false;
+        Thread.Sleep(1600); // 1.5s traversal budget, 2.5s pipe deadline
+        Console.WriteLine("delayed");
+      }
+      base.WndProc(ref message);
+    }
+  }
   public static void Run() {
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     var form = new Form { Text = "RedSpace capture smoke test", AutoScaleMode = AutoScaleMode.None,
       ClientSize = new Size(640, 320), BackColor = Color.Blue };
     var panel = new Panel { BackColor = Color.Yellow, Dock = DockStyle.Left, Width = 320 };
     panel.Controls.Add(new Button { Text = "Verify", Left = 20, Top = 12, Width = 100 });
-    panel.Controls.Add(new Button { Text = "Verify", Left = 150, Top = 12, Width = 100, Enabled = false });
+    // Nest the probe between the two matches so enumerating the panel itself cannot stall the first hit.
+    var middle = new Panel { Left = 122, Top = 12, Width = 26, Height = 23 };
+    panel.Controls.Add(middle);
+    var second = new Button { Text = "Verify", Left = 150, Top = 12, Width = 100, Enabled = false };
+    panel.Controls.Add(second);
     panel.Controls.Add(new Button { Text = "Hidden", Left = 20, Top = 55, Visible = false });
     panel.Controls.Add(new TextBox { Left = 20, Top = 90, Text = "private field", AccessibleName = "private label" });
     panel.Controls.Add(new TextBox { Left = 150, Top = 90, PasswordChar = '*', Text = "secret", AccessibleName = "secret" });
@@ -366,7 +382,16 @@ public static class RedSpaceCaptureFixture {
       form.Refresh();
       Console.WriteLine((uint)form.Handle.ToInt64());
       var reader = new Thread((ThreadStart)delegate {
-        if (Console.ReadLine() == "blank") form.BeginInvoke((Action)delegate {
+        var command = Console.ReadLine();
+        if (command == "slow") form.BeginInvoke((Action)delegate {
+          second.Enabled = true;
+          var probe = new SlowButton { Text = "Wait", Dock = DockStyle.Fill };
+          middle.Controls.Add(probe);
+          form.Refresh();
+          probe.Armed = true;
+          Console.WriteLine("slow");
+        });
+        if (command == "blank") form.BeginInvoke((Action)delegate {
           panel.Hide();
           form.BackColor = Color.Black;
           form.Refresh();
@@ -382,6 +407,28 @@ public static class RedSpaceCaptureFixture {
 '@
 [RedSpaceCaptureFixture]::Run()
 `
+
+function captureWindow() {
+  const cwd = win32.join(process.env.SystemRoot!, "System32")
+  const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
+  const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", fixture], {
+    cwd,
+    windowsHide: false,
+    stdio: "pipe",
+  })
+  const lines = createInterface({ input: child.stdout })
+  const events = lines[Symbol.asyncIterator]()
+  const timer = setTimeout(() => child.kill(), 22_000)
+  return {
+    child,
+    events,
+    close() {
+      clearTimeout(timer)
+      lines.close()
+      child.kill()
+    },
+  }
+}
 
 function expectMiddleRGB(image: Frame, x: number, rgb: [number, number, number]) {
   const bytes = Buffer.from(image.fingerprint!, "base64")
@@ -802,18 +849,60 @@ describe("native window capture", () => {
   }
 
   test.if(process.platform === "win32" && process.arch === "x64")(
+    "a slow native UIA subtree cannot turn two Verify buttons into a unique Plan guide",
+    async () => {
+      const { child, events, close } = captureWindow()
+      const sessionID = "ses_slow_tree"
+      const controller = createController(
+        {
+          publish: () => {},
+          ask: async () => {
+            throw new Error("unexpected approval")
+          },
+        },
+        openDriver,
+        async () => {
+          throw new Error("Plan must not start an input watcher")
+        },
+      )
+      try {
+        const windowID = String((await events.next()).value)
+        expect(windowID).toMatch(/^\d+$/)
+        const appID = String(child.pid)
+        await controller.command({ type: "apps", sessionID })
+        const windows = await controller.command({ type: "windows", sessionID, appID })
+        expect(windows.choices?.find((item) => item.id === windowID)?.label).toBe("RedSpace capture smoke test")
+        const started = await controller.command({ type: "start", sessionID, windowID, mode: "plan" })
+        expect(started.state.phase).toBe("active")
+        const access = controller.access(sessionID, "turn", "plan")!
+        const find = () => access.run(signal, undefined, undefined, { find: "Verify" })
+        // Warm up the native host and confirm the ordinary tree fits before arming the delay.
+        expect((await find()).record?.controls).toBe(2)
+        child.stdin.write("slow\n")
+        expect((await events.next()).value).toBe("slow")
+        const partial = await find()
+        expect(partial.frame?.moreControls).toBe(true)
+        expect(partial.record?.controls).toBe(1)
+        expect((await events.next()).value).toBe("delayed")
+        expect(partial.output).not.toContain("The user clicks")
+        const { preview } = await controller.command({ type: "preview", sessionID })
+        expect(preview).toBeDefined()
+        expect(preview?.point).toBeUndefined()
+        const complete = await find()
+        expect(complete.frame?.moreControls).toBeUndefined()
+        expect(complete.record?.controls).toBe(2)
+      } finally {
+        controller.stop()
+        close()
+      }
+    },
+    30_000,
+  )
+
+  test.if(process.platform === "win32" && process.arch === "x64")(
     "native smoke test captures only a synthetic Windows Forms window",
     async () => {
-      const cwd = win32.join(process.env.SystemRoot!, "System32")
-      const exe = win32.join(cwd, "WindowsPowerShell", "v1.0", "powershell.exe")
-      const child = spawn(exe, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Sta", "-Command", fixture], {
-        cwd,
-        windowsHide: false,
-        stdio: "pipe",
-      })
-      const lines = createInterface({ input: child.stdout })
-      const events = lines[Symbol.asyncIterator]()
-      const timer = setTimeout(() => child.kill(), 22_000)
+      const { child, events, close } = captureWindow()
       try {
         const id = String((await events.next()).value)
         expect(id).toMatch(/^\d+$/)
@@ -862,9 +951,7 @@ describe("native window capture", () => {
           await driver.close()
         }
       } finally {
-        clearTimeout(timer)
-        lines.close()
-        child.kill()
+        close()
       }
     },
     30_000,
