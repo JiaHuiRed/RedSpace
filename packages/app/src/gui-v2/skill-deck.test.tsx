@@ -89,6 +89,23 @@ test("corrupt persisted values are dropped instead of breaking the deck", () => 
   })
 })
 
+test("Escape restores the skill trigger only when focus was inside the panel", async () => {
+  const { root, onInsert } = mountDeck()
+  const trigger = root.querySelector<HTMLButtonElement>('[data-action="prompt-skills"]')!
+  const outside = document.createElement("textarea")
+  document.body.append(outside)
+  for (const leave of [false, true]) {
+    open(root)
+    const search = root.querySelector<HTMLInputElement>('[data-action="prompt-skills-search"]')!
+    await waitFor(() => document.activeElement === search, "search focus")
+    if (leave) outside.focus()
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+    expect(document.activeElement === (leave ? outside : trigger)).toBe(true)
+  }
+  expect(onInsert).not.toHaveBeenCalled()
+})
+
 test("the deck lists commands, inserts once and persists the recent entry", async () => {
   const { root, onInsert } = mountDeck()
   open(root)

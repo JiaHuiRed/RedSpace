@@ -51,7 +51,12 @@ function imageMessage(id: string, path: string, bytes?: number) {
 }
 
 function createImagesClient(
-  input: { sessions?: Session[]; transcripts?: Record<string, { info: Message; parts: Part[] }[]> } = {},
+  input: {
+    sessions?: Session[]
+    transcripts?: Record<string, { info: Message; parts: Part[] }[]>
+    failFirst?: boolean
+    pending?: Promise<void>
+  } = {},
 ) {
   const calls = { list: [] as unknown[], messages: [] as unknown[], read: [] as unknown[] }
   const client = {
@@ -68,6 +73,8 @@ function createImagesClient(
     file: {
       read: async (params: unknown) => {
         calls.read.push(params)
+        if (input.pending) await input.pending
+        if (input.failFirst && calls.read.length === 1) throw new Error("temporary failure")
         return { data: { type: "binary", content: "aGVsbG8=", mimeType: "image/png", encoding: "base64" } }
       },
     },
@@ -118,6 +125,63 @@ test("opening the strip is what starts history reads: six sessions at most, dedu
   await waitFor(() => calls.read.length === 3, "thumbnails for small images")
 })
 
+test("an already loaded tile opens and reopens the original without rereading the file", async () => {
+  const { client, calls } = createImagesClient({
+    sessions: [session("ses_0", 1)],
+    transcripts: { ses_0: [imageMessage("m1", "img/small.png", 1024)] },
+  })
+  mount(client)
+  openStrip()
+  await waitFor(() => !!tiles()[0]?.querySelector("img"))
+  const tile = document.querySelector<HTMLButtonElement>("[data-slot=home-image-tile]")!
+  for (let i = 0; i < 2; i++) {
+    tile.click()
+    await waitFor(() => !!document.querySelector("dialog[open] img"), "full image")
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!
+    expect(dialog.getAttribute("aria-label")).toBe("small.png")
+    expect(dialog.querySelector("img")!.src).toBe(tile.querySelector("img")!.src)
+    dialog.close()
+    await waitFor(() => !document.querySelector("dialog"))
+  }
+  expect(calls.read).toHaveLength(1)
+})
+
+test("a failed automatic read retries on the first click and opens the preview", async () => {
+  const { client, calls } = createImagesClient({
+    sessions: [session("ses_0", 1)],
+    transcripts: { ses_0: [imageMessage("m1", "img/retry.png", 128)] },
+    failFirst: true,
+  })
+  mount(client)
+  openStrip()
+  await waitFor(() => !!document.querySelector(".workbench-home-image-error"))
+  document.querySelector<HTMLButtonElement>("[data-slot=home-image-tile]")!.click()
+  await waitFor(() => !!document.querySelector("dialog[open] img"), "retried preview")
+  expect(calls.read).toHaveLength(2)
+})
+
+test("leaving a pending tile cancels the dialog without discarding its thumbnail", async () => {
+  const read = Promise.withResolvers<void>()
+  const { client, calls } = createImagesClient({
+    sessions: [session("ses_0", 1)],
+    transcripts: { ses_0: [imageMessage("m1", "img/slow.png", IMAGE_AUTO_LIMIT + 1)] },
+    pending: read.promise,
+  })
+  mount(client)
+  openStrip()
+  await waitFor(() => tiles().length === 1)
+  const tile = document.querySelector<HTMLButtonElement>("[data-slot=home-image-tile]")!
+  tile.focus()
+  tile.click()
+  tile.click()
+  await waitFor(() => calls.read.length === 1)
+  tile.blur()
+  read.resolve()
+  await waitFor(() => !!tile.querySelector("img"))
+  expect(document.querySelector("dialog")).toBeNull()
+  expect(calls.read).toHaveLength(1)
+})
+
 test("large images are not fetched until the user clicks them", async () => {
   const { client, calls } = createImagesClient({
     sessions: [session("ses_0", 1)],
@@ -136,6 +200,7 @@ test("large images are not fetched until the user clicks them", async () => {
   await waitFor(() => calls.read.length === 2, "click loads the large image")
   expect(calls.read[1]).toMatchObject({ directory, path: "img/large.png" })
   await waitFor(() => !!document.querySelector('[data-v2-tooltip="img/large.png"] img'), "large image renders")
+  expect(document.querySelector("dialog[open]")?.getAttribute("aria-label")).toBe("large.png")
 })
 
 test("history reads stop after six sessions even when they only repeat the same image", async () => {

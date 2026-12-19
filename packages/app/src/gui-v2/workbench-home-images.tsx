@@ -4,6 +4,7 @@ import { Icon } from "@redcode-ai/ui/icon"
 import { dataUrlFromMediaValue } from "@redcode-ai/ui/pierre/media"
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
 import { pathKey } from "@/utils/path-key"
+import { ComposerImageDialog } from "./composer-files"
 import { collectTurnDeliverables } from "./turn-deliverables"
 import { loadHomeSessions } from "./workbench-home-data"
 import { responseStatus } from "./session-error"
@@ -194,6 +195,7 @@ export function WorkbenchHomeImages(props: {
 
 function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
   const [requested, setRequested] = createSignal(false)
+  const [preview, setPreview] = createSignal(false)
   const [attempt, setAttempt] = createSignal(0)
   const [source, setSource] = createSignal<string>()
   const [failed, setFailed] = createSignal(false)
@@ -224,42 +226,48 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
   )
 
   function reveal() {
-    if (source()) return
-    // 首击只翻 requested，避免同一次点击触发两次取图；失败后再次点击用 attempt 重试。
-    if (requested()) {
-      setAttempt((value) => value + 1)
-      return
-    }
-    setRequested(true)
+    setPreview(true)
+    if (failed()) setAttempt((value) => value + 1)
+    else if (!enabled()) setRequested(true)
   }
 
   return (
-    <button
-      type="button"
-      class="workbench-home-image-tile"
-      data-slot="home-image-tile"
-      data-v2-tooltip={props.image.path}
-      aria-label={label()}
-      onClick={reveal}
-    >
-      <span class="workbench-home-image-frame">
-        <Show
-          when={source()}
-          fallback={
-            <Show
-              when={enabled()}
-              fallback={<Icon name="photo" class="workbench-home-image-placeholder" aria-hidden="true" />}
-            >
-              <Show when={failed()} fallback={<span class="workbench-home-image-spinner" aria-hidden="true" />}>
-                <span class="workbench-home-image-error">{imagesCopy("imageError")}</span>
+    <>
+      <button
+        type="button"
+        class="workbench-home-image-tile"
+        data-slot="home-image-tile"
+        data-v2-tooltip={props.image.path}
+        aria-label={label()}
+        aria-haspopup="dialog"
+        onClick={reveal}
+        onBlur={() => {
+          // Do not steal focus when a slow read completes after the user moved on.
+          if (!source()) setPreview(false)
+        }}
+      >
+        <span class="workbench-home-image-frame">
+          <Show
+            when={source()}
+            fallback={
+              <Show
+                when={enabled()}
+                fallback={<Icon name="photo" class="workbench-home-image-placeholder" aria-hidden="true" />}
+              >
+                <Show when={failed()} fallback={<span class="workbench-home-image-spinner" aria-hidden="true" />}>
+                  <span class="workbench-home-image-error">{imagesCopy("imageError")}</span>
+                </Show>
               </Show>
-            </Show>
-          }
-        >
-          {(src) => <img src={src()} alt="" loading="lazy" decoding="async" />}
-        </Show>
-      </span>
-      <span class="workbench-home-image-name">{label()}</span>
-    </button>
+            }
+          >
+            {(src) => <img src={src()} alt="" loading="lazy" decoding="async" />}
+          </Show>
+        </span>
+        <span class="workbench-home-image-name">{label()}</span>
+      </button>
+      <Show when={preview() && source()}>
+        {(src) => <ComposerImageDialog src={src()} filename={label()} onClose={() => setPreview(false)} />}
+      </Show>
+    </>
   )
 }

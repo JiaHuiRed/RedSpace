@@ -549,7 +549,7 @@ function ComposerImage(props: { file: ComposerFile; read: ReturnType<typeof crea
   )
 }
 
-function ComposerImageDialog(props: { src: string; filename: string; onClose: () => void }) {
+export function ComposerImageDialog(props: { src: string; filename: string; onClose: () => void }) {
   let dialog!: HTMLDialogElement
   onMount(() => dialog.showModal())
   return (

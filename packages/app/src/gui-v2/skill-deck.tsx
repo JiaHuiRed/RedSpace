@@ -115,6 +115,7 @@ export function SkillDeck(props: {
   const [search, setSearch] = createSignal<HTMLInputElement>()
   const triggerTip = createV2Tooltip({ label: () => skillDeckT(panel.open ? "close" : "hint") })
   let root: HTMLDivElement | undefined
+  let trigger: HTMLButtonElement | undefined
   let disposed = false
   let touched = false
   let writeChain: Promise<void> = Promise.resolve()
@@ -130,7 +131,13 @@ export function SkillDeck(props: {
       if (!root.contains(event.target)) setPanel("open", false)
     }
     const key = (event: KeyboardEvent) => {
-      if (panel.open && event.key === "Escape") setPanel("open", false)
+      if (!panel.open || event.key !== "Escape" || event.defaultPrevented) return
+      const restore = root?.contains(document.activeElement)
+      setPanel("open", false)
+      if (restore) {
+        event.preventDefault()
+        trigger?.focus({ preventScroll: true })
+      }
     }
     document.addEventListener("pointerdown", pointer)
     document.addEventListener("keydown", key)
@@ -194,6 +201,7 @@ export function SkillDeck(props: {
       <button
         type="button"
         class="gui-v2-button gui-v2-skill-deck-trigger"
+        ref={trigger}
         data-action="prompt-skills"
         aria-expanded={panel.open}
         aria-haspopup="dialog"
