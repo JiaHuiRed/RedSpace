@@ -8,9 +8,10 @@ const MAX_SESSIONS = 8
 
 type Owner = { directory: string; sessionID: string; run: string; call: string; vision?: boolean; live?: boolean }
 type Snapshot = { run: string; revision: number; active: boolean; jpeg?: string; location?: string }
-type Entry = Snapshot & { time: number; call: string }
+type Entry = Snapshot & { time: number; owner: Owner }
 const scope = new AsyncLocalStorage<Owner>()
 const entries = new Map<string, Entry>()
+const liveCalls = new WeakSet<Owner>()
 let revision = 0
 const key = ({ directory, sessionID }: Pick<Owner, "directory" | "sessionID">) => JSON.stringify([directory, sessionID])
 
@@ -54,11 +55,13 @@ export function current() {
 }
 
 export async function withPreview<T>(owner: Owner, task: () => PromiseLike<T>): Promise<T> {
+  liveCalls.add(owner)
   try {
     return await scope.run(owner, task)
   } finally {
+    liveCalls.delete(owner)
     const entry = entries.get(key(owner))
-    if (entry?.call === owner.call) {
+    if (entry?.owner === owner) {
       entry.active = false
       entry.revision = ++revision
       entry.time = Date.now()
@@ -68,7 +71,7 @@ export async function withPreview<T>(owner: Owner, task: () => PromiseLike<T>): 
 
 /** Only the local WebQA transport calls this. Never log or persist frame data. */
 export function accept(owner: Owner, message: string) {
-  if (!message.startsWith(PREFIX)) return
+  if (!liveCalls.has(owner) || !message.startsWith(PREFIX)) return
   const item = message.slice(PREFIX.length)
   const id = key(owner)
   const existing = entries.get(id)
@@ -76,7 +79,7 @@ export function accept(owner: Owner, message: string) {
   if (item === "start") {
     entries.delete(id)
     entries.set(id, {
-      call: owner.call,
+      owner,
       run: owner.run,
       revision: ++revision,
       active: true,
@@ -87,7 +90,7 @@ export function accept(owner: Owner, message: string) {
     while (entries.size > MAX_SESSIONS) entries.delete(entries.keys().next().value!)
     return
   }
-  if (!existing?.active || existing.call !== owner.call) return
+  if (!existing?.active || existing.owner !== owner) return
   if (item === "clear") {
     delete existing.jpeg
     delete existing.location

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { fitToolResult } from "../../src/session/image-tokens"
-import { beginObservation, delivered } from "../../src/session/webqa-preview"
+import { accept, beginObservation, current, delivered, PREFIX, read, withPreview } from "../../src/session/webqa-preview"
 
 const owner = { directory: "/project", sessionID: "a", run: "r", call: "c" }
 const reply = (text: string) => ({ content: [{ type: "text", text }] })
@@ -31,4 +31,24 @@ test("an overlapping call cannot acknowledge a newer WebQA result", () => {
   delivered(result, "older")
   expect(late.token).not.toBe(early.token)
   expect(beginObservation(owner).token).not.toBe(late.token)
+})
+
+test("reused call IDs cannot clear or close a newer preview, even on late progress", async () => {
+  const earlier = { ...owner, run: "earlier" }
+  const newer = { ...owner, run: "newer" }
+  const release = Promise.withResolvers<void>()
+  const first = withPreview(earlier, async () => {
+    accept(current()!, PREFIX + "start")
+    await release.promise
+    accept(current()!, PREFIX + "clear")
+  })
+  await withPreview(newer, async () => {
+    accept(current()!, PREFIX + "start")
+    accept(current()!, PREFIX + "/9j/AAAA")
+    release.resolve()
+    await first
+    accept(earlier, PREFIX + "start")
+    expect(read(owner.directory, owner.sessionID)).toMatchObject({ run: "newer", active: true, jpeg: "/9j/AAAA" })
+  })
+  expect(read(owner.directory, owner.sessionID)?.active).toBe(false)
 })
