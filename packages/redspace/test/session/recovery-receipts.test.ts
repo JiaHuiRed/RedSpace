@@ -9,6 +9,7 @@ import { MessageID, PartID } from "@/session/schema"
 import { markIslandRows } from "@/session/branch"
 import * as Guard from "@/session/tool-failure-guard"
 import { Session } from "@/session/session"
+import type { Tool } from "@/tool/tool"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Session.defaultLayer)
@@ -132,7 +133,65 @@ it.instance("a permission refusal is distinct from a still-running external comm
   }),
 )
 
-it.instance("desktop failures only unblock recovery with explicit evidence that no input was sent", () =>
+const failDesktop = Effect.fnUntraced(function* (run: Recovery.Run, tool: Tool.Def, input: unknown) {
+  const checkpoint = Recovery.plan(run, run.user_id, tool.id, tool.builtinExecution?.kind)
+  checkpoint.dispatch()
+  const exit = yield* Effect.exit(
+    tool.execute(input, {
+      sessionID: run.session_id,
+      messageID: run.user_id,
+      agent: "build",
+      messages: [],
+      abort: new AbortController().signal,
+      checkpoint,
+      ask: () => Effect.void,
+      metadata: () => Effect.void,
+    }),
+  )
+  expect(exit._tag).toBe("Failure")
+  checkpoint.fail()
+})
+
+it.instance("only built-in status and observation are serial reads without desktop input", () =>
+  Effect.gen(function* () {
+    const run = yield* begin
+    const requests: unknown[] = []
+    const unbind = bindAccess(
+      () => ({
+        mode: "redmind",
+        valid: () => {
+          throw new Error("Status unavailable")
+        },
+        run: async (_, request) => {
+          requests.push(request)
+          throw new Error("Capture unavailable")
+        },
+      }),
+      () => "redmind",
+    )
+    const tools = computerTools(run.session_id, run.user_id, "build", true, () => true)
+    unbind()
+    for (const tool of tools) {
+      if (tool.id === "computer_observe" || tool.id === "computer_status") {
+        expect(tool.builtinExecution).toEqual({ kind: "read", parallel: false })
+        yield* failDesktop(run, tool, {})
+      } else expect(tool.builtinExecution).toBeUndefined()
+    }
+    expect(requests).toEqual([undefined])
+    Recovery.release(run)
+    expect(Recovery.view(run.session_id)).toMatchObject({ failed: 2, uncertain: 0 })
+    expect((yield* Effect.promise(() => resume(run))).result).toBe("resuming")
+
+    // An untrusted tool with the same display name has no built-in execution metadata.
+    const other = yield* begin
+    const external = Recovery.plan(other, other.user_id, "computer_observe")
+    external.dispatch()
+    external.fail()
+    expect((yield* Effect.promise(() => resume(other))).result).toBe("unverified")
+  }),
+)
+
+it.instance("desktop input failures only unblock recovery with explicit evidence that no input was sent", () =>
   Effect.gen(function* () {
     for (const [outcome, dispatch, state] of [
       ["blocked", "not_sent", "blocked"],
@@ -164,23 +223,8 @@ it.instance("desktop failures only unblock recovery with explicit evidence that 
       const tools = computerTools(run.session_id, run.user_id, "build", true, () => true)
       unbind()
       const tool = tools.find((item) => item.id === "computer_type")!
-      const checkpoint = Recovery.plan(run, run.user_id, tool.id)
-      checkpoint.dispatch()
       const input = { observationID: crypto.randomUUID(), text: "hello", purpose: "Enter greeting" }
-      const exit = yield* Effect.exit(
-        tool.execute(input, {
-          sessionID: run.session_id,
-          messageID: run.user_id,
-          agent: "build",
-          messages: [],
-          abort: new AbortController().signal,
-          checkpoint,
-          ask: () => Effect.void,
-          metadata: () => Effect.void,
-        }),
-      )
-      expect(exit._tag).toBe("Failure")
-      checkpoint.fail()
+      yield* failDesktop(run, tool, input)
       Recovery.release(run)
       expect(Recovery.view(run.session_id)?.items[0].state).toBe(state)
       expect((yield* Effect.promise(() => resume(run))).result).toBe(state === "blocked" ? "resuming" : "unverified")

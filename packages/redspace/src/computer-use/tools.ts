@@ -157,6 +157,7 @@ export function computerTools(
   if (allowed("computer_status"))
     tools.push({
       id: "computer_status",
+      builtinExecution: { kind: "read", parallel: false },
       description: "Check the single-window grant. Never try to open, elevate, resume or change it yourself.",
       parameters: Schema.Struct({}),
       execute: () =>
@@ -179,6 +180,8 @@ export function computerTools(
     if (id !== "computer_observe" && (!inputAllowed || !allowed(id))) continue
     tools.push({
       id,
+      // An observation passes no input request, but still shares the controller's one-operation limit.
+      builtinExecution: id === "computer_observe" ? { kind: "read", parallel: false } : undefined,
       description: descriptions[id],
       parameters: schemas[id],
       execute: (raw, ctx) =>
