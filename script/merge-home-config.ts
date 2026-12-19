@@ -178,6 +178,24 @@ export function mergeConfigText(raw: string, templateText: string, local: Record
       console.warn("[merge-config] 已保留自定义或无法核验的 jcodemunch 配置。内置 RCI 已可用，请按需保留旧服务。")
     }
   }
+  // A service name alone cannot identify a repository command. Backfilling
+  // even an unrelated field on a partial override can make it look like the
+  // old default on the next sync. Leave such entries entirely user-owned.
+  if (isObject(template.mcp)) {
+    for (const name of ["webqa", "web-search", "su-prememory", "mcp-process-mgmt"]) {
+      const service = template.mcp[name]
+      if (!isObject(service) || service.startup !== "lazy") continue
+      const previous = { ...service }
+      delete previous.startup
+      if (
+        !complete ||
+        ("mcp" in local && (!isObject(local.mcp) || Object.hasOwn(local.mcp, name))) ||
+        (isObject(user.mcp) && Object.hasOwn(user.mcp, name) && !isDeepStrictEqual(user.mcp[name], previous))
+      ) {
+        delete template.mcp[name]
+      }
+    }
+  }
   const merged = mergeUserWins(user, template, local)
   const patched = patchMissing(raw, user, merged)
   // 260913 Red 写盘前重新解析校验：语法树编辑一旦走偏，宁可报错退出也不能写坏用户配置。
@@ -201,6 +219,6 @@ if (import.meta.main) {
     process.exit(0)
   }
   // 260913 Red 没有本地遮蔽的首次播种保留模板里的说明注释。
-  await writeAtomic(homePath, seeded && Object.keys(local.shadow).length === 0 ? templateText : patched)
+  await writeAtomic(homePath, seeded && local.complete && Object.keys(local.shadow).length === 0 ? templateText : patched)
   console.log(seeded ? "[merge-config] seeded" : "[merge-config] merged template into", homePath)
 }

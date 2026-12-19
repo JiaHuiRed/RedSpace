@@ -36,7 +36,7 @@ export type SupervisorSpawn = {
 
 export type SupervisorDeps = {
   /** 拉起一个 sidecar。onExit 必须在进程退出时被调用（包括被 kill 的情况）。 */
-  spawn: (onExit: (code: number) => void) => Promise<SupervisorSpawn>
+  spawn: (onExit: (code: number) => void, signal: AbortSignal) => Promise<SupervisorSpawn>
   /** 停掉当前进程。实现方不要在内部触发恢复。 */
   kill: () => Promise<void>
   delay: (ms: number) => Promise<void>
@@ -65,7 +65,8 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
   let times: number[] = []
   let recovering: Promise<void> | undefined
   // 有意停止（用户退出、切换、重启）：之后的退出回调不再推动恢复。
-  let stopped = false
+  const lifetime = new AbortController()
+  const stopped = () => lifetime.signal.aborted || deps.quitting()
   let state: SidecarState = { phase: "starting", attempt: 0 }
 
   const emit = (next: SidecarState) => {
@@ -82,10 +83,16 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
     try {
       // 260916 Red 进程死了但 MCP 子进程还活着，清孤儿由 kill 的实现在首次退出时做；
       //   这里只负责「谁推动恢复」。
-      info = await deps.spawn((code) => settle(gen, `exited with code ${code}`))
+      info = await deps.spawn((code) => settle(gen, `exited with code ${code}`), lifetime.signal)
     } catch (error) {
       if (gen === current) current = 0
       throw error
+    }
+    // stop 可能发生在进程已就绪、调用者尚未取得 listener 的间隙。只收回刚交付的这一代。
+    if (stopped() && gen === sequence) {
+      current = 0
+      await deps.kill()
+      return "stale"
     }
     if (gen !== current) return "stale"
     emit({ phase: "starting", attempt: attempts, pid: info.pid })
@@ -105,10 +112,17 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
   }
 
   const settle = (gen: number, reason: string) => {
-    if (stopped) return false
+    if (stopped()) return false
     if (gen !== current) return false
     current = 0
-    void recover(reason)
+    // running 已广播、恢复任务还没执行 finally 时，新故障不能合并进即将完成的旧任务。
+    if (recovering && state.phase === "running") {
+      void recovering.then(() => {
+        if (gen === sequence) return recover(reason)
+      })
+    } else {
+      void recover(reason)
+    }
     return true
   }
 
@@ -118,11 +132,11 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
   }
 
   const recover = (reason: string) => {
-    if (stopped || deps.quitting()) return Promise.resolve()
+    if (stopped()) return Promise.resolve()
     if (recovering) return recovering
     let why = reason
     recovering = (async () => {
-      while (!stopped && !deps.quitting()) {
+      while (!stopped()) {
         const now = deps.now()
         times = times.filter((time) => now - time < windowMs)
         if (times.length >= maxInWindow) return fail(`restarted ${times.length} times within ${windowMs}ms`)
@@ -133,7 +147,7 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
         emit({ phase: "recovering", attempt: attempts + 1, delayMs, reason: why })
         deps.log("sidecar recovering", { attempt: attempts + 1, delayMs, reason: why }, "warn")
         await deps.delay(delayMs)
-        if (stopped || deps.quitting()) return
+        if (stopped()) return
 
         attempts += 1
         try {
@@ -141,6 +155,7 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
           if (result === "healthy") return
           why = "exited before the health check passed"
         } catch (error) {
+          if (stopped()) return
           why = error instanceof Error ? error.message : String(error)
           deps.log("sidecar restart failed", { error: why, attempt: attempts }, "error")
           await deps.kill().catch(() => undefined)
@@ -155,7 +170,8 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
   return {
     /** 首次启动：失败直接上抛，交给启动流程决定怎么告诉用户。 */
     async start() {
-      stopped = false
+      if (stopped()) throw new Error("Sidecar supervisor stopped")
+      if (current || recovering) throw new Error("Sidecar already started")
       attempts = 0
       times = []
       const result = await startOnce()
@@ -166,14 +182,14 @@ export function createSidecarSupervisor(deps: SupervisorDeps) {
      * 看到 stopped 就不再推动恢复，否则主动停在用户眼里会变成「停在原地又被拉起来」。
      */
     stop() {
-      stopped = true
       current = 0
+      lifetime.abort()
     },
-    /** 界面上的显式重试：不产生第二个恢复任务，并重置预算。 */
+    /** 只有耗尽预算后的 failed 可手动重试。迟到的 IPC 不能重复启动或撤销 stop。 */
     retry() {
+      if (stopped()) return Promise.resolve()
       if (recovering) return recovering
-      if (deps.quitting()) return Promise.resolve()
-      stopped = false
+      if (state.phase !== "failed") return Promise.resolve()
       attempts = 0
       times = []
       deps.log("sidecar recovery retry requested", {}, "warn")

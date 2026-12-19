@@ -21,7 +21,7 @@ const COMMON_HEADERS = {
   Connection: "close",
 } as const
 
-type PreviewEntry = { html: string; bytes: number; createdAt: number }
+type PreviewEntry = { html: string; bytes: number; createdAt: number; timer: ReturnType<typeof setTimeout> }
 type PreviewDeps = { openExternal(url: string): void | Promise<unknown> }
 
 const entries = new Map<string, PreviewEntry>()
@@ -30,26 +30,38 @@ let server: Server | undefined
 let listening: Promise<number> | undefined
 
 export async function openHtmlPreview(document: string, deps: PreviewDeps) {
-  prune()
   const bytes = Buffer.byteLength(document, "utf8")
   if (bytes > MAX_DOCUMENT_BYTES)
     throw new Error(`HTML preview document too large: ${bytes} bytes exceeds the ${MAX_DOCUMENT_BYTES} byte limit`)
 
   const token = randomBytes(24).toString("base64url")
-  entries.set(token, { html: document, bytes, createdAt: Date.now() })
+  // 最多八个计时器，不阻止 Electron 退出。即便用户不再访问，文档和空闲监听也会回收。
+  const timer = setTimeout(expire, ENTRY_TTL_MS, token)
+  timer.unref()
+  entries.set(token, { html: document, bytes, createdAt: Date.now(), timer })
   cachedBytes += bytes
   prune(token)
 
-  const port = await listen()
-  await deps.openExternal(`http://${HOST}:${port}/${token}`)
+  try {
+    const port = await listen()
+    if (!entries.has(token)) throw new Error("HTML preview closed before the browser could open")
+    await deps.openExternal(`http://${HOST}:${port}/${token}`)
+  } catch (error) {
+    expire(token)
+    throw error
+  }
 }
 
-export async function closeBrowserPreview() {
-  entries.clear()
-  cachedBytes = 0
+function detachServer() {
   const current = server
   server = undefined
   listening = undefined
+  return current
+}
+
+export async function closeBrowserPreview() {
+  for (const token of entries.keys()) remove(token)
+  const current = detachServer()
   if (!current) return
   await new Promise<void>((resolve) => {
     current.close(() => resolve())
@@ -71,10 +83,11 @@ function listen() {
       }
       settled = true
       created.off("listening", ready)
-      if (server === created) server = undefined
-      listening = undefined
+      created.off("close", closed)
+      if (server === created) detachServer()
       reject(error)
     }
+    const closed = () => fail(new Error("HTML preview closed before listening"))
     const ready = () => {
       const address = created.address()
       if (!address || typeof address === "string") {
@@ -82,11 +95,13 @@ function listen() {
         return
       }
       settled = true
+      created.off("close", closed)
       created.unref()
       resolve(address.port)
     }
     // 永久挂载：监听期间的失败走 fail()，成功后的异常只记日志（error 事件无监听会抛）
     created.on("error", fail)
+    created.once("close", closed)
     created.once("listening", ready)
     created.listen(0, HOST)
   })
@@ -102,8 +117,8 @@ function handleRequest(request: IncomingMessage, response: ServerResponse) {
     return
   }
   if (Date.now() - entry.createdAt >= ENTRY_TTL_MS) {
-    remove(token)
     deny(response, 404, "Not Found")
+    expire(token)
     return
   }
 
@@ -149,12 +164,18 @@ function deny(response: ServerResponse, status: number, body: string) {
 function remove(token: string) {
   const entry = entries.get(token)
   if (!entry) return
+  clearTimeout(entry.timer)
   cachedBytes -= entry.bytes
   entries.delete(token)
 }
 
-// 惰性回收：只在发布新预览时结算 TTL 与容量（不注册定时器，不占事件循环）
-function prune(keep?: string) {
+function expire(token: string) {
+  remove(token)
+  // 让正在发送的响应自然结束；只有显式关闭才强制断开连接。
+  if (!entries.size) detachServer()?.close()
+}
+
+function prune(keep: string) {
   const now = Date.now()
   for (const [token, entry] of entries) {
     if (token === keep) continue

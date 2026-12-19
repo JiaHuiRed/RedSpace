@@ -46,25 +46,37 @@ const steps = [
 ]
 let index = 0
 let replayedMemory = false
+const memory = process.argv.includes("--memory") ? await import("./memory-windows.mjs") : undefined
+const hold = { pending: new Set(), probe: "mcp-process-mgmt_list_processes" }
 const provider = createServer(async (request, response) => {
   let raw = ""
   for await (const chunk of request) raw += chunk
   const body = JSON.parse(raw)
   const messages = JSON.stringify(body.messages)
   const tools = body.tools?.map((item) => item.function.name) ?? []
+  const marker = messages.match(/MEMORY_RUN_[01]/)?.[0]
+  if (marker && tools.length && hold.release) {
+    hold.pending.add(marker)
+    await hold.release
+  }
   const recall = messages.includes("Recall the saved preferences")
   if (recall && tools.length) {
     replayedMemory ||= messages.includes("Release labels use amber.") && messages.includes("Use a short final summary.")
   }
   const step = !recall && tools.length && messages.includes("status=pending") ? steps[index] : undefined
   const delta = { role: "assistant" }
-  if (step) {
+  if (memory && tools.length && messages.includes("MEMORY_FIRST_USE") && !hold.probed) {
+    assert.ok(tools.includes(hold.probe), "A deferred tool must be exposed to the model")
+    assert.ok(!tools.includes("mcp-process-mgmt_pty_resize"), "The disabled tool must remain hidden")
+    hold.probed = true
+    delta.tool_calls = [{ index: 0, id: "probe", type: "function", function: { name: hold.probe, arguments: "{}" } }]
+  } else if (step) {
     assert.ok(tools.includes(step[0]), `Tool missing from the request: ${step[0]}`)
     index++
     delta.tool_calls = [{ index: 0, id: `call${index}`, type: "function", function: { name: step[0], arguments: JSON.stringify(step[1]) } }]
   } else delta.content = "Done."
   response.writeHead(200, { "content-type": "text/event-stream" })
-  for (const [part, finish] of [[delta, null], [{}, step ? "tool_calls" : "stop"]]) {
+  for (const [part, finish] of [[delta, null], [{}, delta.tool_calls ? "tool_calls" : "stop"]]) {
     response.write(`data: ${JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: "local-coder", choices: [{ index: 0, delta: part, finish_reason: finish }] })}\n\n`)
   }
   response.end("data: [DONE]\n\n")
@@ -117,7 +129,7 @@ async function open({ firstLaunch = false } = {}) {
     return text && JSON.parse(text)
   }
 }
-async function turn(api, text) {
+async function turn(api, text, permission) {
   const session = await api("POST", "/session", { title: "Installation test" })
   const send = api("POST", `/session/${session.id}/message`, { model: { providerID: "localbench", modelID: "local-coder" }, parts: [{ type: "text", text }] })
   let finished = false
@@ -125,7 +137,7 @@ async function turn(api, text) {
   while (!finished) {
     for (const request of await api("GET", "/permission")) {
       assert.equal(request.sessionID, session.id)
-      assert.ok(["external_directory", "read", "edit", "skill"].includes(request.permission))
+      assert.ok(permission ? request.permission === permission : ["external_directory", "read", "edit", "skill"].includes(request.permission))
       await api("POST", `/permission/${request.id}/reply`, { reply: "once" })
     }
     if (!finished) await delay(100)
@@ -136,6 +148,7 @@ async function turn(api, text) {
 }
 try {
   const api = await open({ firstLaunch: true })
+  if (memory) await memory.sample(desktop, "clean-install")
   const link = "redspace://open-project?" + new URLSearchParams({ directory: project })
   const second = spawn(exe, [link], { cwd: project })
   assert.equal((await once(second, "exit"))[0], 0)
@@ -188,6 +201,20 @@ try {
   assert.ok((await stat(path.join(globalRoot, "data", "redspace.db"))).size > 0)
   for (const file of sentinels) assert.equal(await readFile(file, "utf8"), "development sentinel")
   console.log("Installed desktop opened an empty project, completed a tool-driven task and restored both memories after restart.")
+  if (memory) {
+    await memory.sample(desktop, "stock-two")
+    await memory.seedTools(restarted, fixture, project, sibling)
+    await memory.sample(desktop, "cold-tools")
+    await desktop.close()
+    desktop = undefined
+    const measured = await open()
+    await memory.benchmark({ app: desktop, api: measured, project, sibling, hold })
+    // Exercise the first real tool only after the last comparable snapshot.
+    const probe = await turn(measured, "MEMORY_FIRST_USE", hold.probe)
+    assert.deepEqual(probe.tools.map(t => [t.tool, t.state.status]), [[hold.probe, "completed"]])
+    await memory.verifyFirstUse(measured, project, desktop)
+    await memory.verifyPetLifetime(desktop)
+  }
 } finally {
   try { await desktop?.close() } finally { provider.closeAllConnections(); provider.close() }
 }

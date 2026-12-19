@@ -1,7 +1,7 @@
 // 260907 Red markdown 高亮 worker 池。决策与备选与否决理由见：
 // docs/notes/implemented/bug-fix/2026-09-07-markdown-highlight-worker.md
 //
-// 形态对齐 ui/pierre/worker.ts 那套（2 worker 常驻，8 个对桌面是浪费）；与
+// 串行复用同一份 Shiki/WASM，忙时扩到 2 个 worker，各自闲置后释放。与
 // WorkerPoolManager 不同——那个是 diff/file 渲染专用协议（AST + 实例缓存），
 // 没有裸 codeToHtml 入口，硬蹭会把 diff 的缓存语义拖进来。
 //
@@ -15,13 +15,20 @@ type HighlightResponse = { id: number; html?: string; chunks?: SyntaxLine[][]; e
 type HighlightRequest = { lang: string } & ({ code: string } | { chunks: string[] })
 
 const POOL_SIZE = 2
+const IDLE_TIMEOUT_MS = 2 * 60_000
 const CALL_TIMEOUT_MS = 10_000
 const MAX_CONSECUTIVE_FAILURES = 3
 
-let workers: Worker[] | undefined
+type Slot = {
+  worker: Worker
+  active: number
+  idle?: ReturnType<typeof setTimeout>
+}
+
+let workers: Slot[] = []
+let capacity = POOL_SIZE
 let disabled = false
 let nextId = 1
-let cursor = 0
 let consecutiveFailures = 0
 const pending = new Map<number, { resolve: (result: HighlightResponse) => void; reject: (error: Error) => void }>()
 
@@ -29,36 +36,58 @@ function failPool(reason: string) {
   disabled = true
   for (const entry of pending.values()) entry.reject(new Error(reason))
   pending.clear()
-  for (const worker of workers ?? []) worker.terminate()
-  workers = undefined
+  for (const slot of workers) {
+    clearTimeout(slot.idle)
+    slot.worker.terminate()
+  }
+  workers = []
 }
 
-function ensurePool(): Worker[] | undefined {
-  if (disabled || typeof window === "undefined" || typeof Worker === "undefined") return undefined
-  if (workers) return workers
+function retireWhenIdle(slot: Slot) {
+  if (slot.active || disabled) return
+  clearTimeout(slot.idle)
+  slot.idle = setTimeout(() => {
+    workers = workers.filter((item) => item !== slot)
+    slot.worker.terminate()
+  }, IDLE_TIMEOUT_MS)
+}
+
+function startWorker(): Slot | undefined {
+  if (disabled || typeof window === "undefined" || typeof Worker === "undefined") return
+  let worker: Worker
   try {
-    workers = Array.from({ length: POOL_SIZE }, () => {
-      const worker = new Worker(new URL("./highlight-worker.ts", import.meta.url), { type: "module" })
-      worker.addEventListener("message", (event: MessageEvent<HighlightResponse>) => {
-        const entry = pending.get(event.data.id)
-        if (!entry) return
-        pending.delete(event.data.id)
-        if (event.data.error) {
-          noteFailure()
-          entry.reject(new Error(event.data.error))
-        } else {
-          consecutiveFailures = 0
-          entry.resolve(event.data)
-        }
-      })
-      // 脚本加载失败/worker 内未捕获错误：整池不可信，熔断
-      worker.addEventListener("error", () => failPool("highlight worker crashed"))
-      return worker
-    })
+    worker = new Worker(new URL("./highlight-worker.ts", import.meta.url), { type: "module" })
   } catch {
-    failPool("highlight worker unavailable")
+    // Worker quota may permit only one. Keep its pending requests and idle cleanup intact.
+    if (workers.length) capacity = workers.length
+    else failPool("highlight worker unavailable")
+    return
   }
-  return workers
+
+  const slot: Slot = { worker, active: 0 }
+  workers.push(slot)
+  worker.addEventListener("message", (event: MessageEvent<HighlightResponse>) => {
+    const entry = pending.get(event.data.id)
+    if (!entry) return
+    if (event.data.error) {
+      entry.reject(new Error(event.data.error))
+      noteFailure()
+    } else {
+      consecutiveFailures = 0
+      entry.resolve(event.data)
+    }
+  })
+  worker.addEventListener("error", () => {
+    if (workers.includes(slot)) failPool("highlight worker crashed")
+  })
+  return slot
+}
+
+function acquireWorker(): Slot | undefined {
+  if (!workers.length) return startWorker()
+  const slot = workers.reduce((best, item) => (item.active < best.active ? item : best))
+  if (slot.active && workers.length < capacity) return startWorker() ?? slot
+  return slot
 }
 
 function noteFailure() {
@@ -68,7 +97,11 @@ function noteFailure() {
 
 /** worker 可用性探针；不可用（无 window/已熔断）时调用方直接走主线程。 */
 export function highlightPoolAvailable(): boolean {
-  return ensurePool() !== undefined
+  const slot = workers[0] ?? startWorker()
+  if (!slot) return false
+  // Source previews can prewarm without ever sending a request.
+  retireWhenIdle(slot)
+  return true
 }
 
 /** 单块高亮。拒绝（超时/错误/不可用）时调用方负责主线程兜底。 */
@@ -83,31 +116,37 @@ export async function tokenizeViaWorker(chunks: string[], lang: string): Promise
 }
 
 function requestHighlight(request: HighlightRequest): Promise<HighlightResponse> {
-  const pool = ensurePool()
-  const worker = pool?.[cursor++ % pool.length]
-  if (!worker) return Promise.reject(new Error("highlight pool unavailable"))
+  const slot = acquireWorker()
+  if (!slot) return Promise.reject(new Error("highlight pool unavailable"))
+  clearTimeout(slot.idle)
+  slot.active++
   const id = nextId++
   return new Promise<HighlightResponse>((resolve, reject) => {
     const timer = setTimeout(() => {
-      pending.delete(id)
-      noteFailure()
+      finish()
       reject(new Error("highlight worker timed out"))
+      noteFailure()
     }, CALL_TIMEOUT_MS)
+    const finish = () => {
+      clearTimeout(timer)
+      pending.delete(id)
+      slot.active--
+      retireWhenIdle(slot)
+    }
     pending.set(id, {
-      resolve: (html) => {
-        clearTimeout(timer)
-        resolve(html)
+      resolve: (result) => {
+        finish()
+        resolve(result)
       },
       reject: (error) => {
-        clearTimeout(timer)
+        finish()
         reject(error)
       },
     })
     try {
-      worker.postMessage({ id, ...request })
+      slot.worker.postMessage({ id, ...request })
     } catch (error) {
-      clearTimeout(timer)
-      pending.delete(id)
+      finish()
       reject(error)
     }
   })

@@ -197,6 +197,29 @@ test("hover reads real quota once, never submits, and the mounted feed keeps it 
   expect(picked).toBeEmpty()
 })
 
+test("picker disposal aborts a pending quota read started by reconnect", () => {
+  const pending = Promise.withResolvers<{ data: [] }>()
+  const signals: AbortSignal[] = []
+  const client = {
+    provider: {
+      quota: (_params: unknown, options?: { signal: AbortSignal }) => {
+        if (options?.signal) signals.push(options.signal)
+        return pending.promise
+      },
+    },
+  } as unknown as OpencodeClient
+  const feed = fakeFeed()
+  const view = mountPicker(client, () => {}, feed)
+  try {
+    feed.reconnect()
+    expect(signals[0]?.aborted).toBe(false)
+  } finally {
+    view.dispose()
+    pending.resolve({ data: [] })
+  }
+  expect(signals[0].aborted).toBe(true)
+})
+
 test("manage and connect entries use the same-window settings event and close the picker", async () => {
   const client = {
     config: {

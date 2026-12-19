@@ -114,6 +114,8 @@ const filterExperimentalServers = (servers: Record<string, LSPServer.Info>, flag
 type LocInput = { file: string; line: number; character: number }
 
 interface State {
+  disposed: boolean
+  initializing: Set<LSPServer.Handle>
   clients: LSPClient.Info[]
   servers: Record<string, LSPServer.Info>
   broken: Set<string>
@@ -195,6 +197,8 @@ export const layer = Layer.effect(
         }
 
         const s: State = {
+          disposed: false,
+          initializing: new Set(),
           clients: [],
           servers,
           broken: new Set(),
@@ -203,7 +207,11 @@ export const layer = Layer.effect(
 
         yield* Effect.addFinalizer(() =>
           Effect.promise(async () => {
-            await Promise.all(s.clients.map((client) => client.shutdown()))
+            s.disposed = true
+            await Promise.all([
+              ...Array.from(s.initializing, (handle) => Process.stop(handle.process)),
+              ...s.clients.map((client) => client.shutdown()),
+            ])
           }),
         )
 
@@ -235,8 +243,13 @@ export const layer = Layer.effect(
             })
 
           if (!handle) return undefined
+          if (s.disposed) {
+            await Process.stop(handle.process)
+            return undefined
+          }
           log.info("spawned lsp server", { serverID: server.id, root })
 
+          s.initializing.add(handle)
           const client = await LSPClient.create({
             serverID: server.id,
             server: handle,
@@ -244,18 +257,20 @@ export const layer = Layer.effect(
             directory: ctx.directory,
             instance: ctx,
           }).catch(async (err) => {
+            if (s.disposed) return undefined
             s.broken.add(key)
             await Process.stop(handle.process)
             log.error(`Failed to initialize LSP client ${server.id}`, { error: err })
             return undefined
           })
 
+          s.initializing.delete(handle)
           if (!client) return undefined
 
           const existing = s.clients.find((x) => x.root === root && x.serverID === server.id)
-          if (existing) {
-            await Process.stop(handle.process)
-            return existing
+          if (s.disposed || existing) {
+            await client.shutdown()
+            return s.disposed ? undefined : existing
           }
 
           s.clients.push(client)
@@ -263,9 +278,11 @@ export const layer = Layer.effect(
         }
 
         for (const server of Object.values(s.servers)) {
+          if (s.disposed) return []
           if (server.extensions.length && !server.extensions.includes(extension)) continue
 
           const root = await server.root(file, ctx)
+          if (s.disposed) return []
           if (!root) continue
           if (s.broken.has(root + server.id)) continue
 
@@ -293,13 +310,14 @@ export const layer = Layer.effect(
           })
 
           const client = await task
+          if (s.disposed) return []
           if (!client) continue
 
           result.push(client)
           await Bus.publish(ctx, Event.Updated, {})
         }
 
-        return result
+        return s.disposed ? [] : result
       })
     })
 

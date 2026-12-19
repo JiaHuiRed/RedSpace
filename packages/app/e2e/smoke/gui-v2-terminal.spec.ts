@@ -1,5 +1,5 @@
 // 工程终端：左栏入口、pty 创建与关闭、面板出现与收起。
-import { expect, test } from "@playwright/test"
+import { expect, test, type WebSocketRoute } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
 import { json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
@@ -23,12 +23,14 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
   const other = { ...session, id: fixture.targetID, title: "Second session" }
   const calls: Call[] = []
   const received: string[] = []
+  let currentSocket: WebSocketRoute
   const lateCreate = Promise.withResolvers<void>()
   let requests = 0
   let wsURL: URL | undefined
   await page.routeWebSocket(
     (url) => url.pathname === "/pty/pty_live/connect",
     (socket) => {
+      currentSocket = socket
       wsURL = new URL(socket.url())
       socket.onMessage((message) => {
         received.push(String(message))
@@ -58,7 +60,7 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
       requests++
       expect(route.request().postDataJSON().cwd).toBe(worktree)
       if (requests === 2) await lateCreate.promise
-      return json(route, { id: requests === 1 ? "pty_live" : "pty_late", title: "V2" })
+      return json(route, { id: requests === 2 ? "pty_late" : "pty_live", title: "V2" })
     },
   )
   await page.route(
@@ -158,4 +160,24 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
       ),
     )
     .toBe(true)
+
+  const state = panel.locator('[data-slot="terminal-state"]')
+  await openV2RailTool(page, "terminal")
+  await expect(state).toHaveAttribute("data-phase", "ready")
+  await currentSocket!.close({ code: 1000, reason: "pty exited" })
+  await expect(state).toHaveAttribute("data-phase", "exited")
+  await expect(panel.locator('[data-slot="terminal-screen"]')).toBeVisible()
+  await expect(panel.locator('[data-slot="terminal-error"]')).toBeHidden()
+  if (process.env.REDCODE_E2E_CAPTURE_TERMINAL === "1") {
+    await panel.screenshot({ path: info.outputPath("RedSpace-终端已退出.png"), animations: "disabled" })
+  }
+  await panel.locator('[data-action="close-terminal"]').click()
+  await expect(panel).toHaveCount(0)
+
+  // A normal WebSocket close on its own does not mean the shell exited.
+  await openV2RailTool(page, "terminal")
+  await expect(state).toHaveAttribute("data-phase", "ready")
+  await currentSocket!.close({ code: 1000, reason: "server stopping" })
+  await expect(state).toHaveAttribute("data-phase", "error")
+  await expect(panel.locator('[data-slot="terminal-error"]')).toBeVisible()
 })

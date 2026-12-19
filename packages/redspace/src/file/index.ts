@@ -6,7 +6,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Git } from "@/git"
 import { thumbnail } from "@/image/thumbnail"
 import { sniffAttachmentMime } from "@/util/media"
-import { Effect, Layer, Context, Schema, Scope, Cause, Duration } from "effect"
+import { Effect, Layer, Context, Schema, Cause, Deferred, Duration } from "effect"
 import * as Stream from "effect/Stream"
 import { formatPatch, structuredPatch } from "diff"
 import fuzzysort from "fuzzysort"
@@ -278,6 +278,14 @@ const mime: Record<string, string> = {
 
 type Entry = { files: string[]; dirs: string[] }
 
+const cancelled = (signal: AbortSignal) =>
+  Effect.callback<void>((resume) => {
+    const abort = () => resume(Effect.void)
+    if (signal.aborted) return abort()
+    signal.addEventListener("abort", abort, { once: true })
+    return Effect.sync(() => signal.removeEventListener("abort", abort))
+  })
+
 const ext = (file: string) => path.extname(file).toLowerCase().slice(1)
 const name = (file: string) => path.basename(file).toLowerCase()
 const isImageByExtension = (file: string) => image.has(ext(file))
@@ -383,20 +391,16 @@ export const layer = Layer.effect(
 
         next.dirs = Array.from(dirs).toSorted()
       } else {
-        const files = yield* rg.files({ cwd: ctx.directory }).pipe(
-          Stream.runCollect,
-          Effect.map((chunk) => [...chunk]),
-        )
+        next.files = yield* rg.files({ cwd: ctx.directory }).pipe(Stream.runCollect)
         const seen = new Set<string>()
-        for (const file of files) {
-          next.files.push(file)
+        for (const file of next.files) {
           let current = file
           while (true) {
             const dir = path.dirname(current)
             if (dir === ".") break
             if (dir === current) break
             current = dir
-            if (seen.has(dir)) continue
+            if (seen.has(dir)) break
             seen.add(dir)
             next.dirs.push(dir + "/")
           }
@@ -410,19 +414,23 @@ export const layer = Layer.effect(
     const state = yield* InstanceState.make(
       Effect.fn("File.state")(function* (ctx: InstanceContext) {
         let last: Entry = { files: [], dirs: [] }
+        const closed = yield* Deferred.make<void>()
+        yield* Effect.addFinalizer(() => Deferred.succeed(closed, undefined))
         const refresh = yield* Effect.cachedWithTTL(
           scan(ctx).pipe(
             Effect.map((entry) => (last = entry)),
             Effect.catchCause((cause) =>
               Effect.sync(() => {
-                log.warn("scan failed", { cause: Cause.pretty(cause).slice(0, 2000) })
+                if (!Cause.hasInterruptsOnly(cause))
+                  log.warn("scan failed", { cause: Cause.pretty(cause).slice(0, 2000) })
                 return last
               }),
             ),
+            Effect.raceFirst(Deferred.await(closed)),
           ),
           Duration.zero,
         )
-        return { refresh, scope: yield* Scope.Scope }
+        return { refresh }
       }),
     )
 
@@ -431,8 +439,8 @@ export const layer = Layer.effect(
     })
 
     const init = Effect.fn("File.init")(function* () {
-      const { refresh, scope } = yield* InstanceState.get(state)
-      yield* refresh.pipe(Effect.forkIn(scope))
+      // Only search consumes the index. A completed startup scan would expire before first use.
+      yield* InstanceState.get(state)
     })
 
     const status = Effect.fn("File.status")(function* () {
@@ -726,8 +734,9 @@ export const layer = Layer.effect(
     }) {
       if (input.signal?.aborted) return []
       const { refresh } = yield* InstanceState.get(state)
-      const cache = yield* refresh
-      if (input.signal?.aborted) return []
+      // Detach this caller only. The shared scan is interrupted when its last waiter leaves.
+      const cache = yield* input.signal ? Effect.raceFirst(refresh, cancelled(input.signal)) : refresh
+      if (!cache || input.signal?.aborted) return []
 
       const query = input.query.trim()
       const limit = input.limit ?? 100

@@ -2,7 +2,7 @@ import { bundledResources, profileDirectory } from "@redcode-ai/core/profile"
 import path from "path"
 import { serviceUse } from "@/effect/service-use"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { Cause, Context, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { ChildProcess } from "effect/process"
@@ -170,9 +170,9 @@ function aborted(signal?: AbortSignal) {
 
 function waitForAbort(signal?: AbortSignal) {
   if (!signal) return Effect.never
-  if (signal.aborted) return Effect.fail(aborted(signal))
   return Effect.callback<never, Error>((resume) => {
     const onabort = () => resume(Effect.fail(aborted(signal)))
+    if (signal.aborted) return onabort()
     signal.addEventListener("abort", onabort, { once: true })
     return Effect.sync(() => signal.removeEventListener("abort", onabort))
   })
@@ -236,9 +236,24 @@ function parse(line: string) {
   return decodeResult(line).pipe(Effect.mapError((cause) => new Error("invalid ripgrep output", { cause })))
 }
 
-function fail(queue: Queue.Queue<string, PlatformError | Error | Cause.Done>, err: PlatformError | Error) {
-  Queue.failCauseUnsafe(queue, Cause.fail(err))
-}
+// Drain every stderr chunk to avoid blocking rg, keeping only the first diagnostic.
+const diagnostics = Effect.fnUntraced(function* (stderr: Stream.Stream<Uint8Array, PlatformError>) {
+  const buffer = Buffer.alloc(4096)
+  const size = yield* Stream.runFold(
+    stderr,
+    () => 0,
+    (used, chunk) => {
+      const take = Math.min(chunk.length, buffer.length - used)
+      if (take > 0) buffer.set(chunk.subarray(0, take), used)
+      return used + take
+    },
+  )
+  const text = buffer.toString("utf8", 0, size)
+  // A split UTF-8 character can expand to a replacement character. Write back only complete characters.
+  if (Buffer.byteLength(text) <= buffer.length) return text
+  const end = buffer.write(text)
+  return buffer.toString("utf8", 0, end)
+})
 
 function filesArgs(input: FilesInput) {
   const args = ["--no-config", "--files", "--glob=!.git/*"]
@@ -396,39 +411,31 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
         })
       })
 
-      const files: Interface["files"] = (input) =>
-        Stream.callback<string, PlatformError | Error>((queue) =>
+      const files: Interface["files"] = (input) => {
+        // Let downstream pulls pace stdout. Ending the stream early also closes the process scope.
+        const stream = Stream.unwrap(
           Effect.gen(function* () {
-            yield* Effect.forkScoped(
-              Effect.gen(function* () {
-                yield* check(input.cwd)
-                const handle = yield* spawner.spawn(yield* command(input.cwd, filesArgs(input)))
-                const stderr = yield* Stream.mkString(Stream.decodeText(handle.stderr)).pipe(Effect.forkScoped)
-                const stdout = yield* Stream.decodeText(handle.stdout).pipe(
-                  Stream.splitLines,
-                  Stream.filter((line) => line.length > 0),
-                  Stream.runForEach((line) => Effect.sync(() => Queue.offerUnsafe(queue, clean(line)))),
-                  Effect.forkScoped,
-                )
-                const code = yield* raceAbort(handle.exitCode, input.signal)
-                yield* Fiber.join(stdout)
-                if (code === 0 || code === 1) {
-                  Queue.endUnsafe(queue)
-                  return
-                }
-                fail(queue, error(yield* Fiber.join(stderr), code))
-              }).pipe(
-                Effect.catch((err) =>
-                  Effect.sync(() => {
-                    fail(queue, err)
-                  }),
-                ),
-              ),
+            if (input.signal?.aborted) return yield* Effect.fail(aborted(input.signal))
+            yield* check(input.cwd)
+            const handle = yield* spawner.spawn(yield* command(input.cwd, filesArgs(input)))
+            const stderr = yield* diagnostics(handle.stderr).pipe(Effect.forkScoped)
+            const finish = Effect.gen(function* () {
+              const code = yield* handle.exitCode
+              if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
+            })
+            return Stream.decodeText(handle.stdout).pipe(
+              Stream.splitLines,
+              Stream.filter((line) => line.length > 0),
+              Stream.map(clean),
+              Stream.concat(Stream.fromEffectDrain(finish)),
             )
           }),
         )
+        return input.signal ? stream.pipe(Stream.interruptWhen(waitForAbort(input.signal))) : stream
+      }
 
       const search: Interface["search"] = Effect.fn("Ripgrep.search")(function* (input: SearchInput) {
+        if (input.signal?.aborted) return yield* Effect.fail(aborted(input.signal))
         yield* check(input.cwd)
 
         const program = Effect.scoped(
@@ -452,10 +459,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                 })
               : Stream.decodeText(handle.stdout).pipe(Stream.splitLines)
 
-            // Keep the first diagnostic for an invalid pattern or inaccessible path.
-            // Drain the rest so a large number of path errors cannot block rg.
-            const diagnostics = Buffer.alloc(4096)
-            const [items, stderrBytes, code] = yield* Effect.all(
+            const [items, stderr, code] = yield* Effect.all(
               [
                 lines.pipe(
                   Stream.filter((line) => {
@@ -477,10 +481,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                   Stream.runCollect,
                   Effect.map((chunk) => [...chunk]),
                 ),
-                Stream.runFold(handle.stderr, () => 0, (used, chunk) => {
-                  if (used < diagnostics.length) diagnostics.set(chunk.subarray(0, diagnostics.length - used), used)
-                  return used + chunk.length
-                }),
+                diagnostics(handle.stderr),
                 handle.exitCode,
               ],
               { concurrency: "unbounded" },
@@ -489,7 +490,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             // Exit 2 can accompany usable matches. A budget can also hide every match.
             const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
             if (code !== 0 && code !== 1 && !partial) {
-              return yield* Effect.fail(error(diagnostics.toString("utf8", 0, stderrBytes), code))
+              return yield* Effect.fail(error(stderr, code))
             }
 
             return {

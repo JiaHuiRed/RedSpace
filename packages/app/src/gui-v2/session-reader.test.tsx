@@ -327,6 +327,34 @@ async function waitFor(assertion: () => boolean, label: string) {
   throw new Error(`timed out waiting for ${label}`)
 }
 
+test("session metadata reads abort on branch change and reader disposal", async () => {
+  const versions: AbortSignal[] = []
+  const commands: AbortSignal[] = []
+  const pending = Promise.withResolvers<{ data: [] }>()
+  const read = (signals: AbortSignal[]) => (_params: unknown, options: { signal: AbortSignal }) => {
+    signals.push(options.signal)
+    return pending.promise
+  }
+  const client = {
+    session: { messageVersions: read(versions) },
+    command: { list: read(commands) },
+  } as unknown as OpencodeClient
+  const feed = fakeFeed({ rows })
+  const view = await mount(feed, client)
+  try {
+    feed.pushEvent({ type: "message.branches.switched", id: "switch", properties: { sessionID } })
+    expect(versions).toHaveLength(2)
+    expect(versions[0]?.aborted).toBe(true)
+    expect(versions[1]?.aborted).toBe(false)
+    expect(commands[0]?.aborted).toBe(false)
+  } finally {
+    view.dispose()
+    pending.resolve({ data: [] })
+  }
+  expect(versions[1].aborted).toBe(true)
+  expect(commands[0].aborted).toBe(true)
+})
+
 test("the bound desktop Code composer keeps attachment, model, agent and send in that order", async () => {
   resetReaderStorage()
   const view = await mount(

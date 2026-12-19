@@ -6,7 +6,7 @@ import { PtyPaths } from "../../src/server/routes/instance/httpapi/groups/pty"
 import * as Log from "@redcode-ai/core/util/log"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir, tmpdirScoped } from "../fixture/fixture"
-import { Config, Effect, Layer, Queue, Schema } from "effect"
+import { Config, Effect, Fiber, Layer, Queue, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
 import * as Socket from "effect/socket/Socket"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
@@ -128,7 +128,11 @@ describe("pty HttpApi bridge", () => {
         const dir = yield* tmpdirScoped({ git: true, config: { formatter: false, lsp: false } })
         const created = yield* HttpClientRequest.post(PtyPaths.create).pipe(
           directoryHeader(dir),
-          HttpClientRequest.bodyJson({ command: "/bin/cat", title: "websocket" }),
+          HttpClientRequest.bodyJson({
+            command: "/bin/sh",
+            args: ["-c", 'read input; echo "tail-$input"'],
+            title: "websocket",
+          }),
           Effect.flatMap(HttpClient.execute),
         )
         expect(created.status).toBe(200)
@@ -139,7 +143,7 @@ describe("pty HttpApi bridge", () => {
         )
         const messages = yield* Queue.unbounded<string>()
         // 261022 Red: effect 4.0.5 移除 socket.runRaw，消费统一走 reader.pull 循环
-        yield* Effect.gen(function* () {
+        const reader = yield* Effect.gen(function* () {
           const { pull } = yield* socket.reader
           while (true) {
             const batch = yield* pull
@@ -148,7 +152,7 @@ describe("pty HttpApi bridge", () => {
             }
           }
         })
-          .pipe(Effect.catch(() => Effect.void))
+          .pipe(Effect.catchReason("SocketError", "SocketCloseError", (error) => Effect.succeed(error)))
           .pipe(Effect.forkScoped)
         const writer = yield* socket.writer
 
@@ -160,8 +164,9 @@ describe("pty HttpApi bridge", () => {
           })
 
         yield* writer.write("ping-route\n")
-        expect(yield* takeUntil("ping-route")).toContain("ping-route")
-        yield* writer.write(new Socket.CloseEvent(1000, "done")).pipe(Effect.catch(() => Effect.void))
+        expect(yield* takeUntil("tail-ping-route")).toContain("tail-ping-route")
+        const closed = yield* Fiber.join(reader).pipe(Effect.timeout("5 seconds"))
+        expect(closed).toMatchObject({ code: 1000, closeReason: "pty exited" })
 
         const removed = yield* HttpClientRequest.delete(PtyPaths.remove.replace(":ptyID", info.id)).pipe(
           directoryHeader(dir),

@@ -37,6 +37,15 @@ test("cached windows are copied on release and transferred only to the same auth
   expect(cache.take(scope)).toBeUndefined()
 })
 
+test("two authenticated clients can independently resume the same session identity", () => {
+  const cache = createSessionWindowCache()
+  const other = { ...scope, client: {} as OpencodeClient }
+  cache.put(scope, windowOf("first account"))
+  cache.put(other, windowOf("second account"))
+  expect(cache.take(scope)).toEqual(windowOf("first account"))
+  expect(cache.take(other)).toEqual(windowOf("second account"))
+})
+
 test("identity revisions and network generations invalidate a saved display window", () => {
   const cache = createSessionWindowCache()
   for (const fresh of [

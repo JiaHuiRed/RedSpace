@@ -27,10 +27,12 @@
       "startup": "lazy",
       "enabled": true,
     },
+    // 以下四个服务使用固定的仓库目录。首次启动先获取工具列表，有缓存后按需启动。
     "webqa": {
       "type": "local",
       "command": ["node", "./webqa-server/index.js"],
       "cwd": "$REDCODE_ROOT",
+      "startup": "lazy",
       // 说明：WebQA v1.4.0 浏览器自动化与视觉验证（Playwright headless）——webqa_interact 跨调用保留页面状态；先 observe 拿 aria 语义快照（带 [ref=eN]），再用 aria-ref 定位。支持 click/fill/type/press、clickAt 坐标点击（canvas/终端等自绘控件）、drag 坐标拖拽、scroll、hover、waitFor、tab 多标签、selector 限定的 observe 与元素截图；observe 可选增量和错误诊断。失败保留已执行结果和现场。截图落 Temp/webqa，视觉模型可直接看图。替代旧 browsermcp（已移除）。
       "timeout": 120000,
       "enabled": true,
@@ -39,6 +41,7 @@
       "type": "local",
       "command": ["node", "./seed/search-server/index.js"],
       "cwd": "$REDCODE_ROOT",
+      "startup": "lazy",
       // 说明：联网搜实时信息——知识截止后的新事物、最新文档/版本、外部事实查证时用；本地代码问题用 code_context/code_symbol/code_refs 或 grep，不要搜网。
       "timeout": 120000,
       "enabled": true,
@@ -49,6 +52,7 @@
       "type": "local",
       "command": ["bun", "./plugins/mcp-su-prememory-local/src/index.ts"],
       "cwd": "$REDCODE_ROOT",
+      "startup": "lazy",
       // 说明：本机记忆库（SQLite+FTS5，就是 ~/.redcode/supermemory.db，与 MEMORY.md 同一份）——list-memories 分页列全量（审计/清理），recall 按语义查全文、stats 看条目分布。召回主通道是 memory-recall 插件注入 + sqlite_query 直查，所以白名单只暴露 list-memories（260830 吸收上游，其他工具维持隐藏）；写入仍用 MEMORY.md 索引行 + 库全文双写，别直接写这边。
       // 261111 Red 与 live 对齐：260830 吸收上游后只暴露 list-memories（原 260807「零调用留空」已过时）
       "tools": ["list-memories"],
@@ -58,6 +62,7 @@
       "type": "local",
       "command": ["bun", "./plugins/mcp-process-mgmt/src/index.ts"],
       "cwd": "$REDCODE_ROOT",
+      "startup": "lazy",
       // 长驻进程用 start_process 启动管道会话，REPL 和 dev server 等交互式程序首选 pty_spawn。一次性命令仍用 bash。
       // send_input/pty_write 写输入（pty_write 支持 \x03 等转义），read_process_output/pty_read 读输出，stop_process/pty_kill 终止。
       // pty_read 支持增量读、剥除 ANSI 和正则过滤。pty_wait 默认等退出，传 pattern 则等未读或新输出匹配，不推进读取游标。

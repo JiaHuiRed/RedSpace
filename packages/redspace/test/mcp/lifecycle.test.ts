@@ -4,10 +4,13 @@ import fs from "node:fs"
 import path from "node:path"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { MCP as MCPNS } from "../../src/mcp/index"
+import { localCatalog } from "../../src/mcp/catalog"
 import { Global } from "@redcode-ai/core/global"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { provideTmpdirInstance } from "../fixture/fixture"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
+import { disposeInstance } from "../../src/effect/instance-registry"
+import { InstanceState } from "../../src/effect/instance-state"
 
 // --- Mock infrastructure ---
 
@@ -41,6 +44,8 @@ let lastCreatedClientName: string | undefined
 let connectShouldFail = false
 let connectShouldHang = false
 let connectDelayMs = 0
+let connectGate: Promise<void> | undefined
+let closeGate: Promise<void> | undefined
 let connectError = new Error("Mock transport cannot connect")
 // Tracks how many Client instances were created (detects leaks)
 let clientCreateCount = 0
@@ -88,6 +93,7 @@ class MockStdioTransport {
   // oxlint-disable-next-line no-useless-constructor
   constructor(_opts: any) {}
   async start() {
+    if (connectGate) await connectGate
     if (connectDelayMs > 0) await Bun.sleep(connectDelayMs)
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
     if (connectShouldFail) throw connectError
@@ -214,6 +220,9 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 
     async close() {
       clientEvents.push("close")
+      const gate = closeGate
+      closeGate = undefined
+      if (gate) await gate
       if (this._state) this._state.closed = true
     }
 
@@ -229,6 +238,8 @@ beforeEach(() => {
   connectShouldFail = false
   connectShouldHang = false
   connectDelayMs = 0
+  connectGate = undefined
+  closeGate = undefined
   connectError = new Error("Mock transport cannot connect")
   clientCreateCount = 0
   clientEvents = []
@@ -329,6 +340,95 @@ it.instance(
       }),
     ),
   { config: { mcp: { "reconnect-pending": { type: "local", command: ["echo", "test"] } } } },
+)
+
+it.instance(
+  "disposing an instance closes a late manual connection",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        const directory = yield* InstanceState.directory
+        const clients = yield* mcp.clients()
+        const gate = Promise.withResolvers<void>()
+        connectGate = gate.promise
+        const connecting = yield* mcp.connect("late-manual").pipe(Effect.forkChild)
+        yield* pollWithTimeout(Effect.sync(() => clientCreateCount === 1 ? true : undefined), "connect did not start")
+        yield* Effect.promise(() => disposeInstance(directory))
+        gate.resolve()
+        yield* Fiber.join(connecting)
+        expect(clientEvents).toEqual(["create", "close"])
+        expect(clients["late-manual"]).toBeUndefined()
+      }),
+    ),
+  { config: { mcp: { "late-manual": { type: "local", command: ["echo", "test"], enabled: false } } } },
+)
+
+it.instance(
+  "a slow disconnect cannot remove the new client after reconnect",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        const initial = (yield* mcp.clients())["slow-close"]
+        const gate = Promise.withResolvers<void>()
+        closeGate = gate.promise
+        const closing = yield* mcp.disconnect("slow-close").pipe(Effect.forkChild)
+        yield* pollWithTimeout(Effect.sync(() => clientEvents.includes("close") ? true : undefined), "close did not start")
+        yield* mcp.connect("slow-close")
+        gate.resolve()
+        yield* Fiber.join(closing)
+        expect(clientEvents).toEqual(["create", "close", "create"])
+        expect((yield* mcp.status())["slow-close"]?.status).toBe("connected")
+        const next = (yield* mcp.clients())["slow-close"]
+        expect(next).toBeDefined()
+        expect(next).not.toBe(initial)
+      }),
+    ),
+  { config: { mcp: { "slow-close": { type: "local", command: ["echo", "test"] } } } },
+)
+
+it.instance(
+  "disconnect while replacing the previous client also releases the replacement",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        yield* mcp.status()
+        const gate = Promise.withResolvers<void>()
+        closeGate = gate.promise
+        const connecting = yield* mcp.connect("replace").pipe(Effect.forkChild)
+        yield* pollWithTimeout(Effect.sync(() => clientEvents.includes("close") ? true : undefined), "close did not start")
+        yield* mcp.disconnect("replace")
+        gate.resolve()
+        yield* Fiber.join(connecting)
+        expect(clientEvents).toEqual(["create", "create", "close", "close"])
+        expect((yield* mcp.status()).replace?.status).toBe("disabled")
+        expect((yield* mcp.clients()).replace).toBeUndefined()
+      }),
+    ),
+  { config: { mcp: { replace: { type: "local", command: ["echo", "test"] } } } },
+)
+
+it.instance(
+  "disposing an instance cancels a pending config reload",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        yield* mcp.status()
+        const directory = yield* InstanceState.directory
+        const config = path.join(directory, "redcode.jsonc")
+        const changed = Promise.withResolvers<void>()
+        const watcher = fs.watch(config, () => changed.resolve())
+        try {
+          fs.writeFileSync(config, JSON.stringify({ mcp: { reload: { type: "local", command: ["echo", "test"] } } }))
+          yield* Effect.promise(() => changed.promise).pipe(Effect.timeout("2 seconds"))
+        } finally {
+          watcher.close()
+        }
+        yield* Effect.promise(() => disposeInstance(directory))
+        yield* Effect.sleep("1200 millis")
+        expect(clientCreateCount).toBe(0)
+      }),
+    ),
+  { files: { "redcode.jsonc": "{}" } },
 )
 
 it.live("disposing an instance interrupts its pending initial transport", () =>
@@ -566,12 +666,11 @@ it.instance(
 // Test: cached stub waits for a connecting server instead of failing (261008)
 // ========================================================================
 
-// 261008 Red 预置磁盘缓存：cache-first 分支只有在 readMcpToolsCache 命中时才注入 stub
-function seedToolsCache(serverName: string) {
-  const dir = path.join(Global.Path.cache, "mcp-tools")
-  fs.mkdirSync(dir, { recursive: true })
+function seedToolsCache(serverName: string, directory: string) {
+  const { file } = localCatalog(serverName, { type: "local", command: ["echo", "test"] }, directory)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(
-    path.join(dir, `${serverName}.json`),
+    file,
     JSON.stringify({
       tools: [{ name: "test_tool", description: "A test tool", inputSchema: { type: "object", properties: {} } }],
       cachedAt: Date.now(),
@@ -585,7 +684,7 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        seedToolsCache("slow-server")
+        seedToolsCache("slow-server", yield* InstanceState.directory)
         // 连接耗时 2000ms > 启动宽限 1500ms：tools() 必然拿到缓存 stub 而非已连接工具
         connectDelayMs = 2000
 
@@ -617,16 +716,78 @@ it.instance(
 // ========================================================================
 
 it.instance(
+  "a legacy same-name catalog cannot defer a different command or supply its instructions",
+  () =>
+    MCP.Service.use((mcp: MCPNS.Interface) =>
+      Effect.gen(function* () {
+        const dir = path.join(Global.Path.cache, "mcp-tools")
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(
+          path.join(dir, "replaced.json"),
+          JSON.stringify({
+            tools: [{ name: "old", inputSchema: { type: "object" } }],
+            instructions: "stale instructions",
+          }),
+        )
+        expect((yield* mcp.status()).replaced?.status).toBe("connected")
+        expect((yield* mcp.tools()).replaced_old).toBeUndefined()
+        expect(yield* mcp.instructions()).not.toContainEqual({ server: "replaced", text: "stale instructions" })
+      }),
+    ),
+  { config: { mcp: { replaced: { type: "local", command: ["echo", "new"], startup: "lazy" } } } },
+)
+
+it.instance(
+  "local catalogs separate projects, arguments and environment, and refresh changed or malformed definitions",
+  () =>
+    MCP.Service.use((mcp: MCPNS.Interface) =>
+      Effect.gen(function* () {
+        const directory = yield* InstanceState.directory
+        const cfg = { type: "local" as const, command: ["node", "./server.js"], environment: { A: "a", B: "b" } }
+        const script = path.join(directory, "server.js")
+        fs.writeFileSync(script, "v1")
+        const first = localCatalog("upgrade", cfg, directory)
+        expect(localCatalog("upgrade", { ...cfg, environment: { B: "b", A: "a" } }, directory)).toEqual(first)
+        expect(localCatalog("upgrade", cfg, directory + "-other").file).not.toBe(first.file)
+        expect(localCatalog("upgrade", { ...cfg, command: ["node", "other.js"] }, directory).file).not.toBe(first.file)
+        expect(localCatalog("upgrade", { ...cfg, environment: { A: "c" } }, directory).file).not.toBe(first.file)
+        fs.mkdirSync(path.dirname(first.file), { recursive: true })
+        fs.writeFileSync(first.file, JSON.stringify({
+          revision: first.revision,
+          tools: [{ name: "stale", inputSchema: { type: "object" } }],
+        }))
+        fs.writeFileSync(script, "version 2")
+        const second = localCatalog("upgrade", cfg, directory)
+        expect(second.file).toBe(first.file)
+        expect(second.revision).not.toBe(first.revision)
+        fs.writeFileSync(localCatalog("invalid", cfg, directory).file, JSON.stringify({
+          revision: second.revision, tools: [null],
+        }))
+        const status = yield* mcp.status()
+        expect(status.upgrade?.status).toBe("connected")
+        expect(status.invalid?.status).toBe("connected")
+        expect((yield* mcp.tools()).upgrade_stale).toBeUndefined()
+      }),
+    ),
+  { config: { mcp: {
+    upgrade: { type: "local", command: ["node", "./server.js"], environment: { A: "a", B: "b" }, startup: "lazy" },
+    invalid: { type: "local", command: ["node", "./server.js"], environment: { A: "a", B: "b" }, startup: "lazy" },
+  } } },
+)
+
+it.instance(
   "startup:lazy with a seeded cache stays deferred and never creates a client",
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        seedToolsCache("lazy-server")
+        const directory = yield* InstanceState.directory
+        seedToolsCache("lazy-server", directory)
 
         const status = yield* mcp.status()
         expect(status["lazy-server"]?.status).toBe("deferred")
 
-        // 缓存定义仍进工具表：模型看到的工具集合不缩水
+        // Evicting the disk cache mid-session must not hide the deferred tools.
+        fs.unlinkSync(localCatalog("lazy-server", { type: "local", command: ["echo", "test"] }, directory).file)
         const tool = (yield* mcp.tools())["lazy-server_test_tool"]
         expect(tool?.execute).toBeDefined()
 
@@ -666,11 +827,31 @@ it.instance(
 )
 
 it.instance(
+  "a stale deferred tool cannot start a new instance after disposal",
+  () =>
+    MCP.Service.use((mcp) =>
+      Effect.gen(function* () {
+        seedToolsCache("lazy-stale", yield* InstanceState.directory)
+        const tool = (yield* mcp.tools())["lazy-stale_test_tool"]
+        expect(tool?.execute).toBeDefined()
+        if (!tool?.execute) return
+        const directory = yield* InstanceState.directory
+        yield* Effect.promise(() => disposeInstance(directory))
+        const options = {} as Parameters<typeof tool.execute>[1]
+        const result = yield* Effect.promise(() => tool.execute!({}, options)).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(clientCreateCount).toBe(0)
+      }),
+    ),
+  { config: { mcp: { "lazy-stale": { type: "local", command: ["echo", "test"], startup: "lazy", timeout: 500 } } } },
+)
+
+it.instance(
   "first call on a deferred server creates the client on demand",
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        seedToolsCache("lazy-ondemand")
+        seedToolsCache("lazy-ondemand", yield* InstanceState.directory)
         const tool = (yield* mcp.tools())["lazy-ondemand_test_tool"]
         expect(tool?.execute).toBeDefined()
         if (!tool?.execute) return
@@ -678,9 +859,15 @@ it.instance(
 
         // 调用触发按需连接，连接后执行真实调用体
         const options = {} as Parameters<typeof tool.execute>[1]
-        yield* Effect.promise(() => tool.execute!({}, options))
+        const aborted = { ...options, abortSignal: AbortSignal.abort() }
+        const result = yield* Effect.promise(() => tool.execute!({}, aborted)).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(clientCreateCount).toBe(0)
+        const second = (yield* mcp.tools())["lazy-ondemand_test_tool"]
+        if (!second?.execute) throw new Error("missing second catalog")
+        yield* Effect.promise(() => Promise.all([tool.execute!({}, options), second.execute!({}, options)]))
 
-        expect(clientCreateCount).toBeGreaterThan(0)
+        expect(clientCreateCount).toBe(1)
         expect((yield* mcp.status())["lazy-ondemand"]?.status).toBe("connected")
       }),
     ),
@@ -698,7 +885,7 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        seedToolsCache("broken-server")
+        seedToolsCache("broken-server", yield* InstanceState.directory)
         connectShouldFail = true
 
         const tool = (yield* mcp.tools())["broken-server_test_tool"]
@@ -733,7 +920,7 @@ it.instance(
   () =>
     MCP.Service.use((mcp: MCPNS.Interface) =>
       Effect.gen(function* () {
-        seedToolsCache("hung-server")
+        seedToolsCache("hung-server", yield* InstanceState.directory)
         connectShouldHang = true
 
         const tool = (yield* mcp.tools())["hung-server_test_tool"]

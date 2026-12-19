@@ -1165,7 +1165,7 @@ export function SessionReader(props: SessionReaderProps) {
   }>({})
   const [rewindTarget, setRewindTarget] = createSignal<string>()
   const [versionGroups, setVersionGroups] = createSignal<MessageVersionGroup[]>([])
-  let versionGeneration = 0
+  let versionRead: AbortController | undefined
 
   const revertPoint = () => latestSession()?.revert
 
@@ -1187,14 +1187,15 @@ export function SessionReader(props: SessionReaderProps) {
   // 版本导航是可选元数据，不影响阅读和发送。
   async function loadVersions(checkSelection = false) {
     const sessionID = liveSessionID
-    if (!sessionID) return
-    const generation = ++versionGeneration
+    if (!sessionID || disposed) return
+    versionRead?.abort()
+    const request = (versionRead = new AbortController())
     try {
       const result = await props.client.session.messageVersions(
         { directory: props.directory, sessionID },
-        { throwOnError: true },
+        { signal: request.signal, throwOnError: true },
       )
-      if (disposed || generation !== versionGeneration) return
+      if (request.signal.aborted) return
       // 端点缺失或代理返回非数组时按「没有兄弟版本」处理，不让导航元数据拖垮阅读器。
       if (!Array.isArray(result.data)) return
       const previous = versionGroups()
@@ -1206,6 +1207,8 @@ export function SessionReader(props: SessionReaderProps) {
       }
     } catch {
       // 读不到就保留上一次的版本组：服务端暂时不可达不代表没有分支。
+    } finally {
+      if (versionRead === request) versionRead = undefined
     }
   }
 
@@ -1856,13 +1859,13 @@ export function SessionReader(props: SessionReaderProps) {
         ...(item.description ? { description: item.description } : {}),
       })),
   )
-  async function loadCommands() {
+  async function loadCommands(signal: AbortSignal) {
     try {
-      const { data } = await props.client.command.list({ directory: props.directory }, { throwOnError: true })
-      setCommandList(Array.isArray(data) ? data : [])
+      const { data } = await props.client.command.list({ directory: props.directory }, { signal, throwOnError: true })
+      if (!signal.aborted) setCommandList(Array.isArray(data) ? data : [])
     } catch {
       // 命令表读不到只影响 / 的识别与补全，普通消息不受影响。
-      setCommandList([])
+      if (!signal.aborted) setCommandList([])
     }
   }
 
@@ -2222,7 +2225,8 @@ export function SessionReader(props: SessionReaderProps) {
       if (stop) onCleanup(stop)
     }
     // 命令表只影响 / 的识别；失败时按“没有命令”处理，不阻塞普通发送。
-    void loadCommands()
+    const commandRead = new AbortController()
+    void loadCommands(commandRead.signal)
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()
@@ -2378,6 +2382,8 @@ export function SessionReader(props: SessionReaderProps) {
       // 离开视图前记下阅读处；DOM 已脱离文档时沿用滚动停下时记下的那一份。
       rememberAnchor()
       disposed = true
+      commandRead.abort()
+      versionRead?.abort()
       cancelLocate()
       clearSearchMark()
       window.removeEventListener("pagehide", onPageHide)

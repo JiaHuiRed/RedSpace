@@ -100,6 +100,49 @@ describe("pty output snapshot", () => {
     }),
   )
 
+  it.instance("closes live subscribers on natural exit and keeps the tail available", () =>
+    Effect.gen(function* () {
+      const pty = yield* Pty.Service
+      const created = yield* Effect.acquireRelease(pty.create({ command: pauseCommand, args: pauseArgs }), (info) =>
+        pty.remove(info.id).pipe(Effect.ignore),
+      )
+      const closed: Array<[number?, string?]> = []
+      const socket = {
+        readyState: 1,
+        send() {},
+        close: (code?: number, reason?: string) => closed.push([code, reason]),
+      }
+      yield* pty.connect(created.id, {
+        ...socket,
+        close() {
+          throw new Error("already disconnected")
+        },
+      })
+      const recycled = { ...socket, data: {} }
+      yield* pty.connect(created.id, recycled)
+      recycled.data = {}
+      const handler = yield* pty.connect(created.id, socket)
+      if (!handler) return yield* Effect.die("expected a live PTY")
+      yield* pollWithTimeout(
+        pty
+          .output(created.id)
+          .pipe(Effect.map((result) => (isOk(result) && result.output.includes("READY") ? result : undefined))),
+        "PTY did not start",
+      )
+      handler.onMessage("x\r")
+      const tail = yield* pollWithTimeout(
+        pty.output(created.id).pipe(Effect.map((result) => (isOk(result) && result.exited ? result : undefined))),
+        "PTY did not exit",
+      )
+      expect(tail.output).toContain("READY")
+      expect(closed).toEqual([[1000, "pty exited"]])
+      handler.onClose()
+      expect(yield* pty.output(created.id)).toEqual(tail)
+      yield* pty.remove(created.id)
+      expect(closed).toHaveLength(1)
+    }),
+  )
+
   it.instance("caps exited tail output and reports truncation", () =>
     Effect.gen(function* () {
       const pty = yield* Pty.Service

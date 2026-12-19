@@ -40,6 +40,7 @@ const SIDECAR_HEALTH_TIMEOUT_MS = 30_000
 const SIDECAR_STOP_TIMEOUT = 6_000
 
 type SpawnLocalServerOptions = {
+  signal: AbortSignal
   needsMigration: boolean
   userDataPath: string
   onSqliteProgress?: (progress: SqliteMigrationProgress) => void
@@ -92,9 +93,11 @@ export async function spawnLocalServer(
   options: SpawnLocalServerOptions,
 ) {
   const sidecar = join(dirname(fileURLToPath(import.meta.url)), "sidecar.js")
+  const env = await createSidecarEnv()
+  options.signal.throwIfAborted()
   const child = utilityProcess.fork(sidecar, [], {
     cwd: process.cwd(),
-    env: await createSidecarEnv(),
+    env,
     serviceName: SIDECAR_SERVICE_NAME,
     stdio: "pipe",
   })
@@ -186,14 +189,18 @@ export async function spawnLocalServer(
     const onExit = (code: number) => {
       fail(new Error(`Sidecar exited before ready with code ${code}`))
     }
+    // ready 之前还没有 listener 可停。主动取消时沿用启动失败的进程树清理路径。
+    const onAbort = () => fail(options.signal.reason)
     const cleanup = () => {
       clearTimeout(timeout)
+      options.signal.removeEventListener("abort", onAbort)
       child.off("message", onMessage)
       child.off("exit", onExit)
     }
 
     child.on("message", onMessage)
     child.on("exit", onExit)
+    options.signal.addEventListener("abort", onAbort, { once: true })
     refreshTimeout()
     child.postMessage({
       type: "start",

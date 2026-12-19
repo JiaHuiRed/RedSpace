@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, describe, expect, jest, setSystemTime, test } from "bun:test"
 import { request } from "node:http"
 import { closeBrowserPreview, openHtmlPreview } from "./browser-preview"
 
@@ -108,6 +108,40 @@ describe("desktop browser preview", () => {
     expect((await fetchPreview(opened.urls[8]!)).status).toBe(200)
   })
 
+  test("expires idle previews and releases the listener only after the last one expires", async () => {
+    const opened = capture()
+    jest.useFakeTimers()
+    try {
+      await openHtmlPreview("first", opened.deps)
+      jest.advanceTimersByTime(60_000)
+      await openHtmlPreview("second", opened.deps)
+      jest.advanceTimersByTime(9 * 60_000)
+      expect((await fetchPreview(opened.urls[0]!)).status).toBe(404)
+      expect((await fetchPreview(opened.urls[1]!)).body).toBe("second")
+      jest.advanceTimersByTime(60_000)
+    } finally {
+      jest.useRealTimers()
+    }
+    await expect(fetchPreview(opened.urls[1]!)).rejects.toThrow()
+    await openHtmlPreview("again", opened.deps)
+    expect((await fetchPreview(opened.urls[2]!)).body).toBe("again")
+  })
+
+  test("a failed browser handoff revokes its URL without dropping a live preview", async () => {
+    const opened = capture()
+    await openHtmlPreview("live", opened.deps)
+    await expect(
+      openHtmlPreview("failed", {
+        openExternal: async (url) => {
+          opened.urls.push(url)
+          throw new Error("no browser")
+        },
+      }),
+    ).rejects.toThrow("no browser")
+    expect((await fetchPreview(opened.urls[1]!)).status).toBe(404)
+    expect((await fetchPreview(opened.urls[0]!)).body).toBe("live")
+  })
+
   test("keeps the cache under the total byte budget", async () => {
     const opened = capture()
     const chunk = "a".repeat(5 * 1024 * 1024 - 1)
@@ -130,6 +164,18 @@ describe("desktop browser preview", () => {
     expect(new URL(opened.urls[0]!).port).toBe(new URL(opened.urls[1]!).port)
     expect((await fetchPreview(opened.urls[0]!)).body).toBe("<p>one</p>")
     expect((await fetchPreview(opened.urls[1]!)).body).toBe("<p>two</p>")
+  })
+
+  test("closing during listen cancels that handoff and leaves the next listener usable", async () => {
+    const opened = capture()
+    const pending = openHtmlPreview("cancelled", opened.deps)
+    const closed = closeBrowserPreview()
+    const next = openHtmlPreview("next", opened.deps)
+    await Promise.all([expect(pending).rejects.toThrow(), closed, next])
+    await openHtmlPreview("again", opened.deps)
+    expect(opened.urls).toHaveLength(2)
+    expect(new URL(opened.urls[0]!).port).toBe(new URL(opened.urls[1]!).port)
+    expect((await fetchPreview(opened.urls[0]!)).body).toBe("next")
   })
 
   test("recovers when the browser handoff fails", async () => {

@@ -162,6 +162,19 @@ function snapshotOutput(session: Active): Output {
   }
 }
 
+function closeSubscribers(session: Active, reason?: string) {
+  for (const [key, ws] of session.subscribers) {
+    try {
+      if (sock(ws) !== key) continue
+      if (reason) ws.close(1000, reason)
+      else ws.close()
+    } catch {
+      // 单个连接已经断开，不影响其余订阅者。
+    }
+  }
+  session.subscribers.clear()
+}
+
 // WebSocket control frame: 0x00 + UTF-8 JSON.
 const meta = (cursor: number) => {
   const json = JSON.stringify({ cursor })
@@ -269,14 +282,7 @@ export const layer = Layer.effect(
           }
         }
       }
-      for (const [sub, ws] of session.subscribers.entries()) {
-        try {
-          if (sock(ws) === sub) ws.close()
-        } catch {
-          // 261015 Red 单个 socket 已关闭/已断开 → 跳过它，继续关其余订阅者
-        }
-      }
-      session.subscribers.clear()
+      closeSubscribers(session)
       return stopped
     })
 
@@ -366,10 +372,13 @@ export const layer = Layer.effect(
     const retire = Effect.fn("Pty.retire")(function* (session: Active, exitCode: number) {
       const s = yield* InstanceState.get(state)
       if (!session.discard && s.sessions.get(session.info.id) === session) {
+        const output = snapshotOutput(session)
+        // slice 可能让 32k 尾段继续引用整个 2 Mi 字符缓冲。只在归档时复制，并保留 UTF-16 光标语义。
+        if (output.truncated) output.output = Buffer.from(output.output, "utf16le").toString("utf16le")
         s.exited.delete(session.info.id)
         s.exited.set(session.info.id, {
           info: { ...session.info, status: "exited" },
-          output: snapshotOutput(session),
+          output,
           exitCode,
         })
         while (s.exited.size > EXITED_OUTPUT_KEEP) {
@@ -382,6 +391,7 @@ export const layer = Layer.effect(
       // 否则客户端会在短命令结束时把刚出现的只读行又删掉。
       if (s.sessions.get(session.info.id) === session) {
         s.sessions.delete(session.info.id)
+        session.buffer = ""
         yield* persist()
       }
     })
@@ -505,6 +515,7 @@ export const layer = Layer.effect(
         if (session.info.status === "exited") return
         log.info("session exited", { id, exitCode })
         session.info.status = "exited"
+        closeSubscribers(session, session.discard ? undefined : "pty exited")
         bridge.fork(bus.publish(Event.Exited, { id, exitCode }))
         bridge.fork(retire(session, exitCode))
       })
@@ -522,7 +533,7 @@ export const layer = Layer.effect(
         // 261105 Red 标题是快照的定位字段，改了要跟着落盘；resize 不落盘。
         yield* persist()
       }
-      if (input.size) {
+      if (input.size && session.info.status === "running") {
         session.process.resize(input.size.cols, input.size.rows)
       }
       yield* bus.publish(Event.Updated, { info: session.info })
@@ -548,7 +559,7 @@ export const layer = Layer.effect(
     const connect = Effect.fn("Pty.connect")(function* (id: PtyID, ws: Socket, cursor?: number) {
       const s = yield* InstanceState.get(state)
       const session = s.sessions.get(id)
-      if (!session) {
+      if (!session || session.info.status !== "running") {
         ws.close()
         return
       }
@@ -559,7 +570,7 @@ export const layer = Layer.effect(
       session.subscribers.set(sub, ws)
 
       const cleanup = () => {
-        session.subscribers.delete(sub)
+        if (session.subscribers.get(sub) === ws) session.subscribers.delete(sub)
       }
 
       const start = session.bufferCursor
@@ -597,6 +608,7 @@ export const layer = Layer.effect(
 
       return {
         onMessage: (message: string | ArrayBuffer) => {
+          if (session.info.status !== "running" || session.subscribers.get(sub) !== ws || sock(ws) !== sub) return
           session.process.write(typeof message === "string" ? message : new TextDecoder().decode(message))
         },
         onClose: () => {

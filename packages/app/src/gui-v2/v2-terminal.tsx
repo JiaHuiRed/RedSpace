@@ -53,12 +53,18 @@ export function V2Terminal(props: {
   let lastSize: { cols: number; rows: number } | undefined
   let sizeTimer: ReturnType<typeof setTimeout> | undefined
 
-  const [phase, setPhase] = createSignal<"loading" | "ready" | "error">("loading")
+  const [phase, setPhase] = createSignal<"loading" | "ready" | "exited" | "error">("loading")
   const [error, setError] = createSignal<string>()
+
+  function title() {
+    if (phase() === "error") return t("terminal.failed")
+    if (phase() === "exited") return t("terminal.exited")
+    return t("terminal.title")
+  }
 
   // 尺寸变化只在停下来 100 ms 后同步一次，避免拖动窗口时刷爆 pty 更新。
   function pushSize(cols: number, rows: number) {
-    if (!ptyID || props.hidden) return
+    if (!ptyID || props.hidden || phase() !== "ready") return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     lastSize = { cols, rows }
     void client.pty.update({ ptyID, directory: directory, size: { cols, rows } }).catch(() => {
@@ -67,7 +73,7 @@ export function V2Terminal(props: {
   }
 
   function scheduleSize(cols: number, rows: number) {
-    if (disposed || !ptyID || props.hidden) return
+    if (disposed || !ptyID || props.hidden || phase() !== "ready") return
     if (lastSize?.cols === cols && lastSize?.rows === rows) return
     if (!lastSize) return pushSize(cols, rows)
     if (sizeTimer !== undefined) return
@@ -121,8 +127,13 @@ export function V2Terminal(props: {
       cursor += data.length
       term.write(data)
     })
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (event) => {
       if (disposed) return
+      socket = undefined
+      if (event.code === 1000 && event.reason === "pty exited") {
+        setPhase("exited")
+        return
+      }
       setPhase("error")
       setError(t("terminal.disconnected"))
     })
@@ -222,7 +233,7 @@ export function V2Terminal(props: {
     <section class="gui-v2-terminal" data-slot="terminal" hidden={props.hidden} aria-label={t("terminal.title")}>
       <header class="gui-v2-terminal-head">
         <span data-slot="terminal-state" data-phase={phase()}>
-          {phase() === "error" ? t("terminal.failed") : t("terminal.title")}
+          {title()}
         </span>
         <span data-slot="terminal-directory" data-v2-tooltip={directory}>
           {directory}

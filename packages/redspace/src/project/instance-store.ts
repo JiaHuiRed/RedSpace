@@ -5,6 +5,7 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { disposeInstance as runDisposers } from "@/effect/instance-registry"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope } from "effect"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
 import * as Project from "./project"
@@ -29,6 +30,7 @@ export const use = serviceUse(Service)
 
 interface Entry {
   readonly deferred: Deferred.Deferred<InstanceContext>
+  closing?: Deferred.Deferred<void>
 }
 
 export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Service> = Layer.effect(
@@ -38,6 +40,18 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     const bootstrap = yield* InstanceBootstrap.Service
     const scope = yield* Scope.Scope
     const cache = new Map<string, Entry>()
+    const booting = new WeakSet<InstanceContext>()
+    const currentBoot = Effect.gen(function* () {
+      const ctx = yield* InstanceRef
+      return ctx && booting.has(ctx) ? ctx : undefined
+    })
+    // Disposers call back into the store through a fresh runtime, outside the original Effect fiber.
+    const cleaning = new AsyncLocalStorage<Set<string>>()
+    const cleanup = (directory: string) =>
+      Effect.promise(() => {
+        const chain = new Set(cleaning.getStore()).add(directory)
+        return cleaning.run(chain, () => runDisposers(directory)).finally(() => chain.clear())
+      })
 
     const boot = (input: LoadInput & { directory: string }) =>
       Effect.gen(function* () {
@@ -55,7 +69,11 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
                   project: result.project,
                 })),
               )
-        yield* bootstrap.run.pipe(Effect.provideService(InstanceRef, ctx))
+        booting.add(ctx)
+        yield* bootstrap.run.pipe(
+          Effect.provideService(InstanceRef, ctx),
+          Effect.ensuring(Effect.sync(() => booting.delete(ctx))),
+        )
         return ctx
       }).pipe(Effect.withSpan("InstanceStore.boot"))
 
@@ -64,13 +82,6 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
         if (cache.get(directory) !== entry) return false
         cache.delete(directory)
         return true
-      })
-
-    const completeLoad = (directory: string, input: LoadInput, entry: Entry) =>
-      Effect.gen(function* () {
-        const exit = yield* Effect.exit(boot({ ...input, directory }))
-        if (Exit.isFailure(exit)) yield* removeEntry(directory, entry)
-        yield* Deferred.done(entry.deferred, exit).pipe(Effect.asVoid)
       })
 
     const emitDisposed = (input: { directory: string; project?: string }) =>
@@ -90,58 +101,74 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
 
     const disposeContext = Effect.fn("InstanceStore.disposeContext")(function* (ctx: InstanceContext) {
       yield* Effect.logInfo("disposing instance").pipe(Effect.annotateLogs("directory", ctx.directory))
-      yield* Effect.promise(() => runDisposers(ctx.directory))
+      yield* cleanup(ctx.directory)
       yield* emitDisposed({ directory: ctx.directory, project: ctx.project.id })
     })
 
     const disposeEntry = Effect.fnUntraced(function* (directory: string, entry: Entry, ctx: InstanceContext) {
-      if (cache.get(directory) !== entry) return false
-      yield* disposeContext(ctx)
-      if (cache.get(directory) !== entry) return false
-      cache.delete(directory)
-      return true
+      if (cache.get(directory) !== entry) return
+      if (entry.closing) return yield* Deferred.await(entry.closing)
+      const closing = Deferred.makeUnsafe<void>()
+      entry.closing = closing
+      yield* disposeContext(ctx).pipe(
+        Effect.ensuring(removeEntry(directory, entry).pipe(Effect.andThen(Deferred.succeed(closing, undefined)))),
+        Effect.uninterruptible,
+      )
     })
 
-    const load = (input: LoadInput): Effect.Effect<InstanceContext> => {
+    const open = (input: LoadInput, mode: "load" | "reload"): Effect.Effect<InstanceContext> => {
       const directory = AppFileSystem.resolve(input.directory)
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const existing = cache.get(directory)
-          if (existing) return yield* restore(Deferred.await(existing.deferred))
-
-          const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>() }
-          cache.set(directory, entry)
-          yield* Effect.gen(function* () {
-            yield* Effect.logInfo("creating instance").pipe(Effect.annotateLogs("directory", directory))
-            yield* completeLoad(directory, input, entry)
-          }).pipe(Effect.forkIn(scope, { startImmediately: true }))
-          return yield* restore(Deferred.await(entry.deferred))
-        }),
-      ).pipe(Effect.withSpan("InstanceStore.load"))
-    }
-
-    const reload = (input: LoadInput): Effect.Effect<InstanceContext> => {
-      const directory = AppFileSystem.resolve(input.directory)
-      return Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
+          if (cleaning.getStore()?.has(directory))
+            return yield* Effect.die(new Error(`Cannot ${mode} an instance from its own disposer`))
+          // A bootstrap reading its own instance must not join its own unfinished load.
+          const current = yield* currentBoot
+          if (current?.directory === directory) return current
           const previous = cache.get(directory)
+          if (mode === "load" && previous) {
+            if (!previous.closing) return yield* restore(Deferred.await(previous.deferred))
+            yield* restore(Deferred.await(previous.closing))
+            return yield* restore(open(input, mode))
+          }
+
           const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>() }
           cache.set(directory, entry)
-          yield* Effect.gen(function* () {
-            yield* Effect.logInfo("reloading instance").pipe(Effect.annotateLogs("directory", directory))
-            if (previous) {
-              yield* Deferred.await(previous.deferred).pipe(Effect.ignore)
-              yield* Effect.promise(() => runDisposers(directory))
+          const start = Effect.gen(function* () {
+            yield* Effect.logInfo(mode === "load" ? "creating instance" : "reloading instance").pipe(
+              Effect.annotateLogs("directory", directory),
+            )
+            if (previous?.closing) {
+              yield* Deferred.await(previous.closing)
+            } else if (previous && Exit.isSuccess(yield* Deferred.await(previous.deferred).pipe(Effect.exit))) {
+              yield* cleanup(directory)
               yield* emitDisposed({ directory, project: input.project?.id })
             }
-            yield* completeLoad(directory, input, entry)
-          }).pipe(Effect.forkIn(scope, { startImmediately: true }))
+            return yield* boot({ ...input, directory })
+          })
+          // Scope shutdown interrupts startup. Its waiters (including disposeAll) still need a result.
+          yield* start.pipe(
+            Effect.onExit((exit) =>
+              Effect.gen(function* () {
+                if (Exit.isFailure(exit)) {
+                  yield* cleanup(directory)
+                  yield* removeEntry(directory, entry)
+                }
+                yield* Deferred.done(entry.deferred, exit)
+              }),
+            ),
+            Effect.forkIn(scope, { startImmediately: true }),
+          )
           return yield* restore(Deferred.await(entry.deferred))
         }),
-      ).pipe(Effect.withSpan("InstanceStore.reload"))
+      ).pipe(Effect.withSpan(`InstanceStore.${mode}`))
     }
 
+    const load = (input: LoadInput) => open(input, "load")
+    const reload = (input: LoadInput) => open(input, "reload")
+
     const dispose = Effect.fn("InstanceStore.dispose")(function* (ctx: InstanceContext) {
+      if (cleaning.getStore()?.has(ctx.directory) || (yield* currentBoot)?.directory === ctx.directory) return
       const entry = cache.get(ctx.directory)
       if (!entry) return yield* disposeContext(ctx)
 
@@ -173,6 +200,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
 
     const cachedDisposeAll = yield* Effect.cachedWithTTL(disposeAllOnce(), Duration.zero)
     const disposeAll = Effect.fn("InstanceStore.disposeAll")(function* () {
+      if (cleaning.getStore()?.size || (yield* currentBoot)) return
       return yield* cachedDisposeAll
     })
 
