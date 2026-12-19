@@ -40,6 +40,11 @@ export type Driver = {
     controls?: boolean,
     offset?: number,
   ): Promise<Frame>
+  controls?(
+    windowID: string,
+    signal: AbortSignal,
+    offset: number,
+  ): Promise<{ bounds: string; elements: WindowElement[]; more: boolean } | undefined>
   preview?(windowID: string, signal: AbortSignal): Promise<Frame>
   checkPolicy?: () => void
   close(): Promise<void>

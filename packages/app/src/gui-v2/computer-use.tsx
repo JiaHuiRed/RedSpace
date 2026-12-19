@@ -4,6 +4,7 @@ import {
   type ComputerBridge,
   type ComputerCommand,
   type ComputerMode,
+  type ComputerGuide,
   type ComputerPrompt,
   type ComputerPreview,
   type ComputerReply,
@@ -43,6 +44,14 @@ const copy = {
     local: "仅本机显示，不发送给模型",
     point: "最近落点",
     guide: "本页匹配位置",
+    guideFind: "在窗口里找控件",
+    guideName: "控件名称，例如「导出」",
+    guideSearch: "查找",
+    guideClear: "撤下标记",
+    guideMarked: "已发出桌面标记，点击由你完成。",
+    guideAbsent: "未找到可用控件。试试其他名称。",
+    guidePartial: "只查到了部分控件；结果不代表全部。",
+    guideLocal: "仅查本机可见控件，不截图，不发给模型。",
     proposed: "计划落点",
     pending: "等待下一帧…",
     policy: "应用上限",
@@ -94,6 +103,14 @@ const copy = {
     local: "Local only, not sent to the model",
     point: "Last pointer",
     guide: "Match on this page",
+    guideFind: "Find a control in the window",
+    guideName: "Control name, for example Export",
+    guideSearch: "Find",
+    guideClear: "Clear mark",
+    guideMarked: "Desktop mark requested. You click.",
+    guideAbsent: "No available controls. Try another name.",
+    guidePartial: "Only part of the control list was available.",
+    guideLocal: "Local visible controls only. No screenshots or model calls.",
     proposed: "Proposed target",
     pending: "Waiting for a frame…",
     policy: "App ceiling",
@@ -166,6 +183,16 @@ export function createComputerUse(bridge: ComputerBridge) {
 
   let serial = 0
   let updates = 0
+  let guideOwner: string | undefined
+  createEffect(
+    on(current, (sessionID) => {
+      if (guideOwner && guideOwner !== sessionID) {
+        const old = guideOwner
+        guideOwner = undefined
+        void bridge.command({ type: "guide-clear", sessionID: old }).catch(() => {})
+      }
+    }),
+  )
   const unsubscribe = bridge.subscribe((value) => {
     updates++
     setState(value)
@@ -178,12 +205,15 @@ export function createComputerUse(bridge: ComputerBridge) {
   })
 
   async function request(command: ComputerCommand) {
+    const guide = command.type === "guide-find" || command.type === "guide-show"
+    if (guide && current() !== command.sessionID) return
+    if (guide) guideOwner = command.sessionID
     const id = ++serial
     const revision = updates
     setUI({ pending: command.type, error: undefined })
     try {
       const reply = await bridge.command(command)
-      if (id !== serial) return
+      if (id !== serial || (guide && current() !== command.sessionID)) return
       // A tray or hotkey event may already have superseded this reply.
       if (revision === updates) setState(reply.state)
       setUI("error", reply.error)
@@ -705,6 +735,9 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
           <p>{copy.other}</p>
         </Show>
         <Show when={!selection.confirm && props.current && c.state().phase === "active" && !c.prompt()}>
+          <Show when={c.state().mode === "plan"}>
+            <LocalGuide computer={c} sessionID={sessionID} />
+          </Show>
           <LocalPreview computer={c} />
         </Show>
         <Show when={!selection.confirm && c.higherMode()}>
@@ -854,6 +887,90 @@ function ComputerDialog(props: { computer: Computer; sessionID: string; current:
     </dialog>
   )
 }
+function LocalGuide(props: { computer: Computer; sessionID: string }) {
+  const [name, setName] = createSignal("")
+  const [guide, setGuide] = createSignal<ComputerGuide>()
+  const c = props.computer
+  async function find(event: SubmitEvent) {
+    event.preventDefault()
+    if (!name().trim() || c.ui.pending) return
+    setGuide(undefined)
+    const reply = await c.request({ type: "guide-find", sessionID: props.sessionID, name: name() })
+    if (reply?.guide) setGuide(reply.guide)
+  }
+  async function show(candidate: string) {
+    const reply = await c.request({ type: "guide-show", sessionID: props.sessionID, candidate })
+    if (reply?.guide?.marked) setGuide((previous) => ({ ...previous, marked: true }))
+  }
+  async function clear() {
+    await c.request({ type: "guide-clear", sessionID: props.sessionID })
+    setGuide(undefined)
+  }
+  return (
+    <details class="computer-guide">
+      <summary>{copy.guideFind}</summary>
+      <p>{copy.guideLocal}</p>
+      <form onSubmit={(event) => void find(event)}>
+        <input
+          class="computer-filter"
+          aria-label={copy.guideName}
+          placeholder={copy.guideName}
+          maxLength={80}
+          value={name()}
+          onInput={(event) => setName(event.currentTarget.value)}
+          data-action="computer-guide-name"
+        />
+        <button class="gui-v2-button" type="submit" disabled={!name().trim() || !!c.ui.pending}>
+          {copy.guideSearch}
+        </button>
+      </form>
+      <Show when={guide()}>
+        {(result) => (
+          <>
+            <Show when={result().partial}>
+              <p>{copy.guidePartial}</p>
+            </Show>
+            <Show when={result().candidates?.length} fallback={<p role="status">{copy.guideAbsent}</p>}>
+              <ul class="computer-guide-options">
+                <For each={result().candidates}>
+                  {(item) => (
+                    <li>
+                      <button
+                        class="gui-v2-button"
+                        type="button"
+                        disabled={!!c.ui.pending}
+                        data-action="computer-guide-candidate"
+                        onClick={() => void show(item.id)}
+                      >
+                        <bdi>{item.label}</bdi>
+                        <small>
+                          {item.role} · {Math.round(item.x / 9.99)}%, {Math.round(item.y / 9.99)}%
+                        </small>
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+            <Show when={result().marked}>
+              <p role="status">{copy.guideMarked}</p>
+              <button
+                class="gui-v2-button"
+                type="button"
+                data-action="computer-guide-clear"
+                disabled={!!c.ui.pending}
+                onClick={() => void clear()}
+              >
+                {copy.guideClear}
+              </button>
+            </Show>
+          </>
+        )}
+      </Show>
+    </details>
+  )
+}
+
 function ComputerPromptDialog(props: { computer: Computer; prompt: ComputerPrompt; answer: (index?: number) => void }) {
   let dialog!: HTMLDialogElement
   onMount(() => dialog.showModal())

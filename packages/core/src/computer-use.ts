@@ -31,6 +31,14 @@ export type ComputerCommand =
   | { type: "start"; sessionID: string; windowID: string; mode: ComputerMode }
   | { type: "mode" | "elevate"; sessionID: string; mode: ComputerMode }
   | { type: "preview" | "pause" | "resume" | "close"; sessionID: string }
+  | { type: "guide-clear"; sessionID: string }
+  | { type: "guide-find"; sessionID: string; name: string }
+  | { type: "guide-show"; sessionID: string; candidate: string }
+export type ComputerGuide = {
+  candidates?: { id: string; label: string; role: string; x: number; y: number }[]
+  partial?: boolean
+  marked?: true
+}
 // Ephemeral, owner-only, bounded PNG. Never include it in ComputerState,
 // history, a model tool result or an approval log.
 export type ComputerPreview = {
@@ -44,6 +52,7 @@ export type ComputerReply = {
   state: ComputerState
   choices?: { id: string; label: string; cap?: ComputerMode }[]
   preview?: ComputerPreview
+  guide?: ComputerGuide
   error?: string
 }
 export type ComputerPrompt = { id: number; message: string; options: string[] }

@@ -142,7 +142,7 @@ export function registerIpcHandlers(deps: Deps) {
     const reply = await computerUse.command(event.sender, command)
     // The active tab can change while a window frame is being sampled.
     if (
-      reply.preview &&
+      (reply.preview || reply.guide) &&
       (event.sender.isDestroyed() || !isWorkbench(event) || !validComputerCommand(command, event.sender.getURL()))
     )
       return { state: { phase: "off" } }
@@ -234,7 +234,11 @@ export function registerIpcHandlers(deps: Deps) {
   }
   ipcMain.handle("weixin-chat:status", (event) => chatWindow(event).status())
   ipcMain.handle("weixin-chat:start", (event, target: WeixinChatTarget) =>
-    chatWindow(event).start({ directory: target.directory, sessionID: target.sessionID, companionID: target.companionID }),
+    chatWindow(event).start({
+      directory: target.directory,
+      sessionID: target.sessionID,
+      companionID: target.companionID,
+    }),
   )
   ipcMain.handle("weixin-chat:pin", (event, id: string, code: string) => chatWindow(event).pin(id, code))
   ipcMain.handle("weixin-chat:stop", (event, id: string) => chatWindow(event).stop(id))

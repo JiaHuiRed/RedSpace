@@ -128,6 +128,69 @@ test("native guide uses only the approved window and sends no input over the pip
   }
 })
 
+test("local Export search resolves duplicates, rechecks the chosen control and clears without a frame or model", async () => {
+  const sessionID = "ses_guide"
+  const identity = observe.slice("observe ".length)
+  const controlPage = [
+    "tree",
+    row,
+    "7/1,,Button," + encode("Export") + ",250,375,1",
+    "7/2,,Button," + encode("Export") + ",800,900,1",
+  ].join("|")
+  const controller = createController(
+    {
+      publish: () => {},
+      ask: async () => {
+        throw Error("unexpected approval")
+      },
+    },
+    (lost, active) =>
+      connectNative(
+        () =>
+          helper(
+            ...setup,
+            ["select " + identity + " " + encode(title), "selected"],
+            [controls, controlPage],
+            [controls, controlPage],
+            ["guide " + identity + " " + bounds + " 800,900", "guide-ready"],
+            ["guide -", "guide-cleared"],
+          ),
+        lost,
+        active,
+      ),
+    async () => {
+      throw Error("the input watcher must not start")
+    },
+  )
+  try {
+    await controller.command({ type: "apps", sessionID })
+    await controller.command({ type: "windows", sessionID, appID: "11" })
+    expect((await controller.command({ type: "start", sessionID, windowID: "123", mode: "plan" })).state.phase).toBe(
+      "active",
+    )
+    expect(
+      (await controller.command({ type: "guide-find", sessionID: "ses_other", name: "Export" })).error,
+    ).toBeDefined()
+    const result = await controller.command({ type: "guide-find", sessionID, name: "Export" })
+    const choices = result.guide?.candidates ?? []
+    expect(choices.map(({ label, x, y }) => [label, x, y])).toEqual([
+      ["Export", 250, 375],
+      ["Export", 800, 900],
+    ])
+    expect(JSON.stringify(choices)).not.toContain("7/2")
+    expect(result.preview).toBeUndefined()
+    expect((await controller.command({ type: "guide-show", sessionID, candidate: choices[1]!.id })).guide?.marked).toBe(
+      true,
+    )
+    expect((await controller.command({ type: "guide-clear", sessionID })).error).toBeUndefined()
+    expect((await controller.command({ type: "guide-show", sessionID, candidate: choices[1]!.id })).error).toBeDefined()
+    await controller.command({ type: "pause", sessionID })
+    expect((await controller.command({ type: "guide-find", sessionID, name: "Export" })).error).toBeDefined()
+  } finally {
+    controller.stop()
+  }
+})
+
 test("desktop session through both JSONL children: scoped preview, numbered invoke, changed frame and revocation", async () => {
   const sessionID = "ses_notes"
   const select = observe.replace("observe ", "select ") + " " + encode(title)

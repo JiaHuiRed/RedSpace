@@ -45,6 +45,12 @@ describe("private computer control", () => {
     expect(localComputerPage("oc://renderer/pet.html")).toBe(false)
     expect(validComputerCommand(apps, url)).toBe(true)
     expect(validComputerCommand({ type: "preview", sessionID }, url)).toBe(true)
+    expect(validComputerCommand({ type: "guide-find", sessionID, name: "Export" }, url)).toBe(true)
+    expect(validComputerCommand({ type: "guide-find", sessionID, name: "Export" }, url.replace("ses_a", "ses_b"))).toBe(
+      false,
+    )
+    expect(validComputerCommand({ type: "guide-show", sessionID, candidate: "nope" }, url)).toBe(false)
+    expect(validComputerCommand({ type: "guide-clear", sessionID }, url.replace("ses_a", "ses_b"))).toBe(true)
     expect(validComputerCommand({ type: "preview", sessionID }, url.replace("ses_a", "ses_b"))).toBe(false)
     expect(validComputerCommand({ type: "preview", sessionID }, url.replace("#code", "#chat"))).toBe(false)
     expect(validComputerCommand(apps, url.replace("ses_a", "ses_b"))).toBe(false)

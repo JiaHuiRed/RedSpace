@@ -598,6 +598,20 @@ export async function connectNative(
         (await request("guide " + target.identity + " " + point.bounds + " " + xy.join(","), signal)) === "guide-ready"
       )
     },
+    async controls(windowID, signal, offset) {
+      if (!Number.isInteger(offset) || offset < 0 || offset >= 384) throw new Error(invalid)
+      const target = marked && selected
+      if (!target || target.choice.id !== windowID) return
+      const response = await request("controls " + target.identity + (offset ? " " + offset : ""), signal)
+      if (response === "none") return
+      const more = response.endsWith("|+")
+      const line = more ? response.slice(0, -2) : response
+      const [, row] = line.split("|", 2)
+      if (!row) return
+      const reported = parseWindow(row)
+      if (reported.identity !== target.identity) throw new Error(unavailable)
+      return { bounds: reported.choice.bounds, elements: parseTree(line, row) ?? [], more }
+    },
     async preview(windowID, signal) {
       const target = selected ?? windows.find((item) => item.choice.id === windowID)
       if (!target || target.choice.id !== windowID) throw new Error(unavailable)

@@ -33,7 +33,8 @@ export function localComputerPage(value: string) {
 export function validComputerCommand(value: ComputerCommand, url: string) {
   if (!value || typeof value.sessionID !== "string" || !/^ses_[a-zA-Z0-9_-]{1,128}$/.test(value.sessionID)) return false
   // The owner can always take control back, including after switching tabs.
-  if (value.type === "pause" || value.type === "close" || value.type === "resume") return true
+  if (value.type === "pause" || value.type === "close" || value.type === "resume" || value.type === "guide-clear")
+    return true
   if (value.type === "start" || value.type === "mode" || value.type === "elevate") {
     if (value.mode !== "plan" && value.mode !== "redmind" && value.mode !== "auto") return false
     // Deliver the owner's role change even if a tab switch overtakes it. A mode
@@ -44,6 +45,9 @@ export function validComputerCommand(value: ComputerCommand, url: string) {
   const valid = (id: string) => typeof id === "string" && id.length > 0 && id.length <= 1024
   if (value.type === "start") return valid(value.windowID)
   if (value.type === "elevate" || value.type === "preview") return true
+  if (value.type === "guide-find")
+    return typeof value.name === "string" && value.name.length > 0 && value.name.length <= 80
+  if (value.type === "guide-show") return typeof value.candidate === "string" && /^[0-9a-f-]{36}$/.test(value.candidate)
   if (value.type === "windows") return valid(value.appID)
   return value.type === "apps"
 }
@@ -187,8 +191,9 @@ export function createComputerControl(deps: {
         if (current.interrupt === id) current.interrupt = undefined
         if (owner === current && reply.state.phase === "off") publish(reply.state)
         if (
-          reply.preview &&
-          (command.type !== "preview" ||
+          (reply.preview || reply.guide) &&
+          ((reply.preview && command.type !== "preview") ||
+            (reply.guide && command.type !== "guide-find" && command.type !== "guide-show") ||
             epoch !== current.epoch ||
             owner !== current ||
             current.interrupt !== undefined ||

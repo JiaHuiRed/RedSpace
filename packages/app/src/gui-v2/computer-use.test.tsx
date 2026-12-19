@@ -493,3 +493,45 @@ for (const [agent, mode] of [
     expect(calls.at(-1)).toEqual({ type: "start", sessionID, windowID: "a", mode })
   })
 }
+
+test("Plan local finder displays duplicate choices, marks the selected control, and clears on session switch", async () => {
+  const plan = { ...active, mode: "plan", requested: "plan" } as const
+  const { calls, setCurrent } = mount(
+    async (cmd) => ({
+      state: plan,
+      ...(cmd.type === "guide-find" && {
+        guide: {
+          candidates: [
+            { id: "first", label: "Export", role: "Button", x: 200, y: 100 },
+            { id: "second", label: "Export", role: "Button", x: 800, y: 900 },
+          ],
+        },
+      }),
+      ...(cmd.type === "guide-show" && { guide: { marked: true as const } }),
+    }),
+    plan,
+    "plan",
+  )
+  await click("manage")
+  const input = document.querySelector<HTMLInputElement>('[data-action="computer-guide-name"]')!
+  expect(input).toBeDefined()
+  input.value = "Export"
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  input.closest("form")!.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }))
+  await tick()
+  const choices = [...document.querySelectorAll<HTMLButtonElement>('[data-action="computer-guide-candidate"]')]
+  expect(choices).toHaveLength(2)
+  expect(choices[1]!.textContent).toContain("80%, 90%")
+  choices[1]!.click()
+  await tick()
+  expect(calls.filter((call) => call.type.startsWith("guide-"))).toEqual([
+    { type: "guide-find", sessionID, name: "Export" },
+    { type: "guide-show", sessionID, candidate: "second" },
+  ])
+  expect(button("guide-clear")).not.toBeNull()
+  setCurrent("ses_other")
+  await tick()
+  expect(calls).toContainEqual({ type: "guide-clear", sessionID })
+  expect(document.querySelector('[data-action="computer-guide-candidate"]')).toBeNull()
+  expect(calls.some((call) => call.type === "preview")).toBe(false)
+})

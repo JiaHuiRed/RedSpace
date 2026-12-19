@@ -14,6 +14,7 @@ import type {
   ComputerCommand,
   ComputerController,
   ComputerHost,
+  ComputerGuide,
   ComputerMode,
   ComputerPreview,
   ComputerReply,
@@ -25,7 +26,7 @@ import { setTimeout as wait } from "node:timers/promises"
 import { randomUUID } from "node:crypto"
 import { MAX_ATTACHMENT_BASE64_BYTES } from "@/session/image-tokens"
 import { completeImageMime, imageDimensions, MAX_SOURCE_PIXELS } from "@/util/media"
-import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver } from "./driver"
+import type { DesktopApp, DesktopWindow, Driver, Frame, OpenDriver, WindowElement } from "./driver"
 import type { watchWindow, WindowWatch } from "./window-watch"
 import { actionDigest, atEdge, verification, visualChange, OperationError } from "./verification"
 import { cleanupFailed } from "./native-wire"
@@ -67,6 +68,9 @@ type Grant = {
   previewAt?: number
   point?: { x: number; y: number; bounds: string; time: number; guide?: true }
   confirming?: boolean
+  guideWork?: AbortController
+  guideClearQueued?: boolean
+  guideChoices?: { bounds: string; time: number; items: Map<string, { item: WindowElement; offset: number }> }
   observation?: Observation
   editGrant?: { turn: string; id: string; name: string }
   observeStreak?: { turn: string; count: number }
@@ -136,6 +140,9 @@ export function createController(
     g.observation = undefined
     g.confirming = false
     g.point = undefined
+    g.guideWork?.abort()
+    g.guideClearQueued = undefined
+    g.guideChoices = undefined
     g.previewAt = undefined
     g.epoch.abort()
   }
@@ -388,6 +395,115 @@ export function createController(
       slot.resolve()
     }
   }
+  async function localGuide(
+    g: Grant,
+    cmd: Extract<ComputerCommand, { type: "guide-find" | "guide-show" }> | { type: "guide-clear" },
+  ): Promise<ComputerReply> {
+    const { driver, target } = g
+    if (cmd.type === "guide-clear") {
+      g.guideChoices = undefined
+      g.guideWork?.abort()
+    }
+    if (state.phase !== "active" || state.mode !== "plan" || !target || !driver?.controls || !driver.guide)
+      return cmd.type === "guide-clear" ? { state } : { state, error: "请先在 Plan 中授权目标窗口" }
+    if (g.busy) {
+      if (cmd.type !== "guide-clear") return { state, error: "请等待当前窗口操作完成" }
+      g.guideClearQueued = true
+      return { state }
+    }
+    const work = (g.guideWork = new AbortController())
+    const signal = AbortSignal.any([g.epoch.signal, work.signal])
+    g.busy = true
+    try {
+      if (g.previewing) await g.previewing
+      current(g, signal)
+      if (cmd.type !== "guide-clear") g.lastUsed = now()
+      if (cmd.type === "guide-clear" || cmd.type === "guide-find") {
+        if (cmd.type === "guide-clear" || g.point?.guide) {
+          g.point = undefined
+          await driver.guide(target.id, undefined, signal)
+          current(g, signal)
+        }
+        g.guideChoices = undefined
+      }
+      if (cmd.type === "guide-clear") return { state }
+      if (cmd.type === "guide-show") {
+        const choices = g.guideChoices
+        const choice = choices?.items.get(cmd.candidate)
+        if (!choices || !choice || now() < choices.time || now() - choices.time >= 30_000)
+          return { state, error: "查找结果已过期，请重新查找" }
+        const page = await driver.controls(target.id, signal, choice.offset)
+        current(g, signal)
+        const live = page?.elements.find(
+          (item) =>
+            item.id === choice.item.id &&
+            item.role === choice.item.role &&
+            item.name === choice.item.name &&
+            item.enabled,
+        )
+        if (!page || !live || geometry(page.bounds, true) !== geometry(choices.bounds, true))
+          return { state, error: "目标控件或窗口已变化，请重新查找" }
+        if (!(await driver.guide(target.id, { x: live.x, y: live.y, bounds: page.bounds }, signal)))
+          return { state, error: "目标窗口暂时无法显示指引" }
+        current(g, signal)
+        g.point = { guide: true, x: live.x / 999, y: live.y / 999, bounds: page.bounds, time: now() }
+        return { state, guide: { marked: true } }
+      }
+      if (typeof cmd.name !== "string" || cmd.name.length > 80) return { state, error: "请输入短控件名称" }
+      let name: string
+      try {
+        name = controlQuery({ find: cmd.name })!
+      } catch {
+        return { state, error: "请输入短控件名称" }
+      }
+      const candidates: NonNullable<ComputerGuide["candidates"]> = []
+      const items = new Map<string, { item: WindowElement; offset: number }>()
+      let bounds: string | undefined
+      let partial = false
+      let offset = 0
+      // Bounded read-only UIA traversal. No frame/pixel, model, or observation ID.
+      for (let pageIndex = 0; pageIndex < 4; pageIndex++) {
+        const page = await driver.controls(target.id, signal, offset)
+        current(g, signal)
+        if (!page) {
+          partial = true
+          break
+        }
+        if (bounds && geometry(bounds, true) !== geometry(page.bounds, true))
+          return { state, error: "窗口已变化，请重新查找" }
+        bounds ??= page.bounds
+        partial = page.more
+        for (const item of page.elements) {
+          const label = item.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim()
+          if (!item.enabled || !label.normalize("NFKC").toLowerCase().includes(name)) continue
+          if (candidates.length === 12) {
+            partial = true
+            break
+          }
+          const id = randomUUID()
+          items.set(id, { item, offset })
+          candidates.push({ id, label: Array.from(label).slice(0, 80).join(""), role: item.role, x: item.x, y: item.y })
+        }
+        offset += page.elements.length
+        if (!page.more || !page.elements.length || offset >= 384 || candidates.length >= 12) break
+      }
+      if (bounds && items.size) g.guideChoices = { bounds, items, time: now() }
+      return { state, guide: { candidates, partial } }
+    } catch {
+      return signal.aborted ? { state } : { state, error: "暂时无法读取本机控件，请重试" }
+    } finally {
+      g.busy = false
+      if (g.guideWork === work) g.guideWork = undefined
+      settleGuideClear(g)
+    }
+  }
+
+  function settleGuideClear(g: Grant) {
+    if (!g.guideClearQueued || grant !== g || state.phase !== "active" || state.mode !== "plan") return
+    g.guideClearQueued = undefined
+    void localGuide(g, { type: "guide-clear" })
+  }
+
   async function command(cmd: ComputerCommand): Promise<ComputerReply> {
     checkTime()
     if (stopped || !cmd.sessionID) return { state, error: "桌面控制已停用" }
@@ -415,6 +531,8 @@ export function createController(
     }
     if (!grant || grant.sessionID !== cmd.sessionID) return { state, error: "请在授权会话中操作" }
     if (cmd.type === "preview") return preview(grant)
+    if (cmd.type === "guide-find" || cmd.type === "guide-show" || cmd.type === "guide-clear")
+      return localGuide(grant, cmd)
     if (cmd.type === "close") close()
     else if (cmd.type === "pause") {
       if (state.phase === "paused" && grant.busy) revoke(grant)
@@ -869,6 +987,7 @@ export function createController(
           if (record.dispatch === "not_sent") g.point = undefined
           g.dispatching = false
           g.busy = false
+          settleGuideClear(g)
           if (grant === g && g.attempts >= INPUT_LIMIT) close("已达到 50 次操作上限，请重新授权")
         }
       },
