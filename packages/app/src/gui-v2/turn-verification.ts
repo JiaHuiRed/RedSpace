@@ -1,3 +1,4 @@
+import { singleCommand } from "@redcode-ai/core/composer-suggestion-policy"
 import type { AssistantMessage, Part, ToolPart } from "@redcode-ai/sdk/v2/client"
 import { deliverablePreviewTarget } from "./deliverable-preview-target"
 
@@ -86,7 +87,7 @@ function shellCheck(part: ToolPart, state: Finished, directory: string): TurnChe
   const workdir = typeof state.input.workdir === "string" ? state.input.workdir : undefined
   // Compound shell recipes can change directories or mix multiple runners. Do not
   // attach their report to a guessed runner or offer an inexact rerun.
-  if (/[;&|\r\n]/.test(command)) return
+  if (!singleCommand(command)) return
   const testScript = /^(?:bun|npm|pnpm|yarn)(?:\.exe)?\s+run\s+test(?:[:\s]|$)/i.test(command)
   const bun = /^bun(?:\.exe)?\s+test(?:\s|$)/i.test(command) || (testScript && /^bun test v\d/m.test(output))
   const playwright = PLAYWRIGHT_START.test(command) ||

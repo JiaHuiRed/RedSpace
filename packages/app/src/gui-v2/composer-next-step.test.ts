@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
+import { deferSuggestion, sameSuggestionProvider } from "@redcode-ai/core/composer-suggestion-policy"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { createComposerNextStep, setSuggestionMode, suggestionMode, type Intent, type Turn } from "./composer-next-step"
+import { createComposerNextStep, failureSuggestion, setSuggestionMode, suggestionMode, type Intent, type Turn } from "./composer-next-step"
 
 test("a canceled optional model request stays invisible and is not retried when the draft clears", async () => {
   const pending = Promise.withResolvers<Intent>()
@@ -47,4 +48,35 @@ test("global settings readback is immediately visible to the next composer attem
   expect(await suggestionMode(client)).toBe("model")
   setSuggestionMode(client, "off")
   expect(await suggestionMode(client)).toBe("off")
+})
+
+test("a pass clears only its own target and multiple failures do not single out the last one", () => {
+  const run = (path: string, pass = false) => ({
+    id: path, messageID: "m", runner: "bun" as const, command: "bun test " + path,
+    status: pass ? "passed" as const : "failed" as const,
+    counts: { failed: pass ? 0 : 1 },
+    failures: pass ? [] : [{ name: "example", path }],
+  })
+  const a = run("A.test.ts")
+  const b = run("B.test.ts")
+  expect(failureSuggestion([a, b])).toBeDefined()
+  expect(failureSuggestion([a, b])).not.toContain("B.test.ts")
+  expect(failureSuggestion([a, b, run("B.test.ts", true)])).toContain("A.test.ts")
+  expect(failureSuggestion([a, run("A.test.ts", true)])).toBeUndefined()
+  expect(failureSuggestion([a, { ...b, partial: true }])).toBeUndefined()
+})
+
+test("unavailable preferences cannot re-enable suggestions", async () => {
+  const client = { global: { config: { get: () => Promise.reject(new Error("offline")) } } } as unknown as OpencodeClient
+  expect(await suggestionMode(client)).toBe("off")
+})
+
+test("project-specific routes and explicit pause requests cannot trigger optional suggestions", () => {
+  const global = { provider: { app: { options: { baseURL: "https://example.invalid" } } } }
+  expect(sameSuggestionProvider("app", global, global)).toBe(true)
+  expect(sameSuggestionProvider("app", global, {})).toBe(false)
+  expect(sameSuggestionProvider("app", { ...global, plugin: ["local"] }, global)).toBe(false)
+  expect(deferSuggestion("只做审查，不要改代码，也别跑测试")).toBe(true)
+  expect(deferSuggestion("Please only review. Do not run tests.")).toBe(true)
+  expect(deferSuggestion("修复并验证")).toBe(false)
 })

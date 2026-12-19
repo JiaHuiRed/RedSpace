@@ -13,6 +13,7 @@ const copy = {
   zh: {
     accept: "按 Tab 填入草稿",
     rerun: (file: string) => `只重跑刚才失败的测试（${file}）。`,
+    retryFailed: "重跑本轮仍未通过的测试。",
     verify: "先补做一项能确认本轮结果的定向验证。",
     summarize: "列一下这轮已经确认的结果和仍未确认的地方。",
     clarify: "先问我一个会影响下一步的问题。",
@@ -20,6 +21,7 @@ const copy = {
   en: {
     accept: "Press Tab to put this suggestion in the draft",
     rerun: (file: string) => `Rerun only the test that just failed (${file}).`,
+    retryFailed: "Rerun the tests that are still failing in this turn.",
     verify: "Run one focused check to verify the result of this turn.",
     summarize: "List what this turn confirmed and what remains unverified.",
     clarify: "Ask me one question that would change the next step.",
@@ -28,14 +30,22 @@ const copy = {
 export const acceptHint = copy.accept
 
 export function failureSuggestion(checks: readonly TurnCheck[]) {
-  const last = checks.at(-1)
+  // A later green result clears only that same runner, command and working directory.
+  const latest = new Map<string, TurnCheck>()
+  for (const check of checks) {
+    if (check.runner === "webqa" || !check.command || check.command.length >= 500 || (check.workdir?.length ?? 0) >= 500)
+      return
+    latest.set(JSON.stringify([check.runner, check.workdir ?? ".", check.command]), check)
+  }
+  const runs = [...latest.values()]
+  if (runs.some((check) => check.partial || check.status === "unknown")) return
+  const failed = runs.filter((check) => check.status === "failed")
+  if (failed.length > 1) return copy.retryFailed
+  const last = failed[0]
   const failure = last?.failures[0]
   const file = failure?.path
   if (
     !last ||
-    last.runner === "webqa" ||
-    last.partial ||
-    last.status !== "failed" ||
     last.counts.failed !== 1 ||
     last.failures.length !== 1 ||
     !file ||
@@ -60,7 +70,7 @@ export function suggestionMode(client: OpencodeClient): Promise<Mode> {
       const { data } = await client.global.config.get({ throwOnError: true })
       return data.composer_suggestions?.mode ?? "rules"
     })
-    .catch(() => "rules" as const)
+    .catch(() => "off" as const)
   preferences.set(client, { until: Date.now() + TTL, request })
   return request
 }

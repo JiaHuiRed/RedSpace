@@ -2,6 +2,9 @@ import { generateText } from "ai"
 import { Cause, Effect, Schema } from "effect"
 import {
   canSuggestWith,
+  deferSuggestion,
+  sameSuggestionProvider,
+  singleCommand,
   MAX_SUGGESTION_INPUT_TOKENS,
   MAX_SUGGESTION_OUTPUT_TOKENS,
   suggestionEffort,
@@ -39,7 +42,12 @@ function visible(row: MessageV2.WithParts, redact: (text: string) => string) {
     if (text.length + part.text.length > 128 * 1024) return ""
     text += part.text
   }
-  return truncate(redact(text).trim(), 320)
+  if (row.info.role === "user" && deferSuggestion(text)) return ""
+  const clean = redact(text).trim()
+  if (row.info.role !== "assistant" || Buffer.byteLength(clean) <= 320) return truncate(clean, 320)
+  // Keep the final verdict in a long answer. Do not split a UTF-8 code point.
+  const tail = Buffer.from(clean).subarray(-157).toString("utf8").replace(/^\uFFFD+/, "")
+  return truncate(clean, 160) + "…" + tail
 }
 
 export const make = Effect.gen(function* () {
@@ -98,7 +106,8 @@ export const make = Effect.gen(function* () {
                 (part.tool === "shell" || part.tool === "bash") &&
                 typeof part.state.metadata.exit === "number" &&
                 typeof part.state.input.command === "string" &&
-                /^(?:bun test|bun x playwright test)\b/.test(part.state.input.command)
+                singleCommand(part.state.input.command) &&
+                /^(?:bun test|bun x playwright test)(?:\s|$)/.test(part.state.input.command.trim())
               )
                 return [part.state.metadata.exit === 0 ? "test command passed" : "test command failed"]
               return []
@@ -139,12 +148,7 @@ export const make = Effect.gen(function* () {
       const selection = Provider.parseModel(settings.model)
       const cfg = yield* config.get()
       // Project settings may opt out, but cannot opt in or redirect the configured provider.
-      if (
-        cfg.composer_suggestions?.mode === "off" ||
-        JSON.stringify(cfg.provider?.[selection.providerID]) !==
-          JSON.stringify(global.provider?.[selection.providerID]) ||
-        JSON.stringify(cfg.plugin ?? []) !== JSON.stringify(global.plugin ?? [])
-      )
+      if (cfg.composer_suggestions?.mode === "off" || !sameSuggestionProvider(selection.providerID, cfg, global))
         return {}
       const model = yield* providers.getModel(selection.providerID, selection.modelID)
       if (!canSuggestWith(model)) return {}
@@ -163,7 +167,6 @@ export const make = Effect.gen(function* () {
       if (
         !request ||
         !result ||
-        /先让我看|看完再说|先别(?:做|动|改)|不要继续|\bhold off\b|\bwait for my\b/i.test(request) ||
         Buffer.byteLength(SYSTEM + source) + 96 > MAX_SUGGESTION_INPUT_TOKENS ||
         signal?.aborted
       )

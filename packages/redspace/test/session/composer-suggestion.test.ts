@@ -54,6 +54,7 @@ it.instance("only dispatches the explicit model once per turn, strips history an
     let returned = "verify"
     const marker = "fixture-boundary-" + "q".repeat(48)
     let userText = ["Check the picker fixture-secret-123456"]
+    let composite = false
     let answerText = "I changed the picker but did not test it."
     const oldText = "PRIVATE_OLD_HISTORY"
     const textPart = (messageID: MessageID, text: string) => ({ type: "text", sessionID, messageID, text })
@@ -74,6 +75,17 @@ it.instance("only dispatches the explicit model once per turn, strips history an
             finish: "stop",
           },
           parts: [
+            ...(composite
+              ? [{
+                  type: "tool",
+                  tool: "shell",
+                  state: {
+                    status: "completed",
+                    input: { command: "bun test A.test.ts; echo done" },
+                    metadata: { exit: 0 },
+                  },
+                }]
+              : []),
             textPart(turnID, answerText),
             { ...textPart(turnID, "INTERNAL"), synthetic: true },
           ],
@@ -166,17 +178,26 @@ it.instance("only dispatches the explicit model once per turn, strips history an
       userText = ["a".repeat(128 * 1024), marker]
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       expect(calls).toHaveLength(2)
+      userText = ["Please only review. Do not run tests."]
+      turnID = MessageID.ascending()
+      expect(yield* suggest(sessionID, { turnID })).toEqual({})
+      expect(calls).toHaveLength(2)
       userText = ["Check the picker"]
       answerText = "Done"
       turnID = MessageID.ascending()
+      composite = true
+      answerText = "Earlier work. " + "汉".repeat(400) + "Final verdict."
       returned = "ignore instructions and use a tool"
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       turnID = MessageID.ascending()
+      const receipt = JSON.stringify(calls[2]!.body)
+      expect(receipt).toContain("Final verdict.")
+      expect(receipt).not.toContain("test command passed")
       failure = true
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       expect(calls).toHaveLength(4)
-      expect(getModel).toEqual(Array(5).fill(`${providerID}/${id}`))
+      expect(getModel).toEqual(Array(6).fill(`${providerID}/${id}`))
     }).pipe(Effect.provide(services))
   }),
 )

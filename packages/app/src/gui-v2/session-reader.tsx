@@ -114,6 +114,7 @@ import {
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
 import { sessionStarters } from "./session-starters"
+import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
 import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
@@ -2451,7 +2452,7 @@ export function SessionReader(props: SessionReaderProps) {
     const last = turn?.assistants.at(-1)
     if (!turn?.complete || turn.finish !== "stop" || !last?.time.completed ||
       last.error || last.summary || last.id !== feed.rows.at(-1)?.info.id ||
-      /先让我看|看完再说|先别(?:做|动|改)|不要继续|\bhold off\b|\bwait for my\b/i.test(turn.text) ||
+      deferSuggestion(turn.text) ||
       turn.assistants.some((row) => (feedParts().get(row.id) ?? []).some(
         (part) => part.type === "tool" && part.state.input.background === true,
       ))) return null

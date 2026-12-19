@@ -1,4 +1,4 @@
-import { canSuggestWith, suggestionEffort } from "@redcode-ai/core/composer-suggestion-policy"
+import { canSuggestWith, sameSuggestionProvider, suggestionEffort } from "@redcode-ai/core/composer-suggestion-policy"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
 import type { PickerModelKey } from "@/utils/model-picker"
@@ -14,13 +14,20 @@ export async function readModelCatalog(
   signal?: AbortSignal,
   purpose?: "composer-suggestion",
 ) {
-  const [{ data }, visibility] = await Promise.all([
+  const [{ data }, visibility, configs] = await Promise.all([
     client.config.providers({ directory }, { throwOnError: true, signal }),
     readModelVisibility(),
+    purpose === "composer-suggestion"
+      ? Promise.all([
+          client.config.get({ directory }, { throwOnError: true, signal }),
+          client.global.config.get({ throwOnError: true, signal }),
+        ])
+      : undefined,
   ])
   const providers: PickerProvider[] = []
   const models: CatalogModel[] = []
   for (const provider of data.providers) {
+    if (configs && !sameSuggestionProvider(provider.id, configs[0].data, configs[1].data)) continue
     const start = models.length
     for (const model of Object.values(provider.models)) {
       if (modelHidden(visibility, provider.id, model.id)) continue
