@@ -33,6 +33,7 @@ const workspaceSymbolQueries: string[] = []
 const lsp = Layer.succeed(
   LSP.Service,
   LSP.Service.of({
+    runtimeStats: Effect.succeed({ connected: 0, starting: 0, broken: 0 }),
     init: () => Effect.void,
     status: () => Effect.succeed([]),
     hasClients: () => Effect.succeed(true),

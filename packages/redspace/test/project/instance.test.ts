@@ -105,6 +105,7 @@ describe("InstanceStore", () => {
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
       const store = yield* InstanceStore.Service
+      expect(yield* store.runtimeStats).toEqual({ registered: 0 })
       const started = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
       let initialized = 0
@@ -127,12 +128,16 @@ describe("InstanceStore", () => {
       )
       const second = yield* store.load({ directory: dir }).pipe(Effect.forkScoped)
 
+      expect(yield* store.runtimeStats).toEqual({ registered: 1 })
       expect(initialized).toBe(1)
       yield* Deferred.succeed(release, undefined)
 
       const [firstCtx, secondCtx] = yield* Effect.all([Fiber.join(first), Fiber.join(second)])
       expect(secondCtx).toBe(firstCtx)
       expect(initialized).toBe(1)
+      expect(yield* store.runtimeStats).toEqual({ registered: 1 })
+      yield* store.dispose(firstCtx)
+      expect(yield* store.runtimeStats).toEqual({ registered: 0 })
     }),
   )
 

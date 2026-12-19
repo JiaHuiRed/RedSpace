@@ -29,6 +29,7 @@ describe("LSP service lifecycle", () => {
         (dir) =>
           Effect.gen(function* () {
             const lsp = yield* LSP.Service
+            expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
             const file = path.join(dir, "test.ts")
             yield* Effect.promise(() => Bun.write(file, "export const x = 1"))
             const child = spawn(
@@ -54,14 +55,17 @@ describe("LSP service lifecycle", () => {
             if (phase === "ready") {
               yield* awaitWithTimeout(Fiber.join(requests), "server never initialized", "5 seconds")
               expect(yield* lsp.status()).toHaveLength(1)
+              expect(yield* lsp.runtimeStats).toMatchObject({ connected: 1, starting: 0 })
             } else {
               yield* awaitWithTimeout(
                 Effect.promise(() => started.promise),
                 `never reached ${phase}`,
                 "5 seconds",
               )
+              expect(yield* lsp.runtimeStats).toMatchObject({ connected: 0, starting: 1 })
             }
             yield* Effect.promise(() => disposeInstance(dir))
+            expect(yield* lsp.runtimeStats).toEqual({ connected: 0, starting: 0, broken: 0 })
             release.resolve()
             yield* awaitWithTimeout(
               Effect.promise(() => child.exited),
@@ -74,6 +78,21 @@ describe("LSP service lifecycle", () => {
       ),
     )
   }
+
+  it.live("runtimeStats observes broken servers without retrying the launch", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const lsp = yield* LSP.Service
+          yield* lsp.touchFile(path.join(dir, "broken.ts"))
+          const stats = yield* lsp.runtimeStats
+          expect(stats.broken).toBeGreaterThan(0)
+          expect(yield* lsp.runtimeStats).toEqual(stats)
+          expect(spawnSpy).toHaveBeenCalledTimes(1)
+        }),
+      { config: { lsp: true } },
+    ),
+  )
 
   it.live("init() completes without error", () => provideTmpdirInstance(() => LSP.Service.use((lsp) => lsp.init())))
 

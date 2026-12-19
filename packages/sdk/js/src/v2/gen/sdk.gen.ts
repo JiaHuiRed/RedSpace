@@ -115,6 +115,8 @@ import type {
   GlobalReminderCreateResponses,
   GlobalReminderListErrors,
   GlobalReminderListResponses,
+  GlobalRuntimeStatsErrors,
+  GlobalRuntimeStatsResponses,
   GlobalSessionActivityErrors,
   GlobalSessionActivityResponses,
   GlobalUpgradeErrors,
@@ -809,6 +811,18 @@ export class Global extends HeyApiClient {
       GlobalSessionActivityErrors,
       ThrowOnError
     >({ url: "/global/session-activity", ...options })
+  }
+
+  /**
+   * Get runtime statistics
+   *
+   * Read server process memory and resource counts without starting directory instances.
+   */
+  public runtimeStats<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalRuntimeStatsResponses, GlobalRuntimeStatsErrors, ThrowOnError>({
+      url: "/global/runtime-stats",
+      ...options,
+    })
   }
 
   /**

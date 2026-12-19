@@ -74,6 +74,7 @@ void Log.init({ print: false })
 const mcp = Layer.succeed(
   MCP.Service,
   MCP.Service.of({
+    runtimeStats: Effect.succeed({ local: 0, remote: 0, connecting: 0, deferred: 0, failed: 0, disabled: 0 }),
     status: () => Effect.succeed({}),
     clients: () => Effect.succeed({}),
     tools: () => Effect.succeed({}),
@@ -99,6 +100,7 @@ const mcp = Layer.succeed(
 const lsp = Layer.succeed(
   LSP.Service,
   LSP.Service.of({
+    runtimeStats: Effect.succeed({ connected: 0, starting: 0, broken: 0 }),
     init: () => Effect.void,
     status: () => Effect.succeed([]),
     hasClients: () => Effect.succeed(false),

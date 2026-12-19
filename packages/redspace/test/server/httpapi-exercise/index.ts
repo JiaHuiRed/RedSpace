@@ -176,6 +176,19 @@ const scenarios: Scenario[] = [
       array(body.questions)
     }),
   http.protected
+    .get("/global/runtime-stats", "global.runtimeStats")
+    .global()
+    .json(200, (body) => {
+      object(body)
+      object(body.server)
+      object(body.instances)
+      object(body.recorder)
+      check(typeof body.server.rssBytes === "number", "server memory should be measured in bytes")
+      check(typeof body.instances.registered === "number", "expected a registered instance count")
+      boolean(body.recorder.configFailed)
+      check(!("configError" in body.recorder), "recorder configuration details should remain private")
+    }),
+  http.protected
     .get("/global/event", "global.event")
     .global()
     .stream()

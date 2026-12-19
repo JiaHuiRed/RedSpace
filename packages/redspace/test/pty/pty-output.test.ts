@@ -67,6 +67,10 @@ describe("pty output snapshot", () => {
       if (!isOk(after)) return yield* Effect.die("expected output")
       expect(after.endCursor).toBe(stable.endCursor)
       expect(after.output).toBe(stable.output)
+      const subscriber = yield* pty.connect(created.id, { readyState: 1, send() {}, close() {} })
+      expect(yield* pty.runtimeStats).toEqual({ running: 1, exited: 0, subscribers: 1, bufferChars: after.output.length })
+      subscriber?.onClose()
+      expect((yield* pty.runtimeStats).subscribers).toBe(0)
       const info = yield* pty.get(created.id)
       expect(info?.status).toBe("running")
       expect((yield* pty.list()).some((item) => item.id === created.id)).toBe(true)
@@ -158,6 +162,7 @@ describe("pty output snapshot", () => {
         "large PTY output was not retained as a truncated tail",
       )
       expect(result.output.length).toBe(32_000)
+      expect(yield* pty.runtimeStats).toEqual({ running: 0, exited: 1, subscribers: 0, bufferChars: 32_000 })
       expect(result.endCursor - result.startCursor).toBe(result.output.length)
       expect(result.output).toContain("0123456789ABCDEF")
       expect((yield* pty.get(created.id))?.status).toBe("exited")
@@ -194,6 +199,10 @@ describe("pty output snapshot", () => {
   it.instance("reports unknown and orphaned terminals explicitly", () =>
     Effect.gen(function* () {
       const instance = yield* TestInstance
+      const pty = yield* Pty.Service
+      const empty = { running: 0, exited: 0, subscribers: 0, bufferChars: 0 }
+      // Sampling before the snapshot is written must not initialize an empty directory state.
+      expect(yield* pty.runtimeStats).toEqual(empty)
       yield* BackgroundStore.write(
         store,
         instance.directory,
@@ -209,9 +218,9 @@ describe("pty output snapshot", () => {
         ],
         "pty",
       )
-      const pty = yield* Pty.Service
       const orphanID = PtyID.ascending("pty_output_orphan")
       expect((yield* pty.get(orphanID))?.status).toBe("orphaned")
+      expect(yield* pty.runtimeStats).toEqual(empty)
       expect((yield* pty.output(orphanID)).type).toBe("orphaned")
       expect((yield* pty.output(PtyID.ascending("pty_missing"))).type).toBe("not_found")
     }),

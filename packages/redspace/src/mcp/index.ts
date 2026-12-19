@@ -37,7 +37,7 @@ import { Bus } from "@/bus"
 import { TuiEvent } from "@/cli/cmd/tui/event"
 import open from "open"
 import os from "os"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Context, Schema, Stream } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Context, Schema, ScopedCache, Stream } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -713,6 +713,14 @@ interface State {
 }
 
 export interface Interface {
+  readonly runtimeStats: Effect.Effect<{
+    local: number
+    remote: number
+    connecting: number
+    deferred: number
+    failed: number
+    disabled: number
+  }>
   readonly status: () => Effect.Effect<Record<string, Status>>
   readonly clients: () => Effect.Effect<Record<string, MCPClient>>
   readonly tools: () => Effect.Effect<Record<string, Tool>>
@@ -1363,6 +1371,29 @@ export const layer = Layer.effect(
       return s.status[name]
     })
 
+    // Inspect the existing clients directly. A status() lookup can start every configured server.
+    const runtimeStats = Effect.gen(function* () {
+      const stats = { local: 0, remote: 0, connecting: 0, deferred: 0, failed: 0, disabled: 0 }
+      for (const s of yield* ScopedCache.values(state.cache)) {
+        if (s.disposed) continue
+        stats.connecting += s.creating.size
+        for (const [name, { status }] of Object.entries(s.status)) {
+          if (status === "connected") {
+            const transport = s.clients[name]?.transport
+            if (!transport) continue
+            if (transport instanceof StdioClientTransport || transport instanceof WindowsJobStdioClientTransport) {
+              stats.local++
+            } else {
+              stats.remote++
+            }
+          } else if (!s.creating.has(name) && (status === "deferred" || status === "failed" || status === "disabled")) {
+            stats[status]++
+          }
+        }
+      }
+      return stats
+    })
+
     const status = Effect.fn("MCP.status")(function* () {
       const s = yield* InstanceState.get(state)
 
@@ -1964,6 +1995,7 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      runtimeStats,
       status,
       clients,
       tools,
