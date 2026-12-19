@@ -195,6 +195,7 @@ describe("long Bun output", () => {
         ["bun test", message, null],
         ["bun test", message, 0],
         ["bun test", message.replace("100 pass", "99 pass"), 1],
+        ["bun test", message.replace("Ran 101", "Ran 100"), 1],
         ["bun test", message.split("Ran 101")[0], 1],
         ["bun test", message.replace("Expected: 2", "X".repeat(700)), 1],
       ] as const) {

@@ -49,7 +49,8 @@ export function bunTest(command: string, budget: number) {
     const failures = Number(counts[1][1])
     if (Number(counts[0][1]) !== passes || exit !== (failures ? 1 : 0)) return
     const footer = kept.trimEnd().split("\n").at(-1) ?? ""
-    if (!/^Ran \d+ tests? across \d+ files?\./.test(footer)) return
+    const ran = /^Ran (\d+) tests? across \d+ files?\./.exec(footer)
+    if (!ran || Number(ran[1]) !== passes + failures) return
     // Long reports repeat failure names below a separate header. Never discard a distinct failure.
     const parts = kept.split(/^(\d+) tests? failed:$/m)
     const failed = (text: string) => text.match(/^\(fail\) .+$/gm) ?? []
