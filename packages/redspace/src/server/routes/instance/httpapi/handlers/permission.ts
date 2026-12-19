@@ -1,5 +1,7 @@
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
+import { SessionID } from "@/session/schema"
+import { ServerAuth } from "@/server/auth"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { InstanceHttpApi } from "../api"
@@ -36,6 +38,23 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
       return true
     })
 
-    return handlers.handle("list", list).handle("reply", reply)
+    const auth = yield* ServerAuth.Config
+    const mobilePending = Effect.fn("PermissionHttpApi.mobilePending")(function* (ctx: {
+      query: { sessionID: SessionID }
+    }) {
+      if (!ServerAuth.required(auth) || !svc.mobilePending) return []
+      return yield* svc.mobilePending(ctx.query.sessionID)
+    })
+    const mobileReply = Effect.fn("PermissionHttpApi.mobileReply")(function* (ctx: {
+      payload: typeof Permission.MobileReply.Type
+    }) {
+      if (!ServerAuth.required(auth) || !svc.mobileReply) return false
+      return yield* svc.mobileReply(ctx.payload)
+    })
+    return handlers
+      .handle("list", list)
+      .handle("reply", reply)
+      .handle("mobilePending", mobilePending)
+      .handle("mobileReply", mobileReply)
   }),
 )

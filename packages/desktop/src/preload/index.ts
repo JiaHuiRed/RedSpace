@@ -210,6 +210,8 @@ const api: ElectronAPI = {
   refreshMobileGatewayPairingCode: () => ipcRenderer.invoke("refresh-mobile-gateway-pairing-code"),
   stopMobileGateway: () => ipcRenderer.invoke("stop-mobile-gateway"),
   revokeMobileGatewayDevice: (id) => ipcRenderer.invoke("revoke-mobile-gateway-device", id),
+  delegateMobileGatewayApproval: (id, session) => ipcRenderer.invoke("delegate-mobile-gateway-approval", id, session),
+  stopMobileGatewayApproval: () => ipcRenderer.invoke("stop-mobile-gateway-approval"),
 }
 
 contextBridge.exposeInMainWorld("api", api)

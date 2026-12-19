@@ -45,11 +45,12 @@ export type MobileGatewayStatus = {
   running: boolean
   info: MobileGatewayStartInfo | null
   devices: MobileGatewayDevice[]
+  approval?: { deviceID: string; sessionID: string; expiresAt: number }
 }
 
 export type MobileGatewayBridge = Required<Pick<Platform,
   "getMobileGatewayStatus" | "startMobileGateway" | "refreshMobileGatewayPairingCode" |
-  "stopMobileGateway" | "revokeMobileGatewayDevice"
+  "stopMobileGateway" | "revokeMobileGatewayDevice" | "delegateMobileGatewayApproval" | "stopMobileGatewayApproval"
 >>
 
 export type LogDirectories = {
@@ -180,6 +181,8 @@ export type Platform = {
   refreshMobileGatewayPairingCode?(): Promise<MobileGatewayStartInfo>
   stopMobileGateway?(): Promise<void>
   revokeMobileGatewayDevice?(id: string): Promise<boolean>
+  delegateMobileGatewayApproval?(id: string, session: string): Promise<boolean>
+  stopMobileGatewayApproval?(): Promise<void>
 }
 
 export const { use: usePlatform, provider: PlatformProvider } = createSimpleContext({

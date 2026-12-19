@@ -6,6 +6,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { LSP } from "@/lsp/lsp"
 import DESCRIPTION from "./read.md" with { type: "text" }
 import { InstanceState } from "@/effect/instance-state"
+import { markMobileRead, readMobileSnippet, type MobileReadIntent } from "@/permission/mobile-read"
 import { assertExternalDirectoryEffect } from "./external-directory"
 import { Instruction } from "../session/instruction"
 import { isPdfAttachment, sniffAttachmentMime } from "@/util/media"
@@ -445,12 +446,36 @@ export const ReadTool = Tool.define(
         kind: stat?.type === "Directory" ? "directory" : "file",
       })
 
-      yield* ctx.ask({
-        permission: "read",
-        patterns: [path.relative(instance.worktree, filepath)],
-        always: ["*"],
-        metadata: {},
-      })
+      const mobile: MobileReadIntent | undefined =
+        stat?.type === "File"
+          ? { directory: instance.directory, file: filepath, offset: params.offset || 1, limit: params.limit }
+          : undefined
+      yield* ctx.ask(
+        markMobileRead(
+          {
+            permission: "read",
+            patterns: [path.relative(instance.worktree, filepath)],
+            always: ["*"],
+            metadata: {},
+          },
+          mobile,
+        ),
+      )
+      if (mobile?.approved) {
+        ctx.abort.throwIfAborted()
+        const approved = mobile.approved
+        const snippet = yield* Effect.tryPromise(() => readMobileSnippet(approved))
+        return {
+          title,
+          output:
+            "Read-only mobile-approved source excerpt: " +
+            approved.relative +
+            "\n<content>\n" +
+            snippet +
+            "\n</content>",
+          metadata: { preview: snippet, truncated: true, loaded: [] as string[] },
+        }
+      }
 
       if (!stat) return yield* miss(filepath)
 
@@ -629,8 +654,10 @@ export const ReadTool = Tool.define(
       description: DESCRIPTION,
       parameters: Parameters,
       jsonSchema: ReadJsonSchema,
-      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context): Effect.Effect<Tool.ExecuteResult<ReadMetadata>> =>
-        run(params, ctx).pipe(Effect.orDie),
+      execute: (
+        params: Schema.Schema.Type<typeof Parameters>,
+        ctx: Tool.Context,
+      ): Effect.Effect<Tool.ExecuteResult<ReadMetadata>> => run(params, ctx).pipe(Effect.orDie),
     }
   }),
 )

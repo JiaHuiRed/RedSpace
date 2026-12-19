@@ -4,7 +4,16 @@ import { ConfigPermission } from "@/config/permission"
 import { InstanceState } from "@/effect/instance-state"
 import { ProjectID } from "@/project/schema"
 import { MessageID, SessionID } from "@/session/schema"
-import { PermissionTable } from "@/session/session.sql"
+import { PermissionTable, SessionTable } from "@/session/session.sql"
+import { randomUUID } from "node:crypto"
+import {
+  mobileRead,
+  mobileReadMatches,
+  mobileApprovalPolicyEpoch,
+  prepareMobileRead,
+  type MobileReadIntent,
+  type MobileRead,
+} from "./mobile-read"
 import { Database } from "@/storage/db"
 import { eq } from "drizzle-orm"
 import * as Log from "@redcode-ai/core/util/log"
@@ -135,7 +144,24 @@ export const ReplyInput = Schema.Struct({
 }).annotate({ identifier: "PermissionReplyInput" })
 export type ReplyInput = Schema.Schema.Type<typeof ReplyInput>
 
+export const MobileCard = Schema.Struct({
+  requestID: PermissionID,
+  ticket: Schema.String,
+  path: Schema.String,
+  line: Schema.Number,
+  lines: Schema.Number,
+  expiresAt: Schema.Number,
+})
+export const MobileReply = Schema.Struct({
+  requestID: PermissionID,
+  sessionID: SessionID,
+  ticket: Schema.String,
+  expiresAt: Schema.Number,
+  decision: Schema.Literals(["once", "reject"]),
+})
 export interface Interface {
+  readonly mobilePending?: (sessionID: SessionID) => Effect.Effect<ReadonlyArray<Schema.Schema.Type<typeof MobileCard>>>
+  readonly mobileReply?: (input: Schema.Schema.Type<typeof MobileReply>) => Effect.Effect<boolean>
   readonly ask: (input: AskInput) => Effect.Effect<void, Error>
   readonly reply: (input: ReplyInput) => Effect.Effect<void, NotFoundError>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
@@ -145,6 +171,17 @@ export interface Interface {
 interface PendingEntry {
   info: Request
   deferred: Deferred.Deferred<void, RejectedError | CorrectedError>
+  mobile?: {
+    intent: MobileReadIntent
+    proof?: MobileRead
+    ticket: string
+    expiresAt: number
+    createdAt: number
+    epoch: number
+    session: string
+    approved: string
+    ruleset: Ruleset
+  }
 }
 
 interface State {
@@ -185,6 +222,111 @@ export const layer = Layer.effect(
         return state
       }),
     )
+
+    function sessionPolicy(sessionID: SessionID, directory: string) {
+      const row = Database.use((db) =>
+        db
+          .select({
+            directory: SessionTable.directory,
+            permission: SessionTable.permission,
+            agent: SessionTable.agent,
+            mode: SessionTable.mode,
+            parent: SessionTable.parent_id,
+            companion: SessionTable.companion_id,
+          })
+          .from(SessionTable)
+          .where(eq(SessionTable.id, sessionID))
+          .get(),
+      )
+      if (!row || row.directory !== directory || row.mode !== "code" || row.parent || row.companion) return
+      return JSON.stringify(row)
+    }
+
+    function mobileCurrent(entry: PendingEntry, owner: State, directory: string, sessionID: SessionID) {
+      const card = entry.mobile
+      const now = Date.now()
+      if (
+        !card ||
+        entry.info.sessionID !== sessionID ||
+        entry.info.permission !== "read" ||
+        card.intent.directory !== directory ||
+        now < card.createdAt ||
+        now >= card.expiresAt ||
+        card.epoch !== mobileApprovalPolicyEpoch() ||
+        sessionPolicy(sessionID, directory) !== card.session ||
+        JSON.stringify(owner.approved) !== card.approved
+      )
+        return
+      if (
+        entry.info.patterns.length !== 1 ||
+        evaluate(entry.info.permission, entry.info.patterns[0]!, card.ruleset, owner.approved).action !== "ask"
+      )
+        return
+      return card
+    }
+
+    const mobilePending = Effect.fn("Permission.mobilePending")(function* (sessionID: SessionID) {
+      const owner = yield* InstanceState.get(state)
+      const { directory } = yield* InstanceState.context
+      const cards: Array<Schema.Schema.Type<typeof MobileCard>> = []
+      let checked = 0
+      for (const entry of owner.pending.values()) {
+        const mobile = mobileCurrent(entry, owner, directory, sessionID)
+        if (!mobile) continue
+        if (++checked > 8) return []
+        if (!mobile.proof) {
+          const intent = mobile.intent
+          const proof = yield* Effect.promise(() =>
+            prepareMobileRead(intent.directory, intent.file, intent.offset, intent.limit),
+          )
+          if (owner.pending.get(entry.info.id) !== entry || !mobileCurrent(entry, owner, directory, sessionID)) continue
+          mobile.proof ??= proof
+        }
+        if (!mobile.proof) continue
+        cards.push({
+          requestID: entry.info.id,
+          ticket: mobile.ticket,
+          path: mobile.proof.relative,
+          line: mobile.proof.offset,
+          lines: mobile.proof.lines,
+          expiresAt: mobile.expiresAt,
+        })
+      }
+      return cards
+    })
+
+    const mobileReply = Effect.fn("Permission.mobileReply")(function* (input: Schema.Schema.Type<typeof MobileReply>) {
+      const owner = yield* InstanceState.get(state)
+      const { directory } = yield* InstanceState.context
+      const item = owner.pending.get(input.requestID)
+      if (!item || !Number.isSafeInteger(input.expiresAt) || Date.now() >= input.expiresAt) return false
+      const card = mobileCurrent(item, owner, directory, input.sessionID)
+      const proof = card?.proof
+      if (!card || !proof || card.ticket !== input.ticket) return false
+      if (!(yield* Effect.promise(() => mobileReadMatches(proof)))) return false
+      // After the last asynchronous check, compare and remove in one turn. Do
+      // not use the desktop reply path: its reject cascades to sibling requests.
+      if (
+        owner.pending.get(input.requestID) !== item ||
+        mobileCurrent(item, owner, directory, input.sessionID) !== card ||
+        Date.now() >= input.expiresAt
+      )
+        return false
+      owners.delete(input.requestID)
+      owner.pending.delete(input.requestID)
+      if (input.decision === "once") {
+        card.intent.approved = proof
+        yield* Deferred.succeed(item.deferred, undefined)
+      } else {
+        yield* Deferred.fail(item.deferred, new RejectedError())
+      }
+      yield* bus.publish(Event.Replied, {
+        sessionID: input.sessionID,
+        requestID: input.requestID,
+        reply: input.decision,
+      })
+      return true
+    })
 
     const ask = Effect.fn("Permission.ask")(function* (input: AskInput) {
       const owner = yield* InstanceState.get(state)
@@ -234,7 +376,35 @@ export const layer = Layer.effect(
       log.info("asking", { id, permission: info.permission, patterns: info.patterns })
 
       const deferred = yield* Deferred.make<void, RejectedError | CorrectedError>()
-      pending.set(id, { info, deferred })
+      const proof = mobileRead(input)
+      const directory = (yield* InstanceState.context).directory
+      const session =
+        proof &&
+        info.permission === "read" &&
+        info.patterns.length === 1 &&
+        info.tool &&
+        !request.id &&
+        proof.directory === directory
+          ? sessionPolicy(info.sessionID, directory)
+          : undefined
+      const now = Date.now()
+      pending.set(id, {
+        info,
+        deferred,
+        ...(proof &&
+          session && {
+            mobile: {
+              intent: proof,
+              ticket: randomUUID(),
+              createdAt: now,
+              expiresAt: now + 120_000,
+              epoch: mobileApprovalPolicyEpoch(),
+              session,
+              approved: JSON.stringify(approved),
+              ruleset: ruleset.map((rule) => ({ ...rule })),
+            },
+          }),
+      })
       owners.set(id, owner)
       yield* bus.publish(Event.Asked, info)
       return yield* Effect.ensuring(
@@ -362,7 +532,7 @@ export const layer = Layer.effect(
       )
     })
 
-    return Service.of({ ask, reply, list, listPendingIDs })
+    return Service.of({ ask, reply, list, listPendingIDs, mobilePending, mobileReply })
   }),
 )
 

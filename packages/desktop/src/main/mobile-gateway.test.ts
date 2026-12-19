@@ -739,6 +739,119 @@ describe("mobile gateway proxy", () => {
     }
   })
 
+  test("mobile approval is opt-in, device-scoped, expiring and single-use over HTTPS", async () => {
+    const sessionID = "ses_approved"
+    const directory = "C:\\work"
+    let now = Date.now()
+    let calls = 0
+    let decision: unknown
+    const valid = {
+      requestID: "per_test",
+      ticket: "038933a0-7be5-4d5e-8c43-49c016ec2e30",
+      path: "src/main.ts",
+      line: 12,
+      lines: 35,
+      expiresAt: now + 600_000,
+    }
+    const sidecar = createServer((request, response) => {
+      const url = new URL(request.url!, "http://localhost")
+      expect(url.searchParams.get("directory")).toBe(directory)
+      response.setHeader("content-type", "application/json")
+      if (url.pathname === "/permission/mobile/pending") {
+        expect(url.searchParams.get("sessionID")).toBe(sessionID)
+        response.end(JSON.stringify([valid]))
+      } else if (url.pathname === "/permission/mobile/reply") {
+        calls++
+        void collect(request).then(async (body) => {
+          decision = JSON.parse(body)
+          await Bun.sleep(50)
+          response.end("true")
+        })
+      } else throw Error("Unexpected sidecar path")
+    })
+    await listen(sidecar)
+    const gateway = createMobileGateway({
+      host: "127.0.0.1",
+      tls,
+      now: () => now,
+      sidecar: {
+        url: "http://127.0.0.1:" + (sidecar.address() as { port: number }).port,
+        username: "redcode",
+        password: "test-only",
+      },
+      scope: { directory, initialSessionID: sessionID, relayOnly: true },
+    })
+    try {
+      const info = await gateway.start()
+      const origin = "https://127.0.0.1:" + info.port
+      const endpoint = "/__mobile/approval"
+      const headers = (token: string) => ({ cookie: "rc_device=" + token, "content-type": "application/json", origin })
+      async function pair(code: string) {
+        const paired = await httpsCall(info.port, tls.cert, {
+          path: "/__mobile/pair",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code, name: "Phone" }),
+        })
+        expect(paired.status).toBe(200)
+        return JSON.parse(paired.body) as { token: string; deviceID: string }
+      }
+      const a = await pair(info.pairingCode)
+      const b = await pair(gateway.refreshPairingCode()!.pairingCode)
+      const peek = async (token: string) =>
+        JSON.parse(
+          (
+            await httpsCall(info.port, tls.cert, {
+              path: endpoint,
+              method: "GET",
+              headers: headers(token),
+            })
+          ).body,
+        )
+      const submit = (token: string, id: string, decision: string, extra = {}) =>
+        httpsCall(info.port, tls.cert, {
+          path: endpoint,
+          method: "POST",
+          headers: headers(token),
+          body: JSON.stringify({ id, decision, ...extra }),
+        })
+      expect(await peek(a.token)).toEqual({ active: false })
+      expect(gateway.delegateApproval("unknown")).toBeUndefined()
+      expect(gateway.delegateApproval(a.deviceID)?.sessionID).toBe(sessionID)
+      expect(await peek(b.token)).toEqual({ active: false })
+      const offer = (await peek(a.token)).request
+      expect(offer).toMatchObject({ path: valid.path, sessionID, directory, line: 12, lines: 35 })
+      expect(JSON.stringify(offer)).not.toContain(valid.ticket)
+      expect((await submit(b.token, offer.id, "once")).status).toBe(409)
+      expect((await submit(a.token, crypto.randomUUID(), "once")).status).toBe(409)
+      expect((await submit(a.token, offer.id, "always")).status).toBe(400)
+      expect((await submit(a.token, offer.id, "once", { sessionID: "ses_foreign" })).status).toBe(400)
+      const result = await Promise.all([submit(a.token, offer.id, "once"), submit(a.token, offer.id, "once")])
+      expect(result.map((r) => r.status).sort()).toEqual([200, 409])
+      expect(calls).toBe(1)
+      expect(decision).toMatchObject({ decision: "once", sessionID, requestID: valid.requestID, ticket: valid.ticket })
+      expect((await submit(a.token, offer.id, "once")).status).toBe(409)
+      expect(gateway.delegateApproval(b.deviceID)).toBeDefined()
+      expect(await peek(a.token)).toEqual({ active: false })
+      const second = (await peek(b.token)).request
+      gateway.stopApproval()
+      expect((await submit(b.token, second.id, "reject")).status).toBe(409)
+      gateway.delegateApproval(b.deviceID)
+      const third = (await peek(b.token)).request
+      now += 300_001
+      expect((await submit(b.token, third.id, "once")).status).toBe(409)
+      expect(await peek(b.token)).toEqual({ active: false })
+      gateway.delegateApproval(b.deviceID)
+      const fourth = (await peek(b.token)).request
+      expect(gateway.revoke(b.deviceID)).toBe(true)
+      expect((await submit(b.token, fourth.id, "reject")).status).toBe(401)
+      expect(calls).toBe(1)
+    } finally {
+      await gateway.stop()
+      await close(sidecar)
+    }
+  })
+
   test("filters global SSE, scopes live question replies, and revokes the device token", async () => {
     const sidecar = createServer((request, response) => {
       if (request.url === "/global/event") {

@@ -9,6 +9,7 @@ import { delimiter, dirname, join, resolve } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import type { ServerResponse } from "node:http"
+import { createMobileApprovals } from "./mobile-approval"
 
 // 261019 Red Mobile companion access boundaries: docs/notes/implemented/feature/2026-10-19-mobile-companion-gateway.md
 const execFileAsync = promisify(execFile)
@@ -274,6 +275,7 @@ type MobileGatewayOptions = {
   scope: MobileGatewayScope
   sidecar: Sidecar
   tls?: MobileGatewayTlsIdentity
+  now?: () => number
 }
 
 export type MobileGatewayStartInfo = {
@@ -292,6 +294,7 @@ export function createMobileGateway(options: MobileGatewayOptions) {
   let auth: ReturnType<typeof createMobileGatewayAuth> | undefined
   let startInfo: MobileGatewayStartInfo | undefined
   let access: MobileGatewayAccess | undefined
+  const approvals = createMobileApprovals(options.scope, options.sidecar, options.now)
 
   return {
     async start(): Promise<MobileGatewayStartInfo> {
@@ -321,6 +324,7 @@ export function createMobileGateway(options: MobileGatewayOptions) {
           sidecar: options.sidecar,
           scope: options.scope,
           access: activeAccess,
+          approvals,
         })
       })
       const activeServer = server
@@ -371,12 +375,24 @@ export function createMobileGateway(options: MobileGatewayOptions) {
       startInfo = { ...startInfo, pairingCode, pairingExpiresAt }
       return startInfo
     },
+    approval() {
+      return approvals.status()
+    },
+    delegateApproval(id: string) {
+      if (!auth?.devices().some((device) => device.id === id)) return
+      return approvals.enable(id)
+    },
+    stopApproval() {
+      approvals.clear()
+    },
     revoke(id: string) {
+      approvals.clear(id)
       return auth?.revoke(id) ?? false
     },
     async stop() {
       const current = server
       server = undefined
+      approvals.clear()
       auth?.clear()
       auth = undefined
       access?.sessions.clear()
@@ -397,6 +413,7 @@ type RequestContext = {
   sidecar: Sidecar
   scope: MobileGatewayScope
   access: MobileGatewayAccess
+  approvals: ReturnType<typeof createMobileApprovals>
 }
 
 type MobileGatewayAccess = {
@@ -406,7 +423,7 @@ type MobileGatewayAccess = {
 }
 
 async function handleRequest(context: RequestContext) {
-  const { request, response, auth, sidecar, scope, access } = context
+  const { request, response, auth, sidecar, scope, access, approvals } = context
   const url = new URL(request.url ?? "/", "https://mobile.invalid")
   // 261106 Red Host 校验提到所有路由之前（原先只护已注册路由，/__mobile/pair 漏掉）：
   //   Gateway 只对 loopback/局域网接口监听，校验 Host 挡的是 DNS rebinding 把浏览器
@@ -438,6 +455,32 @@ async function handleRequest(context: RequestContext) {
     })
   }
 
+  if (scope.relayOnly && url.pathname === "/__mobile/approval") {
+    const device = auth.authenticate(cookie(request.headers.cookie, DEVICE_COOKIE))
+    if (!device) return writeJson(response, 401, { error: "Pair this device with the desktop first" })
+    if (request.method === "GET") return writeJson(response, 200, await approvals.peek(device.id))
+    if (
+      request.method !== "POST" ||
+      request.headers.origin !== "https://" + host ||
+      request.headers["content-type"]?.split(";")[0]?.trim() !== "application/json"
+    )
+      return writeJson(response, 403, { error: "Approval is available only through the paired device" })
+    const body = await readBody(request, MAX_PAIR_BODY_BYTES).catch(() => undefined)
+    const input = body && parseObject(body)
+    if (
+      !input ||
+      Object.keys(input).length !== 2 ||
+      typeof input.id !== "string" ||
+      !/^[0-9a-f-]{36}$/.test(input.id) ||
+      (input.decision !== "once" && input.decision !== "reject")
+    )
+      return writeJson(response, 400, { error: "Choose once or reject for the displayed request" })
+    if (!(await approvals.reply(device.id, input.id, input.decision)))
+      return writeJson(response, 409, {
+        error: "Approval was not confirmed. Check the desktop; do not retry automatically.",
+      })
+    return writeJson(response, 200, { ok: true })
+  }
   const route = mobileGatewayRoute(request.method ?? "", url.pathname)
   if (!route || (scope.relayOnly && !relayRoute(route.kind, url.pathname, scope.initialSessionID!)))
     return writeJson(response, 403, { error: "This route is not available to mobile devices" })

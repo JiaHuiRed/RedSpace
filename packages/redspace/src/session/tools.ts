@@ -1,4 +1,5 @@
 import { computerNames, computerTools } from "@/computer-use/tools"
+import { markMobileRead, mobileRead } from "@/permission/mobile-read"
 import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
@@ -194,12 +195,12 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         signal?.throwIfAborted()
         const resume = pauseToolTiming(options)
         const approval = permission
-          .ask({
+          .ask(markMobileRead({
             ...req,
             sessionID: input.session.id,
             tool: { messageID: input.processor.message.id, callID: options.toolCallId },
             ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
-          })
+          }, mobileRead(req)))
           .pipe(
             Effect.tapError(() => Effect.sync(() => records.get(options)?.denied())),
             Effect.orDie,

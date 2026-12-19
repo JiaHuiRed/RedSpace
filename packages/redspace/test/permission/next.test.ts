@@ -11,7 +11,10 @@ import { TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { Database } from "@/storage/db"
-import { PermissionTable } from "@/session/session.sql"
+import { PermissionTable, SessionTable } from "@/session/session.sql"
+import { markMobileRead, readMobileSnippet, invalidateMobileApprovalPolicy } from "@/permission/mobile-read"
+import { writeFile } from "node:fs/promises"
+import path from "node:path"
 import { InstanceState } from "@/effect/instance-state"
 import { eq } from "drizzle-orm"
 
@@ -1211,6 +1214,93 @@ it.instance(
       const exit = yield* Fiber.await(fiber)
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Permission.RejectedError)
+    }),
+  { git: true },
+)
+
+it.instance(
+  "real pending source read is the only mobile offer and rejection does not cancel siblings",
+  () =>
+    Effect.gen(function* () {
+      const ctx = yield* InstanceState.context
+      const directory = ctx.directory
+      const sessionID = SessionID.descending()
+      Database.use((db) =>
+        db
+          .insert(SessionTable)
+          .values({
+            id: sessionID,
+            project_id: ctx.project.id,
+            directory,
+            mode: "code",
+            slug: "mobile-approval",
+            title: "Mobile approval fixture",
+            version: "test",
+            time_created: Date.now(),
+            time_updated: Date.now(),
+          })
+          .run(),
+      )
+      const file = path.join(directory, "example.ts")
+      yield* Effect.promise(() => writeFile(file, "export const multiplier = 2\nexport const stable = 1\n"))
+      const svc = yield* Permission.Service
+      const intent = {
+        directory,
+        file,
+        offset: 2,
+        limit: 1,
+        approved: undefined as Parameters<typeof readMobileSnippet>[0] | undefined,
+      }
+      const req = (permission: string) => ({
+        sessionID,
+        permission,
+        patterns: ["example.ts"],
+        metadata: {},
+        always: ["*"],
+        ruleset: Permission.fromConfig({ "*": "ask" }),
+        tool: { messageID: MessageID.ascending(), callID: "test-call" },
+      })
+      const mocked = yield* svc.ask(req("read")).pipe(Effect.forkScoped)
+      const native = yield* svc.ask(markMobileRead(req("read"), intent)).pipe(Effect.forkScoped)
+      yield* waitForPending(2)
+      const card = (yield* svc.mobilePending!(sessionID))[0]!
+      expect(card.path).toBe("example.ts")
+      expect(card.line).toBe(2)
+      expect(yield* svc.mobilePending!(SessionID.descending())).toEqual([])
+      const payload = { sessionID, requestID: card.requestID, ticket: card.ticket, expiresAt: card.expiresAt }
+      expect(yield* svc.mobileReply!({ ...payload, ticket: "wrong", decision: "once" })).toBe(false)
+      expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(true)
+      yield* Fiber.join(native)
+      expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).trim()).toBe(
+        "2: export const stable = 1",
+      )
+      expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(false)
+      const rejected = yield* svc
+        .ask(markMobileRead(req("read"), { directory, file, offset: 1 }))
+        .pipe(Effect.forkScoped)
+      yield* waitForPending(2)
+      const other = (yield* svc.mobilePending!(sessionID))[0]!
+      expect(
+        yield* svc.mobileReply!({
+          sessionID,
+          requestID: other.requestID,
+          ticket: other.ticket,
+          expiresAt: other.expiresAt,
+          decision: "reject",
+        }),
+      ).toBe(true)
+      yield* Fiber.await(rejected)
+      expect(yield* svc.list()).toHaveLength(1)
+      const stale = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
+      yield* waitForPending(2)
+      const staleCard = (yield* svc.mobilePending!(sessionID))[0]!
+      invalidateMobileApprovalPolicy()
+      expect(yield* svc.mobileReply!({ ...staleCard, sessionID, decision: "once" })).toBe(false)
+      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+      const [cleanup] = yield* svc.list()
+      yield* svc.reply({ requestID: cleanup!.id, reply: "reject" })
+      yield* Fiber.await(stale)
+      yield* Fiber.await(mocked)
     }),
   { git: true },
 )

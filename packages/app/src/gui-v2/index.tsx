@@ -459,6 +459,16 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const bootPlace = entry.explicit ? storedPlace(initial.mode, initial.ownerID, initial.sessionID) : undefined
   if (bootPlace) writeLastPlace(props.serverKey, bootPlace)
   const [route, setRoute] = createSignal(initial)
+  let stopMobileApproval = props.mobileGateway?.stopMobileGatewayApproval
+  createEffect(() => {
+    const next = props.mobileGateway?.stopMobileGatewayApproval
+    if (!next) void stopMobileApproval?.().catch(() => {})
+    stopMobileApproval = next
+  })
+  createEffect(on(() => route().mode + ":" + (route().sessionID ?? ""), () => {
+    void stopMobileApproval?.().catch(() => {})
+  }, { defer: true }))
+  onCleanup(() => { void stopMobileApproval?.().catch(() => {}) })
   const workspaceHistory = createWorkspaceHistory(() => props.serverKey)
   // A quick switch list belongs to this window/server; sessionStorage also survives a reload.
   const [tabList, setTabList] = createSignal({

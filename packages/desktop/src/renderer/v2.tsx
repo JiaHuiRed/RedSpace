@@ -293,6 +293,8 @@ function App() {
               refreshMobileGatewayPairingCode: window.api.refreshMobileGatewayPairingCode,
               stopMobileGateway: window.api.stopMobileGateway,
               revokeMobileGatewayDevice: window.api.revokeMobileGatewayDevice,
+              delegateMobileGatewayApproval: window.api.delegateMobileGatewayApproval,
+              stopMobileGatewayApproval: window.api.stopMobileGatewayApproval,
             } : undefined}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}

@@ -27,6 +27,7 @@ export type MobileGatewayStatus = {
   running: boolean
   info: MobileGatewayStartInfo | null
   devices: MobileGatewayDevice[]
+  approval?: { deviceID: string; sessionID: string; expiresAt: number }
 }
 
 export type LogDirectories = {
@@ -157,4 +158,6 @@ export type ElectronAPI = {
   refreshMobileGatewayPairingCode: () => Promise<MobileGatewayStartInfo>
   stopMobileGateway: () => Promise<void>
   revokeMobileGatewayDevice: (id: string) => Promise<boolean>
+  delegateMobileGatewayApproval: (id: string, session: string) => Promise<boolean>
+  stopMobileGatewayApproval: () => Promise<void>
 }

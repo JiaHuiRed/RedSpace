@@ -1,5 +1,6 @@
 import { Permission } from "@/permission"
 import { PermissionID } from "@/permission/schema"
+import { SessionID } from "@/session/schema"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/http-api"
 import { PermissionNotFoundError } from "../errors"
@@ -28,6 +29,15 @@ export const PermissionApi = HttpApi.make("permission")
             description: "Get all pending permission requests across all sessions.",
           }),
         ),
+        HttpApiEndpoint.get("mobilePending", root + "/mobile/pending", {
+          query: Schema.Struct({ ...WorkspaceRoutingQuery.fields, sessionID: SessionID }),
+          success: Schema.Array(Permission.MobileCard),
+        }).annotateMerge(OpenApi.annotations({ exclude: true })),
+        HttpApiEndpoint.post("mobileReply", root + "/mobile/reply", {
+          query: WorkspaceRoutingQuery,
+          payload: Permission.MobileReply,
+          success: Schema.Boolean,
+        }).annotateMerge(OpenApi.annotations({ exclude: true })),
         HttpApiEndpoint.post("reply", `${root}/:requestID/reply`, {
           params: { requestID: PermissionID },
           query: WorkspaceRoutingQuery,

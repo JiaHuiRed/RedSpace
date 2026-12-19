@@ -267,6 +267,7 @@ export function createRoutes(
       Question.defaultLayer,
       Ripgrep.defaultLayer,
       RuntimeFlags.defaultLayer,
+      ServerAuth.Config.defaultLayer,
       Session.defaultLayer,
       Soul.defaultLayer,
       Companion.defaultLayer,

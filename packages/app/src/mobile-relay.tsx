@@ -23,7 +23,17 @@ const copy = zh
       send: "发送",
       stop: "中止",
       input: "继续这段会话…",
-      hint: "权限审批请到电脑处理。",
+      hint: "未委托的审批仍在电脑处理。",
+      approval: "待审批",
+      approvalTitle: "允许读取源码片段？",
+      workspace: "工作区",
+      file: "文件",
+      lines: "起始行 / 最多行数",
+      impact: "仅将这段源码交给当前会话的模型。不会执行命令、修改文件或更改策略。",
+      once: "仅允许这一次",
+      reject: "拒绝",
+      dismiss: "稍后",
+      approvalFailed: "未能确认处理结果，请在电脑查看。不会自动重试。",
       fail: "请求未完成，请检查连接或回到电脑。",
       invalid: "请从 Android 配对页打开会话。",
     }
@@ -43,7 +53,17 @@ const copy = zh
       send: "Send",
       stop: "Stop",
       input: "Continue this session…",
-      hint: "Review approvals on the computer.",
+      hint: "Approvals not delegated here remain on the computer.",
+      approval: "Approval",
+      approvalTitle: "Allow a source excerpt read?",
+      workspace: "Workspace",
+      file: "File",
+      lines: "Start / maximum lines",
+      impact: "Only this excerpt goes to the current model. No command, file change or policy change.",
+      once: "Allow once",
+      reject: "Reject",
+      dismiss: "Later",
+      approvalFailed: "Result could not be confirmed. Check the computer. No automatic retry.",
       fail: "Request failed. Check the connection or return to the computer.",
       invalid: "Open a session from Android pairing.",
     }
@@ -62,6 +82,38 @@ export function parseMobileRelayRoute(path: string) {
   }
 }
 
+type Approval = {
+  id: string
+  directory: string
+  sessionID: string
+  path: string
+  line: number
+  lines: number
+  expiresAt: number
+}
+
+function parseApproval(input: unknown, directory: string, sessionID: string): Approval | undefined {
+  if (!input || typeof input !== "object") return
+  const item = input as Partial<Approval>
+  if (
+    item.directory !== directory ||
+    item.sessionID !== sessionID ||
+    typeof item.id !== "string" ||
+    !/^[0-9a-f-]{36}$/.test(item.id) ||
+    typeof item.path !== "string" ||
+    item.path.length > 512 ||
+    !Number.isSafeInteger(item.line) ||
+    item.line! < 1 ||
+    !Number.isSafeInteger(item.lines) ||
+    item.lines! < 1 ||
+    item.lines! > 200 ||
+    !Number.isSafeInteger(item.expiresAt) ||
+    item.expiresAt! <= Date.now()
+  )
+    return
+  return item as Approval
+}
+
 export function MobileRelay(props: { directory: string; sessionID: string }) {
   const [connection, setConnection] = createSignal<"waiting" | "paired" | "offline" | "revoked">("waiting")
   const [generation, reconnect] = createSignal(0)
@@ -71,6 +123,10 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
   const [writing, setWriting] = createSignal(false)
   const [error, setError] = createSignal(false)
   const [following, follow] = createSignal(true)
+  const [approval, setApproval] = createSignal<Approval>()
+  const [approvalOpen, openApproval] = createSignal(false)
+  const [approvalWriting, approvalBusy] = createSignal(false)
+  const [approvalIssue, setApprovalIssue] = createSignal(false)
   let host!: HTMLDivElement
   let history!: HTMLElement
   onMount(() => {
@@ -157,6 +213,67 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
     })
     onCleanup(() => cancelAnimationFrame(frame))
   })
+  let approveJob: AbortController | undefined
+  createEffect(() => {
+    if (connection() !== "paired") {
+      setApproval(undefined)
+      openApproval(false)
+      return
+    }
+    const check = new AbortController()
+    approveJob = check
+    let timer: ReturnType<typeof setTimeout>
+    const tick = async () => {
+      try {
+        const response = await fetch("/__mobile/approval", {
+          signal: AbortSignal.any([check.signal, AbortSignal.timeout(5000)]),
+        })
+        if (check.signal.aborted) return
+        if (response.status === 401) setConnection("revoked")
+        const current = response.ok ? await response.json() : undefined
+        if (check.signal.aborted) return
+        const next = parseApproval(current?.request, props.directory, id)
+        if (next?.id !== approval()?.id) openApproval(false)
+        if (!approvalWriting()) setApproval(next)
+      } catch {
+        if (!check.signal.aborted) {
+          setApproval(undefined)
+          openApproval(false)
+        }
+      } finally {
+        if (!check.signal.aborted) timer = setTimeout(tick, 2200)
+      }
+    }
+    void tick()
+    onCleanup(() => {
+      check.abort()
+      clearTimeout(timer)
+      if (approveJob === check) approveJob = undefined
+    })
+  })
+  async function decide(decision: "once" | "reject") {
+    const current = approval()
+    const signal = approveJob?.signal
+    if (!current || approvalWriting() || connection() !== "paired" || !signal || Date.now() >= current.expiresAt) return
+    approvalBusy(true)
+    setApprovalIssue(false)
+    try {
+      const response = await fetch("/__mobile/approval", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: current.id, decision }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      })
+      if (response.status === 401) setConnection("revoked")
+      if (!response.ok || (await response.json())?.ok !== true) throw new Error("Not confirmed")
+    } catch {
+      setApprovalIssue(true)
+    } finally {
+      setApproval(undefined)
+      openApproval(false)
+      approvalBusy(false)
+    }
+  }
   const indicator = () => (connection() === "paired" && busy() ? "generating" : connection())
   async function write(action: "prompt_async" | "abort", text?: string) {
     if (writing() || connection() !== "paired") return
@@ -189,12 +306,18 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
   return (
     <div class="mobile-shell" ref={host}>
       <header class="mobile-header">
-        <div class="mobile-island" data-state={indicator()} role="status">
-          <span class="mobile-island-dot" aria-hidden="true" />
-          <strong>RedSpace</strong>
-          <span>{copy[indicator()]}</span>
-          <Show when={connection() === "offline" || connection() === "revoked"}>
+        <div class="mobile-title">
+          <h1 title={title() || copy.title}>{title() || copy.title}</h1>
+          <span class="mobile-status" data-state={indicator()} role="status">
+            <span class="mobile-island-dot" aria-hidden="true" />
+            {copy[indicator()]}
+          </span>
+          <Show
+            when={connection() === "offline" || connection() === "revoked"}
+            fallback={<a href="/__mobile/forget">{copy.forget}</a>}
+          >
             <button
+              class="mobile-retry"
               type="button"
               onClick={() => {
                 setConnection("waiting")
@@ -206,14 +329,22 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
             </button>
           </Show>
         </div>
-        <div class="mobile-title">
-          <div>
-            <p>{copy.local}</p>
-            <h1>{title() || copy.title}</h1>
-          </div>
-          <a href="/__mobile/forget">{copy.forget}</a>
-        </div>
+        <Show when={approval()}>
+          <button class="mobile-approval-notice" type="button" onClick={() => openApproval(true)}>
+            {copy.approval}
+          </button>
+        </Show>
       </header>
+      <Show when={approvalOpen() && approval()} keyed>
+        {(request) => (
+          <ApprovalDialog
+            request={request}
+            busy={approvalWriting()}
+            onClose={() => openApproval(false)}
+            onDecision={(choice) => void decide(choice)}
+          />
+        )}
+      </Show>
       <main
         class="mobile-thread"
         ref={history}
@@ -243,8 +374,8 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
         </Show>
       </main>
       <footer class="mobile-footer">
-        <p class="mobile-note" role={error() || feed.lastError ? "alert" : "note"}>
-          {error() || feed.lastError ? copy.fail : copy.hint}
+        <p class="mobile-note" role={approvalIssue() || error() || feed.lastError ? "alert" : "note"}>
+          {approvalIssue() ? copy.approvalFailed : error() || feed.lastError ? copy.fail : copy.hint}
         </p>
         <form
           onSubmit={(event) => {
@@ -285,6 +416,64 @@ export function MobileRelay(props: { directory: string; sessionID: string }) {
         </form>
       </footer>
     </div>
+  )
+}
+
+function ApprovalDialog(props: {
+  request: Approval
+  busy: boolean
+  onClose: () => void
+  onDecision: (choice: "once" | "reject") => void
+}) {
+  let dialog!: HTMLDialogElement
+  const [clock, setClock] = createSignal(Date.now())
+  const remaining = () => Math.max(0, Math.ceil((props.request.expiresAt - clock()) / 1000))
+  onMount(() => {
+    dialog.showModal()
+    const timer = setInterval(() => setClock(Date.now()), 500)
+    onCleanup(() => clearInterval(timer))
+  })
+  return (
+    <dialog
+      ref={dialog}
+      class="mobile-approval-sheet"
+      aria-labelledby="approval-title"
+      onCancel={(event) => {
+        event.preventDefault()
+        props.onClose()
+      }}
+    >
+      <h2 id="approval-title">{copy.approvalTitle}</h2>
+      <dl>
+        <dt>{copy.workspace}</dt>
+        <dd>
+          <bdi>{props.request.directory}</bdi>
+        </dd>
+        <dt>{copy.file}</dt>
+        <dd>
+          <code>
+            <bdi>{props.request.path}</bdi>
+          </code>
+        </dd>
+        <dt>{copy.lines}</dt>
+        <dd>
+          {props.request.line} / {props.request.lines}
+        </dd>
+      </dl>
+      <p>{copy.impact}</p>
+      <div class="mobile-approval-actions">
+        <button type="button" onClick={props.onClose}>
+          {copy.dismiss}
+        </button>
+        <button type="button" disabled={props.busy || !remaining()} onClick={() => props.onDecision("reject")}>
+          {copy.reject}
+        </button>
+        <button type="button" disabled={props.busy || !remaining()} onClick={() => props.onDecision("once")}>
+          {copy.once}
+        </button>
+      </div>
+      <small>{remaining()}s</small>
+    </dialog>
   )
 }
 

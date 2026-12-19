@@ -42,10 +42,17 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
   const [host, setHost] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const [delegate, setDelegate] = createSignal<string>()
   const [clock, setClock] = createSignal(Date.now())
   const info = () => status()?.info
   const hosts = () => status()?.hosts.filter((item) => item.address !== "127.0.0.1") ?? []
   const selected = () => props.directory && /^ses_[A-Za-z0-9_-]{1,128}$/.test(props.sessionID ?? "")
+  const delegated = () => {
+    const grant = status()?.approval
+    return grant && clock() < grant.expiresAt ? grant : undefined
+  }
+  const canDelegate = () =>
+    !!props.sessionID && info()?.sessionID === props.sessionID && info()?.directory === props.directory
   const validInfo = () => {
     const active = info()
     return active && clock() < active.pairingExpiresAt ? active : undefined
@@ -91,6 +98,26 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
       if (!disposed) setBusy(false)
     }
   }
+  const approvalText =
+    guiV2Locale === "zh"
+      ? {
+          title: "手机审批 · 默认关闭",
+          grant: "委托此设备 5 分钟",
+          stop: "停止手机审批",
+          help: "仅当前会话的工作区源码读取。每条单独允许或拒绝，命令、写入、外部文件和电脑操作继续留在电脑。",
+          confirm: "确认委托",
+          cancel: "取消",
+          active: "审批委托有效至",
+        }
+      : {
+          title: "Phone approvals · off by default",
+          grant: "Delegate to this device for 5 minutes",
+          stop: "Stop phone approvals",
+          help: "Only workspace source reads in this session. Decide each request once. Commands, edits, external files and desktop control remain on the computer.",
+          confirm: "Confirm delegation",
+          cancel: "Cancel",
+          active: "Delegated until",
+        }
   function start() {
     if (!selected() || !props.directory || !props.sessionID || !hosts().some((item) => item.address === host())) return
     const directory = props.directory
@@ -213,6 +240,22 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
             </SettingsGroup>
           )}
         </Show>
+        <SettingsGroup title={approvalText.title} description={approvalText.help}>
+          <Show when={delegated()}>
+            {(grant) => (
+              <SettingsRow label={approvalText.active} value={new Date(grant().expiresAt).toLocaleTimeString()}>
+                <SettingsButton
+                  action="lan-approval-stop"
+                  tone="danger"
+                  disabled={busy()}
+                  onClick={() => void run(() => props.bridge.stopMobileGatewayApproval())}
+                >
+                  {approvalText.stop}
+                </SettingsButton>
+              </SettingsRow>
+            )}
+          </Show>
+        </SettingsGroup>
         <SettingsGroup
           title={t("settings.mobileGateway.devices")}
           description={t("settings.mobileGateway.devicesDescription")}
@@ -223,6 +266,38 @@ export function SettingsMobileGateway(props: { bridge: MobileGatewayBridge; dire
           >
             {(device) => (
               <SettingsRow label={device.name} hint={new Date(device.pairedAt).toLocaleString()}>
+                <Show
+                  when={delegate() === device.id}
+                  fallback={
+                    <SettingsButton
+                      action="lan-approval-delegate"
+                      disabled={busy() || delegated()?.deviceID === device.id || !canDelegate()}
+                      onClick={() => setDelegate(device.id)}
+                    >
+                      {approvalText.grant}
+                    </SettingsButton>
+                  }
+                >
+                  <SettingsButton
+                    action="lan-approval-confirm"
+                    tone="primary"
+                    disabled={busy() || !canDelegate()}
+                    onClick={() => {
+                      const session = props.sessionID
+                      setDelegate(undefined)
+                      if (!session) return
+                      void run(async () => {
+                        if (!(await props.bridge.delegateMobileGatewayApproval(device.id, session)))
+                          throw new Error(labels.failed)
+                      })
+                    }}
+                  >
+                    {approvalText.confirm}
+                  </SettingsButton>
+                  <SettingsButton action="lan-approval-cancel" disabled={busy()} onClick={() => setDelegate(undefined)}>
+                    {approvalText.cancel}
+                  </SettingsButton>
+                </Show>
                 <SettingsButton
                   action="lan-revoke"
                   tone="danger"

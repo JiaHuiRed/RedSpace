@@ -65,6 +65,14 @@ test("V2 LAN pane starts only the current local session, renders scope, refreshe
     stopMobileGateway: async () => {
       status = { ...status, running: false, info: null, devices: [] }
     },
+    delegateMobileGatewayApproval: async (deviceID) => {
+      events.push("delegate:" + deviceID)
+      status = { ...status, approval: { deviceID, sessionID: id, expiresAt: Date.now() + 300_000 } }
+      return true
+    },
+    stopMobileGatewayApproval: async () => {
+      status = { ...status, approval: undefined }
+    },
     revokeMobileGatewayDevice: async (id) => {
       events.push(id)
       status = { ...status, devices: [] }
@@ -100,17 +108,27 @@ test("V2 LAN pane starts only the current local session, renders scope, refreshe
   expect(document.body.textContent).toContain("01234567")
   setSession("ses_other")
   expect(document.querySelector(".lan-scope")?.textContent).toContain(id)
-  status = { ...status, devices: [{ id: "device-1", name: "Phone", pairedAt: 1 }] }
+  status = { ...status, devices: [{ id: "device-1", name: "Test handset", pairedAt: 1 }] }
   button("lan-refresh-devices").click()
   await tick()
-  expect(document.body.textContent).toContain("Phone")
+  expect(document.body.textContent).toContain("Test handset")
+  expect(button("lan-approval-delegate").disabled).toBe(true)
+  setSession(id)
+  button("lan-approval-delegate").click()
+  expect(events).not.toContain("delegate:device-1")
+  button("lan-approval-confirm").click()
+  await tick()
+  expect(events).toContain("delegate:device-1")
+  button("lan-approval-stop").click()
+  await tick()
+  expect(button("lan-approval-stop")).toBeNull()
   button("lan-rotate").click()
   await tick()
   expect(document.body.textContent).toContain("08080808")
   button("lan-revoke").click()
   await tick()
   expect(events).toContain("device-1")
-  expect(document.body.textContent).not.toContain("Phone")
+  expect(document.body.textContent).not.toContain("Test handset")
   button("lan-stop").click()
   await tick()
   expect(document.body.textContent).not.toContain(initial.url)

@@ -359,6 +359,7 @@ function getMobileGatewayStatus() {
     running: Boolean(mobileGateway),
     info: mobileGatewayInfo ?? null,
     devices: mobileGateway?.devices() ?? [],
+    approval: mobileGateway?.approval(),
   }
 }
 
@@ -819,6 +820,9 @@ const main = Effect.gen(function* () {
     refreshMobileGatewayPairingCode: async () => refreshMobileGatewayPairingCode(),
     stopMobileGateway: () => stopMobileGateway(),
     revokeMobileGatewayDevice: (id) => mobileGateway?.revoke(id) ?? false,
+    delegateMobileGatewayApproval: (id, session) => mobileGatewayInfo?.sessionID === session &&
+      !!mobileGateway?.delegateApproval(id),
+    stopMobileGatewayApproval: () => mobileGateway?.stopApproval(),
     petHost,
   })
 

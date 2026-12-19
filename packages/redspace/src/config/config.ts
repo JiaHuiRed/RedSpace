@@ -40,6 +40,7 @@ import * as NativeCompaction from "./native-compaction"
 import { ConfigParse } from "./parse"
 import { ConfigPaths } from "./paths"
 import { ConfigPermission } from "./permission"
+import { invalidateMobileApprovalPolicy } from "@/permission/mobile-read"
 import { ConfigPlugin } from "./plugin"
 import { ConfigProvider } from "./provider"
 import { ConfigReference } from "./reference"
@@ -1191,6 +1192,7 @@ export const layer = Layer.effect(
     })
 
     const update = Effect.fn("Config.update")(function* (config: Info) {
+      invalidateMobileApprovalPolicy()
       const ctx = yield* InstanceState.context
       const file = bundledResources()
         ? path.join(projectRoot(ctx), profileDirectory(), `${profileName()}.json`)
@@ -1199,13 +1201,16 @@ export const layer = Layer.effect(
       yield* fs
         .writeFileStringAtomic(file, JSON.stringify(mergeConfig(writable(existing), writable(config)), null, 2))
         .pipe(Effect.orDie)
+      invalidateMobileApprovalPolicy()
     })
 
     const invalidate = Effect.fn("Config.invalidate")(function* () {
+      invalidateMobileApprovalPolicy()
       yield* invalidateGlobal
     })
 
     const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
+      invalidateMobileApprovalPolicy()
       const file = globalConfigFile()
       const before = (yield* readConfigFile(file)) ?? "{}"
       const patch = writableGlobal(config)

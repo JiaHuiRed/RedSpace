@@ -85,6 +85,8 @@ type Deps = {
   refreshMobileGatewayPairingCode: () => Promise<MobileGatewayStartInfo>
   stopMobileGateway: () => Promise<void>
   revokeMobileGatewayDevice: (id: string) => boolean
+  delegateMobileGatewayApproval: (id: string, session: string) => boolean
+  stopMobileGatewayApproval: () => void
   petHost: PetHostClient
 }
 
@@ -271,6 +273,17 @@ export function registerIpcHandlers(deps: Deps) {
     assertLanWindow(event)
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return false
     return deps.revokeMobileGatewayDevice(id)
+  })
+  ipcMain.handle("delegate-mobile-gateway-approval", (event, id: string, session: string) => {
+    assertLanWindow(event)
+    const current = new URL(event.sender.getURL()).hash.match(/^#code\/[^/]+\/([^/?#]+)(?:\?.*)?$/)?.[1]
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) ||
+        typeof session !== "string" || !/^ses_[A-Za-z0-9_-]{1,128}$/.test(session) || current !== session) return false
+    return deps.delegateMobileGatewayApproval(id, session)
+  })
+  ipcMain.handle("stop-mobile-gateway-approval", (event) => {
+    assertLanWindow(event)
+    return deps.stopMobileGatewayApproval()
   })
   ipcMain.handle("store-get", (_event: IpcMainInvokeEvent, name: string, key: string) => {
     try {

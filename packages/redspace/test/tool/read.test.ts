@@ -8,6 +8,9 @@ import { Global } from "@redcode-ai/core/global"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LSP } from "@/lsp/lsp"
+import { mobileRead, prepareMobileRead, readMobileSnippet } from "@/permission/mobile-read"
+import { writeFile } from "node:fs/promises"
+import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "../../src/permission"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { Instruction } from "../../src/session/instruction"
@@ -777,3 +780,38 @@ describe("read.折叠重读", () => {
     expect(folded).toContain("lines 1-30 unchanged")
   })
 })
+
+it.instance(
+  "built-in read supplies trusted evidence and executes only the approved excerpt",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* InstanceState.context
+      const file = path.join(directory, "bounded-read.ts")
+      yield* Effect.promise(() => writeFile(file, "export const first = 1\nexport const second = 2\n"))
+      const result = yield* run(
+        { filePath: file, offset: 2, limit: 1 },
+        {
+          ...ctx,
+          ask: (request) =>
+            Effect.gen(function* () {
+              expect(request.permission).toBe("read")
+              const proof = mobileRead(request)
+              expect(proof?.file).toBe(file)
+              expect(proof?.offset).toBe(2)
+              proof!.approved = yield* Effect.promise(() =>
+                prepareMobileRead(proof!.directory, proof!.file, proof!.offset, proof!.limit),
+              )
+            }),
+        },
+      )
+      expect(result.output).toContain("2: export const second = 2")
+      expect(result.output).not.toContain("first")
+      expect(result.attachments ?? []).toHaveLength(0)
+      const proof = yield* Effect.promise(() => prepareMobileRead(directory, file, 1, 1))
+      expect(proof).toBeDefined()
+      yield* Effect.promise(() => writeFile(file, "export const edited = 3\n"))
+      const blocked = yield* Effect.tryPromise(() => readMobileSnippet(proof!)).pipe(Effect.exit)
+      expect(Exit.isFailure(blocked)).toBe(true)
+    }),
+  { git: true },
+)
