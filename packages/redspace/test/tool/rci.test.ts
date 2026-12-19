@@ -149,7 +149,9 @@ it.instance(
     Effect.gen(function* () {
       const context = yield* (yield* CodeContextTool).init()
       const result = yield* context.execute({ query: "drawMarker", maxBytes: 512 }, ctx)
-      expect(result.output).toContain("definition.ts:4\n4: export function drawMarker")
+      expect(result.output).toContain("definition.ts:4\n3: // 汉")
+      expect(result.output).toContain("\n4: export function drawMarker() {}\n5: ")
+      expect(result.output).not.toContain("2: // 汉")
       expect(result.output).toContain("use.ts:1")
       expect(result.metadata).toMatchObject({ truncated: true, blocks: 2 })
       expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512)
@@ -236,4 +238,39 @@ it.instance("rejects direct and linked workspace escapes", () =>
       expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: target }, ctx)))).toBe(true)
     }
   }),
+)
+
+it.instance(
+  "reserves hits across files before expanding context and honors an explicit larger budget",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const query = "probeBudget"
+      const first = yield* context.execute({ query }, ctx)
+      const large = yield* context.execute({ query, maxBytes: 8192 }, ctx)
+      expect(context.description).toContain("4096")
+      expect(first.metadata).toMatchObject({ files: 10, blocks: 10, truncated: true })
+      expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(4096)
+      expect(Buffer.byteLength(large.output)).toBeGreaterThan(4096)
+      expect(Buffer.byteLength(large.output)).toBeLessThanOrEqual(8192)
+      for (let i = 0; i < 10; i++) {
+        expect(first.output).toContain(`unit${i}.ts:4\n`)
+        expect(first.output).toContain(`3: // before ${i}\n4: probeBudget(${i})\n5: // after ${i}`)
+      }
+    }),
+  {
+    files: Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `unit${i}.ts`,
+        [
+          `// ${"红".repeat(120)}`,
+          "",
+          `// before ${i}`,
+          `probeBudget(${i})`,
+          `// after ${i}`,
+          `// ${"字".repeat(120)}`,
+        ].join("\n"),
+      ]),
+    ),
+  },
 )

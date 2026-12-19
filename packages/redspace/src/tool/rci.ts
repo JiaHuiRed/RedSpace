@@ -22,6 +22,7 @@ const symbolParams = Schema.Struct({
 })
 
 const notice = "\n[Partial results: search, source or output limit; missing results do not prove absence.]"
+const contextBudget = 4096
 const maxBlocks = 16
 const maxLineColumns = 200
 
@@ -55,6 +56,64 @@ function clipLine(text: string, words: string[], columns = maxLineColumns) {
   const start = at < 0 ? 0 : Math.max(0, Math.min(at - Math.min(56, Math.floor(columns / 4)), chars.length - columns))
   const end = Math.min(chars.length, start + columns)
   return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`
+}
+
+type Window = { file: string; line: number; start: number; end: number }
+
+function excerpts(
+  selected: Window[],
+  primary: number,
+  lines: Map<string, string[]>,
+  words: string[],
+  maxBytes: number,
+) {
+  let left = maxBytes - Buffer.byteLength(notice)
+  let truncated = false
+  const blocks: string[] = []
+  const files = new Set<string>()
+  const format = (w: Window, start: number, end: number, width = maxLineColumns) => {
+    const src = lines.get(w.file)!
+    const body = src.slice(start - 1, end).map((text, i) => `${start + i}: ${clipLine(text, words, width)}`)
+    return `${w.file}:${w.line}\n${body.join("\n")}`
+  }
+  const add = (w: Window, block: string) => {
+    const cost = Buffer.byteLength(block) + (blocks.length ? 2 : 0)
+    if (cost > left) return false
+    left -= cost
+    blocks.push(block)
+    files.add(w.file)
+    return true
+  }
+
+  // Reserve the best hit from each file before any one window can spend the budget.
+  const reserved = selected.slice(0, primary).filter((w) => add(w, format(w, w.line, w.line, 100)))
+  if (reserved.length < primary) truncated = true
+  for (const full of [false, true]) {
+    for (const [i, w] of reserved.entries()) {
+      const block = full
+        ? format(w, w.start, w.end)
+        : format(w, Math.max(w.line - 1, w.start), Math.min(w.line + 1, w.end))
+      const delta = Buffer.byteLength(block) - Buffer.byteLength(blocks[i])
+      if (delta > left) {
+        if (full) truncated = true
+        continue
+      }
+      left -= delta
+      blocks[i] = block
+    }
+  }
+  for (const w of selected.slice(primary)) {
+    if (add(w, format(w, w.start, w.end))) continue
+    truncated = true
+    add(w, format(w, w.line, w.line, 100))
+  }
+  // A single path can exceed a very small budget. result() clips at a UTF-8 boundary.
+  if (!blocks.length && selected.length) {
+    const w = selected[0]
+    blocks.push(format(w, w.line, w.line, 100))
+    files.add(w.file)
+  }
+  return { blocks, files: files.size, truncated }
 }
 
 // Only this query owns the source snapshots. Never reuse positions across edits.
@@ -123,8 +182,7 @@ export const CodeContextTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description:
-        "Use first for task keywords or unknown entry points: return ranked source excerpts from the live workspace, no index setup needed. maxBytes defaults to 8192.",
+      description: `Use first for task keywords or unknown entry points: return ranked source excerpts from the live workspace, no index setup needed. maxBytes defaults to ${contextBudget}.`,
       parameters: contextParams,
       execute: (params: typeof contextParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -133,7 +191,6 @@ export const CodeContextTool = Tool.define(
           const data = yield* sources(fs, rg, ctx, words, undefined, false, params.scope)
           const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
           let partial = data.partial
-          type Window = { file: string; line: number; start: number; end: number }
           const windows = new Set<Window>()
           const byFile = new Map<string, Window[]>()
           for (const hit of data.ranked) {
@@ -182,46 +239,19 @@ export const CodeContextTool = Tool.define(
               if (selected.length === maxBlocks) break
             }
           }
-          let truncated = selected.length < windows.size
-          const maxBytes = params.maxBytes ?? 8192
-          const available = maxBytes - Buffer.byteLength(notice)
-          const blocks: string[] = []
-          const shownFiles = new Set<string>()
-          let used = 0
-          let firstCompact: string | undefined
-          for (const window of selected) {
-            const src = lines.get(window.file)!
-            const header = `${window.file}:${window.line}`
-            const excerpt = src.slice(window.start - 1, window.end)
-            const block = `${header}\n${excerpt.map((s, i) => `${window.start + i}: ${clipLine(s, words)}`).join("\n")}`
-            const separator = blocks.length ? 2 : 0
-            const remaining = available - used - separator
-            const bytes = Buffer.byteLength(block)
-            if (bytes <= remaining) {
-              blocks.push(block)
-              used += bytes + separator
-            } else {
-              truncated = true
-              // Keep the matching line when its neighbors would hide this or subsequent matches.
-              const compact = `${header}\n${window.line}: ${clipLine(src[window.line - 1], words, 80)}`
-              firstCompact ??= compact
-              const compactBytes = Buffer.byteLength(compact)
-              if (compactBytes > remaining) continue
-              blocks.push(compact)
-              used += compactBytes + separator
-            }
-            shownFiles.add(window.file)
-          }
-          // Even a single coordinate/excerpt can exceed the output budget (long paths/UTF-8).
-          if (!blocks.length && firstCompact) {
-            blocks.push(firstCompact)
-            shownFiles.add(selected[0].file)
-          }
-          return result(params.query, blocks, partial || truncated, maxBytes, {
-            blocks: blocks.length,
-            files: shownFiles.size,
-            scope: data.scope,
-          })
+          const maxBytes = params.maxBytes ?? contextBudget
+          const shown = excerpts(selected, seenFiles.size, lines, words, maxBytes)
+          return result(
+            params.query,
+            shown.blocks,
+            partial || selected.length < windows.size || shown.truncated,
+            maxBytes,
+            {
+              blocks: shown.blocks.length,
+              files: shown.files,
+              scope: data.scope,
+            },
+          )
         }).pipe(Effect.orDie),
     }
   }),
