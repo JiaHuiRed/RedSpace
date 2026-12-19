@@ -150,7 +150,8 @@ it.instance(
       const context = yield* (yield* CodeContextTool).init()
       const result = yield* context.execute({ query: "drawMarker", maxBytes: 512 }, ctx)
       expect(result.output).toContain("definition.ts:4\n3: // 汉")
-      expect(result.output).toContain("\n4: export function drawMarker() {}\n5: ")
+      expect(result.output).toContain("\n4: export function drawMarker() {}\n[EOF]")
+      expect(result.output).not.toContain("\n5: ")
       expect(result.output).not.toContain("2: // 汉")
       expect(result.output).toContain("use.ts:1")
       expect(result.metadata).toMatchObject({ truncated: true, blocks: 2 })
@@ -371,6 +372,12 @@ it.instance(
       const header = yield* symbol.execute({ name: "run_job", lines: 0 }, ctx)
       expect(header.output).toContain("def run_job")
       expect(header.output).not.toContain("expensive")
+      const last = yield* symbol.execute({ name: "run_job" }, ctx)
+      expect(last.output.split("\n")[0]).toEndWith(" EOF")
+      const context = yield* (yield* CodeContextTool).init()
+      const end = yield* context.execute({ query: "run_job" }, ctx)
+      expect(end.output).toContain("2:     expensive()\n[EOF]")
+      expect(end.output).not.toContain("3: ")
       const ambiguous = yield* symbol.execute({ name: "load", lines: 10 }, ctx)
       expect(ambiguous.metadata).toMatchObject({ matches: 2 })
       expect(ambiguous.output).not.toContain("柚子")
@@ -390,6 +397,105 @@ it.instance(
       "box.ts": "class Box {\r\n  load() {\r\n    const item = '柚子'\r\n    return item\r\n  }\r\n}\r\n",
       "other.ts": "function load() {\n  return 'other body'\n}\n",
       "long.ts": `function huge() {\n  return "${"汉".repeat(450)}"\n}\n`,
+    },
+  },
+)
+
+it.instance(
+  "limits incidental chains in keyword searches and keeps distinct candidate files and locations",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const query = "build pending queue"
+      const compact = yield* context.execute({ query }, ctx)
+      const expanded = yield* context.execute({ query, maxBytes: 8192 }, ctx)
+      for (const item of [compact, expanded]) {
+        expect(item.output).toContain("buildPendingQueue()")
+        expect(item.output).toContain("use.ts:1")
+        expect(item.output).toContain("other.ts:1")
+        expect(item.output).toContain("jobs.ts:1")
+      }
+      expect(compact.metadata.truncated).toBe(true)
+      expect(compact.output).toContain("Partial")
+      expect(Buffer.byteLength(compact.output)).toBeLessThan(Buffer.byteLength(expanded.output) / 2)
+      expect(expanded.output).toContain("queue.consume(69)")
+      const scoped = yield* context.execute({ query, scope: "isolated" }, ctx)
+      expect(scoped.output).toContain("buildPendingQueue()")
+      expect(scoped.metadata.truncated).toBe(true)
+      expect(Buffer.byteLength(scoped.output)).toBeLessThan(1300)
+    }),
+  {
+    files: {
+      "isolated/jobs.ts":
+        "export function buildPendingQueue() {\n" +
+        Array.from({ length: 70 }, (_, i) => `  queue.consume(${i}) // consumes a pending job`).join("\n") +
+        "\n}",
+      "use.ts": "buildPendingQueue()\n",
+      "other.ts": "export const pending = queue.size",
+    },
+  },
+)
+
+it.instance(
+  "adds the enclosing declaration when task words occur only inside the body, without parsing more files",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const result = yield* tool.execute({ query: "pending invoice currency confirmation", scope: "in" }, ctx)
+      expect(result.output).toContain("1: export function settle() {")
+      expect(result.output).toContain("invoice")
+      expect(result.output).not.toContain("unrelated")
+      expect(result.output).not.toContain("outside")
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+    }),
+  {
+    files: {
+      "in/actions.ts": [
+        "export function settle() {",
+        ...Array(10).fill("  prepare()"),
+        "  const invoice = pending()",
+        "  confirmation(invoice.currency)",
+        "}",
+        ...Array(10).fill(""),
+        "export function unrelated() {}",
+      ].join("\n"),
+      "outside.ts": "export function outside() { pending(invoice, currency, confirmation) }",
+    },
+  },
+)
+
+it.instance(
+  "paginates a compact outline without splitting records or skipping declarations on the same line",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeSymbolTool).init()
+      const file = "nested/文件夹/module.ts"
+      const names: string[] = []
+      let offset = 0
+      for (let i = 0; i < 8; i++) {
+        const result = yield* tool.execute({ file, maxBytes: 512, offset }, ctx)
+        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512)
+        expect(result.output.replaceAll("\\", "/").split(file)).toHaveLength(2)
+        expect(result.output).not.toContain("�")
+        expect(result.metadata).toMatchObject({ matches: 48 })
+        const page = Array.from(result.output.matchAll(/^(\d+)-(\d+) function (函数\d+) @(\d+):(\d+)$/gm))
+        expect(page.length).toBeGreaterThan(0)
+        names.push(...page.map((m) => m[3]))
+        if (!result.metadata.truncated) break
+        offset += page.length
+        expect(result.output).toContain(`Next offset=${offset}`)
+        expect(result.metadata).toMatchObject({ nextOffset: offset })
+      }
+      expect(names).toEqual(Array.from({ length: 48 }, (_, i) => `函数${i}`))
+      expect((yield* tool.execute({ file, offset: 48 }, ctx)).output).toContain("End of outline")
+      expect(Exit.isFailure(yield* Effect.exit(tool.execute({ file, name: "函数1", offset: 1 }, ctx)))).toBe(true)
+    }),
+  {
+    files: {
+      "nested/文件夹/module.ts": Array.from(
+        { length: 24 },
+        (_, i) => `function 函数${2 * i}() {} function 函数${2 * i + 1}() {}`,
+      ).join("\n"),
     },
   },
 )

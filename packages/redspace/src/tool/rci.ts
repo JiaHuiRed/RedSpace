@@ -6,7 +6,7 @@ import { Filesystem } from "@/util/filesystem"
 import { excludes, Scope, workspace } from "./rci-workspace"
 import { concepts, contextAfter, contextBefore, rank, terms } from "./rci-context"
 import { outline } from "./rci-outline"
-import { symbols } from "./rci-symbol"
+import { symbols, type OutlineItem } from "./rci-symbol"
 import { importHints } from "./rci-imports"
 import * as Tool from "./tool"
 
@@ -18,6 +18,7 @@ const contextParams = Schema.Struct({
   maxBytes: budget,
 })
 const symbolParams = Schema.Struct({
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   lines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 120 }))),
   semantic: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
@@ -26,7 +27,7 @@ const symbolParams = Schema.Struct({
   maxBytes: budget,
 })
 
-const notice = "\n[Partial results: search, source or output limit; missing results do not prove absence.]"
+const notice = "\n[Partial results: coverage limited, absence unproven.]"
 const contextBudget = 4096
 const maxBlocks = 16
 const maxLineColumns = 200
@@ -78,8 +79,11 @@ function excerpts(
   const files = new Set<string>()
   const format = (w: Window, start: number, end: number, width = maxLineColumns) => {
     const src = lines.get(w.file)!
-    const body = src.slice(start - 1, end).map((text, i) => `${start + i}: ${clipLine(text, words, width)}`)
-    return `${w.file}:${w.line}\n${body.join("\n")}`
+    const last = src.length - Number(src.at(-1) === "")
+    const body = src
+      .slice(start - 1, Math.min(end, last))
+      .map((text, i) => `${start + i}: ${clipLine(text, words, width)}`)
+    return `${w.file}:${w.line}\n${body.join("\n")}${end >= last ? "\n[EOF]" : ""}`
   }
   const add = (w: Window, block: string) => {
     const cost = Buffer.byteLength(block) + (blocks.length ? 2 : 0)
@@ -224,6 +228,27 @@ const sources = Effect.fnUntraced(function* (
   }
 })
 
+// A task can describe the body without spelling the function name. Look only in
+// already authorized source, and only offer a declaration supported by several terms.
+function containingTask(items: OutlineItem[], lines: string[], terms: string[]) {
+  let highest = Math.max(3, Math.ceil(terms.length * 0.6))
+  let best: OutlineItem | undefined
+  for (const item of items.slice(0, 256)) {
+    if (!/^(?:function|method|constructor)$/.test(item.kind) || item.line >= item.end) continue
+    const body = lines
+      .slice(item.line - 1, Math.min(item.end, item.line + 31))
+      .join("\n")
+      .slice(0, 4096)
+      .toLowerCase()
+    const matches = terms.filter((word) => body.includes(word)).length
+    if (matches < highest) continue
+    if (matches === highest && best && item.end - item.line >= best.end - best.line) continue
+    highest = matches
+    best = item
+  }
+  return best
+}
+
 export const CodeContextTool = Tool.define(
   "code_context",
   Effect.gen(function* () {
@@ -241,6 +266,11 @@ export const CodeContextTool = Tool.define(
           let partial = data.partial
           const windows = new Set<Window>()
           const byFile = new Map<string, Window[]>()
+          // A chain of incidental keyword hits can span an entire file. Give the first
+          // anchors context, keep distinct alternatives, and let maxBytes opt into full windows.
+          const compact = params.maxBytes === undefined && words.length > 1
+          const lead = data.ranked[0]
+          let anchors = 0
           for (const hit of data.ranked) {
             const src = lines.get(hit.file)
             if (!src) continue
@@ -248,9 +278,17 @@ export const CodeContextTool = Tool.define(
               partial = true
               continue
             }
-            const start = Math.max(1, hit.line - contextBefore)
-            const end = Math.min(src.length, hit.line + contextAfter)
             const list = byFile.get(hit.file) ?? []
+            if (compact && list.length === 3) {
+              partial = true
+              continue
+            }
+            const near = hit.file === lead.file && hit.line >= lead.line - 5 && hit.line <= lead.line + 11
+            const narrow = compact && anchors >= 2 && !near
+            anchors++
+            const start = narrow ? hit.line : Math.max(1, hit.line - contextBefore)
+            const end = narrow ? hit.line : Math.min(src.length, hit.line + contextAfter)
+            partial ||= narrow
             // A lower-ranked hit can bridge two earlier windows. Keep the
             // strongest anchor in its original position and emit each line once.
             const [overlap, ...others] = list.filter((window) => start <= window.end + 1 && end >= window.start - 1)
@@ -290,20 +328,42 @@ export const CodeContextTool = Tool.define(
           const maxBytes = params.maxBytes ?? contextBudget
           const hints: string[] = []
           const best = selected[0]
-          if (best && best.line > contextBefore + 1 && maxBytes >= 2048) {
-            const src = data.loaded.get(best.file)!
-            if (src.length <= 128 * 1024) {
-              const items = yield* Effect.promise(() => symbols(best.file, src))
+          const keywords = words.map((word) => word.toLowerCase()).filter((word) => word.length >= 3)
+          const inspect = compact && keywords.length >= 3 && !words.some((word) => /[_$]|[a-z][A-Z]/.test(word))
+          const candidates: Window[] = []
+          for (const hit of selected.slice(0, inspect ? Math.min(3, seenFiles.size) : 1)) {
+            if (maxBytes < 2048 || (!inspect && hit.line <= contextBefore + 1)) break
+            ctx.abort.throwIfAborted()
+            const src = data.loaded.get(hit.file)!
+            if (src.length > 128 * 1024) continue
+            const items = yield* Effect.promise(() => symbols(hit.file, src))
+            if (inspect) {
+              const task = containingTask(items, lines.get(hit.file)!, keywords)
+              if (task && !selected.some((w) => w.file === hit.file && w.start <= task.line && task.line <= w.end))
+                candidates.push({ file: hit.file, line: task.line, start: task.line, end: task.line })
+            }
+            if (hit === best && hit.line > contextBefore + 1) {
               const parent = items.findLast(
                 (item) =>
-                  item.start < best.line - contextBefore &&
-                  item.end >= best.line &&
+                  item.start < hit.line - contextBefore &&
+                  item.end >= hit.line &&
                   /^(?:function|method|constructor)$/.test(item.kind),
               )
-              if (parent && parent.name.length <= 80)
+              if (
+                parent &&
+                parent.name.length <= 80 &&
+                !candidates.some((w) => w.file === hit.file && w.line === parent.line)
+              )
                 hints.push(
                   `${parent.candidate ? "Possible scope" : "Scope"} at first hit: ${JSON.stringify(parent.name)} @${parent.line}`,
                 )
+            }
+          }
+          if (candidates.length) {
+            selected.splice(seenFiles.size, 0, ...candidates)
+            if (selected.length > maxBlocks) {
+              selected.length = maxBlocks
+              partial = true
             }
           }
           if (params.imports) {
@@ -344,7 +404,7 @@ export const CodeSymbolTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Find name or Owner.method, file for outline. Unique name: short body or lines from name (0=signature). @line:column is 1-based UTF-16. semantic=true for LSP.",
+        "Find name or Owner.method, file for outline (offset continues). Unique name: short body or lines from name (0=signature). @line:column is 1-based UTF-16. semantic=true for LSP.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -352,11 +412,13 @@ export const CodeSymbolTool = Tool.define(
           const name = parts?.pop()
           if (!name && !params.file) throw new Error("Provide a name or file")
           if (!name && params.lines !== undefined) throw new Error("lines requires a symbol name")
+          if (name && params.offset !== undefined) throw new Error("offset is for file outlines without a name")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
           const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))
           return result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
             scope: data.scope,
             matches: view.count,
+            ...(view.nextOffset !== undefined && { nextOffset: view.nextOffset }),
             ...view.source,
           })
         }).pipe(Effect.orDie),

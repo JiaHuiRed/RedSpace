@@ -30,10 +30,10 @@ export const Parameters = Schema.Struct({
   relation: Schema.optional(Schema.Literals(["references", "implementation", "callers", "callees"])),
   name: Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({ description: "Exact identifier spelling" }),
   file: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))).annotate({
-    description: "Anchor file (workspace-relative or absolute); requires line and column",
+    description: "Anchor path. Supply file, line and column together",
   }),
-  line: Schema.optional(POSITION).annotate({ description: "1-based anchor line on disk; requires file and column" }),
-  column: Schema.optional(POSITION).annotate({ description: "1-based UTF-16 anchor column; requires file and line" }),
+  line: Schema.optional(POSITION).annotate({ description: "1-based line" }),
+  column: Schema.optional(POSITION).annotate({ description: "1-based UTF-16 column" }),
 })
 
 const LspLocation = Schema.Struct({
@@ -159,17 +159,25 @@ function sceneTargets(source: string) {
   return targets
 }
 
-function outputRow(root: string, site: Site) {
+function outputRow(root: string, site: Site, previous?: Site) {
   const { file, line, column, text } = site
   const label = displayPath(root, file.physical)
-  const position = `${label}:${line}:${column}`
+  const samePath = text !== undefined && label.length >= 16 && previous?.file.physical === file.physical
+  const position = `${samePath ? "  " : label}:${line}:${column}`
   if (text === undefined) return `${position} [reference]`
   const start = Math.max(0, column - 65)
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
   const kind = clue(relativePath(root, file.physical), text, column)
   const hint = kind === "connection" && site.hint ? ` (${site.hint})` : ""
-  return `${position} [${kind}] ${excerpt}${hint}`
+  // Keep every address and its clue, but avoid copying the same complete line for each token.
+  const repeated =
+    previous?.file.physical === file.physical &&
+    previous.line === line &&
+    previous.text === text &&
+    previous.column <= 65 &&
+    text.length <= previous.column + 279
+  return `${position} [${kind}]${repeated ? "" : " " + excerpt}${hint}`
 }
 
 function result(
@@ -184,14 +192,14 @@ function result(
   const output = [
     mode === "semantic"
       ? `LSP semantic ${relation} for ${name} (server coverage may vary; declarations may be included).`
-      : `Ripgrep text candidates for ${name} (not verified bindings; ignored, binary and excluded paths are not searched).`,
-    ...(mode === "text" && relation !== "references"
-      ? [`No verified ${relation}. Matches below are occurrences of the requested name only.`]
-      : []),
+      : `Text matches for ${name}, not verified bindings. Ignored, binary and excluded files skipped.`,
+    ...(mode === "text" && relation !== "references" ? [`No verified ${relation}. Name matches only.`] : []),
     ...(options.scope ? [`Search scope: ${JSON.stringify(options.scope)}.`] : []),
     ...(options.fallback ? [options.fallback] : []),
     ...(options.details ?? []),
-    "Locations are workspace-relative, 1-based UTF-16. Kind labels are same-line clues, not semantic classifications.",
+    mode === "text"
+      ? "Workspace paths, 1-based UTF-16. Indent repeats path. [Kinds] are clues."
+      : "Workspace paths, 1-based UTF-16.",
     ...(sites.length === 0 ? ["No results in the searched scope; this does not prove absence."] : []),
   ]
   const notice = "Output exceeded 16 KiB; additional locations omitted."
@@ -199,7 +207,7 @@ function result(
   for (const note of notes) remaining -= Buffer.byteLength(`\nIncomplete: ${note}`)
   let shown = 0
   for (const site of sites) {
-    const row = outputRow(root, site)
+    const row = outputRow(root, site, sites[shown - 1])
     remaining -= Buffer.byteLength(row) + 1
     if (remaining < 0) {
       notes.push(notice)
@@ -260,9 +268,7 @@ export const CodeRefsTool = Tool.define(
       // An optional semantic lookup must not prevent an allowed text search.
       // Once we ask for LSP, any rejection still terminates the call.
       const lsp = ctx.extra?.lspDenied === true ? undefined : yield* Effect.serviceOption(LSP.Service)
-      const unavailable = lsp
-        ? "No LSP service available; using text candidates."
-        : "LSP disabled by policy; using text candidates."
+      const unavailable = lsp ? "No LSP service available." : "LSP disabled by policy."
       let fallback = ""
       const details: string[] = []
 
@@ -391,7 +397,18 @@ export const CodeRefsTool = Tool.define(
             a.site.column - b.site.column,
         )
         if (ordered.length > MAX_RESULTS) capped = true
-        const shown = ordered.slice(0, MAX_RESULTS).map((entry) => entry.site)
+        // Under the location cap, one noisy file must not consume every available slot.
+        // Keep source/test/docs priority inside each pass and preserve order within a file.
+        const represented = new Set<string>()
+        const first: Site[] = []
+        const rest: Site[] = []
+        for (const entry of ordered) {
+          if (ordered.length > MAX_RESULTS && represented.has(entry.relative)) rest.push(entry.site)
+          else first.push(entry.site)
+          represented.add(entry.relative)
+          if (first.length === MAX_RESULTS) break
+        }
+        const shown = first.concat(rest.slice(0, MAX_RESULTS - first.length))
         if (skipped) notes.push("Some paths could not be verified inside the workspace.")
         if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
         for (const site of shown) site.hint = sceneHints.get(site.file.physical)?.get(site.line)
@@ -538,7 +555,7 @@ export const CodeRefsTool = Tool.define(
 
     return {
       description:
-        "Exact name references, implementation, callers or callees. Supply file,line,column for LSP on ambiguous or candidate names. Text fallback lists occurrences only. Scope filters results.",
+        "References, implementation, callers or callees. Anchor ambiguous names for LSP. Text fallback shows occurrences only.",
       parameters: Parameters,
       execute,
     }

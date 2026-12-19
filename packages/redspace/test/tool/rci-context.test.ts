@@ -105,3 +105,17 @@ test("explicit test intent promotes tests and a compound identifier beats noisy 
   ]
   expect(rank(["loadCache", "cache", "route", "result"], cases)[0].file).toBe("z.ts")
 })
+
+test("task keywords favor segmented names, including acronyms and nested generics, over repeated calls", () => {
+  for (const [query, name, text] of [
+    ["handle pending jobs", "handlePendingJobs", "fn handlePendingJobs() {"],
+    ["sync inventory", "sync_inventory", "static void sync_inventory(const char *key) {"],
+    ["transformItems request", "transformItems", "pub fn transformItems<T: AsRef<Path>>(args: T) {"],
+  ]) {
+    const rows = [
+      { file: "a.rs", line: 1, text: "return " + name + "(request);" },
+      { file: "z.rs", line: 1, text },
+    ]
+    expect(rank(terms(query), rows)[0].file).toBe("z.rs")
+  }
+})

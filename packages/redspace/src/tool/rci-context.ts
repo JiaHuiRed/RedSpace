@@ -106,6 +106,27 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
       }
     }
   }
+  // Prefer a recognizable declaration over a line that happens to use many search terms.
+  // Multi-word identifiers often abbreviate the task's verbs or include a receiver.
+  const affinity = (id: string) => {
+    if (wantsTests) return 0
+    const lower = id.toLowerCase()
+    if (identifiers.has(lower)) return 30
+    const parts = id
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+    const shared = new Set(
+      parts.filter(
+        (part) =>
+          part.length >= 3 &&
+          query.some(
+            (word) => part === word || (part.length >= 4 && word.length - part.length <= 3 && word.startsWith(part)),
+          ),
+      ),
+    )
+    return shared.size >= 2 ? 14 : shared.size ? 7 : 0
+  }
   const scored = hits.flatMap((hit) => {
     const text = hit.text.toLowerCase()
     const matched = query.filter((word) => text.includes(word))
@@ -113,12 +134,14 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
 
     const file = hit.file.toLowerCase()
     const gd = file.endsWith(".gd") ? gdDeclaration.exec(hit.text)?.[1] : undefined
-    const name = (gd ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1])?.toLowerCase()
+    const candidate = gd ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1]
+    const name = candidate?.toLowerCase()
     const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
     const comment = /^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text)
     const call = !comment && !name && callers.some((caller) => caller.pattern.test(text))
     const tier = fileTier(hit.file)
     let extra = wantsTests && tier === "test" ? 12 : 0
+    let boost = multilingual && candidate && !comment ? affinity(candidate) : 0
     if (multilingual) {
       const nearby = new Set<string>()
       const rows = lines.get(hit.file)!
@@ -138,10 +161,15 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     }
     if (!comment && /\.(?:java|cs|[ch](?:pp|xx)?|cc|hh|go|rs|kt|swift|dart|php)$/i.test(file)) {
       const method =
-        /(?:\b(?:fn|fun|func|function)\s+(?:\([^()]*\)\s+)?|[\w*?>\]]\s+\*?)([_\p{ID_Start}][\p{ID_Continue}]*)(?:<[^<>()]+>)?\s*\(/gu
+        /(?:\b(?:fn|fun|func|function)\s+(?:\([^()]*\)\s+)?|(?:[\w*?>\]]|[A-Z_]+\([^()]*\))\s+\*?)([_\p{ID_Start}][\p{ID_Continue}]*)(?:<[^()]{1,200}>)?\s*\(/gu
       for (const m of hit.text.slice(0, 1024).matchAll(method)) {
-        if (/^(return|new|throw|if|else)\b/.test(m[0]) || /^(?:if|while|for|switch|catch|return)$/.test(m[1])) continue
+        if (
+          /\b(?:return|new|throw|if|else)\b/.test(hit.text.slice(0, m.index + 1)) ||
+          /^(?:if|while|for|switch|catch|return)$/.test(m[1])
+        )
+          continue
         const id = m[1].toLowerCase()
+        if (multilingual) boost = Math.max(boost, affinity(m[1]))
         if (multilingual && query.some((w, i) => i > 0 && id.replaceAll("_", "").includes(query[i - 1] + w))) extra += 8
         if (query.includes(id)) extra += 7
         else if (multilingual) extra += Math.min(8, matched.filter((w) => id.includes(w)).length * 3)
@@ -149,6 +177,7 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     }
     const score =
       extra +
+      boost +
       10 * matched.length +
       (matched.some((word) => name?.includes(word)) ? 4 : 0) +
       (matched.some((word) => tokens.has(word)) ? 2 : 0) +

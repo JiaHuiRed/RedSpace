@@ -643,3 +643,50 @@ it.instance(
     },
   },
 )
+
+it.instance(
+  "keeps distinct columns and their clues without repeating a complete source line",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const found = yield* refs.execute({ name: "draw" }, ctx)
+      expect(found.output).toContain("twice.ts:1:1 [call]")
+      expect(found.output).toContain("twice.ts:1:15 [call]")
+      expect(found.output.split("draw('left')")).toHaveLength(2)
+      expect(found.output).toContain("draw('right')")
+      expect(found.metadata.shown).toBe(2)
+      const long = yield* refs.execute({ name: "refresh" }, ctx)
+      expect(long.output.replaceAll("\\", "/")).toContain("components/panel/draw.ts:1:1 [call] refresh()")
+      expect(long.output).toContain("\n  :2:1 [call] refresh(2)")
+      expect(long.output).toContain("other.ts:1:1 [call]")
+      expect(long.metadata.shown).toBe(3)
+    }),
+  {
+    files: {
+      "twice.ts": "draw('left'); draw('right')\n",
+      "components/panel/draw.ts": "refresh()\nrefresh(2)\n",
+      "other.ts": "refresh(3)\n",
+    },
+  },
+)
+
+it.instance(
+  "the text location cap leaves room for callers beyond the busiest file",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const found = yield* refs.execute({ name: "draw" }, ctx)
+      expect(found.metadata).toMatchObject({ mode: "text", shown: 100, incomplete: true })
+      expect(found.output).toContain("a.ts:1:1 [call]")
+      expect(found.output).toContain("b.ts:1:1 [call]")
+      expect(found.output).toContain("c.ts:1:1 [call]")
+      expect(found.output).toContain("More than 100 text candidates")
+    }),
+  {
+    files: {
+      "a.ts": "draw()\n".repeat(125),
+      "b.ts": "draw('second')\n",
+      "c.ts": "draw('third')\n",
+    },
+  },
+)
