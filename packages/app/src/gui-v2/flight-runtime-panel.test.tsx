@@ -112,3 +112,32 @@ test("a failed tree probe keeps the last sample without exposing the native erro
   expect(element("desktop")?.textContent).toContain("+1.0 MiB")
   expect(document.body.textContent).not.toContain("sensitive native diagnostics")
 })
+
+test("compares PID membership even at a constant count and can switch back to Electron", async () => {
+  let samples = 0
+  mount(async (mode) => {
+    const data = tree(1000)
+    if (mode === "electron") return { ...data, scope: mode, processes: data.processes.slice(0, 1) }
+    if (samples++ > 0) {
+      data.sampledAt += 12000
+      data.processes[2] = { ...data.processes[2], pid: 99, role: "git" }
+    }
+    return data
+  })
+  click("runtime")
+  await Bun.sleep(0)
+  for (const expected of [false, true, true]) {
+    click("tree")
+    await Bun.sleep(0)
+    expect(element("desktop")?.dataset.scope).toBe("tree")
+    expect(!!element("process-changes")).toBe(expected)
+  }
+  const changes = element("process-changes")!
+  expect(changes.textContent).toContain("PID 99")
+  expect(changes.textContent).toContain("PID 44")
+  expect(changes.textContent).not.toContain("PID 42")
+  click("electron")
+  await Bun.sleep(0)
+  expect(element("desktop")?.dataset.scope).toBe("electron")
+  expect(element("process-changes")).toBeNull()
+})

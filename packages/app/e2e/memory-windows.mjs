@@ -12,14 +12,21 @@ const exec = promisify(execFile)
 const services = ["webqa", "web-search", "su-prememory", "mcp-process-mgmt"]
 const byName = new Map(["node", "bun", "rg", "fff-mcp", "conhost", "cmd", "powershell", "pwsh"].map(n => [n, n]))
 
-async function snapshot(app) {
-  const root = app.process().pid
+// On Windows the Playwright launcher can be cmd.exe. Use Electron's own Browser PID for
+// every tree query so the wrapper is neither counted nor mistaken for the main process.
+async function electronProcesses(app) {
   const roles = await app.evaluate(({ app }) => app.getAppMetrics().map(m => [m.pid, m.type]))
+  const root = roles.find(([, type]) => type === "Browser")?.[0]
+  assert.ok(Number.isSafeInteger(root) && root > 0, "Missing Electron Browser PID")
+  return { root, roles }
+}
+
+async function snapshot(app) {
+  const { root, roles } = await electronProcesses(app)
   const sidecar = await (await app.firstWindow()).evaluate(async () => (await window.api.getSidecarState()).pid)
   const role = new Map(roles)
   role.set(root, "main")
   if (sidecar) role.set(sidecar, "sidecar")
-  assert.ok(Number.isSafeInteger(root) && root > 0)
   const { stdout } = await exec("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `
     $ErrorActionPreference = 'Stop'
     $items = Get-CimInstance Win32_PerfRawData_PerfProc_Process
@@ -113,6 +120,7 @@ export async function benchmark({ app, api, project, sibling, hold }) {
     await sample(app, "two-active")
     // Inspect existing counters only. Leave the Windows process probe until all A/B samples are complete.
     const active = await runtimeStats(api)
+    assert.ok(active.instances.registered >= 2)
     assert.ok(active.sessions.busy >= 2, "Both held sessions must be visible in global counters")
     assert.ok(active.mcp.deferred >= 2 * services.length, "Both deferred catalogs must be counted")
     console.log("RS_RUNTIME " + JSON.stringify({
@@ -124,8 +132,15 @@ export async function benchmark({ app, api, project, sibling, hold }) {
   }
   await delay(12000)
   await sample(app, "two-idle")
+  const idle = await runtimeStats(api)
   await api("POST", "/instance/dispose", undefined, sibling)
   await sample(app, "second-disposed")
+  const disposed = await runtimeStats(api)
+  assert.equal(disposed.instances.registered, idle.instances.registered - 1)
+  assert.equal(disposed.mcp.deferred, idle.mcp.deferred - services.length)
+  console.log("RS_RUNTIME " + JSON.stringify({
+    phase: "second-disposed", instances: disposed.instances, mcp: disposed.mcp, busy: disposed.sessions.busy,
+  }))
 }
 
 // Exact numeric/boolean fields also guard against returning prompts, workspace paths or credentials.
@@ -160,7 +175,7 @@ async function runtimeStats(api) {
       assert.ok(flags.has(name) ? typeof value === "boolean" : numeric(value), `Invalid runtime counter ${group}.${name}`)
     }
   }
-  assert.ok(stats.instances.registered >= 2)
+  assert.ok(stats.instances.registered >= 1)
   assert.ok(stats.server.rssBytes > 0 && stats.server.heapUsedBytes > 0 && stats.server.heapTotalBytes > 0)
   assert.ok(stats.recorder.capacity > 0 && stats.recorder.pending <= stats.recorder.capacity)
   return stats
@@ -206,6 +221,7 @@ export async function verifyRuntime(app, api, project, sibling) {
     assert.equal(current[key]?.status, key === "mcp-process-mgmt" ? "connected" : "deferred")
   }
   const stats = await runtimeStats(api)
+  assert.ok(stats.instances.registered >= 2)
   assert.ok(stats.mcp.local >= 1 && stats.mcp.deferred >= 2 * services.length - 1)
 
   // open() has already awaited initialization on this V2 main frame.
@@ -216,7 +232,7 @@ export async function verifyRuntime(app, api, project, sibling) {
   const manager = (await processRoles(app)).find(r => r.Role === "Process manager")
   assert.ok(manager && !light.has(manager.PID), "The lightweight snapshot must exclude external tools")
   assert.ok(tree.get(manager.PID)?.role === "process-manager")
-  const root = app.process().pid
+  const { root } = await electronProcesses(app)
   const sidecar = external.find(r => r.role === "sidecar")?.pid
   const native = await app.browserWindow(page)
   const renderer = await native.evaluate(win => win.webContents.getOSProcessId()).finally(() => native.dispose())
@@ -252,6 +268,9 @@ export async function verifyRuntime(app, api, project, sibling) {
     ? measured.reduce((sum, r) => sum + r.privateWorkingSetBytes, 0) / 1048576
     : undefined
   assert.equal(value.trim(), privateMiB === undefined ? "—" : privateMiB.toFixed(1) + " MiB")
+  await page.locator('[data-action="flight-electron"]').click({ timeout: 15000 })
+  await page.locator('[data-testid="flight-desktop"][data-scope="electron"]').waitFor({ timeout: 15000 })
+  assert.equal(await page.getByTestId("flight-process-changes").count(), 0, "Do not compare different scopes")
   console.log("RS_RUNTIME " + JSON.stringify({
     phase: "first-use", instances: stats.instances, mcp: stats.mcp, electron: light.size, tree: displayed.length,
     measured: measured.length, privateMiB, serverRssMiB: stats.server.rssBytes / 1048576,
@@ -271,9 +290,10 @@ export async function verifyFirstUse(api, project, app) {
 }
 
 async function processRoles(app) {
+  const { root } = await electronProcesses(app)
   const { stdout } = await exec("pwsh", [
     "-NoProfile", "-NonInteractive", "-File", "script/windows-process-snapshot.ps1",
-    "-RootProcessId", String(app.process().pid), "-AsJson",
+    "-RootProcessId", String(root), "-AsJson",
   ], { timeout: 15000, windowsHide: true })
   return JSON.parse(stdout.trim())
 }

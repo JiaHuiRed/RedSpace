@@ -1,7 +1,7 @@
 import type { GlobalRuntimeStats, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createMemo, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
-import { summarizeDesktop, type DesktopRuntimeSnapshot, type DesktopSampler } from "./flight-runtime"
+import { compareProcesses, summarizeDesktop, type DesktopRuntimeSnapshot, type DesktopSampler } from "./flight-runtime"
 import { runtimeT as t, type RuntimeKey } from "./flight-runtime.strings"
 import { guiV2Locale } from "./strings"
 import "./flight-runtime.css"
@@ -17,7 +17,9 @@ function uptime(seconds: number) {
 }
 
 // Keep only two manual samples per source. A failed refresh must not replace a good sample with zeros.
-function createSample<T extends { sampledAt: number }>(read: (signal: AbortSignal, tree: boolean) => Promise<T>) {
+function createSample<T extends { sampledAt: number; scope?: DesktopRuntimeSnapshot["scope"] }>(
+  read: (signal: AbortSignal, tree: boolean) => Promise<T>,
+) {
   const [state, set] = createStore<{
     current?: T
     previous?: T
@@ -33,8 +35,11 @@ function createSample<T extends { sampledAt: number }>(read: (signal: AbortSigna
     try {
       const next = await read(controller.signal, tree)
       if (controller.signal.aborted) return
-      if (state.current?.sampledAt === next.sampledAt) set({ cached: true, failed: false })
-      else set({ previous: state.current, current: next, failed: false })
+      if (state.current?.sampledAt === next.sampledAt && state.current.scope === next.scope) {
+        set({ cached: true, failed: false })
+      } else {
+        set({ previous: state.current, current: next, failed: false })
+      }
     } catch {
       if (!controller.signal.aborted) set({ failed: true })
     } finally {
@@ -169,6 +174,7 @@ const roles: Record<string, string> = {
 function ProcessList(props: { data: DesktopRuntimeSnapshot; previous?: DesktopRuntimeSnapshot }) {
   const tree = () => props.data.scope === "tree"
   const summary = createMemo(() => summarizeDesktop(props.data))
+  const changes = createMemo(() => compareProcesses(props.data, props.previous))
   const change = () => {
     if (!props.previous || props.previous.scope !== props.data.scope) return
     const prev = summarizeDesktop(props.previous)
@@ -186,6 +192,30 @@ function ProcessList(props: { data: DesktopRuntimeSnapshot; previous?: DesktopRu
         <div>{t("count")}<b>{summary().count}</b></div>
       </div>
       <div class="runtime-note">{tree() ? t("treeNote") : t("electronNote")}</div>
+      <Show when={changes()}>
+        {(diff) => (
+          <Show
+            when={diff().added.length + diff().missing.length > 0}
+            fallback={<div class="runtime-note">{t("unchanged")}</div>}
+          >
+            <details class="runtime-changes" data-testid="flight-process-changes">
+              <summary>{t("added")} {diff().added.length} · {t("missing")} {diff().missing.length}</summary>
+              <For each={["added", "missing"] as const}>
+                {(kind) => (
+                  <For each={diff()[kind]}>
+                    {(row) => (
+                      <div class="runtime-role">
+                        <span>{t(kind)} · {roles[row.role] ?? row.role}</span>
+                        <span>PID {row.pid}</span>
+                      </div>
+                    )}
+                  </For>
+                )}
+              </For>
+            </details>
+          </Show>
+        )}
+      </Show>
       <Show when={tree() && (summary().privateWS === undefined || summary().committed === undefined)}>
         <div class="runtime-warn">{t("incomplete")}</div>
       </Show>
@@ -226,11 +256,9 @@ function Desktop(props: { sample: DesktopSampler }) {
       <div class="runtime-head">
         <strong>{t("desktop")} · {tree() ? "Windows" : "Electron"}</strong>
         <Show when={state.current}>{(d) => <time>{clock.format(d().sampledAt)}</time>}</Show>
-        <Show when={!tree()}>
-          <button type="button" data-action="flight-electron" disabled={state.loading} onClick={() => refresh()}>
-            {t("refresh")}
-          </button>
-        </Show>
+        <button type="button" data-action="flight-electron" disabled={state.loading} onClick={() => refresh()}>
+          {tree() ? t("electronOnly") : t("refresh")}
+        </button>
         <Show when={state.current?.treeAvailable}>
           <button type="button" data-action="flight-tree" disabled={state.loading} onClick={() => refresh(true)}>
             {tree() ? t("treeAgain") : t("tree")}

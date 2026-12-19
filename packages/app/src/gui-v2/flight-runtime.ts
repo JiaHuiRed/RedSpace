@@ -18,6 +18,17 @@ export type DesktopSampler = (mode: DesktopRuntimeSnapshot["scope"]) => Promise<
 type Row = DesktopRuntimeSnapshot["processes"][number]
 type Field = "workingSetBytes" | "privateWorkingSetBytes" | "privateBytes"
 
+// A PID no longer in this scope might have been reparented. Report membership, not inferred exits.
+export function compareProcesses(current: DesktopRuntimeSnapshot, previous?: DesktopRuntimeSnapshot) {
+  if (!previous || current.scope !== previous.scope) return
+  const before = new Set(previous.processes.map((row) => row.pid))
+  const after = new Set(current.processes.map((row) => row.pid))
+  return {
+    added: current.processes.filter((row) => !before.has(row.pid)),
+    missing: previous.processes.filter((row) => !after.has(row.pid)),
+  }
+}
+
 function total(rows: Row[], field: Field) {
   let sum = 0
   for (const row of rows) {

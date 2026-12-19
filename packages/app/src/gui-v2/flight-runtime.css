@@ -66,6 +66,11 @@
     .runtime-heap, .runtime-role { justify-content: space-between; }
     .runtime-heap { gap: 3px 12px; }
     .runtime-note { font-size: var(--v2-type-meta); margin-top: 4px; }
+    .runtime-changes {
+      margin-top: 6px;
+      summary { padding-block: 4px; color: var(--v2-text-text-base); }
+      .runtime-role { padding: 2px 0 2px 14px; }
+    }
     .runtime-warn { color: var(--v2-state-fg-warning); }
     [role="status"] { margin-bottom: 8px; }
     .runtime-groups {
@@ -107,7 +112,7 @@
         transform: rotate(-45deg);
       }
       details[open] summary > span:first-child::before { transform: rotate(45deg); }
-      small { color: var(--rec-muted); font-size: inherit; }
+      small { color: var(--rec-muted); font-size: inherit; white-space: nowrap; }
       b { text-align: end; }
       details .runtime-role { margin: 0 2px 5px 18px; }
     }
@@ -120,7 +125,7 @@
   }
 }
 
-@container recorder (max-width: 365px) {
+@container recorder (max-width: 420px) {
   .gui-v2-flight-recorder-body .flight-runtime .runtime-processes summary { grid-template-columns: minmax(0, 1fr) auto; }
   .gui-v2-flight-recorder-body .flight-runtime .runtime-bar { display: none; }
 }
