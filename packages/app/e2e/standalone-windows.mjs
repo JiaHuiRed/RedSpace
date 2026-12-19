@@ -72,12 +72,30 @@ const provider = createServer(async (request, response) => {
 provider.listen(0, "127.0.0.1")
 await once(provider, "listening")
 let desktop
-async function open() {
+async function open({ firstLaunch = false } = {}) {
   desktop = await _electron.launch({
     executablePath: exe, args: [], cwd: project, timeout: 90000,
     env: { ...process.env, REDCODE_DB: oldDB, REDCODE_CONFIG: path.join(project, "redcode.jsonc") },
   })
-  const page = await desktop.firstWindow()
+  const page = await desktop.firstWindow({ timeout: 90000 })
+  await page.waitForURL(
+    (url) => url.protocol === "oc:" && url.host === "renderer" && url.pathname === "/v2.html",
+    { timeout: 90000 },
+  )
+  await page.locator("#root:not([inert]) [data-component=gui-v2]").waitFor({ state: "visible", timeout: 90000 })
+  if (firstLaunch) await page.locator("[data-component=workbench-home]").waitFor({ state: "visible", timeout: 90000 })
+  const status = await page.evaluate(async () => {
+    const sidecar = await window.api.getSidecarState()
+    const gateway = await window.api.getMobileGatewayStatus()
+    return {
+      phase: sidecar.phase,
+      running: gateway.running,
+      approval: typeof window.api.delegateMobileGatewayApproval,
+      revoke: typeof window.api.stopMobileGatewayApproval,
+    }
+  })
+  assert.deepEqual(status, { phase: "running", running: false, approval: "function", revoke: "function" })
+  console.log("Electron rendered the V2 workbench with a running sidecar and an idle mobile gateway.")
   const server = await page.evaluate(() => window.api.awaitInitialization(() => {}))
   const authorization = "Basic " + Buffer.from(`${server.username ?? "redcode"}:${server.password}`).toString("base64")
   return async (method, route, data, directory = project) => {
@@ -106,7 +124,7 @@ async function turn(api, text) {
   return (await api("GET", `/session/${session.id}/message`)).flatMap((m) => m.parts.filter((p) => p.type === "tool"))
 }
 try {
-  const api = await open()
+  const api = await open({ firstLaunch: true })
   const link = "redspace://open-project?" + new URLSearchParams({ directory: project })
   const second = spawn(exe, [link], { cwd: project })
   assert.equal((await once(second, "exit"))[0], 0)

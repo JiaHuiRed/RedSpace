@@ -1,0 +1,41 @@
+name: Electron Windows smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/electron-windows.yml"
+      - "packages/app/e2e/standalone-windows.mjs"
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - uses: ./.github/actions/setup-bun
+        with:
+          save-cache: "false"
+      # release:win builds the NSIS installer with --publish never.
+      - name: Build the Windows x64 installer
+        working-directory: packages/desktop
+        run: bun run release:win
+      - name: Install and exercise the real Electron application
+        shell: pwsh
+        run: |
+          $installer = @(Get-Item packages/desktop/dist/RedSpace-Setup-*-win-x64.exe)
+          if ($installer.Count -ne 1) { throw "Expected one x64 installer" }
+          $installed = Join-Path $env:RUNNER_TEMP 'RedSpaceInstalled'
+          $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList "/S /D=$installed" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+          node packages/app/e2e/standalone-windows.mjs "$installed/RedSpace.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
