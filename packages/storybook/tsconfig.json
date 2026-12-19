@@ -8,6 +8,9 @@
     "lib": ["es2023", "dom", "dom.iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "paths": {
+      "@/*": ["../app/src/*"]
+    },
     "noEmit": true,
     "strict": true,
     "types": ["vite/client", "node"]
