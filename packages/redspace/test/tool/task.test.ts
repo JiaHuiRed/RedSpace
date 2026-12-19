@@ -567,11 +567,12 @@ describe("tool.task", () => {
     { config: { subagent_models: { execute: { light: "fast/luna", strong: "deep/terra", light_variant: "low" } } } },
   )
 
-  explore.instance("persists an Explore result through a legacy agent alias", () =>
+  explore.instance("keeps the whole Explore result and projects the start and verdict through a legacy alias", () =>
     Effect.gen(function* () {
       const sessions = yield* Session.Service
       const storage = yield* Storage.Service
       const { chat, assistant } = yield* seed()
+      const report = "source evidence\n" + "中".repeat(12_000) + "\nverification failed"
       const tool = yield* TaskTool
       const def = yield* tool.init()
       const result = yield* def.execute(
@@ -585,7 +586,7 @@ describe("tool.task", () => {
           messageID: assistant.id,
           agent: "build",
           abort: new AbortController().signal,
-          extra: { promptOps: stubOps({ text: "evidence" }), bypassAgentCheck: true },
+          extra: { promptOps: stubOps({ text: report }), bypassAgentCheck: true },
           messages: [],
           metadata: () => Effect.void,
           ask: () => Effect.void,
@@ -599,12 +600,15 @@ describe("tool.task", () => {
         String(child.id),
       ])
       expect(record.result?.status).toBe("ready_for_review")
-      expect(record.result?.summary).toBe("evidence")
+      expect(record.result?.summary).toBe(report)
       expect(record.result?.toolCalls).toBeUndefined()
       // 261108 Red 输出契约跟 66a45fc2 后的形状：status 字样不再进 output，
       // 改为 task_id 续接提示 + <task_result> 摘要块；语义由上面 record 三断言钉住
       expect(result.output).toContain("task_id:")
       expect(result.output).toContain("<task_result>")
+      expect(result.output).toContain("source evidence")
+      expect(result.output).toContain("verification failed")
+      expect(result.output).toContain(`open child session ${child.id}`)
     }),
   )
 

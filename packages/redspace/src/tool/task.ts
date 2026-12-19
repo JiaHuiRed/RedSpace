@@ -795,7 +795,7 @@ export const TaskTool = Tool.define(
             Effect.tapError(() => sessions.remove(nextSession.id).pipe(Effect.ignore)),
           )
       }
-      const projectResult = (text: string) => (explorePacket ? boundedTaskText(text) : text)
+      const projectResult = (text: string) => (explorePacket ? boundedTaskText(text, nextSession.id) : text)
       const runtimeKey = ["task-runtime", String(nextSession.id)]
       const startedAt = Date.now()
       const persistResult = Effect.fn("TaskTool.persistResult")(function* (input: {

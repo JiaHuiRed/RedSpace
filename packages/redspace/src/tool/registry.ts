@@ -86,6 +86,21 @@ import { and, eq, sql } from "drizzle-orm"
 
 const log = Log.create({ service: "tool.registry" })
 
+const SearchToolsParameters = Schema.Struct({
+  query: Schema.String.annotate({ description: "Search keywords to find relevant tools" }),
+  enable: Schema.optional(
+    Schema.String.annotate({
+      description: "Exact id of a gated tool from a previous search to activate for this session",
+    }),
+  ),
+})
+const SearchToolsWithSignature = Schema.Struct({
+  ...SearchToolsParameters.fields,
+  signature: Schema.optional(
+    Schema.Boolean.annotate({ description: "Return the parameter schema for an exact visible run_code binding" }),
+  ),
+})
+
 // 260826 Red 内建低频工具按需注册：这些工具全量历史近乎零调用（repo_clone/lsp/repo_overview/
 // external-directory 0 次、ast_grep 4 次），默认从模型工具表剔除——省固定前缀 schema token，
 // 也避免低频工具诱导模型走弯路（如让 lsp 干 typegraph 的活）。需要时显式开：
@@ -402,14 +417,7 @@ export const layer = Layer.effect(
           id: "search_tools",
           description:
             'Search for available tools by name or description. Use this when you don\'t know the exact tool name or want to discover tools for a specific task. Gated tools (registered but hidden from your tool list) appear marked [gated]; activate one by calling again with {"enable": "<id>"} — it joins your tool list on the next request.',
-          parameters: Schema.Struct({
-            query: Schema.String.annotate({ description: "Search keywords to find relevant tools" }),
-            enable: Schema.optional(
-              Schema.String.annotate({
-                description: "Exact id of a gated tool from a previous search to activate for this session",
-              }),
-            ),
-          }),
+          parameters: SearchToolsParameters,
           execute: (params: { query: string; enable?: string }, ctx) =>
             Effect.gen(function* () {
               const s = yield* InstanceState.get(state)
@@ -655,6 +663,7 @@ export const layer = Layer.effect(
                 description: entry.description,
                 schema: ToolJsonSchema.fromTool(entry),
               })),
+            filtered.some((entry) => entry.id === "search_tools"),
           )
         : undefined
 
@@ -662,14 +671,15 @@ export const layer = Layer.effect(
         filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           using _ = log.time(tool.id)
+          const parameters = runCodeSdk?.compact && tool.id === "search_tools" ? SearchToolsWithSignature : tool.parameters
           const output = {
             description: tool.description,
-            parameters: tool.parameters,
+            parameters,
             jsonSchema: tool.jsonSchema,
           }
           yield* plugin.trigger("tool.definition", { toolID: tool.id }, output)
           const jsonSchema =
-            output.parameters === tool.parameters || output.jsonSchema !== tool.jsonSchema
+            output.parameters === parameters || output.jsonSchema !== tool.jsonSchema
               ? output.jsonSchema
               : undefined
           return {
@@ -677,7 +687,7 @@ export const layer = Layer.effect(
             builtinExecution: s.execution.get(tool),
             description: [
               output.description,
-              tool.id === RunCodeTool.id ? runCodeSdk : undefined,
+              tool.id === RunCodeTool.id ? runCodeSdk?.text : undefined,
               tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
               tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
             ]
@@ -692,7 +702,31 @@ export const layer = Layer.effect(
         { concurrency: "unbounded" },
       )
 
-      return result
+      if (!runCodeSdk?.compact) return result
+      // Look up the filtered request's definitions, not the global catalog. No activation
+      // or call is made, and program execution continues through the usual dispatch gates.
+      return result.map((entry): Tool.Def => {
+        if (entry.id !== "search_tools") return entry
+        return {
+          ...entry,
+          execute: (input: unknown, ctx: Tool.Context) =>
+            Effect.suspend(() => {
+              const args = Schema.decodeUnknownSync(SearchToolsWithSignature)(input)
+              if (!args.signature) return entry.execute(args, ctx)
+              const target =
+                args.enable === undefined
+                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id)
+                  : undefined
+              return Effect.succeed({
+                title: "Program tool signature",
+                metadata: { found: target !== undefined },
+                output: target
+                  ? RunCodeSdk.exactSchema({ ...target, schema: ToolJsonSchema.fromTool(target) })
+                  : "Use one exact visible binding name without enable.",
+              })
+            }),
+        }
+      })
     })
 
     const named: Interface["named"] = Effect.fn("ToolRegistry.named")(function* () {

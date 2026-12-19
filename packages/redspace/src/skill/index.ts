@@ -393,30 +393,49 @@ function capDescription(text: string): string {
   return text.slice(0, MAX_DESCRIPTION_CHARS) + `\n[...truncated ${text.length - MAX_DESCRIPTION_CHARS} chars]`
 }
 
-export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean }) {
+export function fmt(list: Info[], opts: { verbose: boolean; namesOnly?: boolean; projectRoot?: string }) {
   const described = list.filter((skill): skill is Info & { description: string } => skill.description !== undefined)
   if (described.length === 0) return "No skills are currently available."
   if (opts.verbose) {
-    let budget = MAX_TOTAL_DESCRIPTION_CHARS
-    const omitted: string[] = []
-    const entries = described
+    const sorted = described
       .toSorted((a, b) => a.name.localeCompare(b.name))
-      .flatMap((skill) => {
-        const description = capDescription(skill.description)
-        if (description.length > budget) {
-          omitted.push(skill.name)
-          return []
-        }
-        budget -= description.length
-        return [
-          "  <skill>",
-          `    <name>${skill.name}</name>`,
-          // 260827 cc 不发 <location>：模型按 name 调用，加载后工具输出会再给一次 base directory，
-          // 这行每条约 27 token 没人读。
-          `    <description>${description}</description>`,
-          "  </skill>",
-        ]
-      })
+      .map((skill) => ({ ...skill, description: capDescription(skill.description) }))
+    const projectRoot = opts.projectRoot
+    const priority = (skill: Info) => {
+      if (projectRoot && path.isAbsolute(skill.location)) {
+        const relative = path.relative(projectRoot, skill.location)
+        if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
+          return 2
+      }
+      return skill.paths?.length ? 1 : 0
+    }
+    const candidates =
+      sorted.reduce((total, skill) => total + skill.description.length, 0) > MAX_TOTAL_DESCRIPTION_CHARS
+        ? sorted.toSorted((a, b) => priority(b) - priority(a))
+        : sorted
+    const selected = new Set<string>()
+    let budget = MAX_TOTAL_DESCRIPTION_CHARS
+    for (const skill of candidates) {
+      if (skill.description.length > budget) continue
+      selected.add(skill.name)
+      budget -= skill.description.length
+    }
+    const omitted: string[] = []
+    const entries = sorted.flatMap((skill) => {
+      if (!selected.has(skill.name)) {
+        omitted.push(skill.name)
+        return []
+      }
+      const description = skill.description
+      return [
+        "  <skill>",
+        `    <name>${skill.name}</name>`,
+        // 260827 cc 不发 <location>：模型按 name 调用，加载后工具输出会再给一次 base directory，
+        // 这行每条约 27 token 没人读。
+        `    <description>${description}</description>`,
+        "  </skill>",
+      ]
+    })
     return [
       "<available_skills>",
       ...entries,

@@ -655,29 +655,17 @@ describe("tool.registry", () => {
     }),
   )
 
-  runCode.instance("keeps run_code unavailable to plan mode", () =>
-    Effect.gen(function* () {
-      const registry = yield* ToolRegistry.Service
-      const agents = yield* Agent.Service
-      const plan = yield* agents.get("plan")
-      if (!plan) throw new Error("plan agent not found")
-      const tools = yield* registry.tools({
-        providerID: ProviderID.redcode,
-        modelID: ModelID.make("test"),
-        agent: plan,
-      })
-      // plan 只 deny edit：程序内的 Bun.write 就是绕过它的那条路，所以 run_code 一起下架
-      expect(tools.some((tool) => tool.id === "run_code")).toBe(false)
-    }),
-  )
-
-  runCode.instance("keeps run_code unavailable to agents that deny edit", () =>
+  runCode.instance("keeps run_code unavailable to plan and agents without write or shell access", () =>
     Effect.gen(function* () {
       const registry = yield* ToolRegistry.Service
       const agents = yield* Agent.Service
       const build = yield* agents.get("build")
       if (!build) throw new Error("build agent not found")
       const model = { providerID: ProviderID.redcode, modelID: ModelID.make("test") }
+      const plan = yield* agents.get("plan")
+      if (!plan) throw new Error("plan agent not found")
+      const planTools = yield* registry.tools({ ...model, agent: plan })
+      expect(planTools.some((tool) => tool.id === "run_code")).toBe(false)
 
       // build 默认能拿到 run_code —— 先确认基线不是「本来就不可见」
       const baseline = yield* registry.tools({ ...model, agent: build })
@@ -789,30 +777,49 @@ describe("tool.registry", () => {
     }),
   )
 
-  it.instance("loads tools from .redcode/tool (singular)", () =>
+  runCode.instance("resolves omitted program bindings from the same filtered registry", () =>
     Effect.gen(function* () {
-      const test = yield* TestInstance
-      const redcode = path.join(test.directory, ".redcode")
-      const tool = path.join(redcode, "tool")
+      const { directory } = yield* TestInstance
+      const tool = path.join(directory, ".redcode", "tool")
       yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
-      yield* Effect.promise(() =>
-        Bun.write(
-          path.join(tool, "hello.ts"),
-          [
-            "export default {",
-            "  description: 'hello tool',",
-            "  args: {},",
-            "  execute: async () => {",
-            "    return 'hello world'",
-            "  },",
-            "}",
-            "",
-          ].join("\n"),
-        ),
-      )
+      const source = [
+        'import { tool } from "@redcode-ai/plugin"',
+        `const item = tool({ description: "${"a".repeat(138)}", args: { query: tool.schema.string() }, execute: async () => "hello" })`,
+        "export default item",
+        ...Array.from({ length: 90 }, (_, i) => `export const extra${i} = item`),
+      ].join("\n")
+      yield* Effect.promise(() => Bun.write(path.join(tool, "hello.ts"), source))
       const registry = yield* ToolRegistry.Service
-      const ids = yield* registry.ids()
-      expect(ids).toContain("hello")
+      const build = yield* (yield* Agent.Service).get("build")
+      if (!build) throw new Error("build agent not found")
+      const agent = {
+        ...build,
+        permission: [...build.permission, { permission: "hello_extra0", pattern: "*", action: "deny" as const }],
+      }
+      const tools = yield* registry.tools({ providerID: ProviderID.redcode, modelID: ModelID.make("test"), agent })
+      const program = tools.find((item) => item.id === "run_code")
+      const search = tools.find((item) => item.id === "search_tools")
+      if (!program || !search) throw new Error("program and search tools required")
+      expect(program.description).toContain('"signature": true')
+      expect(program.description).not.toContain("hello(input:")
+      expect(program.description).toContain('"hello"')
+
+      const ctx: Tool.Context = {
+        agent: "build",
+        sessionID: SessionID.make("ses_compact_sdk"),
+        messageID: MessageID.make("msg_compact_sdk"),
+        abort: new AbortController().signal,
+        messages: [],
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      }
+      const found = yield* search.execute({ query: "hello", signature: true }, ctx)
+      expect(found.output).toContain("hello(input: { query: string })")
+      expect(found.metadata.found).toBe(true)
+      expect(tools.some((item) => item.id === "hello_extra0")).toBe(false)
+      const hidden = yield* search.execute({ query: "hello_extra0", signature: true }, ctx)
+      expect(hidden.metadata.found).toBe(false)
+      expect((yield* search.execute({ query: "hello" }, ctx)).output).toContain("Found ")
     }),
   )
 

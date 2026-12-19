@@ -6,7 +6,6 @@ import {
   decodeTaskPacket,
   MAX_MAIN_PROJECTION_BYTES,
   ResultPacketSchema,
-  TaskPacketSchema,
 } from "../../src/tool/task-runtime"
 import { Schema } from "effect"
 
@@ -51,27 +50,9 @@ describe("child task runtime contract", () => {
     ).toBeUndefined()
   })
 
-  test("does not expose a completed result status", () => {
-    expect(Schema.is(ResultPacketSchema)({ ...validPacket, status: "completed" })).toBe(false)
-  })
-
-  test("rejects malformed packets before child execution", () => {
+  test("rejects an unknown profile and a blank goal", () => {
     expect(decodeTaskPacket({ ...validPacket, profile: "unknown" })).toBeUndefined()
     expect(decodeTaskPacket({ ...validPacket, goal: "   " })).toBeUndefined()
-  })
-
-  test("accepts an honest result without fabricated runtime fields", () => {
-    const result = {
-      status: "ready_for_review",
-      summary: "Inspected the provider path",
-      requestedScope: [],
-      uncertainties: [],
-      elapsedMs: 1200,
-      termination: "normal",
-    }
-
-    expect(Schema.is(ResultPacketSchema)(result)).toBe(true)
-    expect(result.status).not.toBe("completed")
   })
 
   test("creates an honest result without fabricated verification rows", () => {
@@ -83,6 +64,8 @@ describe("child task runtime contract", () => {
       termination: "normal",
     })
 
+    expect(Schema.is(ResultPacketSchema)(result)).toBe(true)
+    expect(Schema.is(ResultPacketSchema)({ ...result, status: "completed" })).toBe(false)
     expect(result.requestedScope).toEqual(["packages/redspace/src/provider"])
     expect(result.uncertainties).toEqual(["Runtime did not independently execute Task Packet verification."])
     expect("changedFiles" in result).toBe(false)
@@ -90,17 +73,15 @@ describe("child task runtime contract", () => {
     expect("toolCalls" in result).toBe(false)
   })
 
-  test("caps the Main projection and truncates on byte boundaries", () => {
-    const big = boundedTaskText("x".repeat(100_000))
-    expect(new TextEncoder().encode(big).byteLength).toBeLessThanOrEqual(MAX_MAIN_PROJECTION_BYTES)
-    expect(big).toContain("[truncated: showing first ")
-
-    // 截断点落在 CJK 多字节字符中间：回退到字符边界，不出 U+FFFD
-    // "x"×32636 + "中"×50 = 32786 字节 > 32KB；帽沿 32640 落在第 2 个「中」的续字节上
-    const cjk = "x".repeat(32_636) + "中".repeat(50)
-    const cut = boundedTaskText(cjk)
-    expect(cut.split("中").length - 1).toBe(1)
-    expect(cut).not.toContain("\uFFFD")
+  test("keeps short reports verbatim and retains both ends at UTF-8 boundaries", () => {
+    const taskID = "ses_child"
+    const head = "查到问题。"
+    const verdict = "验收：测试失败，补丁未推送。"
+    expect(boundedTaskText(verdict, taskID)).toBe(verdict)
+    const cut = boundedTaskText(head + "中".repeat(12_000) + verdict, taskID)
     expect(new TextEncoder().encode(cut).byteLength).toBeLessThanOrEqual(MAX_MAIN_PROJECTION_BYTES)
+    expect(cut.startsWith(head) && cut.endsWith(verdict)).toBe(true)
+    expect(cut).toContain(`open child session ${taskID}`)
+    expect(cut).not.toContain("\uFFFD")
   })
 })

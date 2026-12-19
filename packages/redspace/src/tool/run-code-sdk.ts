@@ -19,6 +19,9 @@ const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 // 工具表再翻一倍。超预算时只保留能完整放下的声明，剩下的退化成 id 列表——它们仍然可调，
 // 只是模型看不到签名，需要时用 search_tools 查。
 const SDK_BUDGET = 24_000
+const COMPACT_BUDGET = 12_000
+const CORE_BINDINGS = new Set(["apply_patch", "bash", "edit", "glob", "grep", "read", "write"])
+const LOOKUP_HINT = '// Use search_tools({ "query": "<exact id>", "signature": true }) for a listed binding.'
 
 function literal(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value)
@@ -106,7 +109,7 @@ function callable(id: string, tool: VisibleTool): string {
  * 排序按工具 id：同一组可见工具必须产出逐字节相同的文本，否则每个会话的前缀都不同，
  * KV cache 从 SDK 段起全废。
  */
-export function declaration(tools: readonly VisibleTool[]): string {
+export function declaration(tools: readonly VisibleTool[], allowLookup = false): { text: string; compact: boolean } {
   const sorted = [...tools].toSorted((a, b) => a.id.localeCompare(b.id))
   const prefix = [
     "```ts",
@@ -114,7 +117,7 @@ export function declaration(tools: readonly VisibleTool[]): string {
     "// Argument types are advisory; every call still needs a valid JSON object.",
     "declare const tools: {",
   ]
-  const shellBytes = Buffer.byteLength([...prefix, "}", "```"].join("\n"), "utf8")
+  const plainShellBytes = Buffer.byteLength([...prefix, "}", "```"].join("\n"), "utf8")
   const blocks = sorted.map((tool) => {
     const text = summary(tool.description)
     const lines = [
@@ -127,8 +130,13 @@ export function declaration(tools: readonly VisibleTool[]): string {
       bytes: Buffer.byteLength(`${lines.join("\n")}\n`, "utf8"),
     }
   })
-  const fullBytes = shellBytes + blocks.reduce((total, block) => total + block.bytes, 0)
-  if (fullBytes <= SDK_BUDGET) return [...prefix, ...blocks.flatMap((block) => block.lines), "}", "```"].join("\n")
+  const fullBytes = plainShellBytes + blocks.reduce((total, block) => total + block.bytes, 0)
+  const compact = allowLookup && fullBytes > COMPACT_BUDGET
+  if (compact) prefix.splice(-1, 0, LOOKUP_HINT)
+  const budget = compact ? COMPACT_BUDGET : SDK_BUDGET
+  const shellBytes = plainShellBytes + (compact ? Buffer.byteLength(LOOKUP_HINT) + 1 : 0)
+  if (fullBytes <= budget)
+    return { text: [...prefix, ...blocks.flatMap((block) => block.lines), "}", "```"].join("\n"), compact }
 
   const footerReserve = Buffer.byteLength(
     `  // ${sorted.length} more visible tool(s) omitted from this declaration: ...\n`,
@@ -138,7 +146,7 @@ export function declaration(tools: readonly VisibleTool[]): string {
   const omitted: string[] = []
   let used = 0
   for (const block of blocks) {
-    if (shellBytes + used + block.bytes + footerReserve <= SDK_BUDGET) {
+    if ((!compact || CORE_BINDINGS.has(block.id)) && shellBytes + used + block.bytes + footerReserve <= budget) {
       lines.push(...block.lines)
       used += block.bytes
       continue
@@ -154,12 +162,19 @@ export function declaration(tools: readonly VisibleTool[]): string {
     const hasMore = index < omitted.length - 1
     const suffixBytes = hasMore ? Buffer.byteLength(", ...", "utf8") : 0
     const footerBytes = Buffer.byteLength(`${footerHead} `, "utf8") + listedBytes + entryBytes + suffixBytes + 1
-    if (shellBytes + used + footerBytes > SDK_BUDGET) break
+    if (shellBytes + used + footerBytes > budget) break
     listed.push(entry)
     listedBytes += entryBytes
   }
   const footer = `${footerHead}${listed.length > 0 ? ` ${listed.join(", ")}` : ""}${listed.length < omitted.length ? ", ..." : ""}`
-  return [...prefix, ...lines, footer, "}", "```"].join("\n")
+  return { text: [...prefix, ...lines, footer, "}", "```"].join("\n"), compact }
+}
+
+export function exactSchema(tool: VisibleTool): string {
+  const detail = `${callable(tool.id, tool)}\nJSON Schema: ${JSON.stringify(tool.schema)}`
+  if (Buffer.byteLength(detail, "utf8") > SDK_BUDGET)
+    return `The schema for ${tool.id} exceeds the lookup budget. Use the directly registered tool's input schema.`
+  return detail
 }
 
 export * as RunCodeSdk from "./run-code-sdk"

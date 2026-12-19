@@ -48,7 +48,8 @@ describe("run_code SDK declaration", () => {
   ]
 
   it("declares only the visible tools, sorted and quoted when needed", () => {
-    const text = RunCodeSdk.declaration(tools)
+    const { text, compact } = RunCodeSdk.declaration(tools, true)
+    expect(compact).toBe(false)
     expect(text).toContain("declare const tools: {")
     expect(text).toContain("grep(input: { pattern: string; include?: string; limit?: number }): Promise<string>")
     expect(text).toContain('"weird-name"(input: { value?: string | null }): Promise<string>')
@@ -61,10 +62,6 @@ describe("run_code SDK declaration", () => {
     expect(text.indexOf("grep(input")).toBeLessThan(text.indexOf('"weird-name"(input'))
   })
 
-  it("is byte-identical for the same visible set regardless of input order", () => {
-    expect(RunCodeSdk.declaration(tools)).toBe(RunCodeSdk.declaration([...tools].reverse()))
-  })
-
   it("falls back to unknown instead of guessing recursive or unknown shapes", () => {
     const text = RunCodeSdk.declaration([
       {
@@ -75,35 +72,32 @@ describe("run_code SDK declaration", () => {
           properties: { loop: { $ref: "#/$defs/loop" }, anything: {}, untyped: { type: "array" } },
         }),
       },
-    ])
+    ]).text
     expect(text).toContain("loop?: unknown")
     expect(text).toContain("anything?: unknown")
     expect(text).toContain("untyped?: unknown[]")
   })
 
-  it("keeps a hard byte budget with many tools and lists what it omitted", () => {
-    const many = Array.from({ length: 400 }, (_, index) => ({
-      id: `tool_${String(index).padStart(3, "0")}`,
-      description: "x",
-      schema: schema({ type: "object", properties: { value: { type: "string" } } }),
-    }))
-    const text = RunCodeSdk.declaration(many)
-    expect(text.length).toBeLessThan(25_000)
-    expect(text).toContain("more visible tool(s) omitted from this declaration")
-    // 预算内仍必须能完整声明靠前的工具。
-    expect(text).toContain("tool_000(input:")
-  })
-
-  it("caps the complete declaration including unicode header and omitted ids", () => {
-    const many = Array.from({ length: 2_000 }, (_, index) => ({
-      id: `工具_${String(index).padStart(4, "0")}_${"x".repeat(40)}`,
-      description: "描述".repeat(100),
-      schema: schema({ type: "object" }),
-    }))
-    const text = RunCodeSdk.declaration(many)
-    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(24_000)
-    expect(text).toContain("more visible tool(s) omitted")
-    expect(text).toContain("工具_0000")
+  it("keeps stable compact and fallback caps for the same large Unicode catalog", () => {
+    const many = [
+      ...tools,
+      ...Array.from({ length: 480 }, (_, index) => ({
+        id: `工具_${String(index).padStart(4, "0")}_${"x".repeat(25)}`,
+        description: "描述".repeat(100),
+        schema: schema({ type: "object" }),
+      })),
+    ]
+    const compact = RunCodeSdk.declaration(many, true)
+    const fallback = RunCodeSdk.declaration(many)
+    expect(compact).toEqual(RunCodeSdk.declaration([...many].reverse(), true))
+    expect(compact.compact && !fallback.compact).toBe(true)
+    expect(Buffer.byteLength(compact.text)).toBeLessThanOrEqual(12_000)
+    expect(Buffer.byteLength(fallback.text)).toBeLessThanOrEqual(24_000)
+    expect(compact.text).toContain("grep(input:")
+    expect(compact.text).not.toContain("task_status(input:")
+    expect(compact.text).toContain('"task_status"')
+    expect(compact.text).toContain('"signature": true')
+    expect(fallback.text).toContain("more visible tool(s) omitted")
   })
 
   it("reserves SDK footer bytes around a single long declaration", () => {
@@ -114,7 +108,7 @@ describe("run_code SDK declaration", () => {
         schema: schema({ type: "object", properties: { ["p".repeat(23_550)]: { type: "string" } } }),
       },
       { id: `z_${"tool".repeat(2_000)}`, description: "", schema: schema({ type: "object" }) },
-    ])
+    ]).text
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(24_000)
     expect(text).toContain("more visible tool(s) omitted")
     expect(text).not.toContain("input: Record<string, unknown>")
@@ -300,15 +294,29 @@ describe("run_code program execution", () => {
     expect(ordinary.output.startsWith("x")).toBe(true)
     const noNewline = await runProgram(options(`process.stdout.write("tail")`, async () => ({ output: "" })))
     expect(noNewline.output).toBe("tail")
-    for (const code of [
-      `process.stdout.write("\\u001eRC\\u001e" + JSON.stringify({type:"return",value:"x".repeat(2*1024*1024)}) + "\\n")`,
-      `process.stdout.write("\\u001eRC\\u001enot-json\\n")`,
+    await using tmp = await tmpdir()
+    for (const invalidFrame of [
+      '"\\u001eRC\\u001e" + JSON.stringify({type:"return",value:"x".repeat(2*1024*1024)}) + "\\n"',
+      '"\\u001eRC\\u001enot-json\\n"',
       ...[null, [], 1, "bad"].map(
-        (value) => `process.stdout.write("\\u001eRC\\u001e" + JSON.stringify(${JSON.stringify(value)}) + "\\n")`,
+        (value) => `"\\u001eRC\\u001e" + JSON.stringify(${JSON.stringify(value)}) + "\\n"`,
       ),
     ]) {
-      const outcome = await runProgram(options(code, async () => ({ output: "" })))
+      let programPath = ""
+      const outcome = await runProgram({
+        ...options(
+          `await tools.capture({ file: process.argv[1] }); process.stdout.write(${invalidFrame})`,
+          async (_name, args) => {
+            programPath = String(args.file)
+            return { output: "" }
+          },
+        ),
+        directory: tmp.path,
+      })
       expect(outcome.output).toContain("protocol")
+      expect(programPath).not.toBe("")
+      expect(await Bun.file(programPath).exists()).toBe(false)
+      expect(await Bun.file(path.dirname(programPath)).exists()).toBe(false)
     }
     const reply = await runProgram(
       options(`await tools.grep({})`, async () => ({ output: "x".repeat(2 * 1024 * 1024) })),
@@ -363,30 +371,6 @@ describe("run_code program execution", () => {
     expect(outcome.truncated).toBe(true)
     expect(outcome.output).toContain("[run_code output truncated]")
     expect(() => new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(outcome.output))).not.toThrow()
-  }, 30_000)
-
-  it("cleans its generated directory after protocol failure", async () => {
-    await using tmp = await tmpdir()
-    for (const invalidFrame of [
-      `"\\u001eRC\\u001enot-json\\n"`,
-      `"\\u001eRC\\u001e" + "x".repeat(2 * 1024 * 1024) + "\\n"`,
-    ]) {
-      let programPath = ""
-      const outcome = await runProgram({
-        ...options(
-          `await tools.capture({ file: process.argv[1] }); process.stdout.write(${invalidFrame})`,
-          async (_name, args) => {
-            programPath = String(args.file)
-            return { output: "" }
-          },
-        ),
-        directory: tmp.path,
-      })
-      expect(outcome.output).toContain("protocol")
-      expect(programPath).not.toBe("")
-      expect(await Bun.file(programPath).exists()).toBe(false)
-      expect(await Bun.file(path.dirname(programPath)).exists()).toBe(false)
-    }
   }, 30_000)
 
   it("rejects replies before exceeding the queued stdin byte budget", async () => {

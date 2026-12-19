@@ -84,18 +84,20 @@ export function createChildResultPacket(input: {
 
 export const MAX_MAIN_PROJECTION_BYTES = 32 * 1024
 
-// 261107 Red D3：explore 结果投影从「ResultPacket JSON 信封」改纯文本——信封 6 个恒空/
-// 样板字段每次派发都白付 token，报告埋在 summary 字符串里还吃转义开销；原 JSON 信封
-// 投影机（boundedResultProjection）随之删除。字节帽保留，截断走字节边界并预留尾部标注。
-const TRUNCATION_RESERVE_BYTES = 128
-
-export function boundedTaskText(text: string): string {
-  const bytes = new TextEncoder().encode(text)
+// The end of a child report often contains the actual verification verdict.
+export function boundedTaskText(text: string, taskID: string): string {
+  const encoder = new TextEncoder()
+  const bytes = encoder.encode(text)
   if (bytes.byteLength <= MAX_MAIN_PROJECTION_BYTES) return text
-  let end = MAX_MAIN_PROJECTION_BYTES - TRUNCATION_RESERVE_BYTES
-  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
-  const detail = `[truncated: showing first ${end} of ${bytes.byteLength} bytes]`
-  return new TextDecoder().decode(bytes.slice(0, end)) + `\n${detail}`
+
+  const marker = `\n\n[truncated: middle of ${bytes.byteLength}-byte report omitted; open child session ${taskID} for full result]\n\n`
+  const capacity = MAX_MAIN_PROJECTION_BYTES - encoder.encode(marker).byteLength
+  let end = Math.floor(capacity / 2)
+  let start = bytes.byteLength - (capacity - end)
+  while ((bytes[end] & 0xc0) === 0x80) end--
+  while ((bytes[start] & 0xc0) === 0x80) start++
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+  return decoder.decode(bytes.subarray(0, end)) + marker + decoder.decode(bytes.subarray(start))
 }
 
 export type ChildTaskRecord = {

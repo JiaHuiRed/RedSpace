@@ -75,66 +75,6 @@ const withHome = <A, E, R>(home: string, self: Effect.Effect<A, E, R>) =>
   )
 
 describe("skill", () => {
-  it.live("discovers skills from .redcode/skill/ directory", () =>
-    provideTmpdirInstance(
-      (dir) =>
-        Effect.gen(function* () {
-          yield* Effect.promise(() =>
-            Bun.write(
-              path.join(dir, ".redcode", "skill", "test-skill", "SKILL.md"),
-              `---
-name: test-skill
-description: A test skill for verification.
----
-
-# Test Skill
-
-Instructions here.
-`,
-            ),
-          )
-
-          const skill = yield* Skill.Service
-          const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-          expect(list.length).toBe(1)
-          const item = list.find((x) => x.name === "test-skill")
-          expect(item).toBeDefined()
-          expect(item!.description).toBe("A test skill for verification.")
-          expect(item!.location).toContain(path.join("skill", "test-skill", "SKILL.md"))
-        }),
-      { git: true },
-    ),
-  )
-
-  it.live("returns skill directories from Skill.dirs", () =>
-    provideTmpdirInstance(
-      (dir) =>
-        withHome(
-          dir,
-          Effect.gen(function* () {
-            yield* Effect.promise(() =>
-              Bun.write(
-                path.join(dir, ".redcode", "skill", "dir-skill", "SKILL.md"),
-                `---
-name: dir-skill
-description: Skill for dirs test.
----
-
-# Dir Skill
-`,
-              ),
-            )
-
-            const skill = yield* Skill.Service
-            const dirs = yield* skill.dirs()
-            expect(dirs).toContain(path.join(dir, ".redcode", "skill", "dir-skill"))
-            expect(dirs.length).toBe(1)
-          }),
-        ),
-      { git: true },
-    ),
-  )
-
   // 261203 Karina 同名 skill 的胜出者必须只由发现顺序决定。此前解析与赋值在同一次
   // 并发 forEach 里，谁后读完谁覆盖，同一个仓库两次启动可能拿到不同副本。
   it.live("resolves duplicate skill names by discovery order, not by read timing", () =>
@@ -176,7 +116,7 @@ description: Extra path copy.
     ),
   )
 
-  it.live("discovers multiple skills from .redcode/skill/ directory", () =>
+  it.live("discovers project skill metadata and directories from .redcode/skill/", () =>
     provideTmpdirInstance(
       (dir) =>
         Effect.gen(function* () {
@@ -208,8 +148,12 @@ description: Second test skill.
           const skill = yield* Skill.Service
           const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
           expect(list.length).toBe(2)
-          expect(list.find((x) => x.name === "skill-one")).toBeDefined()
+          expect(list.find((x) => x.name === "skill-one")).toMatchObject({
+            description: "First test skill.",
+            location: path.join(dir, ".redcode", "skill", "skill-one", "SKILL.md"),
+          })
           expect(list.find((x) => x.name === "skill-two")).toBeDefined()
+          expect(yield* skill.dirs()).toContain(path.join(dir, ".redcode", "skill", "skill-two"))
         }),
       { git: true },
     ),
@@ -601,6 +545,7 @@ describe("Skill.fmt description budget", () => {
       expect(out).toContain("[...truncated 123 chars]")
       expect(out).toContain("<name>long-skill</name>")
       expect(out).toContain("<description>short one</description>")
+      expect(Skill.fmt(skills, { verbose: true, projectRoot: "/tmp/short" })).toBe(out)
     }),
   )
 
@@ -609,14 +554,6 @@ describe("Skill.fmt description budget", () => {
       const out = Skill.fmt(skills, { verbose: false })
       expect(out).toContain("**long-skill**: ")
       expect(out).toContain("[...truncated 123 chars]")
-    }),
-  )
-
-  it.effect("keeps short descriptions byte-identical", () =>
-    Effect.sync(() => {
-      const out = Skill.fmt([shortSkill], { verbose: true })
-      expect(out).toContain("<description>short one</description>")
-      expect(out).not.toContain("truncated")
     }),
   )
 
@@ -634,6 +571,11 @@ describe("Skill.fmt description budget", () => {
       expect(out).toContain("<name>skill-15</name>")
       expect(out).not.toContain("<name>skill-16</name>")
       expect(out).toContain("omitted by description budget: skill-16")
+
+      const prioritized = Skill.fmt(many, { verbose: true, projectRoot: "/tmp/skill-16" })
+      expect(prioritized).toContain("<name>skill-16</name>")
+      expect(prioritized).toContain("omitted by description budget: skill-15")
+      expect(prioritized.indexOf("<name>skill-00</name>")).toBeLessThan(prioritized.indexOf("<name>skill-16</name>"))
     }),
   )
 })
