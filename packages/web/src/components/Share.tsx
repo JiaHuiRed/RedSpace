@@ -1,16 +1,16 @@
 import { For, Show, onMount, Suspense, onCleanup, createMemo, createSignal, SuspenseList } from "solid-js"
 import { DateTime } from "luxon"
+import { isPlainObject } from "remeda"
 import { createStore, reconcile } from "solid-js/store"
 import { IconArrowDown } from "./icons"
 import { IconOpencode } from "./icons/custom"
 import { ShareI18nProvider, formatCostParts, formatNumber, normalizeLocale } from "./share/common"
 import styles from "./share.module.css"
-import type { MessageV2 } from "redcode/session/message-v2"
+import type { Message as SharedMessage, Part as SharedPart, Session } from "@redcode-ai/sdk/v2"
 import type { Message } from "redcode/session/message"
-import type { Session } from "redcode/session/index"
 import { Part, ProviderIcon } from "./share/part"
 
-type MessageWithParts = MessageV2.Info & { parts: MessageV2.Part[] }
+type MessageWithParts = SharedMessage & { parts: SharedPart[] }
 
 type Status = "disconnected" | "connecting" | "connected" | "error" | "reconnecting"
 
@@ -41,7 +41,7 @@ function getStatusText(status: [Status, string?], messages: Record<string, strin
 export default function Share(props: {
   id: string
   api: string
-  info: Session.Info
+  info: Session
   messages: { locale: string } & Record<string, string>
 }) {
   let lastScrollY = 0
@@ -58,7 +58,7 @@ export default function Share(props: {
   const [isNearBottom, setIsNearBottom] = createSignal(false)
 
   const [store, setStore] = createStore<{
-    info?: Session.Info
+    info?: Session
     messages: Record<string, MessageWithParts>
   }>({
     info: {
@@ -516,6 +516,8 @@ export default function Share(props: {
 
 export function fromV1(v1: Message.Info): MessageWithParts {
   if (v1.role === "assistant") {
+    const assistant = v1.metadata.assistant
+    if (!assistant) throw new Error("Missing assistant metadata")
     return {
       id: v1.id,
       sessionID: v1.metadata.sessionID,
@@ -526,10 +528,10 @@ export function fromV1(v1: Message.Info): MessageWithParts {
         created: v1.metadata.time.created,
         completed: v1.metadata.time.completed,
       },
-      cost: v1.metadata.assistant!.cost,
-      path: v1.metadata.assistant!.path,
-      summary: v1.metadata.assistant!.summary,
-      tokens: v1.metadata.assistant!.tokens ?? {
+      cost: assistant.cost,
+      path: assistant.path,
+      summary: assistant.summary,
+      tokens: assistant.tokens ?? {
         input: 0,
         output: 0,
         cache: {
@@ -538,11 +540,11 @@ export function fromV1(v1: Message.Info): MessageWithParts {
         },
         reasoning: 0,
       },
-      modelID: v1.metadata.assistant!.modelID,
-      providerID: v1.metadata.assistant!.providerID,
+      modelID: assistant.modelID,
+      providerID: assistant.providerID,
       mode: "build",
       error: v1.metadata.error,
-      parts: v1.parts.flatMap((part, index): MessageV2.Part[] => {
+      parts: v1.parts.flatMap((part, index): SharedPart[] => {
         const base = {
           id: index.toString(),
           messageID: v1.id,
@@ -582,10 +584,11 @@ export function fromV1(v1: Message.Info): MessageWithParts {
                 }
 
                 const { title, time, ...metadata } = v1.metadata.tool[part.toolInvocation.toolCallId]
+                const input = isPlainObject(part.toolInvocation.args) ? part.toolInvocation.args : {}
                 if (part.toolInvocation.state === "call") {
                   return {
                     status: "running",
-                    input: part.toolInvocation.args,
+                    input,
                     time: {
                       start: time.start,
                     },
@@ -595,7 +598,7 @@ export function fromV1(v1: Message.Info): MessageWithParts {
                 if (part.toolInvocation.state === "result") {
                   return {
                     status: "completed",
-                    input: part.toolInvocation.args,
+                    input,
                     output: part.toolInvocation.result,
                     title,
                     time,
@@ -625,7 +628,7 @@ export function fromV1(v1: Message.Info): MessageWithParts {
       time: {
         created: v1.metadata.time.created,
       },
-      parts: v1.parts.flatMap((part, index): MessageV2.Part[] => {
+      parts: v1.parts.flatMap((part, index): SharedPart[] => {
         const base = {
           id: index.toString(),
           messageID: v1.id,

@@ -32,13 +32,13 @@
     "remeda": "catalog:",
     "shiki": "catalog:",
     "solid-js": "catalog:",
-    "toolbeam-docs-theme": "0.4.8",
-    "vscode-languageserver-types": "3.17.5"
+    "toolbeam-docs-theme": "0.4.8"
   },
   "devDependencies": {
+    "@redcode-ai/sdk": "workspace:*",
     "redcode": "workspace:*",
     "@types/node": "catalog:",
     "@astrojs/check": "0.9.6",
-    "typescript": "catalog:"
+    "typescript": "5.9.3"
   }
 }
