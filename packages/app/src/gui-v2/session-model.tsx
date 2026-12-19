@@ -249,7 +249,7 @@ export function SessionModelPicker(props: {
     try {
       const read = props.client.provider?.quota
       if (!read) return
-      const { data } = await read.call(props.client.provider, { directory: props.directory })
+      const { data } = await read.call(props.client.provider, { directory: props.directory }, { signal: controller.signal })
       if (!controller.signal.aborted) setQuota("items", Array.isArray(data) ? data : [])
     } catch {
       // 保留上一份真实快照；下一轮打开或 TTL 到期再试，不在悬停里反复打请求。

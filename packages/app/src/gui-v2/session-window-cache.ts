@@ -40,10 +40,12 @@ function retainedBytes(value: unknown, limit: number) {
 }
 
 export function createSessionWindowCache(limits = { entries: 8, bytes: 8 * 1024 * 1024, entryBytes: 2 * 1024 * 1024 }) {
-  const entries: { scope: SessionWindowScope; value: SessionWindowSnapshot; bytes: number }[] = []
+  // Preview identity must not keep a disconnected client and all of its per-client caches alive.
+  type StoredScope = Omit<SessionWindowScope, "client"> & { client: WeakRef<OpencodeClient> }
+  const entries: { scope: StoredScope; value: SessionWindowSnapshot; bytes: number }[] = []
   let bytes = 0
-  const same = (a: SessionWindowScope, b: SessionWindowScope) =>
-    a.client === b.client && a.server === b.server && a.directory === b.directory && a.sessionID === b.sessionID
+  const same = (a: StoredScope, b: SessionWindowScope) =>
+    a.client.deref() === b.client && a.server === b.server && a.directory === b.directory && a.sessionID === b.sessionID
   const remove = (index: number) => {
     if (index < 0) return
     const [entry] = entries.splice(index, 1)
@@ -72,8 +74,11 @@ export function createSessionWindowCache(limits = { entries: 8, bytes: 8 * 1024 
       } catch {
         return
       }
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (!entries[i].scope.client.deref()) remove(i)
+      }
       while (entries.length && (entries.length >= limits.entries || bytes + size > limits.bytes)) remove(0)
-      entries.push({ scope: { ...scope }, value: copy, bytes: size })
+      entries.push({ scope: { ...scope, client: new WeakRef(scope.client) }, value: copy, bytes: size })
       bytes += size
     },
   }
