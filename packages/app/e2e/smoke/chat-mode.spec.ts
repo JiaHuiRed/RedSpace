@@ -1,130 +1,172 @@
-import { expect, test, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
 
-// V1 已退役：本文件测的是已删除的 V1 首页与编辑器（home-dashboard、home-compose-section、
-// prompt-input、product-mode-switch 等），整套断言没有对象。待按 V2 对应组件重写、
-// 或确认这些行为在 V2 下另有覆盖后再决定删除；在那之前先跳过，避免 CI 出现无意义失败。
-test.skip(true, "V1 已退役，待按 V2 组件重写")
+const api = (path: string) => (url: URL) =>
+  url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
+
+const friend = { id: "friend-a", name: "Maple", soulID: "soul-a", directory: fixture.directory }
+const other = { id: "friend-b", name: "Luna", soulID: "soul-b", directory: "C:/Chat/Luna" }
+
+function chatSession(profile: typeof friend, id: string) {
+  return {
+    ...fixture.sessions[0]!,
+    id,
+    title: `Conversation with ${profile.name}`,
+    mode: "chat",
+    companionID: profile.id,
+    directory: profile.directory,
+    soul: profile.soulID,
+  }
+}
+
+async function chatServer(page: Page, profiles: (typeof friend)[], sessions: ReturnType<typeof chatSession>[]) {
+  await mockRedCodeServer(page, { ...fixture, sessions, pageMessages: () => ({ items: [] }) })
+  await page.route(api("/companion"), (route) => route.fulfill({ json: profiles }))
+  await page.route(api("/experimental/session"), (route) => {
+    const owner = new URL(route.request().url()).searchParams.get("companionID")
+    return route.fulfill({ json: sessions.filter((row) => row.companionID === owner) })
+  })
+}
+
+// A 204 is not proof of delivery. V2 checks the stable message and part IDs before leaving /new.
+async function acceptPrompt(page: Page, session: ReturnType<typeof chatSession>) {
+  const prompts: { messageID: string; parts: { id: string; type: string; text?: string; url?: string }[] }[] = []
+  await page.route(api(`/session/${session.id}/prompt_async`), (route) => {
+    prompts.push(route.request().postDataJSON())
+    return route.fulfill({ status: 204 })
+  })
+  const base = `/session/${session.id}/message/`
+  await page.route(
+    (url) => url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname.startsWith(base),
+    (route) => {
+      const messageID = new URL(route.request().url()).pathname.slice(base.length)
+      const prompt = prompts.find((entry) => entry.messageID === messageID)
+      if (!prompt) return route.fulfill({ status: 404, json: {} })
+      return route.fulfill({
+        json: {
+          info: { id: messageID, sessionID: session.id, role: "user" },
+          parts: prompt.parts.map((part) => ({ ...part, sessionID: session.id, messageID })),
+        },
+      })
+    },
+  )
+  return prompts
+}
 
 test("existing companion retries a deleted first-chat session and resumes the replacement", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
-  const profile = {
-    id: "existing-friend",
-    name: "Existing friend",
-    soulID: "companion-soul",
-    directory: fixture.directory,
-    createdAt: 1700000000000,
-    files: 12,
-    warnings: [],
-    timezone: "Asia/Shanghai",
-  }
-  const boundSession = {
-    ...fixture.sessions[0]!,
-    id: "ses_companion_chat",
-    title: "A continuing conversation",
-    mode: "chat",
-    companionID: profile.id,
-    soul: profile.soulID,
-  }
-  const deletedSession = { ...boundSession, id: "ses_companion_deleted" }
-  const sessions = [...fixture.sessions]
-  let deleted = false
-  let acknowledged: { messageID: string; parts: { type: string; text: string }[] } | undefined
-  const promptSessions: string[] = []
+  const replacement = chatSession(friend, "ses_companion_chat")
+  const deleted = chatSession(friend, "ses_companion_deleted")
+  const sessions: ReturnType<typeof chatSession>[] = []
+  await chatServer(page, [friend], sessions)
+  const prompts = await acceptPrompt(page, replacement)
   const creates: unknown[] = []
-  await mockRedCodeServer(page, { ...fixture, sessions, pageMessages: () => ({ items: [] }) })
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    const reply = (body: unknown, status = 200) =>
-      route.fulfill({
-        status,
-        contentType: "application/json",
-        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
-        body: JSON.stringify(body),
-      })
-    if (route.request().method() === "OPTIONS") return reply({})
-    if (url.pathname === "/companion" && route.request().method() === "GET") return reply([profile])
-    if (url.pathname === `/companion/${profile.id}`)
-      return reply({ profile, paths: { soul: "", identity: "", user: "", memory: "" } })
-    if (url.pathname === "/instructions") return reply({ sources: [] })
-    if (url.pathname === "/config/providers") return reply({ providers: fixture.provider.all })
-    if (url.pathname === "/session" && route.request().method() === "POST") {
-      creates.push({ ...route.request().postDataJSON(), directory: url.searchParams.get("directory") })
-      const session = creates.length === 1 ? deletedSession : boundSession
-      if (session === boundSession) sessions.push(session)
-      return reply(session)
-    }
-    if (url.pathname === `/session/${deletedSession.id}` && deleted) return reply({ message: "Session not found" }, 404)
-    if (url.pathname === `/session/${deletedSession.id}/prompt_async`) {
-      promptSessions.push(deletedSession.id)
-      return reply({ message: "Could not send the first message" }, 400)
-    }
-    if (url.pathname.startsWith(`/session/${deletedSession.id}/message/`)) return reply({}, 404)
-    if (url.pathname === `/session/${boundSession.id}/prompt_async`) {
-      promptSessions.push(boundSession.id)
-      acknowledged = route.request().postDataJSON()
-      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
-    }
-    if (acknowledged && url.pathname === `/session/${boundSession.id}/message/${acknowledged.messageID}`) {
-      return reply({ info: { id: acknowledged.messageID, role: "user" }, parts: acknowledged.parts })
-    }
-    if (url.pathname === "/soul")
-      return reply([
-        { id: "code-soul", name: "Code colleague", displayName: "Code colleague", commitPrefix: "Code" },
-        { id: profile.soulID, name: profile.name, displayName: profile.name, commitPrefix: "Friend" },
-      ])
-    return route.fallback()
+  const events: string[] = []
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const request = route.request()
+    creates.push({ ...request.postDataJSON(), directory: new URL(request.url()).searchParams.get("directory") })
+    const session = creates.length === 1 ? deleted : replacement
+    events.push(`create:${session.id}`)
+    if (session === replacement) sessions.push(session)
+    return route.fulfill({ json: session })
   })
+  await page.route(api(`/session/${deleted.id}/prompt_async`), (route) => {
+    events.push("rejected")
+    return route.fulfill({ status: 400, json: { message: "Could not send the first message" } })
+  })
+  await page.route(api(`/session/${deleted.id}`), (route) => {
+    events.push("missing")
+    return route.fulfill({ status: 404, json: { message: "Session not found" } })
+  })
+  await page.route(`**/session/${deleted.id}/message/**`, (route) => route.fulfill({ status: 404, json: {} }))
 
-  await page.goto("/v1/chat")
-  await expect(page.locator('[data-component="chat-home"] h1')).toBeVisible({ timeout: 30_000 })
-  const mode = page.locator('[data-component="product-mode-switch"]')
-  await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  await expect(page.locator('[data-component="chat-home"]').getByRole("button", { name: profile.name })).toBeVisible()
-
-  const home = page.locator('[data-component="chat-home"]')
-  const draft = home.locator('[data-action="chat-first-message"]')
+  await page.goto(`/v2.html#chat/${friend.id}`)
+  await page.locator('[data-action="new-session"]').click()
+  const draft = page.locator('textarea[data-slot="draft"]')
+  const send = page.locator('[data-action="send-message"]')
   await draft.fill("Hello, friend")
-  await home.getByRole("button", { name: "Send", exact: true }).click()
-  const failure = home.getByRole("alert")
-  await expect(failure).toContainText("Could not send the first message")
+  await send.click()
+  await expect(page.locator('[data-slot="send-error"]')).toContainText("Could not send the first message")
   await expect(draft).toHaveValue("Hello, friend")
-  deleted = true
-  await failure.getByRole("button", { name: "Retry" }).click()
-  await expect.poll(() => acknowledged?.parts).toEqual([{ type: "text", text: "Hello, friend" }])
-  expect(errors).toEqual([])
-  await expect(page).toHaveURL(new RegExp(`/session/${boundSession.id}$`), { timeout: 30_000 })
-  const binding = { mode: "chat", companionID: profile.id, directory: profile.directory }
+  await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/new$`))
+  expect(events).toEqual([`create:${deleted.id}`, "rejected"])
+  await send.click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
+  expect(events).toEqual([`create:${deleted.id}`, "rejected", "missing", `create:${replacement.id}`])
+  const binding = { mode: "chat", companionID: friend.id, directory: friend.directory }
   expect(creates).toEqual([binding, binding])
-  expect(promptSessions).toEqual([deletedSession.id, boundSession.id])
-  await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  await expect(page.locator('[data-action="prompt-soul"]')).toHaveCount(0)
-
-  // 261203 按 data-action 定位：按钮文案随归档态切换，名字会变。
-  // 只验一次切换：会话页切到归档视图后当前会话不在列表里，往返切换另有重挂问题待查。
-  const archivedToggle = page.locator('[data-action="toggle-archived"]')
-  await expect(archivedToggle).toHaveAttribute("aria-pressed", "false")
-  await archivedToggle.click()
-  await expect(archivedToggle).toHaveAttribute("aria-pressed", "true")
-
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]?.parts).toEqual([expect.objectContaining({ type: "text", text: "Hello, friend" })])
+  const reader = page.locator('main [data-component="session-reader"]:not([data-draft])')
+  await expect(reader).toBeVisible()
+  await expect(reader.locator('[data-action="choose-soul"]')).toHaveCount(0)
+  // V2 has no Chat archive toggle. Reload the live session and re-enter it through its companion's recents.
   await page.reload()
-  await expect(mode.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  await page.keyboard.press("Control+Shift+s")
-  await expect(page).toHaveURL(new RegExp(`/chat\\?companion=${profile.id}$`))
+  await expect(page.locator('nav [data-mode="chat"]')).toHaveAttribute("aria-current", "page")
+  const back = page.locator("nav.gui-v2-crumbs").getByRole("link", { name: friend.name, exact: true })
+  await back.click()
+  await page.locator('[data-action="new-session"]').click()
   await expect(draft).toHaveValue("")
-  const recentChat = home.getByRole("link", { name: boundSession.title })
-  await expect(recentChat).toBeVisible()
-  await recentChat.click()
-  await expect(page).toHaveURL(new RegExp(`/${base64Encode(fixture.directory)}/session/${boundSession.id}$`))
-  await mode.locator('[data-mode="code"]').click()
-  await expect(page.locator('[data-component="home-dashboard"]')).toBeVisible()
-  await expect(mode.locator('[data-mode="code"]')).toHaveAttribute("aria-current", "page")
+  await back.click()
+  const recent = page.locator(`[data-session-id="${replacement.id}"] a`)
+  await expect(recent).toContainText(replacement.title)
+  await recent.click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
+  await page.locator('nav [data-mode="code"]').click()
+  await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
   expect(creates).toHaveLength(2)
   expect(errors).toEqual([])
+})
+
+test("keyboard New on the rail never borrows Code while a cold Chat owner is loading", async ({ page }) => {
+  const chat = chatSession(other, "ses_companion_cold_rail")
+  await chatServer(page, [friend, other], [chat])
+  const creates: string[] = []
+  const codeRoutes: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && api("/session")(new URL(request.url()))) creates.push(request.url())
+  })
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame() && frame.url().includes("#code")) codeRoutes.push(frame.url())
+  })
+
+  // Until the companion list resolves the hash alone cannot supply a draft directory.
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(api("/companion"), async (route) => {
+    await held
+    await route.fallback()
+  })
+  const reading = page.waitForRequest((request) => api("/companion")(new URL(request.url())))
+  const start = page.locator('[data-action="rail-new"]')
+  const current = new RegExp(`#chat/${other.id}/${chat.id}$`)
+  try {
+    await page.goto(`/v2.html#chat/${other.id}/${chat.id}`)
+    await reading
+    await start.press("Enter")
+    await expect(page.locator('[data-action="toggle-sidebar"]')).toHaveAttribute("aria-expanded", "true")
+    await expect(
+      page.locator("#gui-v2-rail-details").getByRole("heading", { name: "Where would you like to start?" }),
+    ).toBeVisible()
+    await expect(page).toHaveURL(current)
+    await expect(page.locator("main textarea")).toHaveCount(0)
+  } finally {
+    release()
+  }
+
+  await expect(page.locator('main [data-component="session-reader"]:not([data-draft])')).toBeVisible()
+  await expect(page).toHaveURL(current)
+  await expect(page.locator(`[data-rail-owner="${other.id}"]`)).toHaveAttribute("href", `#chat/${other.id}/new`)
+  await start.press("Enter")
+  await expect(page).toHaveURL(new RegExp(`#chat/${other.id}/new$`))
+  await expect(page.locator('main [data-draft] textarea[data-slot="draft"]')).toBeEditable()
+  await expect(page.locator('nav [data-mode="chat"]')).toHaveAttribute("aria-current", "page")
+  expect(codeRoutes).toEqual([])
+  expect(creates).toEqual([])
 })
 
 // 261117 Red Hold both binding reads so cold navigation cannot borrow Code's defaults.
@@ -133,6 +175,7 @@ const coldChatSessionID = "ses_companion_cold_chat"
 test("cold-opened bound Chat session keeps the new-session keybind off the Code route until the binding loads", async ({
   page,
 }) => {
+  test.skip(true, "V2 新建会话走工作区按钮，workspace-shortcuts 没有 Ctrl+Shift+S 新建快捷键。")
   test.setTimeout(120_000)
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
@@ -224,9 +267,16 @@ function json(route: Route, body: unknown) {
 }
 
 test("read a companion's latest diary and switch to an earlier date", async ({ page }) => {
+  test.skip(true, "V2 没有按日期浏览 memory/*.md 的伙伴记忆面板，梦境日记使用另一份数据。")
   const profile = {
-    id: "diary-friend", soulID: "diary-friend", name: "Luna", directory: fixture.directory,
-    createdAt: 1700000000000, files: 2, timezone: "UTC", warnings: [],
+    id: "diary-friend",
+    soulID: "diary-friend",
+    name: "Luna",
+    directory: fixture.directory,
+    createdAt: 1700000000000,
+    files: 2,
+    timezone: "UTC",
+    warnings: [],
   }
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
   await page.route("**/*", async (route) => {
@@ -237,7 +287,10 @@ test("read a companion's latest diary and switch to an earlier date", async ({ p
       return json(route, { profile, paths: { directory: profile.directory, memory: profile.directory + "/MEMORY.md" } })
     if (url.pathname === "/soul/diary-friend") return json(route, { id: profile.id, name: profile.name })
     if (url.pathname === "/file" && url.searchParams.get("path") === "memory")
-      return json(route, ["2026-05-01.md", "2026-05-03.md"].map((name) => ({ type: "file", name })))
+      return json(
+        route,
+        ["2026-05-01.md", "2026-05-03.md"].map((name) => ({ type: "file", name })),
+      )
     if (url.pathname === "/file/content") {
       expect(url.searchParams.get("directory")).toBe(profile.directory)
       const latest = url.searchParams.get("path") === "memory/2026-05-03.md"
@@ -247,8 +300,11 @@ test("read a companion's latest diary and switch to an earlier date", async ({ p
   })
   await page.goto("/v1/chat")
   await page.locator(".companion-settings").click()
-  await page.locator("section").filter({ has: page.getByRole("heading", { name: "Memory", exact: true }) })
-    .getByRole("button", { name: "View details" }).click()
+  await page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Memory", exact: true }) })
+    .getByRole("button", { name: "View details" })
+    .click()
   const diary = page.locator('[data-component="companion-diary"]')
   await expect(diary.getByText("An egg tart at last!")).toBeVisible()
   await diary.locator("select").selectOption("2026-05-01.md")
@@ -256,265 +312,190 @@ test("read a companion's latest diary and switch to an earlier date", async ({ p
 })
 
 test("read imported dreams on demand, retry a failed read and switch companions", async ({ page }) => {
-  const first = {
-    id: "dreamer", name: "Autumn", soulID: "dreamer", directory: fixture.directory,
-    createdAt: 1700000000000, files: 1, timezone: "UTC", warnings: [],
-  }
-  const second = { ...first, id: "friend", name: "Friend", soulID: "friend", directory: fixture.directory + "-other" }
+  const first = chatSession(friend, "ses_dreamer")
+  const second = chatSession(other, "ses_other")
   const reads: string[] = []
-  let modelRequests = 0
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (url.pathname.endsWith("/prompt_async")) modelRequests++
-    if (url.pathname === "/companion") return json(route, [first, second])
-    if (url.pathname === "/companion/dreamer/dreams") {
-      reads.push("dreamer")
-      if (reads.length === 1)
-        return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" }, body: "Offline" })
-      return json(route, {
-        content: [
-          "# Dream Diary",
-          "",
-          "## 2026-09-29",
-          "",
-          "I dreamt of a silver boat.",
-          "",
-          "## 2026-11-02",
-          "",
-          "I met a fox in the rain.",
-        ].join("\n"),
-      })
-    }
-    if (url.pathname === "/companion/friend/dreams") return json(route, { content: "" })
-    const owner = [first, second].find((item) => url.pathname === "/companion/" + item.id)
-    if (owner) return json(route, { profile: owner, paths: { directory: owner.directory }, dream: { phase: "off" } })
-    return route.fallback()
+  const submissions: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/prompt_async")) submissions.push(request.url())
   })
-  await page.goto("/v1/chat?companion=dreamer")
-  const open = page.getByRole("button", { name: "Dream diary", exact: true })
-  await page.getByRole("button", { name: "Conversation options" }).click()
+  await chatServer(page, [friend, other], [first, second])
+  for (const profile of [friend, other]) {
+    await page.route(api(`/companion/${profile.id}`), (route) =>
+      route.fulfill({ json: { profile, paths: { directory: profile.directory }, dream: { phase: "off" } } }),
+    )
+    await page.route(api(`/companion/${profile.id}/dreams`), (route) => {
+      reads.push(profile.id)
+      if (reads.length === 1) return route.fulfill({ status: 503, body: "Offline" })
+      const content =
+        profile === friend
+          ? "# Dream Diary\n\n## 2026-09-29\n\nI dreamt of a silver boat.\n\n## 2026-11-02\n\nI met a fox in the rain."
+          : ""
+      return route.fulfill({ json: { content } })
+    })
+  }
+
+  await page.goto(`/v2.html#chat/${friend.id}/${first.id}`)
+  const tools = page.locator('[data-action="chat-companion-tools"]')
+  const open = page.locator('[data-action="dream-diary-open"]')
+  await tools.click()
   await expect(open).toBeVisible()
   expect(reads).toEqual([])
   await open.click()
-  const diary = page.getByRole("dialog", { name: "Dream diary" })
+  const diary = page.locator('[data-slot="dream-diary"]')
+  const entry = diary.locator('[data-slot="dream-diary-entry"]')
   await expect(diary.getByRole("alert")).toBeVisible()
-  await diary.getByRole("button", { name: "Retry" }).click()
-  await expect(diary.getByTestId("dream-entry")).toContainText("I met a fox in the rain.")
-  await expect(diary.getByTestId("dream-entry")).not.toContainText("# Dream Diary")
-  await diary.getByRole("button", { name: "Oldest" }).click()
-  await expect(diary.getByTestId("dream-entry")).toContainText("I dreamt of a silver boat.")
-  await diary.getByRole("button", { name: "Close" }).click()
-  await page.getByRole("button", { name: "Conversation options" }).click()
-  await page.locator('[data-component="chat-home"] select').first().selectOption(second.id)
-  await expect(page.getByRole("button", { name: second.name })).toBeVisible()
-  await page.getByRole("button", { name: "Conversation options" }).click()
+  await diary.locator('[data-action="dream-diary-retry"]').click()
+  await expect(entry).toContainText("I met a fox in the rain.")
+  await expect(entry).not.toContainText("# Dream Diary")
+  await diary.locator('[data-action="dream-diary-oldest"]').click()
+  await expect(entry).toContainText("I dreamt of a silver boat.")
+  await diary.locator('[data-action="dream-diary-close"]').click()
+  await page.locator('nav.gui-v2-crumbs a[href="#chat"]').click()
+  await page.locator(`[data-entry-id="${other.id}"] a`).click()
+  await page.locator(`[data-session-id="${second.id}"] a`).click()
+  await tools.click()
+  expect(reads).toEqual([friend.id, friend.id])
   await open.click()
   await expect(diary).toContainText("No dream entries yet.")
   await expect(diary).not.toContainText("silver boat")
-  expect(reads).toEqual(["dreamer", "dreamer"])
-  expect(modelRequests).toBe(0)
+  expect(reads).toEqual([friend.id, friend.id, other.id])
+  expect(submissions).toEqual([])
 })
 
 test("first-chat attachments follow the selected companion and the outgoing request", async ({ page }) => {
-  const profiles = ["friend-a", "friend-b"].map(id => ({
-    id, name: id, soulID: id, directory: fixture.directory, createdAt: 1, files: 2, warnings: [], timezone: "UTC",
-    introduction: "complete",
-  }))
-  const session = { ...fixture.sessions[0]!, id: "ses_attachment_b", mode: "chat", companionID: "friend-b" }
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.route("**/*", async route => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (route.request().method() === "OPTIONS") return route.fallback()
-    if (url.pathname === "/companion") return json(route, profiles)
-    if (url.pathname === "/config/providers") return json(route, { providers: fixture.provider.all })
-    if (url.pathname === "/session" && route.request().method() === "POST") return json(route, session)
-    if (url.pathname.endsWith("/prompt_async")) return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
-    return route.fallback()
+  // Even two companions sharing a directory must have separate /new drafts.
+  const sibling = { ...other, directory: friend.directory }
+  const session = chatSession(sibling, "ses_attachment_b")
+  const sessions: ReturnType<typeof chatSession>[] = []
+  await chatServer(page, [friend, sibling], sessions)
+  const prompts = await acceptPrompt(page, session)
+  const creates: unknown[] = []
+  await page.route(api("/session"), (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    creates.push(route.request().postDataJSON())
+    sessions.push(session)
+    return route.fulfill({ json: session })
   })
-  await page.goto("/v1/chat?companion=friend-a")
-  const home = page.locator('[data-component="chat-home"]')
-  const pick = home.locator('input[type="file"]')
-  const choose = home.locator("select").first()
+
+  async function open(profile: typeof friend) {
+    await page.locator(`[data-entry-id="${profile.id}"] a`).click()
+    await page.locator('[data-action="new-session"]').click()
+    await expect(page).toHaveURL(new RegExp(`#chat/${profile.id}/new$`))
+    await expect(page.locator('textarea[data-slot="draft"]')).toBeVisible()
+  }
+  const back = page.locator('nav.gui-v2-crumbs a[href="#chat"]')
+  const picker = page.locator('[data-slot="attachment-picker"]')
+  const files = page.locator('[data-slot="attachment"]')
   const first = { name: "for-a.txt", mimeType: "text/plain", buffer: Buffer.from("A") }
   const second = { name: "for-b.txt", mimeType: "text/plain", buffer: Buffer.from("B") }
-  await expect(home.locator(".companion-profile")).toContainText(profiles[0]!.name)
-  await pick.setInputFiles(first)
-  await expect(home.getByText(first.name, { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Conversation options" }).click()
-  await choose.selectOption("friend-b")
-  await expect(home.getByText(first.name, { exact: true })).toHaveCount(0)
-  await pick.setInputFiles(second)
-  await page.getByRole("button", { name: "Conversation options" }).click()
-  await choose.selectOption("friend-a")
-  await expect(home.getByText(first.name, { exact: true })).toBeVisible()
-  await expect(home.getByText(second.name, { exact: true })).toHaveCount(0)
-  await page.getByRole("button", { name: "Conversation options" }).click()
-  await choose.selectOption("friend-b")
-  await home.locator('[data-action="chat-first-message"]').fill("hello B")
-  const sent = page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname.endsWith("/prompt_async"))
-  await home.locator('button[type="submit"]').click()
-  expect((await sent).postDataJSON().parts).toEqual([
-    { type: "text", text: "hello B" },
-    { type: "file", mime: "text/plain", filename: second.name, url: "data:text/plain;base64,Qg==" },
+  await page.goto("/v2.html#chat")
+  await open(friend)
+  await picker.setInputFiles(first)
+  await expect(files).toContainText([first.name])
+  await back.click()
+  await open(sibling)
+  await expect(files).toHaveCount(0)
+  await picker.setInputFiles(second)
+  await expect(files).toContainText([second.name])
+  await back.click()
+  await open(friend)
+  await expect(files).toHaveCount(1)
+  await expect(files).toContainText(first.name)
+  await back.click()
+  await open(sibling)
+  await expect(files).toHaveCount(1)
+  await expect(files).toContainText(second.name)
+  expect(creates).toEqual([])
+  await page.locator('textarea[data-slot="draft"]').fill("hello B")
+  await page.locator('[data-action="send-message"]').click()
+  await expect(page).toHaveURL(new RegExp(`#chat/${sibling.id}/${session.id}$`))
+  expect(creates).toEqual([expect.objectContaining({ mode: "chat", companionID: sibling.id })])
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]?.parts).toEqual([
+    expect.objectContaining({ type: "text", text: "hello B" }),
+    expect.objectContaining({
+      type: "file",
+      mime: "text/plain",
+      filename: second.name,
+      url: "data:text/plain;base64,Qg==",
+    }),
   ])
 })
 
-test("mixed paste keeps both the screenshot and the typed note", async ({ browser }) => {
-  // Chromium 构造的 ClipboardEvent 会把传入 DataTransfer 克隆成保护态：File 保留、
-  // text/plain 的 getData 返回空——合成事件带不了文字。走真实剪贴板（授权后
-  // navigator.clipboard.write 图+文，再真实 Ctrl+V），顺带覆盖「Windows 剪贴板实测」。
-  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] })
-  const page = await context.newPage()
-  const profile = {
-    id: "friend-p",
-    name: "Pix",
-    soulID: "soul-p",
-    directory: fixture.directory,
-    createdAt: 1,
-    files: 2,
-    warnings: [],
-    timezone: "UTC",
-    introduction: "complete",
-  }
-  const session = { ...fixture.sessions[0]!, id: "ses_mixed_paste", mode: "chat", companionID: profile.id }
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (route.request().method() === "OPTIONS") return route.fallback()
-    if (url.pathname === "/companion") return json(route, [profile])
-    if (url.pathname === "/config/providers") return json(route, { providers: fixture.provider.all })
-    if (url.pathname === "/session" && route.request().method() === "POST") return json(route, session)
-    if (url.pathname.endsWith("/prompt_async"))
-      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
-    return route.fallback()
-  })
-  await page.goto(`/v1/chat?companion=${profile.id}`)
-  const home = page.locator('[data-component="chat-home"]')
-  const input = home.locator('[data-action="chat-first-message"]')
-  await input.fill("请看这里的错误")
-  // 选中「这里」，随后一次粘贴同时注入一张图和说明文字（可控 text/plain + File）
-  await input.evaluate((el) => {
-    const box = el as HTMLTextAreaElement
-    const start = box.value.indexOf("这里")
-    box.setSelectionRange(start, start + 2)
-    box.focus()
-  })
-  await page.evaluate(() =>
-    navigator.clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob(["第二行"], { type: "text/plain" }),
-        // 1x1 透明 PNG：剪贴板写入要求 image blob 可解码，塞字符串会 DataError
-        "image/png": new Blob(
-          [
-            new Uint8Array(
-              atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-                .split("")
-                .map((ch) => ch.charCodeAt(0)),
-            ),
-          ],
-          { type: "image/png" },
-        ),
-      }),
-    ]),
-  )
-  await input.press("Control+V")
-  // 说明文字替换选区，光标落在新文字末尾；截图只出现一次
-  await expect(input).toHaveValue("请看第二行的错误")
-  const caret = await input.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)
-  expect(caret).toBe("请看第二行".length)
-  // Chromium 会把剪贴板里的图重命名为 image.png，断言附件条数与类型而不是写入名
-  await expect(home.locator("li")).toHaveCount(1)
-  // 发送后同一条消息含最终文字和一张图
-  const sent = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname.endsWith("/prompt_async"))
-  await home.locator('button[type="submit"]').click()
-  const body = (await sent).postDataJSON()
-  expect(body.parts[0]).toEqual({ type: "text", text: "请看第二行的错误" })
-  expect(body.parts[1]).toMatchObject({ type: "file", mime: "image/png" })
-  expect(String(body.parts[1].url)).toContain("data:image/png;base64,")
-})
+test.describe("Chat mixed clipboard", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] })
 
-test("session composer keeps the note when pasting a screenshot with text", async ({ browser }) => {
-  // 261121 Red 方案①：共享 PromptInput（Chat 会话 / Code 新建与已有会话）此前混合粘贴
-  // 只收文件、说明文字被丢。真实剪贴板走一遍会话输入框，最终发出的消息必须文字、附件都有。
-  const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] })
-  const page = await context.newPage()
-  const profile = {
-    id: "friend-s",
-    name: "Ses",
-    soulID: "soul-s",
-    directory: fixture.directory,
-    createdAt: 1,
-    files: 2,
-    warnings: [],
-    timezone: "UTC",
-    introduction: "complete",
-  }
-  const session = { ...fixture.sessions[0]!, id: "ses_paste_session", mode: "chat", companionID: profile.id, soul: profile.soulID }
-  await mockRedCodeServer(page, { ...fixture, sessions: [session], pageMessages: () => ({ items: [] }) })
-  let acknowledged: { messageID: string; parts: { type: string }[] } | undefined
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (route.request().method() === "OPTIONS") return route.fallback()
-    const reply = (body: unknown, status = 200) =>
-      route.fulfill({
-        status,
-        contentType: "application/json",
-        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
-        body: JSON.stringify(body),
+  // A synthetic ClipboardEvent loses text/plain in Chromium. Exercise the native paste path.
+  async function paste(page: Page, text: string) {
+    await page.evaluate(async (note) => {
+      const image = document.createElement("canvas")
+      image.width = image.height = 1
+      const png = await new Promise<Blob>((resolve, reject) => {
+        image.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("PNG encoding failed"))), "image/png")
       })
-    if (url.pathname === "/companion") return reply([profile])
-    if (url.pathname === `/companion/${profile.id}`)
-      return reply({ profile, paths: { soul: "", identity: "", user: "", memory: "" } })
-    if (url.pathname === "/instructions") return reply({ sources: [] })
-    if (url.pathname === "/config/providers") return reply({ providers: fixture.provider.all })
-    if (url.pathname === `/session/${session.id}/prompt_async`) {
-      acknowledged = route.request().postDataJSON()
-      return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
-    }
-    if (acknowledged && url.pathname === `/session/${session.id}/message/${acknowledged.messageID}`)
-      return reply({ info: { id: acknowledged.messageID, role: "user" }, parts: acknowledged.parts })
-    return route.fallback()
-  })
-  await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${session.id}`)
-  const editor = page.locator('[data-component="prompt-input"]')
-  await editor.click()
-  await page.evaluate(() =>
-    navigator.clipboard.write([
-      new ClipboardItem({
-        "text/plain": new Blob(["说明文字"], { type: "text/plain" }),
-        "image/png": new Blob(
-          [
-            new Uint8Array(
-              atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-                .split("")
-                .map((ch) => ch.charCodeAt(0)),
-            ),
-          ],
-          { type: "image/png" },
-        ),
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": new Blob([note], { type: "text/plain" }), "image/png": png }),
+      ])
+    }, text)
+    await page.locator('textarea[data-slot="draft"]').press("Control+v")
+    await expect(page.locator('[data-slot="attachment"]')).toHaveCount(1)
+  }
+
+  test("mixed paste keeps both the screenshot and the typed note", async ({ page }) => {
+    const session = chatSession(friend, "ses_mixed_paste")
+    const sessions: ReturnType<typeof chatSession>[] = []
+    await chatServer(page, [friend], sessions)
+    const prompts = await acceptPrompt(page, session)
+    await page.route(api("/session"), (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      sessions.push(session)
+      return route.fulfill({ json: session })
+    })
+    await page.goto(`/v2.html#chat/${friend.id}/new`)
+    const input = page.locator('textarea[data-slot="draft"]')
+    await input.fill("请看这里的错误")
+    await input.evaluate((field: HTMLTextAreaElement) => {
+      const start = field.value.indexOf("这里")
+      field.setSelectionRange(start, start + 2)
+    })
+    await paste(page, "第二行")
+    await expect(input).toHaveValue("请看第二行的错误")
+    expect(await input.evaluate((field: HTMLTextAreaElement) => field.selectionStart)).toBe("请看第二行".length)
+    await page.locator('[data-action="send-message"]').click()
+    await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${session.id}$`))
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]?.parts).toEqual([
+      expect.objectContaining({ type: "text", text: "请看第二行的错误" }),
+      expect.objectContaining({
+        type: "file",
+        mime: "image/png",
+        url: expect.stringMatching(/^data:image\/png;base64,.+/),
       }),
-    ]),
-  )
-  await editor.press("Control+V")
-  // 编辑器里有说明文字，附件条恰好一张（Chromium 会把剪贴板图改名为 image.png）
-  await expect(editor).toContainText("说明文字")
-  const composer = page.locator('[class*="group/prompt-input"]')
-  await expect(composer.locator("img")).toHaveCount(1)
-  // 发出的同一条消息：最终文字 + 唯一附件。dev 构建的 DebugBar（DEV-only）压在右下角
-  // 发送钮上，点击会被浮层拦截——走编辑器内 Enter 提交，与真实用户路径一致。
-  const sent = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname.endsWith("/prompt_async"))
-  await editor.press("Enter")
-  const body = (await sent).postDataJSON()
-  const texts = body.parts.filter((part: { type: string }) => part.type === "text")
-  const files = body.parts.filter((part: { type: string }) => part.type === "file")
-  expect(texts.some((part: { text?: string }) => part.text === "说明文字")).toBe(true)
-  expect(files).toHaveLength(1)
-  expect(files[0]).toMatchObject({ mime: "image/png" })
+    ])
+  })
+
+  test("session composer keeps the note when pasting a screenshot with text", async ({ page }) => {
+    const session = chatSession(friend, "ses_paste_session")
+    await chatServer(page, [friend], [session])
+    const prompts = await acceptPrompt(page, session)
+    await page.goto(`/v2.html#chat/${friend.id}/${session.id}`)
+    const input = page.locator('textarea[data-slot="draft"]')
+    await input.click()
+    await paste(page, "说明文字")
+    await expect(input).toHaveValue("说明文字")
+    await expect(page.locator('[data-action="send-message"]')).toBeEnabled()
+    await input.press("Enter")
+    await expect.poll(() => prompts.length).toBe(1)
+    expect(prompts[0]?.parts).toEqual([
+      expect.objectContaining({ type: "text", text: "说明文字" }),
+      expect.objectContaining({
+        type: "file",
+        mime: "image/png",
+        url: expect.stringMatching(/^data:image\/png;base64,.+/),
+      }),
+    ])
+  })
 })
 
 test("Chat remembers each conversation's model, filters the catalogue and uses both bubble colors", async ({
@@ -532,7 +513,23 @@ test("Chat remembers each conversation's model, filters the catalogue and uses b
     name: "Disconnected",
     models: { ghost: { ...models.beta, id: "ghost", name: "Ghost" } },
   }
-  const sessions = fixture.sessions.map((s) => ({ ...s, mode: "chat", companionID: profile.id, soul: profile.soulID }))
+  // V2 takes conversation identity from Session.model, and draft identity from the /new bucket.
+  const sessions = fixture.sessions.map((session, index) => ({
+    ...session,
+    mode: "chat",
+    companionID: profile.id,
+    soul: profile.soulID,
+    model: { providerID: "studio", id: index === 0 ? "alpha" : "beta", variant: index === 0 ? "high" : undefined },
+  }))
+  await page.addInitScript(() => {
+    localStorage.setItem("redcode-theme-id", "yuqi")
+    localStorage.setItem(
+      "RedCode.global.dat:model",
+      JSON.stringify({
+        user: [{ providerID: "studio", modelID: "legacy", visibility: "hide" }],
+      }),
+    )
+  })
   const errors: string[] = []
   page.on("pageerror", (e) => errors.push(e.message))
   await mockRedCodeServer(page, {
@@ -576,48 +573,63 @@ test("Chat remembers each conversation's model, filters the catalogue and uses b
       }
     },
   })
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (url.pathname === "/companion") return json(route, [profile])
-    if (url.pathname === "/config/providers") return json(route, { providers: [provider], default: { studio: "beta" } })
-    return route.fallback()
-  })
-  await page.goto("/v1/chat?companion=friend")
-  const homeModel = page.locator('[data-action="chat-choose-model"]')
-  await homeModel.click()
-  const menu = page.locator('[data-component="chat-model-popover"]')
-  await expect(menu.getByText("Alpha", { exact: true })).toBeVisible()
-  await expect(menu.getByText("Ghost", { exact: true })).toHaveCount(0)
-  await expect(menu.getByText("Legacy", { exact: true })).toHaveCount(0)
-  await menu.getByText("Beta", { exact: true }).click()
+  await page.route(api("/companion"), (route) => route.fulfill({ json: [profile] }))
+  await page.route(api("/config/providers"), (route) =>
+    route.fulfill({ json: { providers: [provider], default: { studio: "beta" } } }),
+  )
+  await page.goto(`/v2.html#chat/${profile.id}/new`)
+  const model = page.locator('[data-action="choose-model"]')
+  const menu = page.locator('[data-component="model-effort-picker"]')
+  await model.click()
+  await expect(menu.locator('[data-model-id="alpha"]')).toBeVisible()
+  await expect(menu.locator('[data-model-id="legacy"]')).toHaveCount(0)
+  await menu.locator(".mep-provider-row").click()
+  await expect(menu.locator('.mep-fly-row[data-provider-id="studio"]')).toBeVisible()
+  await expect(menu.locator('.mep-fly-row[data-provider-id="unused"]')).toHaveCount(0)
+  await menu.locator('.mep-fly-row[data-provider-id="studio"]').click()
+  await menu.locator('[data-model-id="beta"]').click()
   await page.reload()
-  await expect(homeModel).toContainText("Beta")
+  await expect(model).toContainText("beta")
+
+  const back = page.locator("nav.gui-v2-crumbs").getByRole("link", { name: profile.name, exact: true })
   const first = sessions[0]!
-  await page.getByRole("link", { name: first.title }).click()
-  await expect(page.locator('[data-action="prompt-model"]')).toContainText("Alpha")
-  // 261121 Red picker v2：推理强度 chip 已删，档位只在统一弹层里看
-  for (const scheme of ["light", "dark"]) {
-    await page.evaluate((scheme) => (document.documentElement.dataset.colorScheme = scheme), scheme)
-    const mine = page.locator('[data-slot="user-message-text"]').first()
-    const theirs = page.locator('[data-slot="text-part-body"]').first()
-    await expect(mine).toHaveCSS("background-color", "rgb(255, 179, 167)")
-    await expect(theirs).toHaveCSS("background-color", "rgb(16, 174, 255)")
-    await expect(mine).toHaveCSS("color", "rgb(64, 36, 46)")
-    await expect(theirs.locator('[data-component="markdown"]')).toHaveCSS("color", "rgb(6, 39, 57)")
+  await back.click()
+  await page.locator(`[data-session-id="${first.id}"] a`).click()
+  await expect(model).toContainText("alpha")
+  await expect(model.locator(".gui-v2-model-variant")).toHaveText("high")
+  const bubble = (role: string) =>
+    page.locator(`main .session-reader-row[data-role="${role}"] > .session-reader-row-body`)
+  await expect(bubble("assistant")).toContainText("Welcome back")
+  await expect(bubble("user")).toContainText("Hello")
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
+    await expect(bubble("user")).toHaveCSS(
+      "background-color",
+      scheme === "light" ? "rgb(228, 242, 255)" : "rgb(36, 55, 80)",
+    )
+    await expect(bubble("assistant")).toHaveCSS(
+      "background-color",
+      scheme === "light" ? "rgb(255, 233, 243)" : "rgb(69, 43, 66)",
+    )
   }
-  await page.locator(".companion-new").click()
-  await expect(homeModel).toContainText("Alpha")
-  await page.getByRole("link", { name: sessions[1]!.title }).click()
-  await expect(page.locator('[data-action="prompt-model"]')).toContainText("Beta")
-  await page.locator(".companion-new").click()
-  await expect(homeModel).toContainText("Beta")
+  await back.click()
+  await page.locator(`[data-session-id="${sessions[1]!.id}"] a`).click()
+  await expect(model).toContainText("beta")
+  await expect(model.locator(".gui-v2-model-variant")).toHaveCount(0)
+  await back.click()
+  await page.locator(`[data-session-id="${first.id}"] a`).click()
+  await expect(model).toContainText("alpha")
+  await back.click()
+  await page.locator('[data-action="new-session"]').click()
+  await expect(model).toContainText("beta")
   expect(errors).toEqual([])
 })
 
 test.describe("companion arrival", () => {
   test.use({ locale: "zh-CN" })
   test("uses the bound partner's name until a reply arrives", async ({ page }) => {
+    test.skip(true, "V2 阅读器没有等待首条回复时按伙伴名展示的「正在赶来」提示。")
     const partner = { id: "sky", name: "阿蓝", soulID: "sky-soul", directory: fixture.directory }
     const session = { ...fixture.sessions[0]!, mode: "chat", companionID: partner.id, soul: partner.soulID }
     const messages = fixture.messages[fixture.sourceID as keyof typeof fixture.messages]
@@ -645,6 +657,7 @@ test.describe("companion arrival", () => {
 })
 
 test("Code uses the paper-plane send icon in its existing composer", async ({ page }) => {
+  test.skip(true, "V2 的 send-message 是文字按钮，已取消 V1 的纸飞机图标。")
   await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
   await page.goto(`/v1/${base64Encode(fixture.directory)}/session/${fixture.sourceID}`)
   await expect(page.locator('[data-action="prompt-submit"] use')).toHaveAttribute("href", "#redcode-icon-paper-plane")
@@ -674,25 +687,24 @@ test.describe("model picker on narrow windows", () => {
         models: { gamma: { id: "gamma", name: "Gamma", variants: {}, limit: { context: 32_000 } } },
       },
     ]
-    const sessions = fixture.sessions.map((s) => ({ ...s, mode: "chat", companionID: profile.id, soul: profile.soulID }))
+    const sessions = fixture.sessions.map((s) => ({
+      ...s,
+      mode: "chat",
+      companionID: profile.id,
+      soul: profile.soulID,
+    }))
     await mockRedCodeServer(page, {
       ...fixture,
       sessions,
       provider: { all: providers, connected: ["studio", "otherco"], default: { studio: "alpha" } },
       pageMessages: () => ({ items: [] }),
     })
-    await page.route("**/*", (route) => {
-      const url = new URL(route.request().url())
-      if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-      if (url.pathname === "/companion") return json(route, [profile])
-      if (url.pathname === "/config/providers") return json(route, { providers, default: { studio: "alpha" } })
-      return route.fallback()
-    })
-    await page.goto("/v1/chat?companion=friend")
-    const homeModel = page.locator('[data-action="chat-choose-model"]')
+    await page.route(api("/companion"), (route) => route.fulfill({ json: [profile] }))
+    await page.goto(`/v2.html#chat/${profile.id}/new`)
+    const homeModel = page.locator('[data-action="choose-model"]')
     await homeModel.click()
-    const menu = page.locator('[data-component="chat-model-popover"]')
-    await expect(menu.getByText("Models", { exact: true })).toBeVisible()
+    const menu = page.locator('[data-component="model-effort-picker"]')
+    await expect(menu.locator(".mep-provider-row")).toBeVisible()
 
     // 供应商行点击 → 面板内供应商视图（无飞出层），弹层整体不出视口
     await menu.locator(".mep-provider-row").click()
@@ -704,10 +716,12 @@ test.describe("model picker on narrow windows", () => {
       return rect.right > window.innerWidth + 1 || rect.left < -1
     })
     expect(overflow).toBe(false)
-    // 最后一个供应商、管理模型、连接提供商都可见可达
-    await expect(panel.getByText("Otherco", { exact: true })).toBeVisible()
-    await expect(panel.getByText("Manage models", { exact: true })).toBeVisible()
-    await expect(panel.getByText("Connect provider", { exact: true })).toBeVisible()
+    // 窄窗列表只有四行高度，确认滚动后每个入口可点击且未被底栏遮挡。
+    for (const name of ["Otherco", "Studio", "Manage models", "Connect provider"]) {
+      const action = panel.getByRole("button", { name, exact: true })
+      await action.click({ trial: true })
+      await expect(action).toBeInViewport()
+    }
 
     // 选供应商 → 收起供应商视图、焦点回模型列表；先切 Studio 验证切换，再回 Otherco
     await panel.getByText("Studio", { exact: true }).click()
@@ -716,34 +730,29 @@ test.describe("model picker on narrow windows", () => {
     await expect(modelsList).toBeFocused()
     await expect(menu.getByText("Alpha", { exact: true })).toBeVisible()
     await menu.getByText("Beta", { exact: true }).click()
-    await expect(homeModel).toContainText("Beta")
+    await expect(homeModel).toContainText("beta")
     await homeModel.click()
     await menu.locator(".mep-provider-row").click()
     await panel.getByText("Otherco", { exact: true }).click()
     await expect(menu.getByText("Gamma", { exact: true })).toBeVisible()
     await menu.getByText("Gamma", { exact: true }).click()
-    await expect(homeModel).toContainText("Gamma")
+    await expect(homeModel).toContainText("gamma")
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.reload()
-    await expect(homeModel).toContainText("Gamma")
+    await expect(homeModel).toContainText("gamma")
     await homeModel.click()
     await menu.locator(".mep-provider-row").click()
     const flyout = menu.locator(".mep-flyout")
     await expect(flyout.locator(".mep-fly-row .p-name").first()).toHaveText("Otherco")
     await flyout.getByText("Studio", { exact: true }).click()
     await expect(modelsList.locator(".m-name")).toHaveText(["Beta", "Alpha"])
-    await expect(homeModel).toContainText("Gamma")
+    await expect(homeModel).toContainText("gamma")
   })
 })
 
-test("chat home loads companion directory providers on first entry", async ({ page }) => {
-  // 261121 Red 哥哥报的纯 bug：首次进 Chat 首页弹层只剩「默认模型」，进过一次会话才加载。
-  // 根因：伙伴目录没有路由 :dir，activeMcpDirectory 恒空，目录级 /config/providers 查询
-  // 永不启用；全局（无 directory）那份又可能是空的。复现：无 directory 的请求回空列表、
-  // 带目录的请求才有数据——修复后首页首挂就按目录主动拉一次，不进会话也能选模型。
-  const profile = { id: "friend-fp", soulID: "soul-fp", name: "Luna", directory: fixture.directory }
-  const provider = {
+test("the first Chat draft loads providers for its companion directory before any session exists", async ({ page }) => {
+  const studio = {
     id: "studio",
     name: "Studio",
     models: {
@@ -751,33 +760,37 @@ test("chat home loads companion directory providers on first entry", async ({ pa
       beta: { id: "beta", name: "Beta", variants: {}, limit: { context: 32_000 } },
     },
   }
-  const sessions = fixture.sessions.map((s) => ({ ...s, mode: "chat", companionID: profile.id, soul: profile.soulID }))
-  await mockRedCodeServer(page, {
-    ...fixture,
-    sessions,
-    provider: { all: [provider], connected: ["studio"], default: { studio: "alpha" } },
-    pageMessages: () => ({ items: [] }),
+  const directories: (string | null)[] = []
+  const creates: string[] = []
+  await chatServer(page, [other], [])
+  await page.route(api("/config/providers"), (route) => {
+    const directory = new URL(route.request().url()).searchParams.get("directory")
+    directories.push(directory)
+    return route.fulfill({
+      json:
+        directory === other.directory
+          ? { providers: [studio], default: { studio: "alpha" } }
+          : { providers: [], default: {} },
+    })
   })
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096")) return route.fallback()
-    if (url.pathname === "/config/providers") {
-      const directory = url.searchParams.get("directory")
-      return json(route, directory ? { providers: [provider], default: { studio: "alpha" } } : { providers: [], default: {} })
-    }
-    if (url.pathname === "/companion") return json(route, [profile])
-    return route.fallback()
+  page.on("request", (request) => {
+    if (request.method() === "POST" && api("/session")(new URL(request.url()))) creates.push(request.url())
   })
-  await page.goto("/v1/chat?companion=friend-fp")
-  const homeModel = page.locator('[data-action="chat-choose-model"]')
-  await homeModel.click()
-  const menu = page.locator('[data-component="chat-model-popover"]')
-  await expect(menu.getByText("Alpha", { exact: true })).toBeVisible()
-  await menu.getByText("Alpha", { exact: true }).click()
-  await expect(homeModel).toContainText("Alpha")
+  await page.goto("/v2.html#chat")
+  await page.locator(`[data-entry-id="${other.id}"] a`).click()
+  await page.locator('[data-action="new-session"]').click()
+  const model = page.locator('[data-action="choose-model"]')
+  await model.click()
+  const menu = page.locator('[data-component="model-effort-picker"]')
+  await expect(menu.locator('[data-model-id="alpha"]')).toBeVisible()
+  await menu.locator('[data-model-id="beta"]').click()
+  await expect(model).toContainText("beta")
+  expect(directories).toContain(other.directory)
+  expect(creates).toEqual([])
 })
 
 test("a Chat selection appends once to the selected project's existing Code draft", async ({ page }) => {
+  test.skip(true, "V2 没有从 Chat 选区追加引用到指定 Code 草稿的入口，侧聊引用只写当前会话。")
   const slug = base64Encode(fixture.directory)
   const profile = { id: "handoff-friend", soulID: "companion-handoff", name: "Luna", directory: "C:/Chat/Luna" }
   const chat = {
@@ -847,42 +860,20 @@ test("a Chat selection appends once to the selected project's existing Code draf
   expect(submissions).toEqual([])
 })
 
-// 261204 Fatfish G01/M0 基线：V1 顶栏真实点击 Code → Chat → Code → Chat（首次/热切各一次）。
-// 证据是同文档内的 rAF DOM 计数（顶栏/main/旧主体/目标/splash），不是像素或合成器帧；
-// 只聚合 click 之后的采样帧，时长从 click 事件到首个可见/可编辑帧，不设机器时限。
-test("the top-bar Chat switch renders and unlocks the companion home on a cold and a hot entry", async ({ page }) => {
-  const profile = {
-    id: "mode-switch-friend",
-    name: "Mode Switch Friend",
-    soulID: "mode-switch-soul",
-    directory: fixture.directory,
-    createdAt: 1700000000000,
-    files: 1,
-    warnings: [],
-    timezone: "UTC",
-    introduction: "complete",
-  }
-  await page.addInitScript((directory) => {
-    localStorage.setItem(
-      "RedCode.global.dat:server",
-      JSON.stringify({ projects: { local: [{ worktree: directory, expanded: true }] } }),
-    )
-  }, fixture.directory)
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  const serverPort = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url())
-    if (url.port !== serverPort) return route.fallback()
-    if (url.pathname === "/companion") return route.fulfill({ json: [profile] })
-    if (url.pathname === `/companion/${profile.id}`)
-      return route.fulfill({ json: { profile, paths: { directory: profile.directory } } })
-    return route.fallback()
-  })
-
-  const mode = page.locator('[data-component="product-mode-switch"]')
+// V2 cold Chat opens the companion directory. Its editor appears after choosing a companion and New.
+// A warm rail switch returns directly to that draft. Sample the shell across both paths in one document.
+test("the workspace rail keeps Chat and Code editable across cold and hot switches", async ({ page }) => {
+  await chatServer(page, [friend], [])
+  const mode = page.locator("nav.gui-v2-rail-actions")
   const selectors = {
-    chat: { body: '[data-component="chat-home"]', input: '[data-action="chat-first-message"]' },
-    code: { body: '[data-component="home-dashboard"]', input: '[data-component="home-compose-section"] [data-component="prompt-input"]' },
+    chat: {
+      body: 'main[data-workspace="chat"] :is(.gui-v2-companion-home, [data-component="session-reader"])',
+      input: 'main[data-workspace="chat"] textarea[data-slot="draft"]',
+    },
+    code: {
+      body: '[data-component="workbench-home"]',
+      input: '[data-component="workbench-home"] textarea[data-slot="draft"]',
+    },
   }
   const switchMode = async (kind: "chat" | "code", label: string) => {
     const { body, input } = selectors[kind]
@@ -891,8 +882,14 @@ test("the top-bar Chat switch renders and unlocks the companion home on a cold a
     const observer = await link.evaluateHandle(
       (element, { body, input, old }) => {
         const metrics = {
-          frames: 0, visibleMs: null as number | null, editableMs: null as number | null,
-          gapFrames: 0, gapSplashFrames: 0, splashVisibleFrames: 0, titlebarAbsentFrames: 0, mainAbsentFrames: 0,
+          frames: 0,
+          visibleMs: null as number | null,
+          editableMs: null as number | null,
+          gapFrames: 0,
+          gapLoadingFrames: 0,
+          loadingFrames: 0,
+          titlebarAbsentFrames: 0,
+          mainAbsentFrames: 0,
         }
         const visible = (el: Element | null) => {
           if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
@@ -900,51 +897,65 @@ test("the top-bar Chat switch renders and unlocks the companion home on a cold a
           return box.width > 0 && box.height > 0
         }
         const result = new Promise<typeof metrics>((done) => {
-          element.addEventListener("click", () => {
-            const click = performance.now()
-            const sample = () => {
-              const elapsed = Math.round(performance.now() - click)
-              const target = visible(document.querySelector(body))
-              const splash = visible(document.querySelector("[data-splash-surface]"))
-              const editor = document.querySelector<HTMLElement>(input)
-              const editable = editor instanceof HTMLTextAreaElement ? !editor.disabled && !editor.readOnly
-                : editor?.isContentEditable && editor.getAttribute("aria-disabled") !== "true"
-              metrics.frames++
-              if (!document.querySelector('[data-frost-surface="titlebar"]')) metrics.titlebarAbsentFrames++
-              if (!document.querySelector('[data-frost-surface="main"]')) metrics.mainAbsentFrames++
-              if (splash) metrics.splashVisibleFrames++
-              if (!target && !visible(document.querySelector(old))) {
-                metrics.gapFrames++
-                if (splash) metrics.gapSplashFrames++
+          element.addEventListener(
+            "click",
+            () => {
+              const click = performance.now()
+              const sample = () => {
+                const elapsed = Math.round(performance.now() - click)
+                const target = visible(document.querySelector(body))
+                const loading = visible(document.querySelector('main .gui-v2-state[role="status"]'))
+                const editor = document.querySelector<HTMLElement>(input)
+                const editable =
+                  editor instanceof HTMLTextAreaElement
+                    ? !editor.disabled && !editor.readOnly
+                    : editor?.isContentEditable && editor.getAttribute("aria-disabled") !== "true"
+                metrics.frames++
+                if (!document.querySelector(".gui-v2-header")) metrics.titlebarAbsentFrames++
+                if (!document.querySelector("main[data-workspace]")) metrics.mainAbsentFrames++
+                if (loading) metrics.loadingFrames++
+                if (!target && !visible(document.querySelector(old))) {
+                  metrics.gapFrames++
+                  if (loading) metrics.gapLoadingFrames++
+                }
+                if (target) metrics.visibleMs ??= elapsed
+                if (target && editable && visible(editor)) metrics.editableMs = elapsed
+                if (metrics.editableMs !== null || metrics.frames === 600) return done(metrics)
+                requestAnimationFrame(sample)
               }
-              if (target) metrics.visibleMs ??= elapsed
-              if (target && editable && visible(editor)) metrics.editableMs = elapsed
-              if (metrics.editableMs !== null || metrics.frames === 600) return done(metrics)
               requestAnimationFrame(sample)
-            }
-            requestAnimationFrame(sample)
-          }, { capture: true, once: true })
+            },
+            { capture: true, once: true },
+          )
         })
         return { result }
-      }, { body, input, old },
+      },
+      { body, input, old },
     )
     await link.click()
+    if (label === "cold-chat") {
+      await page.locator(`[data-entry-id="${friend.id}"] a`).click()
+      await page.locator('[data-action="new-session"]').click()
+    }
     // The JSHandle belongs to the pre-click document: a full navigation cannot pass this read.
     const summary = await observer.evaluate((state) => state.result)
     await observer.dispose()
     expect(summary.editableMs).not.toBeNull()
+    expect(summary.titlebarAbsentFrames).toBe(0)
+    expect(summary.mainAbsentFrames).toBe(0)
     await expect(page.locator(body)).toBeVisible()
     await expect(page.locator(old)).toHaveCount(0)
     await expect(link).toHaveAttribute("aria-current", "page")
     const editor = page.locator(input)
+    if (label === "hot-chat") await expect(editor).toHaveValue("mode baseline cold-chat")
+    if (label === "back-code") await expect(editor).toHaveValue("original Code draft")
     await editor.fill(`mode baseline ${label}`)
-    if (kind === "chat") await expect(editor).toHaveValue(`mode baseline ${label}`)
-    else await expect(editor).toHaveText(`mode baseline ${label}`)
+    await expect(editor).toHaveValue(`mode baseline ${label}`)
     return { label, ...summary }
   }
 
-  await page.goto("/v1")
-  await expect(page.locator(selectors.code.input)).toBeVisible()
+  await page.goto("/v2.html")
+  await page.locator(selectors.code.input).fill("original Code draft")
   let documents = 0
   page.on("request", (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents++
