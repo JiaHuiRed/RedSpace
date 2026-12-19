@@ -29,11 +29,11 @@ export const PermissionApi = HttpApi.make("permission")
             description: "Get all pending permission requests across all sessions.",
           }),
         ),
-        HttpApiEndpoint.get("mobilePending", root + "/mobile/pending", {
+        HttpApiEndpoint.get("mobilePending", `${root}/mobile/pending`, {
           query: Schema.Struct({ ...WorkspaceRoutingQuery.fields, sessionID: SessionID }),
           success: Schema.Array(Permission.MobileCard),
         }).annotateMerge(OpenApi.annotations({ exclude: true })),
-        HttpApiEndpoint.post("mobileReply", root + "/mobile/reply", {
+        HttpApiEndpoint.post("mobileReply", `${root}/mobile/reply`, {
           query: WorkspaceRoutingQuery,
           payload: Permission.MobileReply,
           success: Schema.Boolean,

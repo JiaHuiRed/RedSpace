@@ -470,10 +470,12 @@ export const ReadTool = Tool.define(
           output:
             "Read-only mobile-approved source excerpt: " +
             approved.relative +
+            "\nBefore editing, request a regular read on the desktop. Mobile approval does not authorize edits." +
+            (snippet.next ? "\nUse offset=" + snippet.next + " to continue with a new approval." : "") +
             "\n<content>\n" +
-            snippet +
+            snippet.content +
             "\n</content>",
-          metadata: { preview: snippet, truncated: true, loaded: [] as string[] },
+          metadata: { preview: snippet.content, truncated: snippet.truncated, loaded: [] as string[] },
         }
       }
 

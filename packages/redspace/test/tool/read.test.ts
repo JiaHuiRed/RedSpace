@@ -18,7 +18,7 @@ import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/r
 import { Truncate } from "@/tool/truncate"
 import { Tool } from "@/tool/tool"
 import { Filesystem } from "@/util/filesystem"
-import { disposeAllInstances, provideInstance, TestInstance, tmpdirScoped } from "../fixture/fixture"
+import { disposeAllInstances, provideInstance, TestInstance, tmpdir, tmpdirScoped } from "../fixture/fixture"
 import { git, githubBase } from "../fixture/git-reference"
 import { testEffect } from "../lib/effect"
 import { Reference } from "@/reference/reference"
@@ -781,6 +781,29 @@ describe("read.折叠重读", () => {
   })
 })
 
+test("mobile source excerpts reject past EOF and paginate on intact lines without splitting Unicode", async () => {
+  await using dir = await tmpdir()
+  const file = path.join(dir.path, "sample.ts")
+  const read = async (offset = 1) => readMobileSnippet((await prepareMobileRead(dir.path, file, offset))!)
+  await writeFile(file, "one\ntwo\n")
+  expect(await read(2)).toEqual({ content: "2: two", next: undefined, truncated: false })
+  await expect(read(3)).rejects.toThrow("out of range")
+  await writeFile(file, "a".repeat(1_999) + "🌟tail")
+  const line = await read()
+  expect(line.content.isWellFormed()).toBe(true)
+  expect(line.content).toContain("[line truncated]")
+  expect(line.truncated).toBe(true)
+  await writeFile(file, Array.from({ length: 21 }, () => "b".repeat(1_900)).join("\n"))
+  const page = await read()
+  expect(page.content.length).toBeLessThanOrEqual(32_000)
+  expect(page.content.split("\n")).toHaveLength(16)
+  expect(page.next).toBe(17)
+  expect(page.truncated).toBe(true)
+  const tail = await read(page.next)
+  expect(tail.content.startsWith("17: ")).toBe(true)
+  expect(tail.truncated).toBe(false)
+})
+
 it.instance(
   "built-in read supplies trusted evidence and executes only the approved excerpt",
   () =>
@@ -805,6 +828,9 @@ it.instance(
         },
       )
       expect(result.output).toContain("2: export const second = 2")
+      expect(result.output).toContain("regular read on the desktop")
+      expect(result.metadata.truncated).toBe(false)
+      expect(result.metadata.readPath).toBeUndefined()
       expect(result.output).not.toContain("first")
       expect(result.attachments ?? []).toHaveLength(0)
       const proof = yield* Effect.promise(() => prepareMobileRead(directory, file, 1, 1))

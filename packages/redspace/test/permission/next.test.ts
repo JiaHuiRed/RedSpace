@@ -1271,7 +1271,7 @@ it.instance(
       expect(yield* svc.mobileReply!({ ...payload, ticket: "wrong", decision: "once" })).toBe(false)
       expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(true)
       yield* Fiber.join(native)
-      expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).trim()).toBe(
+      expect((yield* Effect.promise(() => readMobileSnippet(intent.approved!))).content).toBe(
         "2: export const stable = 1",
       )
       expect(yield* svc.mobileReply!({ ...payload, decision: "once" })).toBe(false)
@@ -1291,8 +1291,16 @@ it.instance(
       ).toBe(true)
       yield* Fiber.await(rejected)
       expect(yield* svc.list()).toHaveLength(1)
-      const stale = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
+      const edited = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
       yield* waitForPending(2)
+      const old = (yield* svc.mobilePending!(sessionID))[0]!
+      yield* Effect.promise(() => writeFile(file, "export const changed = true\n"))
+      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+      expect(yield* svc.mobilePending!(sessionID)).toEqual([])
+      expect(yield* svc.mobileReply!({ ...old, sessionID, decision: "once" })).toBe(false)
+      expect(yield* svc.list()).toHaveLength(2)
+      const stale = yield* svc.ask(markMobileRead(req("read"), { directory, file, offset: 1 })).pipe(Effect.forkScoped)
+      yield* waitForPending(3)
       const staleCard = (yield* svc.mobilePending!(sessionID))[0]!
       invalidateMobileApprovalPolicy()
       expect(yield* svc.mobileReply!({ ...staleCard, sessionID, decision: "once" })).toBe(false)
@@ -1300,6 +1308,7 @@ it.instance(
       const [cleanup] = yield* svc.list()
       yield* svc.reply({ requestID: cleanup!.id, reply: "reject" })
       yield* Fiber.await(stale)
+      yield* Fiber.await(edited)
       yield* Fiber.await(mocked)
     }),
   { git: true },

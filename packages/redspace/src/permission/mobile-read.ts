@@ -4,6 +4,8 @@ import { lstat, open, realpath } from "node:fs/promises"
 
 const MAX_BYTES = 128 * 1024
 const MAX_LINES = 200
+const MAX_LINE_LENGTH = 2_000
+const MAX_EXCERPT_LENGTH = 32_000
 const sourceExtension = /\.(?:[cm]?[jt]sx?|rs|go|py|kt|java|cs|c|cc|cpp|h|hpp|md)$/i
 const secretSegment = /(?:^|[-_.])(?:env|secret[s]?|credentials?|password[s]?|tokens?|keys?|private)(?:$|[-_.])/i
 let epoch = 0
@@ -104,7 +106,7 @@ export async function mobileReadMatches(proof: MobileRead) {
 
 // Read exactly the displayed file, not a replacement, alias, directory or file
 // reached by an auxiliary lookup. Verify the already open handle before reading.
-export async function readMobileSnippet(proof: MobileRead): Promise<string> {
+export async function readMobileSnippet(proof: MobileRead) {
   if (!(await mobileReadMatches(proof))) throw new Error("Approved file changed. Ask again on the desktop.")
   const file = await open(proof.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   try {
@@ -121,13 +123,26 @@ export async function readMobileSnippet(proof: MobileRead): Promise<string> {
       throw new Error("Approved file changed. Ask again on the desktop.")
     const text = new TextDecoder("utf-8", { fatal: true }).decode(data)
     if (text.includes("\0")) throw new Error("Only UTF-8 source text can be read via mobile approval.")
+    const lines = text.split(/\r?\n/)
+    if (lines.at(-1) === "") lines.pop()
+    if (proof.offset > Math.max(1, lines.length))
+      throw new Error("Offset " + proof.offset + " is out of range for this file (" + lines.length + " lines)")
     const from = proof.offset - 1
-    return text
-      .split(/\r?\n/)
-      .slice(from, from + proof.lines)
-      .map((line, i) => String(from + i + 1) + ": " + line.slice(0, 2_000))
-      .join("\n")
-      .slice(0, 32_000)
+    let content = ""
+    let clipped = false
+    let index = from
+    for (; index < Math.min(lines.length, from + proof.lines); index++) {
+      const raw = lines[index]
+      const cut = raw.length > MAX_LINE_LENGTH
+      const line = cut ? raw.slice(0, MAX_LINE_LENGTH).replace(/[\uD800-\uDBFF]$/, "") + "… [line truncated]" : raw
+      const row = (content ? "\n" : "") + (index + 1) + ": " + line
+      // Stop before a row that will not fit, so the next offset never skips a partial row.
+      if (content.length + row.length > MAX_EXCERPT_LENGTH) break
+      content += row
+      clipped ||= cut
+    }
+    const next = index < lines.length ? index + 1 : undefined
+    return { content, next, truncated: clipped || next !== undefined }
   } finally {
     await file.close()
   }

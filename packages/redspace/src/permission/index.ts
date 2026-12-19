@@ -274,15 +274,23 @@ export const layer = Layer.effect(
         const mobile = mobileCurrent(entry, owner, directory, sessionID)
         if (!mobile) continue
         if (++checked > 8) return []
-        if (!mobile.proof) {
+        const cached = mobile.proof
+        if (cached) {
+          if (!(yield* Effect.promise(() => mobileReadMatches(cached)))) {
+            // Retire only the phone ticket. Never rebind the same request to a changed file.
+            entry.mobile = undefined
+            continue
+          }
+        } else {
           const intent = mobile.intent
           const proof = yield* Effect.promise(() =>
             prepareMobileRead(intent.directory, intent.file, intent.offset, intent.limit),
           )
-          if (owner.pending.get(entry.info.id) !== entry || !mobileCurrent(entry, owner, directory, sessionID)) continue
           mobile.proof ??= proof
         }
         if (!mobile.proof) continue
+        if (owner.pending.get(entry.info.id) !== entry || mobileCurrent(entry, owner, directory, sessionID) !== mobile)
+          continue
         cards.push({
           requestID: entry.info.id,
           ticket: mobile.ticket,
