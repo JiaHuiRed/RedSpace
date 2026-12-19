@@ -188,6 +188,7 @@ const en = {
   "terminal.title": "Terminal",
   "terminal.open": "Terminal",
   "terminal.close": "Close",
+  "terminal.exited": "Terminal exited",
   "terminal.failed": "Terminal not connected.",
   "terminal.disconnected": "Terminal connection closed. Reopen it to start a new shell.",
   // 设置里的工程项：agents、permissions、MCP。
@@ -562,6 +563,7 @@ const zh: Record<GuiV2Key, string> = {
   "terminal.title": "终端",
   "terminal.open": "终端",
   "terminal.close": "关闭",
+  "terminal.exited": "终端已退出",
   "terminal.failed": "终端没有连上。",
   "terminal.disconnected": "终端连接已断开，重新打开会启动新的 shell。",
   // 设置里的工程项：agents、permissions、MCP。

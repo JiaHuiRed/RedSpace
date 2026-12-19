@@ -241,6 +241,8 @@ export async function create(input: {
     },
   ])
   connection.onRequest("workspace/diagnostic/refresh", async () => null)
+  // A closed transport alone leaves pending JSON-RPC requests waiting for their timeout.
+  connection.onClose(() => connection.dispose())
   connection.listen()
 
   // --- Initialize handshake ---
@@ -249,7 +251,7 @@ export async function create(input: {
   const initialized = await withTimeout(
     connection.sendRequest<{ capabilities?: ServerCapabilities }>("initialize", {
       rootUri: pathToFileURL(input.root).href,
-      processId: input.server.process.pid,
+      processId: process.pid,
       workspaceFolders: [
         {
           name: "workspace",
@@ -289,6 +291,7 @@ export async function create(input: {
     }),
     INITIALIZE_TIMEOUT_MS,
   ).catch((err) => {
+    connection.dispose()
     logger.error("initialize error", { error: err })
     throw new InitializeError({ serverID: input.serverID, cause: err })
   })

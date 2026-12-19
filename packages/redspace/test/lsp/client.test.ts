@@ -71,6 +71,7 @@ describe("LSPClient interop", () => {
     expect(params.capabilities.textDocument.publishDiagnostics.versionSupport).toBe(false)
 
     await client.shutdown()
+    expect(params.processId).toBe(process.pid)
   })
 
   test("workspace/configuration returns one result per requested item", async () => {

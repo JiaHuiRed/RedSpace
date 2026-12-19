@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import path from "path"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
+import { disposeInstance } from "@/effect/instance-registry"
+import { spawn } from "@/lsp/launch"
 import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
+import { Process } from "@/util/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { provideTmpdirInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.mergeAll(LSP.defaultLayer, CrossSpawnSpawner.defaultLayer))
 
@@ -19,6 +22,58 @@ describe("LSP service lifecycle", () => {
   afterEach(() => {
     spawnSpy.mockRestore()
   })
+
+  for (const phase of ["spawn", "initialize", "ready"] as const) {
+    it.live(`disposal stops the shared server during ${phase}`, () =>
+      provideTmpdirInstance(
+        (dir) =>
+          Effect.gen(function* () {
+            const lsp = yield* LSP.Service
+            const file = path.join(dir, "test.ts")
+            yield* Effect.promise(() => Bun.write(file, "export const x = 1"))
+            const child = spawn(
+              process.execPath,
+              phase === "initialize"
+                ? ["-e", 'process.stdin.once("data", () => process.stderr.write("init")); setInterval(() => {}, 1000)']
+                : [path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")],
+            )
+            yield* Effect.addFinalizer(() => Effect.promise(() => Process.stop(child)))
+            const started = Promise.withResolvers<void>()
+            const release = Promise.withResolvers<void>()
+            if (phase === "initialize") child.stderr.once("data", () => started.resolve())
+            spawnSpy.mockImplementation(async () => {
+              if (phase === "spawn") {
+                started.resolve()
+                await release.promise
+              }
+              return { process: child }
+            })
+            const requests = yield* Effect.forkScoped(
+              Effect.all([lsp.touchFile(file), lsp.touchFile(file)], { concurrency: "unbounded" }),
+            )
+            if (phase === "ready") {
+              yield* awaitWithTimeout(Fiber.join(requests), "server never initialized", "5 seconds")
+              expect(yield* lsp.status()).toHaveLength(1)
+            } else {
+              yield* awaitWithTimeout(
+                Effect.promise(() => started.promise),
+                `never reached ${phase}`,
+                "5 seconds",
+              )
+            }
+            yield* Effect.promise(() => disposeInstance(dir))
+            release.resolve()
+            yield* awaitWithTimeout(
+              Effect.promise(() => child.exited),
+              `server survived disposal during ${phase}`,
+            )
+            yield* awaitWithTimeout(Fiber.join(requests), "requests stuck after disposal")
+            expect(spawnSpy).toHaveBeenCalledTimes(1)
+          }),
+        { config: { lsp: true } },
+      ),
+    )
+  }
 
   it.live("init() completes without error", () => provideTmpdirInstance(() => LSP.Service.use((lsp) => lsp.init())))
 

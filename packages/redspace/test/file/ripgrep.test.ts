@@ -1,5 +1,8 @@
 import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Effect, Layer, Sink } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { ChildProcessSpawner } from "effect/process"
 import * as Stream from "effect/Stream"
 import fs from "fs/promises"
 import os from "os"
@@ -32,6 +35,42 @@ const collectFiles = (input: Ripgrep.FilesInput) =>
       Effect.map((c) => [...c]),
     ),
   )
+
+// Emit one path per pull and track the process scope independently of the reader.
+function trackedFiles() {
+  const stats = { opened: 0, closed: 0, reads: 0 }
+  const spawner = ChildProcessSpawner.make(() =>
+    Effect.gen(function* () {
+      stats.opened++
+      yield* Effect.addFinalizer(() => Effect.sync(() => stats.closed++))
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(2),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        isRunning: Effect.succeed(true),
+        kill: () => Effect.void,
+        stdin: Sink.drain,
+        stdout: Stream.range(1, 2048, 1).pipe(
+          Stream.map((n) => {
+            stats.reads++
+            return Buffer.from(`./file-${n}.txt\n`)
+          }),
+        ),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      })
+    }),
+  )
+  const layer = Ripgrep.layer.pipe(
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(AppFileSystem.defaultLayer),
+    Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+    Layer.fresh,
+  )
+  return { stats, layer }
+}
 
 const withRipgrepConfig = <A, E, R>(value: string, effect: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
@@ -235,6 +274,68 @@ describe("file.ripgrep", () => {
 
       const files = yield* collectFiles({ cwd: dir }).pipe(Effect.map((files) => files.sort()))
       expect(files).toEqual(["a.txt", "b.txt"])
+    }),
+  )
+
+  it.live("files follows downstream demand, releases early and does not drop paths", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir()
+      const { stats, layer } = trackedFiles()
+      const first = yield* Ripgrep.Service.use((rg) => rg.files({ cwd }).pipe(Stream.take(1), Stream.runCollect)).pipe(
+        Effect.provide(layer),
+      )
+      expect(stats.opened).toBe(1)
+      expect(first).toEqual(["file-1.txt"])
+      expect(stats.closed).toBe(1)
+      expect(stats.reads).toBe(1)
+
+      const all = yield* collectFiles({ cwd }).pipe(Effect.provide(layer))
+      expect(all).toEqual(Array.from({ length: 2048 }, (_, i) => `file-${i + 1}.txt`))
+      expect(stats.closed).toBe(2)
+    }),
+  )
+
+  it.live("files skips pre-cancelled spawns and releases the handle when cancelled mid-stream", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir()
+      const { stats, layer } = trackedFiles()
+      const reason = new Error("cancelled by caller")
+      const cancelled = yield* collectFiles({ cwd, signal: AbortSignal.abort(reason) }).pipe(
+        Effect.provide(layer),
+        Effect.exit,
+      )
+      expect(stats.opened).toBe(0)
+      expect(cancelled._tag).toBe("Failure")
+      const search = yield* Ripgrep.use.search({ cwd, pattern: "test", signal: AbortSignal.abort(reason) }).pipe(
+        Effect.provide(layer),
+        Effect.flip,
+      )
+      expect(search).toBe(reason)
+      expect(stats.opened).toBe(0)
+
+      const controller = new AbortController()
+      const stopped = yield* Ripgrep.Service.use((rg) =>
+        rg.files({ cwd, signal: controller.signal }).pipe(
+          Stream.tap(() => Effect.sync(() => controller.abort(reason))),
+          Stream.runDrain,
+        ),
+      ).pipe(Effect.provide(layer), Effect.flip)
+      expect(stopped).toBe(reason)
+      expect(stats.opened).toBe(1)
+      expect(stats.closed).toBe(1)
+      expect(stats.reads).toBeLessThan(2048)
+    }),
+  )
+
+  it.live("files bounds diagnostics for a long invalid glob", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir()
+      for (const glob of ["[" + "x".repeat(8192), "[x" + "汉".repeat(2048)]) {
+        const failure = yield* collectFiles({ cwd, glob: [glob] }).pipe(Effect.flip)
+        expect(failure.name).toBe("RipgrepError")
+        expect(Buffer.byteLength(failure.message)).toBeLessThanOrEqual(4096)
+        expect(failure.message).not.toContain("\uFFFD")
+      }
     }),
   )
 

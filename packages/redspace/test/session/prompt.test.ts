@@ -6084,6 +6084,62 @@ unixNoLLMServer(
 )
 
 unixNoLLMServer(
+  "shell releases the session after foreground exit while a background process holds stdout",
+  () =>
+    withSh(() =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const { prompt, run, chat } = yield* boot()
+        // The child can only finish successfully after prompt.shell returns. Its deadline bounds a regression.
+        yield* writeText(
+          path.join(directory, "hold.mjs"),
+          `
+            const deadline = Date.now() + 5000
+            while (!await Bun.file("release").exists() && Date.now() < deadline) await Bun.sleep(25)
+            await Bun.write("child-result", await Bun.file("release").exists() ? "resumed" : "timed out")
+          `,
+        )
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          command: "bun hold.mjs & printf foreground",
+        })
+        yield* run.assertNotBusy(chat.id)
+        yield* writeText(path.join(directory, "release"), "")
+        const child = yield* pollWithTimeout(
+          Effect.promise(() => Bun.file(path.join(directory, "child-result")).text().catch(() => undefined)),
+          "the background process did not finish",
+        )
+        expect(child).toBe("resumed")
+        const tool = completedTool(result.parts)
+        expect(tool?.state.output).toContain("foreground")
+        expect(tool?.state.metadata.exit).toBe(0)
+      }),
+    ),
+  { config: cfg },
+  15_000,
+)
+
+unixNoLLMServer(
+  "shell waits for the actual exit code when the command closes both pipes early",
+  () =>
+    withSh(() =>
+      Effect.gen(function* () {
+        const { prompt, chat } = yield* boot()
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          command: "printf before; exec 1>&- 2>&-; sleep 0.1; exit 7",
+        })
+        const tool = completedTool(result.parts)
+        expect(tool?.state.output).toContain("before")
+        expect(tool?.state.metadata.exit).toBe(7)
+      }),
+    ),
+  { config: cfg },
+)
+
+unixNoLLMServer(
   "shell completes a fast command on the preferred shell",
   () =>
     Effect.gen(function* () {

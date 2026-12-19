@@ -1,5 +1,5 @@
 // 260630 Red P1-b: shellImpl 从 prompt.ts 提取（用户在终端执行命令，写入会话为 tool part）
-import { Cause, Context, Effect, Exit, Latch } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Latch } from "effect"
 import * as Stream from "effect/Stream"
 import { ulid } from "ulid"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -163,8 +163,17 @@ export function makeShell(deps: {
               forceKillAfter: "3 seconds",
             })
             const handle = yield* spawner.spawn(cmd)
-            yield* capture.read(Stream.decodeText(handle.all))
-            code = yield* handle.exitCode
+            const reader = yield* Effect.forkScoped(capture.read(Stream.decodeText(handle.all)))
+            const drained = Fiber.join(reader)
+            // A shell may close its pipes before exiting, or exit while a background child holds them.
+            // Preserve read errors and bound only the post-exit drain, as in the Shell tool.
+            const first = yield* Effect.raceFirst(drained, handle.exitCode)
+            if (first === undefined) {
+              code = yield* handle.exitCode
+              return
+            }
+            code = first
+            yield* drained.pipe(Effect.timeoutOption("1 second"))
           }).pipe(Effect.scoped, Effect.orDie),
         ).pipe(Effect.exit)
 

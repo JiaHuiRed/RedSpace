@@ -1,18 +1,44 @@
-import { afterEach, describe, expect } from "bun:test"
+import { afterEach, describe, expect, spyOn } from "bun:test"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { $ } from "bun"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect"
 import path from "path"
 import fs from "fs/promises"
+import { disposeInstance } from "@/effect/instance-registry"
 import { File } from "../../src/file"
+import { Ripgrep } from "../../src/file/ripgrep"
 import { disposeAllInstances, TestInstance, withTmpdirInstance } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 
 afterEach(async () => {
   await disposeAllInstances()
 })
 
-const it = testEffect(Layer.mergeAll(File.defaultLayer, AppFileSystem.defaultLayer))
+const it = testEffect(Layer.mergeAll(File.defaultLayer, AppFileSystem.defaultLayer, Ripgrep.defaultLayer))
+
+const observeScans = Effect.gen(function* () {
+  const rg = yield* Ripgrep.Service
+  const files = rg.files
+  const scans = yield* Effect.acquireRelease(
+    Effect.sync(() => spyOn(rg, "files")),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  )
+  return { files, scans }
+})
+
+const pauseFirstScan = Effect.gen(function* () {
+  const { files, scans } = yield* observeScans
+  const started = yield* Deferred.make<void>()
+  const release = yield* Deferred.make<void>()
+  const stopped = yield* Deferred.make<void>()
+  scans.mockImplementationOnce((input) =>
+    files(input).pipe(
+      Stream.tap(() => Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(release)))),
+      Stream.ensuring(Deferred.succeed(stopped, undefined)),
+    ),
+  )
+  return { scans, started, release, stopped }
+})
 
 const init = Effect.fn("FileTest.init")(function* () {
   const file = yield* File.Service
@@ -620,6 +646,67 @@ describe("file/index Filesystem patterns", () => {
   })
 
   describe("search()", () => {
+    it.instance(
+      "only a live search walks the workspace, and overlapping searches share one scan",
+      () =>
+        Effect.gen(function* () {
+          const { directory } = yield* TestInstance
+          yield* setupSearchableRepo(directory)
+          const { scans } = yield* observeScans
+          yield* init()
+          yield* list()
+          yield* read("index.ts")
+          yield* status()
+          yield* search({ query: "index", signal: AbortSignal.abort() })
+          expect(scans).not.toHaveBeenCalled()
+
+          const [files, dirs] = yield* Effect.all(
+            [search({ query: "index", type: "file" }), search({ query: "src", type: "directory" })],
+            { concurrency: "unbounded" },
+          )
+          expect(files).toContain("index.ts")
+          expect(dirs).toContain("src/")
+          expect(scans).toHaveBeenCalledTimes(1)
+        }),
+      { git: true },
+    )
+
+    it.instance("cancelling one search detaches it without aborting another scan consumer", () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        yield* setupSearchableRepo(directory)
+        const { scans, started, release } = yield* pauseFirstScan
+        const ctrl = new AbortController()
+        const request = yield* Effect.forkScoped(search({ query: "index", signal: ctrl.signal }))
+        yield* awaitWithTimeout(Deferred.await(started), "scan did not start")
+        const other = yield* search({ query: "utils" }).pipe(Effect.forkScoped({ startImmediately: true }))
+        ctrl.abort()
+        expect(yield* awaitWithTimeout(Fiber.join(request), "cancelled search is still waiting")).toEqual([])
+        yield* Deferred.succeed(release, undefined)
+        expect(yield* Fiber.join(other)).toContain("utils.ts")
+        expect(scans).toHaveBeenCalledTimes(1)
+      }),
+    )
+
+    for (const reason of ["last caller aborts", "instance is disposed"]) {
+      it.instance(`interrupts the scan when the ${reason} and allows a fresh search`, () =>
+        Effect.gen(function* () {
+          const { directory } = yield* TestInstance
+          yield* setupSearchableRepo(directory)
+          const { started, stopped, scans } = yield* pauseFirstScan
+          const ctrl = new AbortController()
+          const request = yield* Effect.forkScoped(search({ query: "index", signal: ctrl.signal }))
+          yield* awaitWithTimeout(Deferred.await(started), "scan did not start")
+          if (reason === "last caller aborts") ctrl.abort()
+          else yield* Effect.promise(() => disposeInstance(directory))
+          yield* awaitWithTimeout(Deferred.await(stopped), "abandoned scan is still running")
+          expect(yield* Fiber.join(request)).toEqual([])
+          expect(yield* search({ query: "index" })).toContain("index.ts")
+          expect(scans).toHaveBeenCalledTimes(2)
+        }),
+      )
+    }
+
     it.instance(
       "empty query returns files",
       () =>
