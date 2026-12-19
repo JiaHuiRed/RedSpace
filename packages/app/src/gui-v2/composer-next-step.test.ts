@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { deferSuggestion, sameSuggestionProvider } from "@redcode-ai/core/composer-suggestion-policy"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { readModelCatalog } from "./model-catalog"
 import { createComposerNextStep, failureSuggestion, setSuggestionMode, suggestionMode, type Intent, type Turn } from "./composer-next-step"
 
 test("a canceled optional model request stays invisible and is not retried when the draft clears", async () => {
@@ -79,4 +80,35 @@ test("project-specific routes and explicit pause requests cannot trigger optiona
   expect(deferSuggestion("只做审查，不要改代码，也别跑测试")).toBe(true)
   expect(deferSuggestion("Please only review. Do not run tests.")).toBe(true)
   expect(deferSuggestion("修复并验证")).toBe(false)
+})
+
+test("the suggestion picker excludes project routes without hiding normal project models", async () => {
+  const provider = (id: string) => ({
+    id,
+    name: id,
+    source: "config",
+    models: {
+      mini: {
+        id: "mini",
+        name: "Mini",
+        api: { npm: "@ai-sdk/openai" },
+        capabilities: { input: { text: true }, output: { text: true } },
+        cost: { input: 1, output: 1 },
+      },
+    },
+  })
+  const shared = { options: { baseURL: "https://shared.invalid" } }
+  const local = { options: { baseURL: "https://project.invalid" } }
+  const client = {
+    config: {
+      providers: async () => ({ data: { providers: ["shared", "project", "redirect"].map(provider), default: {} } }),
+      get: async () => ({ data: { provider: { shared, project: local, redirect: local } } }),
+    },
+    global: { config: { get: async () => ({ data: { provider: { shared, redirect: shared } } }) } },
+  } as unknown as OpencodeClient
+  const normal = await readModelCatalog(client, "/project")
+  const optional = await readModelCatalog(client, "/project", undefined, "composer-suggestion")
+  expect(normal.models.map((model) => model.providerID)).toEqual(["shared", "project", "redirect"])
+  expect(optional.providers.map((item) => item.id)).toEqual(["shared"])
+  expect(optional.models.map((model) => model.providerID)).toEqual(["shared"])
 })
