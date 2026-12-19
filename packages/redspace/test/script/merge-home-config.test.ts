@@ -2,6 +2,70 @@ import { describe, expect, test } from "bun:test"
 import { mergeConfigText, parseConfig } from "../../../../script/merge-home-config"
 
 describe("mergeConfigText", () => {
+  const common = { type: "local", cwd: "$REDCODE_ROOT", enabled: true }
+  const previous = {
+    webqa: { ...common, command: ["node", "./webqa-server/index.js"], timeout: 120000 },
+    "web-search": { ...common, command: ["node", "./seed/search-server/index.js"], timeout: 120000 },
+    "su-prememory": {
+      ...common,
+      command: ["bun", "./plugins/mcp-su-prememory-local/src/index.ts"],
+      tools: ["list-memories"],
+    },
+    "mcp-process-mgmt": {
+      ...common,
+      command: ["bun", "./plugins/mcp-process-mgmt/src/index.ts"],
+      disabledTools: ["pty_resize"],
+    },
+  }
+  const lazy = Object.fromEntries(Object.entries(previous).map(([name, item]) => [name, { ...item, startup: "lazy" }]))
+  const template = JSON.stringify({ mcp: lazy })
+
+  test("seeds and upgrades exactly the four repository services without changing external services", async () => {
+    const seed = await Bun.file(new URL("../../../../seed/redcode.home.jsonc", import.meta.url)).text()
+    const external = {
+      fff: { type: "local", command: ["fff-mcp"], enabled: true },
+      markitdown: { type: "local", command: ["markitdown-mcp"], enabled: true, startup: "lazy" },
+    }
+    const expected = { ...external, ...lazy }
+    expect(parseConfig(mergeConfigText("{}", seed)).mcp).toEqual(expected)
+    const raw = `{ /* keep */ "mcp": ${JSON.stringify({ ...external, ...previous })} }`
+    const upgraded = mergeConfigText(raw, seed)
+    expect(upgraded).toContain("/* keep */")
+    expect(parseConfig(upgraded).mcp).toEqual(expected)
+    expect(mergeConfigText(upgraded, seed)).toBe(upgraded)
+  })
+
+  test("preserves explicit startup, custom services and partial overrides across repeated syncs", () => {
+    const custom = {
+      webqa: { ...previous.webqa, startup: "eager" },
+      "web-search": { ...previous["web-search"], command: ["node", "./other.js"] },
+      "su-prememory": { ...previous["su-prememory"], tools: ["stats"] },
+      "mcp-process-mgmt": { ...common, command: previous["mcp-process-mgmt"].command },
+    }
+    for (const webqa of [
+      custom.webqa,
+      { ...previous.webqa, enabled: false },
+      { ...previous.webqa, timeout: 42 },
+      { ...previous.webqa, cwd: "another-directory" },
+      { type: "remote", url: "https://example.com" },
+    ]) {
+      const raw = JSON.stringify({ mcp: { ...custom, webqa } })
+      expect(mergeConfigText(raw, template)).toBe(raw)
+    }
+  })
+
+  test("local patches protect only their service, and unreadable local files prevent unverified migrations", () => {
+    const raw = JSON.stringify({ mcp: previous })
+    const local = { mcp: { webqa: { timeout: 42 } } }
+    const upgraded = mergeConfigText(raw, template, local)
+    expect(parseConfig(upgraded).mcp).toEqual({ ...lazy, webqa: previous.webqa })
+    expect(mergeConfigText(upgraded, template, local)).toBe(upgraded)
+    expect(parseConfig(mergeConfigText('{"mcp":{}}', template, local)).mcp).not.toHaveProperty("webqa")
+    expect(mergeConfigText(raw, template, {}, false)).toBe(raw)
+    expect(mergeConfigText(raw, template, { mcp: null })).toBe(raw)
+    expect(parseConfig(mergeConfigText("{}", template, {}, false)).mcp).toEqual({})
+  })
+
   test("retires the unmodified 1.2.3 index without losing neighboring comments or local customizations", () => {
     const index = {
       enabled: true,

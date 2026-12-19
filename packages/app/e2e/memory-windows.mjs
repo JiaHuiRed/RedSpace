@@ -57,6 +57,8 @@ async function catalog(api, directory, label) {
     const reply = await api("GET", "/mcp", undefined, directory)
     const status = services.map(key => reply[key]?.status)
     if (status.every(s => s === "connected" || s === "deferred")) {
+      if (label === "first-warm" || label === "same-project" || label === "second-warm")
+        assert.deepEqual(status, services.map(() => "deferred"))
       console.log("RS_CATALOG " + JSON.stringify({ label, services, status }))
       return
     }
@@ -117,4 +119,20 @@ export async function benchmark({ app, api, project, sibling, hold }) {
   await sample(app, "two-idle")
   await api("POST", "/instance/dispose", undefined, sibling)
   await sample(app, "second-disposed")
+}
+
+export async function verifyFirstUse(api, project, app) {
+  const status = await api("GET", "/mcp", undefined, project)
+  for (const key of services) {
+    assert.equal(status[key]?.status, key === "mcp-process-mgmt" ? "connected" : "deferred")
+  }
+  console.log("A real cached tool ran successfully. Only its own MCP service started.")
+  const { stdout } = await exec("pwsh", [
+    "-NoProfile", "-NonInteractive", "-File", "script/windows-process-snapshot.ps1",
+    "-RootProcessId", String(app.process().pid), "-AsJson",
+  ], { timeout: 15000, windowsHide: true })
+  const rows = JSON.parse(stdout.trim())
+  console.log("RS_ROLES " + JSON.stringify(rows))
+  assert.equal(rows.filter(r => r.Role === "Process manager").length, 1)
+  assert.ok(rows.some(r => r.Role === "Renderer" && r.PrivateWS_MiB > 0))
 }

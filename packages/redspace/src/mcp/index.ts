@@ -26,6 +26,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
 import * as path from "path"
 import * as fs from "fs"
+import { setTimeout as delay } from "node:timers/promises"
 import { McpOAuthProvider, OAUTH_CALLBACK_PATH } from "./oauth-provider"
 import { McpOAuthCallback } from "./oauth-callback"
 import { McpEvidence } from "./evidence"
@@ -42,6 +43,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { createStdioClientTransport, WindowsJobStdioClientTransport } from "./stdio"
+import { localCatalog } from "./catalog"
 import { McpRetry } from "./retry"
 import { McpReconnectPolicy } from "./reconnect-policy"
 import { malformedMcpResponse, redactedMcpErrorMessage } from "./response-error"
@@ -50,22 +52,24 @@ const log = Log.create({ service: "mcp" })
 const DEFAULT_TIMEOUT = 30_000
 
 // --- MCP tool disk cache (cache-first: show tools before startup completes) ---
-const MCP_TOOLS_CACHE_DIR = path.join(Global.Path.cache, "mcp-tools")
+type Catalog = { tools: MCPToolDef[]; instructions?: string }
+type CatalogLocation = { file: string; revision?: string }
 
-function mcpToolsCachePath(serverName: string) {
-  return path.join(MCP_TOOLS_CACHE_DIR, `${sanitize(serverName)}.json`)
+function catalogLocation(name: string, cfg: ConfigMCP.Info, directory: string): CatalogLocation {
+  if (cfg.type === "local") return localCatalog(name, cfg, resolveMcpCwd(cfg.cwd, directory))
+  return { file: path.join(Global.Path.cache, "mcp-tools", `${sanitize(name)}.json`) }
 }
 
-function writeMcpToolsCache(serverName: string, tools: MCPToolDef[], instructions?: string) {
+function writeMcpToolsCache(location: CatalogLocation, tools: MCPToolDef[], instructions?: string) {
   try {
-    fs.mkdirSync(MCP_TOOLS_CACHE_DIR, { recursive: true })
+    fs.mkdirSync(path.dirname(location.file), { recursive: true })
     fs.writeFileSync(
-      mcpToolsCachePath(serverName),
-      JSON.stringify({ tools, instructions, cachedAt: Date.now() }),
+      location.file,
+      JSON.stringify({ tools, instructions, revision: location.revision, cachedAt: Date.now() }),
       "utf-8",
     )
   } catch {
-    // 261015 Red 缓存写失败不影响本次会话：工具定义已在手上，下次启动重连会重建
+    // Live tools remain usable even if the cache cannot be written.
   }
 }
 
@@ -78,16 +82,20 @@ function writeMcpToolsCache(serverName: string, tools: MCPToolDef[], instruction
  * 随连接状态抖动，整个前缀缓存会被打掉——与 convertMcpToolCached 那句「description 必须
  * 字节级一致」是同一条约束。
  */
-function readMcpInstructionsCache(serverName: string): string | undefined {
+function readCatalog(location: CatalogLocation): Catalog | undefined {
   try {
-    const raw = fs.readFileSync(mcpToolsCachePath(serverName), "utf-8")
-    const parsed = JSON.parse(raw)
-    if (typeof parsed?.instructions === "string" && parsed.instructions.trim())
-      return capInstructions(parsed.instructions)
+    const raw = JSON.parse(fs.readFileSync(location.file, "utf-8"))
+    if (location.revision === "missing" || raw?.revision !== location.revision) return
+    const parsed = TolerantListToolsResultSchema.safeParse(raw)
+    if (!parsed.success) return
+    const instructions = typeof raw.instructions === "string" && raw.instructions.trim()
+      ? capInstructions(raw.instructions)
+      : undefined
+    return { tools: parsed.data.tools, instructions }
   } catch {
-    // 261015 Red 缓存缺失或 JSON 损坏 → 当作没有 instructions，返回 undefined
+    // Missing or damaged catalogs require live discovery.
+    return undefined
   }
-  return undefined
 }
 
 /**
@@ -134,27 +142,20 @@ export function fmtGuides(list: readonly { server: string; text: string }[]): st
   ].join("\n")
 }
 
-function readMcpToolsCache(serverName: string): MCPToolDef[] | undefined {
-  try {
-    const raw = fs.readFileSync(mcpToolsCachePath(serverName), "utf-8")
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed?.tools)) return parsed.tools as MCPToolDef[]
-  } catch {
-    // 261015 Red 缓存缺失或 JSON 损坏 → 当作没有工具缓存，返回 undefined，走实时连接
-  }
-  return undefined
-}
-
 /**
  * 261111 Karina 懒启动判定：`startup:"lazy"` + 本地服务器 + 磁盘缓存的工具目录非空，三者同时满足。
  * 任一不满足按 eager 处理——宁可多起一个进程，也不能让工具表里彻底缺一组工具（缓存缺失时
  * deferred 的服务器既没有 live defs 也没有缓存，等于凭空消失）。
   * 设计：docs/notes/implemented/architecture/2026-11-11-mcp-lazy-startup-and-tool-catalog-stability.md
  */
-function shouldDeferStartup(serverName: string, mcp: ConfigMCP.Info): boolean {
-  if (mcp.type !== "local" || mcp.startup !== "lazy") return false
-  const cached = readMcpToolsCache(serverName)
-  return !!cached && cached.length > 0
+function shouldDeferStartup(s: State, name: string, cfg: ConfigMCP.Info): boolean {
+  s.deferred.delete(name)
+  if (cfg.type !== "local" || cfg.startup !== "lazy") return false
+  const cached = readCatalog(catalogLocation(name, cfg, s.directory))
+  if (!cached?.tools.length) return false
+  // Keep the validated snapshot through first use even if disk caches are purged.
+  s.deferred.set(name, cached)
+  return true
 }
 
 // 260607 Red 从 exe 路径向上找 RedCode 项目根（用于 $REDCODE_ROOT 展开）
@@ -581,17 +582,19 @@ function serverWaitConnected(
   // 只触发一次，且是 fire-and-forget——状态推进交给 createAndStoreInState，本函数继续轮询。
   let triggered = false
   return async (signal?: AbortSignal) => {
+    if (signal?.aborted) throw abortReason(signal)
+    if (s.disposed) return false
     if (ensure && !triggered && s.status[serverName]?.status === "deferred") {
       triggered = true
       ensure()
     }
     const deadline = Date.now() + deadlineMs
-    while (Date.now() < deadline) {
+    while (!s.disposed && Date.now() < deadline) {
       const status = s.status[serverName]?.status
       if (status === "connected") return true
       if (status === "failed" || status === "disabled") return false
       if (signal?.aborted) return false
-      await Bun.sleep(200)
+      await delay(200)
     }
     return false
   }
@@ -693,6 +696,8 @@ interface AuthResult {
 // --- Effect Service ---
 
 interface State {
+  directory: string
+  deferred: Map<string, Catalog>
   status: Record<string, Status>
   clients: Record<string, MCPClient>
   defs: Record<string, MCPToolDef[]>
@@ -961,10 +966,18 @@ export const layer = Layer.effect(
         },
       })
       if (key === "webqa") localPreviewTransports.add(transport)
-      // 260620 Red capture PID immediately — stdio transport starts the process during connect,
-      // but t.close() in acquireUseRelease release handler uses process.kill() which is
-      // unreliable on Windows for compiled exes. We need the PID to killProcessTree on failure.
-      const spawnedPid = transport.pid
+      // The SDK can close the transport itself during initialization. Its PID is only
+      // valid between start and close. WindowsJobStdioClientTransport owns its own tree.
+      if (transport instanceof StdioClientTransport) {
+        const close = transport.close.bind(transport)
+        let closing: Promise<void> | undefined
+        const stop = async () => {
+          const pid = transport.pid
+          if (pid) await Effect.runPromise(killProcessTree(pid))
+          await close()
+        }
+        transport.close = () => (closing ??= stop())
+      }
       // 261105 Red 证据链：stderr 逐 chunk 进日志的同时留有界缓冲，连接失败时脱敏截断
       // 后拼进 status.error——此前用户只能看到 "Connection closed"，真正的报错只落在日志里。
       // 261105 Red 审计 RC-015-02：普通日志不再落原始 stderr；按行补齐后拿到的已是脱敏
@@ -993,11 +1006,6 @@ export const layer = Layer.effect(
             error: detailed,
           })
           const status: Status = { status: "failed" as const, error: detailed }
-          // 260620 Red kill orphaned process — without this, failed MCP servers become
-          // orphans that accumulate on every reconnect/reconcile cycle (8+ copies observed).
-          if (spawnedPid) {
-            return killProcessTree(spawnedPid).pipe(Effect.andThen(Effect.succeed({ client: undefined, status })))
-          }
           return Effect.succeed({ client: undefined, status })
         }),
       )
@@ -1032,7 +1040,7 @@ export const layer = Layer.effect(
           if (!listed) {
             return yield* Effect.fail(new Error("Failed to get tools"))
           }
-          // 见 readMcpInstructionsCache：服务器级 instructions 与工具定义同批取、同批缓存
+          // 见 readCatalog：服务器级 instructions 与工具定义同批取、同批缓存
           const raw = mcpClient.getInstructions()?.trim()
           const instructions = raw ? capInstructions(raw) : undefined
           log.info("create() successfully created client", {
@@ -1040,7 +1048,6 @@ export const layer = Layer.effect(
             toolCount: listed.length,
             instructionChars: instructions?.length ?? 0,
           })
-          writeMcpToolsCache(key, listed, instructions)
           return { mcpClient, status, defs: listed, instructions } satisfies CreateResult
         }).pipe(
           Effect.catchCause((cause) =>
@@ -1065,9 +1072,14 @@ export const layer = Layer.effect(
     const killProcessTree = Effect.fnUntraced(
       function* (pid: number) {
         if (process.platform === "win32") {
-          yield* spawner
-            .spawn(ChildProcess.make("taskkill", ["/F", "/T", "/PID", String(pid)], { stdin: "ignore" }))
-            .pipe(Effect.ignore)
+          const handle = yield* spawner.spawn(
+            ChildProcess.make("taskkill", ["/F", "/T", "/PID", String(pid)], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          yield* handle.exitCode
           return
         }
         const pids: number[] = []
@@ -1097,16 +1109,19 @@ export const layer = Layer.effect(
       Effect.catch(() => Effect.void),
     )
 
-    function watch(s: State, name: string, client: MCPClient, bridge: EffectBridge.Shape, timeout?: number) {
+    function watch(s: State, name: string, client: MCPClient, bridge: EffectBridge.Shape, cfg: ConfigMCP.Info) {
+      const location = catalogLocation(name, cfg, s.directory)
+      writeMcpToolsCache(location, s.defs[name], s.instructions[name])
       client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
         log.info("tools list changed notification received", { server: name })
-        if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
+        if (s.disposed || s.clients[name] !== client || s.status[name]?.status !== "connected") return
 
-        const listed = await bridge.promise(defs(name, client, timeout))
+        const listed = await bridge.promise(defs(name, client, cfg.timeout))
         if (!listed) return
-        if (s.clients[name] !== client || s.status[name]?.status !== "connected") return
+        if (s.disposed || s.clients[name] !== client || s.status[name]?.status !== "connected") return
 
         s.defs[name] = listed
+        writeMcpToolsCache(location, listed, s.instructions[name])
         await bridge.promise(bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore))
       })
     }
@@ -1117,6 +1132,8 @@ export const layer = Layer.effect(
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
         const s: State = {
+          directory: yield* InstanceState.directory,
+          deferred: new Map(),
           status: {},
           clients: {},
           defs: {},
@@ -1145,7 +1162,7 @@ export const layer = Layer.effect(
 
               // 261111 Karina 懒启动：不 spawn，工具定义由 tools() 的 cache-first 分支从磁盘缓存注入，
               // 首次调用时 serverWaitConnected 触发 connect()。见 shouldDeferStartup 的判定条件。
-              if (shouldDeferStartup(key, mcp)) {
+              if (shouldDeferStartup(s, key, mcp)) {
                 log.info("mcp deferred until first use", { key })
                 s.status[key] = { status: "deferred" }
                 return
@@ -1180,6 +1197,14 @@ export const layer = Layer.effect(
         // 条件写的是「除非将来又加了慢 MCP」。现在实测 13 秒，条件已经成立。
         const STARTUP_GRACE = "1500 millis"
         const connecting = yield* Effect.forkScoped(connectAll)
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function* () {
+            s.disposed = true
+            yield* Fiber.interrupt(connecting)
+            yield* Effect.forEach(Object.keys(s.clients), (name) => closeClient(s, name), { concurrency: "unbounded" })
+            pendingOAuthTransports.clear()
+          }),
+        )
         yield* Fiber.join(connecting).pipe(
           Effect.timeout(STARTUP_GRACE),
           Effect.catch(() =>
@@ -1190,30 +1215,6 @@ export const layer = Layer.effect(
               log.info("mcp still connecting in background", { pending })
             }),
           ),
-        )
-
-        yield* Effect.addFinalizer(() =>
-          Effect.gen(function* () {
-            s.disposed = true
-            yield* Fiber.interrupt(connecting)
-            yield* Effect.forEach(
-              Object.values(s.clients),
-              (client) =>
-                Effect.gen(function* () {
-                  const pid =
-                    client.transport instanceof StdioClientTransport ||
-                    client.transport instanceof WindowsJobStdioClientTransport
-                      ? client.transport.pid
-                      : null
-                  if (typeof pid === "number") {
-                    yield* killProcessTree(pid)
-                  }
-                  yield* Effect.tryPromise(() => client.close()).pipe(Effect.ignore)
-                }),
-              { concurrency: "unbounded" },
-            )
-            pendingOAuthTransports.clear()
-          }),
         )
 
         // 260603 Red P0: MCP 健康监控 — 每 30s 检查，连续 3 次失败标记断开
@@ -1237,10 +1238,8 @@ export const layer = Layer.effect(
                   log.warn("MCP health check failed", { name, failures, phase: "health", error }),
                 unhealthy: (name, _client, error) => {
                   log.error("MCP server unhealthy, marking disconnected", { name, phase: "health", error })
-                  const closing = closeClient(s, name)
-                  delete s.clients[name]
                   s.status[name] = { status: "failed", error: `MCP health check failed: ${error}` }
-                  return closing.pipe(Effect.ignore)
+                  return closeClient(s, name)
                 },
               })
             }),
@@ -1248,42 +1247,46 @@ export const layer = Layer.effect(
         )
 
         // 260603 Red 配置热重载：watch redcode.jsonc 自动触发 MCP 重连
-        const mcpDir = yield* InstanceState.directory
+        const mcpDir = s.directory
         const cfgPath = path.join(mcpDir, `${profileName()}.jsonc`)
         if (fs.existsSync(cfgPath)) {
           let timer: ReturnType<typeof setTimeout> | null = null
           const reconcile = Effect.fnUntraced(function* () {
+            if (s.disposed) return
             const newCfg = yield* cfgSvc.get()
+            if (s.disposed) return
             const newMcps = newCfg.mcp ?? {}
-            const currentNames = new Set(Object.keys(s.clients))
+            const currentNames = new Set([...Object.keys(s.clients), ...s.deferred.keys(), ...s.creating.keys()])
 
             for (const name of currentNames) {
               if (!newMcps[name] || newMcps[name]?.enabled === false) {
-                yield* closeClient(s, name)
-                delete s.clients[name]
-                delete s.defs[name]
+                s.requests.delete(name)
+                if (s.creating.has(name)) s.cancelled.add(name)
                 s.status[name] = { status: "disabled" }
+                yield* closeClient(s, name)
               }
             }
             for (const [name, mcp] of Object.entries(newMcps)) {
+              if (s.disposed) return
               if (!isMcpConfigured(mcp) || mcp.enabled === false) continue
               if (!s.clients[name]) {
                 // 261111 Red 热重载不能绕过懒启动：此前只查 clients 不存在就 spawn，而 deferred 的
                 // 服务器本来就没有 client，改一次配置会把所有「首次调用才连」的服务一起拉起。
                 // 新配置仍满足 lazy 条件就保持 deferred；改成 eager 或缓存消失时 shouldDeferStartup
                 // 自然为 false，照旧连接。
-                if (shouldDeferStartup(name, mcp)) {
+                if (shouldDeferStartup(s, name, mcp)) {
                   if (s.status[name]?.status !== "deferred") {
                     s.status[name] = { status: "deferred" }
                     yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
                   }
                   continue
                 }
-                yield* createAndStore(name, mcp).pipe(Effect.catch(() => Effect.void))
+                yield* createAndStoreInState(s, name, mcp).pipe(Effect.catch(() => Effect.void))
               }
             }
           })
           const changeHandler: fs.WatchListener<string> = () => {
+            if (s.disposed) return
             if (timer) clearTimeout(timer)
             timer = setTimeout(async () => {
               timer = null
@@ -1297,7 +1300,12 @@ export const layer = Layer.effect(
             }, 1000)
           }
           const watcher = fs.watch(cfgPath, changeHandler)
-          yield* Effect.addFinalizer(() => Effect.sync(() => watcher.close()))
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              watcher.close()
+              if (timer) clearTimeout(timer)
+            }),
+          )
         }
 
         return s
@@ -1310,16 +1318,18 @@ export const layer = Layer.effect(
     )
 
     function closeClient(s: State, name: string) {
+      // Detach before waiting. A later reconnect owns its own client and status.
       const client = s.clients[name]
+      delete s.clients[name]
+      s.deferred.delete(name)
       delete s.defs[name]
       delete s.instructions[name]
       if (!client) return Effect.void
-      // 260607 Red 杀进程树：stdio server 不响应 stdin close 会变孤儿（gbrain/browsermcp 等）
-      const pid = client.transport instanceof StdioClientTransport ? client.transport.pid : null
-      return Effect.gen(function* () {
-        yield* Effect.tryPromise(() => client.close()).pipe(Effect.ignore)
-        if (pid) yield* killProcessTree(pid)
-      })
+      return releaseClient(client)
+    }
+
+    function releaseClient(client: MCPClient) {
+      return Effect.tryPromise(() => client.close()).pipe(Effect.ignore, Effect.uninterruptible)
     }
 
     const storeClient = Effect.fnUntraced(function* (
@@ -1327,7 +1337,7 @@ export const layer = Layer.effect(
       name: string,
       client: MCPClient,
       listed: MCPToolDef[],
-      timeout?: number,
+      cfg: ConfigMCP.Info,
     ) {
       const bridge = yield* EffectBridge.make()
       // 261107 Red failed → connected 的恢复迁移补一行 INFO：重连成功路径全静默，
@@ -1335,6 +1345,10 @@ export const layer = Layer.effect(
       // 只记恢复不记首次连接——首次没有"之前挂过"的语境，打了是噪音。
       const previous = s.status[name]
       yield* closeClient(s, name)
+      if (s.disposed || s.cancelled.has(name)) {
+        yield* releaseClient(client)
+        return s.status[name] ?? DISABLED_RESULT.status
+      }
       s.status[name] = { status: "connected" }
       if (previous?.status === "failed") {
         log.info("mcp reconnected after failure", { key: name, previousError: previous.error, phase: "startup" })
@@ -1345,7 +1359,7 @@ export const layer = Layer.effect(
       const rawReconnect = client.getInstructions()?.trim()
       const reconnectInstructions = rawReconnect ? capInstructions(rawReconnect) : undefined
       if (reconnectInstructions) s.instructions[name] = reconnectInstructions
-      watch(s, name, client, bridge, timeout)
+      watch(s, name, client, bridge, cfg)
       return s.status[name]
     })
 
@@ -1376,6 +1390,7 @@ export const layer = Layer.effect(
     })
 
     const createAndStoreInState = Effect.fn("MCP.createAndStoreInState")(function* (s: State, name: string, mcp: ConfigMCP.Info) {
+      if (s.disposed) return DISABLED_RESULT.status
       // 260620 Red prevent concurrent creation — without this guard, rapid reconcile/reconnect
       // calls spawn multiple processes for the same server before the first finishes connecting.
       if (s.creating.has(name)) {
@@ -1402,52 +1417,19 @@ export const layer = Layer.effect(
               }),
           }),
         )
-        if (s.cancelled.has(name)) {
-          const client = result.mcpClient
-          if (client) {
-            const transport = client.transport
-            if (transport instanceof StdioClientTransport || transport instanceof WindowsJobStdioClientTransport) {
-              if (transport.pid) yield* killProcessTree(transport.pid)
-            }
-            yield* Effect.tryPromise(() => client.close()).pipe(Effect.ignore)
-          }
-          return s.status[name]
+        if (s.disposed || s.cancelled.has(name)) {
+          if (result.mcpClient) yield* releaseClient(result.mcpClient)
+          return s.status[name] ?? DISABLED_RESULT.status
         }
-        s.status[name] = result.status
         if (!result.mcpClient) {
+          s.status[name] = result.status
           yield* closeClient(s, name)
-          delete s.clients[name]
           return result.status
-        }
-        // 260707 Red Windows: StdioClientTransport.close() waits for a 'close' event that
-        // may never fire on Windows (SIGTERM/SIGKILL unreliable for console processes),
-        // leaving the stdio subprocess alive and blocking process exit. Override close()
-        // to killProcessTree first, then attempt the original close.
-        if (process.platform === "win32") {
-          const transport = result.mcpClient.transport
-          if (transport instanceof StdioClientTransport) {
-            const originalClose = transport.close.bind(transport)
-            transport.close = async () => {
-              const pid = transport.pid
-              if (pid) {
-                try {
-                  await Effect.runPromise(killProcessTree(pid))
-                } catch {
-                  // 261015 Red 进程树可能已退出 → 杀失败也继续关 transport
-                }
-              }
-              try {
-                await originalClose()
-              } catch {
-                // 261015 Red transport 可能已关闭 → 关失败也当作清理完成
-              }
-            }
-          }
         }
         return yield* Effect.acquireUseRelease(
           Effect.succeed(result.mcpClient),
-          (client) => storeClient(s, name, client, result.defs!, mcp.timeout),
-          (client, exit) => Exit.isFailure(exit) ? Effect.tryPromise(() => client.close()).pipe(Effect.ignore) : Effect.void,
+          (client) => storeClient(s, name, client, result.defs!, mcp),
+          (client, exit) => Exit.isFailure(exit) ? releaseClient(client) : Effect.void,
         )
       }).pipe(Effect.ensuring(Effect.gen(function* () {
         const cancelled = s.cancelled.has(name)
@@ -1461,8 +1443,8 @@ export const layer = Layer.effect(
         })
         // 261101 Red 首次连接无论成败都有结果了：广播一条变更让前端刷新状态，
         // 界面自动从 connecting 翻成 connected/failed，不再停在旧状态等人手动重试
-        yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
         yield* Deferred.succeed(pending, undefined)
+        if (!s.disposed) yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
       })))
     })
 
@@ -1474,11 +1456,12 @@ export const layer = Layer.effect(
     // 260603 Red P0+P1: 自动重连（使用 EffectBridge 不依赖 AppRuntime）
     // 261104 Red 重连退避：配置错的 server 原先每次工具调用都重连、无上限；
     //   策略见 mcp/reconnect-policy.ts（500ms 指数到 30s、10 次封顶、稳定 30s 重置）。
-    const reconnectServer = Effect.fn("MCP.reconnectServer")(function* (name: string) {
+    const reconnectServer = Effect.fn("MCP.reconnectServer")(function* (s: State, name: string) {
+      if (s.disposed) return
       const cfg = yield* cfgSvc.get()
       const mcpCfg = cfg.mcp?.[name]
       if (!mcpCfg || !isMcpConfigured(mcpCfg) || mcpCfg.enabled === false) return
-      const s = yield* InstanceState.get(state)
+      if (s.disposed || s.status[name]?.status === "disabled") return
       const decision = McpReconnectPolicy.decide({ budget: s.reconnect.get(name), now: Date.now() })
       if (decision.type === "wait") {
         log.debug("MCP reconnect deferred by backoff", { name, waitMs: decision.waitMs })
@@ -1492,7 +1475,7 @@ export const layer = Layer.effect(
         return
       }
       log.info("auto-reconnecting MCP server", { name, attempt: decision.attempt })
-      yield* createAndStore(name, { ...mcpCfg, enabled: true }).pipe(Effect.catch(() => Effect.void))
+      yield* createAndStoreInState(s, name, { ...mcpCfg, enabled: true }).pipe(Effect.catch(() => Effect.void))
       if (s.status[name]?.status === "connected") {
         // 261104 Red 成功只记 connectedAt，失败计数留给 decide() 在稳定期后重置——
         //   否则「连上 5s 又断」的 flapping 每次都从 0 开始，10 次上限失效。
@@ -1508,20 +1491,21 @@ export const layer = Layer.effect(
     })
 
     const add = Effect.fn("MCP.add")(function* (name: string, mcp: ConfigMCP.Info) {
-      yield* createAndStore(name, mcp)
       const s = yield* InstanceState.get(state)
+      yield* createAndStoreInState(s, name, mcp)
       // 261104 Red 显式新增/改配置视为人工介入，清掉退避预算
       s.reconnect.delete(name)
       return { status: s.status }
     })
 
-    const connect = Effect.fn("MCP.connect")(function* (name: string) {
+    const connect = Effect.fn("MCP.connect")(function* (name: string, owner?: State) {
       const mcp = yield* getMcpConfig(name)
       if (!mcp) {
         log.error("MCP config not found or invalid", { name })
         return
       }
-      const s = yield* InstanceState.get(state)
+      const s = owner ?? (yield* InstanceState.get(state))
+      if (owner && (mcp.enabled === false || s.status[name]?.status !== "deferred")) return
       // 261104 Red 手动 connect 视为人工介入，清掉退避预算（自动重连仍受退避约束）
       s.reconnect.delete(name)
       const request = {}
@@ -1539,9 +1523,8 @@ export const layer = Layer.effect(
       // 261104 Red 手动断开清掉退避预算：下次 connect 立即重试，不被旧失败次数挡住
       s.reconnect.delete(name)
       if (s.creating.has(name)) s.cancelled.add(name)
-      yield* closeClient(s, name)
-      delete s.clients[name]
       s.status[name] = { status: "disabled" }
+      yield* closeClient(s, name)
     })
 
     const tools = Effect.fn("MCP.tools")(function* () {
@@ -1573,7 +1556,7 @@ export const layer = Layer.effect(
             // 260603 Red P1: 用 EffectBridge 避免依赖 AppRuntime
             const toolBridge = yield* EffectBridge.make()
             const doReconnect = (signal?: AbortSignal) =>
-              abortableReconnect(toolBridge, reconnectServer(clientName), signal)
+              abortableReconnect(toolBridge, reconnectServer(s, clientName), signal)
             const disabled = entry?.type === "local" ? entry.disabledTools : undefined
             // 260807 Red: tools 白名单——只注入列出的工具，省略则全量（prefix 成本控制）
             const allow = entry?.tools
@@ -1602,7 +1585,8 @@ export const layer = Layer.effect(
         if (connectedNames.has(serverName)) continue
         if (s.status[serverName]?.status === "disabled") continue
 
-        const cached = readMcpToolsCache(serverName)
+        const snapshot = s.deferred.get(serverName) ?? readCatalog(catalogLocation(serverName, cfgEntry, s.directory))
+        const cached = snapshot?.tools
         if (!cached || cached.length === 0) continue
 
         log.info("using cached tools for MCP server", { serverName, toolCount: cached.length })
@@ -1614,12 +1598,12 @@ export const layer = Layer.effect(
         const cachedTimeout = entry.timeout ?? defaultTimeout ?? DEFAULT_TIMEOUT
         const cachedBridge = yield* EffectBridge.make()
         const cachedReconnect = (signal?: AbortSignal) =>
-          abortableReconnect(cachedBridge, reconnectServer(serverName), signal)
+          abortableReconnect(cachedBridge, reconnectServer(s, serverName), signal)
         // 261111 Karina 懒启动：deferred 服务器首次被调用时按需连接。走 connect() 而非
         // reconnectServer()——后者是断线重连策略（带退避），这里要的是"人工首连"语义，
         // connect() 会清退避预算并复用 createAndStoreInState 的并发锁。
         const ensureConnected = () => {
-          void abortableReconnect(cachedBridge, connect(serverName)).catch(() => {
+          void abortableReconnect(cachedBridge, connect(serverName, s)).catch(() => {
             // 连接失败由轮询收敛成 false，调用方按原契约抛 not connected
           })
         }
@@ -1660,7 +1644,9 @@ export const layer = Layer.effect(
       const out: { server: string; text: string }[] = []
       for (const [serverName, cfgEntry] of Object.entries(config)) {
         if (!isMcpConfigured(cfgEntry) || cfgEntry.enabled === false) continue
-        const text = s.instructions[serverName] ?? readMcpInstructionsCache(serverName)
+        if (s.status[serverName]?.status === "disabled") continue
+        const text = s.instructions[serverName] ??
+          (s.deferred.get(serverName) ?? readCatalog(catalogLocation(serverName, cfgEntry, s.directory)))?.instructions
         if (text) out.push({ server: serverName, text })
       }
       out.sort((a, b) => (a.server < b.server ? -1 : a.server > b.server ? 1 : 0))
@@ -1886,7 +1872,7 @@ export const layer = Layer.effect(
 
         const s = yield* InstanceState.get(state)
         yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, mcpConfig.timeout)
+        return yield* storeClient(s, mcpName, client, listed, mcpConfig)
       }
 
       log.info("opening browser for oauth", { mcpName, url: result.authorizationUrl, state: result.oauthState })

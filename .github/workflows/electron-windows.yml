@@ -8,6 +8,7 @@ on:
       - ".github/workflows/electron-windows.yml"
       - "packages/app/e2e/standalone-windows.mjs"
       - "packages/app/e2e/memory-windows.mjs"
+      - "script/windows-process-snapshot.ps1"
 
 permissions:
   contents: read
