@@ -20,11 +20,12 @@ export function isWindowsExecutable(raw: string | undefined): boolean {
 export function commandName(raw: string | undefined): string | undefined {
   if (raw === undefined || raw === "") return raw
   const text = unquote(raw)
-  if (process.platform === "win32") {
-    const base = path.basename(text)
+  // A POSIX shell can launch Windows executables too (e.g. WSL). Keep native POSIX names intact.
+  if (process.platform === "win32" || isWindowsExecutable(raw)) {
+    const base = path.win32.basename(text)
     const ext = path.extname(base).toLowerCase()
     if (WINDOWS_EXECUTABLE_EXTS.includes(ext)) {
-      return base.slice(0, -ext.length)
+      return base.slice(0, -ext.length).toLowerCase()
     }
     return base
   }

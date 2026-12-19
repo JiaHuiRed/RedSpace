@@ -146,3 +146,64 @@ describe("shell output", () => {
     }),
   )
 })
+
+describe("long Bun output", () => {
+  const message = [
+    "bun test v1.4.5 (abc)",
+    "src/算盘.test.ts:",
+    "Expected: 2",
+    "Received: 1",
+    "    at src/算盘.test.ts:9:3",
+    "(fail) 算盘",
+    "(pass) later case\r\n".repeat(100).trimEnd(),
+    " 100 pass",
+    " 1 fail",
+    "Ran 101 tests across 1 file. [1.0s]",
+  ].join("\r\n")
+
+  suite.live("keeps earlier failure details across chunks and saves the unfiltered report", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      const capture = ShellOutput.capture(
+        { ...limits, maxBytes: 512 },
+        trunc,
+        () => Effect.void,
+        "bun test --timeout 30000 ./test",
+      )
+      yield* capture.read(Stream.fromIterable(Array.from(message)))
+      const result = yield* capture.finish(1)
+      expect(result.output).toContain("passing cases omitted")
+      expect(result.output).toContain("Expected: 2\nReceived: 1")
+      expect(result.output).toContain("算盘.test.ts:9:3")
+      expect(result.output).toContain("(fail) 算盘")
+      expect(result.output).toContain("100 pass")
+      expect(result.output).not.toContain("later case")
+      expect(result.metadata.truncated).toBe(true)
+      expect(result.metadata.output).toContain("later case")
+      const file = result.metadata.outputPath
+      if (!file) throw new Error("missing Bun test output")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(message)
+    }),
+  )
+
+  suite.live("uses the original tail on mixed commands, incomplete runs, contradictory counts and unknown exits", () =>
+    Effect.gen(function* () {
+      const trunc = yield* Truncate.Service
+      for (const [command, text, exit] of [
+        ["bun test && echo ok", message, 1],
+        ["bun test --concurrent", message, 1],
+        ["bun test", message, null],
+        ["bun test", message, 0],
+        ["bun test", message.replace("100 pass", "99 pass"), 1],
+        ["bun test", message.split("Ran 101")[0], 1],
+        ["bun test", message.replace("Expected: 2", "X".repeat(700)), 1],
+      ] as const) {
+        const capture = ShellOutput.capture({ ...limits, maxBytes: 512 }, trunc, () => Effect.void, command)
+        yield* capture.read(Stream.make(text))
+        const result = yield* capture.finish(exit)
+        expect(result.output).toContain("...output truncated...")
+        expect(result.output).toContain("(pass) later case")
+      }
+    }),
+  )
+})
