@@ -8,8 +8,7 @@ import type * as Tool from "./tool"
 
 export const excludes = ["!**/.git/**", "!**/node_modules/**", "!**/.redcode/**", "!*.env", "!*.env.*", "!*.lock"]
 export const Scope = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(512))).annotate({
-  description:
-    "Limit results to an existing workspace-relative directory (for example packages/redspace/src), not a glob",
+  description: "Existing workspace-relative directory, no glob",
 })
 const skippedDirectory = /(^|[\\/])(?:\.git|\.redcode|node_modules)([\\/]|$)/i
 

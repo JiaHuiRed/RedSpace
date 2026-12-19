@@ -2531,11 +2531,10 @@ export const layer = Layer.effect(
             system.push(
               [
                 "Workspace search:",
-                visible.code_context && "code_context finds entry points from task keywords;",
-                visible.code_symbol && "code_symbol finds definitions or outlines a file;",
-                visible.code_refs && "code_refs checks usage before changing shared symbols;",
-                "these read live disk source, including GDScript, and are the default for code lookup; do not start with shell grep/find.",
-                "Use read for known files, fff/grep for literal text, IndexGraph for UI traces. Verify text candidates against callers; incomplete results do not prove absence.",
+                visible.code_symbol && "Known definition → code_symbol (lines for an exact excerpt, 0 for signature), file for outline.",
+                visible.code_context && "Unknown entry → code_context with keywords.",
+                visible.code_refs && "Usage → code_refs. Verify text candidates.",
+                "Prefer live source tools including for GDScript over shell search. Use read for missing lines or before editing, fff/grep for literals, IndexGraph for UI traces. Partial results cannot prove absence.",
               ].filter(Boolean).join(" "),
             )
           }

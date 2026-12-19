@@ -2,6 +2,8 @@ import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Effect } from "effect"
 import { LSP } from "@/lsp/lsp"
+import { Hash } from "@redcode-ai/core/util/hash"
+import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { symbols, type OutlineItem } from "./rci-symbol"
 import type * as Tool from "./tool"
 
@@ -114,9 +116,10 @@ function local(uri: string) {
 export const outline = Effect.fnUntraced(function* (
   data: { root: string; loaded: Map<string, string>; partial: boolean },
   ctx: Tool.Context,
-  params: { name?: string; file?: string; semantic?: boolean },
+  params: { name?: string; file?: string; semantic?: boolean; lines?: number; maxBytes?: number },
   name?: string,
   owner?: string,
+  noticeBytes = 0,
 ) {
   const files = new Map<string, Source>()
   let partial = data.partial
@@ -152,7 +155,7 @@ export const outline = Effect.fnUntraced(function* (
   }
   const blocks: string[] = []
   if (fallback) blocks.push("No verified LSP locations. Showing local matches.")
-  let body: string | undefined
+  let first: { file: string; lines: string[]; entry: Item; label: string } | undefined
   let count = 0
   let bytes = 0
   for (const { file, lines, items } of files.values()) {
@@ -171,13 +174,15 @@ export const outline = Effect.fnUntraced(function* (
       count++
       const loc = `${file}:${entry.start}-${entry.end}`
       const label = `${loc} ${entry.server ? "lsp " : entry.candidate ? "candidate " : ""}${entry.kind} ${entry.name} @${entry.line}:${entry.column}${parent ? " in " + parent : ""}`
-      const signature = lines
-        .slice(entry.line - 1, Math.min(entry.end, entry.line + 2))
-        .map((l) => l.slice(0, 200).trim())
-        .join(" ")
-        .split(/\{|=>/)[0]
-        .trim()
-        .slice(0, 160)
+      const signature = name
+        ? lines
+            .slice(entry.line - 1, Math.min(entry.end, entry.line + (/\.(?:pyi?|gd|rb|lua|sh|ps1)$/i.test(file) ? 0 : 2)))
+            .map((l) => l.slice(0, 200).trim())
+            .join(" ")
+            .split(/\{|=>/)[0]
+            .trim()
+            .slice(0, 160)
+        : ""
       const head = name && signature ? label + " | " + signature : label
       bytes += Buffer.byteLength(head) + 2
       if (bytes > 16384) {
@@ -185,14 +190,54 @@ export const outline = Effect.fnUntraced(function* (
         break
       }
       blocks.push(head)
-      if (name && count === 1 && entry.end - entry.start < 40) {
-        const code = lines.slice(entry.start - 1, entry.end).join("\n")
-        if (Buffer.byteLength(code) <= 4096) body = label + "\n" + code
-      }
+      if (name && count === 1) first = { file, lines, entry, label }
     }
     if (bytes > 16384) break
   }
-  if (name && count === 1 && body && !partial) blocks[blocks.length - 1] = body
-  else if (name && count) blocks.push("Read the selected range for source.")
-  return { blocks, partial, count }
+  if (!first || count !== 1 || partial || params.lines === 0) return { blocks, partial, count }
+
+  // A requested window starts at the identifier, not the start of a decorator or comment.
+  // Keep the declaration range separate from the actual rows shown.
+  const explicit = params.lines !== undefined
+  const start = explicit ? first.entry.line : first.entry.start
+  const length = params.lines ?? first.entry.end - start + 1
+  if (!explicit && length > 40) return { blocks, partial, count }
+  const last = first.lines.length - Number(first.lines.at(-1) === "")
+  const rows = first.lines.slice(start - 1, Math.min(last, start - 1 + length))
+  const prefix = blocks.slice(0, -1).reduce((n, block) => n + Buffer.byteLength(block) + 2, 0)
+  const budget = (params.maxBytes ?? 8192) - prefix
+  let size = -1
+  let shown = 0
+  for (const row of rows) {
+    const next = size + 1 + Buffer.byteLength(row)
+    if (next > budget || (!explicit && next > 4096)) break
+    size = next
+    shown++
+  }
+  if (!explicit && shown !== rows.length) return { blocks, partial, count }
+  while (shown > 0) {
+    const end = start + shown - 1
+    const cut = shown < rows.length
+    const range = explicit ? ` rows ${start}-${end}${end === last ? " EOF" : ""}` : ""
+    const header = first.label + range + (cut ? ` next=${end + 1}` : "")
+    if (size + 1 + Buffer.byteLength(header) + (cut ? noticeBytes : 0) <= budget) {
+      blocks[blocks.length - 1] = header + "\n" + rows.slice(0, shown).join("\n")
+      // This is visible evidence, never a FileTime read receipt for editing.
+      const source =
+        !cut && !fallback && shown >= 8
+          ? {
+              sourceFile: AppFileSystem.normalizePath(path.resolve(data.root, first.file)),
+              sourceFirst: start,
+              sourceRows: shown,
+              sourceTag: Hash.fileTag(data.loaded.get(first.file)!),
+              sourceBytes: Buffer.byteLength(blocks[0]),
+            }
+          : undefined
+      return { blocks, partial: cut, count, source }
+    }
+    if (!explicit) break
+    size -= Buffer.byteLength(rows[--shown]) + 1
+  }
+  if (explicit) blocks[blocks.length - 1] = first.label + ` next=${start}`
+  return { blocks, partial: explicit, count }
 })

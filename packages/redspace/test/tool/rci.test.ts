@@ -351,3 +351,45 @@ it.instance(
     },
   },
 )
+
+it.instance(
+  "a unique named declaration can show exact disk lines without expanding ambiguous matches",
+  () =>
+    Effect.gen(function* () {
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const one = yield* symbol.execute({ name: "Box.load", lines: 2 }, ctx)
+      expect(one.output).toContain("box.ts:2-5")
+      expect(one.output).toEndWith("  load() {\n    const item = '柚子'")
+      expect(one.output).not.toContain("return item")
+      expect(one.metadata).toMatchObject({ matches: 1 })
+      const body = yield* symbol.execute({ name: "Box.load", lines: 80 }, ctx)
+      expect(body.output).toContain("EOF")
+      expect(body.output).toEndWith("  }\n}")
+      const signature = yield* symbol.execute({ name: "Box.load", lines: 0 }, ctx)
+      expect(signature.output).toContain(" | load()")
+      expect(signature.output).not.toContain("柚子")
+      const header = yield* symbol.execute({ name: "run_job", lines: 0 }, ctx)
+      expect(header.output).toContain("def run_job")
+      expect(header.output).not.toContain("expensive")
+      const ambiguous = yield* symbol.execute({ name: "load", lines: 10 }, ctx)
+      expect(ambiguous.metadata).toMatchObject({ matches: 2 })
+      expect(ambiguous.output).not.toContain("柚子")
+      expect(ambiguous.output).not.toContain("other body")
+      expect(ambiguous.metadata).not.toHaveProperty("sourceFirst")
+      const small = yield* symbol.execute({ name: "huge", lines: 4, maxBytes: 512 }, ctx)
+      expect(small.output).toContain("Partial")
+      expect(small.output).toContain("next")
+      expect(small.output).not.toContain("�")
+      expect(small.output).not.toContain("汉")
+      expect(Buffer.byteLength(small.output)).toBeLessThanOrEqual(512)
+      expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: "box.ts", lines: 5 }, ctx)))).toBe(true)
+    }),
+  {
+    files: {
+      "jobs.py": "def run_job():\n    expensive()\n",
+      "box.ts": "class Box {\r\n  load() {\r\n    const item = '柚子'\r\n    return item\r\n  }\r\n}\r\n",
+      "other.ts": "function load() {\n  return 'other body'\n}\n",
+      "long.ts": `function huge() {\n  return "${"汉".repeat(450)}"\n}\n`,
+    },
+  },
+)

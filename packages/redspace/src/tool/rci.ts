@@ -18,6 +18,7 @@ const contextParams = Schema.Struct({
   maxBytes: budget,
 })
 const symbolParams = Schema.Struct({
+  lines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 120 }))),
   semantic: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   file: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
@@ -229,7 +230,7 @@ export const CodeContextTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description: `Rank live source by task keywords. imports=true adds local import hints. Default maxBytes ${contextBudget}.`,
+      description: `Unknown entry point: rank keywords. imports=true for local imports. Default ${contextBudget} bytes.`,
       parameters: contextParams,
       execute: (params: typeof contextParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -343,18 +344,20 @@ export const CodeSymbolTool = Tool.define(
     const rg = yield* Ripgrep.Service
     return {
       description:
-        "Find definitions by name (or Owner.method), file for outline. Short unique bodies inline. @line:column is 1-based UTF-16. semantic=true adds verified LSP symbols.",
+        "Find name or Owner.method, file for outline. Unique name: short body or lines from name (0=signature). @line:column is 1-based UTF-16. semantic=true for LSP.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const parts = params.name?.trim().split(".")
           const name = parts?.pop()
           if (!name && !params.file) throw new Error("Provide a name or file")
+          if (!name && params.lines !== undefined) throw new Error("lines requires a symbol name")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
-          const view = yield* outline(data, ctx, params, name, parts?.join("."))
+          const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))
           return result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
             scope: data.scope,
             matches: view.count,
+            ...view.source,
           })
         }).pipe(Effect.orDie),
     }

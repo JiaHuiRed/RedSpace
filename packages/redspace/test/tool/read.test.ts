@@ -17,6 +17,8 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Instruction } from "../../src/session/instruction"
 import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/read"
 import { Truncate } from "@/tool/truncate"
+import { CodeSymbolTool } from "@/tool/rci"
+import { Ripgrep } from "@/file/ripgrep"
 import { Tool } from "@/tool/tool"
 import { Filesystem } from "@/util/filesystem"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdir, tmpdirScoped } from "../fixture/fixture"
@@ -943,4 +945,41 @@ it.instance(
       expect(Exit.isFailure(blocked)).toBe(true)
     }),
   { git: true },
+)
+
+testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
+  "read folds visible RCI source only after a fresh authorized read, keeping edit tags and changed text",
+  () =>
+    Effect.gen(function* () {
+      const filePath = path.join((yield* TestInstance).directory, "body.ts")
+      const raw = ["function work() {", ...rows.map((s) => "  // " + s), "}"].join("\r\n")
+      yield* put(filePath, raw)
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const region = yield* symbol.execute({ name: "work", lines: 38 }, ctx)
+      const messages = history(region)
+      const part = messages[0].parts[0]
+      if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
+      part.tool = "code_symbol"
+      const ask = asks()
+      const next = { ...ask.next, messages }
+      const params = { filePath, limit: 50 }
+      const folded = yield* run(params, next)
+      expect(folded.output).toContain("lines 1-35 unchanged")
+      expect(folded.output).toContain("39:   // 第 38 行")
+      expect(folded.output).toContain(`[${filePath}#${Hash.fileTag(raw)}]`)
+      expect(ask.items.some((item) => item.permission === "read")).toBe(true)
+      const full = yield* run({ ...params, expand: true }, next)
+      expect(full.output).toContain("2:   // 第 1 行")
+      expect((yield* run(params, { ...next, extra: { programmaticRead: true } })).output).toBe(full.output)
+      part.state.time.compacted = 1
+      expect((yield* run(params, next)).output).toBe(full.output)
+      delete part.state.time.compacted
+      part.state.output = region.output.slice(0, -5)
+      expect((yield* run(params, next)).output).toBe(full.output)
+      part.state.output = region.output
+      yield* put(filePath, raw.replace("第 3 行", "changed"))
+      const updated = yield* run(params, next)
+      expect(updated.output).toContain("4:   // changed")
+      expect(updated.output).not.toContain("unchanged")
+    }),
 )

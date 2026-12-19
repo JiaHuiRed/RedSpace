@@ -133,6 +133,19 @@ export function collapseUnchanged(prev: (string | undefined)[], cur: string[], o
   return out.join("\n")
 }
 
+// Only complete, single-block code_symbol results have this metadata. Original bytes stay in
+// the visible tool message. A signature, a compacted message or a clipped range is insufficient.
+function symbolWindow(output: string, meta: Record<string, unknown>) {
+  const first = meta.sourceFirst
+  const count = meta.sourceRows
+  if (typeof first !== "number" || !Number.isSafeInteger(first) || first < 1) return
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 8 || count > 120) return
+  if (output.length > 16384 || Buffer.byteLength(output) !== meta.sourceBytes) return
+  const rows = output.split("\n")
+  if (rows.length !== count + 1) return
+  return { first, last: first + count - 1, lines: rows.slice(1), whole: false }
+}
+
 // Compare the actual lines, not just the short edit tag. Keep history work local and bounded.
 // Never fill a hole from another session, an older revision or a compacted tool result.
 function priorReadLines(
@@ -153,14 +166,16 @@ function priorReadLines(
     for (let p = parts.length - 1; p >= 0; p--) {
       const part = parts[p]
       if (part.type === "compaction") break history
-      if (part.type !== "tool" || part.tool !== "read" || part.sessionID !== ctx.sessionID) continue
-      if (part.state.status !== "completed" || part.state.metadata.readPath !== readPath) continue
+      if (part.type !== "tool" || part.sessionID !== ctx.sessionID || part.state.status !== "completed") continue
+      const meta = part.state.metadata
+      const symbol = part.tool === "code_symbol" && meta.sourceFile === readPath
+      if (!symbol && (part.tool !== "read" || meta.readPath !== readPath)) continue
       if (part.state.time.compacted !== undefined || part.state.metadata.outputPath || remaining === 0) break history
       remaining--
       const out = part.state.output
-      if (!out.startsWith(prefix)) break history
-      const page = recoverWindow(out)
-      if (!out.startsWith(same)) {
+      if (symbol ? meta.sourceTag !== tag || meta.truncated : !out.startsWith(prefix)) break history
+      const page = symbol ? symbolWindow(out, meta) : recoverWindow(out)
+      if (!symbol && !out.startsWith(same)) {
         // Preserve whole-file change folding, but never mix pages from different snapshots.
         if (!covered && page?.whole && file.offset === 1 && !file.more) return page.lines
         break history

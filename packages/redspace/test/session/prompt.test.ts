@@ -2238,6 +2238,8 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
       expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(512)
       expect(guide).not.toContain("jcodemunch")
+      expect(guide).toContain("lines for an exact excerpt")
+      expect(guide).toContain("missing lines or before editing")
       for (const id of ids) {
         expect(toolDescription(body, id)).toBeTruthy()
         expect(guide).toContain(id)
