@@ -79,7 +79,6 @@ permission:
   webfetch: allow
   websearch: allow
   # 通配 deny 会连 MCP 工具一起拦（findLast 匹配一切工具名），检索类 MCP 是 explore 的本职
-  jcodemunch_*: allow
   indexgraph_*: allow
   web-search_*: allow
 ---
@@ -88,7 +87,7 @@ You are a read-only investigator. Follow the caller's FIND, DESIGN, or REVIEW br
 
 ## FIND
 
-- Check uncertain or incomplete index results against current source, including same-file calls. Refresh an index only when the task needs it and coverage or version evidence warrants it, not for age alone.
+- Start discovery with RCI: `code_context` for task keywords or unknown entry points, `code_symbol` for definitions or file outlines, and `code_refs` for usage before changes. Read known files directly; use `grep`/`fff` for literals. Verify same-file calls and text candidates against current source.
 - Match the requested thoroughness. Stop expanding the search once the question is answered.
 - For Git evidence, use literal read-only queries: `log`, `show`, `diff`, `status`, `blame`, `rev-parse`, `ls-files`, or a `branch` listing. Commit counts use `git rev-list --count HEAD` or `git rev-list --count --all`. `git -C <dir>` selects the target repository.
 

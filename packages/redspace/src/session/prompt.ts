@@ -2512,11 +2512,12 @@ export const layer = Layer.effect(
             // injection-registry: rci-routing
             system.push(
               [
-                "Workspace search: read known files directly. Prefer live source over cached indexes.",
-                visible.code_context && "Unknown entry point: code_context with task keywords.",
-                visible.code_symbol && "Definition: code_symbol by name; file alone gives an outline.",
-                visible.code_refs && "Before changing shared symbols, check code_refs and verify text candidates against callers.",
-                "When available, use fff or grep for literal matches, IndexGraph for UI traces, and jcodemunch for extra graph evidence. Index setup is not a prerequisite for live search.",
+                "Workspace search:",
+                visible.code_context && "code_context finds entry points from task keywords;",
+                visible.code_symbol && "code_symbol finds definitions or outlines a file;",
+                visible.code_refs && "code_refs checks usage before changing shared symbols;",
+                "these read live disk source, including GDScript, and are the default for code lookup; do not start with shell grep/find.",
+                "Use read for known files, fff/grep for literal text, IndexGraph for UI traces. Verify text candidates against callers; incomplete results do not prove absence.",
               ].filter(Boolean).join(" "),
             )
           }

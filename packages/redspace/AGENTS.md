@@ -270,4 +270,4 @@ const table = sqliteTable("session", {
 Use live workspace sources first. With RCI, `code_context` finds entry points, `code_symbol`
 locates definitions or outlines a file, and `code_refs` checks usage. Verify same-file calls and
 text candidates before changing shared contracts. Use grep/fff for literals or when RCI is unavailable.
-For additional import or impact analysis, check jcodemunch coverage first; an incomplete index cannot prove absence.
+For additional import or impact analysis, use `code_refs` and verify text candidates; an incomplete scan cannot prove absence.
