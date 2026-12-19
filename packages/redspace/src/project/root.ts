@@ -10,5 +10,5 @@ export interface ProjectRootInput {
 // 不能直接用作项目根构造 .redcode/ 或指令路径——否则会落到盘符根。
 // 此时退回 ctx.directory 作为项目根。
 export function projectRoot(ctx: ProjectRootInput): string {
-  return ctx.worktree && ctx.worktree !== path.parse(ctx.worktree).root ? ctx.worktree : ctx.directory
+  return ctx.worktree && ctx.worktree !== path.win32.parse(ctx.worktree).root ? ctx.worktree : ctx.directory
 }

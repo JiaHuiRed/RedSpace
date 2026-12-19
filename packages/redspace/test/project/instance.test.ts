@@ -1,12 +1,13 @@
 import { describe, expect } from "bun:test"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { InstanceRef } from "../../src/effect/instance-ref"
 import { registerDisposer } from "../../src/effect/instance-registry"
+import { InstanceState } from "../../src/effect/instance-state"
 import { InstanceBootstrap } from "../../src/project/bootstrap-service"
 import { InstanceStore } from "../../src/project/instance-store"
 import { tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { awaitWithTimeout, testEffect } from "../lib/effect"
 
 let bootstrapRun: Effect.Effect<void> = Effect.void
 const noopBootstrap = Layer.succeed(
@@ -83,6 +84,23 @@ describe("InstanceStore", () => {
     }),
   )
 
+  it.live("a bootstrap can resolve its own instance without waiting on itself", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      yield* setBootstrap(
+        Effect.gen(function* () {
+          const ctx = yield* store.load({ directory })
+          expect(yield* InstanceRef).toBe(ctx)
+          expect(yield* store.reload({ directory })).toBe(ctx)
+          yield* store.dispose(ctx)
+        }),
+      )
+      const ctx = yield* store.load({ directory })
+      expect(yield* store.load({ directory })).toBe(ctx)
+    }),
+  )
+
   it.live("dedupes concurrent loads while init is in flight", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
@@ -118,34 +136,81 @@ describe("InstanceStore", () => {
     }),
   )
 
-  it.live("removes failed loads from the cache", () =>
+  it.live("releases partially initialized state before retrying a failed load", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })
       const store = yield* InstanceStore.Service
-      let attempts = 0
-
-      yield* setBootstrap(
-        Effect.sync(() => {
-          attempts++
-          throw new Error("init failed")
-        }),
-      )
-      const failed = yield* store.load({ directory: dir }).pipe(
-        Effect.as(false),
-        Effect.catchCause(() => Effect.succeed(true)),
+      let created = 0
+      let closed = 0
+      const state = yield* InstanceState.make(() =>
+        Effect.acquireRelease(
+          Effect.sync(() => ++created),
+          () => Effect.sync(() => ++closed),
+        ),
       )
 
-      expect(failed).toBe(true)
+      yield* setBootstrap(InstanceState.get(state).pipe(Effect.andThen(Effect.die(new Error("init failed")))))
+      const failed = yield* store.load({ directory: dir }).pipe(Effect.exit)
+      expect(Exit.isFailure(failed)).toBe(true)
+      expect(closed).toBe(1)
 
-      yield* setBootstrap(
-        Effect.sync(() => {
-          attempts++
-        }),
-      )
+      yield* setBootstrap(InstanceState.get(state).pipe(Effect.asVoid))
       const ctx = yield* store.load({ directory: dir })
-
       expect(ctx.directory).toBe(dir)
-      expect(attempts).toBe(2)
+      expect(created).toBe(2)
+    }),
+  )
+
+  for (const operation of ["load", "reload"] as const) {
+    it.live(`${operation} waits for a single disposal of the same directory`, () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({ git: true })
+        const other = yield* tmpdirScoped({ git: true })
+        const store = yield* InstanceStore.Service
+        const first = yield* store.load({ directory: dir })
+        const started = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        let calls = 0
+        yield* registerDisposerScoped(async (directory) => {
+          if (directory !== dir) return
+          calls++
+          started.resolve()
+          await release.promise
+        })
+        const close = yield* Effect.forkScoped(store.dispose(first))
+        yield* Effect.promise(() => started.promise)
+        const closing = yield* store.dispose(first).pipe(Effect.forkScoped({ startImmediately: true }))
+        const waiting = yield* store[operation]({ directory: dir }).pipe(Effect.forkScoped({ startImmediately: true }))
+        const second = yield* store.load({ directory: other })
+        expect(second.directory).toBe(other)
+        release.resolve()
+        const opened = yield* Fiber.join(waiting)
+        yield* Fiber.join(close)
+        yield* Fiber.join(closing)
+        expect(calls).toBe(1)
+        expect(opened).not.toBe(first)
+        expect(yield* store.load({ directory: dir })).toBe(opened)
+      }),
+    )
+  }
+
+  it.live("recursive disposal is harmless and a disposer cannot wait on its own replacement", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      const first = yield* store.load({ directory: dir })
+      const failed: string[] = []
+      yield* registerDisposerScoped(async (directory) => {
+        if (directory !== dir) return
+        await Effect.runPromise(store.dispose(first))
+        for (const operation of ["load", "reload"] as const) {
+          const result = await Effect.runPromise(store[operation]({ directory }).pipe(Effect.exit))
+          if (Exit.isFailure(result)) failed.push(operation)
+        }
+      })
+      yield* awaitWithTimeout(store.dispose(first), "disposer waited for itself")
+      expect(failed).toEqual(["load", "reload"])
+      expect(yield* store.load({ directory: dir })).not.toBe(first)
     }),
   )
 
@@ -160,6 +225,35 @@ describe("InstanceStore", () => {
 
       expect(second).not.toBe(first)
       expect(cached).toBe(second)
+    }),
+  )
+
+  it.live("a reload queued behind a failed bootstrap waits for cleanup exactly once", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped({ git: true })
+      const store = yield* InstanceStore.Service
+      const started = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let closed = 0
+      yield* registerDisposerScoped(async (dir) => {
+        if (dir === directory) closed++
+      })
+      yield* setBootstrap(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(started, undefined)
+          yield* Deferred.await(release)
+          return yield* Effect.die(new Error("init failed"))
+        }),
+      )
+      const first = yield* Effect.forkScoped(store.load({ directory }).pipe(Effect.exit))
+      yield* Deferred.await(started)
+      yield* setBootstrap(Effect.void)
+      const retry = yield* store.reload({ directory }).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* Deferred.succeed(release, undefined)
+      expect(Exit.isFailure(yield* Fiber.join(first))).toBe(true)
+      const ctx = yield* awaitWithTimeout(Fiber.join(retry), "reload blocked after failed bootstrap")
+      expect(closed).toBe(1)
+      expect(yield* store.load({ directory })).toBe(ctx)
     }),
   )
 
