@@ -197,12 +197,12 @@ export function retryAfterMs(headers: Record<string, string> | undefined, now = 
   const rawMs = headers["retry-after-ms"]
   if (rawMs) {
     const parsed = Number.parseFloat(rawMs)
-    if (!Number.isNaN(parsed)) return Math.max(0, parsed)
+    if (Number.isFinite(parsed)) return Math.max(0, parsed)
   }
   const raw = headers["retry-after"]
   if (raw) {
     const seconds = Number.parseFloat(raw)
-    if (!Number.isNaN(seconds)) return Math.max(0, Math.ceil(seconds * 1000))
+    if (Number.isFinite(seconds * 1000)) return Math.max(0, Math.ceil(seconds * 1000))
     const at = Date.parse(raw)
     if (!Number.isNaN(at) && at > now) return at - now
   }
@@ -222,8 +222,10 @@ export function terminalRateLimitGuidance(
   const wait = retryAfterMs(input.responseHeaders, now)
   if (wait !== undefined) {
     const deadline = new Date(Math.ceil((now + wait) / 1000) * 1000)
-    const at = `${deadline.toISOString().slice(0, 19).replace("T", " ")} UTC`
-    return `${base} 请于 ${at} 后重试，或切换模型。`
+    if (deadline.getUTCFullYear() >= 0 && deadline.getUTCFullYear() <= 9999) {
+      const at = `${deadline.toISOString().slice(0, 19).replace("T", " ")} UTC`
+      return `${base} 请于 ${at} 后重试，或切换模型。`
+    }
   }
   return `${base} 请稍后重试；若持续出现，请检查该供应商的速率限制。`
 }

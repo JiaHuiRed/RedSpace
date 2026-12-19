@@ -356,6 +356,19 @@ describe("terminalRateLimitGuidance", () => {
     ).toBe("Too Many Requests 请稍后重试；若持续出现，请检查该供应商的速率限制。")
   })
 
+  test("keeps the original 429 when a retry deadline cannot be displayed", () => {
+    for (const raw of ["Infinity", "1e308", "9999999999999", "315576000000"]) {
+      const input = { message: "slow down", statusCode: 429, responseHeaders: { "retry-after": raw } }
+      expect(terminalRateLimitGuidance(input, now)).toBe(terminalRateLimitGuidance({ ...input, responseHeaders: {} }, now))
+    }
+    expect(
+      terminalRateLimitGuidance(
+        { message: "slow down", statusCode: 429, responseHeaders: { "retry-after-ms": "Infinity", "retry-after": "5" } },
+        now,
+      ),
+    ).toContain("08:00:05 UTC")
+  })
+
   test("leaves non-429 and already-actionable quota messages untouched", () => {
     expect(terminalRateLimitGuidance({ message: "Server Error", statusCode: 500 }, now)).toBeUndefined()
     expect(
