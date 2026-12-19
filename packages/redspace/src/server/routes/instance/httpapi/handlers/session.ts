@@ -15,6 +15,7 @@ import { NativeCompaction } from "@/config/native-compaction"
 import * as Database from "@/storage/db"
 import * as SessionQuery from "@/tool/session-query"
 import { ContextSnapshot } from "@/session/context-snapshot"
+import * as ComposerSuggestion from "@/session/composer-suggestion"
 import * as FlightRecorder from "@/session/flight-recorder"
 import { Goal } from "@/session/goal"
 import { thumbnail } from "@/image/thumbnail"
@@ -91,6 +92,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const shareSvc = yield* SessionShare.Service
     const promptSvc = yield* SessionPrompt.Service
     const streamSideChat = yield* SideChat.make
+    const suggestComposer = yield* ComposerSuggestion.make
     const revertSvc = yield* SessionRevert.Service
     const branchSvc = yield* SessionBranch.Service
     const runState = yield* SessionRunState.Service
@@ -969,6 +971,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("share", share)
       .handle("unshare", unshare)
       .handle("summarize", summarize)
+      .handle("composerSuggestion", ({ params, payload, request }) =>
+        suggestComposer(params.sessionID, payload, request.source instanceof Request ? request.source.signal : undefined),
+      )
       .handle("sideChat", sideChat)
       .handle("prompt", prompt)
       .handle("promptAsync", promptAsync)

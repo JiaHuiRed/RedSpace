@@ -728,7 +728,7 @@
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-raised);
 }
-.session-reader-composer:has(> textarea:focus-visible) {
+.session-reader-composer:has(.session-reader-draft:focus-visible) {
   border-color: var(--v2-border-border-focus);
   outline: 2px solid color-mix(in srgb, var(--v2-border-border-focus) 25%, transparent);
   outline-offset: 1px;
@@ -1587,4 +1587,31 @@ button[data-action="side-chat-selection"]:disabled {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
+}
+
+.session-reader-next-step-anchor {
+  display: grid;
+  min-width: 0;
+}
+
+.session-reader-next-step-anchor > * {
+  grid-area: 1 / 1;
+}
+
+.session-reader-next-step {
+  align-self: start;
+  min-width: 0;
+  padding: 2px 5px;
+  overflow: hidden;
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-reading);
+  line-height: 1.55;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.session-reader-next-step-key {
+  margin-inline-start: 0.5rem;
+  font-size: 0.75em;
 }

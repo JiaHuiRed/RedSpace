@@ -218,6 +218,11 @@ export const Info = Schema.Struct({
   small_model: Schema.optional(ConfigModelID).annotate({
     description: "Small model to use for tasks like title generation in the format of provider/model",
   }),
+  composer_suggestions: Schema.optional(Schema.Struct({
+    mode: Schema.Literals(["off", "rules", "model"]),
+    model: Schema.optional(ConfigModelID),
+    variant: Schema.optional(Schema.String),
+  })).annotate({ description: "Code composer next-step suggestions. Defaults to rules; model mode requires an explicit provider/model and never falls back." }),
   default_agent: Schema.optional(Schema.String).annotate({
     description:
       "Default agent to use when none is specified. Must be a primary agent. Falls back to 'redmind' if not set or if the specified agent is invalid.",

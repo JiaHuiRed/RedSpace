@@ -216,6 +216,8 @@ import type {
   SessionChildrenResponses,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionComposerSuggestionErrors,
+  SessionComposerSuggestionResponses,
   SessionContextInspectErrors,
   SessionContextInspectResponses,
   SessionCreateErrors,
@@ -4755,6 +4757,49 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<SessionTtsResponses, SessionTtsErrors, ThrowOnError>({
       url: "/session/tts",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Suggest one next composer action for the latest completed Code turn
+   *
+   * Optional isolated generation without writing session state. No automatic retries or model fallback.
+   */
+  public composerSuggestion<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      turnID?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "turnID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      SessionComposerSuggestionResponses,
+      SessionComposerSuggestionErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/composer-suggestion",
       ...options,
       ...params,
       headers: {

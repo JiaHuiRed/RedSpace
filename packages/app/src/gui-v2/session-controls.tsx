@@ -42,6 +42,7 @@ export type SessionControlsProps = {
   // 跟停止按钮共用同一个 session.status 事实：busy/retry=true，idle=false。
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
+  onSuggestionBlocked?: (blocked: boolean) => void
   onStoppingChange?: (stopping: boolean) => void
   // 只由本视图明确提交并确认的权限或提问答复触发，不由旁路 SSE 触发。
   onRequestResolved?: () => void
@@ -80,6 +81,7 @@ export function SessionControls(props: SessionControlsProps) {
     )
   }
   const [listError, setListError] = createSignal(false)
+  const [listsKnown, setListsKnown] = createSignal(false)
   const [stopping, setStopping] = createSignal(false)
   const [stopError, setStopError] = createSignal<string | undefined>()
   const [responding, setResponding] = createSignal<ReadonlySet<string>>(new Set())
@@ -388,7 +390,11 @@ export function SessionControls(props: SessionControlsProps) {
         loadRequests("permission", identity, signal, reconnect),
         loadRequests("question", identity, signal, reconnect),
       ]).then((results) => {
-        if (current(identity) && !signal.aborted) setListError(results.some((result) => result.status === "rejected"))
+        if (current(identity) && !signal.aborted) {
+          const failed = results.some((result) => result.status === "rejected")
+          setListError(failed)
+          setListsKnown(!failed)
+        }
       })
       await Promise.all([lists, fetchStatus(identity, signal, reconnect).catch(() => undefined)])
     } finally {
@@ -435,6 +441,7 @@ export function SessionControls(props: SessionControlsProps) {
     setStatus(undefined)
     lastRunning = undefined
     setListError(false)
+    setListsKnown(false)
     setStopError(undefined)
     setStopping(false)
     setResponding(new Set<string>())
@@ -573,6 +580,11 @@ export function SessionControls(props: SessionControlsProps) {
     if (lastRunning === running) return
     lastRunning = running
     props.onRunningChange?.(running)
+  })
+
+  createEffect(() => {
+    props.onSuggestionBlocked?.(!listsKnown() || status()?.type !== "idle" ||
+      requests.permissions.length > 0 || requests.questions.length > 0)
   })
 
   createEffect(on(stopping, (value) => props.onStoppingChange?.(value)))

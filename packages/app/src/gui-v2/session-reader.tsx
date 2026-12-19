@@ -12,6 +12,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   For,
   on,
   onCleanup,
@@ -113,6 +114,7 @@ import {
 } from "./workspace-shortcuts"
 import { guiV2Locale, t } from "./strings"
 import { sessionStarters } from "./session-starters"
+import { acceptHint, createComposerNextStep, failureSuggestion, suggestionMode } from "./composer-next-step"
 import { SessionRecovery } from "./session-recovery"
 import "./session-reader.css"
 
@@ -2433,6 +2435,64 @@ export function SessionReader(props: SessionReaderProps) {
     />
   )
 
+  const [suggestionFocused, setSuggestionFocused] = createSignal(false)
+  const [suggestionBlocked, setSuggestionBlocked] = createSignal(true)
+  const [observedFinish, setObservedFinish] = createSignal<string>()
+  if (liveSessionID && props.mode === "code") onCleanup(feed.subscribe((event) => {
+    if (event.type !== "message.updated") return
+    const info = event.properties.info
+    if (info.sessionID === liveSessionID && info.role === "assistant" && info.time.completed &&
+      info.finish === "stop" && !info.error && !info.summary) setObservedFinish(info.id)
+  }))
+  const suggestionTail = createMemo(() => {
+    if (!liveSessionID || props.mode !== "code" || !props.session || props.session.parentID ||
+      archived() || feed.status !== "ready" || feed.preview || feed.newer) return
+    const turn = turns().at(-1)
+    const last = turn?.assistants.at(-1)
+    if (!turn?.complete || turn.finish !== "stop" || !last?.time.completed ||
+      last.error || last.summary || last.id !== feed.rows.at(-1)?.info.id ||
+      /先让我看|看完再说|先别(?:做|动|改)|不要继续|\bhold off\b|\bwait for my\b/i.test(turn.text) ||
+      turn.assistants.some((row) => (feedParts().get(row.id) ?? []).some(
+        (part) => part.type === "tool" && part.state.input.background === true,
+      ))) return null
+    return observedFinish() === last.id ? { id: last.id } : null
+  }, undefined, { equals: (a, b) => a === b || (!!a && !!b && a.id === b.id) })
+  const suggestions = createComposerNextStep({
+    tail: suggestionTail,
+    available: () => suggestionFocused() && !hasText() && (draftElement?.value ?? draft) === "" && !running() && !suggestionBlocked() &&
+      !completion() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length &&
+      !hasNotes() && props.desktop?.displayActive !== false,
+    mode: () => suggestionMode(props.client),
+    rule: () => {
+      const turn = turns().at(-1)
+      if (!turn) return
+      return failureSuggestion(collectTurnChecks({
+        userMessageID: turn.user.id,
+        directory: props.directory,
+        messages: turn.assistants,
+        parts: (id) => feedParts().get(id) ?? [],
+      }))
+    },
+    model: async (turnID, signal) => {
+      if (!liveSessionID) return
+      const { data } = await props.client.session.composerSuggestion(
+        { directory: props.directory, sessionID: liveSessionID, turnID },
+        { signal, throwOnError: true },
+      )
+      return signal.aborted ? undefined : data.intent
+    },
+  })
+  const suggestionHint = createUniqueId()
+  function acceptSuggestion(event: KeyboardEvent) {
+    if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false
+    const text = suggestions.text()
+    if (!text || !draftElement || draftElement.value !== "" || !starterReady()) return false
+    event.preventDefault()
+    suggestions.dismiss()
+    pickStarter(text)
+    return true
+  }
+
   const starterReady = () =>
     !props.homeContext && !hasText() && !unconfirmed() && !sending() && !attachments.busy() && !attachments.files().length && !hasNotes()
   function pickStarter(text: string) {
@@ -2745,6 +2805,7 @@ export function SessionReader(props: SessionReaderProps) {
           sessionID={liveSessionID!}
           feed={feed}
           onRunningChange={setRunning}
+          onSuggestionBlocked={setSuggestionBlocked}
           onStoppingChange={setStopping}
           onRequestResolved={() => {
             if (props.desktop?.displayActive !== false) void jumpLatest()
@@ -2895,12 +2956,16 @@ export function SessionReader(props: SessionReaderProps) {
               focusDraft={() => draftElement?.focus({ preventScroll: true })}
             />
           </Show>
+          <div class="session-reader-next-step-anchor">
           <textarea
             class="session-reader-draft"
             data-slot="draft"
             ref={draftElement}
             aria-label={t("reader.draft.label")}
-            placeholder={t("reader.draft.placeholder")}
+            aria-describedby={suggestions.text() ? suggestionHint : undefined}
+            placeholder={suggestions.text() ? "" : t("reader.draft.placeholder")}
+            onFocus={() => setSuggestionFocused(true)}
+            onBlur={() => { suggestions.dismiss(); setSuggestionFocused(false) }}
             rows={3}
             value={draft}
             onPaste={(e) => {
@@ -2925,6 +2990,7 @@ export function SessionReader(props: SessionReaderProps) {
               void attachments.add(files)
             }}
             onInput={(event) => {
+              suggestions.dismiss()
               draftVersion++
               setHasText(event.currentTarget.value.trim().length > 0)
               scheduleDraft(event.currentTarget.value)
@@ -2938,14 +3004,28 @@ export function SessionReader(props: SessionReaderProps) {
             onKeyDown={(event) => {
               // IME 组词中的 Enter 只确认候选词；Safari 在 compositionend 后还可能报 keyCode 229。
               if (isTypingKey(event) || composing) return
-              if (completionKey(event) || !matchesSendShortcut(event)) return
+              if (completionKey(event)) return
+              if (event.key === "Escape" && suggestions.text()) {
+                event.preventDefault()
+                suggestions.dismiss()
+                return
+              }
+              if (acceptSuggestion(event) || !matchesSendShortcut(event)) return
               if (!sendable() || sending() || unconfirmed()) return
               event.preventDefault()
               void send()
             }}
-            onCompositionStart={() => (composing = true)}
+            onCompositionStart={() => { composing = true; suggestions.dismiss() }}
             onCompositionEnd={() => (composing = false)}
           />
+          <Show when={suggestions.text()}>
+            {(value) => (
+              <span class="session-reader-next-step" id={suggestionHint} data-slot="composer-next-step">
+                {value()}<span class="session-reader-next-step-key" aria-label={acceptHint}>Tab</span>
+              </span>
+            )}
+          </Show>
+          </div>
           <Show when={completion()}>
             <ComposerCompletion
               kind={completion()!.kind}

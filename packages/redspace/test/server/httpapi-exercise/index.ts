@@ -2102,6 +2102,15 @@ const scenarios: Scenario[] = [
       }),
     ),
   http.protected
+    .post("/session/{sessionID}/composer-suggestion", "session.composerSuggestion")
+    .seeded((ctx) => ctx.session({ title: "No dedicated composer model configured" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/composer-suggestion", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { turnID: "msg_httpapi_composer_suggestion" },
+    }))
+    .json(200, (body) => check(stable(body) === stable({}), "default mode must not request a model")),
+  http.protected
     .post("/session/{sessionID}/side-chat", "session.sideChat")
     .withLlm()
     .seeded((ctx) =>

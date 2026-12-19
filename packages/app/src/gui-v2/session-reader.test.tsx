@@ -3908,6 +3908,52 @@ test("a rejected shell command returns the exact text to the editor", async () =
   }
 })
 
+test("Code only offers a fresh failed-test next step and Tab fills the draft without sending", async () => {
+  resetReaderStorage()
+  const calls: DirectCall[] = []
+  const { client } = directClient({ calls, commands: [{ name: "init" }] })
+  const user = row("msg_user_next", "user", "Check only the picker")
+  const answer = row("msg_answer_next", "assistant", "The picker test failed")
+  if (answer.info.role !== "assistant") throw new Error("fixture")
+  answer.info = { ...answer.info, parentID: user.info.id, finish: "stop", time: { created: 2, completed: 3 },
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 }
+  const tool = rows[1]!.parts.find((part) => part.type === "tool")!
+  if (tool.type !== "tool" || tool.state.status !== "completed") throw new Error("fixture")
+  answer.parts.push({ ...tool, messageID: answer.info.id,
+    state: { ...tool.state, input: { command: "bun test" }, metadata: { exit: 1 },
+      output: "bun test v1.4.5\nsrc/picker.test.ts:\n(fail) picker opens\n1 fail" },
+  })
+  const feed = fakeFeed({ rows: [user] })
+  const scopedClient = {
+    ...client,
+    session: { ...client.session, status: async () => ({ data: { [sessionID]: { type: "idle" } } }) },
+    global: { config: { get: async () => ({ data: {} }) } },
+  } as unknown as OpencodeClient
+  const view = await mount(feed, scopedClient, { mode: "code",
+    session: { id: sessionID, directory, mode: "code", time: { created: 1, updated: 1 } } as Session })
+  try {
+    const editor = draftField(view.root)
+    editor.focus()
+    const suggestion = () => view.root.querySelector('[data-slot="composer-next-step"]')
+    feed.putRow(answer)
+    expect(suggestion()).toBeNull()
+    feed.pushEvent({ id: "evt_suggest", type: "message.updated", properties: { info: answer.info } })
+    await waitFor(() => !!suggestion(), "next step")
+    expect(suggestion()?.textContent).toContain("src/picker.test.ts")
+    expect(editor.value).toBe("")
+    editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }))
+    expect(editor.value).toContain("src/picker.test.ts")
+    expect(suggestion()).toBeNull()
+    expect(calls).toHaveLength(0)
+    typeDraft(view.root, "")
+    feed.pushEvent({ id: "evt_duplicate", type: "message.updated", properties: { info: answer.info } })
+    expect(suggestion()).toBeNull()
+  } finally {
+    view.dispose()
+    resetReaderStorage()
+  }
+})
+
 test("slash opens the command list and Enter completes it without sending", async () => {
   resetReaderStorage()
   const calls: DirectCall[] = []

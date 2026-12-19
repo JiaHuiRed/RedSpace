@@ -4,6 +4,7 @@ import { PermissionID } from "@/permission/schema"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { Session } from "@/session/session"
 import { ContextSnapshot } from "@/session/context-snapshot"
+import * as ComposerSuggestion from "@/session/composer-suggestion"
 import * as FlightRecorder from "@/session/flight-recorder"
 import * as Recovery from "@/session/recovery"
 import { Goal } from "@/session/goal"
@@ -257,6 +258,7 @@ export const SessionPaths = {
   share: `${root}/:sessionID/share`,
   init: `${root}/:sessionID/init`,
   summarize: `${root}/:sessionID/summarize`,
+  composerSuggestion: `${root}/:sessionID/composer-suggestion`,
   sideChat: `${root}/:sessionID/side-chat`,
   prompt: `${root}/:sessionID/message`,
   promptAsync: `${root}/:sessionID/prompt_async`,
@@ -659,6 +661,16 @@ export const SessionApi = HttpApi.make("session")
             description: "Convert text to speech using the configured TTS model.",
           }),
         ),
+        HttpApiEndpoint.post("composerSuggestion", SessionPaths.composerSuggestion, {
+          params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
+          payload: ComposerSuggestion.Input,
+          success: ComposerSuggestion.Result,
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "session.composerSuggestion",
+          summary: "Suggest one next composer action for the latest completed Code turn",
+          description: "Optional isolated generation without writing session state. No automatic retries or model fallback.",
+        })),
         HttpApiEndpoint.post("sideChat", SessionPaths.sideChat, {
           params: { sessionID: SessionID },
           query: WorkspaceRoutingQuery,

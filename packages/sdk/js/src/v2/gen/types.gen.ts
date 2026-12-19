@@ -2230,6 +2230,14 @@ export type Config = {
    */
   small_model?: string
   /**
+   * Code composer next-step suggestions. Defaults to rules; model mode requires an explicit provider/model and never falls back.
+   */
+  composer_suggestions?: {
+    mode: "off" | "rules" | "model"
+    model?: string
+    variant?: string
+  }
+  /**
    * Default agent to use when none is specified. Must be a primary agent. Falls back to 'redmind' if not set or if the specified agent is invalid.
    */
   default_agent?: string
@@ -9486,6 +9494,41 @@ export type SessionTtsResponses = {
 }
 
 export type SessionTtsResponse = SessionTtsResponses[keyof SessionTtsResponses]
+
+export type SessionComposerSuggestionData = {
+  body?: {
+    turnID: string
+  }
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/composer-suggestion"
+}
+
+export type SessionComposerSuggestionErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type SessionComposerSuggestionError = SessionComposerSuggestionErrors[keyof SessionComposerSuggestionErrors]
+
+export type SessionComposerSuggestionResponses = {
+  /**
+   * Success
+   */
+  200: {
+    intent?: "verify" | "summarize" | "clarify"
+  }
+}
+
+export type SessionComposerSuggestionResponse =
+  SessionComposerSuggestionResponses[keyof SessionComposerSuggestionResponses]
 
 export type SessionSideChatData = {
   body: {

@@ -9705,6 +9705,93 @@
         ]
       }
     },
+    "/session/{sessionID}/composer-suggestion": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "session.composerSuggestion",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "intent": {
+                      "type": "string",
+                      "enum": ["verify", "summarize", "clarify"]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Optional isolated generation without writing session state. No automatic retries or model fallback.",
+        "summary": "Suggest one next composer action for the latest completed Code turn",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "turnID": {
+                    "type": "string",
+                    "pattern": "^msg"
+                  }
+                },
+                "required": ["turnID"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.session.composerSuggestion({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/session/{sessionID}/side-chat": {
       "post": {
         "tags": ["session"],
@@ -22198,6 +22285,24 @@
           "small_model": {
             "type": "string",
             "description": "Small model to use for tasks like title generation in the format of provider/model"
+          },
+          "composer_suggestions": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": ["off", "rules", "model"]
+              },
+              "model": {
+                "type": "string"
+              },
+              "variant": {
+                "type": "string"
+              }
+            },
+            "required": ["mode"],
+            "additionalProperties": false,
+            "description": "Code composer next-step suggestions. Defaults to rules; model mode requires an explicit provider/model and never falls back."
           },
           "default_agent": {
             "type": "string",
