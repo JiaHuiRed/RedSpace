@@ -64,7 +64,7 @@ function select(d, scope, fts, term, limit) {
   const from = fts
     ? "FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ?"
     : "FROM memories m WHERE m.content LIKE ?"
-  const order = fts ? " ORDER BY bm25(memories_fts), m.id DESC" : ""
+  const order = fts ? " ORDER BY bm25(memories_fts), m.id DESC" : " ORDER BY m.id DESC"
   const sql = `SELECT m.id, m.content, m.project ${from}${filter}${order} LIMIT ?`
   const stmt = isBun ? d.query(sql) : d.prepare(sql)
   return stmt.all(term, ...(scope.all ? [] : [scope.project?.key ?? null]), limit)

@@ -43,12 +43,15 @@ function recall(db: string, args: string[], env: Record<string, string> = {}) {
   }
 }
 
-test("两字中文查询在 --all 下走子串分支并能命中", () => {
-  const { db } = fixture([{ id: 20, project: "global", content: `#20 代理配置（260901）${NEWLINE}按需代理三件套` }])
-  const result = recall(db, ["--all", "代理"])
-
-  expect(result.stdout).toContain("代理配置")
-  expect(result.stdout).not.toContain("没搜到")
+test("two-character LIKE recall orders by recency before limiting candidates", () => {
+  const { db } = fixture(
+    Array.from({ length: 12 }, (_, i) => ({ id: i + 1, project: "global", content: `#${i + 1} 代理配置` })),
+  )
+  for (const args of [["代理"], ["--all", "代理"]]) {
+    const result = recall(db, args, { RECALL_LIMIT: "5" })
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.match(/#\d+/g)).toEqual(["#12", "#11", "#10", "#9", "#8"])
+  }
 })
 
 test("known roots are isolated even with the same name; an unknown root is never --all", () => {

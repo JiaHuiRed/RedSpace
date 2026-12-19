@@ -265,6 +265,18 @@ describe("sent request generation", () => {
 })
 
 describe("overlayToolDefs", () => {
+  test("run_code bindings and search_tools signature follow the same request across SDK size changes", () => {
+    const defs = (compact: boolean) => ({
+      run_code: { description: compact ? "lookup signature" : "inline bindings", inputSchema: {} },
+      search_tools: { description: "search", inputSchema: { properties: compact ? { signature: {} } : {} } },
+    })
+    for (const compact of [true, false]) {
+      const current = defs(compact)
+      overlayToolDefs(current, new Map(Object.entries(defs(!compact))))
+      expect(current).toEqual(defs(compact))
+    }
+  })
+
   test("pins static tool definitions from the first step", () => {
     const tools: Record<string, { description?: unknown; inputSchema?: unknown }> = {
       read: { description: "fresh read", inputSchema: { fresh: true } },

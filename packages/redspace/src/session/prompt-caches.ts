@@ -170,9 +170,10 @@ export function touchSession(sessionID: string, now = Date.now()) {
 // 同一会话先要 answer:number 再要 name:string 时，用首轮缓存的 schema 覆盖新建的工具，
 // 模型会继续看到旧结构，执行器也会把旧结构当作本次成功结果。它的 description 仍是
 // 静态字符串，照常钉住，前缀缓存不受影响。
-const VOLATILE_TOOL_SCHEMAS = new Set(["StructuredOutput"])
+// search_tools accepts signature only when this request's run_code SDK is compact.
+const VOLATILE_TOOL_SCHEMAS = new Set(["StructuredOutput", "search_tools"])
 
-/** 用会话首轮的静态定义覆盖本轮重建的工具；schema 随请求变化的工具只钉 description。 */
+/** 会话首轮只固定静态字段，随请求变化的描述和参数保留本轮值。 */
 export function overlayToolDefs(
   tools: Record<string, { description?: unknown; inputSchema?: unknown }>,
   cached: Map<string, { description: string; inputSchema: unknown }> | undefined,
@@ -181,7 +182,8 @@ export function overlayToolDefs(
   for (const [name, tool] of Object.entries(tools)) {
     const def = cached.get(name)
     if (!def) continue
-    tool.description = def.description
+    // The generated SDK describes the current visible bindings and their lookup mode.
+    if (name !== "run_code") tool.description = def.description
     if (VOLATILE_TOOL_SCHEMAS.has(name)) continue
     tool.inputSchema = def.inputSchema
   }
