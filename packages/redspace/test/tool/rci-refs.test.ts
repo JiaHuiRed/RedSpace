@@ -238,6 +238,56 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
+    "can anchor outside scope while limiting semantic locations to scope",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const tool = yield* init(yield* CodeRefsTool)
+        const lsp = Layer.mock(LSP.Service, {
+          hasClients: () => Effect.succeed(true),
+          touchFile: () => Effect.void,
+          references: (pos) =>
+            Effect.sync(() => {
+              expect(pos.file).toBe(path.join(directory, "lib.ts"))
+              return ["lib.ts", "app/use.ts", "other/use.ts"].map((relative) => ({
+                uri: pathToFileURL(path.join(directory, relative)).href,
+                range: { start: { line: 0, character: relative === "lib.ts" ? 16 : 0 } },
+              }))
+            }),
+        })
+        const result = yield* tool
+          .execute({ name: "draw", file: "lib.ts", line: 1, column: 17, scope: "app" }, ctx)
+          .pipe(Effect.provide(lsp))
+        expect(result.metadata).toMatchObject({ mode: "semantic", shown: 1, incomplete: false, scope: "app" })
+        expect(result.output).toContain("app/use.ts:1:1")
+        expect(result.output).not.toMatch(/lib\.ts|other\/use\.ts/)
+      }),
+    { files: { "lib.ts": "export function draw() {}\n", "app/use.ts": "draw()\n", "other/use.ts": "draw()\n" } },
+  )
+
+  it.instance(
+    "leaves capped scans and heuristic declarations as text candidates",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const lsp = Layer.mock(LSP.Service, {})
+        const capped = yield* tool.execute({ name: "draw" }, ctx).pipe(Effect.provide(lsp))
+        const candidate = yield* tool.execute({ name: "present" }, ctx).pipe(Effect.provide(lsp))
+        expect(capped.metadata).toMatchObject({ mode: "text", incomplete: true })
+        expect(capped.output).toContain("Declaration scan was incomplete; narrow scope")
+        expect(capped.output).not.toContain("Auto-resolved")
+        expect(candidate.metadata.mode).toBe("text")
+        expect(candidate.output).toContain("candidate function present")
+      }),
+    {
+      files: {
+        "draw.ts": "export function draw() {}\n" + "draw()\n".repeat(301),
+        "demo.gd": "func present():\n  pass\n",
+      },
+    },
+  )
+
+  it.instance(
     "lists all candidate declarations for ambiguous names and falls back to text candidates",
     () =>
       Effect.gen(function* () {

@@ -2,7 +2,8 @@ import path from "node:path"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
-import { excludes, workspace } from "./rci-workspace"
+import { Filesystem } from "@/util/filesystem"
+import { excludes, Scope, workspace } from "./rci-workspace"
 import { rank, terms } from "./rci-context"
 import { symbols } from "./rci-symbol"
 import * as Tool from "./tool"
@@ -10,11 +11,13 @@ import * as Tool from "./tool"
 const budget = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 512, maximum: 16384 })))
 const contextParams = Schema.Struct({
   query: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512)),
+  scope: Scope,
   maxBytes: budget,
 })
 const symbolParams = Schema.Struct({
   name: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   file: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+  scope: Scope,
   maxBytes: budget,
 })
 
@@ -29,7 +32,7 @@ function result(
   blocks: string[],
   partial: boolean,
   maxBytes = 8192,
-  metadata: Record<string, number | boolean> = {},
+  metadata: Record<string, string | number | boolean | undefined> = {},
 ) {
   const text = blocks.join("\n\n") || "No matches in searched sources."
   const bytes = Buffer.from(text)
@@ -40,9 +43,9 @@ function result(
   return { title, output, metadata: { truncated, ...metadata } }
 }
 
-function clipLine(text: string, words: string[]) {
+function clipLine(text: string, words: string[], columns = maxLineColumns) {
   const chars = Array.from(text)
-  if (chars.length <= maxLineColumns) return text
+  if (chars.length <= columns) return text
   const lower = text.toLowerCase()
   let at = -1
   for (const word of words) {
@@ -51,8 +54,8 @@ function clipLine(text: string, words: string[]) {
     const index = Array.from(text.slice(0, found)).length
     if (at < 0 || index < at) at = index
   }
-  const start = at < 0 ? 0 : Math.max(0, Math.min(at - 56, chars.length - maxLineColumns))
-  const end = Math.min(chars.length, start + maxLineColumns)
+  const start = at < 0 ? 0 : Math.max(0, Math.min(at - Math.min(56, Math.floor(columns / 4)), chars.length - columns))
+  const end = Math.min(chars.length, start + columns)
   return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`
 }
 
@@ -64,17 +67,25 @@ const sources = Effect.fnUntraced(function* (
   words: string[],
   file?: string,
   exact = false,
+  scope?: string,
 ) {
-  const { root, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+  const { root, alias, scopeFor, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+  const area = yield* scopeFor(scope)
   let partial = false
   const hits: { file: string; line: number; text: string }[] = []
   if (!file) {
     const pattern = (exact ? "" : "(?i)") + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
-    yield* ctx.ask({ permission: "grep", patterns: [pattern], always: ["*"], metadata: { pattern } })
+    yield* ctx.ask({
+      permission: "grep",
+      patterns: [pattern],
+      always: ["*"],
+      metadata: { pattern, path: area.directory },
+    })
     const found = yield* rg.search({
       cwd: root,
       pattern,
       glob: excludes,
+      file: area.paths,
       signal: ctx.abort,
       maxMatches: 3000,
       budget: { recordBytes: 128 * 1024, totalBytes: 8 * 1024 * 1024 },
@@ -85,14 +96,14 @@ const sources = Effect.fnUntraced(function* (
     }
   }
   const ranked = rank(words, hits)
-  const files = file ? [file] : [...new Set(ranked.map((hit) => hit.file))]
+  const files = file ? [AppFileSystem.resolveFrom(alias, file)] : [...new Set(ranked.map((hit) => hit.file))]
   const loaded = new Map<string, string>()
   const limit = exact ? 24 : 10
   for (const key of files.slice(0, limit)) {
     ctx.abort.throwIfAborted()
     const target = yield* getFile(path.resolve(root, key))
-    if (!target) {
-      if (file) throw new Error("Expected an existing workspace file")
+    if (!target || !Filesystem.contains(area.directory, target.physical)) {
+      if (file) throw new Error("Expected an existing workspace file inside the search scope")
       partial = true
       continue
     }
@@ -103,9 +114,9 @@ const sources = Effect.fnUntraced(function* (
       partial = true
       continue
     }
-    loaded.set(key, source)
+    loaded.set(file ? path.relative(root, target.physical) : key, source)
   }
-  return { ranked, loaded, partial: partial || files.length > limit }
+  return { ranked, loaded, scope: area.label, partial: partial || files.length > limit }
 })
 
 export const CodeContextTool = Tool.define(
@@ -121,7 +132,7 @@ export const CodeContextTool = Tool.define(
         Effect.gen(function* () {
           const words = terms(params.query)
           if (!words.length) throw new Error("Provide source keywords or identifiers")
-          const data = yield* sources(fs, rg, ctx, words)
+          const data = yield* sources(fs, rg, ctx, words, undefined, false, params.scope)
           const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
           let partial = data.partial
           type Window = { file: string; line: number; start: number; end: number }
@@ -166,33 +177,45 @@ export const CodeContextTool = Tool.define(
             }
           }
           let truncated = selected.length < windows.length
-          const rendered = selected.map((window) => {
-            const src = lines.get(window.file)!
-            const excerpt = src.slice(window.start - 1, window.end)
-            return `${window.file}:${window.line}\n${excerpt.map((s, i) => `${window.start + i}: ${clipLine(s, words)}`).join("\n")}`
-          })
           const maxBytes = params.maxBytes ?? 8192
           const available = maxBytes - Buffer.byteLength(notice)
           const blocks: string[] = []
+          const shownFiles = new Set<string>()
           let used = 0
-          for (const block of rendered) {
-            const size = Buffer.byteLength(block)
-            const next = blocks.length === 0 ? size : used + 2 + size
-            if (next > available) {
+          let firstCompact: string | undefined
+          for (const window of selected) {
+            const src = lines.get(window.file)!
+            const header = `${window.file}:${window.line}`
+            const excerpt = src.slice(window.start - 1, window.end)
+            const block = `${header}\n${excerpt.map((s, i) => `${window.start + i}: ${clipLine(s, words)}`).join("\n")}`
+            const separator = blocks.length ? 2 : 0
+            const remaining = available - used - separator
+            const bytes = Buffer.byteLength(block)
+            if (bytes <= remaining) {
+              blocks.push(block)
+              used += bytes + separator
+            } else {
               truncated = true
-              break
+              // Keep the matching line when its neighbors would hide this or subsequent matches.
+              const compact = `${header}\n${window.line}: ${clipLine(src[window.line - 1], words, 80)}`
+              firstCompact ??= compact
+              const compactBytes = Buffer.byteLength(compact)
+              if (compactBytes > remaining) continue
+              blocks.push(compact)
+              used += compactBytes + separator
             }
-            blocks.push(block)
-            used = next
+            shownFiles.add(window.file)
           }
-          // A single oversized block still goes through the final UTF-8 slice with a Partial marker.
-          if (blocks.length === 0 && rendered.length > 0) {
-            blocks.push(rendered[0])
-            truncated = true
+          // Even a single coordinate/excerpt can exceed the output budget (long paths/UTF-8).
+          if (!blocks.length && firstCompact) {
+            blocks.push(firstCompact)
+            shownFiles.add(selected[0].file)
           }
-          const shown = blocks.length
-          const files = new Set(selected.slice(0, shown).map((window) => window.file)).size
-          return result(params.query, blocks, partial || truncated, maxBytes, { blocks: shown, files })
+          return result(params.query, blocks, partial || truncated, maxBytes, {
+            blocks: blocks.length,
+            files: shownFiles.size,
+            scope: data.scope,
+          })
         }).pipe(Effect.orDie),
     }
   }),
@@ -211,7 +234,7 @@ export const CodeSymbolTool = Tool.define(
         Effect.gen(function* () {
           const name = params.name?.trim()
           if (!name && !params.file) throw new Error("Provide a name or file")
-          const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true)
+          const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
           const blocks: string[] = []
           let partial = data.partial
           let remaining = params.maxBytes ?? 8192
@@ -233,7 +256,7 @@ export const CodeSymbolTool = Tool.define(
               if (remaining < 0) break
             }
           }
-          return result(name || params.file || "Outline", blocks, partial, params.maxBytes)
+          return result(name || params.file || "Outline", blocks, partial, params.maxBytes, { scope: data.scope })
         }).pipe(Effect.orDie),
     }
   }),

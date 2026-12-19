@@ -1,5 +1,5 @@
 import path from "node:path"
-import { Effect, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { IsolationBoundaryRef } from "@/effect/instance-ref"
 import { InstanceState } from "@/effect/instance-state"
@@ -7,6 +7,12 @@ import { Filesystem } from "@/util/filesystem"
 import type * as Tool from "./tool"
 
 export const excludes = ["!**/.git/**", "!**/node_modules/**", "!**/.redcode/**", "!*.env", "!*.env.*", "!*.lock"]
+export const Scope = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(512))).annotate({
+  description:
+    "Limit results to an existing workspace-relative directory (for example packages/redspace/src), not a glob",
+})
+const skippedDirectory = /(^|[\\/])(?:\.git|\.redcode|node_modules)([\\/]|$)/i
+
 export type LocalFile = { requested: string; physical: string }
 
 function local(root: string, file: string) {
@@ -27,6 +33,30 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
   if (!root || (boundary && (!isolation || !Filesystem.contains(isolation, root)))) {
     throw new Error("The current workspace is unavailable or outside the isolated worktree")
   }
+
+  const scopeFor = Effect.fnUntraced(function* (scope?: string) {
+    if (scope === undefined) return { directory: root, paths: undefined, label: undefined }
+    const requested = path.resolve(alias, scope)
+    if (path.isAbsolute(scope) || /^[a-z]:/i.test(scope) || !Filesystem.contains(alias, requested)) {
+      throw new Error("Expected a workspace-relative scope directory")
+    }
+    const physical = yield* canonical(requested)
+    if (
+      !physical ||
+      !Filesystem.contains(root, physical) ||
+      skippedDirectory.test(path.relative(alias, requested)) ||
+      skippedDirectory.test(path.relative(root, physical)) ||
+      !(yield* fs.isDir(physical))
+    ) {
+      throw new Error("Expected an existing scope directory inside the workspace")
+    }
+    const relative = path.relative(root, physical)
+    return {
+      directory: physical,
+      paths: relative ? [relative] : undefined,
+      label: relative.split(path.sep).join("/") || ".",
+    }
+  })
 
   const files = new Map<string, LocalFile | undefined>()
   const getFile = Effect.fnUntraced(function* (requested: string) {
@@ -58,5 +88,5 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
     },
     Effect.orElseSucceed(() => undefined),
   )
-  return { root, alias, getFile, askRead, readSource }
+  return { root, alias, scopeFor, getFile, askRead, readSource }
 })

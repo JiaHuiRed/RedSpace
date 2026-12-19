@@ -2,11 +2,12 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { excludes, workspace, type LocalFile } from "./rci-workspace"
+import { excludes, Scope, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
 import { symbols } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
+import { Filesystem } from "@/util/filesystem"
 import * as Tool from "./tool"
 
 const MAX_OUTPUT_BYTES = 16 * 1024
@@ -25,6 +26,7 @@ const POSITION = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const TIER_ORDER = { source: 0, test: 1, docs: 2 } as const
 
 export const Parameters = Schema.Struct({
+  scope: Scope,
   name: Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({ description: "Exact identifier spelling" }),
   file: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))).annotate({
     description: "Anchor file (workspace-relative or absolute); requires line and column",
@@ -49,7 +51,7 @@ type Declaration = {
   kind: string
   candidate?: boolean
 }
-type ResultOptions = { fallback?: string; details?: string[] }
+type ResultOptions = { fallback?: string; details?: string[]; scope?: string }
 
 function location(raw: unknown) {
   const decoded = decodeLocation(raw)
@@ -114,6 +116,7 @@ function result(
     mode === "semantic"
       ? `LSP semantic references for ${name} (server coverage may vary; declarations may be included).`
       : `Ripgrep text candidates for ${name} (not verified bindings; ignored, binary and excluded paths are not searched).`,
+    ...(options.scope ? [`Search scope: ${JSON.stringify(options.scope)}.`] : []),
     ...(options.fallback ? [options.fallback] : []),
     ...(options.details ?? []),
     "Locations are workspace-relative, 1-based UTF-16. Kind labels are same-line clues, not semantic classifications.",
@@ -135,7 +138,7 @@ function result(
   }
   return {
     title: name,
-    metadata: { mode, shown, incomplete: notes.length > 0, truncated: notes.length > 0 },
+    metadata: { mode, shown, scope: options.scope, incomplete: notes.length > 0, truncated: notes.length > 0 },
     output: output.concat(notes.map((note) => `Incomplete: ${note}`)).join("\n"),
   }
 }
@@ -159,7 +162,8 @@ export const CodeRefsTool = Tool.define(
         throw new Error("Provide file, line and column together, or omit all three")
       }
       ctx.abort.throwIfAborted()
-      const { alias, root, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+      const { alias, root, scopeFor, getFile, askRead, readSource } = yield* workspace(fs, ctx)
+      const area = yield* scopeFor(params.scope)
       const readLines = (file: string, limit: number) =>
         readSource(file, limit).pipe(Effect.map((src) => src?.split(/\r\n|\r|\n/)))
 
@@ -196,6 +200,7 @@ export const CodeRefsTool = Tool.define(
             omitted = true
             continue
           }
+          if (!Filesystem.contains(area.directory, local.physical)) continue
           const key = `${local.physical}\0${loc.line}:${loc.column}`
           if (seen.has(key)) {
             readTargets.push(local)
@@ -225,7 +230,7 @@ export const CodeRefsTool = Tool.define(
           else site.text = source
         }
         if (cluesOmitted) notes.push("Some locations have no source clue (file size, read limit, or stale position).")
-        return result(name, root, "semantic", sites, notes, { details })
+        return result(name, root, "semantic", sites, notes, { details, scope: area.label })
       })
 
       const search = Effect.fnUntraced(function* () {
@@ -233,13 +238,14 @@ export const CodeRefsTool = Tool.define(
           permission: "grep",
           patterns: [pattern],
           always: ["*"],
-          metadata: { pattern, path: root },
+          metadata: { pattern, path: area.directory },
         })
         return yield* rg.search({
           cwd: root,
           pattern,
           follow: false,
           glob: excludes,
+          file: area.paths,
           maxMatches: 300,
           budget: SEARCH_BUDGET,
           signal: ctx.abort,
@@ -250,8 +256,10 @@ export const CodeRefsTool = Tool.define(
         found: Ripgrep.SearchResult,
         skippedPaths: boolean,
         readGranted: Set<string>,
+        lookupIncomplete: boolean,
       ) {
         const notes: string[] = []
+        if (lookupIncomplete) notes.push("Declaration scan was incomplete.")
         if (found.partial) notes.push("Ripgrep could not search some paths.")
         if (found.capped || found.byteLimit || found.oversized)
           notes.push("Ripgrep search limits omitted some candidate lines.")
@@ -267,7 +275,7 @@ export const CodeRefsTool = Tool.define(
               break search
             }
             const local = yield* getFile(path.resolve(root, item.path.text))
-            if (!local) {
+            if (!local || !Filesystem.contains(area.directory, local.physical)) {
               skipped = true
               break
             }
@@ -288,12 +296,13 @@ export const CodeRefsTool = Tool.define(
         if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
         const pending = shown.filter((site) => !readGranted.has(site.file.physical))
         if (pending.length) yield* askRead(pending.map((site) => site.file))
-        return result(name, root, "text", shown, notes, { fallback, details })
+        return result(name, root, "text", shown, notes, { fallback, details, scope: area.label })
       })
 
       let found: Ripgrep.SearchResult | undefined
       let skippedPaths = false
       const readGranted = new Set<string>()
+      let lookupIncomplete = false
 
       if (file !== undefined && line !== undefined && column !== undefined) {
         const requested = AppFileSystem.resolveFrom(alias, file)
@@ -326,11 +335,16 @@ export const CodeRefsTool = Tool.define(
         found = yield* search()
         const paths = [...new Set(found.items.map((item) => path.normalize(item.path.text)))]
         paths.sort((a, b) => TIER_ORDER[fileTier(a)] - TIER_ORDER[fileTier(b)] || (a < b ? -1 : a > b ? 1 : 0))
+        lookupIncomplete =
+          found.partial || found.capped || found.oversized || found.byteLimit || paths.length > MAX_DECLARATION_FILES
         const targets: LocalFile[] = []
         for (const key of paths.slice(0, MAX_DECLARATION_FILES)) {
           const target = yield* getFile(path.resolve(root, key))
-          if (target) targets.push(target)
-          else skippedPaths = true
+          if (target && Filesystem.contains(area.directory, target.physical)) targets.push(target)
+          else {
+            skippedPaths = true
+            lookupIncomplete = true
+          }
         }
         if (targets.length) {
           yield* askRead(targets)
@@ -341,7 +355,10 @@ export const CodeRefsTool = Tool.define(
         for (const target of targets) {
           ctx.abort.throwIfAborted()
           const source = yield* readSource(target.physical, MAX_ANCHOR_BYTES)
-          if (source === undefined) continue
+          if (source === undefined) {
+            lookupIncomplete = true
+            continue
+          }
           sources.set(target.physical, source)
           for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
             if (entry.name !== name) continue
@@ -358,7 +375,10 @@ export const CodeRefsTool = Tool.define(
           `${displayPath(root, declaration.file.physical)}:${declaration.line}:${declaration.column} ${
             declaration.candidate ? "candidate " : ""
           }${declaration.kind} ${name}`
-        if (declarations.length === 1) {
+        if (lookupIncomplete) {
+          fallback = "Declaration scan was incomplete; narrow scope or pass file, line and column."
+        }
+        if (declarations.length === 1 && !lookupIncomplete && !declarations[0].candidate) {
           const declaration = declarations[0]
           details.push(`Auto-resolved declaration: ${describe(declaration)}.`)
           const anchorLines = sources.get(declaration.file.physical)?.split(/\r\n|\r|\n/)
@@ -399,24 +419,24 @@ export const CodeRefsTool = Tool.define(
               if (semanticResult) return semanticResult
             }
           }
-        } else if (declarations.length > 1) {
+        } else if (declarations.length) {
           const listed = declarations.slice(0, MAX_CANDIDATES).map(describe).join("; ")
           const more = declarations.length > MAX_CANDIDATES ? `; +${declarations.length - MAX_CANDIDATES} more` : ""
           details.push(
             bounded(
-              `Multiple declarations found; pass file, line and column for semantic references: ${listed}${more}.`,
+              `${declarations.length === 1 ? "Declaration candidate" : "Multiple declarations found"}; pass file, line and column for semantic references: ${listed}${more}.`,
             ),
           )
         }
       }
 
       if (!found) found = yield* search()
-      return yield* textResult(found, skippedPaths, readGranted)
+      return yield* textResult(found, skippedPaths, readGranted, lookupIncomplete)
     }, Effect.orDie)
 
     return {
       description:
-        "Find references to an exact identifier in the current workspace. Name-only queries resolve a unique declaration for LSP semantic references or list multiple candidates; supply file, line and column to force an anchor. Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
+        "Find references to an exact identifier in the current workspace. A name alone tries LSP only for a unique parsed declaration after an uncapped scan. Use scope to limit results; pass file, line and column for an explicit anchor (it can be outside scope). Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
       parameters: Parameters,
       execute,
     }

@@ -8,6 +8,7 @@ import { Agent } from "@/agent/agent"
 import { Ripgrep } from "@/file/ripgrep"
 import { MessageID, SessionID } from "@/session/schema"
 import { CodeContextTool, CodeSymbolTool } from "@/tool/rci"
+import { CodeRefsTool } from "@/tool/rci-refs"
 import { Truncate } from "@/tool/truncate"
 import type * as Tool from "@/tool/tool"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
@@ -107,6 +108,58 @@ it.instance("keeps source definitions and calls when docs and tests also match",
     expect(result.output.indexOf(flight)).toBeLessThan(result.output.indexOf(tools))
     expect(result.metadata.truncated).toBe(true)
   }),
+)
+
+it.instance(
+  "scopes all RCI entry points to one package and keeps root-relative coordinates and ignores",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const refs = yield* (yield* CodeRefsTool).init()
+      const scope = "packages/feature"
+      const file = path.join(scope, "inside.ts")
+      const name = "drawMarker"
+      for (const found of [
+        yield* context.execute({ query: name, scope }, ctx),
+        yield* symbol.execute({ name, scope }, ctx),
+        yield* refs.execute({ name, scope }, ctx),
+      ]) {
+        expect(found.metadata).toMatchObject({ scope })
+        expect(found.output.replaceAll("\\", "/")).toContain("packages/feature/inside.ts:")
+        expect(found.output).not.toMatch(/outside\.ts|ignored\.ts/)
+      }
+      expect((yield* symbol.execute({ file, scope }, ctx)).output).toContain(name)
+      expect(Exit.isFailure(yield* Effect.exit(refs.execute({ name, scope: ".." }, ctx)))).toBe(true)
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "ignored.ts\n",
+      "packages/feature/inside.ts": "export function drawMarker() {}\n",
+      "packages/feature/ignored.ts": "export function drawMarker() {}\n",
+      "packages/other/outside.ts": "export function drawMarker() {}\n",
+    },
+  },
+)
+
+it.instance(
+  "keeps a matching line and a separate caller under a tight context budget",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const result = yield* context.execute({ query: "drawMarker", maxBytes: 512 }, ctx)
+      expect(result.output).toContain("definition.ts:4\n4: export function drawMarker")
+      expect(result.output).toContain("use.ts:1")
+      expect(result.metadata).toMatchObject({ truncated: true, blocks: 2 })
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512)
+    }),
+  {
+    files: {
+      "definition.ts": `${`// ${"汉".repeat(100)}\n`.repeat(3)}export function drawMarker() {}\n`,
+      "use.ts": "drawMarker()\n",
+    },
+  },
 )
 
 it.instance("merges overlapping windows from the same file", () =>
