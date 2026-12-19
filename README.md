@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.2.2/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.2.3/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -32,7 +32,7 @@ RedSpace 是一个 AI 工作区。在 **Code** 里，你可以和编程搭档一
 
 Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](MANUAL.md#48-授权助手操作一个窗口)（实验）。点本机 Code 主会话输入框左侧的显示器图标，选应用、核对窗口后点「授权此窗口」。再点同一图标可查看仅本机显示的实时预览或结束授权。你可以继续使用其他窗口，按 `Ctrl+Alt+F10` 暂停。截图和可见控件的名称可能发送给模型并存入会话，请先隐藏敏感内容。
 
-经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)。需要读 PDF、检索代码或操作浏览器时，按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。首页能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
+经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)。读代码时可以直接在工作区检索源码、符号定义和引用，不用先建索引；需要读 PDF 或操作浏览器时，再按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。首页能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
 
 习惯用终端的话，可以直接用 `@` 选文件、用 `!` 跑命令、用 `/background` 看后台活动。[终端命令速查](MANUAL.md#8-终端与命令)
 

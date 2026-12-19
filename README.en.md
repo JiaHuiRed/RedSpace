@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.2.2/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.2.3/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -10,7 +10,7 @@
 
 RedSpace is an AI workspace for project work, with one backend and one configuration shared by the terminal and the desktop app. It does not lock you to a model vendor: connect your own API or run a local model.
 
-- **Code**: Ask the AI to read code, edit files, and run tests in your project. You decide which actions need approval; skills load on demand, and large tasks can go to subagents or run in the background. The desktop workbench shows the file tree, the current session's changes, and what is occupying the context.
+- **Code**: Ask the AI to read code, edit files, and run tests in your project. You decide which actions need approval; skills load on demand, and large tasks can go to subagents or run in the background. It can search workspace sources, symbol definitions, and references directly without building an index first. The desktop workbench shows the file tree, the current session's changes, and what is occupying the context.
 - **Chat**: Talk with a companion backed by a fixed Soul. Identity, tone, and forms of address live in the Soul file; long-term memories are kept per companion and stay out of Code's project memory.
 
 ## 🚀 Install
