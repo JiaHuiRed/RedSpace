@@ -499,3 +499,81 @@ it.instance(
     },
   },
 )
+
+it.instance(
+  "finds English source from Chinese terms within the requested scope without another search",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const asks: string[] = []
+      const request = {
+        ...ctx,
+        ask: (input: { permission: string }) =>
+          Effect.sync(() => {
+            asks.push(input.permission)
+          }),
+      }
+      const found = yield* tool.execute({ query: "请求超时的中间件", scope: "src" }, request)
+      expect(found.output.replaceAll("\\", "/")).toContain("src/middleware/timeout.go")
+      expect(found.output).toContain("func Timeout(")
+      expect(found.output).not.toContain("trap")
+      expect(asks.filter((k) => k === "grep")).toHaveLength(1)
+      expect(asks).toContain("read")
+    }),
+  {
+    files: {
+      "src/middleware/timeout.go": "package middleware\nfunc Timeout() {}\n",
+      "src/debug.go": "package debug\nfunc debug() { log(request) }\n",
+      "elsewhere.go": "package trap\nfunc Timeout() {}\n",
+    },
+  },
+)
+
+it.instance(
+  "a capped scan can find separate rare terms without guessing a compound spelling",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const searches: string[] = []
+      const result = yield* tool.execute(
+        { query: "cache request dispatch", scope: "web" },
+        {
+          ...ctx,
+          ask(input) {
+            if (input.permission === "grep") searches.push(input.patterns[0])
+            return Effect.void
+          },
+        },
+      )
+      expect(searches).toHaveLength(2)
+      expect(searches[1]).toContain("dispatch")
+      const requests: string[] = []
+      const denied = yield* Effect.exit(
+        tool.execute(
+          { query: "cache request dispatch", scope: "web" },
+          {
+            ...ctx,
+            ask(input) {
+              requests.push(input.permission)
+              return requests.length > 1 ? Effect.die(new Error("refine denied")) : Effect.void
+            },
+          },
+        ),
+      )
+      expect(Exit.isFailure(denied)).toBe(true)
+      expect(requests).toEqual(["grep", "grep"])
+      expect(result.output).toContain("function dispatch()")
+      expect(result.output).not.toContain("escaped")
+      expect(result.metadata.truncated).toBe(true)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+    }),
+  {
+    files: {
+      "web/actions.ts":
+        "const cache = 1\n".repeat(3100) +
+        "logRequest()\n".repeat(24) +
+        "export function dispatch() { return request() }\n",
+      "outside.ts": "export function dispatch() { return escaped() }\n",
+    },
+  },
+)

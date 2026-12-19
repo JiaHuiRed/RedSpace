@@ -4,7 +4,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
 import { excludes, Scope, workspace } from "./rci-workspace"
-import { concepts, contextAfter, contextBefore, rank, terms } from "./rci-context"
+import { concepts, contextAfter, contextBefore, escapeTerm, rank, refine, terms } from "./rci-context"
 import { outline } from "./rci-outline"
 import { symbols, type OutlineItem } from "./rci-symbol"
 import { importHints } from "./rci-imports"
@@ -141,8 +141,7 @@ const sources = Effect.fnUntraced(function* (
   let partial = false
   const hits: { file: string; line: number; text: string }[] = []
   if (!file) {
-    const escape = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const literals = words.map(escape)
+    const literals = words.map(escapeTerm)
     const pattern = exact
       ? literals.join("|")
       : literals
@@ -152,7 +151,12 @@ const sources = Effect.fnUntraced(function* (
             return `(?i:${w})`
           })
           .join("|")
-    const lookup = Effect.fnUntraced(function* (pattern: string, maxMatches: number, totalBytes: number) {
+    const lookup = Effect.fnUntraced(function* (
+      pattern: string,
+      maxMatches: number,
+      totalBytes: number,
+      limit?: number,
+    ) {
       yield* ctx.ask({
         permission: "grep",
         patterns: [pattern],
@@ -166,6 +170,7 @@ const sources = Effect.fnUntraced(function* (
         file: area.paths,
         signal: ctx.abort,
         maxMatches,
+        limit,
         budget: { recordBytes: 128 * 1024, totalBytes },
       })
     })
@@ -173,17 +178,21 @@ const sources = Effect.fnUntraced(function* (
     partial = !!(found.partial || found.capped || found.oversized || found.byteLimit)
     const batches = [found]
     if (!exact && (found.capped || found.byteLimit)) {
-      // A bounded second query can recover a precise anchor beyond the broad scan's cutoff.
-      const ids = literals.filter((_, i) => /[_$]|[a-z][A-Z]/.test(words[i]))
-      const pairs = literals
-        .slice(1)
-        .flatMap((w, i) => (/^[a-zA-Z0-9]+$/.test(words[i] + words[i + 1]) ? [literals[i] + "_?" + w] : []))
-      const focused = ids.length
-        ? ids.join("|")
-        : pairs.length
-          ? "(?i:" + pairs.join("|") + ")"
-          : literals.map((w) => "\\b" + w + "\\b").join("|")
-      if (focused !== pattern) batches.unshift(yield* lookup(focused, 500, 1024 * 1024))
+      // Reserve space for later files in the same authorized scope. Coverage
+      // already carries the partial marker from the first, capped search.
+      const focused = refine(
+        words,
+        found.items.map((item) => item.lines.text),
+      )
+      if (focused !== pattern) {
+        // In a small set of files, a per-file cap can hide late overloads
+        // while leaving most of the match budget unused.
+        const files = new Set(found.items.map((item) => item.path.text))
+        const budget = 500
+        const perFile = 6
+        const limit = files.size * perFile >= budget ? perFile : undefined
+        batches.unshift(yield* lookup(focused, budget, 1024 * 1024, limit))
+      }
     }
     const seen = new Set<string>()
     for (const batch of batches)
@@ -230,8 +239,8 @@ const sources = Effect.fnUntraced(function* (
 
 // A task can describe the body without spelling the function name. Look only in
 // already authorized source, and only offer a declaration supported by several terms.
-function containingTask(items: OutlineItem[], lines: string[], terms: string[]) {
-  let highest = Math.max(3, Math.ceil(terms.length * 0.6))
+function containingTask(items: OutlineItem[], lines: string[], terms: string[], minimum: number) {
+  let highest = minimum
   let best: OutlineItem | undefined
   for (const item of items.slice(0, 256)) {
     if (!/^(?:function|method|constructor)$/.test(item.kind) || item.line >= item.end) continue
@@ -330,15 +339,21 @@ export const CodeContextTool = Tool.define(
           const best = selected[0]
           const keywords = words.map((word) => word.toLowerCase()).filter((word) => word.length >= 3)
           const inspect = compact && keywords.length >= 3 && !words.some((word) => /[_$]|[a-z][A-Z]/.test(word))
+          const minimum = Math.max(3, Math.ceil(keywords.length * 0.6))
           const candidates: Window[] = []
           for (const hit of selected.slice(0, inspect ? Math.min(3, seenFiles.size) : 1)) {
             if (maxBytes < 2048 || (!inspect && hit.line <= contextBefore + 1)) break
             ctx.abort.throwIfAborted()
             const src = data.loaded.get(hit.file)!
             if (src.length > 128 * 1024) continue
+            if (hit !== best) {
+              // Avoid parsing a secondary file when even the whole file lacks enough terms.
+              const text = src.toLowerCase()
+              if (keywords.filter((word) => text.includes(word)).length < minimum) continue
+            }
             const items = yield* Effect.promise(() => symbols(hit.file, src))
             if (inspect) {
-              const task = containingTask(items, lines.get(hit.file)!, keywords)
+              const task = containingTask(items, lines.get(hit.file)!, keywords, minimum)
               if (task && !selected.some((w) => w.file === hit.file && w.start <= task.line && task.line <= w.end))
                 candidates.push({ file: hit.file, line: task.line, start: task.line, end: task.line })
             }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { rank, terms } from "../../src/tool/rci-context"
+import { concepts, rank, terms } from "../../src/tool/rci-context"
 
 describe("RCI context terms", () => {
   test("extracts Chinese words, English keywords and literal identifiers", () => {
@@ -117,5 +117,49 @@ test("task keywords favor segmented names, including acronyms and nested generic
       { file: "z.rs", line: 1, text },
     ]
     expect(rank(terms(query), rows)[0].file).toBe("z.rs")
+  }
+})
+
+test("uses a few Chinese search hints without displacing technical names or broadening explicit symbols", () => {
+  const expand = (q: string) => concepts(q, terms(q))
+  const plain = expand("缓存的历史消息")
+  expect(plain).toContain("历史")
+  expect(plain).toContain("cache")
+  expect(plain).toContain("history")
+  expect(plain).not.toContain("message")
+  expect(expand("字符串转义")).toContain("string")
+  expect(expand("字符串转义")).not.toContain("char")
+  expect(expand("LSP 诊断去重")).toContain("diagnostic")
+  for (const id of ["readFrame", "QueryResult", "parse_path", "Mount"]) {
+    const query = id + " 解析响应路径"
+    expect(expand(query)).toEqual(terms(query))
+  }
+  expect(expand("缓存、消息、队列、工具、参数、查询、诊断、序列化、重试、文件、路径、时间")).toHaveLength(12)
+})
+
+test("ranks multiple relevant path components ahead of unrelated source ties", () => {
+  const rows = [
+    { file: "src/a.ts", line: 1, text: "export const preview = partial(output)" },
+    { file: "src/checkout/output.ts", line: 2, text: "export const preview = partial(output)" },
+    { file: "src/shell/output.ts", line: 3, text: "export const preview = partial(output)" },
+  ]
+  expect(rank(terms("shell partial output preview"), rows)[0]).toBe(rows[2])
+  const route = { file: "src/router.ts", line: 4, text: "export function dispatch() {}" }
+  const query = "路由 dispatch"
+  const found = rank(concepts(query, terms(query)), [{ ...route, file: "src/alerts.ts" }, route])
+  expect(found[0]).toBe(route)
+})
+
+test("prefers an exact exported declaration over a local capture of the same name", () => {
+  const local = { file: "a.ts", line: 1, text: "const capture = snapshot()" }
+  const global = { file: "b.ts", line: 1, text: "export function capture(context) {" }
+  expect(rank(["capture"], [local, global])[0]).toEqual(global)
+})
+
+test("a matching compound identifier favors its module across path styles", () => {
+  for (const id of ["refreshCache", "refresh_cache"]) {
+    const common = { file: "a.ts", line: 1, text: `${id}()` }
+    const owner = { file: "src\\data\\refresh-cache.ts", line: 1, text: common.text }
+    expect(rank([id, "key"], [common, owner])[0]).toBe(owner)
   }
 })

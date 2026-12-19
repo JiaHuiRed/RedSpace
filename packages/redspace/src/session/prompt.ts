@@ -2532,7 +2532,7 @@ export const layer = Layer.effect(
               [
                 "Workspace search:",
                 visible.code_symbol && "Known definition → code_symbol (lines for an exact excerpt, 0 for signature), file for outline.",
-                visible.code_context && "Unknown entry → code_context with keywords.",
+                visible.code_context && "Unknown entry → code_context with likely source terms (translate if needed).",
                 visible.code_refs && "Usage → code_refs. Verify text candidates.",
                 "Prefer live source tools including for GDScript over shell search. Use read for missing lines or before editing, fff/grep for literals, IndexGraph for UI traces. Partial results cannot prove absence.",
               ].filter(Boolean).join(" "),
