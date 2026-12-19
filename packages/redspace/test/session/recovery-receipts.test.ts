@@ -31,6 +31,53 @@ const resume = (run: Recovery.Run) => {
   return Recovery.decide(run.session_id, { version: run.version, action: "resume" }, () => true)
 }
 
+it.instance("unclaimed queue and steer input do not hide recovery, but delivered input supersedes it", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const run = yield* begin
+    const sessionID = run.session_id
+    Recovery.release(run)
+    for (const delivery of ["queued", "pending_steer", "delivered"] as const) {
+      yield* sessions.appendMessage({
+        id: MessageID.ascending(),
+        sessionID,
+        role: "user",
+        agent: "build",
+        model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+        time: { created: Date.now() + 1 },
+        delivery,
+      })
+      expect(Recovery.view(sessionID)?.version).toBe(delivery === "delivered" ? undefined : run.version)
+    }
+    expect((yield* Effect.promise(() => resume(run))).result).toBe("stale")
+  }),
+)
+
+it.instance("recovery follows the claimed queue edge even when its creation time predates its predecessor", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const run = yield* begin
+    const sessionID = run.session_id
+    const user = yield* sessions.appendMessage({
+      id: MessageID.ascending(),
+      sessionID,
+      role: "user",
+      agent: "build",
+      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test") },
+      time: { created: 1 },
+      delivery: "queued",
+    })
+    expect((yield* sessions.claimQueuedMessage(sessionID))?.id).toBe(user.id)
+    const next = Recovery.start(yield* sessions.get(sessionID), user.id, run)!
+    yield* sessions.releaseQueuedMessage({ sessionID, messageID: user.id })
+    const resumed = yield* Effect.promise(() => resume(next))
+    expect(resumed.result).toBe("resuming")
+    if (resumed.result !== "resuming") return
+    yield* sessions.cancelQueuedMessage({ sessionID, messageID: user.id })
+    expect(Recovery.resumeTarget(resumed.run)).toBeUndefined()
+  }),
+)
+
 it.instance("the last write inside the lock wins over callback order; replay compares pre- and post-format bytes", () =>
   Effect.gen(function* () {
     const run = yield* begin

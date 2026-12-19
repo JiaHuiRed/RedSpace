@@ -77,21 +77,28 @@ function current(db: Db, row: Row) {
     s.companion_id
   )
     return false
-  const leaf = db
+  // Pending input has no position in the selected chain until it is claimed.
+  // A claimed queue item can itself be the checkpoint before the first reply.
+  const attached = and(
+    eq(MessageTable.session_id, row.session_id),
+    sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
+    sql`(IFNULL(json_extract(${MessageTable.data}, '$.delivery'), '') NOT IN ('queued', 'pending_steer')
+      OR json_extract(${MessageTable.data}, '$.parentID') IS NOT NULL OR ${MessageTable.id} = ${row.user_id})`,
+  )
+  const latest = db
     .select()
     .from(MessageTable)
-    .where(
-      and(
-        eq(MessageTable.session_id, row.session_id),
-        sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`,
-      ),
-    )
+    .where(attached)
     .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
     .limit(1)
     .get()
+  // A queue item may have been created before the reply it was linked after.
+  const leaf = latest?.data.selectedChildID === row.leaf_id
+    ? db.select().from(MessageTable).where(and(attached, eq(MessageTable.id, row.leaf_id))).get()
+    : latest
   if (!leaf || leaf.id !== row.leaf_id || leaf.data.selectedChildID) return false
   if (leaf.data.role === "user") return leaf.id === row.user_id
-  if (leaf.data.parentID !== row.user_id || leaf.data.error) return false
+  if (leaf.data.parentID !== row.user_id || leaf.data.error || !turnUser(db, row)) return false
   if (leaf.data.finish && leaf.data.finish !== "tool-calls") {
     return !!db
       .select({ id: PartTable.id })
