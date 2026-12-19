@@ -1,35 +1,25 @@
 import { expect, test, type Page } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import { fixture, pageMessages } from "./session-timeline.fixture"
-import { trackPageErrors, expectNoSmokeErrors } from "../utils/errors"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { trackPageErrors } from "../utils/errors"
+import { json, mockRedCodeServer } from "../utils/mock-server"
 
-// V1 已退役：本文件的 helper 走 `/v1`、`home-project-row`、`#session-chat-panel` 与
-// `data-timeline-part-id`，都是已删除的 V1 入口与属性。待按 V2 选择器重写后，
-// 再删掉这行跳过。
-test.skip(true, "V1 已退役，待按 V2 入口与选择器重写")
+const reader = 'main [data-component="session-reader"]'
+const viewport = `${reader} [data-slot="viewport"]`
+const sessionRoute = (id: string) => `#code/${fixture.project.id}/${id}`
 
-const forbiddenText = ["Load details", "Show earlier steps"]
-
-type SmokeState = {
-  ids: string[]
-  visibleIds: string[]
-  messageIds: string[]
-  visibleMessageIds: string[]
-  visibleDeliverables: boolean
-  topVisibleId?: string
-  signature: string
-  scrollTop: number
-  scrollHeight: number
-  clientHeight: number
-  errorToasts: string[]
-  forbiddenText: string[]
+async function openSource(page: Page) {
+  await page.goto(`/v2.html${sessionRoute(fixture.sourceID)}`)
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.sourceTitle)
+  await expect(page.locator(`${viewport} [data-role="user"]`).last()).toBeVisible()
 }
 
-type SmokeWindow = Window & {
-  __timelineSmokeState?: () => SmokeState
-  __timelineSmokeErrorToasts?: string[]
-  __timelineSmokeForbiddenText?: string[]
+async function switchTarget(page: Page) {
+  await page.evaluate((hash) => {
+    location.hash = hash
+  }, sessionRoute(fixture.targetID))
+  await expect(page.locator("main h1")).toHaveText(fixture.expected.targetTitle)
+  const last = fixture.messages[fixture.targetID]!.at(-1)!
+  await expect(page.locator(`${viewport} [data-row-id="${last.info.id}"]`)).toBeInViewport()
 }
 
 test.describe("smoke: session timeline", () => {
@@ -37,57 +27,149 @@ test.describe("smoke: session timeline", () => {
 
   test("renders seeded timeline in order while paging through history", async ({ page }) => {
     const errors = trackPageErrors(page)
+    const pages: { before?: string; count: number }[] = []
+    const rows = fixture.messages[fixture.targetID]!
     await mockRedCodeServer(page, {
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
-      pageMessages,
+      ...fixture,
+      pageMessages: (id, limit, before) => {
+        const data = pageMessages(id, limit, before)
+        if (id !== fixture.targetID) return data
+        pages.push({ before, count: data.items.length })
+        // V2 推理折叠项没有 data-part-id，用可见的 Markdown 标题区分每一条。
+        return {
+          ...data,
+          items: data.items.map((item) => ({
+            ...item,
+            parts: item.parts.map((part) =>
+              part.type === "reasoning" ? { ...part, text: `**${part.id}**\n${part.text}` } : part,
+            ),
+          })),
+        }
+      },
     })
-    await configureSmokePage(page, fixture.directory)
-
-    await selectHomeProject(page, fixture.project.name)
-    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
-    await expectSessionReady(page)
-    await navigateToSession(page, fixture.directory, fixture.targetID, fixture.expected.targetTitle)
-    const expectedPartIDs = fixture.expected.targetPartIDs
-    const expectedMessageIDs = fixture.expected.targetMessageIDs
-    await expectSessionTimelineReady(page, expectedPartIDs, expectedMessageIDs, errors)
-    await expectCanScrollToStart(page, expectedPartIDs, expectedMessageIDs, errors)
+    await openSource(page)
+    await switchTarget(page)
+    const scroller = page.locator(viewport)
+    const older = scroller.locator('[data-slot="older"]')
+    const seenParts = new Set<string>()
+    const seenRows = new Set<string>()
+    const expected = rows.map((item) => ({
+      id: item.info.id,
+      parts: item.parts.map((part) => part.id).sort(),
+    }))
+    // 每次移动不足一屏，保留相邻样本的重叠区；在页面里采样，减少长列表的跨进程往返。
+    for (let pageIndex = 0; pageIndex < 3; pageIndex++) {
+      const windows = await scroller.evaluate(async (node) => {
+        if (!(node instanceof HTMLElement)) throw new Error("Missing session viewport")
+        const samples = []
+        for (let step = 0; step < 180; step++) {
+          await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+          const rect = node.getBoundingClientRect()
+          const mounted = [...node.querySelectorAll<HTMLElement>('[data-slot="row"]')]
+          const visible = (element: HTMLElement) => {
+            const box = element.getBoundingClientRect()
+            return box.bottom > rect.top && box.top < rect.bottom
+          }
+          // 一次生成多个文件时，交付面板本身就能占满整个视口。
+          const deliveries = [...node.querySelectorAll<HTMLElement>('[data-component="turn-deliverables"]')]
+          if (!mounted.some(visible) && !deliveries.some(visible))
+            throw new Error(`Empty timeline at ${node.scrollTop}`)
+          const forbidden = node.innerText.match(/Load details|Show earlier steps/)
+          if (forbidden) throw new Error(`Unexpected placeholder: ${forbidden[0]}`)
+          samples.push(
+            mounted.map((row) => ({
+              id: row.dataset.rowId!,
+              parts: [...row.querySelectorAll<HTMLElement>('[data-part-id], [data-slot="reasoning-preview"]')].map(
+                (part) => part.dataset.partId ?? part.textContent!,
+              ),
+            })),
+          )
+          if (node.scrollTop <= 1) return samples
+          node.scrollBy({ top: -Math.ceil(node.clientHeight * 0.8), behavior: "instant" })
+        }
+        throw new Error(`Could not reach the top of the timeline at ${node.scrollTop}`)
+      })
+      for (const sample of windows) {
+        const start = expected.findIndex(({ id }) => id === sample[0]!.id)
+        expect(start).toBeGreaterThanOrEqual(0)
+        expect(sample).toEqual(expected.slice(start, start + sample.length))
+        for (const row of sample) {
+          seenRows.add(row.id)
+          for (const id of row.parts) seenParts.add(id)
+        }
+      }
+      if (!(await older.count())) break
+      const count = pages.length
+      const id = windows.at(-1)![0]!.id
+      const anchor = scroller.locator(`[data-row-id="${id}"]`)
+      await expect(anchor).toBeInViewport()
+      await older.click()
+      await expect.poll(() => pages.length).toBe(count + 1)
+      await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(1)
+      await expect(anchor).toBeInViewport()
+    }
+    expect(pages).toEqual([
+      { before: undefined, count: 40 },
+      { before: rows.at(-40)!.info.id, count: 80 },
+      { before: rows.at(-120)!.info.id, count: 24 },
+    ])
+    await expect(older).toHaveCount(0)
+    expect(await scroller.evaluate((node) => node.scrollTop)).toBeLessThanOrEqual(1)
+    await expect(scroller.locator('[data-slot="row"]').first()).toHaveAttribute("data-row-id", rows[0]!.info.id)
+    expect([...seenRows].sort()).toEqual(rows.map((row) => row.info.id).sort())
+    expect(seenParts.size).toBe(331)
+    expect([...seenParts].sort()).toEqual([...fixture.expected.targetPartIDs].sort())
+    await expect(page.locator('[data-component="toast"][data-variant="error"]')).toHaveCount(0)
+    expect(errors).toEqual([])
   })
 
   test("cached messages remain readable while version navigation loads on return", async ({ page }) => {
-    await mockRedCodeServer(page, {
-      sessions: fixture.sessions,
-      provider: fixture.provider,
-      directory: fixture.directory,
-      project: fixture.project,
-      pageMessages,
-    })
-    await configureSmokePage(page, fixture.directory)
-    await selectHomeProject(page, fixture.project.name)
-    const card = page.locator('[data-component="home-kanban"]').getByText(fixture.expected.sourceTitle, { exact: true })
-    const row = page.locator('[data-timeline-row="UserMessage"]').last()
-    await card.click()
-    await expect(row).toBeVisible()
-    await page.locator('a[data-mode="code"]').click()
-    await expect(card).toBeVisible()
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    await openSource(page)
+    const user = fixture.messages[fixture.sourceID]!.at(-2)!
+    const row = page.locator(`${viewport} [data-row-id="${user.info.id}"]`)
+    await expect(row).toContainText(user.parts[0]!.text!)
+    await switchTarget(page)
 
-    const versions = new RegExp("/session/" + fixture.sourceID + "/message-versions(?:\\?|$)")
+    // 同时暂停消息刷新和版本读取，避免网络回包比缓存更早到达而误判。
+    const messages = `/session/${fixture.sourceID}/message`
+    const versions = `${messages}-versions`
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
-    await page.route(versions, async (route) => {
-      await gate
-      await route.fulfill({ json: [], headers: { "access-control-allow-origin": "*" } })
-    })
+    await page.route(
+      (url) => url.pathname === messages || url.pathname === versions,
+      async (route) => {
+        await gate
+        if (new URL(route.request().url()).pathname === messages) return route.fallback()
+        return json(route, [
+          {
+            current: user.info.id,
+            versions: [
+              { messageID: "msg_earlier", timeCreated: 1 },
+              { messageID: user.info.id, timeCreated: 2 },
+            ],
+          },
+        ])
+      },
+    )
     try {
-      await Promise.all([page.waitForRequest(versions), card.click()])
-      await expect(row).toBeVisible()
-      await expect(page.locator('a[data-mode="code"]')).toBeVisible()
-      await expect(page.locator("[data-splash-surface]")).toBeHidden()
+      await Promise.all([
+        page.waitForRequest((request) => new URL(request.url()).pathname === messages),
+        page.waitForRequest((request) => new URL(request.url()).pathname === versions),
+        page
+          .locator(`a[href="${sessionRoute(fixture.sourceID)}"]`)
+          .filter({ hasText: fixture.expected.sourceTitle })
+          .first()
+          .click(),
+      ])
+      await expect(row).toBeInViewport()
+      await expect(row).toContainText(user.parts[0]!.text!)
+      await expect(row.locator('[data-slot="versions"]')).toHaveCount(0)
+      await expect(page.locator(`${reader} textarea[data-slot="draft"]`)).toBeVisible()
     } finally {
       release()
     }
+    await expect(row.locator('[data-action="version-prev"]')).toBeEnabled()
   })
 
   test("requests visible tool thumbnails and opens originals on click", async ({ page }) => {
@@ -135,25 +217,62 @@ test.describe("smoke: session timeline", () => {
       requests.push(new URL(route.request().url()).searchParams.get("variant"))
       await route.fulfill({ body: png, contentType: "image/png", headers: { "access-control-allow-origin": "*" } })
     })
-    await configureSmokePage(page, fixture.directory)
-    await selectHomeProject(page, fixture.project.name)
-    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
-    const group = page.locator(`[data-timeline-part-ids="${partID}"] [data-component="context-tool-group-trigger"]`)
-    await expect(group).toBeVisible()
+    await openSource(page)
+    const tool = page.locator(`${viewport} [data-slot="tool"][data-part-id="${partID}"]`)
+    await tool.locator("button[aria-expanded]").click()
+    const file = tool.locator('[data-slot="file"]').filter({ hasText: filename })
+    await expect(file).toBeVisible()
     expect(requests).toEqual([])
-    await group.click()
-    const thumbnail = page.getByRole("button", { name: filename })
-    await thumbnail.scrollIntoViewIfNeeded()
-    await expect(thumbnail.locator("img")).toHaveAttribute("src", /^blob:/)
-    await expect(thumbnail.locator("img")).toHaveJSProperty("naturalWidth", 1)
+    await file.locator('[data-action="preview-attachment"]').click()
+    const image = file.getByRole("img", { name: filename })
+    await expect(image).toHaveAttribute("src", /^blob:/)
+    await expect(image).toHaveJSProperty("naturalWidth", 1)
+    const thumbnail = await image.getAttribute("src")
     expect(requests).toEqual(["thumbnail"])
-    await thumbnail.click()
-    await expect(page.locator('[data-slot="image-preview-image"]')).toHaveAttribute("src", /^blob:/)
-    await expect(page.locator('[data-slot="image-preview-image"]')).toHaveJSProperty("naturalWidth", 1)
+    await file.locator('[data-action="original-attachment"]').click()
+    await expect(image).not.toHaveAttribute("src", thumbnail!)
+    await expect(image).toHaveAttribute("src", /^blob:/)
+    await expect(image).toHaveJSProperty("naturalWidth", 1)
     expect(requests).toEqual(["thumbnail", null])
   })
 
+  test("removing a document reference preserves the draft and an empty mention picker lets Enter send it", async ({
+    page,
+  }) => {
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    const path = `/session/${fixture.sourceID}/prompt_async`
+    await page.route(
+      (url) => url.pathname === path,
+      (route) => json(route, {}),
+    )
+    await page.route(
+      (url) => url.pathname === "/find/file",
+      (route) => {
+        const query = new URL(route.request().url()).searchParams.get("query")
+        return json(route, query === "plan" ? ["docs/plan.md"] : [])
+      },
+    )
+    await openSource(page)
+    const editor = page.locator(`${reader} textarea[data-slot="draft"]`)
+    await editor.fill("@plan")
+    await page.locator('[data-item-id="docs/plan.md"]').click()
+    await editor.fill("Keep my draft")
+    const reference = page.locator('[data-slot="attachment"]').filter({ hasText: "plan.md" })
+    await reference.locator('[data-action="remove-attachment"]').press("Enter")
+    await expect(reference).toHaveCount(0)
+    await expect(editor).toHaveValue("Keep my draft")
+    await editor.press("End")
+    await page.keyboard.insertText(" @missing-reference-for-smoke")
+    await expect(page.locator('[data-slot="composer-completion-empty"]')).toHaveText("No matching files.")
+    const sent = page.waitForRequest((r) => new URL(r.url()).pathname === path && r.method() === "POST")
+    await editor.press("Enter")
+    const { parts } = (await sent).postDataJSON()
+    expect(parts).toHaveLength(1)
+    expect(parts[0]).toMatchObject({ type: "text", text: "Keep my draft @missing-reference-for-smoke" })
+  })
+
   test("removing a quote keeps the draft and an empty mention picker does not swallow Enter", async ({ page }) => {
+    test.skip(true, "V2 主输入框没有整条消息引用芯片和移除后焦点回送；上方另测可移除的文档引用和空 @ 列表。")
     await mockRedCodeServer(page, {
       sessions: fixture.sessions,
       provider: fixture.provider,
@@ -165,10 +284,7 @@ test.describe("smoke: session timeline", () => {
     const headers = { "access-control-allow-origin": "*" }
     await page.route(promptURL, (route) => route.fulfill({ status: 204, headers }))
     await page.route(/\/find\/file(\?|$)/, (route) => route.fulfill({ json: [], headers }))
-    await configureSmokePage(page, fixture.directory)
-    await selectHomeProject(page, fixture.project.name)
-    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
-    await expectSessionReady(page)
+    await openSource(page)
 
     const editor = page.locator('[data-component="prompt-input"]')
     await editor.fill("Keep my draft")
@@ -195,6 +311,7 @@ test.describe("smoke: session timeline", () => {
   })
 
   test("a selection spanning two messages is not sent as a whole-message quote", async ({ page }) => {
+    test.skip(true, "V2 主时间线没有跨消息选区引用入口或来源标记；侧聊的引用仅取该侧聊回复的纯文本。")
     await mockRedCodeServer(page, {
       sessions: fixture.sessions,
       provider: fixture.provider,
@@ -203,27 +320,29 @@ test.describe("smoke: session timeline", () => {
       pageMessages,
     })
     const promptURL = new RegExp("/session/" + fixture.sourceID + "/prompt_async$")
-    await page.route(promptURL, (route) => route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } }))
-    await configureSmokePage(page, fixture.directory)
-    await selectHomeProject(page, fixture.project.name)
-    await navigateToSession(page, fixture.directory, fixture.sourceID, fixture.expected.sourceTitle)
-    await expectSessionReady(page)
+    await page.route(promptURL, (route) =>
+      route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } }),
+    )
+    await openSource(page)
 
     const user = '[data-slot="user-message-text"]'
     const assistant = '[data-slot="text-part-body"] p'
     await expect(page.locator(user).last()).toBeVisible()
     await expect(page.locator(assistant).last()).toBeVisible()
-    const selected = await page.evaluate(({ user, assistant }) => {
-      const start = [...document.querySelectorAll(user)].at(-1)!
-      const end = [...document.querySelectorAll(assistant)].at(-1)!
-      const range = new Range()
-      range.setStart(start, 0)
-      range.setEnd(end, end.childNodes.length)
-      window.getSelection()!.removeAllRanges()
-      window.getSelection()!.addRange(range)
-      end.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }))
-      return { user: start.textContent?.trim(), assistant: end.textContent?.trim() }
-    }, { user, assistant })
+    const selected = await page.evaluate(
+      ({ user, assistant }) => {
+        const start = [...document.querySelectorAll(user)].at(-1)!
+        const end = [...document.querySelectorAll(assistant)].at(-1)!
+        const range = new Range()
+        range.setStart(start, 0)
+        range.setEnd(end, end.childNodes.length)
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(range)
+        end.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }))
+        return { user: start.textContent?.trim(), assistant: end.textContent?.trim() }
+      },
+      { user, assistant },
+    )
     await page.locator('[data-action="quote-selection"]').click()
     const editor = page.locator('[data-component="prompt-input"]')
     await expect(editor.locator('[data-type="quote"]')).toBeVisible()
@@ -238,401 +357,3 @@ test.describe("smoke: session timeline", () => {
     expect(text).toContain(selected.assistant)
   })
 })
-
-async function configureSmokePage(page: Page, directory: string) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "settings.v3",
-      JSON.stringify({
-        general: {
-          editToolPartsExpanded: true,
-          shellToolPartsExpanded: true,
-          showReasoningSummaries: true,
-          showSessionProgressBar: true,
-        },
-      }),
-    )
-  })
-
-  await page.addInitScript((directory) => {
-    localStorage.setItem(
-      "RedCode.global.dat:server",
-      JSON.stringify({
-        projects: {
-          local: [{ worktree: directory, expanded: true }],
-        },
-        lastProject: {
-          local: directory,
-        },
-      }),
-    )
-  }, directory)
-
-  await page.addInitScript(() => {
-    const smoke = window as SmokeWindow
-    smoke.__timelineSmokeErrorToasts = []
-    smoke.__timelineSmokeForbiddenText = []
-    const partSelector = "[data-timeline-part-id], [data-timeline-part-ids]"
-    const idsOf = (el: HTMLElement) =>
-      [el.dataset.timelinePartId, ...(el.dataset.timelinePartIds?.split(",") ?? [])].filter((id): id is string => !!id)
-
-    smoke.__timelineSmokeState = () => {
-      const scroller = [...document.querySelectorAll<HTMLElement>(".scroll-view__viewport")].find((el) =>
-        el.querySelector("[data-timeline-row], [data-session-title]"),
-      )
-      if (!scroller) {
-        return {
-          ids: [],
-          visibleIds: [],
-          messageIds: [],
-          visibleMessageIds: [],
-          visibleDeliverables: false,
-          topVisibleId: undefined,
-          signature: "",
-          scrollTop: 0,
-          scrollHeight: 0,
-          clientHeight: 0,
-          errorToasts: smoke.__timelineSmokeErrorToasts ?? [],
-          forbiddenText: smoke.__timelineSmokeForbiddenText ?? [],
-        }
-      }
-
-      const ids: string[] = []
-      const visibleIds: string[] = []
-      const scrollerRect = scroller.getBoundingClientRect()
-      let topVisibleId: string | undefined
-      for (const el of scroller.querySelectorAll<HTMLElement>(partSelector)) {
-        const next = idsOf(el)
-        ids.push(...next)
-
-        const rect = el.getBoundingClientRect()
-        if (rect.bottom >= scrollerRect.top && rect.top <= scrollerRect.bottom) {
-          if (!topVisibleId) topVisibleId = next[0]
-          visibleIds.push(...next)
-        }
-      }
-
-      const messageIds: string[] = []
-      const visibleMessageIds: string[] = []
-      const visibleDeliverables = [...scroller.querySelectorAll<HTMLElement>('[data-component="turn-deliverables"]')].some(
-        (el) => {
-          const rect = el.getBoundingClientRect()
-          return rect.bottom >= scrollerRect.top && rect.top <= scrollerRect.bottom
-        },
-      )
-      const rows = [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].map((el) => {
-        const rect = el.getBoundingClientRect()
-        const id = el.dataset.messageId
-        if (id) {
-          messageIds.push(id)
-          if (rect.bottom >= scrollerRect.top && rect.top <= scrollerRect.bottom) visibleMessageIds.push(id)
-        }
-        return {
-          id,
-          top: Math.round(rect.top),
-          bottom: Math.round(rect.bottom),
-        }
-      })
-      const signature = JSON.stringify({
-        top: Math.round(scroller.scrollTop),
-        height: Math.round(scroller.scrollHeight),
-        rows,
-        ids,
-      })
-
-      return {
-        ids,
-        visibleIds,
-        messageIds,
-        visibleMessageIds,
-        visibleDeliverables,
-        topVisibleId,
-        signature,
-        scrollTop: Math.round(scroller.scrollTop),
-        scrollHeight: Math.round(scroller.scrollHeight),
-        clientHeight: Math.round(scroller.clientHeight),
-        errorToasts: smoke.__timelineSmokeErrorToasts ?? [],
-        forbiddenText: smoke.__timelineSmokeForbiddenText ?? [],
-      }
-    }
-    let recordFrame: number | undefined
-    const record = () => {
-      for (const toast of document.querySelectorAll<HTMLElement>('[data-component="toast"][data-variant="error"]')) {
-        const text = toast.textContent?.trim()
-        if (text && !smoke.__timelineSmokeErrorToasts!.includes(text)) smoke.__timelineSmokeErrorToasts!.push(text)
-      }
-      const text = document.body?.textContent ?? ""
-      for (const value of ["Load details", "Show earlier steps"]) {
-        if (text.includes(value) && !smoke.__timelineSmokeForbiddenText!.includes(value)) {
-          smoke.__timelineSmokeForbiddenText!.push(value)
-        }
-      }
-    }
-    const start = () => {
-      const root = document.documentElement ?? document.body
-      if (!root) return
-      new MutationObserver(() => {
-        if (recordFrame) return
-        recordFrame = requestAnimationFrame(() => {
-          recordFrame = undefined
-          record()
-        })
-      }).observe(root, { childList: true, subtree: true })
-      record()
-    }
-    if (document.documentElement ?? document.body) start()
-    else document.addEventListener("DOMContentLoaded", start, { once: true })
-  })
-}
-
-async function expectCanScrollToStart(
-  page: Page,
-  expectedPartIDs: string[],
-  expectedMessageIDs: string[],
-  errors: string[],
-) {
-  await pointAtTimeline(page)
-  const seenParts = new Set<string>()
-  const seenMessages = new Set<string>()
-  const samples: TraversalSample[] = []
-  let current = await timelineState(page)
-  let unchangedAtTop = 0
-
-  for (let attempt = 0; attempt < 600; attempt++) {
-    collectSeen(current, seenParts, seenMessages)
-    samples.push(sampleTraversal(current, seenParts.size, seenMessages.size))
-    expectNoSmokeErrors(errors, current.errorToasts, current.forbiddenText)
-    expectOrderedIDs(expectedPartIDs, current.ids, "mounted part")
-    if (current.visibleIds.length) expectOrderedIDs(expectedPartIDs, current.visibleIds, "visible part")
-    else expect(current.visibleDeliverables, "a deliverables panel should occupy the viewport").toBe(true)
-    expectOrderedIDs(expectedMessageIDs, unique(current.messageIds), "mounted message")
-    if (current.visibleMessageIds.length) expectOrderedIDs(expectedMessageIDs, unique(current.visibleMessageIds), "visible message")
-    else expect(current.visibleDeliverables, "a deliverables panel should occupy the viewport").toBe(true)
-
-    if (
-      current.scrollTop <= 1 &&
-      seenParts.size === expectedPartIDs.length &&
-      seenMessages.size === expectedMessageIDs.length
-    ) {
-      expectCompleteScroll(current, expectedPartIDs, expectedMessageIDs, seenParts, seenMessages, samples)
-      return
-    }
-
-    const before = current
-    const changed = await scrollTimelineUp(page, current)
-    current = await timelineState(page)
-    if (!changed && current.signature === before.signature && current.scrollTop <= 1) unchangedAtTop++
-    else unchangedAtTop = 0
-    if (unchangedAtTop >= 2) break
-  }
-
-  collectSeen(current, seenParts, seenMessages)
-  samples.push(sampleTraversal(current, seenParts.size, seenMessages.size))
-  expectCompleteScroll(current, expectedPartIDs, expectedMessageIDs, seenParts, seenMessages, samples)
-}
-
-async function timelineState(page: Page) {
-  return page.evaluate(
-    () =>
-      (window as SmokeWindow).__timelineSmokeState?.() ?? {
-        ids: [],
-        visibleIds: [],
-        messageIds: [],
-        visibleMessageIds: [],
-        visibleDeliverables: false,
-        topVisibleId: undefined,
-        signature: "",
-        scrollTop: 0,
-        scrollHeight: 0,
-        clientHeight: 0,
-        errorToasts: [],
-        forbiddenText: [],
-      },
-  )
-}
-
-function timelineScroller(page: Page) {
-  return page.locator(".scroll-view__viewport", { has: page.locator("[data-timeline-row]") })
-}
-
-async function pointAtTimeline(page: Page) {
-  const box = await timelineScroller(page).boundingBox()
-  if (!box) throw new Error("Timeline scroller is not visible")
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-}
-
-async function scrollTimelineUp(page: Page, before: SmokeState) {
-  return page.evaluate(
-    (prev) =>
-      new Promise<boolean>((resolve) => {
-        const scroller = [...document.querySelectorAll<HTMLElement>(".scroll-view__viewport")].find((el) =>
-          el.querySelector("[data-timeline-row], [data-session-title]"),
-        )
-        if (!scroller) {
-          resolve(false)
-          return
-        }
-
-        scroller.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -1, deltaMode: 0 }))
-        scroller.scrollTop = Math.max(0, scroller.scrollTop - Math.max(80, Math.round(scroller.clientHeight * 0.45)))
-
-        const read = () => (window as SmokeWindow).__timelineSmokeState?.().signature ?? ""
-        let frames = 0
-        let stableFrames = 0
-        let last = ""
-        let changed = false
-        const check = () => {
-          const current = read()
-          if (current !== prev) changed = true
-          if (current === last) stableFrames++
-          else {
-            stableFrames = 0
-            last = current
-          }
-          if (changed && stableFrames >= 2) {
-            resolve(true)
-            return
-          }
-          frames++
-          if (frames >= 30) {
-            resolve(changed)
-            return
-          }
-          requestAnimationFrame(check)
-        }
-        requestAnimationFrame(check)
-      }),
-    before.signature,
-  )
-}
-
-function expectOrderedIDs(expected: string[], actual: string[], label: string) {
-  expect(actual.length, `${label} ids should not be empty`).toBeGreaterThan(0)
-  const actualSet = new Set(actual)
-  expect(actual, `${label} ids`).toEqual(expected.filter((id) => actualSet.has(id)))
-}
-
-function unique(values: string[]) {
-  return values.filter((value, index) => values.indexOf(value) === index)
-}
-
-function collectSeen(state: SmokeState, seenParts: Set<string>, seenMessages: Set<string>) {
-  for (const id of state.ids) seenParts.add(id)
-  for (const id of state.visibleIds) seenParts.add(id)
-  for (const id of state.messageIds) seenMessages.add(id)
-  for (const id of state.visibleMessageIds) seenMessages.add(id)
-}
-
-type TraversalSample = ReturnType<typeof sampleTraversal>
-
-function sampleTraversal(state: SmokeState, seenParts: number, seenMessages: number) {
-  return {
-    seenParts,
-    seenMessages,
-    mounted: state.ids.length,
-    visible: state.visibleIds.length,
-    mountedMessages: unique(state.messageIds).length,
-    visibleMessages: unique(state.visibleMessageIds).length,
-    top: state.scrollTop,
-    height: state.scrollHeight,
-    first: state.ids[0],
-    last: state.ids.at(-1),
-    topVisible: state.topVisibleId,
-    visibleFirst: state.visibleIds[0],
-    visibleLast: state.visibleIds.at(-1),
-  }
-}
-
-function sampleSummary(samples: TraversalSample[]) {
-  return samples
-    .filter((_, index) => index % Math.max(1, Math.floor(samples.length / 8)) === 0 || index === samples.length - 1)
-    .map(
-      (sample, index) =>
-        `${index}: seenParts=${sample.seenParts} seenMessages=${sample.seenMessages} mounted=${sample.mounted}/${sample.mountedMessages} visible=${sample.visible}/${sample.visibleMessages} top=${sample.top}/${sample.height} first=${sample.first} last=${sample.last} topVisible=${sample.topVisible} visible=${sample.visibleFirst}..${sample.visibleLast}`,
-    )
-    .join("\n")
-}
-
-async function waitForTimelineStable(page: Page) {
-  await page.waitForFunction(
-    () =>
-      new Promise<boolean>((resolve) => {
-        requestAnimationFrame(() => {
-          const a = (window as SmokeWindow).__timelineSmokeState?.().signature ?? ""
-          requestAnimationFrame(() => {
-            const b = (window as SmokeWindow).__timelineSmokeState?.().signature ?? ""
-            requestAnimationFrame(() =>
-              resolve(!!a && a === b && b === ((window as SmokeWindow).__timelineSmokeState?.().signature ?? "")),
-            )
-          })
-        })
-      }),
-  )
-}
-
-async function expectSessionTimelineReady(
-  page: Page,
-  expectedPartIDs: string[],
-  expectedMessageIDs: string[],
-  errors: string[],
-) {
-  await waitForTimelineStable(page)
-  for (const text of forbiddenText) await expect(page.getByText(text)).toHaveCount(0)
-  const currentState = await timelineState(page)
-  expectNoSmokeErrors(errors, currentState.errorToasts, currentState.forbiddenText)
-  expectOrderedIDs(expectedPartIDs, currentState.ids, "mounted part")
-  if (currentState.visibleIds.length) expectOrderedIDs(expectedPartIDs, currentState.visibleIds, "visible part")
-  else expect(currentState.visibleDeliverables, "a deliverables panel should occupy the viewport").toBe(true)
-  expectOrderedIDs(expectedMessageIDs, unique(currentState.messageIds), "mounted message")
-  if (currentState.visibleMessageIds.length) expectOrderedIDs(expectedMessageIDs, unique(currentState.visibleMessageIds), "visible message")
-  else expect(currentState.visibleDeliverables, "a deliverables panel should occupy the viewport").toBe(true)
-}
-
-function expectCompleteScroll(
-  state: SmokeState,
-  expectedPartIDs: string[],
-  expectedMessageIDs: string[],
-  seenParts: Set<string>,
-  seenMessages: Set<string>,
-  samples: TraversalSample[],
-) {
-  expect(state.scrollTop, `timeline should reach the start\n${sampleSummary(samples)}`).toBeLessThanOrEqual(1)
-  expect(
-    expectedPartIDs.filter((id) => !seenParts.has(id)),
-    `missing visible timeline parts\n${sampleSummary(samples)}`,
-  ).toEqual([])
-  expect(
-    expectedMessageIDs.filter((id) => !seenMessages.has(id)),
-    `missing visible messages\n${sampleSummary(samples)}`,
-  ).toEqual([])
-  expect(new Set(expectedPartIDs).size).toBe(expectedPartIDs.length)
-  expect(new Set(expectedMessageIDs).size).toBe(expectedMessageIDs.length)
-  expect(expectedPartIDs.length).toBe(331)
-}
-
-async function selectHomeProject(page: Page, projectName: string) {
-  await page.goto("/v1")
-  await page
-    .locator('[data-component="home-project-row"]')
-    .filter({ hasText: new RegExp(projectName, "i") })
-    .click()
-  await expect(page).toHaveURL(/\/v1\/?$/)
-}
-
-async function navigateToSession(page: Page, directory: string, sessionId: string, expectedTitle: string) {
-  await page.goto(`/v1/${base64Encode(directory)}/session/${sessionId}`)
-  await expect(page.locator("#session-chat-panel [data-session-title]")).toHaveCount(0)
-  // 261111 Red 槽位里除「更多选项」外还挂了布局预设的 Focus/Build/Review 三个按钮，
-  // 裸 button 选择器会撞 Playwright 严格模式（resolved to 4 elements），按角色名精确取。
-  await page
-    .locator("#redcode-session-actions")
-    .getByRole("button", { name: "More options", exact: true })
-    .click()
-  await page.getByRole("menuitem", { name: "Rename", exact: true }).click()
-  await expect(page.locator("#redcode-session-actions input")).toHaveValue(expectedTitle)
-  await page.locator("#redcode-session-actions input").press("Escape")
-}
-
-async function expectSessionReady(page: Page) {
-  await expect(page.getByRole("textbox", { name: /Ask anything/i })).toBeVisible()
-}

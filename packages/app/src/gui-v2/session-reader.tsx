@@ -1020,16 +1020,18 @@ export function SessionReader(props: SessionReaderProps) {
       if (generation !== readGeneration || stick) return
       const current = element.scrollTop
       const base = element.getBoundingClientRect().top
-      const node = Array.from(element.querySelectorAll<HTMLElement>('[data-slot="row"]')).find(
-        (row) => row.dataset.rowId === anchor?.id,
-      )
+      // 前插后旧索引可能指向新页。先按 ID 挂回锚行，再量真实位移；
+      // 直接按估算高度滚动会在长消息、交付卡片附近跳过整轮。
+      const top = anchor && rowWindow.top(anchor.id)
+      if (anchor && top !== undefined) rowWindow.refresh(top, element.clientHeight, anchor.id)
+      const node = anchor && findRow(anchor.id)
       if (anchor && node) {
         // 用行在内容坐标里的位移补偿：当前 scrollTop 已包含请求期间的用户滚动，
         // 不能用点击前的视口位置直接夺回滚动。
-        const contentTop = node.getBoundingClientRect().top - base + current
+        const contentTop = node.getBoundingClientRect().top - base + element.scrollTop
         element.scrollTop = current + (contentTop - anchor.contentTop)
-      } else if (oldVirtualTop !== undefined && anchor && rowWindow.top(anchor.id) !== undefined) {
-        element.scrollTop = current + rowWindow.top(anchor.id)! - oldVirtualTop
+      } else if (oldVirtualTop !== undefined && top !== undefined) {
+        element.scrollTop = current + top - oldVirtualTop
       } else if (before) {
         // 锚行被窗口替换时退化为保持“距底距离”；仍以当前滚动位置为基准。
         element.scrollTop = element.scrollHeight - (before.height - current)
