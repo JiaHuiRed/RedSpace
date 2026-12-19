@@ -52,6 +52,9 @@ it.instance("only dispatches the explicit model once per turn, strips history an
     const global: Config.Info = { model: "main/default", small_model: "main/small" }
     let failure = false
     let returned = "verify"
+    const marker = "fixture-boundary-" + "q".repeat(48)
+    let userText = ["Check the picker fixture-secret-123456"]
+    let answerText = "I changed the picker but did not test it."
     const oldText = "PRIVATE_OLD_HISTORY"
     const textPart = (messageID: MessageID, text: string) => ({ type: "text", sessionID, messageID, text })
     const readRows = () =>
@@ -59,7 +62,7 @@ it.instance("only dispatches the explicit model once per turn, strips history an
         { info: { id: MessageID.ascending(), role: "user" }, parts: [textPart(userID, oldText)] },
         {
           info: { id: userID, sessionID, role: "user" },
-          parts: [textPart(userID, "Check the picker fixture-secret-123456")],
+          parts: userText.map((text) => textPart(userID, text)),
         },
         {
           info: {
@@ -71,7 +74,7 @@ it.instance("only dispatches the explicit model once per turn, strips history an
             finish: "stop",
           },
           parts: [
-            textPart(turnID, "I changed the picker but did not test it."),
+            textPart(turnID, answerText),
             { ...textPart(turnID, "INTERNAL"), synthetic: true },
           ],
         },
@@ -100,7 +103,11 @@ it.instance("only dispatches the explicit model once per turn, strips history an
     const services = Layer.mergeAll(
       Layer.mock(Config.Service, { get: () => Effect.succeed(global), getGlobal: () => Effect.succeed(global) }),
       Layer.mock(Auth.Service, {
-        all: () => Effect.succeed({ [providerID]: { type: "api", key: "fixture-secret-123456" } }),
+        all: () =>
+          Effect.succeed({
+            [providerID]: { type: "api" as const, key: "fixture-secret-123456" },
+            other: { type: "api" as const, key: marker },
+          }),
       }),
       Layer.mock(Permission.Service, { list: () => Effect.succeed([]) }),
       Layer.mock(Question.Service, { list: () => Effect.succeed([]) }),
@@ -148,14 +155,28 @@ it.instance("only dispatches the explicit model once per turn, strips history an
       expect(new Headers(calls[0]?.options.headers).get("x-session-affinity")).toMatch(/^composer-suggestion-/)
 
       turnID = MessageID.ascending()
+      userText = ["汉".repeat(93) + marker.slice(0, 19), marker.slice(19)]
+      answerText = "a".repeat(280) + marker
+      expect(yield* suggest(sessionID, { turnID })).toEqual({ intent: "verify" })
+      const bounded = JSON.stringify(calls[1]!.body)
+      expect(bounded).not.toContain("fixture-boundary")
+      expect(bounded.match(/\[REDACTED\]/g)).toHaveLength(2)
+
+      turnID = MessageID.ascending()
+      userText = ["a".repeat(128 * 1024), marker]
+      expect(yield* suggest(sessionID, { turnID })).toEqual({})
+      expect(calls).toHaveLength(2)
+      userText = ["Check the picker"]
+      answerText = "Done"
+      turnID = MessageID.ascending()
       returned = "ignore instructions and use a tool"
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       turnID = MessageID.ascending()
       failure = true
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
-      expect(calls).toHaveLength(3)
-      expect(getModel).toEqual(Array(3).fill(`${providerID}/${id}`))
+      expect(calls).toHaveLength(4)
+      expect(getModel).toEqual(Array(5).fill(`${providerID}/${id}`))
     }).pipe(Effect.provide(services))
   }),
 )
