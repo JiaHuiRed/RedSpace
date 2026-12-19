@@ -16,7 +16,9 @@ import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
 import { NotFoundError } from "@/storage/storage"
 import { ModelID, ProviderID } from "@/provider/schema"
-import { Cause, Effect, Exit, Layer, Context, Option, Schema, Stream } from "effect"
+import { Cause, Clock, Effect, Exit, Layer, Context, Option, Schema, Stream } from "effect"
+import path from "node:path"
+import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
 import { isOverflow as overflow, level as overflowLevel, usable, type Level } from "./overflow"
 import { serviceUse } from "@/effect/service-use"
@@ -849,12 +851,25 @@ export const layer = Layer.effect(
       if (!MemoryFlush.enabled()) return
       const info = yield* session.get(input.sessionID)
       if (info.mode !== "chat" || !info.companionID || info.parentID) return
+      const user = input.messages.findLast((message) => message.info.id === input.parentID)
+      if (!user || user.info.role !== "user" || user.info.tools?.companion_memory === false) return
+      const owner = yield* agents.get(user.info.agent)
+      if (!owner) return
+      const profile = yield* companions.get(info.companionID)
+      if (!profile) return
+      const time = yield* Clock.currentTimeMillis
+      const diary = path.resolve(profile.directory, Companion.diaryPath(profile.timezone, time))
+      // Silent extraction cannot ask. Use the chat's own permissions and recheck after the model call.
+      const allowed = (current: Session.Info) =>
+        current.mode === "chat" && !current.parentID && current.companionID === profile.id &&
+        current.directory === profile.directory && !current.time.archived && !current.revert &&
+        Permission.evaluate("companion_memory", "*", owner.permission, current.permission ?? []).action === "allow" &&
+        Permission.evaluate("edit", diary, owner.permission, current.permission ?? []).action === "allow"
+      if (!allowed(info)) return
       const agent = yield* agents.get("memory-flush")
       if (!agent) return
       const excerpt = MemoryFlush.context(input.messages)
       if (excerpt.contentBytes < MemoryFlush.MIN_CONTEXT_BYTES) return
-      const user = input.messages.findLast((message) => message.info.id === input.parentID)
-      if (!user || user.info.role !== "user") return
       const raw = yield* llm
         .stream({
           agent,
@@ -877,13 +892,16 @@ export const layer = Layer.effect(
           Stream.mkString,
         )
       const entries = MemoryFlush.parse(raw)
-      for (const [index, entry] of entries.entries())
+      for (const [index, entry] of entries.entries()) {
+        if (!allowed(yield* session.get(input.sessionID))) return
         yield* companions.remember({
           id: info.companionID,
           text: entry,
+          time,
           source: "compaction flush",
           idempotencyKey: `flush:${input.parentID}:${index}`,
         })
+      }
     })
 
     const processCompactionInner = Effect.fn("SessionCompaction.process")(function* (input: {

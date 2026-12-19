@@ -969,6 +969,27 @@ it.live("companion memory flush sends attributed excerpts before saving diary en
         expect(wire).toContain(JSON.stringify({ role: "user", messageID: original!.info.id, createdAt: original!.info.time.created }).slice(1, -1).replaceAll('"', '\\"'))
         expect(wire).toContain(JSON.stringify({ role: "assistant", messageID: answer!.info.id, createdAt: answer!.info.time.created }).slice(1, -1).replaceAll('"', '\\"'))
         expect((yield* companions.bootstrap(profile.id)).text).toContain(note)
+
+        const denied = yield* sessions.create({
+          title: "No diary",
+          mode: "chat",
+          companionID: profile.id,
+          permission: [{ permission: "companion_memory", pattern: "*", action: "deny" }],
+        })
+        yield* Effect.addFinalizer(() => sessions.remove(denied.id).pipe(Effect.orDie))
+        yield* llm.text("Noted.")
+        yield* prompt.prompt({
+          sessionID: denied.id,
+          model: ref,
+          parts: [{ type: "text", text: "This is only for today's conversation. ".repeat(8) }],
+        })
+        yield* llm.textMatch((hit) => isFlush(hit.body), JSON.stringify({ entries: ["Denied diary entry"] }))
+        yield* llm.text("Private conversation summary.")
+        yield* compaction.create({ sessionID: denied.id, agent: "build", model: ref, auto: false })
+        const rows = yield* sessions.messages({ sessionID: denied.id })
+        yield* compaction.process({ sessionID: denied.id, parentID: rows.at(-1)!.info.id, messages: rows, auto: false })
+        expect((yield* llm.inputs).filter(isFlush)).toHaveLength(1)
+        expect((yield* companions.bootstrap(profile.id)).text).not.toContain("Denied diary entry")
       }).pipe(provideInstance(profile.directory))
     }).pipe(
       Effect.provideService(Companion.directory, path.join(directory, "companions")),
