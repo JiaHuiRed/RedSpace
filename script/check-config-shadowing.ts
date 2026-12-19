@@ -62,7 +62,8 @@ function load(path: string, optional = false): Record<string, unknown> {
     const errors: ParseError[] = []
     const value = parseJsonc(readFileSync(path, "utf8"), errors, { allowTrailingComma: true })
     if (errors.length) throw new Error(errors.map((error) => printParseErrorCode(error.error)).join(", "))
-    return flatten(value)
+    if (!isRecord(value)) throw new Error("Expected a JSON object")
+    return value
   } catch (error) {
     if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") return {}
     console.error(`[check-config-shadowing] failed to parse ${path}: ${error}`)
@@ -71,7 +72,7 @@ function load(path: string, optional = false): Record<string, unknown> {
   }
 }
 
-const local = load(join(home, ".redcode", "redcode.local.jsonc"), true)
+const local = flatten(load(join(home, ".redcode", "redcode.local.jsonc"), true))
 // 261111 Red 仓库级门禁不依赖个人环境：全新 clone 没有 ~/.redcode/redcode.jsonc 时，
 // 原先 readFileSync 抛 ENOENT → exit 2 → pre-push 因 set -e 拦下 push。缺 live 配置
 // 直接跳过本机比对；有配置的开发环境照旧严格检查。
@@ -79,8 +80,9 @@ if (!existsSync(join(home, ".redcode", "redcode.jsonc"))) {
   console.log("[check-config-shadowing] 未找到 ~/.redcode/redcode.jsonc，跳过本机配置比对")
   process.exit(0)
 }
-const main = load(join(home, ".redcode", "redcode.jsonc"))
-const seed = load(join(root, "seed", "redcode.home.jsonc"))
+const config = load(join(home, ".redcode", "redcode.jsonc"))
+const main = flatten(config)
+const seed = flatten(load(join(root, "seed", "redcode.home.jsonc")))
 if (failed) process.exit(2)
 
 console.log("=== local 遮蔽 jsonc（同键不同值，逐条裁决是否有意）===")
@@ -107,6 +109,25 @@ for (const key of seedDiff) {
 if (seedDiff.length === 0) console.log("  (none)")
 
 // 工程页把个人偏好写回 jsonc。只登记实际设置的字段，不放行整个配置段或缺失的模板键。
+// Validate before flattening turns arrays into strings. Switching off leaves
+// the previously selected model and variant in the user's JSONC.
+const suggestions = config.composer_suggestions
+if (suggestions !== undefined) {
+  if (
+    !isRecord(suggestions) ||
+    (suggestions.mode !== "off" && suggestions.mode !== "rules" && suggestions.mode !== "model") ||
+    ((suggestions.mode === "model" || suggestions.model !== undefined) &&
+      (typeof suggestions.model !== "string" || !/^[^/]+\/.+/.test(suggestions.model))) ||
+    (suggestions.variant !== undefined && typeof suggestions.variant !== "string") ||
+    Object.keys(suggestions).some((key) => !["mode", "model", "variant"].includes(key))
+  ) {
+    console.error("[check-config-shadowing] 无效的 composer_suggestions 配置")
+    process.exit(1)
+  }
+  for (const field of Object.keys(suggestions)) {
+    LOCAL_OVERRIDES.set(`composer_suggestions.${field}`, "下一步联想由用户在工程页按账号偏好设置")
+  }
+}
 if (seedDiff.includes("shell") && typeof main.shell === "string") {
   LOCAL_OVERRIDES.set("shell", "终端 Shell 路径取决于本机安装位置，模板保留通用命令")
 }

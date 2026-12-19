@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // 260625 Red  Merge repo template into user's home config (JSONC-aware).
-// Template new keys are added; existing user keys are never overwritten.
+// Add missing keys and retire only known, unmodified template entries.
 // Comments and formatting in the user's file are preserved.
 // Called by sync-home.bat instead of a blind `copy /y`.
 //
@@ -13,7 +13,16 @@ import { readFileSync, existsSync } from "fs"
 import { join } from "path"
 import { homedir } from "os"
 import { isDeepStrictEqual } from "util"
-import { applyEdits, getNodeValue, modify, parseTree, printParseErrorCode, type ParseError } from "jsonc-parser"
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  getNodeValue,
+  modify,
+  parseTree,
+  printParseErrorCode,
+  type ParseError,
+} from "jsonc-parser"
 import { writeAtomic } from "./home-files"
 
 const repoRoot = join(import.meta.dirname, "..")
@@ -94,23 +103,81 @@ function patchMissing(
 }
 
 // 读出本地层的键形状用于遮蔽。只取并集，值无所谓——判断只看键在不在。
-function readLocalShadow(): Record<string, unknown> {
+function readLocalShadow() {
   let shadow: Record<string, unknown> = {}
+  let complete = true
   for (const file of localPaths) {
     if (!existsSync(file)) continue
     try {
       shadow = mergeUserWins(shadow, parseConfig(readFileSync(file, "utf-8"), "local config"))
     } catch (err) {
+      complete = false
       // 260812 cc 本地层语法坏了不该阻断同步，但必须喊出来：静默退回空遮蔽 = 悄悄恢复回潮 bug。
       console.warn(`[merge-config] 本地层解析失败，本轮不做遮蔽: ${file}`, err instanceof Error ? err.message : err)
     }
   }
-  return shadow
+  return { shadow, complete }
 }
 
-export function mergeConfigText(raw: string, templateText: string, local: Record<string, unknown> = {}) {
+// The 1.2.3 seed shipped this exact service. A local patch can rely on any
+// part of it, including the command or tool list missing from that patch.
+const retiredIndex = {
+  type: "local",
+  command: ["uvx", "jcodemunch-mcp"],
+  environment: { JCODEMUNCH_USE_AI_SUMMARIES: "false", PYTHONIOENCODING: "utf-8" },
+  timeout: 300000,
+  enabled: true,
+  tools: [
+    "index_repo", "index_folder", "get_index_job", "list_repos", "resolve_repo", "get_file_tree",
+    "get_file_outline", "get_symbol_source", "get_file_content", "search_symbols", "search_text",
+    "get_repo_outline", "find_importers", "find_references", "get_context_bundle", "get_ranked_context",
+    "assemble_task_context", "check_references", "get_blast_radius", "find_dead_code",
+  ],
+}
+
+function explorePermissions(config: Record<string, unknown>) {
+  const agent = config.agent
+  if (!isObject(agent) || !isObject(agent.explore)) return
+  if (isObject(agent.explore.permission)) return agent.explore.permission
+}
+
+// modify(..., undefined) also removes adjacent comments and can leave a
+// dangling comma in a single-key object. Remove just this AST node and comma.
+function removeProperty(text: string, path: string[]) {
+  const tree = parseTree(text, [], { allowTrailingComma: true })
+  const property = tree && findNodeAtLocation(tree, path)?.parent
+  if (!property || property.type !== "property") throw new Error("Cannot locate retired template entry")
+  const edits = [{ offset: property.offset, length: property.length, content: "" }]
+  const scanner = createScanner(text, true)
+  scanner.setPosition(property.offset + property.length)
+  scanner.scan()
+  const offset = scanner.getTokenOffset()
+  if (text[offset] === ",") edits.push({ offset, length: 1, content: "" })
+  return applyEdits(text, edits)
+}
+
+export function mergeConfigText(raw: string, templateText: string, local: Record<string, unknown> = {}, complete = true) {
   const user = parseConfig(raw, "user config")
   const template = parseConfig(templateText, "template")
+  if (isObject(user.mcp) && "jcodemunch" in user.mcp && isObject(template.mcp) && !("jcodemunch" in template.mcp)) {
+    const permission = explorePermissions(user)
+    if (
+      complete &&
+      isDeepStrictEqual(user.mcp.jcodemunch, retiredIndex) &&
+      !(isObject(local.mcp) && "jcodemunch" in local.mcp) &&
+      explorePermissions(local)?.["jcodemunch_*"] === undefined &&
+      (permission?.["jcodemunch_*"] === undefined || permission["jcodemunch_*"] === "allow")
+    ) {
+      raw = removeProperty(raw, ["mcp", "jcodemunch"])
+      delete user.mcp.jcodemunch
+      if (permission?.["jcodemunch_*"] === "allow") {
+        raw = removeProperty(raw, ["agent", "explore", "permission", "jcodemunch_*"])
+        delete permission["jcodemunch_*"]
+      }
+    } else {
+      console.warn("[merge-config] 已保留自定义或无法核验的 jcodemunch 配置。内置 RCI 已可用，请按需保留旧服务。")
+    }
+  }
   const merged = mergeUserWins(user, template, local)
   const patched = patchMissing(raw, user, merged)
   // 260913 Red 写盘前重新解析校验：语法树编辑一旦走偏，宁可报错退出也不能写坏用户配置。
@@ -128,12 +195,12 @@ if (import.meta.main) {
   const seeded = !existsSync(homePath)
   const raw = seeded ? "{}\n" : readFileSync(homePath, "utf-8")
 
-  const patched = mergeConfigText(raw, templateText, local)
+  const patched = mergeConfigText(raw, templateText, local.shadow, local.complete)
   if (!seeded && patched === raw) {
     console.log("[merge-config] no changes needed")
     process.exit(0)
   }
   // 260913 Red 没有本地遮蔽的首次播种保留模板里的说明注释。
-  await writeAtomic(homePath, seeded && Object.keys(local).length === 0 ? templateText : patched)
+  await writeAtomic(homePath, seeded && Object.keys(local.shadow).length === 0 ? templateText : patched)
   console.log(seeded ? "[merge-config] seeded" : "[merge-config] merged template into", homePath)
 }
