@@ -35,7 +35,7 @@ export function compileExploreTaskPacket(input: { goal: string; directory: strin
     ],
     acceptance: ["Return evidence and file references for the requested investigation."],
     verification: ["Confirm the reported findings against the current source tree."],
-    return: "Return a bounded evidence-backed report without claiming overall completion.",
+    return: "Lead with findings and source locations. End with checks and remaining uncertainty.",
   })
 }
 
@@ -85,13 +85,15 @@ export function createChildResultPacket(input: {
 export const MAX_MAIN_PROJECTION_BYTES = 32 * 1024
 
 // The end of a child report often contains the actual verification verdict.
-export function boundedTaskText(text: string, taskID: string): string {
+export function boundedTaskText(text: string, taskID: string, goal = ""): string {
+  const quick = /^(?:FIND\b[\s:–—-]*)?(?:quick\b|快速(?:查找|定位|检索))/i.test(goal.trimStart())
+  const limit = quick ? 8192 : MAX_MAIN_PROJECTION_BYTES
   const encoder = new TextEncoder()
   const bytes = encoder.encode(text)
-  if (bytes.byteLength <= MAX_MAIN_PROJECTION_BYTES) return text
+  if (bytes.byteLength <= limit) return text
 
   const marker = `\n\n[truncated: middle of ${bytes.byteLength}-byte report omitted; open child session ${taskID} for full result]\n\n`
-  const capacity = MAX_MAIN_PROJECTION_BYTES - encoder.encode(marker).byteLength
+  const capacity = limit - encoder.encode(marker).byteLength
   let end = Math.floor(capacity / 2)
   let start = bytes.byteLength - (capacity - end)
   while ((bytes[end] & 0xc0) === 0x80) end--

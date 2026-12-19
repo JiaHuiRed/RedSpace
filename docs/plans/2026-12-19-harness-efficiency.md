@@ -89,6 +89,21 @@ Godot 先用 [公开示例](https://github.com/godotengine/godot-demo-projects/t
 - [run_code](../../packages/redspace/src/tool/run-code-sdk.ts) 保留现有调用边界和 12,000 / 24,000 字节分级预算。优先在本地过滤、聚合和分页。比较省下的 schema 与新增发现调用，缓存明显退化则恢复原目录。
 - 按[缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching/)稳定指令和工具排列，动态目录、运行状态与反馈置于本轮。避免为去重反写旧消息。前缀复用、总输入量与费用分开验收。
 
+### P1 交付与对照
+
+[RCI 契约](../notes/implemented/feature/2026-12-18-rci.md)记录声明来源、关系查询和一跳导入。[目录与交接](../notes/implemented/feature/2026-10-26-search-tools-gated-activation.md)记录可见性、预览和回传上限。未增加常驻进程。语言服务接口用测试替身验证，以下检索实测关闭语言服务。
+
+抽取 Requests、chi、Gson、Dapper、cJSON、fmt、ripgrep、Godot demos、Symfony Routing 和 Moshi 共 372 个文件。每个项目六个声明任务，最后两个项目在排序代码冻结后加入。每题按 3、8 或 16 行短读及单独 40 行精读两种深度比较。四组都按源码核对目标文件、行号和正文，补读后各 60/60 通过。
+
+| 路径 | P0 前 | P0 | P1 | P1 相对 P0 节省 |
+| --- | ---: | ---: | ---: | ---: |
+| 已知名称，短读 | 20,329 | 20,328 | 14,614 | 28.1% |
+| 已知名称，40 行 | 37,161 | 37,160 | 32,388 | 12.8% |
+| 关键词，短读 | 95,059 | 57,664 | 56,373 | 2.2% |
+| 关键词，40 行 | 112,129 | 75,389 | 74,151 | 1.6% |
+
+用 o200k_base 逐次统计工具返回与紧凑参数。缺声明时用已知名称补 grep，再从首个缺行 read 到目标末尾。符号直接命中从 24 增至 60，关键词第一文件命中从 47 增至 56，仍有四题借助准确名称回退。此口径只量取证阶段，未包括生成、协议、前缀重传、真实缓存或端到端改码。真实账户的整任务费用与延迟仍需按统一验收另测。
+
 ## 4. P2 · 提示词、记忆与专业工具
 
 扩展 [prompt-eval](../../packages/redspace/script/prompt-eval.ts) 的真实参数契约和模拟返回，保留 suiteHash、stimulusHash、calls、errors、usage。独立只读调用可换序，读后写、写后验证及拒绝后的行为按相对顺序验收。先做删句、移到工具描述、移到按需技能三组对照。通用权限和交付原则留在 default.md，模型纠偏沿用 [prompt-patches.yml](../prompt-patches.yml)，Soul 只承载人物表达。

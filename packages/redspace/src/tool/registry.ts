@@ -1,4 +1,5 @@
 import { modelTiers } from "./task-models"
+import { McpCatalog } from "./mcp-catalog"
 import { PlanExitTool } from "./plan"
 import { Session } from "@/session/session"
 import type { SessionID } from "@/session/schema"
@@ -416,17 +417,22 @@ export const layer = Layer.effect(
         const searchToolsDef: Tool.Def = {
           id: "search_tools",
           description:
-            'Search for available tools by name or description. Use this when you don\'t know the exact tool name or want to discover tools for a specific task. Gated tools (registered but hidden from your tool list) appear marked [gated]; activate one by calling again with {"enable": "<id>"} — it joins your tool list on the next request.',
+            "Discover tools including MCP by name, description or parameter. Use enable with an exact gated id to add it to the next request.",
           parameters: SearchToolsParameters,
           execute: (params: { query: string; enable?: string }, ctx) =>
             Effect.gen(function* () {
               const s = yield* InstanceState.get(state)
+              const catalog = ctx.extra?.mcpCatalog instanceof McpCatalog ? ctx.extra.mcpCatalog : undefined
               const all = ([...s.builtin, ...s.custom] as Tool.Def[]).filter(
-                (tool) => !COMPANION_TOOLS.has(tool.id) || hasCompanionMemory(ctx.sessionID),
+                (tool) =>
+                  (!COMPANION_TOOLS.has(tool.id) || hasCompanionMemory(ctx.sessionID)) &&
+                  (!catalog || catalog.allowed(tool.id)),
               )
               // 261026 Red gated 工具激活出口：只收 GATED_TOOLS 成员；权限/配置过滤仍发生在
               // tools()，激活集合放行不了被 deny 的工具。输出有界（单行确认，不回显 schema）。
               if (params.enable !== undefined) {
+                const activationResult = catalog?.activation(params.enable)
+                if (activationResult) return activationResult
                 const target = all.find((tool) => tool.id === params.enable)
                 if (!target) {
                   return {
@@ -451,6 +457,7 @@ export const layer = Layer.effect(
                   output: `Tool "${target.id}" activated for this session. Its full schema joins your tool list on the next request.`,
                 }
               }
+              const external = catalog?.search(params.query) ?? []
               const matches = searchToolsSearch(params.query, all)
               const lines = matches.map((t, i) => {
                 // gated 且未激活的才标注；已激活的下一请求就在表里，不必再标
@@ -460,10 +467,19 @@ export const layer = Layer.effect(
               })
               return {
                 title: `Tools matching "${params.query}"`,
-                metadata: { count: matches.length, total: all.length },
+                metadata: {
+                  count: matches.length + external.length,
+                  total: all.length + (catalog?.size ?? 0),
+                  ...(external.length && { mcpMatches: external.length }),
+                },
                 output:
-                  lines.length > 0
-                    ? [`Found ${matches.length} tool(s) matching "${params.query}":`, "", ...lines].join("\n")
+                  lines.length + external.length > 0
+                    ? [
+                        `Found ${matches.length + external.length} tool(s) matching "${params.query}":`,
+                        "",
+                        ...external,
+                        ...lines,
+                      ].join("\n")
                     : `No tools found matching "${params.query}". Available tools: ${all.map((t) => t.id).join(", ")}.`,
               }
             }).pipe(Effect.orDie),

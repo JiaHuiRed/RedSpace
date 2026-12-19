@@ -7,6 +7,7 @@ import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Config } from "@/config/config"
 import { Companion } from "@/companion/companion"
 import { ToolRegistry } from "@/tool/registry"
+import { McpCatalog } from "@/tool/mcp-catalog"
 import { Tool } from "@/tool/tool"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -1478,3 +1479,36 @@ describe("tool.registry", () => {
     }),
   )
 })
+
+it.instance("the actual search_tools merges MCP parameter matches and enables an exact visible catalog entry", () =>
+  Effect.gen(function* () {
+    const registry = yield* ToolRegistry.Service
+    const search = (yield* registry.all()).find((tool) => tool.id === "search_tools")!
+    const catalog = new McpCatalog((id) => id !== "ast_grep")
+    for (let i = 0; i < 24; i++)
+      catalog.add("paper_lookup_" + String(i).padStart(2, "0"), "lookup ".repeat(200), {
+        type: "object",
+        properties: { ["pageIndex" + i]: { type: "integer" } },
+      })
+    const sessionID = SessionID.make("ses_mcp_lookup")
+    catalog.select(sessionID, [], true)
+    const ctx = {
+      sessionID,
+      messageID: MessageID.make("msg_mcp_lookup"),
+      agent: "build",
+      abort: new AbortController().signal,
+      messages: [],
+      metadata: () => Effect.void,
+      ask: () => Effect.void,
+      extra: { mcpCatalog: catalog },
+    } satisfies Tool.Context
+    const result = yield* search.execute({ query: "pageIndex21" }, ctx)
+    expect(result.output).toContain("paper_lookup_21 [enable by exact id]")
+    expect(result.metadata).toMatchObject({ mcpMatches: 1 })
+    expect((yield* search.execute({ query: "lookup", enable: "paper_lookup_21" }, ctx)).metadata).toMatchObject({
+      mcp: true,
+      activated: true,
+    })
+    expect((yield* search.execute({ query: "ast_grep" }, ctx)).output).not.toContain("**ast_grep**")
+  }),
+)

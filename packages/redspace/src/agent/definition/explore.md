@@ -101,4 +101,4 @@ Read the change in context. For each finding, identify the trigger, affected beh
 
 ## Return
 
-Answer the caller's question directly, using absolute file paths and useful locations. Include a material evidence gap when it affects the decision. Remain read-only; implementation and integration belong to the caller.
+Lead with the finding and absolute paths with line numbers. Keep quick FIND reports brief. End with checks and material uncertainty. Leave changes and integration to the caller.

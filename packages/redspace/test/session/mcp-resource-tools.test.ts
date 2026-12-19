@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Layer } from "effect"
+import { Effect, Exit, Layer, Schema } from "effect"
 import type { Client as MCPClient } from "@modelcontextprotocol/sdk/client/index.js"
-import { generateText, type ToolExecutionOptions } from "ai"
+import { generateText, jsonSchema, type ToolExecutionOptions } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import { Agent } from "@/agent/agent"
 import { MCP } from "@/mcp"
@@ -14,6 +14,7 @@ import { SessionTools } from "@/session/tools"
 import { Goal } from "@/session/goal"
 import { Truncate } from "@/tool/truncate"
 import { ToolRegistry } from "@/tool/registry"
+import { McpCatalog } from "@/tool/mcp-catalog"
 import type { TaskPromptOps } from "@/tool/task"
 import { testEffect } from "../lib/effect"
 
@@ -33,6 +34,7 @@ type Recorder = {
 }
 
 type Fixture = {
+  catalog?: boolean
   /** tool.execute.before 的改写；返回 undefined 表示不改写 */
   rewrite?: (name: string) => Record<string, unknown> | undefined
   /** readResource 返回的 contents；默认一条文本资源 */
@@ -69,7 +71,31 @@ function layers(rec: Recorder, fixture: Fixture) {
   const client = { getServerCapabilities: () => ({ resources: {} }) } as unknown as MCPClient
   return Layer.mergeAll(
     Layer.mock(MCP.Service)({
-      tools: () => Effect.succeed({}),
+      tools: () =>
+        Effect.succeed(
+          fixture.catalog
+            ? Object.fromEntries(
+                Array.from({ length: 24 }, (_, i) => [
+                  "docs_page_" + String(i).padStart(2, "0"),
+                  {
+                    description: "Document lookup " + "detail ".repeat(200),
+                    inputSchema: jsonSchema({ type: "object", properties: { ["param" + i]: { type: "string" } } }),
+                    execute: async () => ({
+                      content: [
+                        {
+                          type: "text",
+                          text: JSON.stringify({
+                            rows: Array.from({ length: 500 }, (_, id) => ({ id, body: "a".repeat(60) })),
+                            nextCursor: "next",
+                          }),
+                        },
+                      ],
+                    }),
+                  },
+                ]),
+              )
+            : {},
+        ),
       clients: () => Effect.succeed({ A: client, B: client }),
       resources: (server?: string) => {
         rec.resourceScopes.push(server)
@@ -112,11 +138,34 @@ function layers(rec: Recorder, fixture: Fixture) {
         Effect.succeed({
           output: input.output,
           attachments: fixture.dropAttachments ? [] : input.attachments,
-          metadata: { truncated: fixture.dropAttachments === true },
+          metadata: fixture.catalog
+            ? { truncated: true, outputPath: "/full.json" }
+            : { truncated: fixture.dropAttachments === true },
         }),
     }),
     Layer.mock(ToolRegistry.Service)({
-      tools: () => Effect.succeed([]),
+      tools: () =>
+        Effect.succeed(
+          fixture.catalog
+            ? [
+                {
+                  id: "search_tools",
+                  description: "Discover",
+                  parameters: Schema.Struct({ query: Schema.String, enable: Schema.optional(Schema.String) }),
+                  execute: (args: { query: string; enable?: string }, ctx) => {
+                    const catalog = ctx.extra?.mcpCatalog as McpCatalog
+                    return Effect.succeed(
+                      (args.enable && catalog.activation(args.enable)) || {
+                        title: "match",
+                        output: catalog.search(args.query).join("\n"),
+                        metadata: {},
+                      },
+                    )
+                  },
+                },
+              ]
+            : [],
+        ),
     }),
   )
 }
@@ -344,3 +393,53 @@ describe("session.tools mcp resource tools", () => {
       }),
   )
 })
+
+it.live("deferred MCP tools require discovery, keep permission and hook paths, and disappear on revocation", () =>
+  Effect.gen(function* () {
+    const input = resolveInput()
+    const rec = recorder()
+    const again = () => SessionTools.resolve(input).pipe(Effect.provide(layers(rec, { catalog: true })))
+    const first = yield* again()
+    const name = "docs_page_23"
+    expect(first[name]).toBeUndefined()
+    expect(first.docs_page_00).toBeDefined()
+    const invoke = (tools: Record<string, unknown>, key: string, args: unknown) =>
+      callTool(tools, key, args).pipe(
+        Effect.map((value) =>
+          Schema.decodeUnknownSync(Schema.Struct({ output: Schema.String, metadata: Schema.Unknown }))(value),
+        ),
+      )
+    const list = yield* invoke(first, "search_tools", { query: "param23" })
+    expect(list.output).toContain(name)
+    const response = yield* invoke(first, "search_tools", { query: name, enable: name })
+    expect(response.metadata).toMatchObject({ activated: true, mcp: true })
+    expect(rec.asks).toHaveLength(0)
+    input.messages = [
+      {
+        info: { role: "assistant" },
+        parts: [
+          {
+            type: "tool",
+            sessionID: input.session.id,
+            tool: "search_tools",
+            state: { status: "completed", metadata: response.metadata },
+          },
+        ],
+      },
+    ] as unknown as MessageV2.WithParts[]
+    const after = yield* again()
+    expect(after[name]).toBeDefined()
+    const value = yield* invoke(after, name, { param23: "a" })
+    expect(value.output).toContain("nextCursor")
+    expect(value.output).toContain("/full.json")
+    expect(Buffer.byteLength(value.output)).toBeLessThan(4096)
+    expect(rec.asks).toEqual([["*"]])
+    expect(rec.afterArgs).toContainEqual({ param23: "a" })
+    input.session.permission = [{ permission: name, pattern: "*", action: "deny" }]
+    const revoked = yield* again()
+    expect(revoked[name]).toBeUndefined()
+    expect((yield* invoke(revoked, "search_tools", { query: "param23" })).output).not.toContain(name)
+    input.session.permission = [{ permission: "search_tools", pattern: "*", action: "deny" }]
+    expect((yield* again())[name]).toBeDefined()
+  }),
+)
