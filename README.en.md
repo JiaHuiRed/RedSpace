@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.2.3/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.3.0/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -46,7 +46,11 @@ Before your first conversation, [configure a model](MANUAL.md#21-添加-ai-模�
 
 The desktop app opens the V2 workbench by default: start a conversation from Home, see usage and sessions that need attention, and open HTML output, subagents, and context beside the conversation, with the file tree and diffs in the same view. The V1 interface was retired in 1.1.2.
 
-The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click **Computer use** at the top right, select an app and a window, then click **Allow access**. You can keep working in other windows. Press `Ctrl+Alt+F10` to pause. Hide sensitive content first. Screenshots and visible control names may be sent to the model and saved in the conversation.
+If a Code turn ends with one failing test that can run on its own, the empty composer may suggest rerunning it. Press `Tab` to put the suggestion in your draft. You decide when to send it.
+
+The x64 desktop app includes experimental [Computer Use](MANUAL.md#48-授权助手操作一个窗口) on Windows 10 22H2 (19045) and Windows 11. In a main Code session on the built-in local service, click the monitor icon to the left of the composer, select an app and a window, then click **Allow access**. In Plan mode, open the same panel and choose **Find a control in the window** to highlight a button and click it yourself. This local search takes no screenshots and makes no model calls. Hide sensitive content before asking the assistant to inspect the window: screenshots and visible control names may be sent to the model and saved in the conversation. Press `Ctrl+Alt+F10` to pause.
+
+To follow a session on your phone, open **Settings → [LAN relay](docs/plans/lan-relay-v0.1.md)** on Windows and scan the QR code with RedSpace Mobile for Android on the same trusted network. You can read replies, send text, or stop a task in the selected session. In a top-level Code session, you can also [delegate source read approvals](docs/plans/lan-relay-v0.2.md) to one phone for five minutes. You decide each request separately. Commands, edits, and desktop control still need approval on the computer.
 
 When working across projects, click any session card to switch sessions, or use the arrows to preview without switching. **Background tasks** lists tasks and terminals for the selected project or worktree.
 
