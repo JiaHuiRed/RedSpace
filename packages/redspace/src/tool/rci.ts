@@ -18,15 +18,42 @@ const symbolParams = Schema.Struct({
   maxBytes: budget,
 })
 
-function result(title: string, blocks: string[], partial: boolean, maxBytes = 8192) {
+const notice = "\n[Partial results: search, source or output limit; missing results do not prove absence.]"
+const maxBlocks = 16
+const maxLineColumns = 200
+const contextBefore = 3
+const contextAfter = 4
+
+function result(
+  title: string,
+  blocks: string[],
+  partial: boolean,
+  maxBytes = 8192,
+  metadata: Record<string, number | boolean> = {},
+) {
   const text = blocks.join("\n\n") || "No matches in searched sources."
   const bytes = Buffer.from(text)
   const truncated = partial || bytes.length > maxBytes
-  const notice = "\n[Partial results: search, source or output limit; missing results do not prove absence.]"
   const output = truncated
     ? new TextDecoder().decode(bytes.subarray(0, maxBytes - notice.length), { stream: true }) + notice
     : text
-  return { title, output, metadata: { truncated } }
+  return { title, output, metadata: { truncated, ...metadata } }
+}
+
+function clipLine(text: string, words: string[]) {
+  const chars = Array.from(text)
+  if (chars.length <= maxLineColumns) return text
+  const lower = text.toLowerCase()
+  let at = -1
+  for (const word of words) {
+    const found = lower.indexOf(word.toLowerCase())
+    if (found < 0) continue
+    const index = Array.from(text.slice(0, found)).length
+    if (at < 0 || index < at) at = index
+  }
+  const start = at < 0 ? 0 : Math.max(0, Math.min(at - 56, chars.length - maxLineColumns))
+  const end = Math.min(chars.length, start + maxLineColumns)
+  return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`
 }
 
 // Only this query owns the source snapshots. Never reuse positions across edits.
@@ -95,25 +122,77 @@ export const CodeContextTool = Tool.define(
           const words = terms(params.query)
           if (!words.length) throw new Error("Provide source keywords or identifiers")
           const data = yield* sources(fs, rg, ctx, words)
-          const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r?\n/)]))
-          const blocks: string[] = []
+          const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
           let partial = data.partial
+          type Window = { file: string; line: number; start: number; end: number }
+          const windows: Window[] = []
+          const byFile = new Map<string, Window[]>()
           for (const hit of data.ranked) {
             const src = lines.get(hit.file)
             if (!src) continue
-            if (blocks.length >= 16) {
-              partial = true
-              break
-            }
             if (src[hit.line - 1]?.trimEnd() !== hit.text) {
               partial = true
               continue
             }
-            const start = Math.max(1, hit.line - 3)
-            const excerpt = src.slice(start - 1, hit.line + 4)
-            blocks.push(`${hit.file}:${hit.line}\n${excerpt.map((s, i) => `${start + i}: ${s}`).join("\n")}`)
+            const start = Math.max(1, hit.line - contextBefore)
+            const end = Math.min(src.length, hit.line + contextAfter)
+            const list = byFile.get(hit.file) ?? []
+            const overlap = list.find((window) => start <= window.end + 1 && end >= window.start - 1)
+            if (overlap) {
+              overlap.start = Math.min(overlap.start, start)
+              overlap.end = Math.max(overlap.end, end)
+              continue
+            }
+            const window = { file: hit.file, line: hit.line, start, end }
+            list.push(window)
+            windows.push(window)
+            byFile.set(hit.file, list)
           }
-          return result(params.query, blocks, partial, params.maxBytes)
+          // Guarantee the best window per file, then fill remaining slots in rank order.
+          const selected: Window[] = []
+          const seenFiles = new Set<string>()
+          for (const window of windows) {
+            if (seenFiles.has(window.file)) continue
+            seenFiles.add(window.file)
+            selected.push(window)
+            if (selected.length === maxBlocks) break
+          }
+          if (selected.length < maxBlocks) {
+            const picked = new Set(selected)
+            for (const window of windows) {
+              if (picked.has(window)) continue
+              selected.push(window)
+              if (selected.length === maxBlocks) break
+            }
+          }
+          let truncated = selected.length < windows.length
+          const rendered = selected.map((window) => {
+            const src = lines.get(window.file)!
+            const excerpt = src.slice(window.start - 1, window.end)
+            return `${window.file}:${window.line}\n${excerpt.map((s, i) => `${window.start + i}: ${clipLine(s, words)}`).join("\n")}`
+          })
+          const maxBytes = params.maxBytes ?? 8192
+          const available = maxBytes - Buffer.byteLength(notice)
+          const blocks: string[] = []
+          let used = 0
+          for (const block of rendered) {
+            const size = Buffer.byteLength(block)
+            const next = blocks.length === 0 ? size : used + 2 + size
+            if (next > available) {
+              truncated = true
+              break
+            }
+            blocks.push(block)
+            used = next
+          }
+          // A single oversized block still goes through the final UTF-8 slice with a Partial marker.
+          if (blocks.length === 0 && rendered.length > 0) {
+            blocks.push(rendered[0])
+            truncated = true
+          }
+          const shown = blocks.length
+          const files = new Set(selected.slice(0, shown).map((window) => window.file)).size
+          return result(params.query, blocks, partial || truncated, maxBytes, { blocks: shown, files })
         }).pipe(Effect.orDie),
     }
   }),

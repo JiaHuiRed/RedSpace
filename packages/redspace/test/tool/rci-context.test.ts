@@ -56,6 +56,21 @@ describe("RCI context ranking", () => {
     expect(rank(["retry"], hits)).toEqual([hits[1], hits[4], hits[2]])
   })
 
+  test("ranks source above test and documentation lines, and calls above mentions", () => {
+    const hits = [
+      { file: "docs/guide.md", line: 1, text: "recordMcpCall()" },
+      { file: "test/use.test.ts", line: 1, text: "recordMcpCall()" },
+      { file: "src/mention.ts", line: 1, text: "const value = recordMcpCall" },
+      { file: "src/call.ts", line: 1, text: "recordMcpCall()" },
+    ]
+    expect(rank(["recordMcpCall"], hits).map((hit) => hit.file)).toEqual([
+      "src/call.ts",
+      "src/mention.ts",
+      "test/use.test.ts",
+      "docs/guide.md",
+    ])
+  })
+
   test("matches Chinese text and handles empty inputs", () => {
     const hits = [
       { file: "a.ts", line: 1, text: "// 重试" },

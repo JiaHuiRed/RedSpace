@@ -72,7 +72,9 @@ describe("tool.code_refs", () => {
             Effect.sync(() => {
               expect(pos.line).toBe(1)
               expect(pos.character).toBe("/*🌊*/ function ".length)
-              return [{ uri: pathToFileURL(pos.file).href, range: { start: { line: pos.line, character: pos.character } } }]
+              return [
+                { uri: pathToFileURL(pos.file).href, range: { start: { line: pos.line, character: pos.character } } },
+              ]
             }),
         })
         const result = yield* refs.execute({ name, file, line, column }, ctx).pipe(Effect.provide(lsp))
@@ -87,9 +89,12 @@ describe("tool.code_refs", () => {
       Effect.gen(function* () {
         const tool = yield* init(yield* CodeRefsTool)
         const { next, scopes } = permissions("lsp")
-        // No LSP method should be used for a name-only query even when the service is present.
-        const result = yield* tool.execute({ name: "$绘图" }, next).pipe(Effect.provide(Layer.mock(LSP.Service, {})))
+        // Name-only queries resolve declarations but do not ask for LSP permission when no client handles the file.
+        const result = yield* tool
+          .execute({ name: "$绘图" }, next)
+          .pipe(Effect.provide(Layer.mock(LSP.Service, { hasClients: () => Effect.succeed(false) })))
         expect(scopes()).toEqual(["grep", "read"])
+        expect(result.output).toContain("Auto-resolved declaration: other.tsx:1:10 function $绘图.")
         expect(result.metadata).toMatchObject({ mode: "text", shown: 8, incomplete: false })
         expect(result.output).toContain("not verified bindings")
         expect(result.output).toContain("view.tsx:1:10 [import/export]")
@@ -192,6 +197,104 @@ describe("tool.code_refs", () => {
         "unrelated.ts": "function draw() {}\n",
       },
     },
+  )
+
+  it.instance(
+    "auto-resolves a unique declaration for a name-only query and uses semantic references",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const tool = yield* init(yield* CodeRefsTool)
+        const { next, scopes } = permissions()
+        const touched: string[] = []
+        const lsp = Layer.mock(LSP.Service, {
+          hasClients: () => Effect.succeed(true),
+          touchFile: (file) =>
+            Effect.sync(() => {
+              touched.push(file)
+            }),
+          references: (pos) =>
+            Effect.sync(() => {
+              expect(pos.line).toBe(0)
+              expect(pos.character).toBe(16)
+              return [
+                { uri: pathToFileURL(pos.file).href, range: { start: { line: pos.line, character: pos.character } } },
+              ]
+            }),
+        })
+        const result = yield* tool.execute({ name: "draw" }, next).pipe(Effect.provide(lsp))
+        expect(touched).toEqual([path.join(directory, "paint.ts")])
+        expect(scopes()).toEqual(["grep", "read", "lsp", "read"])
+        expect(result.metadata).toMatchObject({ mode: "semantic", shown: 1 })
+        expect(result.output).toContain("Auto-resolved declaration: paint.ts:1:17 function draw.")
+        expect(result.output).toContain("paint.ts:1:17 [declaration]")
+      }),
+    {
+      files: {
+        "paint.ts": "export function draw() {}\n",
+        "view.tsx": 'import { draw } from "./paint"\ndraw()\n',
+      },
+    },
+  )
+
+  it.instance(
+    "lists all candidate declarations for ambiguous names and falls back to text candidates",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const { next, scopes } = permissions()
+        // Ambiguous declarations must not pick one or call LSP.
+        const result = yield* tool.execute({ name: "draw" }, next).pipe(Effect.provide(Layer.mock(LSP.Service, {})))
+        expect(scopes()).toEqual(["grep", "read"])
+        expect(result.metadata).toMatchObject({ mode: "text" })
+        expect(result.output).toContain(
+          "Multiple declarations found; pass file, line and column for semantic references: a.ts:1:17 function draw; b.ts:1:17 function draw.",
+        )
+        expect(result.output).toContain("use.ts:1:1 [call]")
+      }),
+    {
+      files: {
+        "a.ts": "export function draw() {}\n",
+        "b.ts": "export function draw() {}\n",
+        "use.ts": "draw()\n",
+      },
+    },
+  )
+
+  it.instance(
+    "orders text fallback candidates by source, test then documentation tier",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const result = yield* tool.execute({ name: "draw" }, ctx)
+        const source = result.output.indexOf("src/use.ts:1:1")
+        const test = result.output.indexOf("test/use.test.ts:1:1")
+        const docs = result.output.indexOf("docs/guide.md:1:1")
+        expect(source).toBeGreaterThan(-1)
+        expect(test).toBeGreaterThan(source)
+        expect(docs).toBeGreaterThan(test)
+      }),
+    {
+      files: {
+        "docs/guide.md": "draw\n",
+        "test/use.test.ts": "draw()\n",
+        "src/use.ts": "draw()\n",
+      },
+    },
+  )
+
+  it.instance(
+    "propagates LSP permission denial for an auto-resolved declaration",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const { next, scopes } = permissions("lsp")
+        const lsp = Layer.mock(LSP.Service, { hasClients: () => Effect.succeed(true) })
+        const exit = yield* Effect.exit(tool.execute({ name: "draw" }, next).pipe(Effect.provide(lsp)))
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Permission.DeniedError)
+        expect(scopes()).toEqual(["grep", "read", "lsp"])
+      }),
+    { files: { "paint.ts": "export function draw() {}\n" } },
   )
 
   it.instance(

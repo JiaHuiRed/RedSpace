@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { excludes, workspace, type LocalFile } from "./rci-workspace"
+import { fileTier } from "./rci-context"
+import { symbols } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import * as Tool from "./tool"
@@ -13,10 +15,14 @@ const MAX_LSP_LOCATIONS = 500
 const MAX_SOURCE_FILES = 8
 const MAX_SOURCE_BYTES = 256 * 1024
 const MAX_ANCHOR_BYTES = 1024 * 1024
+const MAX_DECLARATION_FILES = 24
+const MAX_CANDIDATES = 8
+const MAX_SITES = 2000
 const SEARCH_BUDGET = { recordBytes: 64 * 1024, totalBytes: 2 * 1024 * 1024 }
 const IDENTIFIER_PART = "[$\\p{ID_Continue}\\u200C\\u200D]"
 const IDENTIFIER = /^[$_\p{ID_Start}][$\p{ID_Continue}\u200C\u200D]*$/u
 const POSITION = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const TIER_ORDER = { source: 0, test: 1, docs: 2 } as const
 
 export const Parameters = Schema.Struct({
   name: Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({ description: "Exact identifier spelling" }),
@@ -36,6 +42,14 @@ const LspLocation = Schema.Struct({
 const decodeLocation = Schema.decodeUnknownOption(LspLocation)
 
 type Site = { file: LocalFile; line: number; column: number; text?: string }
+type Declaration = {
+  file: LocalFile
+  line: number
+  column: number
+  kind: string
+  candidate?: boolean
+}
+type ResultOptions = { fallback?: string; details?: string[] }
 
 function location(raw: unknown) {
   const decoded = decodeLocation(raw)
@@ -47,6 +61,15 @@ function location(raw: unknown) {
   } catch {
     return
   }
+}
+
+function relativePath(root: string, file: string) {
+  return path.relative(root, file).split(path.sep).join("/")
+}
+
+function displayPath(root: string, file: string) {
+  const relative = relativePath(root, file)
+  return /[\x00-\x1f\x7f]/.test(relative) ? JSON.stringify(relative) : relative
 }
 
 function clue(file: string, text: string, column: number) {
@@ -70,22 +93,29 @@ function clue(file: string, text: string, column: number) {
 
 function outputRow(root: string, site: Site) {
   const { file, line, column, text } = site
-  const relative = path.relative(root, file.physical).split(path.sep).join("/")
-  const label = /[\x00-\x1f\x7f]/.test(relative) ? JSON.stringify(relative) : relative
+  const label = displayPath(root, file.physical)
   const position = `${label}:${line}:${column}`
   if (text === undefined) return `${position} [reference]`
   const start = Math.max(0, column - 65)
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
-  return `${position} [${clue(relative, text, column)}] ${excerpt}`
+  return `${position} [${clue(relativePath(root, file.physical), text, column)}] ${excerpt}`
 }
 
-function result(name: string, root: string, mode: "semantic" | "text", sites: Site[], notes: string[], fallback = "") {
+function result(
+  name: string,
+  root: string,
+  mode: "semantic" | "text",
+  sites: Site[],
+  notes: string[],
+  options: ResultOptions = {},
+) {
   const output = [
     mode === "semantic"
       ? `LSP semantic references for ${name} (server coverage may vary; declarations may be included).`
       : `Ripgrep text candidates for ${name} (not verified bindings; ignored, binary and excluded paths are not searched).`,
-    ...(fallback ? [fallback] : []),
+    ...(options.fallback ? [options.fallback] : []),
+    ...(options.details ?? []),
     "Locations are workspace-relative, 1-based UTF-16. Kind labels are same-line clues, not semantic classifications.",
     ...(sites.length === 0 ? ["No results in the searched scope; this does not prove absence."] : []),
   ]
@@ -110,6 +140,10 @@ function result(name: string, root: string, mode: "semantic" | "text", sites: Si
   }
 }
 
+function bounded(text: string, limit = 1600) {
+  return text.length > limit ? `${text.slice(0, limit)}…` : text
+}
+
 export const CodeRefsTool = Tool.define(
   "code_refs",
   Effect.gen(function* () {
@@ -131,13 +165,140 @@ export const CodeRefsTool = Tool.define(
 
       const pattern = name.replaceAll("$", "\\$")
       const whole = new RegExp(`(?<!${IDENTIFIER_PART})${pattern}(?!${IDENTIFIER_PART})`, "gu")
+      const lsp = yield* Effect.serviceOption(LSP.Service)
       let fallback = ""
+      const details: string[] = []
+
+      const queryLsp = Effect.fnUntraced(function* (
+        client: LSP.Interface,
+        anchor: LocalFile,
+        anchorLine: number,
+        anchorColumn: number,
+        anchorLines: string[] | undefined,
+      ) {
+        const raw: unknown[] | undefined = yield* Effect.gen(function* () {
+          if (!(yield* client.hasClients(anchor.physical))) return
+          yield* client.touchFile(anchor.physical, "first-open")
+          return yield* client.references({ file: anchor.physical, line: anchorLine - 1, character: anchorColumn - 1 })
+        }).pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(undefined) }))
+        ctx.abort.throwIfAborted()
+        if (!raw?.length) return
+        const sites: Site[] = []
+        const notes: string[] = []
+        const seen = new Set<string>()
+        const readTargets: LocalFile[] = []
+        let omitted = raw.length > MAX_LSP_LOCATIONS
+        for (const value of raw.slice(0, MAX_LSP_LOCATIONS)) {
+          ctx.abort.throwIfAborted()
+          const loc = location(value)
+          const local = loc && (yield* getFile(loc.requested))
+          if (!loc || !local) {
+            omitted = true
+            continue
+          }
+          const key = `${local.physical}\0${loc.line}:${loc.column}`
+          if (seen.has(key)) {
+            readTargets.push(local)
+            continue
+          }
+          if (sites.length === MAX_RESULTS) {
+            omitted = true
+            break
+          }
+          readTargets.push(local)
+          seen.add(key)
+          sites.push({ file: local, line: loc.line, column: loc.column })
+        }
+        if (omitted)
+          notes.push("Some LSP locations were outside the workspace, unavailable, invalid, or over the location limit.")
+        yield* askRead(readTargets)
+        const lines = new Map<string, string[] | undefined>([[anchor.physical, anchorLines]])
+        let cluesOmitted = false
+        for (const site of sites) {
+          ctx.abort.throwIfAborted()
+          const target = site.file.physical
+          if (!lines.has(target) && lines.size <= MAX_SOURCE_FILES) {
+            lines.set(target, yield* readLines(target, MAX_SOURCE_BYTES))
+          }
+          const source = lines.get(target)?.[site.line - 1]
+          if (source === undefined || site.column > source.length) cluesOmitted = true
+          else site.text = source
+        }
+        if (cluesOmitted) notes.push("Some locations have no source clue (file size, read limit, or stale position).")
+        return result(name, root, "semantic", sites, notes, { details })
+      })
+
+      const search = Effect.fnUntraced(function* () {
+        yield* ctx.ask({
+          permission: "grep",
+          patterns: [pattern],
+          always: ["*"],
+          metadata: { pattern, path: root },
+        })
+        return yield* rg.search({
+          cwd: root,
+          pattern,
+          follow: false,
+          glob: excludes,
+          maxMatches: 300,
+          budget: SEARCH_BUDGET,
+          signal: ctx.abort,
+        })
+      })
+
+      const textResult = Effect.fnUntraced(function* (
+        found: Ripgrep.SearchResult,
+        skippedPaths: boolean,
+        readGranted: Set<string>,
+      ) {
+        const notes: string[] = []
+        if (found.partial) notes.push("Ripgrep could not search some paths.")
+        if (found.capped || found.byteLimit || found.oversized)
+          notes.push("Ripgrep search limits omitted some candidate lines.")
+        const sites: Site[] = []
+        let skipped = skippedPaths
+        let capped = false
+        search: for (const item of found.items) {
+          ctx.abort.throwIfAborted()
+          const text = item.lines.text.replace(/\r?\n$/, "")
+          for (const match of text.matchAll(whole)) {
+            if (sites.length === MAX_SITES) {
+              capped = true
+              break search
+            }
+            const local = yield* getFile(path.resolve(root, item.path.text))
+            if (!local) {
+              skipped = true
+              break
+            }
+            sites.push({ file: local, line: item.line_number, column: match.index + 1, text })
+          }
+        }
+        const ordered = sites.map((site) => ({ site, relative: relativePath(root, site.file.physical) }))
+        ordered.sort(
+          (a, b) =>
+            TIER_ORDER[fileTier(a.relative)] - TIER_ORDER[fileTier(b.relative)] ||
+            (a.relative < b.relative ? -1 : a.relative > b.relative ? 1 : 0) ||
+            a.site.line - b.site.line ||
+            a.site.column - b.site.column,
+        )
+        if (ordered.length > MAX_RESULTS) capped = true
+        const shown = ordered.slice(0, MAX_RESULTS).map((entry) => entry.site)
+        if (skipped) notes.push("Some paths could not be verified inside the workspace.")
+        if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
+        const pending = shown.filter((site) => !readGranted.has(site.file.physical))
+        if (pending.length) yield* askRead(pending.map((site) => site.file))
+        return result(name, root, "text", shown, notes, { fallback, details })
+      })
+
+      let found: Ripgrep.SearchResult | undefined
+      let skippedPaths = false
+      const readGranted = new Set<string>()
+
       if (file !== undefined && line !== undefined && column !== undefined) {
         const requested = AppFileSystem.resolveFrom(alias, file)
         const anchor = yield* getFile(requested)
         if (!anchor) throw new Error("Expected an existing anchor file inside the current workspace")
-        // Look up the optional service at execution so tool registration does not require it.
-        const lsp = yield* Effect.serviceOption(LSP.Service)
         fallback = "No LSP service available; using text candidates."
         if (lsp._tag === "Some") {
           yield* ctx.ask({
@@ -156,112 +317,106 @@ export const CodeRefsTool = Tool.define(
             )
           fallback = "The anchor could not be verified on disk at the supplied position; using text candidates."
           if (matchesAnchor) {
-            const raw: unknown[] | undefined = yield* Effect.gen(function* () {
-              if (!(yield* lsp.value.hasClients(anchor.physical))) return
-              yield* lsp.value.touchFile(anchor.physical, "first-open")
-              return yield* lsp.value.references({ file: anchor.physical, line: line - 1, character: column - 1 })
-            }).pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(undefined) }))
-            ctx.abort.throwIfAborted()
+            const semanticResult = yield* queryLsp(lsp.value, anchor, line, column, anchorLines)
+            if (semanticResult) return semanticResult
             fallback = "LSP was unavailable or returned no locations; using text candidates."
-            if (raw?.length) {
-              const sites: Site[] = []
-              const notes: string[] = []
-              const seen = new Set<string>()
-              const readTargets: LocalFile[] = []
-              let omitted = raw.length > MAX_LSP_LOCATIONS
-              for (const value of raw.slice(0, MAX_LSP_LOCATIONS)) {
-                ctx.abort.throwIfAborted()
-                const loc = location(value)
-                const local = loc && (yield* getFile(loc.requested))
-                if (!loc || !local) {
-                  omitted = true
-                  continue
-                }
-                const key = `${local.physical}\0${loc.line}:${loc.column}`
-                if (seen.has(key)) {
-                  readTargets.push(local)
-                  continue
-                }
-                if (sites.length === MAX_RESULTS) {
-                  omitted = true
-                  break
-                }
-                readTargets.push(local)
-                seen.add(key)
-                sites.push({ file: local, line: loc.line, column: loc.column })
-              }
-              if (omitted)
-                notes.push(
-                  "Some LSP locations were outside the workspace, unavailable, invalid, or over the location limit.",
-                )
-              yield* askRead(readTargets)
-              const lines = new Map<string, string[] | undefined>([[anchor.physical, anchorLines]])
-              let cluesOmitted = false
-              for (const site of sites) {
-                ctx.abort.throwIfAborted()
-                const target = site.file.physical
-                if (!lines.has(target) && lines.size <= MAX_SOURCE_FILES) {
-                  lines.set(target, yield* readLines(target, MAX_SOURCE_BYTES))
-                }
-                const source = lines.get(target)?.[site.line - 1]
-                if (source === undefined || site.column > source.length) cluesOmitted = true
-                else site.text = source
-              }
-              if (cluesOmitted)
-                notes.push("Some locations have no source clue (file size, read limit, or stale position).")
-              return result(name, root, "semantic", sites, notes)
+          }
+        }
+      } else {
+        found = yield* search()
+        const paths = [...new Set(found.items.map((item) => path.normalize(item.path.text)))]
+        paths.sort((a, b) => TIER_ORDER[fileTier(a)] - TIER_ORDER[fileTier(b)] || (a < b ? -1 : a > b ? 1 : 0))
+        const targets: LocalFile[] = []
+        for (const key of paths.slice(0, MAX_DECLARATION_FILES)) {
+          const target = yield* getFile(path.resolve(root, key))
+          if (target) targets.push(target)
+          else skippedPaths = true
+        }
+        if (targets.length) {
+          yield* askRead(targets)
+          for (const target of targets) readGranted.add(target.physical)
+        }
+        const sources = new Map<string, string>()
+        const declarations: Declaration[] = []
+        for (const target of targets) {
+          ctx.abort.throwIfAborted()
+          const source = yield* readSource(target.physical, MAX_ANCHOR_BYTES)
+          if (source === undefined) continue
+          sources.set(target.physical, source)
+          for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
+            if (entry.name !== name) continue
+            declarations.push({
+              file: target,
+              line: entry.line,
+              column: entry.column,
+              kind: entry.kind,
+              candidate: entry.candidate,
+            })
+          }
+        }
+        const describe = (declaration: Declaration) =>
+          `${displayPath(root, declaration.file.physical)}:${declaration.line}:${declaration.column} ${
+            declaration.candidate ? "candidate " : ""
+          }${declaration.kind} ${name}`
+        if (declarations.length === 1) {
+          const declaration = declarations[0]
+          details.push(`Auto-resolved declaration: ${describe(declaration)}.`)
+          const anchorLines = sources.get(declaration.file.physical)?.split(/\r\n|\r|\n/)
+          const text = anchorLines?.[declaration.line - 1]
+          const matchesAnchor =
+            text &&
+            Array.from(text.matchAll(whole)).some(
+              (match) => match.index <= declaration.column - 1 && declaration.column - 1 < match.index + name.length,
+            )
+          if (!matchesAnchor) {
+            fallback = "The declaration could not be verified on disk; using text candidates."
+          } else if (lsp._tag === "None") {
+            fallback = "No LSP service available; using text candidates."
+          } else {
+            fallback = "LSP was unavailable or returned no locations; using text candidates."
+            const available = yield* lsp.value
+              .hasClients(declaration.file.physical)
+              .pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(false) }))
+            if (available) {
+              yield* ctx.ask({
+                permission: "lsp",
+                patterns: ["*"],
+                always: ["*"],
+                metadata: {
+                  operation: "findReferences",
+                  filePath: declaration.file.physical,
+                  line: declaration.line,
+                  character: declaration.column,
+                },
+              })
+              const semanticResult = yield* queryLsp(
+                lsp.value,
+                declaration.file,
+                declaration.line,
+                declaration.column,
+                anchorLines,
+              )
+              if (semanticResult) return semanticResult
             }
           }
+        } else if (declarations.length > 1) {
+          const listed = declarations.slice(0, MAX_CANDIDATES).map(describe).join("; ")
+          const more = declarations.length > MAX_CANDIDATES ? `; +${declarations.length - MAX_CANDIDATES} more` : ""
+          details.push(
+            bounded(
+              `Multiple declarations found; pass file, line and column for semantic references: ${listed}${more}.`,
+            ),
+          )
         }
       }
 
-      yield* ctx.ask({
-        permission: "grep",
-        patterns: [pattern],
-        always: ["*"],
-        metadata: { pattern, path: root },
-      })
-      const found = yield* rg.search({
-        cwd: root,
-        pattern,
-        follow: false,
-        glob: excludes,
-        maxMatches: 300,
-        budget: SEARCH_BUDGET,
-        signal: ctx.abort,
-      })
-      const notes: string[] = []
-      if (found.partial) notes.push("Ripgrep could not search some paths.")
-      if (found.capped || found.byteLimit || found.oversized)
-        notes.push("Ripgrep search limits omitted some candidate lines.")
-      const sites: Site[] = []
-      let skipped = false
-      let capped = false
-      search: for (const item of found.items) {
-        ctx.abort.throwIfAborted()
-        const text = item.lines.text.replace(/\r?\n$/, "")
-        for (const match of text.matchAll(whole)) {
-          if (sites.length === MAX_RESULTS) {
-            capped = true
-            break search
-          }
-          const local = yield* getFile(path.resolve(root, item.path.text))
-          if (!local) {
-            skipped = true
-            break
-          }
-          sites.push({ file: local, line: item.line_number, column: match.index + 1, text })
-        }
-      }
-      if (skipped) notes.push("Some paths could not be verified inside the workspace.")
-      if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
-      yield* askRead(sites.map((site) => site.file))
-      return result(name, root, "text", sites, notes, fallback)
+      if (!found) found = yield* search()
+      return yield* textResult(found, skippedPaths, readGranted)
     }, Effect.orDie)
 
     return {
       description:
-        "Find references to an exact identifier in the current workspace. Supply name and optionally file, line and column to use LSP semantic references. Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
+        "Find references to an exact identifier in the current workspace. Name-only queries resolve a unique declaration for LSP semantic references or list multiple candidates; supply file, line and column to force an anchor. Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
       parameters: Parameters,
       execute,
     }

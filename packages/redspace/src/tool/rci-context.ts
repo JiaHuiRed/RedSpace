@@ -1,5 +1,18 @@
 type Hit = { file: string; line: number; text: string }
 
+const documentationExtensions =
+  /\.(?:md|mdx|markdown|txt|rst|adoc|json|jsonc|json5|yml|yaml|toml|ini|cfg|conf|csv|tsv|xml|svg)$/i
+const testPath =
+  /(?:^|[\\/])(?:__tests__|tests?|specs?|e2e)(?:[\\/]|$)|(?:^|[\\/])[^\\/]*\.(?:test|spec|e2e)\.[^\\/]+$/i
+const tierBonus = { source: 4, test: 0, docs: -4 } as const
+
+// Expects a workspace-relative path so ancestor directories of the workspace cannot change a file's tier.
+export function fileTier(file: string): keyof typeof tierBonus {
+  if (documentationExtensions.test(file)) return "docs"
+  if (testPath.test(file)) return "test"
+  return "source"
+}
+
 const chinese = new Intl.Segmenter("zh", { granularity: "word" })
 const stop = new Set(
   (
@@ -39,13 +52,20 @@ export function terms(query: string): string[] {
 
 const declaration =
   /^\s*(?:<script\b[^>]*>\s*)?(?:(?:export|default|declare|abstract|async)\s+)*(?:function(?:\s*\*\s*|\s+)|(?:class|interface|type|enum|namespace|const|let|var|def)\s+)([\p{L}\p{N}_$]+)/u
-const gdDeclaration = /^\s*(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(?:func|class_name|signal|var|const|enum)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
+const gdDeclaration =
+  /^\s*(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(?:func|class_name|signal|var|const|enum)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
 const method =
   /^\s*(?:(?:public|private|protected|static|async|override)\s+)*([\p{L}_$][\p{L}\p{N}_$]*)\s*\([^)]*\)\s*(?::[^={\r\n]+)?\s*\{/u
 const nearbyLines = 6
 
 export function rank(words: string[], hits: Hit[]): Hit[] {
   const query = [...new Set(words.filter(Boolean).map((word) => word.toLowerCase()))]
+  const callers = query.map((word) => ({
+    pattern: new RegExp(
+      `(?:^|[^\\p{L}\\p{N}_$])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(?:\\?\\.\\s*)?\\(`,
+      "u",
+    ),
+  }))
   const scored = hits.flatMap((hit) => {
     const text = hit.text.toLowerCase()
     const matched = query.filter((word) => text.includes(word))
@@ -55,12 +75,16 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     const gd = file.endsWith(".gd") ? gdDeclaration.exec(hit.text)?.[1] : undefined
     const name = (gd ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1])?.toLowerCase()
     const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
+    const comment = /^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text)
+    const call = !comment && !name && callers.some((caller) => caller.pattern.test(text))
     const score =
       10 * matched.length +
       (matched.some((word) => name?.includes(word)) ? 4 : 0) +
       (matched.some((word) => tokens.has(word)) ? 2 : 0) +
-      (matched.some((word) => file.includes(word)) ? 1 : 0) -
-      (/^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text) ? 1 : 0)
+      (matched.some((word) => file.includes(word)) ? 1 : 0) +
+      tierBonus[fileTier(hit.file)] -
+      (comment ? 1 : 0) +
+      (call ? 2 : 0)
     return [{ hit, score }]
   })
 
