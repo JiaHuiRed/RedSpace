@@ -14,6 +14,7 @@ async function until(label: string, done: () => boolean) {
 type Spawned = {
   exit: (code: number) => void
   healthy: (ok: boolean) => void
+  signal: AbortSignal
 }
 
 function harness(options: { maxInWindow?: number } = {}) {
@@ -26,7 +27,7 @@ function harness(options: { maxInWindow?: number } = {}) {
   let killed = 0
 
   const supervisor = createSidecarSupervisor({
-    spawn: async (onExit) => {
+    spawn: async (onExit, signal) => {
       let resolve!: () => void
       let reject!: (error: Error) => void
       const health = new Promise<void>((res, rej) => {
@@ -34,6 +35,7 @@ function harness(options: { maxInWindow?: number } = {}) {
         reject = rej
       })
       spawned.push({
+        signal,
         // 真实链路里 server.ts 的 getFailure 会让 waitUntilHealthy 在进程退出后立刻 reject，
         // 这里同步模拟，否则测试会挂在「等一个永远不会来的健康结果」上。
         exit: (code) => {
@@ -143,6 +145,64 @@ describe("sidecar supervisor", () => {
 
     expect(h.spawned).toHaveLength(1)
     expect(h.delays).toHaveLength(0)
+  })
+
+  test("an exit between reporting healthy and finishing recovery still gets one replacement", async () => {
+    const h = harness()
+    const starting = h.supervisor.start()
+    h.spawned[0]!.healthy(true)
+    await starting
+    h.spawned[0]!.exit(1)
+    await until("replacement", () => h.spawned.length === 2)
+    h.spawned[1]!.healthy(true)
+    await Promise.resolve()
+    expect(h.supervisor.state().phase).toBe("running")
+    expect(h.supervisor.recovering()).toBe(true)
+    h.spawned[1]!.exit(1)
+    await until("second replacement", () => h.spawned.length === 3)
+    h.spawned[2]!.healthy(true)
+    await until("running", () => !h.supervisor.recovering())
+    expect(h.supervisor.state().pid).toBe(1003)
+    expect(h.delays).toHaveLength(2)
+  })
+
+  test("manual retry cannot duplicate a starting or healthy sidecar", async () => {
+    const h = harness()
+    const starting = h.supervisor.start()
+    void h.supervisor.retry()
+    await tick()
+    expect(h.spawned).toHaveLength(1)
+    h.spawned[0]!.healthy(true)
+    await starting
+    void h.supervisor.retry()
+    await tick()
+    expect(h.spawned).toHaveLength(1)
+    expect(h.delays).toHaveLength(0)
+    expect(h.supervisor.state().phase).toBe("running")
+  })
+
+  test("stop aborts an in-flight spawn and reaps a listener delivered after cancellation", async () => {
+    const h = harness()
+    const starting = h.supervisor.start()
+    h.supervisor.stop()
+    await expect(starting).rejects.toThrow()
+    expect(h.killed()).toBe(1)
+    expect(h.spawned[0]!.signal.aborted).toBe(true)
+    expect(h.delays).toHaveLength(0)
+  })
+
+  test("a stale retry after stop cannot revive a failed supervisor", async () => {
+    const h = harness({ maxInWindow: 0 })
+    const starting = h.supervisor.start()
+    h.spawned[0]!.healthy(true)
+    await starting
+    h.spawned[0]!.exit(1)
+    await until("failed", () => !h.supervisor.recovering())
+    expect(h.supervisor.state().phase).toBe("failed")
+    h.supervisor.stop()
+    await h.supervisor.retry()
+    expect(h.events).not.toContain("sidecar recovery retry requested")
+    expect(h.spawned).toHaveLength(1)
   })
 
   test("quitting stops late callbacks from spawning again", async () => {

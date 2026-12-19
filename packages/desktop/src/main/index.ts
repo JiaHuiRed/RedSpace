@@ -317,15 +317,17 @@ let nextSpawnHook: { needsMigration: boolean; onSqliteProgress?: (progress: Sqli
 }
 
 const supervisor = createSidecarSupervisor({
-  spawn: async (onExit) => {
+  spawn: async (onExit, signal) => {
     const cfg = sidecarSpawnCfg
     if (!cfg) throw new Error("sidecar spawn requested before the server configuration is ready")
     // 261024 Red 上代孤儿清完才起新进程——与冷启动 sweep-then-spawn 同一条先后硬约束。
     //   killOrphanChildren 内部逐步吞错，这里不会因单步清扫失败而卡住恢复。
     await orphanCleanup
+    signal.throwIfAborted()
     const hook = nextSpawnHook
     nextSpawnHook = { needsMigration: false }
     const { listener, health } = await spawnLocalServer(cfg.hostname, cfg.port, cfg.password, {
+      signal,
       needsMigration: hook.needsMigration,
       userDataPath: cfg.userDataPath,
       onSqliteProgress: hook.onSqliteProgress,
@@ -1026,8 +1028,10 @@ const main = Effect.gen(function* () {
   if (loadExit._tag === "Failure") {
     const detail = Cause.squash(loadExit.cause)
     const message = detail instanceof Error ? detail.message : String(detail)
-    logger.error("sidecar startup failed", { error: message })
     Deferred.failSync(serverReady, () => (detail instanceof Error ? detail : new Error(message)))
+    // 启动途中主动退出也会取消等待，不能再弹崩溃提示阻止退出。
+    if (quitting) return
+    logger.error("sidecar startup failed", { error: message })
     // 260929 Red 弹窗前落诊断报告，路径直接给到弹窗里，省去「该看哪个日志」的排查弯路
     const reportPath = writeCrashReport("sidecar startup failed", { error: message })
     dialog.showErrorBox(
