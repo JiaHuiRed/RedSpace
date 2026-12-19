@@ -131,7 +131,8 @@ async function turn(api, text) {
     if (!finished) await delay(100)
   }
   await send
-  return (await api("GET", `/session/${session.id}/message`)).flatMap((m) => m.parts.filter((p) => p.type === "tool"))
+  const messages = await api("GET", `/session/${session.id}/message`)
+  return { session, tools: messages.flatMap((m) => m.parts.filter((p) => p.type === "tool")) }
 }
 try {
   const api = await open({ firstLaunch: true })
@@ -167,14 +168,22 @@ try {
       models: { "local-coder": { name: "Local coder", tool_call: true, limit: { context: 32768, output: 2048 } } },
     } },
   })
-  const tools = await turn(api, "Update label.txt from status=pending to status=ready. Remember the project label convention and my cross-project summary preference using the memory skill.")
+  const { session, tools } = await turn(api, "Update label.txt from status=pending to status=ready. Remember the project label convention and my cross-project summary preference using the memory skill.")
   assert.deepEqual(tools.map((t) => [t.tool, t.state.status]), steps.map(([name]) => [name, "completed"]))
   assert.equal((await readFile(taskFile, "utf8")).trim(), "status=ready")
   assert.match(await readFile(projectMemory, "utf8"), /amber/)
   assert.match(await readFile(globalMemory, "utf8"), /short final summary/)
   await desktop.close()
   desktop = undefined
-  await turn(await open(), "Recall the saved preferences in a new session.")
+  const restarted = await open()
+  const page = await desktop.firstWindow()
+  await page.evaluate((hash) => { location.hash = hash }, `#code/${first.id}/${session.id}`)
+  const reader = page.locator('main [data-component="session-reader"]')
+  await expect(reader).toHaveAttribute("data-state", "ready", { timeout: 30000 })
+  await expect(reader.locator('[data-slot="row"]').filter({ hasText: "Update label.txt from status=pending" })).toBeVisible()
+  await expect(reader.locator('[data-slot="row"]').getByText("Done.", { exact: true })).toBeVisible()
+  console.log("The restarted Electron reader displayed the stored user request and its completed reply.")
+  await turn(restarted, "Recall the saved preferences in a new session.")
   assert.ok(replayedMemory)
   assert.ok((await stat(path.join(globalRoot, "data", "redspace.db"))).size > 0)
   for (const file of sentinels) assert.equal(await readFile(file, "utf8"), "development sentinel")
