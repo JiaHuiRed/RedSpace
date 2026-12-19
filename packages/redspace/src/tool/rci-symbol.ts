@@ -221,10 +221,12 @@ function indentedCandidates(source: string, godot: boolean): Symbol[] {
   return output
 }
 
+export const luaFunction = /^\s*(?:local\s+)?(function)\s+(?:[\w]+[.:])*([_\w]+)/
+
 const patterns: Record<string, RegExp | undefined> = {
   ".ts":
     /^\s*(?:(?:export|default|declare|abstract|async)\s+)*(function|class|interface|enum|type|const|let|var)\s+([$A-Z_a-z][$\w]*)/,
-  ".lua": /^\s*(?:local\s+)?(function)\s+(?:[\w]+[.:])*([_\w]+)/,
+  ".lua": luaFunction,
   ".sql":
     /^\s*create\s+(?:or\s+replace\s+)?(?:temporary\s+|unique\s+)?(table|view|function|procedure|index|trigger|type)\s+(?:if\s+not\s+exists\s+)?(?:[\w"]+\.)?["`\[]?([_\w]+)/i,
   ".rb": /^\s*(def|class|module)\s+(?:self\.)?([\w:]+[!?=]?)/,

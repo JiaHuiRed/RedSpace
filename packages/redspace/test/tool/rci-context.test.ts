@@ -163,3 +163,14 @@ test("a matching compound identifier favors its module across path styles", () =
     expect(rank([id, "key"], [common, owner])[0]).toBe(owner)
   }
 })
+
+test("Lua module functions and receiver methods outrank calls and comments", () => {
+  for (const owner of ["module.", "obj.methods:", ""]) {
+    const def = { file: "z.lua", line: 3, text: "function " + owner + "read_frame(input)" }
+    const call = { file: "a.lua", line: 7, text: "return input:read_frame(input)" }
+    const comment = { file: "a.lua", line: 20, text: "-- function read_frame(input)" }
+    for (const query of ["read_frame", "read frame input"]) {
+      expect(rank(terms(query), [call, comment, def])[0]).toEqual(def)
+    }
+  }
+})

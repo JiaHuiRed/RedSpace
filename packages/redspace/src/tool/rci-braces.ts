@@ -115,7 +115,9 @@ export function braced(ext: string, text: string): OutlineItem[] {
       continue
     }
     const parent = frames.at(-1)
-    if (mark === "}") {
+    // An opening brace inside parentheses never opened a frame (named Dart
+    // parameters, C++ defaults, callbacks). Its closing brace must not pop one.
+    if (mark === "}" && !parens) {
       const closed = frames.pop()
       if (closed?.item) closed.item.end = line
       cursor = i + 1

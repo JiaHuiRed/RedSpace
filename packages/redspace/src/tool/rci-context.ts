@@ -1,3 +1,5 @@
+import { luaFunction } from "./rci-symbol"
+
 type Hit = { file: string; line: number; text: string }
 
 const documentationExtensions =
@@ -190,6 +192,10 @@ const method =
 export const contextBefore = 3
 export const contextAfter = 4
 
+function nameBonus(id: string, matched: string[]) {
+  return Math.min(8, matched.filter((word) => id.includes(word)).length * 3)
+}
+
 export function rank(words: string[], hits: Hit[]): Hit[] {
   const query = [...new Set(words.filter(Boolean).map((word) => word.toLowerCase()))]
   const callers = query.map((word) => ({
@@ -268,13 +274,15 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
 
     const file = hit.file.toLowerCase()
     const gd = file.endsWith(".gd") ? gdDeclaration.exec(hit.text)?.[1] : undefined
-    const candidate = gd ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1]
+    const lua = file.endsWith(".lua") ? luaFunction.exec(hit.text)?.[2] : undefined
+    const candidate = gd ?? lua ?? declaration.exec(hit.text)?.[1] ?? method.exec(hit.text)?.[1]
     const name = candidate?.toLowerCase()
     const tokens = new Set(text.match(/[\p{L}\p{M}\p{N}_$]+/gu))
-    const comment = /^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text)
+    const comment = (file.endsWith(".lua") && /^\s*--/.test(hit.text)) || /^\s*(?:\/\/|#\s|\/\*|\*|<!--)/.test(hit.text)
     const call = !comment && !name && callers.some((caller) => caller.pattern.test(text))
     const tier = fileTier(hit.file)
     let extra = wantsTests && tier === "test" ? 12 : 0
+    if (lua && name && !wantsTests) extra += nameBonus(name, matched)
     let boost = multilingual && candidate && !comment ? affinity(candidate) : 0
     if (!comment && !wantsTests && name && (query.length === 1 ? name === query[0] : identifiers.has(name))) {
       // Prefer public entry points over a local value with the same spelling.
@@ -311,7 +319,7 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
         if (multilingual) boost = Math.max(boost, affinity(m[1]))
         if (multilingual && query.some((w, i) => i > 0 && id.replaceAll("_", "").includes(query[i - 1] + w))) extra += 8
         if (query.includes(id)) extra += 7
-        else if (multilingual) extra += Math.min(8, matched.filter((w) => id.includes(w)).length * 3)
+        else if (multilingual) extra += nameBonus(id, matched)
       }
     }
     const score =

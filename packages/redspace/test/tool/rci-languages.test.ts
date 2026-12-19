@@ -117,6 +117,52 @@ test("C-family signatures carry scope and ignore literals, calls, parameters and
   expect(results.at(-1)).toMatchObject({ start: 7, end: 12, column: 7, owner: "N.Box", candidate: true })
 })
 
+test("braces inside parameter lists preserve the signature, body and following owner", async () => {
+  const dart = [
+    "class Store {",
+    "  String render(",
+    "    int n, {required String suffix, Set<int> ids = const {1, 2}}",
+    "  ) => suffix;",
+    "  void reset() {",
+    "    run(() { flush(); });",
+    "  }",
+    "  int total() => 0;",
+    "}",
+    "String format(int n, {required String unit}) => unit;",
+  ].join("\r\n")
+  const declarations = await symbols("store.dart", dart)
+  expect(declarations.map((entry) => entry.name)).toEqual(["Store", "render", "reset", "total", "format"])
+  expect(declarations[0].end).toBe(9)
+  expect(declarations[1]).toMatchObject({ owner: "Store", line: 2, column: 10, end: 4 })
+  expect(declarations[2]).toMatchObject({ owner: "Store", end: 7 })
+  expect(declarations[3].owner).toBe("Store")
+  expect(declarations[4].owner).toBeUndefined()
+  const cpp = await symbols("box.hpp", "struct Box { void draw(Point p = {0, 0}); int size() const; };")
+  expect(cpp.map(({ name, owner }) => [name, owner])).toEqual([
+    ["Box", undefined],
+    ["draw", "Box"],
+    ["size", "Box"],
+  ])
+})
+
+test("a PHP call after a nested callback remains inside the enclosing method", async () => {
+  const declarations = await symbols(
+    "builder.php",
+    [
+      "<?php class Builder {",
+      "  public function prepare() {",
+      "    each(function ($item) { if ($item) { consume($item); } });",
+      "    $this->configure();",
+      "  }",
+      "  private function configure() {}",
+      "}",
+    ].join("\n"),
+  )
+  expect(declarations.map((entry) => entry.name)).toEqual(["Builder", "prepare", "configure"])
+  expect(declarations[1]).toMatchObject({ line: 2, end: 5 })
+  expect(declarations[2]).toMatchObject({ owner: "Builder", line: 6 })
+})
+
 test("malformed or very long input stays bounded", async () => {
   const source = "/*" + "a".repeat(300_000) + "\nint fake(){}\n"
   expect(await symbols("a.cpp", source)).toEqual([])
