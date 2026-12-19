@@ -746,6 +746,15 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     if (folderHandle() && !draftDirectory()) return
     return items().find((item) => item.id === route().ownerID)
   })
+  const railClient = () => {
+    if (!loaded() || (route().ownerID && !owner())) return
+    // 项目列表可能先于懒加载的首页就绪。等首页选定项目和工作树后再让设置操作该实例。
+    if (codeHome() && items().length) {
+      const selection = homeSelection()
+      if (!selection || (route().ownerID && selection.project.id !== route().ownerID)) return
+    }
+    return client()
+  }
   // 工作区实例按稳定的业务身份交接：目录刷新换了对象、标题变了都不重挂编辑框；
   // 只有模式、owner 或目录真的换了才换实例。
   const ownerKey = createMemo(() => {
@@ -1310,7 +1319,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           owner={owner()}
           sessionID={route().sessionID}
           version={recentsVersion()}
-          client={loaded() && (!route().ownerID || owner()) ? client() : undefined}
+          client={railClient()}
           appVersion={props.appVersion}
           servers={props.servers}
           mobileGateway={props.mobileGateway}

@@ -132,9 +132,23 @@ test("MCP connect and disconnect act on the current directory and trust only the
     )
   }
 
-  await page.goto(`/v2.html#code/${fixture.project.id}`)
-  await page.locator('[data-action="open-settings"]').click()
-  await page.locator('[data-section="code"]').click()
+  // Open settings before the catalog has resolved the routed project.
+  const catalog = Promise.withResolvers<void>()
+  await page.route(
+    (url) => url.port === PORT && url.pathname === "/project",
+    async (route) => {
+      await catalog.promise
+      await route.fallback()
+    },
+  )
+  try {
+    await page.goto(`/v2.html#code/${fixture.project.id}`)
+    await page.locator('[data-action="open-settings"]').click()
+    await page.locator('[data-section="code"]').click()
+    expect(reads).toEqual([])
+  } finally {
+    catalog.resolve()
+  }
   const row = page.locator('[data-slot="settings-code"] [data-mcp="ctx-local"]')
   await expect(row).toHaveAttribute("data-mcp-status", "failed")
   await expect(row).toContainText("spawn EADDRINUSE")
@@ -146,7 +160,7 @@ test("MCP connect and disconnect act on the current directory and trust only the
 
   // 状态读取和两次操作都带着外壳当前的目录，不落到服务端默认实例。
   expect(reads.length).toBeGreaterThanOrEqual(3)
-  expect(reads.every((directory) => directory === fixture.directory)).toBe(true)
+  expect(reads).toEqual(reads.map(() => fixture.directory))
   expect(actions).toEqual([
     { path: "connect", directory: fixture.directory },
     { path: "disconnect", directory: fixture.directory },
