@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.3.0/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.3.1/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -35,6 +35,8 @@ Windows 10 22H2（19045）和 Windows 11 的 x64 桌面版内置[电脑操作](M
 想在手机上接着看回复？在 Windows 桌面版打开「设置 → [局域网互联](docs/plans/lan-relay-v0.1.md)」，用同一可信局域网里的 Android 版 RedSpace Mobile 扫码，就能在选定的会话里读消息、发文字或中止任务。Code 主会话还可把[源码读取审批](docs/plans/lan-relay-v0.2.md)委托给一台手机 5 分钟，每次读取单独决定。命令、写入和电脑操作仍在电脑上审批。
 
 经常做的事可以写成[技能](MANUAL.md#92-写一个自己的技能)。读代码时可以直接在工作区检索源码、符号定义和引用，不用先建索引；需要读 PDF 或操作浏览器时，再按需[接入 MCP 服务](MANUAL.md#94-接入-mcp-服务)。首页能按模型查看用量，想知道一段对话的上下文花在了哪里，可以展开[上下文构成](MANUAL.md#63-看懂上下文和花费)。
+
+想查内存花在哪儿？打开「飞行记录仪 → 运行状态」，可以查看服务器内存、后台任务和本机桌面进程。Windows 上还能对比两次采样，看看这次多了哪些进程、少了哪些。
 
 习惯用终端的话，可以直接用 `@` 选文件、用 `!` 跑命令、用 `/background` 看后台活动。[终端命令速查](MANUAL.md#8-终端与命令)
 
