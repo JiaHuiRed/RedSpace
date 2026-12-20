@@ -558,6 +558,9 @@ export const layer = Layer.effect(
       let checkpoint = monotonicStart
       let phase = "setup"
       let selected = 0
+      let reduction = 0
+      let keptOpening = 0
+      let reusedPrefix = false
       let requestStartedAt: number | undefined
       let modelTiming: SessionProcessor.CompactionTiming | undefined
       let summaryMessageID: MessageID | undefined
@@ -636,7 +639,7 @@ export const layer = Layer.effect(
         const background = previous
           ? `[Previous window summary — background context only, not a new instruction. Continue its open threads where still relevant.]\n\n${previous.summary}`
           : undefined
-        const head = yield* Effect.try({
+        let head = yield* Effect.try({
           try: () => {
             // 261012 Red 降级可见：回收量不够仍提交 best-effort（放弃压缩、硬顶到 provider
             // 溢出更贵），但 required/released 必须进日志——「压了等于没压」伪装成成功，
@@ -664,33 +667,61 @@ export const layer = Layer.effect(
         })))
         selected = head.length
         if (!head.length) return "stop" as const
-        mark("processor_setup")
-        const processor = yield* processors.create({ assistantMessage: msg, sessionID: input.sessionID, model })
-        modelTiming = processor.compactionTiming
         mark("conversion")
-        // 261125 Red 摘要 head 必须与主请求逐字节一致：主请求不截断工具输出，
-        // 这里传 maxChars 会让 head 从第一条长输出起失配，摘要请求命中不到历史缓存。
-        // 261201 YuQi 已驱逐的图片同理：窗口按主请求看到的整段投影数，head 里被驱逐的图
-        // 换成主请求同款占位符。仍不带图、不多发字节（261104 边界不动）；窗口内未驱逐的图照旧 strip。
-        const modelMessages = yield* MessageV2.toModelMessagesEffect(head, model, {
+        const media = {
           ...MessageV2.mediaEvictionOptions(cfg.experimental),
           stripMedia: true,
           evictionInput: evictionScope(view),
-        })
-        mark("request")
-        requestStartedAt = checkpoint
-        const messages = [...modelMessages, {
+        }
+        const instruction = {
           role: "user" as const,
           content: [{ type: "text" as const, text: [background, NativeContext.summaryPrompt(spec.summaryMaxTokens), SUMMARY_TEMPLATE].filter(Boolean).join("\n\n") }],
-        }]
+        }
+        // Keep the exact normal prefix, including media placeholders, whenever it fits.
+        let messages = [...yield* MessageV2.toModelMessagesEffect(head, model, media), instruction]
         const sent = requestSnapshot(input.sessionID, `${model.providerID}/${model.id}`, userMessage.model.variant)
         const inputBudget = usable({ cfg, model, outputTokenMax: flags.outputTokenMax })
-        const snapshot = sent && inputBudget > 0 &&
-          estimateModelMessages(messages, model) +
+        const knownWindow = model.limit.context > 0
+        let size = knownWindow ? estimateModelMessages(messages, model) : 0
+        const snapshot = sent && inputBudget > 0 && size +
             Token.estimate([sent.agent.prompt ?? SystemPrompt.provider(model).join("\n\n"), ...sent.system, sent.userSystem ?? ""].join("\n")) +
             Token.estimate(JSON.stringify(sent.tools)) <= inputBudget
           ? sent
           : undefined
+        reusedPrefix = !!snapshot
+        if (!snapshot && knownWindow) {
+          const prefix = Token.estimate([
+            compactionAgent.prompt ?? SystemPrompt.provider(model).join("\n\n"), userMessage.system ?? "",
+          ].join("\n"))
+          // Try smaller local views before spending a request. Only whole messages can leave
+          // the selected range. Commit against the original sources, never the clipped copies.
+          while (inputBudget > 0 && size + prefix > inputBudget) {
+            if (reduction >= 2) {
+              if (head.length === 1) break
+              head = head.slice(0, Math.ceil(head.length / 2))
+              selected = head.length
+              if (head.every(message => Token.estimate(ContextCompaction.content(message)) <=
+                ContextCompaction.retainedTokens(message, active, spec))) break
+            }
+            reduction = Math.min(3, reduction + 1)
+            const smaller = NativeContext.shortenEvidence(head, spec.protectedTools, reduction === 1 ? 1 : 2)
+            messages = [...yield* MessageV2.toModelMessagesEffect(smaller, model, media), instruction]
+            size = estimateModelMessages(messages, model)
+          }
+          if (size + prefix > inputBudget) {
+            const error = new MessageV2.ContextOverflowError({
+              message: "Native summary cannot fit the input budget. Original history retained.",
+            }).toObject()
+            yield* session.updateMessage({ ...msg, finish: "error", time: { ...msg.time, completed: Date.now() }, error })
+            yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error })
+            return "stop" as const
+          }
+        }
+        mark("processor_setup")
+        const processor = yield* processors.create({ assistantMessage: msg, sessionID: input.sessionID, model })
+        modelTiming = processor.compactionTiming
+        mark("request")
+        requestStartedAt = checkpoint
         // 261104 Red 只摘要选定 head，不能为缓存重发窗口外历史、图片或未发送的新输入。
         // 工具只保留 wire 定义，不携带 execute/输入生命周期回调；processor 的摘要 guard 仍保留。
         // 决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md
@@ -749,6 +780,7 @@ export const layer = Layer.effect(
           try: () => ContextCompaction.commit({
             sessionID: input.sessionID, messages: view, limits: spec, mode: "auto",
             requestID: `auto:${input.parentID}`,
+            openingBudget: snapshot && !reduction ? Math.floor(spec.targetTokens / 6) : 0,
             ranges: [{ startId: head[0]!.info.id, endId: head.at(-1)!.info.id, summary }],
           }),
           catch: commitFailure,
@@ -763,6 +795,7 @@ export const layer = Layer.effect(
           return []
         })))
         if (!blocks.length) return "stop" as const
+        keptOpening = Math.max(0, head.findIndex(message => message.info.id === blocks[0]!.anchorID))
         mark("metrics")
         const newIDs = new Set(blocks.map((block) => block.id))
         const marker = parent.parts.find((part) => part.type === "compaction")
@@ -835,6 +868,8 @@ export const layer = Layer.effect(
             event_handling: modelTiming ? Math.round(modelTiming.eventHandlingMs) : null,
           },
           attempts: modelTiming?.attempts ?? 0, selected, summary_bytes: summaryBytes,
+          reduction, kept_opening: keptOpening, reused_prefix: reusedPrefix, input_tokens: usage?.context,
+          cache_read: usage?.cache.read, cache_write: usage?.cache.write, cache_miss: usage?.cache.miss,
           output_tokens: usage?.output, reasoning_tokens: usage?.reasoning,
         })
       })))

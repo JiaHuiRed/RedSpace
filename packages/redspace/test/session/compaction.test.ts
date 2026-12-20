@@ -1035,7 +1035,8 @@ describe("session.compaction.process", () => {
           const ctx = yield* TestInstance
           const chat = yield* ssn.create({ title: "Summary tool isolation" })
           yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
-          const first = yield* createUserMessage(chat.id, "Earlier task")
+          const opening = "Keep this source contract unchanged. ".repeat(80)
+          const first = yield* createUserMessage(chat.id, opening)
           const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
           yield* ssn.updatePart({
             id: PartID.ascending(), messageID: done.id, sessionID: chat.id, type: "text",
@@ -1072,6 +1073,9 @@ describe("session.compaction.process", () => {
             parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: false,
           })).toBe("continue")
           expect(executed).toBe(0)
+          // A matching snapshot can move the replacement without moving the summary request.
+          expect(JSON.stringify(captured?.messages)).toContain(opening)
+          expect(ContextCompaction.list(chat.id)[0]?.anchorID).toBe(reuse ? done.id : first.id)
           expect(captured?.toolChoice).toBe("none")
           expect(JSON.stringify(captured?.messages)).toContain("## Conversation Continuity")
           expect(captured?.agent.name).toBe(reuse ? "build" : "compaction")
@@ -1593,6 +1597,71 @@ describe("session.compaction.process", () => {
       } }),
     }))
   })
+
+  for (const kind of ["read", "bash", "text", "prefix", "zero"] as const) {
+    itCompaction.instance(`native overflow preserves evidence and invokes the summary processor at most once (${kind})`, () => {
+      const responses = llm()
+      const inputs: LLM.StreamInput[] = []
+      responses.push(reply("Verified the first step. Further verification is pending.", input => inputs.push(input)))
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const ctx = yield* TestInstance
+        const chat = yield* ssn.create({})
+        const first = yield* createUserMessage(chat.id, "Preserve the requirements.")
+        const initial = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+        yield* ssn.updatePart({
+          id: PartID.ascending(), messageID: initial.id, sessionID: chat.id, type: "text",
+          text: "FIRST TASK DATA ".repeat(200),
+        })
+        const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+        const body = "HEADER" + "long evidence ".repeat(3500) + "DIAGNOSTIC END"
+        const base = { id: PartID.ascending(), messageID: done.id, sessionID: chat.id }
+        if (kind === "text" || kind === "prefix")
+          yield* ssn.updatePart({ ...base, type: "text", text: body })
+        else
+          yield* ssn.updatePart({
+            ...base, type: "tool", tool: kind, callID: "evidence",
+            state: { status: "completed", input: {}, title: kind, metadata: {}, output: body, time: { start: 1, end: 2 } },
+          })
+        yield* createUserMessage(chat.id, "This latest request stays live.")
+        yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
+        const messages = yield* ssn.messages({ sessionID: chat.id })
+        const result = yield* SessionCompaction.use.process({
+          parentID: messages.at(-1)!.info.id, messages, sessionID: chat.id, auto: true,
+        })
+        const blocks = ContextCompaction.list(chat.id)
+        expect(ContextCompaction.content(ContextCompaction.getRaw(chat.id, done.id))).toContain(body)
+        if (kind === "prefix" || kind === "zero") {
+          expect(result).toBe("stop")
+          expect(inputs).toHaveLength(0)
+          expect(blocks).toHaveLength(0)
+          return
+        }
+        expect(result).toBe("continue")
+        expect(inputs).toHaveLength(1)
+        const request = JSON.stringify(inputs[0]!.messages)
+        expect(request).toContain("FIRST TASK DATA")
+        expect(request).not.toContain("This latest request")
+        expect(request).not.toContain(body)
+        if (kind === "text") {
+          expect(blocks[0]!.sourceMessageIDs).not.toContain(done.id)
+          expect(request).not.toContain("HEADER")
+          expect(ContextCompaction.project(messages, blocks).map(m => m.info.id)).toContain(done.id)
+          return
+        }
+        expect(blocks[0]!.sourceMessageIDs).toContain(done.id)
+        expect(request).toContain("Middle omitted")
+        expect(request).toContain("HEADER")
+        expect(request).toContain("DIAGNOSTIC END")
+      }).pipe(withCompaction({
+        llm: responses.layer,
+        provider: ProviderTest.fake({ model: createModel({ context: kind === "zero" ? 1000 : kind === "prefix" ? 1300 : 9000, output: 1000 }) }),
+        config: cfg({ native: {
+          enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000,
+        } }),
+      }))
+    })
+  }
 
   itCompaction.instance("native compaction rejects fully protected history without a model request", () => {
     const evidence = spyOn(Log.create({ service: "session.compaction" }), "warn")

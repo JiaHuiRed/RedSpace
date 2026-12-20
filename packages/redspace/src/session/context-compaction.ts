@@ -55,6 +55,7 @@ export interface Block {
   summary: string
   protectedRecords: ProtectedRecord[]
   locations?: string
+  shellExit?: { messageID: MessageID; code: number }
   mode: "auto" | "import"
   active: boolean
   disabledByUser: boolean
@@ -66,6 +67,7 @@ export interface Block {
 }
 
 export interface CommitInput {
+  openingBudget?: number
   sessionID: SessionID
   messages: MessageV2.WithParts[]
   ranges: Range[]
@@ -109,6 +111,7 @@ export function render(block: Block) {
     block.topic,
     block.summary,
     ...block.protectedRecords.map(renderProtected),
+    block.shellExit && `[Historical shell exit ${block.shellExit.code}. Check context_read ${block.shellExit.messageID} before inferring the outcome.]`,
     block.locations,
   ].filter(Boolean).join("\n\n")
 }
@@ -178,7 +181,7 @@ message.parts.some((part) =>
     const occupied = new Set<string>()
     const newBlocks: Block[] = []
     const beforeTokens: number[] = []
-    const hints: string[] = []
+    const hints: { locations?: string; shellExit?: Block["shellExit"] }[] = []
     for (const range of input.ranges) {
       const start = endpoint(input.messages, active, range.startId)
       const end = endpoint(input.messages, active, range.endId)
@@ -230,26 +233,39 @@ message.parts.some((part) =>
       }
       if (/\{\{block:[^}]+\}\}/.test(summary)) throw new Error("Unknown nested block marker")
       checkSummary(summary, input.limits)
+      const inherited = consumed.flatMap(old => old.protectedRecords)
+      const stale = input.mode === "auto" ? supersededTodos([...inherited, ...protectedRecords], sources) : new Set()
       const block: Block = {
         id: randomUUID(), sessionID: input.sessionID,
         sourceMessageIDs: [...new Set(sources)], consumedBlockIDs: consumed.map((old) => old.id),
         anchorID: selected[0]!.info.id, summary,
         protectedRecords: [...new Map([
-          ...carryProtected(consumed.flatMap((old) => old.protectedRecords), input.limits, sources),
-          ...protectedRecords,
+          ...carryProtected(inherited.filter(r => !stale.has(r)), input.limits, sources),
+          ...protectedRecords.filter(r => !stale.has(r)),
         ].map((record) => [`${record.messageID}:${record.partID}`, record])).values()],
         mode: input.mode, active: true, disabledByUser: false, topic: range.topic ?? "",
         committedAt: Date.now(), requestID: input.requestID, sourceHashes,
       }
-      if (input.mode === "auto" && !input.limits.protectedTools.includes("code_symbol"))
-        hints.push(codeLocations(input.messages, start, end, summary))
+      if (input.mode === "auto") hints.push({
+        locations: input.limits.protectedTools.includes("code_symbol") ? undefined :
+          codeLocations(input.messages, start, end, summary),
+        shellExit: input.limits.protectedTools.includes("bash") ? undefined :
+          latestExit(input.messages, start, end),
+      })
       beforeTokens.push(Token.estimate(selected.map(content).join("\n")))
       newBlocks.push(block)
     }
     const consumed = new Set(newBlocks.flatMap((block) => block.consumedBlockIDs))
     const untouched = active.filter((block) => !consumed.has(block.id))
-    const protectedCount = newBlocks.reduce((total, block) => total + block.protectedRecords.length, 0)
+    let protectedCount = newBlocks.reduce((total, block) => total + block.protectedRecords.length, 0)
     if (input.mode === "auto") fitActive(newBlocks, untouched, input.messages, input.limits)
+    if (input.mode === "auto" && input.openingBudget && !active.length && newBlocks.length === 1) {
+      const block = newBlocks[0]!
+      const count = block.protectedRecords.length
+      const before = preserveOpening(block, input.messages, Math.min(16_384, input.openingBudget, input.limits.retainedMaxTokens))
+      if (before) beforeTokens[0] = before
+      protectedCount -= count - block.protectedRecords.length
+    }
     for (const [index, block] of newBlocks.entries()) {
       if (Token.estimate(render(block)) >= beforeTokens[index]!)
         throw new Error("Compression has no positive savings after protection")
@@ -258,14 +274,20 @@ message.parts.some((part) =>
     checkActive(next, input.limits)
     // Add optional navigation last. It must never evict evidence or turn a valid commit into a failure.
     let remaining = 2048 - untouched.reduce((n, block) => n + Buffer.byteLength(block.locations ?? ""), 0)
-    for (const [index, locations] of hints.entries()) {
-      if (!locations || Buffer.byteLength(locations) > remaining) continue
+    for (const [index, { locations, shellExit }] of hints.entries()) {
       const block = newBlocks[index]!
+      const fits = () => {
+        const projected = next.map(render).join("\n")
+        return Token.estimate(render(block)) < beforeTokens[index]! &&
+          Token.estimate(projected) <= input.limits.activeMaxTokens && Buffer.byteLength(projected) <= input.limits.activeMaxBytes
+      }
+      if (shellExit && !block.summary.includes(shellExit.messageID)) {
+        block.shellExit = shellExit
+        if (!fits()) delete block.shellExit
+      }
+      if (!locations || Buffer.byteLength(locations) > remaining) continue
       block.locations = locations
-      const projected = next.map(render).join("\n")
-      if (Token.estimate(render(block)) >= beforeTokens[index]! ||
-        Token.estimate(projected) > input.limits.activeMaxTokens || Buffer.byteLength(projected) > input.limits.activeMaxBytes)
-        delete block.locations
+      if (!fits()) delete block.locations
       else remaining -= Buffer.byteLength(locations)
     }
     for (const block of newBlocks) {
@@ -309,7 +331,8 @@ export function invalidate(sessionID: SessionID, messageIDs: readonly string[]):
   const ids = new Set(messageIDs)
   Database.transaction((db) => {
     for (const block of list(sessionID)) {
-      if (!block.sourceMessageIDs.some((id) => ids.has(id))) continue
+      // A preserved opening remains visible but was also evidence for this summary.
+      if (!block.sourceMessageIDs.some(id => ids.has(id)) && !Object.keys(block.sourceHashes).some(id => ids.has(id))) continue
       db.update(Table).set({ active: false, data: { ...block, active: false, disabledByUser: true } })
         .where(eq(Table.id, block.id)).run()
     }
@@ -319,10 +342,12 @@ export function invalidate(sessionID: SessionID, messageIDs: readonly string[]):
 export function clone(sourceSessionID: SessionID, targetSessionID: SessionID, idMap: ReadonlyMap<string, MessageID>): void {
   Database.transaction((db) => {
     const rows = db.select().from(Table).where(eq(Table.session_id, sourceSessionID)).all()
-      .filter((row) => row.data.sourceMessageIDs.every((id) => idMap.has(id)))
+      .filter(row => row.data.sourceMessageIDs.every(id => idMap.has(id)) &&
+        Object.keys(row.data.sourceHashes).every(id => idMap.has(id)))
     const blockIDs = new Map(rows.map((row) => [row.id, randomUUID()]))
     for (const row of rows) {
       const block = row.data
+      const covered = new Set<string>(block.sourceMessageIDs)
       const copied: Block = {
         ...block, id: blockIDs.get(block.id)!, sessionID: targetSessionID,
         sourceMessageIDs: block.sourceMessageIDs.map((id) => idMap.get(id)!),
@@ -332,7 +357,10 @@ export function clone(sourceSessionID: SessionID, targetSessionID: SessionID, id
         protectedRecords: block.protectedRecords.map((record) => ({
           ...record, messageID: idMap.get(record.messageID)!,
         })),
-        sourceHashes: {}, requestID: `fork:${targetSessionID}:${block.id}`,
+        ...(block.shellExit ? { shellExit: { ...block.shellExit, messageID: idMap.get(block.shellExit.messageID)! } } : {}),
+        sourceHashes: Object.fromEntries(Object.entries(block.sourceHashes)
+          .flatMap(([id, hash]) => !covered.has(id) ? [[idMap.get(id)!, hash]] : [])),
+        requestID: `fork:${targetSessionID}:${block.id}`,
       }
       db.insert(Table).values({
         id: copied.id, session_id: targetSessionID, active: copied.active,
@@ -418,6 +446,107 @@ export function retainedTokens(message: MessageV2.WithParts, blocks: Block[], li
   const old = blocks.find((block) => block.anchorID === message.info.id)
   const records = old ? carryProtected(old.protectedRecords, limits, old.sourceMessageIDs) : protect(message, limits)
   return Token.estimate(records.map(renderProtected).join("\n\n"))
+}
+
+// Keep a contiguous, already protected opening in its original position. The summary
+// still sees exactly the selected window. Only the replacement starts later. Never
+// extend a prefix by pinning source reads, old plans, logs, media or model reasoning.
+function preserveOpening(block: Block, messages: MessageV2.WithParts[], budget: number) {
+  if (!Number.isFinite(budget) || budget <= 0 || block.anchorID !== messages[0]?.info.id || block.consumedBlockIDs.length) return 0
+  const saved = new Set(block.protectedRecords.map(record => record.partID))
+  const prefix = new Set<MessageID>()
+  let chars = 0
+  let bytes = 0
+  for (let i = 0; i < block.sourceMessageIDs.length - 1; i++) {
+    const { info, parts } = messages[i]!
+    if (info.id !== block.sourceMessageIDs[i] || (info.role === "assistant" && (info.error || info.summary))) break
+    let protectedPart = false
+    const eligible = parts.every(part => {
+      if (part.type === "step-start" || part.type === "step-finish" ||
+        (part.type === "text" && part.synthetic && part.id === `prt_context_${info.id}`)) return true
+      if (!saved.has(part.id)) return false
+      protectedPart = true
+      return (part.type === "text" && info.role === "user" && !part.synthetic && !part.ignored) ||
+        (part.type === "tool" && info.role === "assistant" && part.tool === "skill" &&
+          part.state.status === "completed" && !part.state.attachments?.length &&
+          part.state.time.compacted === undefined && Buffer.byteLength(JSON.stringify(part.state.input)) <= 192)
+    })
+    if (!eligible || !protectedPart) break
+    const body = content(messages[i]!)
+    const next = messages[i + 1]!.info
+    if (next.role === "assistant" && (next.error || next.summary)) break
+    if (chars + body.length > budget * Token.CHARS_PER_TOKEN || bytes + Buffer.byteLength(body) > budget * 4) break
+    chars += body.length
+    bytes += Buffer.byteLength(body)
+    prefix.add(info.id)
+  }
+  // A short greeting rarely crosses even one cache block. Skip it and keep the existing rendering.
+  if (bytes < 512 || !prefix.size) return 0
+  const rest = messages.slice(prefix.size, block.sourceMessageIDs.length)
+  const candidate = {
+    ...block,
+    anchorID: rest[0]!.info.id,
+    sourceMessageIDs: block.sourceMessageIDs.slice(prefix.size),
+    protectedRecords: block.protectedRecords.filter(record => !prefix.has(record.messageID)),
+  }
+  const before = Token.estimate(rest.map(content).join("\n"))
+  if (Token.estimate(render(candidate)) >= before) return 0
+  Object.assign(block, candidate)
+  return before
+}
+
+// Only a complete newer snapshot with every old item can supersede a todo record.
+// Keep renamed or dropped tasks and unfamiliar formats verbatim. Never edit the ledger.
+function supersededTodos(records: ProtectedRecord[], sources: MessageID[]) {
+  const todos = records.filter(r => r.kind === "tool" && (r.tool === "todowrite" || r.tool === "todoread"))
+  const stale = new Set<ProtectedRecord>()
+  if (todos.length < 2) return stale
+  const order = new Map(sources.map((id, i) => [id, i]))
+  const last = todos.reduce((a, b) => order.get(a.messageID)! > order.get(b.messageID)! ? a : b)
+  if (todos.some(r => r !== last && r.messageID === last.messageID)) return stale
+
+  function items(record: ProtectedRecord) {
+    try {
+      const list: unknown = JSON.parse(record.text)
+      if (!Array.isArray(list) || !list.length) return
+      const keys = new Set<string>()
+      for (const item of list) {
+        if (!item || typeof item.content !== "string" || !item.content ||
+          !["pending", "in_progress", "completed", "cancelled"].includes(item.status) ||
+          !["high", "medium", "low"].includes(item.priority) ||
+          Object.keys(item).some(key => !["id", "parent_id", "content", "status", "priority"].includes(key) ||
+            typeof item[key] !== "string")) return
+        keys.add(JSON.stringify([item.id, item.parent_id, item.content]))
+      }
+      if (keys.size === list.length) return keys
+    } catch {
+      // Truncated and older non-JSON results are not safe to collapse.
+    }
+  }
+  const current = items(last)
+  if (!current) return stale
+  for (const record of todos) {
+    if (record === last) continue
+    const older = items(record)
+    if (older && [...older].every(key => current.has(key))) stale.add(record)
+  }
+  return stale
+}
+
+// A completed shell tool can have a non-zero status. Only carry a reference to
+// the last such observation if no later shell call supersedes it. Never copy commands.
+function latestExit(messages: MessageV2.WithParts[], start: number, end: number) {
+  for (let i = messages.length - 1; i >= start; i--) {
+    const { info, parts } = messages[i]!
+    const shell = parts.findLast(p => p.type === "tool" && p.tool === "bash")
+    if (!shell || shell.type !== "tool") continue
+    if (i > end || info.role !== "assistant" || !/^msg_[a-zA-Z0-9]{1,64}$/.test(info.id) ||
+      shell.state.status !== "completed" || shell.state.time.compacted !== undefined) return
+    const code = shell.state.metadata.exit
+    if (typeof code === "number" && Number.isSafeInteger(code) && code !== 0 &&
+      shell.state.output.includes("Exit code " + code)) return { messageID: info.id, code }
+    return
+  }
 }
 
 function renderProtected(record: ProtectedRecord) {

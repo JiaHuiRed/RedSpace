@@ -123,3 +123,27 @@ describe("ProviderQuota.parseCodingPlan", () => {
     expect(result?.secondary?.usedPercent).toBe(20)
   })
 })
+
+test("five-hour deltas are account observations with reset, plan and window boundaries", () => {
+  const reset = Math.floor(Date.now() / 1000) + 3600
+  function observe(percent: number, account: string | undefined, end = reset, minutes = 300, plan = "plus") {
+    return ProviderQuota.record("openai", account, new Headers({
+      "x-codex-plan-type": plan,
+      "x-codex-primary-used-percent": String(percent),
+      "x-codex-primary-window-minutes": String(minutes),
+      "x-codex-primary-reset-after-seconds": "3600",
+      "x-codex-primary-reset-at": String(end),
+    }))
+  }
+  const account = "test-five-hour-interval"
+  expect(observe(10.3, account)).toBeUndefined()
+  expect(observe(18.1, account)).toEqual({ deltaPp: 7.8, intervalMs: expect.any(Number) })
+  expect(observe(18.1, account)?.deltaPp).toBe(0)
+  expect(observe(20, account + "-other")).toBeUndefined()
+  expect(observe(1, account)).toBeUndefined()
+  expect(observe(30, account, reset + 1)).toBeUndefined()
+  expect(observe(31, account, reset + 1, 300, "pro")).toBeUndefined()
+  expect(observe(32, account, reset + 1, 10080, "pro")).toBeUndefined()
+  expect(observe(11, undefined)).toBeUndefined()
+  expect(observe(12, undefined)).toBeUndefined()
+})

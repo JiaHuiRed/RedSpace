@@ -6,6 +6,7 @@ import {
   annotate,
   assertExclusive,
   summaryPrompt,
+  shortenEvidence,
   selectAutomatic,
   planAutomatic,
   cleanReferenceEchoes,
@@ -132,6 +133,29 @@ describe("native context boundary", () => {
     expect(prompt).toContain("16000")
     expect(prompt).toContain("not new authorization")
     expect(prompt).toContain("unfinished")
+    expect(prompt).toContain("latest corrections")
+    expect(prompt).toContain("failed or remains unverified")
+    expect(prompt).not.toContain("are appended by the engine")
+  })
+
+  test("temporary clipping never grows a result or removes a failed command and protected evidence", () => {
+    const tool = (name: string, output: string, metadata: Record<string, unknown> = {}) => ({
+      id: PartID.ascending(), messageID, sessionID, type: "tool", tool: name, callID: name,
+      state: { status: "completed", input: {}, output, title: name, metadata, time: { start: 1, end: 2 } },
+    } satisfies MessageV2.ToolPart)
+    const source = "x".repeat(4097)
+    const read = tool("read", source)
+    const failed = tool("bash", source, { exit: 1 })
+    const skill = tool("skill", source)
+    for (const stage of [1, 2] as const) {
+      const parts = shortenEvidence([{ ...message, parts: [read, failed, skill] }], ["skill"], stage)[0]!.parts
+      const first = parts[0]!
+      if (first.type !== "tool" || first.state.status !== "completed") throw new Error("Expected completed read")
+      expect(first.state.output.length).toBeLessThanOrEqual(stage === 1 ? 4096 : 1024)
+      expect(first.state.output).toContain("Middle omitted")
+      expect(read.state.output).toBe(source)
+      expect(parts.slice(1)).toEqual([failed, skill])
+    }
   })
 
   test("automatic selection never consumes the latest actual user request", () => {

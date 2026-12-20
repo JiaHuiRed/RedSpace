@@ -325,10 +325,11 @@ async function refreshRequest(
  * 供请求路径调用：解析并记下最新快照。**绝不向调用方抛错**——它挂在每一次模型请求上，
  * 解析失败不该把请求本身带走。
  */
-export function record(providerID: ProviderID | string, accountID: string | undefined, headers: Headers): void {
+export function record(providerID: ProviderID | string, accountID: string | undefined, headers: Headers) {
   try {
     const quota = parse(providerID, accountID, headers)
     if (!quota) return
+    const previous = get(providerID, accountID)
     store.set(key(providerID, accountID), quota)
     GlobalBus.emit("event", {
       directory: "global",
@@ -340,6 +341,19 @@ export function record(providerID: ProviderID | string, accountID: string | unde
       primary: quota.primary ? `${quota.primary.usedPercent}% / ${quota.primary.windowMinutes}min` : undefined,
       secondary: quota.secondary ? `${quota.secondary.usedPercent}% / ${quota.secondary.windowMinutes}min` : undefined,
     })
+    // The header describes the account at response start. Concurrent activity is included.
+    // Never attribute this difference to the just-started request, or compare across resets.
+    if (!accountID || !previous || previous.planType !== quota.planType || previous.activeLimit !== quota.activeLimit)
+      return
+    const a = previous.primary
+    const b = quota.primary
+    if (a?.windowMinutes !== 300 || b?.windowMinutes !== 300 || a.resetAt !== b.resetAt ||
+      b.resetAt * 1000 <= quota.capturedAt || b.usedPercent < a.usedPercent || quota.capturedAt < previous.capturedAt)
+      return
+    return {
+      deltaPp: Number((b.usedPercent - a.usedPercent).toFixed(6)),
+      intervalMs: quota.capturedAt - previous.capturedAt,
+    }
   } catch (error) {
     log.warn("failed to record plan quota", { provider: providerID, error })
   }

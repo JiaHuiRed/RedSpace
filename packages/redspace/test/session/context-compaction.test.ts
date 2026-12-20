@@ -221,6 +221,92 @@ describe("native compression ledger", () => {
     expect(yield* f.session.messages({ sessionID: f.chat.id })).toEqual(f.messages)
   }))
 
+  it.instance("keeps protected opening text on the wire once, reverts safely and invalidates the dependent block", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const contract = "Preserve every return type. ".repeat(100)
+      yield* f.session.updatePart({
+        id: PartID.ascending(), messageID: f.user.id, sessionID: f.chat.id, type: "text", text: contract,
+      })
+      const messages = yield* f.session.messages({ sessionID: f.chat.id })
+      const input = {
+        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "opening", openingBudget: 8192,
+        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Investigation finished." }],
+      }
+      const [little] = ContextCompaction.commit({ ...input, requestID: "little", openingBudget: 64 })
+      expect(little!.anchorID).toBe(f.user.id)
+      ContextCompaction.deactivate(f.chat.id, little!.id)
+      const [plain] = ContextCompaction.commit({
+        ...input, requestID: "unprotected", limits: { ...limits, protectUserMessages: false },
+      })
+      expect(plain!.anchorID).toBe(f.user.id)
+      ContextCompaction.deactivate(f.chat.id, plain!.id)
+      const [block] = ContextCompaction.commit(input)
+      expect(block!.anchorID).toBe(f.assistant.id)
+      expect(block!.sourceMessageIDs).toEqual([f.assistant.id])
+      expect(ContextCompaction.render(block!)).not.toContain(contract)
+      const view = ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))
+      expect(view[0]).toEqual(messages[0])
+      expect(view.at(-1)).toEqual(messages.at(-1))
+      expect(ContextCompaction.windowBoundary(view, [block!])).toBe(2)
+      expect(ContextCompaction.commit(input)).toEqual([block!])
+      ContextCompaction.invalidate(f.chat.id, [f.user.id])
+      expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
+    }))
+
+  it.instance("collapses covered todo snapshots only and retains a shell exit without the command or output", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const todo = (content: string, status = "pending") => JSON.stringify([{ id: "1", content, status, priority: "high" }])
+      const outputs = [todo("renamed"), "legacy todo", todo("verify"), todo("verify", "in_progress")]
+      let end = f.assistant.id
+      let previous = f.assistant.id
+      for (const [i, output] of outputs.entries()) {
+        const msg = yield* f.session.updateMessage({
+          ...f.assistant, id: MessageID.ascending(), time: { created: 2 + (i + 1) * 10 },
+        })
+        yield* f.session.updatePart({
+          id: PartID.ascending(), sessionID: f.chat.id, messageID: msg.id,
+          type: "tool", tool: "todowrite", callID: "todo" + i,
+          state: { status: "completed", input: {}, output, metadata: {}, title: "task", time: { start: i, end: i + 1 } },
+        })
+        previous = end
+        end = msg.id
+      }
+      const current = yield* f.session.updateMessage({ ...f.last, id: MessageID.ascending(), time: { created: 100 } })
+      yield* f.session.updatePart({
+        id: PartID.ascending(), messageID: current.id, sessionID: f.chat.id, type: "text", text: "Inspect the result.",
+      })
+      const failed = {
+        id: PartID.ascending(), sessionID: f.chat.id, messageID: end, type: "tool", tool: "bash", callID: "check",
+        state: { status: "completed", input: { command: "hidden command" }, title: "test", metadata: { exit: 2 },
+          output: "hidden stdout\n<shell_metadata>\nExit code 2\n</shell_metadata>", time: { start: 5, end: 6 } },
+      } satisfies MessageV2.ToolPart
+      yield* f.session.updatePart(failed)
+      const messages = yield* f.session.messages({ sessionID: f.chat.id })
+      const input = {
+        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "evidence",
+        ranges: [{ startId: f.user.id, endId: end, summary: "Started checking." }],
+      }
+      const [block] = ContextCompaction.commit(input)
+      const visible = ContextCompaction.render(block!)
+      expect(visible).toContain("Never push.")
+      expect(visible).toContain(outputs[0]!)
+      expect(visible).toContain("legacy todo")
+      expect(visible).not.toContain(outputs[2]!)
+      expect(visible).toContain(outputs[3]!)
+      expect(visible).toContain("shell exit 2")
+      expect(visible).not.toContain("hidden")
+      expect(ContextCompaction.read(f.chat.id, block!.shellExit!.messageID, 0, limits).text).toContain("hidden stdout")
+      expect(ContextCompaction.content(ContextCompaction.getRaw(f.chat.id, previous))).toContain(outputs[2]!)
+      ContextCompaction.deactivate(f.chat.id, block!.id)
+      yield* f.session.updatePart({ ...failed, state: { ...failed.state, metadata: { exit: 0 } } })
+      const [fixed] = ContextCompaction.commit({
+        ...input, messages: yield* f.session.messages({ sessionID: f.chat.id }), requestID: "fixed",
+      })
+      expect(fixed!.shellExit).toBeUndefined()
+    }))
+
   it.instance("protects exact user text, preserves raw history and idempotently commits", () => Effect.gen(function* () {
     const f = yield* fixture()
     const input = {

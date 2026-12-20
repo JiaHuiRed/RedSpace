@@ -262,7 +262,10 @@ export type ProviderUsageObservation = {
   readonly unattributedInputTokens?: number
 }
 
+type QuotaInterval = { readonly deltaPp: number; readonly intervalMs: number }
+
 export type TransportInput = {
+  readonly quota5h?: QuotaInterval
   readonly accountID?: string
   readonly endpoint: string
   readonly responseRequestID?: string
@@ -274,6 +277,7 @@ export type TransportInput = {
 }
 
 export type TransportObservation = {
+  readonly quota5h?: QuotaInterval
   readonly requestID: string
   readonly accountHash?: string
   readonly endpointHash: string
@@ -896,6 +900,11 @@ export function create(
         endpointHash: identity(input.endpoint),
         ...(input.responseRequestID === undefined ? {} : { responseRequestHash: identity(input.responseRequestID) }),
         ...(input.status === undefined ? {} : { status: input.status }),
+        ...(input.quota5h && Number.isFinite(input.quota5h.deltaPp) &&
+          input.quota5h.deltaPp >= 0 && input.quota5h.deltaPp <= 100 &&
+          Number.isSafeInteger(input.quota5h.intervalMs) && input.quota5h.intervalMs >= 0
+          ? { quota5h: { deltaPp: input.quota5h.deltaPp, intervalMs: input.quota5h.intervalMs } }
+          : {}),
         ...routeHashes(input),
       }
       record("request.transport", { sessionID, modelKey, runtime, ...observation })

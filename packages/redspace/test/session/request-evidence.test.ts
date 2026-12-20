@@ -947,8 +947,10 @@ describe("session.request-evidence", () => {
         endpoint,
         headers,
         turnState: "response-turn-state-token",
+        quota5h: { deltaPp: 7.25, intervalMs: 22000 },
       }),
     )
+    expect(observed?.quota5h).toEqual({ deltaPp: 7.25, intervalMs: 22000 })
     expect(observed?.headerHashes).toEqual({
       "session-id": expect.any(String),
       "thread-id": expect.any(String),

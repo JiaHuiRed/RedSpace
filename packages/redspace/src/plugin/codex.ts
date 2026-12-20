@@ -520,20 +520,21 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
               }
               turnStates.set(turnKey, turnToken)
             }
-            RequestEvidence.observeTransport({
-              accountID: prepared.accountId,
-              endpoint: url.href,
-              status: response.status,
-              responseRequestID: response.headers.get("x-request-id") ?? undefined,
-              // 261012 Red 响应下发的 turn-state 令牌只入匿名指纹，token 原文从不落日志。
-              turnState: turnToken ?? undefined,
-            })
-
             // 260831 cc 顺手记下套餐额度：Codex 后端把用量窗口放在**响应头**里
             // （x-codex-primary-* / -secondary-* / x-base-model-inference-*），此前原样丢弃。
             // 只读头，绝不碰 response.body —— 那是要交给 AI SDK / 原生运行时消费的 SSE 流。
             // record 内部吞掉所有异常，不会把模型请求带走。见 provider/quota.ts。
-            ProviderQuota.record("openai", prepared.accountId, response.headers)
+            const quota5h = ProviderQuota.record("openai", prepared.accountId, response.headers)
+
+            RequestEvidence.observeTransport({
+              accountID: prepared.accountId,
+              endpoint: url.href,
+              status: response.status,
+              quota5h,
+              responseRequestID: response.headers.get("x-request-id") ?? undefined,
+              // 261012 Red 响应下发的 turn-state 令牌只入匿名指纹，token 原文从不落日志。
+              turnState: turnToken ?? undefined,
+            })
 
             return response
           },
