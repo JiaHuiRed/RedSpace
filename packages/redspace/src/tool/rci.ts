@@ -434,6 +434,7 @@ export const CodeSymbolTool = Tool.define(
             scope: data.scope,
             matches: view.count,
             ...(view.nextOffset !== undefined && { nextOffset: view.nextOffset }),
+            ...view.location,
             ...view.source,
           })
         }).pipe(Effect.orDie),

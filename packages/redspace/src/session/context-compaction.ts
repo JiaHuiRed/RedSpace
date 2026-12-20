@@ -8,6 +8,7 @@ import { MessageTable } from "./session.sql"
 import { MessageID, PartID, type SessionID } from "./schema"
 import { ContextCompactionTable as Table } from "./context-compaction.sql"
 import * as Log from "@redcode-ai/core/util/log"
+import { codeLocations } from "./compaction-locations"
 import { cleanReferenceEchoes } from "./native-context"
 
 const log = Log.create({ service: "session.context-compaction" })
@@ -53,6 +54,7 @@ export interface Block {
   anchorID: MessageID
   summary: string
   protectedRecords: ProtectedRecord[]
+  locations?: string
   mode: "auto" | "import"
   active: boolean
   disabledByUser: boolean
@@ -107,6 +109,7 @@ export function render(block: Block) {
     block.topic,
     block.summary,
     ...block.protectedRecords.map(renderProtected),
+    block.locations,
   ].filter(Boolean).join("\n\n")
 }
 
@@ -175,6 +178,7 @@ message.parts.some((part) =>
     const occupied = new Set<string>()
     const newBlocks: Block[] = []
     const beforeTokens: number[] = []
+    const hints: string[] = []
     for (const range of input.ranges) {
       const start = endpoint(input.messages, active, range.startId)
       const end = endpoint(input.messages, active, range.endId)
@@ -237,6 +241,8 @@ message.parts.some((part) =>
         mode: input.mode, active: true, disabledByUser: false, topic: range.topic ?? "",
         committedAt: Date.now(), requestID: input.requestID, sourceHashes,
       }
+      if (input.mode === "auto" && !input.limits.protectedTools.includes("code_symbol"))
+        hints.push(codeLocations(input.messages, start, end, summary))
       beforeTokens.push(Token.estimate(selected.map(content).join("\n")))
       newBlocks.push(block)
     }
@@ -250,6 +256,18 @@ message.parts.some((part) =>
     }
     const next = [...untouched, ...newBlocks]
     checkActive(next, input.limits)
+    // Add optional navigation last. It must never evict evidence or turn a valid commit into a failure.
+    let remaining = 2048 - untouched.reduce((n, block) => n + Buffer.byteLength(block.locations ?? ""), 0)
+    for (const [index, locations] of hints.entries()) {
+      if (!locations || Buffer.byteLength(locations) > remaining) continue
+      const block = newBlocks[index]!
+      block.locations = locations
+      const projected = next.map(render).join("\n")
+      if (Token.estimate(render(block)) >= beforeTokens[index]! ||
+        Token.estimate(projected) > input.limits.activeMaxTokens || Buffer.byteLength(projected) > input.limits.activeMaxBytes)
+        delete block.locations
+      else remaining -= Buffer.byteLength(locations)
+    }
     for (const block of newBlocks) {
       db.insert(Table).values({
         id: block.id, session_id: input.sessionID, request_id: input.requestID,

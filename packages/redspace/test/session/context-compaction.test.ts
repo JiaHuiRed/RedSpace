@@ -4,6 +4,7 @@ import { Session } from "../../src/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID } from "../../src/session/schema"
 import * as ContextCompaction from "../../src/session/context-compaction"
+import { codeLocations } from "../../src/session/compaction-locations"
 import * as NativeContext from "../../src/session/native-context"
 import * as NativeRuntime from "../../src/session/native-context-runtime"
 import { NativeCompaction } from "@/config/native-compaction"
@@ -51,6 +52,64 @@ function fixture() {
 }
 
 describe("native compression ledger", () => {
+  it.instance("projects only missing symbol locations, keeps originals and never displaces user evidence", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const metadata = {
+        matches: 1, truncated: false, symbolFile: "src/box.ts", symbolStart: 2, symbolEnd: 15, symbolRevision: "abc123789def",
+      }
+      const part = {
+        id: PartID.ascending(), messageID: f.assistant.id, sessionID: f.chat.id,
+        type: "tool", tool: "code_symbol", callID: "call_box",
+        state: { status: "completed", input: { name: "Box.load" }, title: "load", metadata,
+          output: "src/box.ts:2-15 method load @2:3 in Box\n// implementation detail", time: { start: 1, end: 2 } },
+      } satisfies MessageV2.ToolPart
+      yield* f.session.updatePart(part)
+      const messages = yield* f.session.messages({ sessionID: f.chat.id })
+      const input = {
+        sessionID: f.chat.id, messages, limits, mode: "auto" as const, requestID: "symbols",
+        ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Continue testing." }],
+      }
+      const [block] = ContextCompaction.commit(input)
+      const text = ContextCompaction.render(block!)
+      expect(text).toContain("src/box.ts:2-15 Box.load #abc123789def")
+      expect(text).not.toContain("implementation detail")
+      expect(ContextCompaction.getRaw(f.chat.id, f.assistant.id).parts).toContainEqual(part)
+      expect(ContextCompaction.commit(input)).toEqual([block!])
+      expect(codeLocations(messages, 0, 1, "Review Box.load in src/box.ts")).toBe("")
+      const view = ContextCompaction.project(messages, [block!])
+      expect(codeLocations(view, 0, 0, "")).toBe("")
+      expect(ContextCompaction.render(ContextCompaction.list(f.chat.id)[0]!)).toBe(text)
+      ContextCompaction.deactivate(f.chat.id, block!.id)
+      expect(ContextCompaction.project(messages, ContextCompaction.list(f.chat.id))).toEqual(messages)
+      const plain = ContextCompaction.render({ ...block!, locations: undefined })
+      const [tight] = ContextCompaction.commit({
+        ...input, requestID: "tight", limits: { ...limits, activeMaxBytes: Buffer.byteLength(plain) },
+      })
+      expect(tight!.locations).toBeUndefined()
+      expect(ContextCompaction.render(tight!)).toContain("Never push.")
+
+      const inspect = (...parts: MessageV2.ToolPart[]) =>
+        codeLocations([{ info: f.assistant, parts }], 0, 0, "")
+      const change = (extra: Record<string, unknown>) => ({
+        ...part, state: { ...part.state, metadata: { ...metadata, ...extra } },
+      })
+      expect(inspect(part, part).split("Box.load")).toHaveLength(2)
+      expect(inspect(part, change({ symbolRevision: "000000000001" }))).not.toContain("abc123789def")
+      expect(inspect(part, { ...part, tool: "edit" })).toBe("")
+      for (const invalid of [{ matches: 2 }, { truncated: true }, { symbolFile: "../box.ts" },
+        { symbolRevision: "fake" }, { symbolStart: -1 }, { symbolEnd: 16 }, { outputPath: "tmp" }])
+        expect(inspect(change(invalid))).toBe("")
+      const many = Array.from({ length: 12 }, (_, n) => {
+        const symbolFile = "盒".repeat(44) + n + ".ts"
+        const tool = change({ symbolFile })
+        return { ...tool, state: { ...tool.state, output: part.state.output.replace("src/box.ts", symbolFile) } }
+      })
+      expect(inspect(...many)).toContain("11.ts")
+      expect(Buffer.byteLength(inspect(...many))).toBeLessThanOrEqual(512)
+    }),
+  )
+
   it.instance("keeps provider history exact when native coverage changes during a warm run", () =>
     Effect.gen(function* () {
       const { chat, user, assistant, last, messages, session } = yield* fixture()

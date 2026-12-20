@@ -215,14 +215,22 @@ export const outline = Effect.fnUntraced(function* (
   }
   if (rowsPerFile.length) blocks.push(rowsPerFile.join("\n"))
   else if (skip && skip >= count) blocks.push("End of outline.")
-  if (!first || count !== 1 || partial || params.lines === 0) return { blocks, partial, count }
+  if (!first || count !== 1 || partial) return { blocks, partial, count }
+  // A declaration location is weaker than the complete visible lines required for read deduplication.
+  const location = fallback ? undefined : {
+    symbolFile: first.file,
+    symbolStart: first.entry.start,
+    symbolEnd: first.entry.end,
+    symbolRevision: Hash.fast(data.loaded.get(first.file)!).slice(0, 12),
+  }
+  if (params.lines === 0) return { blocks, partial, count, location }
 
   // A requested window starts at the identifier, not the start of a decorator or comment.
   // Keep the declaration range separate from the actual rows shown.
   const explicit = params.lines !== undefined
   const start = explicit ? first.entry.line : first.entry.start
   const length = params.lines ?? first.entry.end - start + 1
-  if (!explicit && length > 40) return { blocks, partial, count }
+  if (!explicit && length > 40) return { blocks, partial, count, location }
   const last = first.lines.length - Number(first.lines.at(-1) === "")
   const rows = first.lines.slice(start - 1, Math.min(last, start - 1 + length))
   const prefix = blocks.slice(0, -1).reduce((n, block) => n + Buffer.byteLength(block) + 2, 0)
@@ -235,7 +243,7 @@ export const outline = Effect.fnUntraced(function* (
     size = next
     shown++
   }
-  if (!explicit && shown !== rows.length) return { blocks, partial, count }
+  if (!explicit && shown !== rows.length) return { blocks, partial, count, location }
   while (shown > 0) {
     const end = start + shown - 1
     const cut = shown < rows.length
@@ -254,11 +262,11 @@ export const outline = Effect.fnUntraced(function* (
               sourceBytes: Buffer.byteLength(blocks[0]),
             }
           : undefined
-      return { blocks, partial: cut, count, source }
+      return { blocks, partial: cut, count, source, location: cut ? undefined : location }
     }
     if (!explicit) break
     size -= Buffer.byteLength(rows[--shown]) + 1
   }
   if (explicit) blocks[blocks.length - 1] = first.label + ` next=${start}`
-  return { blocks, partial: explicit, count }
+  return { blocks, partial: explicit, count, location: explicit ? undefined : location }
 })
