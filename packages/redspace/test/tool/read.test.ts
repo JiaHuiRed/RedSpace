@@ -19,6 +19,7 @@ import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/r
 import { Truncate } from "@/tool/truncate"
 import { CodeSymbolTool } from "@/tool/rci"
 import { Ripgrep } from "@/file/ripgrep"
+import { FileTime } from "@/file/time"
 import { Tool } from "@/tool/tool"
 import { Filesystem } from "@/util/filesystem"
 import { disposeAllInstances, provideInstance, TestInstance, tmpdir, tmpdirScoped } from "../fixture/fixture"
@@ -956,6 +957,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       yield* put(filePath, raw)
       const symbol = yield* (yield* CodeSymbolTool).init()
       const region = yield* symbol.execute({ name: "work", lines: 38 }, ctx)
+      expect(Exit.isFailure(yield* Effect.exit(FileTime.assert(ctx.sessionID, filePath)))).toBe(true)
       const messages = history(region)
       const part = messages[0].parts[0]
       if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
@@ -964,6 +966,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       const next = { ...ask.next, messages }
       const params = { filePath, limit: 50 }
       const folded = yield* run(params, next)
+      yield* FileTime.assert(ctx.sessionID, filePath)
       expect(folded.output).toContain("lines 1-35 unchanged")
       expect(folded.output).toContain("39:   // 第 38 行")
       expect(folded.output).toContain(`[${filePath}#${Hash.fileTag(raw)}]`)

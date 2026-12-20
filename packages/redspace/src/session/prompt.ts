@@ -161,7 +161,7 @@ const STRUCTURED_OUTPUT_SYSTEM_PROMPT = `IMPORTANT: The user has requested struc
 const EXTERNAL_COMPRESS_TOOLS = new Set(["compress-range", "compress-message"])
 const DCP_TOOLS = ["compress", ...EXTERNAL_COMPRESS_TOOLS, "dcp_read", "dcp_search"]
 const GUIDANCE_TOOLS = [
-  "task", "goal_done", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs",
+  "task", "goal_done", "companion_memory", "session_query", "code_context", "code_symbol", "code_refs", "read", "edit",
   ...DCP_TOOLS, ...computerNames,
 ]
 
@@ -2532,10 +2532,11 @@ export const layer = Layer.effect(
             system.push(
               [
                 "Workspace search:",
-                visible.code_symbol && "Known symbol → code_symbol first, not grep + read. Add file if known; omit lines for body, 0 for signature. File alone=outline.",
-                visible.code_context && "Unknown entry → code_context with source terms (translate if needed).",
-                visible.code_refs && "Usage → code_refs. Verify text candidates.",
-                "Use scope for directories. Prefer these over shell search, including GDScript. For known paths without a symbol, read directly. Read missing lines or before editing. Literals: fff/grep. UI: IndexGraph. Partial results cannot prove absence.",
+                visible.code_refs && "Usage: start with code_refs(name). Answer from its LSP source if sufficient. Verify text hits.",
+                visible.code_symbol && "Definition: code_symbol first; add file if known.",
+                visible.code_context && "Entry: code_context with source terms.",
+                "Prefer to shell, even for GDScript. Read ranges or gaps. Literals: fff/grep. UI: IndexGraph. Partial ≠ exhaustive.",
+                visible.read && visible.edit && "Before edit, call read on target lines; search doesn't count.",
               ].filter(Boolean).join(" "),
             )
           }

@@ -18,7 +18,7 @@ export const sourceFilter = {
 }
 const scanBudgetMs = 10_000
 export const Scope = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(512))).annotate({
-  description: "Workspace-relative directory, not a file or glob",
+  description: "Workspace-relative directory only",
 })
 const skippedDirectory = /(^|[\\/])(?:\.git|\.redcode|node_modules)([\\/]|$)/i
 
