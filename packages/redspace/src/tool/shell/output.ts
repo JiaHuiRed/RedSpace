@@ -3,6 +3,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { appendFile, stat } from "node:fs/promises"
 import type { Truncate } from "../truncate"
 import type { Limits } from "./prompt"
+import { bunTest } from "./bun-test"
 
 export const PREVIEW_BYTES = 8 * 1024
 const APPEND_BYTES = 64 * 1024
@@ -28,7 +29,9 @@ export function capture(
   limits: Limits,
   truncate: Pick<Truncate.Interface, "write">,
   progress: (preview: string) => Effect.Effect<void>,
+  command = "",
 ) {
+  const tests = bunTest(command, Math.min(PREVIEW_BYTES, limits.maxBytes))
   let recent = ""
   let size = 0
   let total = 0
@@ -77,6 +80,7 @@ export function capture(
 
   const push = Effect.fnUntraced(function* (chunk: string) {
     if (!chunk) return
+    tests?.push(chunk)
     const first = total === 0
     const bytes = Buffer.byteLength(chunk)
     total += bytes
@@ -112,7 +116,7 @@ export function capture(
       }),
     )
 
-  const finish = Effect.fnUntraced(function* () {
+  const finish = Effect.fnUntraced(function* (exit?: number | null) {
     const text = tail(recent, limits)
     const truncated = total > limits.maxBytes || text !== recent
     if (truncated && !file && !failed) {
@@ -138,13 +142,24 @@ export function capture(
       // Logical payload counts, not physical disk I/O. Never log command contents.
       log.info("shell.output", { outputBytes: total, savedBytes, progressBytes, updates, failed, incomplete })
     }
+    const summary = truncated && file && !incomplete ? tests?.summary(exit) : undefined
+    const compact =
+      summary &&
+      summary.split("\n").length <= limits.maxLines &&
+      Buffer.byteLength(summary) + 64 < Buffer.byteLength(text)
+        ? summary
+        : undefined
     const notice = !file
       ? "The full output could not be saved to disk."
       : incomplete
         ? "Partial output saved to: " + file
         : "Full output saved to: " + file
     return {
-      output: truncated ? "...output truncated...\n\n" + notice + "\n\n" + text : text,
+      output: compact
+        ? "Bun test (passing cases omitted). " + notice + "\n\n" + compact
+        : truncated
+          ? "...output truncated...\n\n" + notice + "\n\n" + text
+          : text,
       metadata: {
         output: preview(),
         truncated,

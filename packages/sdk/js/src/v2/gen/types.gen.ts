@@ -2745,6 +2745,61 @@ export type GlobalEvent = {
     | SyncEventSessionNextCompactionEnded
 }
 
+export type GlobalRuntimeStats = {
+  sampledAt: number
+  server: {
+    uptimeSeconds: number
+    rssBytes: number
+    heapUsedBytes: number
+    heapTotalBytes: number
+    externalBytes: number
+  }
+  instances: {
+    registered: number
+  }
+  mcp: {
+    local: number
+    remote: number
+    connecting: number
+    deferred: number
+    failed: number
+    disabled: number
+  }
+  lsp: {
+    connected: number
+    starting: number
+    broken: number
+  }
+  pty: {
+    running: number
+    exited: number
+    subscribers: number
+    bufferChars: number
+  }
+  background: {
+    running: number
+    tasks: number
+  }
+  sessions: {
+    busy: number
+    retry: number
+    permissions: number
+    questions: number
+  }
+  recorder: {
+    pending: number
+    capacity: number
+    dropped: number
+    batches: number
+    lastWriteMs: number
+    cleanupFailures: number
+    cleanupDeleted: number
+    cleanupActive: boolean
+    ready: boolean
+    configFailed: boolean
+  }
+}
+
 export type Auth = OAuth | ApiAuth | WellKnownAuth
 
 export type SyncEventMessageUpdated = {
@@ -5718,6 +5773,31 @@ export type GlobalSessionActivityResponses = {
 }
 
 export type GlobalSessionActivityResponse = GlobalSessionActivityResponses[keyof GlobalSessionActivityResponses]
+
+export type GlobalRuntimeStatsData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/runtime-stats"
+}
+
+export type GlobalRuntimeStatsErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+}
+
+export type GlobalRuntimeStatsError = GlobalRuntimeStatsErrors[keyof GlobalRuntimeStatsErrors]
+
+export type GlobalRuntimeStatsResponses = {
+  /**
+   * Server process memory and aggregate resource counts
+   */
+  200: GlobalRuntimeStats
+}
+
+export type GlobalRuntimeStatsResponse = GlobalRuntimeStatsResponses[keyof GlobalRuntimeStatsResponses]
 
 export type GlobalEventData = {
   body?: never

@@ -17,6 +17,7 @@ export interface LoadInput {
 }
 
 export interface Interface {
+  readonly runtimeStats: Effect.Effect<{ registered: number }>
   readonly load: (input: LoadInput) => Effect.Effect<InstanceContext>
   readonly reload: (input: LoadInput) => Effect.Effect<InstanceContext>
   readonly dispose: (ctx: InstanceContext) => Effect.Effect<void>
@@ -210,6 +211,7 @@ export const layer: Layer.Layer<Service, never, Project.Service | InstanceBootst
     yield* Effect.addFinalizer(() => disposeAll().pipe(Effect.ignore))
 
     return Service.of({
+      runtimeStats: Effect.sync(() => ({ registered: cache.size })),
       load,
       reload,
       dispose,

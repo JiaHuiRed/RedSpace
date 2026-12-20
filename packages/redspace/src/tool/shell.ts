@@ -738,8 +738,11 @@ export const ShellTool = Tool.define(
       ctx: Tool.Context,
     ) {
       const limits = yield* trunc.limits()
-      const capture = ShellOutput.capture(limits, trunc, (output) =>
-        ctx.metadata({ metadata: { output, description: input.description } }),
+      const capture = ShellOutput.capture(
+        limits,
+        trunc,
+        (output) => ctx.metadata({ metadata: { output, description: input.description } }),
+        input.command,
       )
       let expired = false
       let aborted = false
@@ -801,7 +804,7 @@ export const ShellTool = Tool.define(
       const meta = outcomeNotes({ aborted, expired, timeout: input.timeout })
       if (code !== null && code !== 0) meta.push(`Exit code ${code}`)
       yield* capture.publish()
-      const captured = yield* capture.finish()
+      const captured = yield* capture.finish(code)
       let output = captured.output || "(no output)"
 
       if (meta.length > 0) {

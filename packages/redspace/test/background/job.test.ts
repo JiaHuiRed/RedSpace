@@ -15,6 +15,25 @@ afterAll(() => rm(store, { recursive: true, force: true }))
 const it = testEffect(Layer.mergeAll(BackgroundJob.defaultLayer, Layer.succeed(BackgroundStore.directory, store)))
 
 describe("background.job", () => {
+  it.instance("runtimeStats counts only running jobs and their task subset", () =>
+    Effect.gen(function* () {
+      const jobs = yield* BackgroundJob.Service
+      expect(yield* jobs.runtimeStats).toEqual({ running: 0, tasks: 0 })
+      // The first real lookup must still restore the snapshot written after the sample.
+      yield* BackgroundStore.write(store, (yield* TestInstance).directory, [
+        { id: "previous", type: "task", status: "running", started_at: 1 },
+      ])
+      expect((yield* jobs.get("previous"))?.status).toBe("error")
+      const task = yield* jobs.start({ type: "task", run: Effect.never })
+      const shell = yield* jobs.start({ type: "shell", run: Effect.never })
+      expect(yield* jobs.runtimeStats).toEqual({ running: 2, tasks: 1 })
+      yield* jobs.cancel(task.id)
+      expect(yield* jobs.runtimeStats).toEqual({ running: 1, tasks: 0 })
+      yield* jobs.cancel(shell.id)
+      expect(yield* jobs.runtimeStats).toEqual({ running: 0, tasks: 0 })
+    }),
+  )
+
   it.instance("tracks started jobs through completion", () =>
     Effect.gen(function* () {
       const jobs = yield* BackgroundJob.Service

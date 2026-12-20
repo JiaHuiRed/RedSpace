@@ -2068,3 +2068,42 @@ if (process.platform === "win32") {
     )
   })
 }
+
+it.live("compacts a completed Bun test run only after preserving its full output", () =>
+  Effect.gen(function* () {
+    const dir = yield* tmpdirScoped()
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        path.join(dir, "sample.test.ts"),
+        [
+          'import { test, expect } from "bun:test"',
+          'for (let i = 0; i < 1200; i++) test("long passing case that stays in the saved report " + i, () => expect(i).toBe(i))',
+        ].join("\n"),
+      ),
+    )
+    const result = yield* runIn(
+      dir,
+      run({ command: "bun test ./sample.test.ts", description: "Run the isolated Bun sample" }),
+    )
+    expect(result.metadata.exit).toBe(0)
+    expect(result.output).toContain("passing cases omitted")
+    expect(result.output).toContain("1200 pass")
+    expect(result.output).not.toContain("long passing case")
+    const file = result.metadata.outputPath
+    if (!file) throw new Error("missing full report")
+    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toContain("long passing case")
+    yield* Effect.promise(() =>
+      fs.appendFile(path.join(dir, "sample.test.ts"), '\ntest("early error", () => expect(42).toBe(19))'),
+    )
+    const failed = yield* runIn(
+      dir,
+      run({ command: "bun test ./sample.test.ts", description: "Check failure reporting" }),
+    )
+    expect(failed.metadata.exit).toBe(1)
+    expect(failed.output).toContain("passing cases omitted")
+    expect(failed.output).toContain("(fail) early error")
+    expect(failed.output).toContain("Expected: 19")
+    expect(failed.output).toContain("Received: 42")
+    expect(failed.output).toContain("Exit code 1")
+  }),
+)

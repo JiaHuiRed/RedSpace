@@ -214,6 +214,7 @@ try {
     assert.deepEqual(probe.tools.map(t => [t.tool, t.state.status]), [[hold.probe, "completed"]])
     await memory.verifyFirstUse(measured, project, desktop)
     await memory.verifyPetLifetime(desktop)
+    await memory.verifyRuntime(desktop, measured, project, sibling)
   }
 } finally {
   try { await desktop?.close() } finally { provider.closeAllConnections(); provider.close() }

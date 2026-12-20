@@ -149,7 +149,10 @@ it.instance(
     Effect.gen(function* () {
       const context = yield* (yield* CodeContextTool).init()
       const result = yield* context.execute({ query: "drawMarker", maxBytes: 512 }, ctx)
-      expect(result.output).toContain("definition.ts:4\n4: export function drawMarker")
+      expect(result.output).toContain("definition.ts:4\n3: // 汉")
+      expect(result.output).toContain("\n4: export function drawMarker() {}\n[EOF]")
+      expect(result.output).not.toContain("\n5: ")
+      expect(result.output).not.toContain("2: // 汉")
       expect(result.output).toContain("use.ts:1")
       expect(result.metadata).toMatchObject({ truncated: true, blocks: 2 })
       expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512)
@@ -236,4 +239,341 @@ it.instance("rejects direct and linked workspace escapes", () =>
       expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: target }, ctx)))).toBe(true)
     }
   }),
+)
+
+it.instance(
+  "reserves hits across files before expanding context and honors an explicit larger budget",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const query = "probeBudget"
+      const first = yield* context.execute({ query }, ctx)
+      const large = yield* context.execute({ query, maxBytes: 8192 }, ctx)
+      expect(context.description).toContain("4096")
+      expect(first.metadata).toMatchObject({ files: 10, blocks: 10, truncated: true })
+      expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(4096)
+      expect(Buffer.byteLength(large.output)).toBeGreaterThan(4096)
+      expect(Buffer.byteLength(large.output)).toBeLessThanOrEqual(8192)
+      for (let i = 0; i < 10; i++) {
+        expect(first.output).toContain(`unit${i}.ts:4\n`)
+        expect(first.output).toContain(`3: // before ${i}\n4: probeBudget(${i})\n5: // after ${i}`)
+      }
+    }),
+  {
+    files: Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        `unit${i}.ts`,
+        [
+          `// ${"红".repeat(120)}`,
+          "",
+          `// before ${i}`,
+          `probeBudget(${i})`,
+          `// after ${i}`,
+          `// ${"字".repeat(120)}`,
+        ].join("\n"),
+      ]),
+    ),
+  },
+)
+
+it.instance(
+  "summarizes overloads without unrelated bodies and supports qualified member names",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeSymbolTool).init()
+      const many = yield* tool.execute({ name: "load" }, ctx)
+      expect(many.output).toContain("in Cache")
+      expect(many.output).toContain("in Disk")
+      expect(many.output).toContain("load(int id)")
+      expect(many.output).not.toContain("return 8")
+      const one = yield* tool.execute({ name: "Disk.load" }, ctx)
+      expect(one.output).toContain("return 8")
+      expect(one.output).not.toContain("Cache")
+    }),
+  {
+    files: {
+      "Store.java":
+        "class Cache {\n public int load(int id) { return 3; }\n public int load(String id) { return 4; }\n}\nclass Disk {\n public int load(int id) { return 8; }\n}",
+    },
+  },
+)
+
+it.instance("recovers precise identifiers past capped broad hits, including short acronyms in both orders", () =>
+  Effect.gen(function* () {
+    const tool = yield* (yield* CodeContextTool).init()
+    const { directory } = yield* TestInstance
+    const filler = "const privateValue = 0 // common\n".repeat(3100)
+    const marker = "export function locateReview() { return 'PR' }\n"
+    for (const text of [filler + marker, marker + filler]) {
+      yield* Effect.promise(() => fs.writeFile(path.join(directory, "reviews.ts"), text))
+      for (const query of ["PR 评论", "pr 评论", "locateReview common"]) {
+        const result = yield* tool.execute({ query }, ctx)
+        expect(result.output).toContain("function locateReview")
+        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+      }
+    }
+  }),
+)
+
+it.instance(
+  "offers one hop of relative import candidates without ignored files or out-of-scope imports",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const asked: string[] = []
+      const result = yield* tool.execute(
+        { query: "renderView", imports: true, scope: "src" },
+        {
+          ...ctx,
+          ask: (req) =>
+            Effect.sync(() => {
+              asked.push(req.permission)
+            }),
+        },
+      )
+      expect(asked).toContain("glob")
+      expect(result.output).toContain("Local import candidates")
+      expect(result.output).toContain("item.ts")
+      expect(result.output.split("Local import candidates").at(-1)).not.toMatch(/hidden|outside|other|grandchild/)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+      const plain = yield* tool.execute({ query: "renderView" }, ctx)
+      expect(plain.output).not.toContain("Local import")
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "src/hidden.ts\n",
+      "src/view.ts":
+        "import {item} from './item'\nimport './hidden'\nimport '../outside'\nexport function renderView(){return item}\n",
+      "src/item.ts": "import './grandchild'\nexport const item = true",
+      "src/grandchild.ts": "export const value=1",
+      "src/hidden.ts": "export const value=2",
+      "outside.ts": "export const value=3",
+    },
+  },
+)
+
+it.instance(
+  "a unique named declaration can show exact disk lines without expanding ambiguous matches",
+  () =>
+    Effect.gen(function* () {
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const one = yield* symbol.execute({ name: "Box.load", lines: 2 }, ctx)
+      expect(one.output).toContain("box.ts:2-5")
+      expect(one.output).toEndWith("  load() {\n    const item = '柚子'")
+      expect(one.output).not.toContain("return item")
+      expect(one.metadata).toMatchObject({ matches: 1 })
+      const body = yield* symbol.execute({ name: "Box.load", lines: 80 }, ctx)
+      expect(body.output).toContain("EOF")
+      expect(body.output).toEndWith("  }\n}")
+      const signature = yield* symbol.execute({ name: "Box.load", lines: 0 }, ctx)
+      expect(signature.output).toContain(" | load()")
+      expect(signature.output).not.toContain("柚子")
+      const header = yield* symbol.execute({ name: "run_job", lines: 0 }, ctx)
+      expect(header.output).toContain("def run_job")
+      expect(header.output).not.toContain("expensive")
+      const last = yield* symbol.execute({ name: "run_job" }, ctx)
+      expect(last.output.split("\n")[0]).toEndWith(" EOF")
+      const context = yield* (yield* CodeContextTool).init()
+      const end = yield* context.execute({ query: "run_job" }, ctx)
+      expect(end.output).toContain("2:     expensive()\n[EOF]")
+      expect(end.output).not.toContain("3: ")
+      const ambiguous = yield* symbol.execute({ name: "load", lines: 10 }, ctx)
+      expect(ambiguous.metadata).toMatchObject({ matches: 2 })
+      expect(ambiguous.output).not.toContain("柚子")
+      expect(ambiguous.output).not.toContain("other body")
+      expect(ambiguous.metadata).not.toHaveProperty("sourceFirst")
+      const small = yield* symbol.execute({ name: "huge", lines: 4, maxBytes: 512 }, ctx)
+      expect(small.output).toContain("Partial")
+      expect(small.output).toContain("next")
+      expect(small.output).not.toContain("�")
+      expect(small.output).not.toContain("汉")
+      expect(Buffer.byteLength(small.output)).toBeLessThanOrEqual(512)
+      expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: "box.ts", lines: 5 }, ctx)))).toBe(true)
+    }),
+  {
+    files: {
+      "jobs.py": "def run_job():\n    expensive()\n",
+      "box.ts": "class Box {\r\n  load() {\r\n    const item = '柚子'\r\n    return item\r\n  }\r\n}\r\n",
+      "other.ts": "function load() {\n  return 'other body'\n}\n",
+      "long.ts": `function huge() {\n  return "${"汉".repeat(450)}"\n}\n`,
+    },
+  },
+)
+
+it.instance(
+  "limits incidental chains in keyword searches and keeps distinct candidate files and locations",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const query = "build pending queue"
+      const compact = yield* context.execute({ query }, ctx)
+      const expanded = yield* context.execute({ query, maxBytes: 8192 }, ctx)
+      for (const item of [compact, expanded]) {
+        expect(item.output).toContain("buildPendingQueue()")
+        expect(item.output).toContain("use.ts:1")
+        expect(item.output).toContain("other.ts:1")
+        expect(item.output).toContain("jobs.ts:1")
+      }
+      expect(compact.metadata.truncated).toBe(true)
+      expect(compact.output).toContain("Partial")
+      expect(Buffer.byteLength(compact.output)).toBeLessThan(Buffer.byteLength(expanded.output) / 2)
+      expect(expanded.output).toContain("queue.consume(69)")
+      const scoped = yield* context.execute({ query, scope: "isolated" }, ctx)
+      expect(scoped.output).toContain("buildPendingQueue()")
+      expect(scoped.metadata.truncated).toBe(true)
+      expect(Buffer.byteLength(scoped.output)).toBeLessThan(1300)
+    }),
+  {
+    files: {
+      "isolated/jobs.ts":
+        "export function buildPendingQueue() {\n" +
+        Array.from({ length: 70 }, (_, i) => `  queue.consume(${i}) // consumes a pending job`).join("\n") +
+        "\n}",
+      "use.ts": "buildPendingQueue()\n",
+      "other.ts": "export const pending = queue.size",
+    },
+  },
+)
+
+it.instance(
+  "adds the enclosing declaration when task words occur only inside the body, without parsing more files",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const result = yield* tool.execute({ query: "pending invoice currency confirmation", scope: "in" }, ctx)
+      expect(result.output).toContain("1: export function settle() {")
+      expect(result.output).toContain("invoice")
+      expect(result.output).not.toContain("unrelated")
+      expect(result.output).not.toContain("outside")
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+    }),
+  {
+    files: {
+      "in/actions.ts": [
+        "export function settle() {",
+        ...Array(10).fill("  prepare()"),
+        "  const invoice = pending()",
+        "  confirmation(invoice.currency)",
+        "}",
+        ...Array(10).fill(""),
+        "export function unrelated() {}",
+      ].join("\n"),
+      "outside.ts": "export function outside() { pending(invoice, currency, confirmation) }",
+    },
+  },
+)
+
+it.instance(
+  "paginates a compact outline without splitting records or skipping declarations on the same line",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeSymbolTool).init()
+      const file = "nested/文件夹/module.ts"
+      const names: string[] = []
+      let offset = 0
+      for (let i = 0; i < 8; i++) {
+        const result = yield* tool.execute({ file, maxBytes: 512, offset }, ctx)
+        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512)
+        expect(result.output.replaceAll("\\", "/").split(file)).toHaveLength(2)
+        expect(result.output).not.toContain("�")
+        expect(result.metadata).toMatchObject({ matches: 48 })
+        const page = Array.from(result.output.matchAll(/^(\d+)-(\d+) function (函数\d+) @(\d+):(\d+)$/gm))
+        expect(page.length).toBeGreaterThan(0)
+        names.push(...page.map((m) => m[3]))
+        if (!result.metadata.truncated) break
+        offset += page.length
+        expect(result.output).toContain(`Next offset=${offset}`)
+        expect(result.metadata).toMatchObject({ nextOffset: offset })
+      }
+      expect(names).toEqual(Array.from({ length: 48 }, (_, i) => `函数${i}`))
+      expect((yield* tool.execute({ file, offset: 48 }, ctx)).output).toContain("End of outline")
+      expect(Exit.isFailure(yield* Effect.exit(tool.execute({ file, name: "函数1", offset: 1 }, ctx)))).toBe(true)
+    }),
+  {
+    files: {
+      "nested/文件夹/module.ts": Array.from(
+        { length: 24 },
+        (_, i) => `function 函数${2 * i}() {} function 函数${2 * i + 1}() {}`,
+      ).join("\n"),
+    },
+  },
+)
+
+it.instance(
+  "finds English source from Chinese terms within the requested scope without another search",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const asks: string[] = []
+      const request = {
+        ...ctx,
+        ask: (input: { permission: string }) =>
+          Effect.sync(() => {
+            asks.push(input.permission)
+          }),
+      }
+      const found = yield* tool.execute({ query: "请求超时的中间件", scope: "src" }, request)
+      expect(found.output.replaceAll("\\", "/")).toContain("src/middleware/timeout.go")
+      expect(found.output).toContain("func Timeout(")
+      expect(found.output).not.toContain("trap")
+      expect(asks.filter((k) => k === "grep")).toHaveLength(1)
+      expect(asks).toContain("read")
+    }),
+  {
+    files: {
+      "src/middleware/timeout.go": "package middleware\nfunc Timeout() {}\n",
+      "src/debug.go": "package debug\nfunc debug() { log(request) }\n",
+      "elsewhere.go": "package trap\nfunc Timeout() {}\n",
+    },
+  },
+)
+
+it.instance(
+  "a capped scan can find separate rare terms without guessing a compound spelling",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const searches: string[] = []
+      const result = yield* tool.execute(
+        { query: "cache request dispatch", scope: "web" },
+        {
+          ...ctx,
+          ask(input) {
+            if (input.permission === "grep") searches.push(input.patterns[0])
+            return Effect.void
+          },
+        },
+      )
+      expect(searches).toHaveLength(2)
+      expect(searches[1]).toContain("dispatch")
+      const requests: string[] = []
+      const denied = yield* Effect.exit(
+        tool.execute(
+          { query: "cache request dispatch", scope: "web" },
+          {
+            ...ctx,
+            ask(input) {
+              requests.push(input.permission)
+              return requests.length > 1 ? Effect.die(new Error("refine denied")) : Effect.void
+            },
+          },
+        ),
+      )
+      expect(Exit.isFailure(denied)).toBe(true)
+      expect(requests).toEqual(["grep", "grep"])
+      expect(result.output).toContain("function dispatch()")
+      expect(result.output).not.toContain("escaped")
+      expect(result.metadata.truncated).toBe(true)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+    }),
+  {
+    files: {
+      "web/actions.ts":
+        "const cache = 1\n".repeat(3100) +
+        "logRequest()\n".repeat(24) +
+        "export function dispatch() { return request() }\n",
+      "outside.ts": "export function dispatch() { return escaped() }\n",
+    },
+  },
 )

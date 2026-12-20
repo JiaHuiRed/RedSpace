@@ -1,7 +1,7 @@
 import { InstanceState } from "@/effect/instance-state"
 import { Identifier } from "@/id/id"
 import { BackgroundStore } from "@/background/store"
-import { Cause, Clock, Context, Deferred, Effect, Fiber, Layer, Scope, SynchronizedRef } from "effect"
+import { Cause, Clock, Context, Deferred, Effect, Fiber, Layer, Scope, ScopedCache, SynchronizedRef } from "effect"
 
 export type Status = "running" | "completed" | "error" | "cancelled"
 
@@ -54,6 +54,7 @@ export type WaitResult = {
 }
 
 export interface Interface {
+  readonly runtimeStats: Effect.Effect<{ running: number; tasks: number }>
   readonly list: () => Effect.Effect<Info[]>
   readonly get: (id: string) => Effect.Effect<Info | undefined>
   readonly updateMetadata: (id: string, patch: Record<string, unknown>) => Effect.Effect<void>
@@ -167,6 +168,19 @@ export const layer = Layer.effect(
       if (result.info) yield* persist()
       if (result.info && result.done) yield* Deferred.succeed(result.done, result.info).pipe(Effect.ignore)
       return result.info
+    })
+
+    const runtimeStats = Effect.gen(function* () {
+      const stats = { running: 0, tasks: 0 }
+      for (const s of yield* ScopedCache.values(state.cache)) {
+        const jobs = yield* SynchronizedRef.get(s.jobs)
+        for (const { info } of jobs.values()) {
+          if (info.status !== "running") continue
+          stats.running++
+          if (info.type === "task") stats.tasks++
+        }
+      }
+      return stats
     })
 
     const list: Interface["list"] = Effect.fn("BackgroundJob.list")(function* () {
@@ -294,7 +308,7 @@ export const layer = Layer.effect(
       return [...cancelled]
     })
 
-    return Service.of({ list, get, start, updateMetadata, wait, cancel, cancelTree })
+    return Service.of({ runtimeStats, list, get, start, updateMetadata, wait, cancel, cancelTree })
   }),
 )
 

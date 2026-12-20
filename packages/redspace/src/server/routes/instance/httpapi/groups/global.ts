@@ -6,6 +6,7 @@ import { QuestionID } from "@/question/schema"
 import { SessionID } from "@/session/schema"
 import { SyncEvent } from "@/sync"
 import "@/server/event"
+import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/http-api"
 import { UnknownError } from "../errors"
@@ -22,6 +23,52 @@ const SessionActivity = Schema.Struct({
   permissions: Schema.Array(Schema.Struct({ ...activityOwner, id: PermissionID })),
   questions: Schema.Array(Schema.Struct({ ...activityOwner, id: QuestionID })),
 })
+
+export const GlobalRuntimeStats = Schema.Struct({
+  sampledAt: NonNegativeInt,
+  server: Schema.Struct({
+    uptimeSeconds: Schema.Finite,
+    rssBytes: NonNegativeInt,
+    heapUsedBytes: NonNegativeInt,
+    heapTotalBytes: NonNegativeInt,
+    externalBytes: NonNegativeInt,
+  }),
+  instances: Schema.Struct({ registered: NonNegativeInt }),
+  mcp: Schema.Struct({
+    local: NonNegativeInt,
+    remote: NonNegativeInt,
+    connecting: NonNegativeInt,
+    deferred: NonNegativeInt,
+    failed: NonNegativeInt,
+    disabled: NonNegativeInt,
+  }),
+  lsp: Schema.Struct({ connected: NonNegativeInt, starting: NonNegativeInt, broken: NonNegativeInt }),
+  pty: Schema.Struct({
+    running: NonNegativeInt,
+    exited: NonNegativeInt,
+    subscribers: NonNegativeInt,
+    bufferChars: NonNegativeInt,
+  }),
+  background: Schema.Struct({ running: NonNegativeInt, tasks: NonNegativeInt }),
+  sessions: Schema.Struct({
+    busy: NonNegativeInt,
+    retry: NonNegativeInt,
+    permissions: NonNegativeInt,
+    questions: NonNegativeInt,
+  }),
+  recorder: Schema.Struct({
+    pending: NonNegativeInt,
+    capacity: NonNegativeInt,
+    dropped: NonNegativeInt,
+    batches: NonNegativeInt,
+    lastWriteMs: Schema.Finite,
+    cleanupFailures: NonNegativeInt,
+    cleanupDeleted: NonNegativeInt,
+    cleanupActive: Schema.Boolean,
+    ready: Schema.Boolean,
+    configFailed: Schema.Boolean,
+  }),
+}).annotate({ identifier: "GlobalRuntimeStats" })
 
 const GlobalEventSchema = Schema.Struct({
   directory: Schema.String,
@@ -48,6 +95,7 @@ const GlobalUpgradeResult = Schema.Union([
 export const GlobalPaths = {
   health: "/global/health",
   sessionActivity: "/global/session-activity",
+  runtimeStats: "/global/runtime-stats",
   event: "/global/event",
   config: "/global/config",
   dispose: "/global/dispose",
@@ -73,6 +121,15 @@ export const GlobalApi = HttpApi.make("global").add(
           identifier: "global.sessionActivity",
           summary: "Get live session activity",
           description: "Read this server's active sessions and pending requests without starting directory instances.",
+        }),
+      ),
+      HttpApiEndpoint.get("runtimeStats", GlobalPaths.runtimeStats, {
+        success: described(GlobalRuntimeStats, "Server process memory and aggregate resource counts"),
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.runtimeStats",
+          summary: "Get runtime statistics",
+          description: "Read server process memory and resource counts without starting directory instances.",
         }),
       ),
       HttpApiEndpoint.get("event", GlobalPaths.event, {

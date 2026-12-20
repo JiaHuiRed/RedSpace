@@ -85,3 +85,20 @@ describe("child task runtime contract", () => {
     expect(cut).not.toContain("\uFFFD")
   })
 })
+
+test("only quick investigations shorten the first handoff, retaining the source and final caveat", () => {
+  const lead = "/work/lib.ts:24 — handler"
+  const tail = "Not checked on Windows."
+  const text = lead + "\n" + "测试".repeat(2500) + "\n" + tail
+  for (const goal of ["FIND quick: find the entry point", "快速定位事件来源"]) {
+    const shown = boundedTaskText(text, "ses_child", goal)
+    expect(Buffer.byteLength(shown)).toBeLessThanOrEqual(8192)
+    expect(shown.startsWith(lead)).toBe(true)
+    expect(shown.endsWith(tail)).toBe(true)
+    expect(shown).toContain("ses_child")
+    expect(shown).not.toContain("\uFFFD")
+  }
+  for (const goal of ["REVIEW quick fix", "FIND very thorough", "DESIGN"]) {
+    expect(boundedTaskText(text, "ses_child", goal)).toBe(text)
+  }
+})

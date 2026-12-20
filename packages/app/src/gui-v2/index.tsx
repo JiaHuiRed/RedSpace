@@ -44,6 +44,7 @@ import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import type { ReviewComment, ReviewDraft } from "./review-comments"
 import type { SettingsServersProps } from "./workspace-settings-servers"
 import { WorkspaceSplit, type RailInspector } from "./workspace-split"
+import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
@@ -140,6 +141,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   musicLibrary?: MusicLibrary
   desktopPet?: DesktopPetBridge
   computerUse?: ComputerBridge
+  desktopSampler?: DesktopSampler
   mobileGateway?: MobileGatewayBridge
   chooseDirectory?: () => Promise<string | undefined>
   openProjectDirectory?: (directory: string) => Promise<void>
@@ -1336,6 +1338,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           {computer && <ComputerDialogs computer={computer} currentSessionID={mode() === "code" ? route().sessionID : undefined} />}
         <SessionTabDock.Provider value={sessionTabDock}>
         <WorkspaceSplit
+          desktopSampler={props.desktopSampler}
           pathForSelectedFile={props.pathForSelectedFile}
           projects={mode() === "code" ? items() : undefined}
           revealPath={props.revealPath}

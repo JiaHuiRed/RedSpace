@@ -2,6 +2,7 @@
 import { guiV2Locale, type GuiV2Locale } from "./strings"
 
 const en = {
+  "pane.empty": "Select a project to view its execution history.",
   "pane.filters": "Filters",
   "pane.metrics": "Metric details",
   "pane.notes": "How to read these metrics",
@@ -10,6 +11,7 @@ const en = {
 export type FlightRecorderPaneKey = keyof typeof en
 
 const zh: Record<FlightRecorderPaneKey, string> = {
+  "pane.empty": "选择项目后即可查看执行历史。",
   "pane.filters": "筛选条件",
   "pane.metrics": "指标明细",
   "pane.notes": "统计口径",

@@ -291,6 +291,7 @@ function App() {
           revealPath={active()?.type === "http" ? undefined : window.api.revealPath}
           openPath={active()?.type === "http" ? undefined : window.api.openPath}
           computerUse={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.computerUse : undefined}
+          desktopSampler={["desktop:local", "sidecar"].includes(activeKey()) ? window.api.getRuntimeSnapshot : undefined}
           mobileGateway={mobileGatewayForWindow(activeKey(), window.api)}
           desktopPet={window.api.desktopPet}
           musicLibrary={window.api.musicLibrary}

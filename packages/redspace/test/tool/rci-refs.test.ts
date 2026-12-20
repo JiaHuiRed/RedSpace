@@ -120,6 +120,55 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
+    "distinguishes Godot declarations, comments, calls and connection candidates without inferring bindings",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const result = yield* tool.execute({ name: "on_hit" }, ctx)
+        expect(result.metadata.mode).toBe("text")
+        expect(result.output).toContain("not verified bindings")
+        const sites = result.output
+          .split("\n")
+          .filter((line) => /^(actor\.gd|event\.gd|level\.tscn):\d+:\d+ /.test(line))
+        expect(sites.map((line) => line.replace(/:\d+ \[(\S+)\].*$/, " $1")).sort()).toEqual([
+          "actor.gd:1 comment",
+          "actor.gd:2 declaration",
+          "actor.gd:4 call",
+          "actor.gd:5 connection",
+          "actor.gd:6 connection",
+          "actor.gd:7 call",
+          "actor.gd:8 string",
+          "actor.gd:9 comment",
+          "event.gd:1 declaration",
+          "level.tscn:1 connection",
+          "level.tscn:2 string",
+          "level.tscn:3 string",
+        ])
+      }),
+    {
+      files: {
+        "actor.gd": [
+          "# on_hit()",
+          "func on_hit(): pass",
+          "func bind(event):",
+          "  on_hit()",
+          "  event.connect(on_hit)",
+          "  event.connect(self.on_hit, CONNECT_ONE_SHOT)",
+          "  event.connect(on_hit())",
+          '  const label = "# on_hit()"',
+          '  print("#") # on_hit()',
+        ].join("\n"),
+        "event.gd": "signal on_hit()",
+        "level.tscn": [
+          '[connection signal="pressed" from="Button" to="." method="on_hit"]',
+          '[connection signal="on_hit" from="Button" to="." method="other"]',
+          '[node name="on_hit" type="Node"]',
+        ].join("\n"),
+      },
+    },
+  )
+
+  it.instance(
     "falls back without an LSP service and sees edits and empty results on the same instance",
     () =>
       Effect.gen(function* () {
@@ -476,3 +525,168 @@ describe("tool.code_refs", () => {
     }),
   )
 })
+
+it.instance(
+  "verifies LSP document and workspace symbols and respects disabled and refused LSP",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* init(yield* CodeSymbolTool)
+      const { directory } = yield* TestInstance
+      const loc = { start: { line: 0, character: 6 }, end: { line: 0, character: 10 } }
+      const fn = { name: "draw", kind: 12, range: loc, selectionRange: loc }
+      const client = Layer.mock(LSP.Service, {
+        hasClients: () => Effect.succeed(true),
+        touchFile: () => Effect.void,
+        documentSymbol: () => Effect.succeed([fn, { ...fn, name: "fake" }]),
+        workspaceSymbol: () =>
+          Effect.succeed([
+            { ...fn, location: { uri: pathToFileURL(path.join(directory, "a.ts")).href, range: loc } },
+            { ...fn, location: { uri: pathToFileURL(path.join(directory, "..", "private.ts")).href, range: loc } },
+          ]),
+      })
+      for (const args of [{ file: "a.ts" }, { name: "draw" }]) {
+        const { next, scopes } = permissions()
+        const r = yield* tool.execute({ ...args, semantic: true }, next).pipe(Effect.provide(client))
+        expect(r.output).toContain("lsp function draw @1:7")
+        expect(r.output).not.toMatch(/private|fake/)
+        expect(scopes()).toContain("lsp")
+        const refused = yield* tool
+          .execute({ ...args, semantic: true }, permissions("lsp").next)
+          .pipe(Effect.provide(client), Effect.exit)
+        expect(Exit.isFailure(refused)).toBe(true)
+        const off = yield* tool
+          .execute({ ...args, semantic: true }, { ...ctx, extra: { lspDenied: true } })
+          .pipe(Effect.provide(client))
+        expect(off.output).toContain("No verified LSP")
+      }
+    }),
+  { files: { "a.ts": "const draw = 7\n" } },
+)
+
+it.instance(
+  "LSP call directions and implementation links use authorized selection locations and deduplicate",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const { directory } = yield* TestInstance
+      const anchor = { file: "src/api.ts", line: 1, column: 10, name: "draw" }
+      const pos = { start: { line: 0, character: 9 }, end: { line: 0, character: 14 } }
+      const item = (file: string) => ({ uri: pathToFileURL(path.join(directory, file)).href, selectionRange: pos })
+      const client = Layer.mock(LSP.Service, {
+        hasClients: () => Effect.succeed(true),
+        touchFile: () => Effect.void,
+        incomingCalls: () =>
+          Effect.succeed([
+            { from: item("src/start.ts") },
+            { from: item("src/start.ts") },
+            { from: item("else/other.ts") },
+          ]),
+        outgoingCalls: () => Effect.succeed([{ to: item("src/paint.ts") }]),
+        implementation: () =>
+          Effect.succeed([
+            { targetUri: item("src/impl.ts").uri, targetSelectionRange: pos },
+            { targetUri: "file:///outside.ts", targetRange: pos },
+          ]),
+      })
+      for (const [relation, file] of [
+        ["callers", "start"],
+        ["callees", "paint"],
+        ["implementation", "impl"],
+      ] as const) {
+        const { next, scopes } = permissions()
+        const r = yield* refs.execute({ ...anchor, scope: "src", relation }, next).pipe(Effect.provide(client))
+        expect(r.metadata).toMatchObject({ mode: "semantic", shown: 1, relation })
+        expect(r.output).toContain("src/" + file + ".ts:1:10")
+        expect(r.output).not.toMatch(/other.ts|outside.ts/)
+        expect(scopes()).toEqual(["lsp", "read", "read"])
+        const denied = yield* refs
+          .execute({ ...anchor, relation }, permissions("lsp").next)
+          .pipe(Effect.provide(client), Effect.exit)
+        expect(Exit.isFailure(denied)).toBe(true)
+        const fallback = yield* refs
+          .execute({ ...anchor, relation }, { ...ctx, extra: { lspDenied: true } })
+          .pipe(Effect.provide(client))
+        expect(fallback.metadata.mode).toBe("text")
+        expect(fallback.output).toContain("No verified " + relation)
+      }
+    }),
+  {
+    files: {
+      "src/api.ts": "function draw(){}",
+      "src/impl.ts": "function impl(){}",
+      "src/start.ts": "function start(){draw()}",
+      "src/paint.ts": "function paint(){}",
+      "else/other.ts": "function other(){}",
+    },
+  },
+)
+
+it.instance(
+  "reports the receiving script only for a literal local Godot scene connection",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* init(yield* CodeRefsTool)
+      const result = yield* tool.execute({ name: "on_click" }, ctx)
+      expect(result.output).toContain("UI → res://controls.gd")
+      expect(result.output.match(/res:\/\/controls.gd/g)).toHaveLength(1)
+      expect(result.metadata.mode).toBe("text")
+    }),
+  {
+    files: {
+      "level.tscn": [
+        '[ext_resource type="Script" path="res://controls.gd" id="1"]',
+        '[node name="UI" parent="."]',
+        'script = ExtResource("1")',
+        '[connection signal="pressed" from="Button" to="UI" method="on_click"]',
+        '[connection signal="pressed" from="Button" to="Other" method="on_click"]',
+      ].join("\n"),
+    },
+  },
+)
+
+it.instance(
+  "keeps distinct columns and their clues without repeating a complete source line",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const found = yield* refs.execute({ name: "draw" }, ctx)
+      expect(found.output).toContain("twice.ts:1:1 [call]")
+      expect(found.output).toContain("twice.ts:1:15 [call]")
+      expect(found.output.split("draw('left')")).toHaveLength(2)
+      expect(found.output).toContain("draw('right')")
+      expect(found.metadata.shown).toBe(2)
+      const long = yield* refs.execute({ name: "refresh" }, ctx)
+      expect(long.output.replaceAll("\\", "/")).toContain("components/panel/draw.ts:1:1 [call] refresh()")
+      expect(long.output).toContain("\n  :2:1 [call] refresh(2)")
+      expect(long.output).toContain("other.ts:1:1 [call]")
+      expect(long.metadata.shown).toBe(3)
+    }),
+  {
+    files: {
+      "twice.ts": "draw('left'); draw('right')\n",
+      "components/panel/draw.ts": "refresh()\nrefresh(2)\n",
+      "other.ts": "refresh(3)\n",
+    },
+  },
+)
+
+it.instance(
+  "the text location cap leaves room for callers beyond the busiest file",
+  () =>
+    Effect.gen(function* () {
+      const refs = yield* init(yield* CodeRefsTool)
+      const found = yield* refs.execute({ name: "draw" }, ctx)
+      expect(found.metadata).toMatchObject({ mode: "text", shown: 100, incomplete: true })
+      expect(found.output).toContain("a.ts:1:1 [call]")
+      expect(found.output).toContain("b.ts:1:1 [call]")
+      expect(found.output).toContain("c.ts:1:1 [call]")
+      expect(found.output).toContain("More than 100 text candidates")
+    }),
+  {
+    files: {
+      "a.ts": "draw()\n".repeat(125),
+      "b.ts": "draw('second')\n",
+      "c.ts": "draw('third')\n",
+    },
+  },
+)

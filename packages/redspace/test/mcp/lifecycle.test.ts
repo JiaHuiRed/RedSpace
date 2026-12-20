@@ -353,7 +353,9 @@ it.instance(
         connectGate = gate.promise
         const connecting = yield* mcp.connect("late-manual").pipe(Effect.forkChild)
         yield* pollWithTimeout(Effect.sync(() => clientCreateCount === 1 ? true : undefined), "connect did not start")
+        expect(yield* mcp.runtimeStats).toMatchObject({ connecting: 1, disabled: 0 })
         yield* Effect.promise(() => disposeInstance(directory))
+        expect((yield* mcp.runtimeStats).connecting).toBe(0)
         gate.resolve()
         yield* Fiber.join(connecting)
         expect(clientEvents).toEqual(["create", "close"])
@@ -773,6 +775,51 @@ it.instance(
     upgrade: { type: "local", command: ["node", "./server.js"], environment: { A: "a", B: "b" }, startup: "lazy" },
     invalid: { type: "local", command: ["node", "./server.js"], environment: { A: "a", B: "b" }, startup: "lazy" },
   } } },
+)
+
+it.instance(
+  "runtimeStats counts each live directory without initializing idle servers or waking deferred tools",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* MCP.Service
+      const directory = yield* InstanceState.directory
+      const empty = { local: 0, remote: 0, connecting: 0, deferred: 0, failed: 0, disabled: 0 }
+      expect(yield* mcp.runtimeStats).toEqual(empty)
+      expect(clientCreateCount).toBe(0)
+      seedToolsCache("stats-lazy", directory)
+      yield* mcp.status()
+      connectShouldFail = true
+      yield* mcp.add("stats-failed", { type: "local", command: ["echo", "test"] })
+      connectShouldFail = false
+      const active = { ...empty, local: 1, remote: 1, deferred: 1, failed: 1, disabled: 1 }
+      expect(yield* mcp.runtimeStats).toEqual(active)
+      expect(clientCreateCount).toBe(3)
+      yield* Effect.scoped(
+        provideTmpdirInstance(
+          () =>
+            Effect.gen(function* () {
+              expect(yield* mcp.runtimeStats).toEqual(active)
+              yield* mcp.status()
+              expect(yield* mcp.runtimeStats).toEqual({ ...active, local: 2 })
+            }),
+          { config: { mcp: { "stats-local": { type: "local", command: ["echo", "test"] } } } },
+        ),
+      ).pipe(Effect.provide(CrossSpawnSpawner.defaultLayer))
+      expect(yield* mcp.runtimeStats).toEqual(active)
+      expect(clientCreateCount).toBe(4)
+      yield* Effect.promise(() => disposeInstance(directory))
+      expect(yield* mcp.runtimeStats).toEqual(empty)
+    }),
+  {
+    config: {
+      mcp: {
+        "stats-local": { type: "local", command: ["echo", "test"] },
+        "stats-remote": { type: "remote", url: "http://localhost:9999/mcp", oauth: false },
+        "stats-lazy": { type: "local", command: ["echo", "test"], startup: "lazy" },
+        "stats-disabled": { type: "local", command: ["echo", "test"], enabled: false },
+      },
+    },
+  },
 )
 
 it.instance(

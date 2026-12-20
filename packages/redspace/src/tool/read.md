@@ -1,9 +1,8 @@
-Read a file or directory from the local filesystem.
+Read a local file or directory by absolute path.
 
-- `filePath` is absolute. Defaults to the first 2000 lines; continue later sections with `offset` (1-indexed).
-- Output lines are prefixed `<line>: <content>`; lines over 2000 characters are truncated.
-- Directories list one entry per line, with a trailing `/` on subdirectories.
-- Use grep for specific content or long lines, glob when the path is unknown.
-- Batch parallel reads instead of tiny repeated slices (30-line chunks) — read a larger window.
-- Images and PDFs come back as attachments.
-- TS/JS, Python, Go, Rust output includes a `<snippets>` section; re-read one symbol with the `snippet` tool.
+- Default: 2000 lines. Continue with `offset` (1-based). Lines use `<line>: <content>` and truncate at 2000 characters.
+- Directories list one entry per line, subdirectories end in `/`.
+- Use grep for specific text or long lines, glob for unknown paths.
+- Batch parallel reads and prefer larger windows to tiny slices.
+- Images and PDFs return as attachments.
+- TS/JS, Python, Go and Rust include `<snippets>`. Use `snippet` to re-read one symbol.

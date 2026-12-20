@@ -12,6 +12,7 @@ import { Permission } from "@/permission"
 import { Tool } from "@/tool/tool"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
+import { McpCatalog, pagePreview } from "@/tool/mcp-catalog"
 import { Freeform } from "@/tool/freeform"
 import { Truncate } from "@/tool/truncate"
 import { ModelID } from "@/provider/schema"
@@ -96,7 +97,8 @@ export async function dispatchNestedTool(
     toolCallId,
     messages: parent.messages,
     abortSignal: signal,
-    context: {},
+    // A program cannot resolve "unchanged since your last read" from the model's history.
+    context: { programmaticRead: name === "read", programmatic: true },
   }
   const batch = nestedBatches.get(parent)
   if (batch && signal) {
@@ -136,6 +138,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const mcp = yield* MCP.Service
   const truncate = yield* Truncate.Service
   const childCapabilities = input.agent.name === "explore" ? yield* exploreCapabilities(input.session.id) : undefined
+  const lastUser = input.messages.findLast((message) => message.info.role === "user")?.info
+  const explicit = lastUser?.role === "user" ? lastUser.tools : undefined
+  const rules = Permission.merge(input.agent.permission, input.session.permission ?? [])
+  const catalog = new McpCatalog(
+    (id) =>
+      explicit?.[id] !== false &&
+      !Permission.disabled([id], rules).has(id) &&
+      !(childCapabilities && capabilityDeniedForSet(childCapabilities, id)),
+  )
 
   // 261017 Red run_code 的嵌套调用桥：目标仍取同一张 AI SDK 工具表，因此 hook、
   // capability、permission、truncate 全部照旧；程序只拿到 output 文本，中间结果不进对话。
@@ -162,8 +173,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       bypassAgentCheck: input.bypassAgentCheck,
       promptOps: input.promptOps,
       goal: input.goal,
-      ...(name === "code_refs" && {
-        lspDenied: Permission.evaluate("lsp", "*", input.agent.permission, input.session.permission ?? []).action === "deny",
+      ...(name === "read" && options.context?.programmaticRead === true && { programmaticRead: true }),
+      ...(name === "search_tools" && { mcpCatalog: catalog }),
+      ...((name === "code_refs" || name === "code_symbol") && {
+        lspDenied:
+          Permission.evaluate("lsp", "*", input.agent.permission, input.session.permission ?? []).action === "deny",
       }),
       ...(name === "run_code"
         ? {
@@ -628,13 +642,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
 
   const mcpTools = yield* mcp.tools()
   for (const [key, item] of Object.entries(mcpTools)) {
-    if (computerNames.has(key)) continue
+    if (computerNames.has(key) || Object.hasOwn(tools, key) || !catalog.allowed(key)) continue
     const execute = item.execute
     if (!execute) continue
 
     const server = MCP.toolServerName(item) ?? key
     const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
     const transformed = ProviderTransform.schema(input.model, schema)
+    catalog.add(
+      key,
+      typeof item.description === "string" ? item.description : "",
+      transformed,
+      WebQaPreview.isWebQaTool(key) || explicit?.[key] === true,
+    )
     item.inputSchema = jsonSchema(transformed)
     item.execute = (args, opts) => {
       return run.promise(
@@ -760,11 +780,29 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
           }
 
+          const rawText = textParts.join("\n\n")
           const fitted = yield* truncate.result(
-            { output: textParts.join("\n\n"), attachments },
+            { output: rawText, attachments },
             { model: ctx.extra?.model as { providerID: string } | undefined },
             input.agent,
           )
+          const preview =
+            fitted.metadata.outputPath &&
+            fitted.metadata.truncated &&
+            !result.isError &&
+            !droppedAttachments &&
+            !attachments.length &&
+            textParts.length === 1 &&
+            !(
+              opts.context &&
+              typeof opts.context === "object" &&
+              "programmatic" in opts.context &&
+              opts.context.programmatic
+            )
+              ? pagePreview(rawText, fitted.metadata.outputPath)
+              : undefined
+          const visible =
+            preview && Buffer.byteLength(preview) < Buffer.byteLength(fitted.output) ? preview : fitted.output
           // Only the local dispatcher may declare a pre-dispatch denial or timing evidence.
           const metadata = {
             ...Object.fromEntries(
@@ -782,7 +820,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             metadata,
             output: droppedAttachments
               ? `${fitted.output}\n\n[${droppedAttachments} attachment${droppedAttachments === 1 ? "" : "s"} dropped: over the ${ImageTokens.MAX_ATTACHMENTS}-attachment limit or the ${ImageTokens.MAX_ATTACHMENT_BASE64_BYTES / (1024 * 1024)} MB single-attachment budget. The tool result was left unchanged.]`
-              : fitted.output,
+              : visible,
             // fitToolResult 原样保留附件对象引用（只筛掉一部分），type: "file" 还在
             attachments: ((fitted.attachments ?? attachments) as typeof attachments).map((attachment) => ({
               ...attachment,
@@ -803,6 +841,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     }
     tools[key] = item
   }
+
+  const directory = catalog.select(
+    input.session.id,
+    input.messages,
+    !!tools.search_tools && catalog.allowed("search_tools"),
+  )
+  for (const id of directory.hidden) delete tools[id]
+  if (directory.bytes)
+    log.debug("mcp.catalog", {
+      bytes: directory.bytes,
+      deferred: directory.hidden.size,
+      omittedBytes: directory.omitted,
+    })
 
   // 261015 Red Responses 默认会尝试 strict 归一化（可选参数可能被改成必填）；显式保留可选语义，
   // 并统一覆盖内置/MCP/resource 三类执行入口。两条 runtime 与请求次数止损见

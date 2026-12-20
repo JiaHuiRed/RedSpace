@@ -1,4 +1,5 @@
 import type { ComputerBridge } from "@redcode-ai/core/computer-use"
+import type { DesktopRuntimeSnapshot } from "../../../app/src/gui-v2/flight-runtime"
 import type { Locale } from "../../../app/src/i18n/locale"
 import type { MusicLibrary } from "@redcode-ai/app/music-files"
 import type { DesktopMenuAction } from "@redcode-ai/app/desktop-menu"
@@ -8,7 +9,7 @@ import type { SidecarState } from "../main/sidecar-supervisor"
 import type { UpdateCheckResult, UpdateInstallResult } from "../main/updater"
 import type { WindowDisplayState } from "../main/window-display-state"
 
-export type { SidecarState, WindowDisplayState }
+export type { DesktopRuntimeSnapshot, SidecarState, WindowDisplayState }
 
 export type MobileGatewayHost = { address: string; name: string }
 export type MobileGatewayDevice = { id: string; name: string; pairedAt: number }
@@ -67,6 +68,7 @@ export type FatalRendererError = {
 export type ElectronAPI = {
   readonly initialLocale?: Locale
   computerUse?: ComputerBridge
+  getRuntimeSnapshot?: (mode: DesktopRuntimeSnapshot["scope"]) => Promise<DesktopRuntimeSnapshot>
   appVersion: string
   desktopPet: DesktopPetBridge
   killSidecar: () => Promise<void>

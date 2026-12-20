@@ -231,6 +231,7 @@ function LedgerCard(props: {
     }
     const value = (summary as FlightRecorderGlobalRequestSummary).outcomes
     return [
+      t("flightRecorder.global.stat.completed", { count: format.number(summary.samples > 0 ? value.completed : undefined) }),
       t("flightRecorder.global.stat.failed", { count: value.failed.toString() }),
       t("flightRecorder.global.stat.cancelled", { count: value.cancelled.toString() }),
       t("flightRecorder.global.stat.unknown", { count: value.unknown.toString() }),
@@ -271,8 +272,8 @@ function LedgerCard(props: {
         />
         <div class="text-11-regular text-text-weaker">
           {t("flightRecorder.global.stat.hitRateDetail", {
-            read: format.number(summary.usage.cache.read),
-            input: format.number(summary.usage.cache.input),
+            read: format.number(summary.usage.cache.samples > 0 ? summary.usage.cache.read : undefined),
+            input: format.number(summary.usage.cache.samples > 0 ? summary.usage.cache.input : undefined),
           })}
         </div>
         <div class="text-11-regular text-text-weaker">
@@ -287,19 +288,43 @@ function LedgerCard(props: {
           value={t("flightRecorder.global.stat.ownershipValue", {
             main: props.ownership.main.samples.toString(),
             sub: props.ownership.sub.samples.toString(),
-            output: format.number(props.ownership.main.output + props.ownership.sub.output),
           })}
         />
+        <div class="flex flex-col gap-1 text-11-regular text-text-weaker">
+          <span class="text-text-weak">{t("flightRecorder.global.stat.reportedTokens")}</span>
+          <dl class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1">
+            <For each={["input", "output", "cacheRead", "cacheWrite", "cacheMiss"] as const}>
+              {(field) => (
+                <>
+                  <dt>
+                    {t(
+                      field === "cacheMiss" && props.kind === "steps"
+                        ? "context.flightRecorder.field.cacheMiss.steps"
+                        : `context.flightRecorder.field.${field}`,
+                    )}
+                  </dt>
+                  <dd class="text-right text-text-base tabular-nums select-text">
+                    {format.number(summary.usage.samples > 0 ? summary.usage[field] : undefined)}
+                  </dd>
+                </>
+              )}
+            </For>
+          </dl>
+          <span>{t("flightRecorder.global.stat.tokenNote")}</span>
+        </div>
         <StatRow label={t("flightRecorder.global.field.outcome")} value={outcomes()} />
         <Show when={latency()}>
           {(value) => (
             <div class="flex flex-col gap-0.5 text-11-regular text-text-weaker">
               <span>
+                {t("flightRecorder.global.stat.durationSamples", { count: format.number(value().samples || undefined) })}
+              </span>
+              <span>
                 {value().samples === 0
                   ? t("flightRecorder.global.stat.noLatency")
                   : percentileLine(value().durationMs, format, "stat.latency", t)}
               </span>
-              <Show when={value().samples > 0}>
+              <Show when={value().samples > 0 || value().firstEventMs.p50 != null}>
                 <span>{percentileLine(value().firstEventMs, format, "stat.firstEvent", t)}</span>
               </Show>
             </div>

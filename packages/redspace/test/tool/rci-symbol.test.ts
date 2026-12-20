@@ -96,7 +96,7 @@ test("Python candidates follow indentation and ignore comments and quoted declar
 
 test("labels other-language hits as candidates and returns no symbols for plain text", async () => {
   expect(await symbols("server.go", "// func Fake() {}\nfunc (s Server) Run() {}\n")).toEqual([
-    { name: "Run", kind: "function", start: 2, end: 2, line: 2, column: 17, candidate: true },
+    { name: "Run", owner: "Server", kind: "function", start: 2, end: 2, line: 2, column: 17, candidate: true },
   ])
   expect(await symbols("main.rs", "pub(crate) async fn run() {}\n")).toEqual([
     { name: "run", kind: "function", start: 1, end: 1, line: 1, column: 21, candidate: true },
@@ -122,6 +122,30 @@ test("anchors point at the identifier, independent of spans, Unicode prefixes an
       const line = text.split("\r\n")[item.line - 1]
       expect(line.slice(item.column - 1, item.column - 1 + item.name.length)).toBe(item.name)
     }
+  }
+})
+
+test("points Shell anchors at the name even with short names, indentation and spaced parentheses", async () => {
+  const lines = [
+    "total() { echo 2; }",
+    "x() { :; }",
+    "  function sum ( ) { :; }",
+    "\tgo  (  ) { :; }",
+    "function f() { :; }",
+    "plain argument",
+    "# fake() { :; }",
+  ]
+  const items = await symbols("tasks.sh", lines.join("\r\n"))
+  expect(items.map((item) => [item.name, item.column])).toEqual([
+    ["total", 1],
+    ["x", 1],
+    ["sum", 12],
+    ["go", 2],
+    ["f", 10],
+  ])
+  for (const item of items) {
+    expect(item.candidate).toBe(true)
+    expect(lines[item.line - 1].slice(item.column - 1, item.column - 1 + item.name.length)).toBe(item.name)
   }
 })
 

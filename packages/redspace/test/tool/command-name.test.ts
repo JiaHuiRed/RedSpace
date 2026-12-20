@@ -12,8 +12,9 @@ describe("command-name", () => {
     expect(isWindowsExecutable(undefined)).toBe(false)
   })
 
-  test.if(process.platform === "win32")("strips quotes and executable suffixes", () => {
+  test("strips quotes and executable suffixes on all shells", () => {
     expect(commandName("git.exe")).toBe("git")
+    expect(commandName("/mnt/c/Windows/TASKKILL.EXE")).toBe("taskkill")
     expect(commandName('"cd.exe"')).toBe("cd")
     expect(commandName("C:\\Windows\\System32\\taskkill.exe")).toBe("taskkill")
   })

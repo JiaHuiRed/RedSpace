@@ -4,9 +4,15 @@ import { GlobalBus } from "@/bus/global"
 import { ConfigServer } from "@/config/server"
 import { EffectBridge } from "@/effect/bridge"
 import { Bus } from "@/bus"
+import { BackgroundJob } from "@/background/job"
 import { Installation } from "@/installation"
+import { LSP } from "@/lsp/lsp"
+import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
+import { InstanceStore } from "@/project/instance-store"
+import { Pty } from "@/pty"
 import { Question } from "@/question"
+import * as Recorder from "@/session/flight-request-writer"
 import { SessionStatus } from "@/session/status"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@redcode-ai/core/installation/version"
@@ -68,10 +74,67 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const statuses = yield* SessionStatus.Service
     const permissions = yield* Permission.Service
     const questions = yield* Question.Service
+    const instances = yield* InstanceStore.Service
+    const mcp = yield* MCP.Service
+    const lsp = yield* LSP.Service
+    const pty = yield* Pty.Service
+    const background = yield* BackgroundJob.Service
     const bridge = yield* EffectBridge.make()
 
     const health = Effect.fn("GlobalHttpApi.health")(function* () {
       return { healthy: true as const, version: InstallationVersion }
+    })
+
+    const sessionActivity = () =>
+      Effect.all({
+        statuses: statuses.listActive(),
+        permissions: permissions.listPendingIDs(),
+        questions: questions.listPendingIDs(),
+      })
+
+    const runtimeStats = Effect.fn("GlobalHttpApi.runtimeStats")(function* () {
+      // Only inspect live caches. A directory lookup here would start the services being measured.
+      const activity = yield* sessionActivity()
+      const sessions = {
+        busy: 0,
+        retry: 0,
+        permissions: activity.permissions.length,
+        questions: activity.questions.length,
+      }
+      for (const status of activity.statuses) sessions[status.type]++
+      const resources = yield* Effect.all({
+        instances: instances.runtimeStats,
+        mcp: mcp.runtimeStats,
+        lsp: lsp.runtimeStats,
+        pty: pty.runtimeStats,
+        background: background.runtimeStats,
+      })
+      const recording = Recorder.stats()
+      const memory = process.memoryUsage()
+      return {
+        sampledAt: Date.now(),
+        server: {
+          uptimeSeconds: process.uptime(),
+          rssBytes: memory.rss,
+          heapUsedBytes: memory.heapUsed,
+          heapTotalBytes: memory.heapTotal,
+          externalBytes: memory.external,
+        },
+        ...resources,
+        sessions,
+        recorder: {
+          pending: recording.pending,
+          capacity: Recorder.MAX_PENDING,
+          dropped: recording.dropped,
+          batches: recording.batches,
+          lastWriteMs: recording.lastWriteMs,
+          cleanupFailures: recording.cleanup.failures,
+          cleanupDeleted: recording.cleanup.deleted,
+          cleanupActive: recording.cleanup.active,
+          ready: recording.cleanup.ready,
+          configFailed: recording.cleanup.configError !== undefined,
+        },
+      }
     })
 
     const event = Effect.fn("GlobalHttpApi.event")(function* (ctx: { request: HttpServerRequest.HttpServerRequest }) {
@@ -166,13 +229,8 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
 
     return handlers
       .handle("health", health)
-      .handle("sessionActivity", () =>
-        Effect.all({
-          statuses: statuses.listActive(),
-          permissions: permissions.listPendingIDs(),
-          questions: questions.listPendingIDs(),
-        }),
-      )
+      .handle("sessionActivity", sessionActivity)
+      .handle("runtimeStats", runtimeStats)
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)

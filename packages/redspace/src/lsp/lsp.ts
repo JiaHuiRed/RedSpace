@@ -8,7 +8,7 @@ import * as LSPServer from "./server"
 import { Config } from "@/config/config"
 import { Process } from "@/util/process"
 import { spawn as lspspawn } from "./launch"
-import { Effect, Layer, Context, Schema } from "effect"
+import { Effect, Layer, Context, Schema, ScopedCache } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { containsPath } from "@/project/instance-context"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
@@ -123,6 +123,7 @@ interface State {
 }
 
 export interface Interface {
+  readonly runtimeStats: Effect.Effect<{ connected: number; starting: number; broken: number }>
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Status[]>
   readonly hasClients: (file: string) => Effect.Effect<boolean>
@@ -329,6 +330,18 @@ export const layer = Layer.effect(
     const runAll = Effect.fnUntraced(function* <T>(fn: (client: LSPClient.Info) => Promise<T>) {
       const s = yield* InstanceState.get(state)
       return yield* Effect.promise(() => Promise.all(s.clients.map((x) => fn(x))))
+    })
+
+    const runtimeStats = Effect.gen(function* () {
+      const stats = { connected: 0, starting: 0, broken: 0 }
+      for (const s of yield* ScopedCache.values(state.cache)) {
+        if (s.disposed) continue
+        stats.connected += s.clients.length
+        // The spawning promise covers both launch and protocol initialization.
+        stats.starting += s.spawning.size
+        stats.broken += s.broken.size
+      }
+      return stats
     })
 
     const init = Effect.fn("LSP.init")(function* () {
@@ -545,6 +558,7 @@ export const layer = Layer.effect(
     })
 
     return Service.of({
+      runtimeStats,
       init,
       status,
       hasClients,

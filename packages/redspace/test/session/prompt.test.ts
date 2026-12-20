@@ -168,6 +168,7 @@ function expectSystemOrder(content: string, ...sections: string[]) {
 const mcp = Layer.succeed(
   MCP.Service,
   MCP.Service.of({
+    runtimeStats: Effect.succeed({ local: 0, remote: 0, connecting: 0, deferred: 0, failed: 0, disabled: 0 }),
     status: () => Effect.succeed({}),
     clients: () => Effect.succeed({}),
     tools: () => Effect.succeed({}),
@@ -193,6 +194,7 @@ const mcp = Layer.succeed(
 const lsp = Layer.succeed(
   LSP.Service,
   LSP.Service.of({
+    runtimeStats: Effect.succeed({ connected: 0, starting: 0, broken: 0 }),
     init: () => Effect.void,
     status: () => Effect.succeed([]),
     hasClients: () => Effect.succeed(false),
@@ -2236,6 +2238,9 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
       expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(512)
       expect(guide).not.toContain("jcodemunch")
+      expect(guide).toContain("lines for an exact excerpt")
+      expect(guide).toContain("source terms (translate if needed)")
+      expect(guide).toContain("missing lines or before editing")
       for (const id of ids) {
         expect(toolDescription(body, id)).toBeTruthy()
         expect(guide).toContain(id)

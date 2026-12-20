@@ -27,12 +27,13 @@ const TIER_ORDER = { source: 0, test: 1, docs: 2 } as const
 
 export const Parameters = Schema.Struct({
   scope: Scope,
+  relation: Schema.optional(Schema.Literals(["references", "implementation", "callers", "callees"])),
   name: Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({ description: "Exact identifier spelling" }),
   file: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))).annotate({
-    description: "Anchor file (workspace-relative or absolute); requires line and column",
+    description: "Anchor path. Supply file, line and column together",
   }),
-  line: Schema.optional(POSITION).annotate({ description: "1-based anchor line on disk; requires file and column" }),
-  column: Schema.optional(POSITION).annotate({ description: "1-based UTF-16 anchor column; requires file and line" }),
+  line: Schema.optional(POSITION).annotate({ description: "1-based line" }),
+  column: Schema.optional(POSITION).annotate({ description: "1-based UTF-16 column" }),
 })
 
 const LspLocation = Schema.Struct({
@@ -43,7 +44,7 @@ const LspLocation = Schema.Struct({
 })
 const decodeLocation = Schema.decodeUnknownOption(LspLocation)
 
-type Site = { file: LocalFile; line: number; column: number; text?: string }
+type Site = { file: LocalFile; line: number; column: number; text?: string; hint?: string }
 type Declaration = {
   file: LocalFile
   line: number
@@ -51,10 +52,26 @@ type Declaration = {
   kind: string
   candidate?: boolean
 }
-type ResultOptions = { fallback?: string; details?: string[]; scope?: string }
+type Relation = NonNullable<typeof Parameters.Type.relation>
+type ResultOptions = { relation?: Relation; fallback?: string; details?: string[]; scope?: string }
 
-function location(raw: unknown) {
-  const decoded = decodeLocation(raw)
+function location(raw: unknown, relation: Relation) {
+  const entry = raw as {
+    from?: unknown
+    to?: unknown
+    targetUri?: unknown
+    targetSelectionRange?: unknown
+    targetRange?: unknown
+  }
+  const dest = relation === "callers" ? entry?.from : relation === "callees" ? entry?.to : raw
+  const site = dest as { uri?: unknown; selectionRange?: unknown }
+  const decoded = decodeLocation(
+    relation === "implementation" && entry?.targetUri
+      ? { uri: entry.targetUri, range: entry.targetSelectionRange ?? entry.targetRange }
+      : site?.selectionRange
+        ? { uri: site.uri, range: site.selectionRange }
+        : dest,
+  )
   if (decoded._tag === "None" || !decoded.value.uri.startsWith("file:")) return
   const { line, character } = decoded.value.range.start
   if (line < 0 || character < 0 || line >= Number.MAX_SAFE_INTEGER || character >= Number.MAX_SAFE_INTEGER) return
@@ -76,32 +93,91 @@ function displayPath(root: string, file: string) {
 
 function clue(file: string, text: string, column: number) {
   const mark = column - 1
-  const python = /\.pyi?$/i.test(file)
+  const gd = /\.gd$/i.test(file)
+  const scene = /\.tscn$/i.test(file) && /^\s*\[connection\s/.test(text)
   if (/^\s*(?:\* |#!)/.test(text)) return "comment"
-  const tokens = python
-    ? /#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
-    : /\/\/.*|\/\*.*?(?:\*\/|$)|<!--.*?(?:-->|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g
+  const tokens =
+    gd || /\.pyi?$/i.test(file)
+      ? /#.*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g
+      : /\/\/.*|\/\*.*?(?:\*\/|$)|<!--.*?(?:-->|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g
   for (const token of text.matchAll(tokens)) {
     if (token.index > mark) break
+    if (
+      scene &&
+      mark === token.index + 1 &&
+      /^"[$\p{ID_Continue}\u200C\u200D]+"$/u.test(token[0]) &&
+      /\smethod\s*=\s*$/.test(text.slice(0, token.index))
+    )
+      return "connection"
     if (mark < token.index + token[0].length) return /^(?:#|\/\/|\/\*|<!--)/.test(token[0]) ? "comment" : "string"
   }
   const before = text.slice(0, mark)
   const after = text.slice(mark)
+  if (gd) {
+    if (/\b(?:func|signal|class_name)\s+$/.test(before)) return "declaration"
+    if (/\.connect\s*\(\s*(?:self\.)?$/.test(before) && /^[$\p{ID_Continue}\u200C\u200D]+\s*[,)]/u.test(after))
+      return "connection"
+  }
   if (/^\s*(?:import\b(?!\s*\()|from\s+\S+\s+import\b|export\s+(?:type\s+)?\{)/.test(text)) return "import/export"
   if (/\b(?:function\s*\*?|def|class|interface|type|enum|const|let|var|fn)\s+$/.test(before)) return "declaration"
   if (/^[$\p{ID_Continue}\u200C\u200D]+\s*(?:\?\.\s*)?\(/u.test(after)) return "call"
+  if (/^[$\p{ID_Continue}\u200C\u200D]+\s*(?:[+\-*/%&|^]?=(?!=|>)|\+\+|--)/u.test(after)) return "write"
+  if (/(?:\breturn|=|\(|,)\s*$/.test(before)) return "read"
   return "mention"
 }
 
-function outputRow(root: string, site: Site) {
+// Join only literal, local scene records. A resource ID or node path alone proves no binding.
+function sceneTargets(source: string) {
+  const scripts = new Map<string, string>()
+  const nodes = new Map<string, string>()
+  const targets = new Map<number, string>()
+  const field = (line: string, key: string) => new RegExp(" " + key + '="([^"\\\\]+)"').exec(line)?.[1]
+  let node: string | undefined
+  for (const [i, line] of source.split(/\r?\n/).entries()) {
+    if (line.startsWith("[")) node = undefined
+    if (line.startsWith("[ext_resource ") && field(line, "type") === "Script") {
+      const id = field(line, "id"),
+        file = field(line, "path")
+      if (id && file?.startsWith("res://") && file.length <= 256) scripts.set(id, file)
+    }
+    if (line.startsWith("[node ") && !line.includes(" instance=")) {
+      const name = field(line, "name"),
+        parent = field(line, "parent")
+      if (name) node = parent === undefined ? "." : parent === "." ? name : parent + "/" + name
+    }
+    if (node) {
+      const id = /^script\s*=\s*ExtResource\("([^"]+)"\)/.exec(line)?.[1]
+      const file = id && scripts.get(id)
+      if (file) nodes.set(node, file)
+    }
+    if (line.startsWith("[connection ")) {
+      const to = field(line, "to"),
+        file = to && nodes.get(to)
+      if (file && to && to.length <= 128) targets.set(i + 1, `${to} → ${file}`)
+    }
+  }
+  return targets
+}
+
+function outputRow(root: string, site: Site, previous?: Site) {
   const { file, line, column, text } = site
   const label = displayPath(root, file.physical)
-  const position = `${label}:${line}:${column}`
+  const samePath = text !== undefined && label.length >= 16 && previous?.file.physical === file.physical
+  const position = `${samePath ? "  " : label}:${line}:${column}`
   if (text === undefined) return `${position} [reference]`
   const start = Math.max(0, column - 65)
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
-  return `${position} [${clue(relativePath(root, file.physical), text, column)}] ${excerpt}`
+  const kind = clue(relativePath(root, file.physical), text, column)
+  const hint = kind === "connection" && site.hint ? ` (${site.hint})` : ""
+  // Keep every address and its clue, but avoid copying the same complete line for each token.
+  const repeated =
+    previous?.file.physical === file.physical &&
+    previous.line === line &&
+    previous.text === text &&
+    previous.column <= 65 &&
+    text.length <= previous.column + 279
+  return `${position} [${kind}]${repeated ? "" : " " + excerpt}${hint}`
 }
 
 function result(
@@ -112,14 +188,18 @@ function result(
   notes: string[],
   options: ResultOptions = {},
 ) {
+  const relation = options.relation ?? "references"
   const output = [
     mode === "semantic"
-      ? `LSP semantic references for ${name} (server coverage may vary; declarations may be included).`
-      : `Ripgrep text candidates for ${name} (not verified bindings; ignored, binary and excluded paths are not searched).`,
+      ? `LSP semantic ${relation} for ${name} (server coverage may vary; declarations may be included).`
+      : `Text matches for ${name}, not verified bindings. Ignored, binary and excluded files skipped.`,
+    ...(mode === "text" && relation !== "references" ? [`No verified ${relation}. Name matches only.`] : []),
     ...(options.scope ? [`Search scope: ${JSON.stringify(options.scope)}.`] : []),
     ...(options.fallback ? [options.fallback] : []),
     ...(options.details ?? []),
-    "Locations are workspace-relative, 1-based UTF-16. Kind labels are same-line clues, not semantic classifications.",
+    mode === "text"
+      ? "Workspace paths, 1-based UTF-16. Indent repeats path. [Kinds] are clues."
+      : "Workspace paths, 1-based UTF-16.",
     ...(sites.length === 0 ? ["No results in the searched scope; this does not prove absence."] : []),
   ]
   const notice = "Output exceeded 16 KiB; additional locations omitted."
@@ -127,7 +207,7 @@ function result(
   for (const note of notes) remaining -= Buffer.byteLength(`\nIncomplete: ${note}`)
   let shown = 0
   for (const site of sites) {
-    const row = outputRow(root, site)
+    const row = outputRow(root, site, sites[shown - 1])
     remaining -= Buffer.byteLength(row) + 1
     if (remaining < 0) {
       notes.push(notice)
@@ -138,7 +218,14 @@ function result(
   }
   return {
     title: name,
-    metadata: { mode, shown, scope: options.scope, incomplete: notes.length > 0, truncated: notes.length > 0 },
+    metadata: {
+      mode,
+      relation,
+      shown,
+      scope: options.scope,
+      incomplete: notes.length > 0,
+      truncated: notes.length > 0,
+    },
     output: output.concat(notes.map((note) => `Incomplete: ${note}`)).join("\n"),
   }
 }
@@ -155,6 +242,15 @@ export const CodeRefsTool = Tool.define(
 
     const execute = Effect.fn("CodeRefsTool.execute")(function* (params: typeof Parameters.Type, ctx: Tool.Context) {
       const { name, file, line, column } = params
+      const relation: Relation = params.relation ?? "references"
+      const operation = (
+        {
+          references: "findReferences",
+          implementation: "goToImplementation",
+          callers: "incomingCalls",
+          callees: "outgoingCalls",
+        } as const
+      )[relation]
       if (!IDENTIFIER.test(name)) throw new Error("Provide a single identifier as name")
       if (
         file === undefined ? line !== undefined || column !== undefined : line === undefined || column === undefined
@@ -172,9 +268,7 @@ export const CodeRefsTool = Tool.define(
       // An optional semantic lookup must not prevent an allowed text search.
       // Once we ask for LSP, any rejection still terminates the call.
       const lsp = ctx.extra?.lspDenied === true ? undefined : yield* Effect.serviceOption(LSP.Service)
-      const unavailable = lsp
-        ? "No LSP service available; using text candidates."
-        : "LSP disabled by policy; using text candidates."
+      const unavailable = lsp ? "No LSP service available." : "LSP disabled by policy."
       let fallback = ""
       const details: string[] = []
 
@@ -188,7 +282,11 @@ export const CodeRefsTool = Tool.define(
         const raw: unknown[] | undefined = yield* Effect.gen(function* () {
           if (!(yield* client.hasClients(anchor.physical))) return
           yield* client.touchFile(anchor.physical, "first-open")
-          return yield* client.references({ file: anchor.physical, line: anchorLine - 1, character: anchorColumn - 1 })
+          const position = { file: anchor.physical, line: anchorLine - 1, character: anchorColumn - 1 }
+          if (relation === "implementation") return yield* client.implementation(position)
+          if (relation === "callers") return yield* client.incomingCalls(position)
+          if (relation === "callees") return yield* client.outgoingCalls(position)
+          return yield* client.references(position)
         }).pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(undefined) }))
         ctx.abort.throwIfAborted()
         if (!raw?.length) return
@@ -199,7 +297,7 @@ export const CodeRefsTool = Tool.define(
         let omitted = raw.length > MAX_LSP_LOCATIONS
         for (const value of raw.slice(0, MAX_LSP_LOCATIONS)) {
           ctx.abort.throwIfAborted()
-          const loc = location(value)
+          const loc = location(value, relation)
           const local = loc && (yield* getFile(loc.requested))
           if (!loc || !local) {
             omitted = true
@@ -235,7 +333,9 @@ export const CodeRefsTool = Tool.define(
           else site.text = source
         }
         if (cluesOmitted) notes.push("Some locations have no source clue (file size, read limit, or stale position).")
-        return result(name, root, "semantic", sites, notes, { details, scope: area.label })
+        if (relation !== "references")
+          sites.sort((a, b) => a.file.physical.localeCompare(b.file.physical) || a.line - b.line || a.column - b.column)
+        return result(name, root, "semantic", sites, notes, { relation, details, scope: area.label })
       })
 
       const search = Effect.fnUntraced(function* () {
@@ -257,6 +357,7 @@ export const CodeRefsTool = Tool.define(
         })
       })
 
+      const sceneHints = new Map<string, Map<number, string>>()
       const textResult = Effect.fnUntraced(function* (
         found: Ripgrep.SearchResult,
         skippedPaths: boolean,
@@ -296,12 +397,24 @@ export const CodeRefsTool = Tool.define(
             a.site.column - b.site.column,
         )
         if (ordered.length > MAX_RESULTS) capped = true
-        const shown = ordered.slice(0, MAX_RESULTS).map((entry) => entry.site)
+        // Under the location cap, one noisy file must not consume every available slot.
+        // Keep source/test/docs priority inside each pass and preserve order within a file.
+        const represented = new Set<string>()
+        const first: Site[] = []
+        const rest: Site[] = []
+        for (const entry of ordered) {
+          if (ordered.length > MAX_RESULTS && represented.has(entry.relative)) rest.push(entry.site)
+          else first.push(entry.site)
+          represented.add(entry.relative)
+          if (first.length === MAX_RESULTS) break
+        }
+        const shown = first.concat(rest.slice(0, MAX_RESULTS - first.length))
         if (skipped) notes.push("Some paths could not be verified inside the workspace.")
         if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
+        for (const site of shown) site.hint = sceneHints.get(site.file.physical)?.get(site.line)
         const pending = shown.filter((site) => !readGranted.has(site.file.physical))
         if (pending.length) yield* askRead(pending.map((site) => site.file))
-        return result(name, root, "text", shown, notes, { fallback, details, scope: area.label })
+        return result(name, root, "text", shown, notes, { relation, fallback, details, scope: area.label })
       })
 
       let found: Ripgrep.SearchResult | undefined
@@ -319,7 +432,7 @@ export const CodeRefsTool = Tool.define(
             permission: "lsp",
             patterns: ["*"],
             always: ["*"],
-            metadata: { operation: "findReferences", filePath: anchor.physical, line, character: column },
+            metadata: { operation, filePath: anchor.physical, line, character: column },
           })
           yield* askRead([anchor])
           const anchorLines = yield* readLines(anchor.physical, MAX_ANCHOR_BYTES)
@@ -365,6 +478,7 @@ export const CodeRefsTool = Tool.define(
             continue
           }
           sources.set(target.physical, source)
+          if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source))
           for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
             if (entry.name !== name) continue
             declarations.push({
@@ -408,7 +522,7 @@ export const CodeRefsTool = Tool.define(
                 patterns: ["*"],
                 always: ["*"],
                 metadata: {
-                  operation: "findReferences",
+                  operation,
                   filePath: declaration.file.physical,
                   line: declaration.line,
                   character: declaration.column,
@@ -441,7 +555,7 @@ export const CodeRefsTool = Tool.define(
 
     return {
       description:
-        "Use before changing shared symbols or to find callers and imports: find references to an exact identifier in the live workspace. A name alone tries LSP only for a unique parsed declaration after an uncapped scan. Use scope to limit results; pass file, line and column for an explicit anchor (it can be outside scope). Without usable LSP, returns live Ripgrep text candidates, not verified bindings.",
+        "References, implementation, callers or callees. Anchor ambiguous names for LSP. Text fallback shows occurrences only.",
       parameters: Parameters,
       execute,
     }

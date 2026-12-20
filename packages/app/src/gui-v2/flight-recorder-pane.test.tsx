@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import {
   FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
@@ -129,50 +130,56 @@ type Calls = {
   get: Array<Record<string, unknown>>
 }
 
-function fakeClient(input: { get?: () => Promise<unknown> } = {}) {
+function fakeClient(input: { get?: () => Promise<unknown>; rowID?: string } = {}) {
+  const signals: AbortSignal[] = []
   const calls: Calls = { summary: [], rows: [], workspaces: [], get: [] }
   const client = {
     session: {
-      flightRecorderSummary: async (parameters: Record<string, unknown>) => {
+      flightRecorderSummary: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
+        if (options.signal) signals.push(options.signal)
         calls.summary.push({ ...parameters })
         return { data: summary() }
       },
-      flightRecorderRows: async (parameters: Record<string, unknown>) => {
+      flightRecorderRows: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
+        if (options.signal) signals.push(options.signal)
         calls.rows.push({ ...parameters })
-        return { data: { items: [row()], scanned: 1, truncated: false } }
+        return { data: { items: [{ ...row(), id: input.rowID ?? "row-1" }], scanned: 1, truncated: false } }
       },
-      get: async (parameters: Record<string, unknown>) => {
+      get: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
+        if (options.signal) signals.push(options.signal)
         calls.get.push({ ...parameters })
         return input.get ? input.get() : { data: { directory: REAL_DIRECTORY } }
       },
     },
     experimental: {
       workspace: {
-        list: async (parameters: Record<string, unknown>) => {
+        list: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
+          if (options.signal) signals.push(options.signal)
           calls.workspaces.push({ ...parameters })
           return { data: [] }
         },
       },
     },
   }
-  return { client: client as unknown as OpencodeClient, calls }
+  return { client: client as unknown as OpencodeClient, calls, signals }
 }
 
-function mount(client: OpencodeClient) {
+function mount(client: OpencodeClient, directory = DIRECTORY) {
+  const [scope, setScope] = createSignal({ client, directory })
   const opened: Array<[string, string]> = []
   cleanups.push(
     render(
       () => (
         <FlightRecorderPane
-          client={client}
-          directory={DIRECTORY}
+          client={scope().client}
+          directory={scope().directory}
           onOpenSession={(directory, sessionID) => opened.push([directory, sessionID])}
         />
       ),
       document.body,
     ),
   )
-  return { opened }
+  return { opened, setScope }
 }
 
 async function mounted(fake: ReturnType<typeof fakeClient>) {
@@ -254,4 +261,69 @@ test("row opening rejects failed and directory-less lookups, then retries in the
   expect(error()).toBeUndefined()
   expect(fake.calls.get).toEqual(Array.from({ length: 3 }, () => ({ directory: DIRECTORY, sessionID: "ses_main" })))
   expect(view.opened[0]).toEqual([REAL_DIRECTORY, "ses_main"])
+})
+
+test("an unresolved project waits for a directory without querying the default server project", async () => {
+  const fake = fakeClient()
+  const view = mount(fake.client, "")
+  expect(document.querySelector('[data-slot="flight-recorder-empty"]')?.textContent?.trim()).toBeTruthy()
+  expect(fake.calls).toEqual({ summary: [], rows: [], workspaces: [], get: [] })
+  view.setScope({ client: fake.client, directory: DIRECTORY })
+  await waitFor(() => !!document.querySelector('[data-row-id="row-1"]'))
+  view.setScope({ client: fake.client, directory: "  " })
+  expect(document.querySelector("[data-row-id]")).toBeNull()
+  expect(fake.calls.summary).toEqual([{ directory: DIRECTORY }])
+  expect(fake.signals).toHaveLength(3)
+  expect(fake.signals.every((signal) => signal.aborted)).toBe(true)
+})
+
+test("same scope keeps filters, a directory change resets and reloads all three queries", async () => {
+  const fake = fakeClient()
+  const view = await mounted(fake)
+  click('[data-testid="flight-recorder-global-range-7d"]')
+  await waitFor(() => fake.calls.rows.length === 2)
+  view.setScope({ client: fake.client, directory: DIRECTORY })
+  expect(fake.calls.rows).toHaveLength(2)
+  expect(fake.signals.every((signal) => !signal.aborted)).toBe(true)
+  view.setScope({ client: fake.client, directory: REAL_DIRECTORY })
+  await waitFor(() => fake.calls.workspaces.length === 2)
+  expect(fake.calls.summary.at(-1)).toEqual({ directory: REAL_DIRECTORY })
+  expect(fake.calls.rows.at(-1)).toEqual({
+    directory: REAL_DIRECTORY,
+    source: "steps",
+    limit: FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
+  })
+  expect(fake.calls.workspaces.at(-1)).toEqual({ directory: REAL_DIRECTORY })
+  expect(fake.signals.slice(0, 5).every((signal) => signal.aborted)).toBe(true)
+  expect(fake.signals.slice(5).every((signal) => !signal.aborted)).toBe(true)
+})
+
+test("replacing a client in the same directory discards the old detail and its late jump", async () => {
+  const lookup = Promise.withResolvers<unknown>()
+  const first = fakeClient({ get: () => lookup.promise })
+  const next = fakeClient({ rowID: "row-2" })
+  const view = await mounted(first)
+  await openRowDetail()
+  click('[data-testid="flight-recorder-global-open-session"]')
+  expect(first.calls.get).toHaveLength(1)
+  view.setScope({ client: next.client, directory: DIRECTORY })
+  lookup.resolve({ data: { directory: REAL_DIRECTORY } })
+  await waitFor(() => !!document.querySelector('[data-row-id="row-2"]'))
+  expect(document.querySelector('[data-row-id="row-1"]')).toBeNull()
+  expect(first.signals).toHaveLength(4)
+  expect(first.signals.every((signal) => signal.aborted)).toBe(true)
+  expect(view.opened).toEqual([])
+})
+
+test("switching projects in runtime view cancels the old history and defers the new one", async () => {
+  const fake = fakeClient()
+  const view = await mounted(fake)
+  click('[data-action="flight-runtime"]')
+  view.setScope({ client: fake.client, directory: REAL_DIRECTORY })
+  expect(fake.signals.every((signal) => signal.aborted)).toBe(true)
+  expect(document.querySelector("[data-row-id]")).toBeNull()
+  expect(fake.calls.summary).toEqual([{ directory: DIRECTORY }])
+  click('[data-action="flight-history"]')
+  await waitFor(() => fake.calls.summary.length === 2)
+  expect(fake.calls.summary.at(-1)).toEqual({ directory: REAL_DIRECTORY })
 })

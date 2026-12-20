@@ -11,7 +11,7 @@ import { Shell } from "@/shell/shell"
 import type { Proc } from "#pty"
 import * as Log from "@redcode-ai/core/util/log"
 import { PtyID } from "./schema"
-import { Effect, Layer, Context, Option, Schema, Types } from "effect"
+import { Effect, Layer, Context, Option, Schema, ScopedCache, Types } from "effect"
 import { NonNegativeInt, PositiveInt } from "@redcode-ai/core/schema"
 
 const log = Log.create({ service: "pty" })
@@ -231,6 +231,7 @@ export const Event = {
 }
 
 export interface Interface {
+  readonly runtimeStats: Effect.Effect<{ running: number; exited: number; subscribers: number; bufferChars: number }>
   readonly list: () => Effect.Effect<Info[]>
   readonly get: (id: PtyID) => Effect.Effect<Info | undefined>
   // 261116 Red 只读快照：不 attach、不写入；错误语义由 OutputResult 区分。
@@ -394,6 +395,22 @@ export const layer = Layer.effect(
         session.buffer = ""
         yield* persist()
       }
+    })
+
+    // Count retained UTF-16 code units without slicing output or restoring disk snapshots.
+    const runtimeStats = Effect.gen(function* () {
+      const stats = { running: 0, exited: 0, subscribers: 0, bufferChars: 0 }
+      for (const s of yield* ScopedCache.values(state.cache)) {
+        for (const session of s.sessions.values()) {
+          if (session.info.status === "running") stats.running++
+          if (session.info.status === "exited") stats.exited++
+          stats.subscribers += session.subscribers.size
+          stats.bufferChars += session.buffer.length
+        }
+        stats.exited += s.exited.size
+        for (const tail of s.exited.values()) stats.bufferChars += tail.output.output.length
+      }
+      return stats
     })
 
     const list = Effect.fn("Pty.list")(function* () {
@@ -618,7 +635,7 @@ export const layer = Layer.effect(
       }
     })
 
-    return Service.of({ list, get, output, create, update, remove, resize, write, connect })
+    return Service.of({ runtimeStats, list, get, output, create, update, remove, resize, write, connect })
   }),
 )
 

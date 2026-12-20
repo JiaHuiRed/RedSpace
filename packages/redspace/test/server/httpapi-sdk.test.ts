@@ -344,10 +344,14 @@ describe("HttpApi SDK", () => {
     Effect.gen(function* () {
       const sdk = client("raw")
       const health = yield* call(() => sdk.global.health())
+      const stats = yield* call(() => sdk.global.runtimeStats({ throwOnError: true }))
       const log = yield* call(() => sdk.app.log({ service: "httpapi-sdk-test", level: "info", message: "hello" }))
 
       expect(health.response.status).toBe(200)
       expect(health.data).toMatchObject({ healthy: true })
+      expect(stats.response.status).toBe(200)
+      expect(stats.data.instances.registered).toBe(0)
+      expect(stats.data.server.rssBytes).toBeGreaterThan(0)
       expect(yield* firstEvent((signal) => sdk.global.event({ signal }))).toMatchObject({
         payload: { type: "server.connected" },
       })
@@ -386,11 +390,12 @@ describe("HttpApi SDK", () => {
     Effect.gen(function* () {
       const sdk = client(serverPath)
       const health = yield* capture(() => sdk.global.health())
+      const stats = yield* capture(() => sdk.global.runtimeStats())
       const log = yield* capture(() => sdk.app.log({ service: "sdk-parity", level: "info", message: "hello" }))
       const invalidAuth = yield* capture(() => sdk.auth.set({ providerID: "test" }))
 
       return {
-        statuses: statuses({ health, log, invalidAuth }),
+        statuses: statuses({ health, stats, log, invalidAuth }),
         health: record(health.data).healthy,
         log: log.data,
       }
