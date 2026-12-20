@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import path from "path"
+import { symlink } from "node:fs/promises"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { GlobTool } from "../../src/tool/glob"
 import { SessionID, MessageID } from "../../src/session/schema"
@@ -78,12 +79,138 @@ describe("tool.glob", () => {
         {
           pattern: "*.ts",
           path: test.directory,
+          fuzzy: false,
         },
         ctx,
       )
       expect(result.metadata.count).toBe(1)
       expect(result.output).toContain(path.join(test.directory, "a.ts"))
       expect(result.output).not.toContain(path.join(test.directory, "b.txt"))
+    }),
+  )
+
+  it.instance(
+    "keeps native order only for live files and fills gaps after edits to the workspace",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const fs = yield* AppFileSystem.Service
+        const from = (file: string) => path.join(directory, file)
+        const write = (file: string, content = "") => fs.writeWithDirs(from(file), content)
+        yield* write("src/AccountService.ts")
+        yield* write("test/AccountService.ts")
+        yield* write("private/AccountService.ts")
+        yield* write(".gitignore", "private/\n")
+
+        const rg = yield* Ripgrep.Service
+        const { items, next } = asks()
+        let ready = true
+        const info = yield* GlobTool.pipe(
+          Effect.provideService(Ripgrep.Service, {
+            ...rg,
+            fuzzy: (input) =>
+              Effect.sync(() => {
+                expect(items[0]).toMatchObject({ permission: "glob", patterns: ["acctsvc", "*"] })
+                expect(input).toEqual({ cwd: directory, query: "acctsvc", signal: next.abort })
+                if (!ready) return
+                return [
+                  "private/AccountService.ts",
+                  "test/AccountService.ts",
+                  from("src/AccountService.ts"),
+                  "../src/AccountService.ts",
+                  path.join("src", "AccountService.ts"),
+                  "test/AccountService.ts",
+                  "missing/AccountService.ts",
+                ]
+              }),
+          }),
+        )
+        const glob = yield* info.init()
+        const input = { pattern: "acctsvc", fuzzy: true }
+        const first = yield* glob.execute(input, next)
+        expect(first.output.split("\n")).toEqual([from("test/AccountService.ts"), from("src/AccountService.ts")])
+
+        yield* fs.remove(from("test/AccountService.ts"))
+        yield* write(".gitignore", "private/\nsrc/\n")
+        yield* write("new/AccountService.ts")
+        const updated = yield* glob.execute(input, next)
+        expect(updated.output).toBe(from("new/AccountService.ts"))
+        expect(updated.metadata).toEqual({ count: 1, truncated: false })
+
+        ready = false
+        const fallback = yield* glob.execute(input, next)
+        expect(fallback.output).toBe(updated.output)
+        yield* fs.remove(from("new/AccountService.ts"))
+        const missing = yield* glob.execute(input, next)
+        expect(missing.output).toContain("No files found")
+        expect(missing.metadata).toEqual({ count: 0, truncated: false })
+      }),
+    { git: true },
+  )
+
+  it.instance("keeps fuzzy scans scoped and checks external directory permissions through aliases", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const fs = yield* AppFileSystem.Service
+      const alias = path.join(directory, "alias")
+      const scoped = path.join(directory, "src", "AccountService.ts")
+      yield* fs.writeWithDirs(scoped, "")
+      yield* fs.writeWithDirs(path.join(directory, "AccountService.ts"), "")
+      yield* fs.writeWithDirs(path.join(outside, "AccountService.ts"), "")
+      yield* Effect.promise(() => symlink(outside, alias, process.platform === "win32" ? "junction" : "dir"))
+
+      const rg = yield* Ripgrep.Service
+      const info = yield* GlobTool.pipe(
+        Effect.provideService(Ripgrep.Service, {
+          ...rg,
+          fuzzy: () => Effect.die(new Error("The index must only be queried at the workspace root")),
+        }),
+      )
+      const glob = yield* info.init()
+      const query = { pattern: "acctsvc", fuzzy: true }
+      const local = yield* glob.execute({ ...query, path: "src" }, ctx)
+      expect(local.output).toBe(scoped)
+
+      const { items, next } = asks()
+      const denied = yield* glob
+        .execute(
+          { ...query, path: "alias" },
+          {
+            ...ctx,
+            ask: (request) =>
+              request.permission === "external_directory"
+                ? Effect.die(new Error("External directory denied"))
+                : Effect.void,
+          },
+        )
+        .pipe(Effect.exit)
+      expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("External directory denied")
+
+      const allowed = yield* glob.execute({ ...query, path: "alias" }, next)
+      expect(items.map((item) => item.permission)).toEqual(["glob", "external_directory"])
+      expect(items[1]?.metadata.filepath).toBe(AppFileSystem.normalizePath(outside))
+      expect(allowed.output).toBe(path.join(alias, "AccountService.ts"))
+    }),
+  )
+
+  it.instance("bounds fuzzy output by UTF-8 bytes and reports omitted paths", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const scoped = path.join(directory, "src")
+      const fs = yield* AppFileSystem.Service
+      yield* Effect.forEach(
+        Array.from({ length: 100 }, (_, i) => path.join(scoped, `acctsvc-${i}-${"文".repeat(60)}.ts`)),
+        (file) => fs.writeWithDirs(file, ""),
+        { concurrency: 8, discard: true },
+      )
+      const glob = yield* (yield* GlobTool).init()
+      const result = yield* glob.execute({ pattern: "acctsvc", fuzzy: true, path: scoped }, ctx)
+      expect(result.metadata.count).toBeGreaterThan(0)
+      expect(result.metadata.count).toBeLessThan(100)
+      expect(result.metadata.truncated).toBe(true)
+      expect(result.output).toContain("Fuzzy results are incomplete")
+      expect(Buffer.byteLength(result.output.split("\n\n")[0] ?? "")).toBeLessThanOrEqual(16 * 1024)
     }),
   )
 

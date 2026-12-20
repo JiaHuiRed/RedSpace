@@ -1,6 +1,7 @@
 import path from "path"
 import { Effect, Option, Schema } from "effect"
 import * as Stream from "effect/Stream"
+import fuzzysort from "fuzzysort"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
@@ -9,12 +10,23 @@ import DESCRIPTION from "./glob.md" with { type: "text" }
 import * as Tool from "./tool"
 import { Reference } from "@/reference/reference"
 
+const FUZZY_SCAN_LIMIT = 50_000
+const FUZZY_SCAN_BYTES = 8 * 1024 * 1024
+const FUZZY_PATH_BYTES = 16 * 1024
+
 export const Parameters = Schema.Struct({
-  pattern: Schema.String.annotate({ description: "The glob pattern to match files against" }),
+  pattern: Schema.String.annotate({ description: "A glob pattern, or a filename query when fuzzy is true" }),
   path: Schema.optional(Schema.String).annotate({
     description: `The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter "undefined" or "null" - simply omit it for the default behavior. Must be a valid directory path if provided.`,
   }),
+  fuzzy: Schema.optional(Schema.Boolean).annotate({
+    description: "Set to true for approximate filename matching instead of glob syntax",
+  }),
 })
+
+function slash(file: string) {
+  return path.sep === "\\" ? file.replaceAll("\\", "/") : file
+}
 
 export const GlobTool = Tool.define(
   "glob",
@@ -26,16 +38,18 @@ export const GlobTool = Tool.define(
     return {
       description: DESCRIPTION,
       parameters: Parameters,
-      execute: (params: { pattern: string; path?: string }, ctx: Tool.Context) =>
+      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const ins = yield* InstanceState.context
           yield* ctx.ask({
             permission: "glob",
-            patterns: [params.pattern],
+            // A fuzzy query can return paths outside an exact-pattern grant.
+            patterns: params.fuzzy && params.pattern !== "*" ? [params.pattern, "*"] : [params.pattern],
             always: ["*"],
             metadata: {
               pattern: params.pattern,
               path: params.path,
+              ...(params.fuzzy && { fuzzy: true }),
             },
           })
 
@@ -45,12 +59,79 @@ export const GlobTool = Tool.define(
           if (info?.type === "File") {
             throw new Error(`glob path must be a directory: ${search}`)
           }
-          yield* assertExternalDirectoryEffect(ctx, search, {
-            bypass: yield* reference.contains(search),
-            kind: "directory",
-          })
+          // Do not let fuzzy scans through an in-scope directory alias reach an unauthorized target.
+          const physical = params.fuzzy ? yield* fs.realPath(search) : search
+          const targets = process.platform !== "win32" && physical !== search ? [search, physical] : [physical]
+          for (const target of targets) {
+            yield* assertExternalDirectoryEffect(ctx, target, {
+              bypass: yield* reference.contains(target),
+              kind: "directory",
+            })
+          }
 
           const limit = 100
+          const title = path.relative(ins.worktree, search)
+          if (params.fuzzy) {
+            const query = slash(params.pattern.trim())
+            if (!query || Buffer.byteLength(query) > 512) {
+              throw new Error("Fuzzy glob requires a non-empty filename query of at most 512 UTF-8 bytes.")
+            }
+
+            const hints =
+              search === path.resolve(ins.directory)
+                ? yield* rg.fuzzy({ cwd: physical, query, signal: ctx.abort })
+                : undefined
+
+            let scanBytes = FUZZY_SCAN_BYTES
+            const files = yield* rg.files({ cwd: physical, signal: ctx.abort }).pipe(
+              Stream.take(FUZZY_SCAN_LIMIT + 1),
+              Stream.takeWhile((file) => (scanBytes -= Buffer.byteLength(file) + 1) >= 0),
+              Stream.runCollect,
+            )
+            const scanLimited = scanBytes < 0 || files.length > FUZZY_SCAN_LIMIT
+            const live = new Set(
+              files
+                .slice(0, FUZZY_SCAN_LIMIT)
+                .map(slash)
+                .filter((file) => file !== "." && !path.parse(file).root && !file.split("/").includes("..")),
+            )
+
+            // The index can only order paths verified by this live scan.
+            const ranked: string[] = []
+            for (const hint of hints ?? []) {
+              const file = slash(hint)
+              if (!live.delete(file)) continue
+              ranked.push(file)
+              if (ranked.length > limit) break
+            }
+            if (ranked.length <= limit) {
+              // Prepared paths are local to this search instead of entering fuzzysort's global cache.
+              ranked.push(
+                ...fuzzysort
+                  .go(query, Array.from(live, fuzzysort.prepare), { limit: limit + 1 - ranked.length })
+                  .map((hit) => hit.target),
+              )
+            }
+
+            const output: string[] = []
+            let pathBytes = FUZZY_PATH_BYTES
+            for (const file of ranked.slice(0, limit)) {
+              const full = path.resolve(search, file)
+              if ((pathBytes -= Buffer.byteLength(full) + 1) < 0) break
+              output.push(full)
+            }
+            const count = output.length
+            const truncated = scanLimited || ranked.length > count
+            if (!count) output.push(truncated ? "No files to show." : "No files found. Try a different filename query.")
+            if (truncated) {
+              output.push(
+                "",
+                `(Fuzzy results are incomplete: showing ${count} matches${scanLimited ? " from a limited scan" : ""}. Narrow the path or make the query more specific.)`,
+              )
+            }
+            return { title, metadata: { count, truncated }, output: output.join("\n") }
+          }
+
           let truncated = false
           const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort }).pipe(
             Stream.mapEffect((file) =>
@@ -89,7 +170,7 @@ export const GlobTool = Tool.define(
           }
 
           return {
-            title: path.relative(ins.worktree, search),
+            title,
             metadata: {
               count: files.length,
               truncated,

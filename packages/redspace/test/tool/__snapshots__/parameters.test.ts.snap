@@ -112,12 +112,16 @@ exports[`tool parameters JSON Schema (wire shape) glob 1`] = `
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "fuzzy": {
+      "description": "Set to true for approximate filename matching instead of glob syntax",
+      "type": "boolean",
+    },
     "path": {
       "description": "The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter "undefined" or "null" - simply omit it for the default behavior. Must be a valid directory path if provided.",
       "type": "string",
     },
     "pattern": {
-      "description": "The glob pattern to match files against",
+      "description": "A glob pattern, or a filename query when fuzzy is true",
       "type": "string",
     },
   },
@@ -135,6 +139,17 @@ exports[`tool parameters JSON Schema (wire shape) grep 1`] = `
     "include": {
       "description": "File pattern to include in the search (e.g. "*.js", "*.{ts,tsx}")",
       "type": "string",
+    },
+    "or": {
+      "description": "Match any literal, including pattern. Case-sensitive; disables regex.",
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+      },
+      "maxItems": 11,
+      "minItems": 1,
+      "type": "array",
     },
     "path": {
       "description": "The directory to search in. Defaults to the current working directory.",

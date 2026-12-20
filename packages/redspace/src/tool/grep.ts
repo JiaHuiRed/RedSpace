@@ -5,6 +5,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
 import { assertExternalDirectoryEffect } from "./external-directory"
+import { escapeTerm } from "./rci-context"
 import DESCRIPTION from "./grep.md" with { type: "text" }
 import * as Tool from "./tool"
 import { Reference } from "@/reference/reference"
@@ -18,6 +19,12 @@ const SEARCH_BUDGET = { recordBytes: 256 * 1024, totalBytes: 16 * 1024 * 1024 }
 
 export const Parameters = Schema.Struct({
   pattern: Schema.String.annotate({ description: "The regex pattern to search for in file contents" }),
+  or: Schema.optional(
+    Schema.Array(Schema.NonEmptyString.check(Schema.isMaxLength(256))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(11),
+    ),
+  ).annotate({ description: "Match any literal, including pattern. Case-sensitive; disables regex." }),
   path: Schema.optional(Schema.String).annotate({
     description: "The directory to search in. Defaults to the current working directory.",
   }),
@@ -36,10 +43,14 @@ export const GrepTool = Tool.define(
     return {
       description: DESCRIPTION,
       parameters: Parameters,
-      execute: (params: { pattern: string; path?: string; include?: string }, ctx: Tool.Context) =>
+      execute: (params: typeof Parameters.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
+          const words = params.or && [...new Set([params.pattern, ...params.or])]
+          if (words && words.some((word) => word.length > 256 || /[\r\n\0]/.test(word)))
+            throw new Error("Use single-line literals up to 256 characters with or.")
+          const pattern = words ? words.map(escapeTerm).join("|") : params.pattern
           const empty = {
-            title: params.pattern,
+            title: pattern,
             metadata: { matches: 0, truncated: false, capped: false },
             output: "No files found",
           }
@@ -49,10 +60,10 @@ export const GrepTool = Tool.define(
 
           yield* ctx.ask({
             permission: "grep",
-            patterns: [params.pattern],
+            patterns: words ?? [pattern],
             always: ["*"],
             metadata: {
-              pattern: params.pattern,
+              pattern,
               path: params.path,
               include: params.include,
             },
@@ -74,7 +85,7 @@ export const GrepTool = Tool.define(
 
           const result = yield* rg.search({
             cwd,
-            pattern: params.pattern,
+            pattern,
             glob: params.include ? [params.include] : undefined,
             file,
             maxMatches: MAX_MATCHES,
@@ -111,13 +122,20 @@ export const GrepTool = Tool.define(
               { concurrency: 16 },
             )).filter((entry): entry is readonly [string, number] => Boolean(entry)),
           )
+          // Only reorder verified hits; an index must never add or remove a literal match.
+          const hints =
+            words && !file && cwd === path.resolve(ins.directory)
+              ? yield* rg.sample({ cwd, words, signal: ctx.abort })
+              : undefined
+          const declarations = new Map(hints?.map((hit) => [`${path.resolve(cwd, hit.file)}:${hit.line}`, hit.text]))
           const matches = rows.flatMap((row) => {
             const mtime = times.get(row.path)
             if (mtime === undefined) return []
-            return [{ ...row, mtime }]
+            const priority =
+              declarations.size && Number(declarations.get(`${row.path}:${row.line}`) === row.text.trimEnd())
+            return [{ ...row, mtime, priority }]
           })
-
-          matches.sort((a, b) => b.mtime - a.mtime)
+          matches.sort((a, b) => b.priority - a.priority || b.mtime - a.mtime)
 
           const limit = 100
           const truncated = matches.length > limit
@@ -173,7 +191,7 @@ export const GrepTool = Tool.define(
           }
 
           return {
-            title: params.pattern,
+            title: pattern,
             metadata: {
               matches: total,
               truncated: truncated || !!incomplete,

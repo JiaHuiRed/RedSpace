@@ -14,6 +14,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { sanitizedProcessEnv } from "@redcode-ai/core/util/redcode-process"
 import { which } from "@/util/which"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
+import * as FFF from "./fff"
 
 const log = Log.create({ service: "ripgrep" })
 const VERSION = "15.1.0"
@@ -144,7 +145,7 @@ export interface TreeInput {
   signal?: AbortSignal
 }
 
-export interface Interface {
+export interface Interface extends Effect.Success<typeof FFF.make> {
   readonly files: (input: FilesInput) => Stream.Stream<string, PlatformError | Error>
   readonly tree: (input: TreeInput) => Effect.Effect<string, PlatformError | Error>
   readonly search: (input: SearchInput) => Effect.Effect<SearchResult, PlatformError | Error>
@@ -561,7 +562,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
         return lines.join("\n")
       })
 
-      return Service.of({ files, tree, search })
+      return Service.of({ files, tree, search, ...(yield* FFF.make) })
     }),
   )
 

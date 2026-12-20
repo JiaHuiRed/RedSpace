@@ -8,7 +8,7 @@ import { MessageTable } from "./session.sql"
 import { MessageID, PartID, type SessionID } from "./schema"
 import { ContextCompactionTable as Table } from "./context-compaction.sql"
 import * as Log from "@redcode-ai/core/util/log"
-import { cleanReferenceEchoes } from "./native-context"
+import { blocksCompaction, cleanReferenceEchoes, latestRequestIndex } from "./native-context"
 
 const log = Log.create({ service: "session.context-compaction" })
 
@@ -165,13 +165,7 @@ export function commit(input: CommitInput): Block[] {
       throw new Error("Foreign-session compression source")
     const active = list(input.sessionID)
     const anchors = new Map(active.map((block) => [block.anchorID, block]))
-// 261010 Red 任何携带真实内容的用户消息都算「真实请求」：只看 text 会让纯图片提问
-// 失去最新请求保护而被压掉。file（图片/附件）与 text 同样算数；file 无注入标记字段。
-const realUsers = input.messages.filter((message) =>
-message.info.role === "user" && message.info.delivery !== "queued" &&
-message.parts.some((part) =>
-  part.type === "text" ? !part.synthetic && !part.ignored : part.type === "file"))
-    const latestUser = realUsers.toSorted((a, b) => MessageV2.compareTime(b.info, a.info))[0]?.info.id
+    const latestUser = input.messages[latestRequestIndex(input.messages)]?.info.id
     const occupied = new Set<string>()
     const newBlocks: Block[] = []
     const beforeTokens: number[] = []
@@ -183,9 +177,7 @@ message.parts.some((part) =>
       if (selected.some((message) => occupied.has(message.info.id))) throw new Error("Overlapping compression ranges")
       for (const message of selected) occupied.add(message.info.id)
       if (selected.some((message) => message.info.id === latestUser)) throw new Error("Cannot compress the current user request")
-      if (selected.some((message) =>
-        (message.info.role === "user" && message.info.delivery === "queued") ||
-        message.parts.some((part) => part.type === "tool" && ["pending", "running"].includes(part.state.status))))
+      if (selected.some(blocksCompaction))
         throw new Error("Cannot compress queued input or pending tools")
       checkSummary(range.summary, input.limits)
       if ((range.topic?.length ?? 0) > 256) throw new Error("Compression topic budget exceeded")

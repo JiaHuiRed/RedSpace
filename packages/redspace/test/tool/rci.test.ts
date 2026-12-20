@@ -12,7 +12,7 @@ import { CodeRefsTool } from "@/tool/rci-refs"
 import { Truncate } from "@/tool/truncate"
 import type * as Tool from "@/tool/tool"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -33,6 +33,91 @@ const ctx = {
   metadata: () => Effect.void,
   ask: () => Effect.void,
 } satisfies Tool.Context
+
+it.instance(
+  "uses the installed native engine and keeps directory handles isolated",
+  () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32" || process.arch !== "x64") return
+      const { directory } = yield* TestInstance
+      const rg = yield* Ripgrep.Service
+      const input = { cwd: path.join(directory, "src"), words: ["invoice", "charge"], signal: ctx.abort }
+      const hits = yield* pollWithTimeout(rg.sample(input), "native scan unavailable")
+      expect(hits).toContainEqual({ file: "billing.ts", line: 1, text: "export function chargeInvoice() {}" })
+      expect(yield* rg.fuzzy({ ...input, query: "bllng" })).toContain("billing.ts")
+      const other = { ...input, cwd: path.join(directory, "other") }
+      const second = yield* pollWithTimeout(rg.sample(other), "second scope unavailable")
+      expect(second.map((hit) => hit.file)).toEqual(["another.ts"])
+      const abort = new AbortController()
+      abort.abort()
+      expect(Exit.isFailure(yield* Effect.exit(rg.sample({ ...input, signal: abort.signal })))).toBe(true)
+    }),
+  {
+    files: {
+      "src/billing.ts": "export function chargeInvoice() {}\n",
+      "other/another.ts": "export function chargeInvoice() {}\n",
+    },
+  },
+)
+
+it.instance(
+  "checks dense declaration hints against current scope, ignores, permissions and exact disk lines",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const rg = yield* Ripgrep.Service
+      const file = path.join(directory, "src", "invoice.ts")
+      const text = "export function invoice() { return 'before' }"
+      const hints = [
+        { file: "invoice.ts", line: 12, text },
+        { file: "../outside.ts", line: 1, text: "export function chargeInvoice() {}" },
+        { file: "ignored.ts", line: 1, text: "export function chargeInvoice() {}" },
+        ...Array.from({ length: 64 }, (_, i) => ({ file: `missing-${i}.ts`, line: 1, text })),
+      ]
+      let scans = 0
+      const tool = yield* CodeContextTool.pipe(
+        Effect.provideService(Ripgrep.Service, {
+          ...rg,
+          sample: ({ cwd }) =>
+            Effect.sync(() => {
+              expect(cwd).toBe(path.join(directory, "src"))
+              scans++
+              return hints
+            }),
+        }),
+      )
+      const context = yield* tool.init()
+      const input = { query: "invoice charge", scope: "src" }
+      const denied = yield* Effect.exit(context.execute(input, { ...ctx, ask: () => Effect.die("no") }))
+      expect(Exit.isFailure(denied)).toBe(true)
+      expect(scans).toBe(0)
+      yield* Effect.promise(() => fs.writeFile(file, "charge(invoice)\n" + "\n".repeat(10) + text))
+      const first = yield* context.execute(input, ctx)
+      expect(first.metadata).toMatchObject({ nativeCandidates: 1, truncated: true })
+      expect(first.output).toContain("before")
+      expect(first.output).not.toMatch(/ignored|outside|missing-/)
+      yield* Effect.promise(() => fs.writeFile(file, "charge(invoice)\n" + "\n".repeat(10) + "const redacted = 1"))
+      const changed = yield* context.execute(input, ctx)
+      expect(changed.output).not.toMatch(/before|redacted/)
+      expect(changed.metadata).not.toHaveProperty("nativeCandidates")
+      yield* Effect.promise(() => fs.unlink(file))
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(directory, "src/fresh.ts"), "export function chargeInvoice() {}"),
+      )
+      const fresh = yield* context.execute(input, ctx)
+      expect(fresh.output).toContain("fresh.ts:1")
+      expect(fresh.output).not.toContain("invoice.ts:")
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "ignored.ts\n",
+      "src/ignored.ts": "export function chargeInvoice() {}",
+      "outside.ts": "export function chargeInvoice() {}",
+      ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`src/m${i}.ts`, "charge(invoice)"])),
+    },
+  },
+)
 
 it.instance("ranks live source across files and replaces same-size declarations without reindexing", () =>
   Effect.gen(function* () {

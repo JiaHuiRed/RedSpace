@@ -1,4 +1,4 @@
-import type { MessageV2 } from "./message-v2"
+import { MessageV2 } from "./message-v2"
 import { PartID } from "./schema"
 import { stripHistoryReferences } from "./instruction-echo"
 
@@ -84,6 +84,28 @@ export type AutomaticPlan = {
   required: number
 }
 
+// 选段和提交必须保护同一条请求。投影顺序不一定是时间顺序；纯附件也是真实输入。
+export function latestRequestIndex(messages: MessageV2.WithParts[]) {
+  let latest = -1
+  for (const [index, message] of messages.entries()) {
+    if (message.info.role !== "user" || MessageV2.isPendingDelivery(message.info.delivery)) continue
+    if (!message.parts.some((part) => part.type === "text" ? !part.synthetic && !part.ignored : part.type === "file")) continue
+    if (latest < 0 || MessageV2.compareTime(message.info, messages[latest]!.info) > 0) latest = index
+  }
+  return latest
+}
+
+export function blocksCompaction(message: MessageV2.WithParts) {
+  return (message.info.role === "user" &&
+    (MessageV2.isPendingDelivery(message.info.delivery) || message.info.delivery === "steer")) ||
+    message.parts.some((part) => part.type === "tool" && ["pending", "running"].includes(part.state.status))
+}
+
+export function isCompactionContinuation(message: MessageV2.WithParts) {
+  return message.info.role === "user" && message.parts.some((part) =>
+    part.type === "text" && part.synthetic && part.metadata?.compaction_continue === true)
+}
+
 // 261012 Red 带统计的选段：released < required 时静默降级是压缩风暴的根因之一
 // （现场 369,561→325,040 只放出 44k 仍伪装成功），调用方必须能看到差多少。
 export function planAutomatic(
@@ -97,24 +119,26 @@ export function planAutomatic(
   // 历史粗估（旧行为）。粗估与实报之间的偏差用统一比例归一，保证 released 与 required
   // 同单位。
   currentTokens = 0,
-  // 261022 Red 窗口边界（拟修 B）：选段起点下界 = 最后活跃块在投影视图中的末尾。
-  // 0 = 全吞旧行为；边界越过可压段（latestUser 保护 / 消息末尾）时自动回退全吞。
-  // 每次压缩不再从会话首条消息改写历史——摘要冷输入与压后缓存全灭的结构性根源。
-  // 决策：docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
+  // 最后活跃锚点之后才是增量。即使预算要求合并旧块，也必须覆盖新内容。
+  // docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
   startFloor = 0,
+  merge = false,
 ): AutomaticPlan {
-  // 261010 Red latestUser 口径必须与 commit 的保护一致：排除 queued（排队输入还不是
-  // 「当前请求」，不能作为压缩边界，否则 selected 会罩住 commit 眼里的 latestUser，
-  // 整批被拒）。ignored 注入同理排除。
-  const latestUser = messages.findLastIndex((message) =>
-    message.info.role === "user" &&
-    message.info.delivery !== "queued" &&
-    message.parts.some((part) => part.type === "text" ? !part.synthetic && !part.ignored : part.type === "file"),
-  )
-  const baseStart = latestUser > 0 ? 0 : latestUser + 1
-  const last = latestUser > 0 ? latestUser - 1 : messages.length - 3
-  if (last < baseStart) throw new Error("No closed history is available for automatic compaction")
-  const start = startFloor > baseStart && startFloor <= last ? startFloor : baseStart
+  const latestUser = latestRequestIndex(messages)
+  // 最新请求是断点，不是整轮的截止线。保留其后最近两个执行步骤，续跑通知、
+  // 排队消息和预检占位不顶替它们；更早的完整步骤可以独立成段。
+  let tail = latestUser + 1
+  let steps = 0
+  for (let index = messages.length - 1; index > latestUser; index--) {
+    const info = messages[index]!.info
+    if (info.role !== "assistant" || info.summary || info.finish === "context-preflight") continue
+    if (++steps === 2) {
+      tail = index
+      break
+    }
+  }
+  const boundary = startFloor > 0 && startFloor <= messages.length ? startFloor : 0
+  const start = merge ? 0 : boundary
   // 261010 Red 固定前缀超预算时历史回收需求可能为负，不能因此只摘第一条 user。
   // 保护正文不算回收量；queued / 未完工具切断候选段，绝不交给模型再等 commit 拒收。
   const measured = messages.reduce((total, message) => total + measure(message), 0)
@@ -134,15 +158,19 @@ export function planAutomatic(
   let bestReleased = 0
   let bestStart = -1
   let bestEnd = -1
-  for (let end = start; end <= last; end++) {
+  for (let end = start; end < tail; end++) {
     const message = messages[end]!
-    if ((message.info.role === "user" && message.info.delivery === "queued") ||
-      message.parts.some((part) => part.type === "tool" && ["pending", "running"].includes(part.state.status))) {
+    if (end === latestUser || blocksCompaction(message)) {
       segmentStart = end + 1
       released = 0
       continue
     }
-    released += (measure(message) - retained(message)) * scale
+    // 预检占位和自动续跑通知可以随整段折叠，但不能单独充当新增进度。
+    if (isCompactionContinuation(message) || (message.info.role === "assistant" && message.info.finish === "context-preflight"))
+      continue
+    const savings = (measure(message) - retained(message)) * scale
+    released += savings
+    if (end < boundary || savings <= 0) continue
     if (released > 0 && released >= bestReleased) {
       bestReleased = released
       bestStart = segmentStart

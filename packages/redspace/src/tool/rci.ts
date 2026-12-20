@@ -125,6 +125,25 @@ function excerpts(
   return { blocks, files: files.size, truncated }
 }
 
+function covers(words: string[], items: Ripgrep.Item[]) {
+  const missing = new Set(words.map((word) => word.toLowerCase()))
+  for (const item of items) {
+    const line = item.lines.text.toLowerCase()
+    for (const term of missing) if (line.includes(term)) missing.delete(term)
+    if (!missing.size) return true
+  }
+  return false
+}
+
+function combinations(words: string[]) {
+  const tokens = words.map(escapeTerm)
+  const patterns = tokens.map((token, i) => {
+    if (/[_$]|[a-z][A-Z]/.test(words[i])) return token
+    return token + ".{0,48}(?:" + tokens.filter((_, j) => j !== i).join("|") + ")"
+  })
+  return "(?i:" + patterns.join("|") + ")"
+}
+
 // Only this query owns the source snapshots. Never reuse positions across edits.
 const sources = Effect.fnUntraced(function* (
   fs: AppFileSystem.Interface,
@@ -140,6 +159,8 @@ const sources = Effect.fnUntraced(function* (
   const area = yield* scopeFor(scope)
   let partial = false
   const hits: { file: string; line: number; text: string }[] = []
+  const declarations: typeof hits = []
+  let dense = false
   if (!file) {
     const literals = words.map(escapeTerm)
     const pattern = exact
@@ -151,19 +172,15 @@ const sources = Effect.fnUntraced(function* (
             return `(?i:${w})`
           })
           .join("|")
-    const lookup = Effect.fnUntraced(function* (
-      pattern: string,
-      maxMatches: number,
-      totalBytes: number,
-      limit?: number,
-    ) {
-      yield* ctx.ask({
+    const authorize = (pattern: string) =>
+      ctx.ask({
         permission: "grep",
         patterns: [pattern],
         always: ["*"],
         metadata: { pattern, path: area.directory },
       })
-      return yield* rg.search({
+    const lookup = (pattern: string, maxMatches: number, totalBytes: number, limit?: number) =>
+      rg.search({
         cwd: root,
         pattern,
         glob: excludes,
@@ -173,11 +190,22 @@ const sources = Effect.fnUntraced(function* (
         limit,
         budget: { recordBytes: 128 * 1024, totalBytes },
       })
-    })
-    const found = yield* lookup(pattern, 3000, 8 * 1024 * 1024)
-    partial = !!(found.partial || found.capped || found.oversized || found.byteLimit)
+    yield* authorize(pattern)
+    const sample =
+      !exact && words.length > 1 && words.every((word) => !/^[a-z]{1,2}$/i.test(word))
+        ? yield* rg.sample({ cwd: area.directory, words, signal: ctx.abort })
+        : undefined
+    // When the index already sees many declarations, look for combinations
+    // before the first 3,000 incidental occurrences exhaust the live scan.
+    const pairs = sample && sample.length >= 64 ? combinations(words) : undefined
+    if (pairs) yield* authorize(pairs)
+    const narrow = pairs ? yield* lookup(pairs, 1200, 4 * 1024 * 1024, 12) : undefined
+    const paths = new Set(narrow?.items.map((item) => item.path.text))
+    dense = !!narrow && paths.size >= 10 && covers(words, narrow.items)
+    const found = dense && narrow ? narrow : yield* lookup(pattern, 3000, 8 * 1024 * 1024)
+    partial = !!(dense || found.partial || found.capped || found.oversized || found.byteLimit)
     const batches = [found]
-    if (!exact && (found.capped || found.byteLimit)) {
+    if (!exact && !dense && (found.capped || found.byteLimit)) {
       // Reserve space for later files in the same authorized scope. Coverage
       // already carries the partial marker from the first, capped search.
       const focused = refine(
@@ -191,6 +219,7 @@ const sources = Effect.fnUntraced(function* (
         const budget = 500
         const perFile = 6
         const limit = files.size * perFile >= budget ? perFile : undefined
+        yield* authorize(focused)
         batches.unshift(yield* lookup(focused, budget, 1024 * 1024, limit))
       }
     }
@@ -204,8 +233,16 @@ const sources = Effect.fnUntraced(function* (
         seen.add(key)
         hits.push({ file, line: hit.line_number, text: hit.lines.text.trimEnd() })
       }
+    // A stale hint must not displace a live match or influence read authorization.
+    if (dense && sample) {
+      for (const item of sample) {
+        const file = path.relative(root, path.resolve(area.directory, item.file))
+        if (!paths.has(file) || seen.has(file + "\0" + item.line) || item.text.length > 2000) continue
+        declarations.push({ file, line: item.line, text: item.text })
+      }
+    }
   }
-  const ranked = rank(words, hits)
+  const ranked = rank(words, hits, dense)
   const files = file ? [AppFileSystem.resolveFrom(alias, file)] : [...new Set(ranked.map((hit) => hit.file))]
   const loaded = new Map<string, string>()
   const limit = exact ? 24 : 10
@@ -231,6 +268,8 @@ const sources = Effect.fnUntraced(function* (
     directory: area.directory,
     root,
     ranked,
+    declarations,
+    hits,
     loaded,
     scope: area.label,
     partial: partial || files.length > limit,
@@ -272,15 +311,21 @@ export const CodeContextTool = Tool.define(
           if (!words.length) throw new Error("Provide source keywords or identifiers")
           const data = yield* sources(fs, rg, ctx, words, undefined, false, params.scope)
           const lines = new Map(Array.from(data.loaded, ([file, src]) => [file, src.split(/\r\n?|\n/)]))
+          const verified = data.declarations.filter(
+            (hit) => lines.get(hit.file)?.[hit.line - 1]?.trimEnd() === hit.text,
+          )
+          const ranked = verified.length
+            ? rank(words, data.hits.filter((hit) => lines.has(hit.file)).concat(verified), true)
+            : data.ranked
           let partial = data.partial
           const windows = new Set<Window>()
           const byFile = new Map<string, Window[]>()
           // A chain of incidental keyword hits can span an entire file. Give the first
           // anchors context, keep distinct alternatives, and let maxBytes opt into full windows.
           const compact = params.maxBytes === undefined && words.length > 1
-          const lead = data.ranked[0]
+          const lead = ranked[0]
           let anchors = 0
-          for (const hit of data.ranked) {
+          for (const hit of ranked) {
             const src = lines.get(hit.file)
             if (!src) continue
             if (src[hit.line - 1]?.trimEnd() !== hit.text) {
@@ -405,6 +450,7 @@ export const CodeContextTool = Tool.define(
               blocks: Math.max(0, shown.blocks.length - hints.length),
               files: shown.files,
               scope: data.scope,
+              ...(verified.length && { nativeCandidates: verified.length }),
             },
           )
         }).pipe(Effect.orDie),

@@ -97,6 +97,22 @@ export default defineConfig({
           const jp = path.join(redspaceNodeModules, "jsonc-parser")
           await fs.cp(jp, path.join(outDir, "node_modules/jsonc-parser"), { recursive: true, dereference: true })
 
+          if (nodePtyPkg.endsWith("-win32-x64")) {
+            // Bun's isolated linker keeps the DLL and N-API binding next to their respective owners.
+            const copy = async (from: string, name: string) => {
+              const pkg = createRequire(from).resolve(`${name}/package.json`)
+              await fs.cp(path.dirname(pkg), path.join(outDir, "node_modules", name), {
+                recursive: true,
+                dereference: true,
+              })
+              return pkg
+            }
+            const sdk = await copy(path.resolve(configDir, "../redspace/package.json"), "@ff-labs/fff-node")
+            await copy(sdk, "@ff-labs/fff-bin-win32-x64")
+            const ffi = await copy(sdk, "ffi-rs")
+            await copy(ffi, "@yuuang/ffi-rs-win32-x64-msvc")
+          }
+
           // @parcel/watcher shim + native binary
           const pkgDir = path.join(redspaceNodeModules, "@parcel")
           const outPkgDir = path.join(outDir, "node_modules/@parcel")

@@ -34,7 +34,7 @@
 
 ## 后果
 
-- **每次自动压缩只尝试一次**（`nativeAutoAttempted`，成功后重置）：commit 失败是结构性原因（预算配错、窗口太小），重试只会反复堆失败任务；且最后一条 summary assistant 带 error 时直接禁用自动触发，交还用户。这是审查发现的 livelock（queued 消息在位时 selectAutomatic 边界口径与 commit 不一致 → 必然失败 → prompt 重入无限建任务）的修复面。
+- **同一次运行按账本版本限制自动尝试**：预检和实报共用 `nativeAttemptRevision`，成功提交改变版本后可再次触发。最后一条 summary assistant 带 error 时禁用自动触发，交还用户；重试结构性失败（预算配错、窗口太小）只会反复堆失败任务。纯续跑先拿新窗口实报，不在没有新输入时按冷估连续触发预检。
 - **sourceHashes 记录但活跃块嵌套时不回验**：已知限制。普通提交靠实时指纹比对防陈旧，嵌套消费沿用父块快照；raw 在块生效后被第三方改动（绕过 revert）不会被发现。识别签名：嵌套摘要与实际原文脱节但 commit 不报错。
 - **registry 在实例构建时读一次 native 开关**：会话中途改配置不会刷新工具表（工具 execute 仍按次校验），行为一致但表滞后。
 - **导入器不迁移 DCP 的 nudge/economics/工具缓存**：只导压缩块本身；导入后统计口径从原生回执重新累计。

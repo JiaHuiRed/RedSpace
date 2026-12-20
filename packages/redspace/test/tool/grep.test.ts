@@ -59,6 +59,43 @@ const root = path.join(__dirname, "../..")
 const full = (p: string) => (process.platform === "win32" ? Filesystem.normalizePath(p) : p)
 
 describe("tool.grep", () => {
+  it.instance(
+    "searches literal alternatives once and only promotes declarations still present on disk",
+    () =>
+      Effect.gen(function* () {
+        const rg = yield* Ripgrep.Service
+        const tool = yield* GrepTool.pipe(
+          Effect.provideService(Ripgrep.Service, {
+            ...rg,
+            sample: () =>
+              Effect.succeed([
+                { file: "mod.ts", line: 4, text: "const total = a.b + 2" },
+                { file: "mod.ts", line: 1, text: "stale" },
+                { file: "ignored.md", line: 1, text: "c+d" },
+              ]),
+          }),
+        )
+        const grep = yield* tool.init()
+        const asked: (readonly string[])[] = []
+        const found = yield* grep.execute(
+          { pattern: "a.b", or: ["c+d", "a.b"], include: "*.ts" },
+          {
+            ...ctx,
+            ask: (req) =>
+              Effect.sync(() => {
+                asked.push(req.patterns)
+              }),
+          },
+        )
+        expect(asked).toEqual([["a.b", "c+d"]])
+        expect(found.metadata.matches).toBe(2)
+        expect(found.output).toContain("Line 1: c+d")
+        expect(found.output.indexOf("Line 4:")).toBeLessThan(found.output.indexOf("Line 1:"))
+        expect(found.output).not.toMatch(/ignored|stale|axb|ccccd/)
+      }),
+    { files: { "mod.ts": "c+d\naxb\nccccd\nconst total = a.b + 2\n", "ignored.md": "c+d" } },
+  )
+
   it.instance("reports oversized JSON records and keeps subsequent matches", () =>
     Effect.gen(function* () {
       const { directory } = yield* TestInstance
