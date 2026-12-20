@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Scope, sourceFilter, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
-import { symbols, type OutlineItem } from "./rci-symbol"
+import { indentedCode, symbols, type OutlineItem } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Filesystem } from "@/util/filesystem"
@@ -42,7 +42,15 @@ const LspLocation = Schema.Struct({
 })
 const decodeLocation = Schema.decodeUnknownOption(LspLocation)
 
-type Site = { file: LocalFile; line: number; column: number; text?: string; hint?: string; context?: string }
+type Site = {
+  file: LocalFile
+  line: number
+  column: number
+  text?: string
+  hint?: string
+  context?: string
+  declaration?: string
+}
 type Declaration = OutlineItem & { file: LocalFile }
 type Relation = NonNullable<typeof Parameters.Type.relation>
 type ResultOptions = {
@@ -51,6 +59,7 @@ type ResultOptions = {
   details?: string[]
   scope?: string
   corroborated?: boolean
+  gdscript?: boolean
 }
 
 function location(raw: unknown, relation: Relation) {
@@ -125,7 +134,7 @@ function clue(file: string, text: string, column: number) {
 }
 
 // Join only literal, local scene records. A resource ID or node path alone proves no binding.
-function sceneTargets(source: string) {
+function sceneTargets(source: string, name: string) {
   const scripts = new Map<string, string>()
   const nodes = new Map<string, string>()
   const targets = new Map<number, string>()
@@ -148,7 +157,7 @@ function sceneTargets(source: string) {
       const file = id && scripts.get(id)
       if (file) nodes.set(node, file)
     }
-    if (line.startsWith("[connection ")) {
+    if (line.startsWith("[connection ") && field(line, "method") === name) {
       const to = field(line, "to"),
         file = to && nodes.get(to)
       if (file && to && to.length <= 128) targets.set(i + 1, `${to} → ${file}`)
@@ -179,6 +188,37 @@ function referenceContext(site: Site, rows: string[], whole: RegExp, definition?
     if (clue(site.file.physical, text, column) !== "call") return
     start = Math.max(0, line - 3)
     end = line + 2
+    // For a short guard, the lines after its exit usually belong to the next
+    // operation. Spend the same five-line window on adjacent inputs instead.
+    const indented = /\.(?:gd|py|pyi)$/.test(site.file.physical)
+    // An inline suite already includes its action. Never quote a following
+    // sibling as if it were controlled by this condition.
+    if (indented && !/:\s*(?:#.*)?$/.test(text)) return
+    const inline = !indented && /\)\s*(?:return|continue|break|throw|raise)\b/.test(text)
+    const exit = rows[line]?.trim() ?? ""
+    if (indented && (rows[line]?.search(/\S/) ?? -1) <= text.search(/\S/)) return
+    if (inline || (/^(?:return|continue|break|throw|raise)\b/.test(exit) && !/[([{,]$/.test(exit))) {
+      end = inline ? line : line + 1
+      start = line - 1
+      const words = new Set(text.match(/[$_\p{ID_Start}][$\p{ID_Continue}]*/gu))
+      while (start > Math.max(0, end - 5)) {
+        const previous = rows[start - 1].trim()
+        if (previous.length > 240) break
+        const variable =
+          /^(?:(?:const|let|var|val|final|auto)\s+)?([$_\p{ID_Start}][$\p{ID_Continue}]*)\s*(?::=|=(?!=))/u.exec(
+            previous,
+          )
+        if (!/^(?:\/\/|#|for\b)/.test(previous) && !(variable && words.has(variable[1]))) break
+        start--
+      }
+      if (start === line - 1 && inline) return
+    } else if (indented) {
+      start = line - 1
+      end = line
+      const indent = text.match(/^\s*/)?.[0] ?? ""
+      while (end < line + 2 && rows[end]?.startsWith(indent) && /^\s/.test(rows[end].slice(indent.length))) end++
+      if (end === line) return
+    }
   }
   const window = rows.slice(start, end)
   if (window.some((row) => row.length > 240)) return
@@ -194,7 +234,7 @@ function outputRow(root: string, site: Site, previous?: Site, expand = false) {
   const start = Math.max(0, column - 65)
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
-  const kind = clue(relativePath(root, file.physical), text, column)
+  const kind = site.declaration ?? clue(relativePath(root, file.physical), text, column)
   if (expand && site.context) return `${position} [${kind}]\n${site.context}`
   const hint = kind === "connection" && site.hint ? ` (${site.hint})` : ""
   // Keep every address and its clue, but avoid copying the same complete line for each token.
@@ -218,15 +258,22 @@ function result(
   const relation = options.relation ?? "references"
   const output = [
     mode === "semantic"
-      ? `LSP semantic ${relation} for ${name} (server coverage may vary; declarations may be included).`
-      : `Text matches for ${name}, not verified bindings. Ignored, binary and excluded files skipped.`,
+      ? `LSP semantic ${relation} for ${name}. ${options.gdscript ? "Dynamic calls and scene links may be missing." : "Coverage varies."}`
+      : `Text matches for ${name}, not verified bindings. Exclusions apply.`,
     ...(mode === "text" && relation !== "references" ? [`No verified ${relation}. Name matches only.`] : []),
     ...(options.scope ? [`Search scope: ${JSON.stringify(options.scope)}.`] : []),
     ...(options.fallback ? [options.fallback] : []),
     ...(options.details ?? []),
-    mode === "text"
-      ? "Workspace paths, 1-based UTF-16. Indent repeats path. [Kinds] are clues."
-      : "Workspace paths, 1-based UTF-16. [Kinds] inferred; | marks adjacent source.",
+    "Workspace paths, 1-based UTF-16. [Kinds] inferred." +
+      (sites.some((site) => site.context) ? " | marks adjacent source." : "") +
+      (sites.some(
+        (site, i) =>
+          i > 0 &&
+          sites[i - 1].file.physical === site.file.physical &&
+          relativePath(root, site.file.physical).length >= 16,
+      )
+        ? " Indent repeats path."
+        : ""),
     ...(sites.length === 0 ? ["No results in the searched scope; this does not prove absence."] : []),
   ]
   const notice = "Output exceeded 16 KiB; additional locations omitted."
@@ -246,8 +293,7 @@ function result(
   }
   // Never trade a location for extra evidence.
   if (options.corroborated && !notes.length) {
-    const summary =
-      "All exact identifier hits in this text scan are listed above. Use these source lines directly; look up only missing logic."
+    const summary = "All exact identifier hits in this text scan shown. Check only missing logic."
     remaining -= Buffer.byteLength(summary) + 1
     if (remaining >= 0) output.push(summary)
   }
@@ -295,7 +341,8 @@ export const CodeRefsTool = Tool.define(
           callees: "outgoingCalls",
         } as const
       )[relation]
-      if (!IDENTIFIER.test(name)) throw new Error("Provide a single identifier as name")
+      if (!IDENTIFIER.test(name))
+        throw new Error("Provide a single identifier as name. For Owner.method use method and anchor its declaration.")
       if (
         file === undefined ? line !== undefined || column !== undefined : line === undefined || column === undefined
       ) {
@@ -313,9 +360,16 @@ export const CodeRefsTool = Tool.define(
       // Once we ask for LSP, any rejection still terminates the call.
       const lsp = ctx.extra?.lspDenied === true ? undefined : yield* Effect.serviceOption(LSP.Service)
       const unavailable = lsp ? "No LSP service available." : "LSP disabled by policy."
+      const noReferences = (file: string) =>
+        relation === "references" && file.endsWith(".gd")
+          ? "Open the same project in Godot for LSP."
+          : "LSP was unavailable or returned no locations; using text candidates."
       let fallback = ""
+      let candidate: Declaration | undefined
       const details: string[] = []
 
+      const purpose = relation === "references" ? "references" : undefined
+      const sceneHints = new Map<string, Map<number, string>>()
       const queryLsp = Effect.fnUntraced(function* (
         client: LSP.Interface,
         anchor: LocalFile,
@@ -324,14 +378,22 @@ export const CodeRefsTool = Tool.define(
         anchorLines: string[] | undefined,
         resolved?: { scan: Ripgrep.SearchResult; declaration: Declaration },
       ) {
+        const declaration = resolved?.declaration
+        const gd = purpose && anchor.physical.endsWith(".gd")
         const raw: unknown[] | undefined = yield* Effect.gen(function* () {
-          if (!(yield* client.hasClients(anchor.physical))) return
-          yield* client.touchFile(anchor.physical, "first-open")
+          if (!declaration && !(yield* client.hasClients(anchor.physical, purpose))) return
+          // A declaration is already in its defining file. References do not require waiting
+          // for first-open diagnostics there. Keep the original wait at arbitrary call sites.
+          yield* client.touchFile(anchor.physical, declaration && purpose ? undefined : "first-open")
           const position = { file: anchor.physical, line: anchorLine - 1, character: anchorColumn - 1 }
           if (relation === "implementation") return yield* client.implementation(position)
           if (relation === "callers") return yield* client.incomingCalls(position)
           if (relation === "callees") return yield* client.outgoingCalls(position)
-          return yield* client.references(position)
+          return yield* client.references({
+            ...position,
+            ...(declaration?.candidate && { verifyDeclaration: true }),
+            ...(gd && { signal: ctx.abort }),
+          })
         }).pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(undefined) }))
         ctx.abort.throwIfAborted()
         if (!raw?.length) return
@@ -368,6 +430,8 @@ export const CodeRefsTool = Tool.define(
         const lines = new Map<string, string[] | undefined>([[anchor.physical, anchorLines]])
         let cluesOmitted = false
         const expanded = new Set<string>()
+        const verified: Site[] = []
+        const scripts = new Map<string, string[]>()
         for (const site of sites) {
           ctx.abort.throwIfAborted()
           const target = site.file.physical
@@ -377,23 +441,58 @@ export const CodeRefsTool = Tool.define(
           const rows = lines.get(target)
           const source = rows?.[site.line - 1]
           if (!rows || source === undefined || site.column > source.length) {
+            if (!gd) verified.push(site)
             cluesOmitted = true
             continue
           }
+          if (gd) {
+            if (!target.endsWith(".gd") || !source.startsWith(name, site.column - 1)) {
+              cluesOmitted = true
+              continue
+            }
+            // Godot also reports identically spelled words inside comments and strings.
+            // A stale position or a longer identifier is not a verified script reference.
+            if (!scripts.has(target)) scripts.set(target, indentedCode(rows.join("\n")).split("\n"))
+            const row = scripts.get(target)?.[site.line - 1]
+            if (!row || !Array.from(row.matchAll(whole)).some((m) => m.index === site.column - 1)) continue
+          }
+          verified.push(site)
+          if (declaration && target === anchor.physical && site.line === anchorLine && site.column === anchorColumn)
+            site.declaration = "declaration"
           site.text = source
           const key = `${target}\0${site.line}`
           if (relation !== "references" || expanded.has(key)) continue
-          site.context = referenceContext(site, rows, whole, resolved?.declaration)
+          site.context = referenceContext(site, rows, whole, declaration?.candidate ? undefined : declaration)
           if (site.context) expanded.add(key)
         }
-        if (cluesOmitted) notes.push("Some locations have no source clue (file size, read limit, or stale position).")
+        if (gd && !verified.length) return
+        if (cluesOmitted)
+          notes.push(
+            gd
+              ? "Some locations could not be checked on disk and were skipped."
+              : "Some locations have no source clue (file size, read limit, or stale position).",
+          )
         if (relation !== "references")
-          sites.sort((a, b) => a.file.physical.localeCompare(b.file.physical) || a.line - b.line || a.column - b.column)
+          verified.sort(
+            (a, b) => a.file.physical.localeCompare(b.file.physical) || a.line - b.line || a.column - b.column,
+          )
+        if (declaration && verified.some((site) => site.declaration)) details.length = 0
+        if (gd && sceneHints.size) {
+          const hints: string[] = []
+          for (const [scene, targets] of sceneHints) {
+            for (const [line, hint] of targets) {
+              if (hints.length >= 8) break
+              hints.push(`${displayPath(root, scene)}:${line} → ${hint}`)
+            }
+          }
+          if (hints.length) details.push(bounded("Scene connections (text candidates): " + hints.join("; "), 512))
+        }
         // Only automatic resolution has a complete authorized text scan. Compare actual
         // lines and UTF-16 offsets, not counts: overloads and comments can share a name.
         const corroborated =
           relation === "references" &&
           !notes.length &&
+          verified.length === sites.length &&
           !!resolved?.scan.items.length &&
           resolved.scan.items.every((item) => {
             const target = path.resolve(root, item.path.text)
@@ -404,7 +503,13 @@ export const CodeRefsTool = Tool.define(
             }
             return true
           })
-        return result(name, root, "semantic", sites, notes, { relation, details, scope: area.label, corroborated })
+        return result(name, root, "semantic", verified, notes, {
+          relation,
+          details,
+          scope: area.label,
+          corroborated,
+          gdscript: gd,
+        })
       })
 
       const search = Effect.fnUntraced(function* () {
@@ -426,7 +531,6 @@ export const CodeRefsTool = Tool.define(
         })
       })
 
-      const sceneHints = new Map<string, Map<number, string>>()
       const textResult = Effect.fnUntraced(function* (
         found: Ripgrep.SearchResult,
         skippedPaths: boolean,
@@ -479,6 +583,21 @@ export const CodeRefsTool = Tool.define(
           if (first.length === MAX_RESULTS) break
         }
         const shown = first.concat(rest.slice(0, MAX_RESULTS - first.length))
+        // The declaration and its source should not consume two rows. Keep
+        // the candidate visible even when later rows hit the byte limit.
+        if (candidate) {
+          const { file, line, column, kind } = candidate
+          const index = shown.findIndex(
+            (site) => site.file.physical === file.physical && site.line === line && site.column === column,
+          )
+          if (index < 0)
+            details.push(`Declaration candidate: ${displayPath(root, file.physical)}:${line}:${column} ${kind}.`)
+          else {
+            const [site] = shown.splice(index, 1)
+            site.declaration = `candidate ${kind}`
+            shown.unshift(site)
+          }
+        }
         if (skipped) notes.push("Some paths could not be verified inside the workspace.")
         if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
         for (const site of shown) site.hint = sceneHints.get(site.file.physical)?.get(site.line)
@@ -506,7 +625,10 @@ export const CodeRefsTool = Tool.define(
           })
           yield* askRead([anchor])
           const anchorLines = yield* readLines(anchor.physical, MAX_ANCHOR_BYTES)
-          const text = anchorLines?.[line - 1]
+          const text =
+            anchorLines && anchor.physical.endsWith(".gd")
+              ? indentedCode(anchorLines.join("\n")).split("\n")[line - 1]
+              : anchorLines?.[line - 1]
           const matchesAnchor =
             text &&
             Array.from(text.matchAll(whole)).some(
@@ -516,7 +638,7 @@ export const CodeRefsTool = Tool.define(
           if (matchesAnchor) {
             const semanticResult = yield* queryLsp(lsp.value, anchor, line, column, anchorLines)
             if (semanticResult) return semanticResult
-            fallback = "LSP was unavailable or returned no locations; using text candidates."
+            fallback = noReferences(anchor.physical)
           }
         }
       } else {
@@ -548,7 +670,7 @@ export const CodeRefsTool = Tool.define(
             continue
           }
           sources.set(target.physical, source)
-          if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source))
+          if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source, name))
           for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
             if (entry.name !== name) continue
             declarations.push({ ...entry, file: target })
@@ -561,9 +683,9 @@ export const CodeRefsTool = Tool.define(
         if (lookupIncomplete) {
           fallback = "Declaration scan was incomplete; narrow scope or pass file, line and column."
         }
-        if (declarations.length === 1 && !lookupIncomplete && !declarations[0].candidate) {
+        if (declarations.length === 1 && !lookupIncomplete && (!declarations[0].candidate || purpose)) {
           const declaration = declarations[0]
-          details.push(`Auto-resolved declaration: ${describe(declaration)}.`)
+          if (!declaration.candidate) details.push(`Auto-resolved declaration: ${describe(declaration)}.`)
           const anchorLines = sources.get(declaration.file.physical)?.split(/\r\n|\r|\n/)
           const text = anchorLines?.[declaration.line - 1]
           const matchesAnchor =
@@ -576,9 +698,9 @@ export const CodeRefsTool = Tool.define(
           } else if (lsp?._tag !== "Some") {
             fallback = unavailable
           } else {
-            fallback = "LSP was unavailable or returned no locations; using text candidates."
+            fallback = noReferences(declaration.file.physical)
             const available = yield* lsp.value
-              .hasClients(declaration.file.physical)
+              .hasClients(declaration.file.physical, purpose)
               .pipe(Effect.timeoutOrElse({ duration: "20 seconds", orElse: () => Effect.succeed(false) }))
             if (available) {
               yield* ctx.ask({
@@ -603,6 +725,7 @@ export const CodeRefsTool = Tool.define(
               if (semanticResult) return semanticResult
             }
           }
+          if (declaration.candidate) candidate = declaration
         } else if (declarations.length) {
           const listed = declarations.slice(0, MAX_CANDIDATES).map(describe).join("; ")
           const more = declarations.length > MAX_CANDIDATES ? `; +${declarations.length - MAX_CANDIDATES} more` : ""
@@ -619,7 +742,8 @@ export const CodeRefsTool = Tool.define(
     }, Effect.orDie)
 
     return {
-      description: "Exact identifier. Disambiguate with file+line+column (1-based UTF-16). Text fallback is unverified.",
+      description:
+        "Exact identifier. Disambiguate with file+line+column (1-based UTF-16). Text fallback is unverified.",
       parameters: Parameters,
       execute,
     }

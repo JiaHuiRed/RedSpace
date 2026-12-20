@@ -178,12 +178,16 @@ const python = /^(?:async\s+)?(def|class)\s+([_\p{ID_Start}][\p{ID_Continue}]*)(
 const gd =
   /^(?:@\w+(?:\s*\([^()]*\))?\s+)*(?:static\s+)?(class_name|class|func|signal|enum|var|const)\s+([_\p{ID_Start}][\p{ID_Continue}]*)/u
 
-function indentedCandidates(source: string, godot: boolean): Symbol[] {
-  // Mask strings/comments and use indentation only to estimate candidate spans.
-  const text = source.replace(
+// Preserve UTF-16 positions up to a line comment, including multiline strings.
+export function indentedCode(source: string) {
+  return source.replace(
     /#[^\n]*|("""|''')(?:(?!\1)[^\\]|\\[\s\S])*(?:\1|\\?$)|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'/g,
     (token) => (token.startsWith("#") ? "" : "_" + token.slice(1).replace(/[^\n]/g, "\0")),
   )
+}
+
+function indentedCandidates(source: string, godot: boolean): Symbol[] {
+  const text = indentedCode(source)
   const output: Symbol[] = []
   const open: { indent: number; symbol: Symbol }[] = []
   let previous = 0

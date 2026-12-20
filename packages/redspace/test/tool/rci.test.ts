@@ -771,3 +771,33 @@ it.instance(
     },
   },
 )
+
+it.instance(
+  "keeps a second hit but spends a tight multi-word budget on the matching function body",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const result = yield* context.execute({ query: "render badge", maxBytes: 640 }, ctx)
+      expect(result.output).toContain("func render_badge():")
+      expect(result.output).toContain("draw_icon()")
+      expect(result.output).toContain("caller.gd:1")
+      expect(result.metadata.truncated).toBe(true)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(640)
+    }),
+  {
+    files: {
+      "badge.gd":
+        ("# " + "a".repeat(220) + "\n").repeat(3) +
+        [
+          "func render_badge():",
+          "  if hidden:",
+          "    return",
+          "  load_assets()",
+          "  set_size()",
+          "  set_color()",
+          "  draw_icon()",
+        ].join("\n"),
+      "caller.gd": "func call_it(): render_badge()\n",
+    },
+  },
+)

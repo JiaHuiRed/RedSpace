@@ -7,6 +7,7 @@ import { pathToFileURL, fileURLToPath } from "url"
 import * as LSPServer from "./server"
 import { Config } from "@/config/config"
 import { Process } from "@/util/process"
+import { editorReferences, godotRoot, requestReferences, type ReferenceInput } from "./references"
 import { spawn as lspspawn } from "./launch"
 import { Effect, Layer, Context, Schema, ScopedCache } from "effect"
 import { InstanceState } from "@/effect/instance-state"
@@ -114,6 +115,7 @@ const filterExperimentalServers = (servers: Record<string, LSPServer.Info>, flag
 type LocInput = { file: string; line: number; character: number }
 
 interface State {
+  godot: boolean
   disposed: boolean
   initializing: Set<LSPServer.Handle>
   clients: LSPClient.Info[]
@@ -126,12 +128,12 @@ export interface Interface {
   readonly runtimeStats: Effect.Effect<{ connected: number; starting: number; broken: number }>
   readonly init: () => Effect.Effect<void>
   readonly status: () => Effect.Effect<Status[]>
-  readonly hasClients: (file: string) => Effect.Effect<boolean>
+  readonly hasClients: (file: string, purpose?: "references") => Effect.Effect<boolean>
   readonly touchFile: (input: string, diagnostics?: "document" | "full" | "first-open") => Effect.Effect<void>
   readonly diagnostics: () => Effect.Effect<Record<string, LSPClient.Diagnostic[]>>
   readonly hover: (input: LocInput) => Effect.Effect<any>
   readonly definition: (input: LocInput) => Effect.Effect<any[]>
-  readonly references: (input: LocInput) => Effect.Effect<any[]>
+  readonly references: (input: ReferenceInput) => Effect.Effect<any[]>
   readonly implementation: (input: LocInput) => Effect.Effect<any[]>
   readonly documentSymbol: (uri: string) => Effect.Effect<(DocumentSymbol | Symbol)[]>
   readonly workspaceSymbol: (query: string) => Effect.Effect<Symbol[]>
@@ -198,6 +200,10 @@ export const layer = Layer.effect(
         }
 
         const s: State = {
+          godot:
+            !!cfg.lsp &&
+            (cfg.lsp === true || !cfg.lsp.gdscript) &&
+            !Object.values(servers).some((server) => server.extensions.includes(".gd")),
           disposed: false,
           initializing: new Set(),
           clients: [],
@@ -363,7 +369,7 @@ export const layer = Layer.effect(
       return result
     })
 
-    const hasClients = Effect.fn("LSP.hasClients")(function* (file: string) {
+    const hasClients = Effect.fn("LSP.hasClients")(function* (file: string, purpose?: "references") {
       const ctx = yield* InstanceState.context
       const s = yield* InstanceState.get(state)
       return yield* Effect.promise(async () => {
@@ -375,11 +381,14 @@ export const layer = Layer.effect(
           if (s.broken.has(root + server.id)) continue
           return true
         }
-        return false
+        return purpose === "references" && extension === ".gd" && s.godot && !!(await godotRoot(file, ctx.directory))
       })
     })
 
-    const touchFile = Effect.fn("LSP.touchFile")(function* (input: string, diagnostics?: "document" | "full" | "first-open") {
+    const touchFile = Effect.fn("LSP.touchFile")(function* (
+      input: string,
+      diagnostics?: "document" | "full" | "first-open",
+    ) {
       log.info("touching file", { file: input })
       const clients = yield* getClients(input)
       yield* Effect.promise(() =>
@@ -437,16 +446,20 @@ export const layer = Layer.effect(
       return results.flat().filter(Boolean)
     })
 
-    const references = Effect.fn("LSP.references")(function* (input: LocInput) {
-      const results = yield* run(input.file, (client) =>
-        client.connection
-          .sendRequest("textDocument/references", {
-            textDocument: { uri: pathToFileURL(input.file).href },
-            position: { line: input.line, character: input.character },
-            context: { includeDeclaration: true },
-          })
-          .catch(() => []),
-      )
+    const references = Effect.fn("LSP.references")(function* (input: ReferenceInput) {
+      if (input.file.endsWith(".gd") && (yield* InstanceState.get(state)).godot) {
+        const ctx = yield* InstanceState.context
+        if (!containsPath(input.file, ctx)) return []
+        const root = yield* Effect.promise(() => godotRoot(input.file, ctx.directory))
+        if (root)
+          return yield* Effect.promise((signal) =>
+            editorReferences(root, flags.gdscriptLspPort, {
+              ...input,
+              signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal,
+            }),
+          )
+      }
+      const results = yield* run(input.file, (client) => requestReferences(client.connection, input).catch(() => []))
       return results.flat().filter(Boolean)
     })
 

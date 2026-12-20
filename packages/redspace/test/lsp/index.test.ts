@@ -7,7 +7,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { provideTmpdirInstance, TestInstance } from "../fixture/fixture"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.mergeAll(LSP.defaultLayer, CrossSpawnSpawner.defaultLayer))
@@ -228,3 +228,22 @@ describe("lsp.spawn", () => {
     ),
   )
 })
+
+for (const lsp of [true, false, { gdscript: { disabled: true } }] as const) {
+  it.instance(
+    `only offers editor references inside a Godot project with LSP enabled (${JSON.stringify(lsp)})`,
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const service = yield* LSP.Service
+        const script = path.join(directory, "game", "scripts", "hero.gd")
+        expect(yield* service.hasClients(script, "references")).toBe(lsp === true)
+        expect(yield* service.hasClients(script)).toBe(false)
+        expect(yield* service.hasClients(path.join(directory, "loose.gd"), "references")).toBe(false)
+      }),
+    {
+      config: { lsp },
+      files: { "game/project.godot": "config_version=5", "game/scripts/hero.gd": "extends Node", "loose.gd": "" },
+    },
+  )
+}

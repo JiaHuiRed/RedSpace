@@ -57,7 +57,7 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
       skippedDirectory.test(path.relative(root, physical)) ||
       !(yield* fs.isDir(physical))
     ) {
-      throw new Error("Expected an existing scope directory inside the workspace")
+      throw new Error("Expected an existing scope directory inside the workspace. For a file, use its parent as scope.")
     }
     const relative = path.relative(root, physical)
     return {

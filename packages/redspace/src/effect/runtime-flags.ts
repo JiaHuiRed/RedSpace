@@ -19,6 +19,7 @@ export class Service extends ConfigService.Service<Service>()("@redcode/RuntimeF
   diffViewer: bool("REDCODE_DIFF_VIEWER"),
   disableEmbeddedWebUi: bool("REDCODE_DISABLE_EMBEDDED_WEB_UI"),
   disableExternalSkills: bool("REDCODE_DISABLE_EXTERNAL_SKILLS"),
+  gdscriptLspPort: Config.Port("REDCODE_GDSCRIPT_LSP_PORT").pipe(Config.withDefault(6005)),
   disableLspDownload: bool("REDCODE_DISABLE_LSP_DOWNLOAD"),
   disableLspDiagnostics: bool("REDCODE_DISABLE_LSP_DIAGNOSTICS"),
   skipMigrations: bool("REDCODE_SKIP_MIGRATIONS"),

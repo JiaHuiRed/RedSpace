@@ -313,7 +313,7 @@ describe("tool.code_refs", () => {
         expect(touched).toEqual([path.join(directory, "lib/paint.ts")])
         expect(scopes()).toEqual(["grep", "read", "lsp", "read"])
         expect(result.metadata).toMatchObject({ mode: "semantic", shown: 1 })
-        expect(result.output).toContain("Auto-resolved declaration: lib/paint.ts:1:17 function draw.")
+        expect(result.output.match(/paint\.ts:1:17/g)).toHaveLength(1)
         expect(result.output).toContain("paint.ts:1:17 [declaration]")
         expect(result.output).toContain("2 |   return 42\n    3 | }")
         expect(result.output).not.toContain("afterDraw")
@@ -355,16 +355,20 @@ describe("tool.code_refs", () => {
         const client = Layer.mock(LSP.Service, {
           hasClients: () => Effect.succeed(true),
           touchFile: () => Effect.void,
-          references: () => Effect.succeed([loc(0, 5), loc(0, 18), loc(2, 0), loc(4, 6), loc(8, 5)]),
+          references: () => Effect.succeed([loc(0, 5), loc(0, 18), loc(2, 0), loc(4, 6), loc(8, 5), loc(14, 5)]),
         })
         const found = yield* tool.execute(args, next).pipe(Effect.provide(client))
         expect(scopes()).toEqual(["lsp", "read", "read"])
-        expect(found.metadata).toMatchObject({ mode: "semantic", shown: 5, incomplete: false })
+        expect(found.metadata).toMatchObject({ mode: "semantic", shown: 6, incomplete: false })
         expect(found.output).toContain("use.ts:1:6 [call]")
         expect(found.output.match(/2 \|   return \{\}/g)).toHaveLength(1)
         expect(found.output).not.toContain("unrelated")
         expect(found.output).toContain("8 | for (const c of choices) {")
         expect(found.output).toContain("10 |   throw denied")
+        expect(found.output).toContain("12 | const candidate = pick()")
+        expect(found.output).toContain("14 | // check before running")
+        expect(found.output).toContain("16 |   return false")
+        expect(found.output).not.toContain("doSomethingElse")
         const fallback = yield* tool.execute(args, { ...ctx, extra: { lspDenied: true } })
         expect(fallback.metadata.mode).toBe("text")
         expect(fallback.output).not.toContain("return {}")
@@ -384,6 +388,12 @@ describe("tool.code_refs", () => {
           "if (!allow(c)) {",
           "  throw denied",
           "}",
+          "const candidate = pick()",
+          "const options = getOptions()",
+          "// check before running",
+          "if (!allow(candidate, options))",
+          "  return false",
+          "doSomethingElse()",
           "}",
         ].join("\n"),
       },
@@ -456,18 +466,20 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
-    "leaves capped scans and heuristic declarations as text candidates",
+    "leaves capped scans and unconfirmed lexical declarations as text candidates",
     () =>
       Effect.gen(function* () {
         const tool = yield* init(yield* CodeRefsTool)
-        const lsp = Layer.mock(LSP.Service, {})
+        const lsp = Layer.mock(LSP.Service, { hasClients: () => Effect.succeed(false) })
         const capped = yield* tool.execute({ name: "draw" }, ctx).pipe(Effect.provide(lsp))
         const candidate = yield* tool.execute({ name: "present" }, ctx).pipe(Effect.provide(lsp))
         expect(capped.metadata).toMatchObject({ mode: "text", incomplete: true })
         expect(capped.output).toContain("Declaration scan was incomplete; narrow scope")
         expect(capped.output).not.toContain("Auto-resolved")
         expect(candidate.metadata.mode).toBe("text")
-        expect(candidate.output).toContain("candidate function present")
+        expect(candidate.output).toContain("demo.gd:1:6 [candidate function] func present()")
+        expect(candidate.output.match(/demo\.gd:1:6/g)).toHaveLength(1)
+        expect(candidate.output).toContain("same project in Godot")
       }),
     {
       files: {
@@ -828,6 +840,118 @@ it.instance(
       "a.ts": "draw()\n".repeat(125),
       "b.ts": "draw('second')\n",
       "c.ts": "draw('third')\n",
+    },
+  },
+)
+
+it.instance(
+  "checks GDScript symbols against code, keeps scene candidates separate and rejects stale anchors",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* init(yield* CodeRefsTool)
+      let requests = 0
+      const lsp = Layer.mock(LSP.Service, {
+        hasClients: (_file, purpose) => Effect.succeed(purpose === "references"),
+        touchFile: () => Effect.void,
+        references: (pos) =>
+          Effect.sync(() => {
+            requests++
+            expect(pos).toMatchObject({ line: 0, character: 5, verifyDeclaration: true })
+            return [
+              [0, 5],
+              [3, 4],
+              [5, 3],
+              [6, 8],
+              [8, 0],
+              [10, 1],
+              [11, 1],
+            ].map(([line, character]) => ({
+              uri: pathToFileURL(pos.file).href,
+              range: { start: { line, character } },
+            }))
+          }),
+      })
+      const name = "is_ready_now"
+      const denied = yield* Effect.exit(tool.execute({ name }, permissions("lsp").next).pipe(Effect.provide(lsp)))
+      expect(Exit.isFailure(denied)).toBe(true)
+      const stale = yield* tool.execute({ name, file: "hero.gd", line: 6, column: 4 }, ctx).pipe(Effect.provide(lsp))
+      expect(stale.metadata.mode).toBe("text")
+      expect(requests).toBe(0)
+      const result = yield* tool.execute({ name }, ctx).pipe(Effect.provide(lsp))
+      expect(requests).toBe(1)
+      expect(result.metadata).toMatchObject({ mode: "semantic", shown: 2, incomplete: true })
+      expect(result.output).toContain("hero.gd:1:6 [declaration]")
+      expect(result.output).toContain("hero.gd:4:5 [call]")
+      expect(result.output).toContain("4 | \tif is_ready_now():\n    5 | \t\treturn false")
+      expect(result.output).not.toContain("All exact identifier hits")
+      expect(result.output).toContain("Scene connections (text candidates): level.tscn:4 → . → res://hero.gd")
+      expect(result.output).not.toContain("level.tscn:5")
+      expect(result.output).not.toContain("is_ready_now_extra")
+      expect(result.output).not.toContain("# is_ready_now")
+    }),
+  {
+    files: {
+      "hero.gd": [
+        "func is_ready_now():",
+        "\treturn true",
+        "func run_test():",
+        "\tif is_ready_now():",
+        "\t\treturn false",
+        "\t# is_ready_now()",
+        '\tprint("is_ready_now")',
+        '\tprint("""',
+        "is_ready_now()",
+        '""")',
+        "\tis_ready_now_extra()",
+        "\tpass",
+      ].join("\n"),
+      "level.tscn": [
+        '[ext_resource type="Script" path="res://hero.gd" id="1"]',
+        '[node name="Hero" type="Node"]',
+        'script = ExtResource("1")',
+        '[connection signal="ready" from="." to="." method="is_ready_now"]',
+        '[connection signal="is_ready_now" from="." to="." method="other"]',
+      ].join("\n"),
+    },
+  },
+)
+
+it.instance(
+  "requests definition confirmation in each language and stays inside indented guard bodies",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* init(yield* CodeRefsTool)
+      const client = Layer.mock(LSP.Service, {
+        hasClients: () => Effect.succeed(true),
+        touchFile: () => Effect.void,
+        references: (pos) =>
+          Effect.sync(() => {
+            expect(pos.verifyDeclaration).toBe(true)
+            const positions = [{ line: pos.line, character: pos.character }]
+            if (/\.(gd|py)$/.test(pos.file)) positions.push({ line: 3, character: 7 }, { line: 6, character: 7 })
+            return positions.map((start) => ({ uri: pathToFileURL(pos.file).href, range: { start } }))
+          }),
+      })
+      for (const scope of ["gd", "py", "go", "rs", "java", "cs", "cpp"]) {
+        const result = yield* tool.execute({ scope, name: "available" }, ctx).pipe(Effect.provide(client))
+        expect(result.metadata.mode).toBe("semantic")
+        expect(result.output).toContain("[declaration]")
+        if (scope === "py" || scope === "gd") {
+          expect(result.output).toContain("5 |         use_item()")
+          expect(result.output).toContain("if available(): return")
+          expect(result.output).not.toContain("unrelated")
+        }
+      }
+    }),
+  {
+    files: {
+      "gd/use.gd": "func available():\n    return true\nfunc run():\n    if available():\n        use_item()\n    unrelated()\n    if available(): return\n    unrelated()",
+      "py/use.py": "def available():\n    return True\ndef run():\n    if available():\n        use_item()\n    unrelated()\n    if available(): return\n    unrelated()",
+      "go/use.go": "package demo\nfunc available() bool { return true }",
+      "rs/use.rs": "pub fn available() -> bool { true }",
+      "java/Use.java": "class Use { boolean available() { return true; } }",
+      "cs/Use.cs": "class Use { public bool available() => true; }",
+      "cpp/use.cpp": "bool available() { return true; }",
     },
   },
 )

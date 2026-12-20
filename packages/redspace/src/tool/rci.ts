@@ -65,7 +65,25 @@ function clipLine(text: string, words: string[], columns = maxLineColumns) {
   return `${start > 0 ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}`
 }
 
-type Window = { file: string; line: number; start: number; end: number }
+type Window = { file: string; line: number; start: number; end: number; focused?: boolean }
+
+// In a tight budget prefer the first few lines of a matching implementation
+// over surrounding prose. Use whole name components, not substrings.
+function bodyFirst(text: string, words: string[]) {
+  if (words.length < 2) return false
+  const name =
+    /^\s*(?:(?:static|export|default|public|private|async|pub)\s+)*(?:func|function|fn|fun|def)\s+(?:\([^()]*\)\s*)?([\w$]+)/.exec(
+      text,
+    )?.[1]
+  if (!name) return false
+  const parts = new Set(
+    name
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[ _]+/),
+  )
+  return words.every((word) => word.length >= 3 && parts.has(word.toLowerCase()))
+}
 
 function excerpts(
   selected: Window[],
@@ -98,16 +116,19 @@ function excerpts(
   // Reserve the best hit from each file before any one window can spend the budget.
   const reserved = selected.slice(0, primary).filter((w) => add(w, format(w, w.line, w.line, 100)))
   if (reserved.length < primary) truncated = true
-  for (const full of [false, true]) {
+  for (const pass of ["body", "near", "full"]) {
     for (const [i, w] of reserved.entries()) {
-      const block = full
-        ? format(w, w.start, w.end)
-        : format(w, Math.max(w.line - 1, w.start), Math.min(w.line + 1, w.end))
+      if (pass === "body" && !w.focused) continue
+      const block =
+        pass === "full"
+          ? format(w, w.start, w.end)
+          : format(w, Math.max(w.line - 1, w.start), Math.min(w.line + (pass === "body" ? 6 : 1), w.end))
       const delta = Buffer.byteLength(block) - Buffer.byteLength(blocks[i])
       if (delta > left) {
-        if (full) truncated = true
+        if (pass === "full") truncated = true
         continue
       }
+      if (pass === "near" && w.focused && delta < 0) continue
       left -= delta
       blocks[i] = block
     }
@@ -344,8 +365,9 @@ export const CodeContextTool = Tool.define(
             const near = hit.file === lead.file && hit.line >= lead.line - 5 && hit.line <= lead.line + 11
             const narrow = compact && anchors >= 2 && !near
             anchors++
+            const focused = hit === lead && bodyFirst(hit.text, words)
             const start = narrow ? hit.line : Math.max(1, hit.line - contextBefore)
-            const end = narrow ? hit.line : Math.min(src.length, hit.line + contextAfter)
+            const end = narrow ? hit.line : Math.min(src.length, hit.line + (focused ? 6 : contextAfter))
             partial ||= narrow
             // A lower-ranked hit can bridge two earlier windows. Keep the
             // strongest anchor in its original position and emit each line once.
@@ -361,7 +383,7 @@ export const CodeContextTool = Tool.define(
               }
               continue
             }
-            const window = { file: hit.file, line: hit.line, start, end }
+            const window = { file: hit.file, line: hit.line, start, end, focused }
             list.push(window)
             windows.add(window)
             byFile.set(hit.file, list)
@@ -476,7 +498,8 @@ export const CodeSymbolTool = Tool.define(
           const parts = params.name?.trim().split(".")
           const name = parts?.pop()
           if (!name && !params.file) throw new Error("Provide a name or file")
-          if (!name && params.lines !== undefined) throw new Error("lines requires a symbol name")
+          if (!name && params.lines !== undefined)
+            throw new Error("lines requires a symbol name. For an outline, pass file alone and page with offset.")
           if (name && params.offset !== undefined) throw new Error("offset is for file outlines without a name")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
           const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))
