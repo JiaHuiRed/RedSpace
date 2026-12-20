@@ -172,6 +172,21 @@ describe("file.ripgrep", () => {
     }),
   )
 
+  it.live("keeps bounded context out of the match count and normalizes its path", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir((dir) => write(path.join(dir, "near.ts"), "one\r\nhit\r\nthree\r\nhit\r\nfive"))
+      const result = yield* Ripgrep.use.search({
+        cwd, pattern: "hit", context: 1, maxMatches: 2, budget: { recordBytes: 1024, totalBytes: 8192 },
+      })
+      expect(result.items.map((item) => item.line_number)).toEqual([2, 4])
+      expect(result.capped).toBe(false)
+      expect(result.context?.get("near.ts")?.get(3)?.trimEnd()).toBe("three")
+      expect(result.context?.get("near.ts")?.get(5)).toBe("five")
+      const plain = yield* Ripgrep.use.search({ cwd, pattern: "hit" })
+      expect(plain.context).toBeUndefined()
+    }),
+  )
+
   // 260728 Karina maxMatches 封顶：此前 search 无条件把全部命中收进内存，调用方转头截断到 100 条。
   // 注意实现上不能用 Stream.take 提前终止 —— 那样 rg 会阻塞在写满的管道上不退出，exitCode 永不返回，
   // 所以这里也顺带确认 capped 的情况下整个调用仍能正常返回。

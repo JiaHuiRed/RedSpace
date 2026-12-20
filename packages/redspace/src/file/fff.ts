@@ -47,12 +47,12 @@ export const make = Effect.gen(function* () {
       if (found.ok) return found.value.items.slice(0, 100).map((item) => path.normalize(item.relativePath))
     })
 
-  const sample = (input: { cwd: string; words: string[]; signal: AbortSignal }) =>
+  const sample = (input: { cwd: string; words: string[]; signal: AbortSignal; literal?: boolean }) =>
     query(input.cwd, input.signal, (finder) => {
       // Decoding a large page through Node FFI can cost more than the search itself.
       const found = finder.multiGrep({
-        patterns: input.words.map((word) => word.toLowerCase()),
-        smartCase: true,
+        patterns: input.literal ? input.words : input.words.map((word) => word.toLowerCase()),
+        smartCase: !input.literal,
         classifyDefinitions: "definition_only",
         pageSize: 128,
         maxMatchesPerFile: 4,

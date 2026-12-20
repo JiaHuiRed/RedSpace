@@ -22,6 +22,7 @@ export const Parameters = Schema.Struct({
   fuzzy: Schema.optional(Schema.Boolean).annotate({
     description: "Set to true for approximate filename matching instead of glob syntax",
   }),
+  maxResults: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
 })
 
 function slash(file: string) {
@@ -69,7 +70,7 @@ export const GlobTool = Tool.define(
             })
           }
 
-          const limit = 100
+          const limit = params.maxResults ?? 100
           const title = path.relative(ins.worktree, search)
           if (params.fuzzy) {
             const query = slash(params.pattern.trim())
@@ -132,7 +133,6 @@ export const GlobTool = Tool.define(
             return { title, metadata: { count, truncated }, output: output.join("\n") }
           }
 
-          let truncated = false
           const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort }).pipe(
             Stream.mapEffect((file) =>
               Effect.gen(function* () {
@@ -146,16 +146,16 @@ export const GlobTool = Tool.define(
                 return { path: full, mtime }
               }),
             ),
-            Stream.take(limit + 1),
+            // A smaller display limit must not change the existing mtime candidate pool.
+            Stream.take(101),
             Stream.runCollect,
             Effect.map((chunk) => [...chunk]),
           )
 
-          if (files.length > limit) {
-            truncated = true
-            files.length = limit
-          }
+          const truncated = files.length > limit
+          if (files.length > 100) files.length = 100
           files.sort((a, b) => b.mtime - a.mtime)
+          if (truncated) files.length = limit
 
           const output = []
           if (files.length === 0) output.push("No files found")
@@ -164,7 +164,7 @@ export const GlobTool = Tool.define(
             if (truncated) {
               output.push("")
               output.push(
-                `(Results are truncated: showing first ${limit} results. Consider using a more specific path or pattern.)`,
+                `(Results are truncated: showing ${limit} matches. Consider using a more specific path or pattern.)`,
               )
             }
           }

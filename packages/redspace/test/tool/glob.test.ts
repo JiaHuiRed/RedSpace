@@ -68,6 +68,19 @@ const asks = () => {
 }
 
 describe("tool.glob", () => {
+  it.instance("limits both fuzzy and exact results without claiming completeness", () =>
+    Effect.gen(function* () {
+      const glob = yield* (yield* GlobTool).init()
+      for (const fuzzy of [true, false]) {
+        const found = yield* glob.execute({ pattern: fuzzy ? "acctsvc" : "*.ts", fuzzy, maxResults: 1 }, ctx)
+        expect(found.metadata).toMatchObject({ count: 1, truncated: true })
+        expect(found.output.match(/\.ts$/gm)).toHaveLength(1)
+        expect(found.output).toContain("1 match")
+      }
+    }),
+    { files: { "AccountService.ts": "", "AccountService2.ts": "" } },
+  )
+
   it.instance("matches files from a directory path", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance

@@ -1,3 +1,3 @@
-Search file contents by regex, newest files first. Add `or` for literal alternatives (e.g. pattern `a.b`, or `["c+d"]`); declarations may rank first. Filter files with `include` (e.g. `*.{ts,tsx}`).
+Search by regex, or use `literal: true` or `or: ["other"]` for case-sensitive literals (declarations may rank first). `context` adds lines on both sides. `count` counts matching lines per file. `maxResults` limits hits or files. Pass `nextCursor` as `cursor` with unchanged filters.
 
-To count matches inside one file, run `rg` through the shell. For open-ended multi-round searches, delegate with the task tool.
+For open-ended multi-round searches, delegate with the task tool.
