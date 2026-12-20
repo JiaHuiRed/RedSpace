@@ -307,7 +307,7 @@ export const CodeContextTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description: `Unknown entry point: rank keywords. imports=true for local imports. Default ${contextBudget} bytes.`,
+      description: `Rank keywords (${contextBudget} bytes). imports adds local imports.`,
       parameters: contextParams,
       execute: (params: typeof contextParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -469,7 +469,7 @@ export const CodeSymbolTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description: `Find name or Owner.method; add file if known. Omit lines for a unique function body (up to ${maxSymbolLines} lines if it fits); 0=signature, N=exact window across boundaries. File alone=outline (offset continues). @line:column is 1-based UTF-16. semantic=true for LSP.`,
+      description: "Name or Owner.method. Omit lines for body; 0=signature, N=lines from name. File alone=outline (offset). semantic=LSP. Output positions: 1-based UTF-16.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {

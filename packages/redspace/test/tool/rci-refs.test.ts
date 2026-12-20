@@ -75,6 +75,8 @@ describe("tool.code_refs", () => {
           expect(result.output).toContain("paint.ts:1:17")
           expect(result.output).toContain("view.ts:2:1")
           expect(result.output).not.toContain("unrelated.ts")
+          // An explicit anchor skips the scan; the name-only scan also saw a comment.
+          expect(result.output).not.toContain("All exact identifier hits")
         }
       }).pipe(Effect.provide(LSP.defaultLayer)),
     {
@@ -308,18 +310,121 @@ describe("tool.code_refs", () => {
             }),
         })
         const result = yield* tool.execute({ name: "draw" }, next).pipe(Effect.provide(lsp))
-        expect(touched).toEqual([path.join(directory, "paint.ts")])
+        expect(touched).toEqual([path.join(directory, "lib/paint.ts")])
         expect(scopes()).toEqual(["grep", "read", "lsp", "read"])
         expect(result.metadata).toMatchObject({ mode: "semantic", shown: 1 })
-        expect(result.output).toContain("Auto-resolved declaration: paint.ts:1:17 function draw.")
+        expect(result.output).toContain("Auto-resolved declaration: lib/paint.ts:1:17 function draw.")
         expect(result.output).toContain("paint.ts:1:17 [declaration]")
+        expect(result.output).toContain("2 |   return 42\n    3 | }")
+        expect(result.output).not.toContain("afterDraw")
+        expect(result.output).not.toContain("All exact identifier hits")
+        const scoped = yield* tool.execute({ name: "draw", scope: "lib" }, ctx).pipe(Effect.provide(lsp))
+        expect(scoped.output).toContain("All exact identifier hits in this text scan")
+        const anchored = yield* tool
+          .execute({ name: "draw", file: "lib/paint.ts", line: 1, column: 17 }, ctx)
+          .pipe(Effect.provide(lsp))
+        expect(anchored.output).not.toContain("All exact identifier hits")
+        expect(anchored.output).not.toContain("return 42")
+        yield* Effect.promise(() =>
+          fs.writeFile(path.join(directory, "lib/paint.ts"), "export function draw() { draw() }\n", "utf8"),
+        )
+        const missed = yield* tool.execute({ name: "draw", scope: "lib" }, ctx).pipe(Effect.provide(lsp))
+        expect(missed.metadata.mode).toBe("semantic")
+        expect(missed.output).not.toContain("All exact identifier hits")
       }),
     {
       files: {
-        "paint.ts": "export function draw() {}\n",
-        "view.tsx": 'import { draw } from "./paint"\ndraw()\n',
+        "lib/paint.ts": "export function draw() {\r\n  return 42\r\n}\r\nexport const afterDraw = 1\r\n",
+        "view.tsx": 'import { draw } from "./lib/paint"\ndraw()\n',
       },
     },
+  )
+
+  it.instance(
+    "semantic references show the adjacent guard exit once without treating it as a site",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const tool = yield* init(yield* CodeRefsTool)
+        const { next, scopes } = permissions()
+        const args = { name: "allow", file: "policy.ts", line: 1, column: 17 }
+        const loc = (line: number, character: number) => ({
+          uri: pathToFileURL(path.join(directory, "use.ts")).href,
+          range: { start: { line, character } },
+        })
+        const client = Layer.mock(LSP.Service, {
+          hasClients: () => Effect.succeed(true),
+          touchFile: () => Effect.void,
+          references: () => Effect.succeed([loc(0, 5), loc(0, 18), loc(2, 0), loc(4, 6), loc(8, 5)]),
+        })
+        const found = yield* tool.execute(args, next).pipe(Effect.provide(client))
+        expect(scopes()).toEqual(["lsp", "read", "read"])
+        expect(found.metadata).toMatchObject({ mode: "semantic", shown: 5, incomplete: false })
+        expect(found.output).toContain("use.ts:1:6 [call]")
+        expect(found.output.match(/2 \|   return \{\}/g)).toHaveLength(1)
+        expect(found.output).not.toContain("unrelated")
+        expect(found.output).toContain("8 | for (const c of choices) {")
+        expect(found.output).toContain("10 |   throw denied")
+        const fallback = yield* tool.execute(args, { ...ctx, extra: { lspDenied: true } })
+        expect(fallback.metadata.mode).toBe("text")
+        expect(fallback.output).not.toContain("return {}")
+      }),
+    {
+      files: {
+        "policy.ts": "export function allow() {}\n",
+        "use.ts": [
+          "if (!allow(a) || !allow(b))",
+          "  return {}",
+          "allow(a)",
+          "return unrelated",
+          "if (!xallow())",
+          "  return unrelated",
+          "",
+          "for (const c of choices) {",
+          "if (!allow(c)) {",
+          "  throw denied",
+          "}",
+          "}",
+        ].join("\n"),
+      },
+    },
+  )
+
+  it.instance(
+    "budgets extra semantic source after locations and suppresses scan assurance on clipping",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const { directory } = yield* TestInstance
+        const file = path.join(directory, "many.ts")
+        const loc = (line: number, character: number) => ({
+          uri: pathToFileURL(file).href,
+          range: { start: { line, character } },
+        })
+        const client = Layer.mock(LSP.Service, {
+          hasClients: () => Effect.succeed(true),
+          touchFile: () => Effect.void,
+          references: () => Effect.succeed([loc(0, 16), ...Array.from({ length: 90 }, (_, i) => loc(1 + 5 * i, 4))]),
+        })
+        for (const width of [1, 70]) {
+          const guard = `if (draw()) { // ${"雨".repeat(width)}\n  break // ${"雪".repeat(60)}\n}\n\n\n`
+          yield* Effect.promise(() => fs.writeFile(file, "export function draw() {}\n" + guard.repeat(90), "utf8"))
+          const result = yield* tool.execute({ name: "draw" }, ctx).pipe(Effect.provide(client))
+          expect(result.metadata.mode).toBe("semantic")
+          expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(16 * 1024)
+          expect(result.output.match(/many\.ts:\d+:\d+ \[/g)).toHaveLength(result.metadata.shown)
+          if (width === 1) {
+            expect(result.metadata).toMatchObject({ shown: 91, incomplete: false })
+            expect(result.output).toContain("All exact identifier hits")
+            const exits = result.output.match(/break/g)?.length ?? 0
+            expect(exits).toBeGreaterThan(0)
+            expect(exits).toBeLessThanOrEqual(5)
+          } else {
+            expect(result.output).toContain("Output exceeded 16 KiB")
+            expect(result.output).not.toContain("All exact identifier hits")
+          }
+        }
+      }),
   )
 
   it.instance(

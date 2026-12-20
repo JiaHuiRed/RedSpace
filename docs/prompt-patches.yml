@@ -27,6 +27,9 @@ patches:
       261219 RCI 转正：默认 RCI 三工具并退役 jcodemunch 配置，明确不要先用 shell grep/find。
       261220 实际会话 51 个可核对窗口里 44 个跨声明。已知名称优先 code_symbol，读函数省略 lines；
       已知路径无符号直接读，字面量仍用 grep。对照新会话、子代理、工具禁用和同名引用。
+      261221 查用法先用 code_refs(name)，语义证据足够时直接回答，不禁止补读。只在 read、edit
+      同时可用时提醒先读目标行。删除 explore 重复指引。Astra high 同题首请求增量 587→480 Token；
+      两轮引用题一轮直接回答、一轮补读，另测信息缺失时能追查来源。见 2026-12-20-rci-sessions.md。
 
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md

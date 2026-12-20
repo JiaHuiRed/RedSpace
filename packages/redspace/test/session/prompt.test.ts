@@ -2236,15 +2236,18 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       })
       const body = wireBody((yield* llm.hits).at(-1)!)
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
-      expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(512)
+      expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(384)
       expect(guide).not.toContain("jcodemunch")
-      expect(guide).toContain("Known symbol → code_symbol first, not grep + read")
-      expect(guide).toContain("Add file if known; omit lines for body")
-      expect(toolDescription(body, "code_symbol")).toContain("Omit lines for a unique function body")
-      expect(guide).toContain("source terms (translate if needed)")
-      expect(guide).toContain("known paths without a symbol, read directly")
+      expect(guide).toContain("code_symbol first; add file if known")
+      expect(toolDescription(body, "code_symbol")).toContain("Omit lines for body")
+      expect(toolDescription(body, "code_refs")).toContain("file+line+column (1-based UTF-16)")
+      expect(guide).toContain("code_context with source terms")
+      expect(guide).toContain("start with code_refs(name). Answer from its LSP source if sufficient. Verify text hits")
+      expect(guide).toContain("Read ranges or gaps")
       expect(guide).toContain("Literals: fff/grep")
-      expect(guide).toContain("missing lines or before editing")
+      expect(guide?.includes("Before edit, call read on target lines")).toBe(
+        !!toolDescription(body, "edit") && !!toolDescription(body, "read"),
+      )
       for (const id of ids) {
         expect(toolDescription(body, id)).toBeTruthy()
         expect(guide).toContain(id)
@@ -2259,13 +2262,14 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
         sessionID: limited.id,
         agent: "build",
         model: ref,
-        tools: { code_context: enabled, code_symbol: false },
+        tools: { code_context: enabled, code_symbol: false, edit: false },
         parts: [{ type: "text", text: "Locate the entry point." }],
       })
       const body = wireBody((yield* llm.hits).at(-1)!)
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
       expect(!!guide).toBe(enabled)
       if (enabled) expect(guide).toContain("code_context")
+      expect(guide ?? "").not.toContain("Before edit")
       for (const id of ["code_symbol", "code_refs"]) {
         expect(toolDescription(body, id)).toBeFalsy()
         expect(guide ?? "").not.toContain(id)

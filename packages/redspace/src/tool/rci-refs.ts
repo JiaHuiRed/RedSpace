@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Scope, sourceFilter, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
-import { symbols } from "./rci-symbol"
+import { symbols, type OutlineItem } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Filesystem } from "@/util/filesystem"
@@ -28,12 +28,10 @@ const TIER_ORDER = { source: 0, test: 1, docs: 2 } as const
 export const Parameters = Schema.Struct({
   scope: Scope,
   relation: Schema.optional(Schema.Literals(["references", "implementation", "callers", "callees"])),
-  name: Schema.NonEmptyString.check(Schema.isMaxLength(256)).annotate({ description: "Exact identifier spelling" }),
-  file: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))).annotate({
-    description: "Anchor path. Supply file, line and column together",
-  }),
-  line: Schema.optional(POSITION).annotate({ description: "1-based line" }),
-  column: Schema.optional(POSITION).annotate({ description: "1-based UTF-16 column" }),
+  name: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  file: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))),
+  line: Schema.optional(POSITION),
+  column: Schema.optional(POSITION),
 })
 
 const LspLocation = Schema.Struct({
@@ -44,16 +42,16 @@ const LspLocation = Schema.Struct({
 })
 const decodeLocation = Schema.decodeUnknownOption(LspLocation)
 
-type Site = { file: LocalFile; line: number; column: number; text?: string; hint?: string }
-type Declaration = {
-  file: LocalFile
-  line: number
-  column: number
-  kind: string
-  candidate?: boolean
-}
+type Site = { file: LocalFile; line: number; column: number; text?: string; hint?: string; context?: string }
+type Declaration = OutlineItem & { file: LocalFile }
 type Relation = NonNullable<typeof Parameters.Type.relation>
-type ResultOptions = { relation?: Relation; fallback?: string; details?: string[]; scope?: string }
+type ResultOptions = {
+  relation?: Relation
+  fallback?: string
+  details?: string[]
+  scope?: string
+  corroborated?: boolean
+}
 
 function location(raw: unknown, relation: Relation) {
   const entry = raw as {
@@ -159,7 +157,35 @@ function sceneTargets(source: string) {
   return targets
 }
 
-function outputRow(root: string, site: Site, previous?: Site) {
+// Only quote a short, parsed definition or a conditional call at its exact disk
+// position. Neighboring lines provide context, not additional LSP locations.
+function referenceContext(site: Site, rows: string[], whole: RegExp, definition?: Declaration) {
+  const { line, column, text } = site
+  if (!text || text.length > 240) return
+  let start: number
+  let end: number
+  if (
+    definition?.file.physical === site.file.physical &&
+    definition.line === line &&
+    definition.column === column &&
+    /^(function|method|constructor)$/.test(definition.kind)
+  ) {
+    if (definition.end === definition.start || definition.end - definition.start >= 12) return
+    start = definition.start - 1
+    end = definition.end
+  } else {
+    if (!/^\s*(?:else\s+)?if\b/.test(text)) return
+    if (!Array.from(text.matchAll(whole)).some((match) => match.index === column - 1)) return
+    if (clue(site.file.physical, text, column) !== "call") return
+    start = Math.max(0, line - 3)
+    end = line + 2
+  }
+  const window = rows.slice(start, end)
+  if (window.some((row) => row.length > 240)) return
+  return window.map((row, i) => `    ${start + i + 1} | ${row}`).join("\n")
+}
+
+function outputRow(root: string, site: Site, previous?: Site, expand = false) {
   const { file, line, column, text } = site
   const label = displayPath(root, file.physical)
   const samePath = text !== undefined && label.length >= 16 && previous?.file.physical === file.physical
@@ -169,6 +195,7 @@ function outputRow(root: string, site: Site, previous?: Site) {
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
   const kind = clue(relativePath(root, file.physical), text, column)
+  if (expand && site.context) return `${position} [${kind}]\n${site.context}`
   const hint = kind === "connection" && site.hint ? ` (${site.hint})` : ""
   // Keep every address and its clue, but avoid copying the same complete line for each token.
   const repeated =
@@ -199,12 +226,13 @@ function result(
     ...(options.details ?? []),
     mode === "text"
       ? "Workspace paths, 1-based UTF-16. Indent repeats path. [Kinds] are clues."
-      : "Workspace paths, 1-based UTF-16.",
+      : "Workspace paths, 1-based UTF-16. [Kinds] inferred; | marks adjacent source.",
     ...(sites.length === 0 ? ["No results in the searched scope; this does not prove absence."] : []),
   ]
   const notice = "Output exceeded 16 KiB; additional locations omitted."
   let remaining = MAX_OUTPUT_BYTES - Buffer.byteLength(output.join("\n")) - Buffer.byteLength(`\nIncomplete: ${notice}`)
   for (const note of notes) remaining -= Buffer.byteLength(`\nIncomplete: ${note}`)
+  const first = output.length
   let shown = 0
   for (const site of sites) {
     const row = outputRow(root, site, sites[shown - 1])
@@ -215,6 +243,22 @@ function result(
     }
     output.push(row)
     shown++
+  }
+  // Never trade a location for extra evidence.
+  if (options.corroborated && !notes.length) {
+    const summary =
+      "All exact identifier hits in this text scan are listed above. Use these source lines directly; look up only missing logic."
+    remaining -= Buffer.byteLength(summary) + 1
+    if (remaining >= 0) output.push(summary)
+  }
+  let spare = Math.min(remaining, 1024)
+  for (let i = 0; i < shown && spare > 0; i++) {
+    if (!sites[i].context) continue
+    const expanded = outputRow(root, sites[i], sites[i - 1], true)
+    const delta = Buffer.byteLength(expanded) - Buffer.byteLength(output[first + i])
+    if (delta > spare) continue
+    output[first + i] = expanded
+    spare -= delta
   }
   return {
     title: name,
@@ -278,6 +322,7 @@ export const CodeRefsTool = Tool.define(
         anchorLine: number,
         anchorColumn: number,
         anchorLines: string[] | undefined,
+        resolved?: { scan: Ripgrep.SearchResult; declaration: Declaration },
       ) {
         const raw: unknown[] | undefined = yield* Effect.gen(function* () {
           if (!(yield* client.hasClients(anchor.physical))) return
@@ -322,20 +367,44 @@ export const CodeRefsTool = Tool.define(
         yield* askRead(readTargets)
         const lines = new Map<string, string[] | undefined>([[anchor.physical, anchorLines]])
         let cluesOmitted = false
+        const expanded = new Set<string>()
         for (const site of sites) {
           ctx.abort.throwIfAborted()
           const target = site.file.physical
           if (!lines.has(target) && lines.size <= MAX_SOURCE_FILES) {
             lines.set(target, yield* readLines(target, MAX_SOURCE_BYTES))
           }
-          const source = lines.get(target)?.[site.line - 1]
-          if (source === undefined || site.column > source.length) cluesOmitted = true
-          else site.text = source
+          const rows = lines.get(target)
+          const source = rows?.[site.line - 1]
+          if (!rows || source === undefined || site.column > source.length) {
+            cluesOmitted = true
+            continue
+          }
+          site.text = source
+          const key = `${target}\0${site.line}`
+          if (relation !== "references" || expanded.has(key)) continue
+          site.context = referenceContext(site, rows, whole, resolved?.declaration)
+          if (site.context) expanded.add(key)
         }
         if (cluesOmitted) notes.push("Some locations have no source clue (file size, read limit, or stale position).")
         if (relation !== "references")
           sites.sort((a, b) => a.file.physical.localeCompare(b.file.physical) || a.line - b.line || a.column - b.column)
-        return result(name, root, "semantic", sites, notes, { relation, details, scope: area.label })
+        // Only automatic resolution has a complete authorized text scan. Compare actual
+        // lines and UTF-16 offsets, not counts: overloads and comments can share a name.
+        const corroborated =
+          relation === "references" &&
+          !notes.length &&
+          !!resolved?.scan.items.length &&
+          resolved.scan.items.every((item) => {
+            const target = path.resolve(root, item.path.text)
+            const text = item.lines.text.replace(/\r?\n$/, "")
+            for (const match of text.matchAll(whole)) {
+              if (lines.get(target)?.[item.line_number - 1] !== text) return false
+              if (!seen.has(`${target}\0${item.line_number}:${match.index + 1}`)) return false
+            }
+            return true
+          })
+        return result(name, root, "semantic", sites, notes, { relation, details, scope: area.label, corroborated })
       })
 
       const search = Effect.fnUntraced(function* () {
@@ -482,13 +551,7 @@ export const CodeRefsTool = Tool.define(
           if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source))
           for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
             if (entry.name !== name) continue
-            declarations.push({
-              file: target,
-              line: entry.line,
-              column: entry.column,
-              kind: entry.kind,
-              candidate: entry.candidate,
-            })
+            declarations.push({ ...entry, file: target })
           }
         }
         const describe = (declaration: Declaration) =>
@@ -535,6 +598,7 @@ export const CodeRefsTool = Tool.define(
                 declaration.line,
                 declaration.column,
                 anchorLines,
+                { scan: found, declaration },
               )
               if (semanticResult) return semanticResult
             }
@@ -555,8 +619,7 @@ export const CodeRefsTool = Tool.define(
     }, Effect.orDie)
 
     return {
-      description:
-        "References, implementation, callers or callees. Anchor ambiguous names for LSP. Text fallback shows occurrences only.",
+      description: "Exact identifier. Disambiguate with file+line+column (1-based UTF-16). Text fallback is unverified.",
       parameters: Parameters,
       execute,
     }
