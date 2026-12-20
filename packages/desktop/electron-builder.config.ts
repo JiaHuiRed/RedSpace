@@ -96,6 +96,7 @@ const getBase = (): Configuration => ({
     return []
   },
   files: ["out/**/*", "resources/**/*"],
+  asarUnpack: ["out/main/node_modules/{@ff-labs/fff-*,ffi-rs,@yuuang/ffi-rs-*}/**/*"],
   extraResources: [
     {
       from: "resources/icons",

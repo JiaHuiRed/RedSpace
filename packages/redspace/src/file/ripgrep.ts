@@ -14,6 +14,7 @@ import * as Log from "@redcode-ai/core/util/log"
 import { sanitizedProcessEnv } from "@redcode-ai/core/util/redcode-process"
 import { which } from "@/util/which"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
+import * as FFF from "./fff"
 
 const log = Log.create({ service: "ripgrep" })
 const VERSION = "15.1.0"
@@ -77,6 +78,17 @@ export const Match = Schema.Struct({
   data: SearchMatch,
 })
 
+// Context rows are neighbors, not hits. rg uses `bytes` instead of `text`
+// for undecodable lines; don't fail an otherwise valid text search on them.
+const Neighbor = Schema.Struct({
+  type: Schema.Literal("context"),
+  data: Schema.Struct({
+    path: PathText,
+    line_number: NonNegativeInt,
+    lines: Schema.Struct({ text: Schema.optional(Schema.String) }),
+  }),
+})
+
 const End = Schema.Struct({
   type: Schema.Literal("end"),
   data: Schema.Struct({
@@ -94,7 +106,7 @@ const Summary = Schema.Struct({
   }),
 })
 
-const Result = Schema.Union([Begin, Match, End, Summary])
+const Result = Schema.Union([Begin, Match, Neighbor, End, Summary])
 const decodeResult = Schema.decodeUnknownEffect(Schema.fromJsonString(Result))
 
 export type Result = Schema.Schema.Type<typeof Result>
@@ -107,12 +119,14 @@ export type Row = Match["data"]
 
 export interface SearchResult {
   items: Item[]
+  context?: Map<string, Map<number, string>>
   partial: boolean
   /** 命中数触到 maxMatches，后面的匹配没有收集 */
   capped: boolean
   /** JSON records omitted before parsing or collection. */
   oversized?: boolean
   byteLimit?: boolean
+  timedOut?: boolean
 }
 
 export interface FilesInput {
@@ -128,11 +142,16 @@ export interface SearchInput {
   cwd: string
   pattern: string
   glob?: string[]
+  /** Unlike negative path globs this skips files only, never a directory's descendants. */
+  excludeFileGlob?: string
+  context?: number
+  /** Fix the candidate order before applying the global match and byte caps. */
+  stable?: boolean
   /** 传给 rg 的 --max-count，注意这是"每个文件"的上限，不封顶总量 */
   limit?: number
   /** 总命中数上限（跨文件）。超出后不再解析、不再驻留，但仍会把 stdout 读完 */
   maxMatches?: number
-  budget?: { recordBytes: number; totalBytes: number }
+  budget?: { recordBytes: number; totalBytes: number; maxDurationMs?: number }
   follow?: boolean
   file?: string[]
   signal?: AbortSignal
@@ -144,7 +163,7 @@ export interface TreeInput {
   signal?: AbortSignal
 }
 
-export interface Interface {
+export interface Interface extends Effect.Success<typeof FFF.make> {
   readonly files: (input: FilesInput) => Stream.Stream<string, PlatformError | Error>
   readonly tree: (input: TreeInput) => Effect.Effect<string, PlatformError | Error>
   readonly search: (input: SearchInput) => Effect.Effect<SearchResult, PlatformError | Error>
@@ -270,6 +289,9 @@ function filesArgs(input: FilesInput) {
 
 function searchArgs(input: SearchInput) {
   const args = ["--no-config", "--json", "--hidden", "--glob=!.git/*"]
+  if (input.excludeFileGlob) args.push(`--type-add=redskip:${input.excludeFileGlob}`, "--type-not=redskip")
+  if (input.stable) args.push("--sort=path")
+  if (input.context) args.push(`--context=${input.context}`)
   if (input.follow) args.push("--follow")
   if (input.glob) {
     for (const glob of input.glob) args.push(`--glob=${glob}`)
@@ -448,7 +470,8 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             // 注意不能用 Stream.take 提前终止：下面还在等 handle.exitCode，一旦不再读 stdout，
             // rg 会阻塞在写满的管道上永远不退出。所以照读不误，只是超过上限后不解析、不驻留。
             const cap = input.maxMatches ?? Number.POSITIVE_INFINITY
-            let matched = 0
+            const context = input.context ? new Map<string, Map<number, string>>() : undefined
+            const items: Item[] = []
             let capped = false
             let oversized = false
             let byteLimit = false
@@ -459,7 +482,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                 })
               : Stream.decodeText(handle.stdout).pipe(Stream.splitLines)
 
-            const [items, stderr, code] = yield* Effect.all(
+            const collect = Effect.all(
               [
                 lines.pipe(
                   Stream.filter((line) => {
@@ -470,16 +493,27 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                     return !byteLimit
                   }),
                   Stream.mapEffect(parse),
-                  Stream.filter((item): item is Match => item.type === "match"),
-                  Stream.map((item) => row(item.data)),
-                  Stream.filter(() => {
-                    matched += 1
-                    if (matched <= cap) return true
-                    capped = true
-                    return false
+                  Stream.filter((item): item is Match => {
+                    // An adjacent hit on another page is still an ordinary context line here.
+                    if (context && (item.type === "context" || item.type === "match") && item.data.lines.text !== undefined) {
+                      const file = clean(item.data.path.text)
+                      const lines = context.get(file) ?? new Map<number, string>()
+                      lines.set(item.data.line_number, item.data.lines.text)
+                      context.set(file, lines)
+                    }
+                    return item.type === "match"
                   }),
-                  Stream.runCollect,
-                  Effect.map((chunk) => [...chunk]),
+                  Stream.runForEachArray((batch) =>
+                    Effect.sync(() => {
+                      for (const item of batch) {
+                        if (items.length >= cap) {
+                          capped = true
+                          break
+                        }
+                        items.push(row(item.data))
+                      }
+                    }),
+                  ),
                 ),
                 diagnostics(handle.stderr),
                 handle.exitCode,
@@ -487,19 +521,27 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               { concurrency: "unbounded" },
             )
 
+            // Interrupt the readers and exit waiter together. Leaving the process scope
+            // then reaps rg even if a slow volume never produced its first match.
+            const duration = input.budget?.maxDurationMs
+            const done = yield* (duration === undefined
+              ? collect
+              : collect.pipe(Effect.timeoutOrElse({ duration, orElse: () => Effect.succeed(undefined) })))
+            const flags = {
+              ...(context && { context }),
+              capped,
+              ...(oversized ? { oversized } : {}),
+              ...(byteLimit ? { byteLimit } : {}),
+            }
+            if (!done) return { items, ...flags, partial: true, timedOut: true }
+            const [, stderr, code] = done
             // Exit 2 can accompany usable matches. A budget can also hide every match.
             const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
             if (code !== 0 && code !== 1 && !partial) {
               return yield* Effect.fail(error(stderr, code))
             }
 
-            return {
-              items: code === 1 ? [] : items,
-              partial,
-              capped,
-              ...(oversized ? { oversized } : {}),
-              ...(byteLimit ? { byteLimit } : {}),
-            }
+            return { items: code === 1 ? [] : items, ...flags, partial }
           }),
         )
 
@@ -561,7 +603,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
         return lines.join("\n")
       })
 
-      return Service.of({ files, tree, search })
+      return Service.of({ files, tree, search, ...(yield* FFF.make) })
     }),
   )
 

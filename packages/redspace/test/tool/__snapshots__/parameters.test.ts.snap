@@ -112,12 +112,21 @@ exports[`tool parameters JSON Schema (wire shape) glob 1`] = `
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "fuzzy": {
+      "description": "Set to true for approximate filename matching instead of glob syntax",
+      "type": "boolean",
+    },
+    "maxResults": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer",
+    },
     "path": {
       "description": "The directory to search in. If not specified, the current working directory will be used. IMPORTANT: Omit this field to use the default directory. DO NOT enter "undefined" or "null" - simply omit it for the default behavior. Must be a valid directory path if provided.",
       "type": "string",
     },
     "pattern": {
-      "description": "The glob pattern to match files against",
+      "description": "A glob pattern, or a filename query when fuzzy is true",
       "type": "string",
     },
   },
@@ -132,8 +141,50 @@ exports[`tool parameters JSON Schema (wire shape) grep 1`] = `
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "context": {
+      "maximum": 100,
+      "minimum": 0,
+      "type": "integer",
+    },
+    "cursor": {
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string",
+    },
+    "exclude": {
+      "description": "Glob to skip, e.g. "**/test/**"",
+      "minLength": 1,
+      "type": "string",
+    },
     "include": {
-      "description": "File pattern to include in the search (e.g. "*.js", "*.{ts,tsx}")",
+      "description": "File glob, e.g. "*.{ts,tsx}"",
+      "type": "string",
+    },
+    "literal": {
+      "type": "boolean",
+    },
+    "maxResults": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer",
+    },
+    "or": {
+      "description": "Match any literal, including pattern. Case-sensitive; disables regex.",
+      "items": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+      },
+      "maxItems": 11,
+      "minItems": 1,
+      "type": "array",
+    },
+    "output_mode": {
+      "enum": [
+        "content",
+        "files_with_matches",
+        "count",
+      ],
       "type": "string",
     },
     "path": {
@@ -141,7 +192,6 @@ exports[`tool parameters JSON Schema (wire shape) grep 1`] = `
       "type": "string",
     },
     "pattern": {
-      "description": "The regex pattern to search for in file contents",
       "type": "string",
     },
   },

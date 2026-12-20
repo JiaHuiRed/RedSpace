@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { Effect, Layer, Sink } from "effect"
+import { Deferred, Effect, Fiber, Layer, Sink } from "effect"
+import * as TestClock from "effect/testing/TestClock"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcessSpawner } from "effect/process"
 import * as Stream from "effect/Stream"
@@ -37,7 +38,7 @@ const collectFiles = (input: Ripgrep.FilesInput) =>
   )
 
 // Emit one path per pull and track the process scope independently of the reader.
-function trackedFiles() {
+function trackedFiles(stdout?: Stream.Stream<Uint8Array>) {
   const stats = { opened: 0, closed: 0, reads: 0 }
   const spawner = ChildProcessSpawner.make(() =>
     Effect.gen(function* () {
@@ -49,7 +50,7 @@ function trackedFiles() {
         isRunning: Effect.succeed(true),
         kill: () => Effect.void,
         stdin: Sink.drain,
-        stdout: Stream.range(1, 2048, 1).pipe(
+        stdout: stdout ?? Stream.range(1, 2048, 1).pipe(
           Stream.map((n) => {
             stats.reads++
             return Buffer.from(`./file-${n}.txt\n`)
@@ -130,6 +131,39 @@ describe("file.ripgrep", () => {
     }),
   )
 
+  it.effect("a slow scan keeps completed hits, marks partial coverage and closes the child scope", () =>
+    Effect.gen(function* () {
+      const paused = yield* Deferred.make<void>()
+      const hit: Ripgrep.Match = {
+        type: "match",
+        data: {
+          path: { text: "./a.ts" },
+          lines: { text: "draw()\n" },
+          line_number: 1,
+          absolute_offset: 0,
+          submatches: [],
+        },
+      }
+      const { stats, layer } = trackedFiles(
+        Stream.make(Buffer.from(JSON.stringify(hit) + "\n")).pipe(
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(paused, undefined))),
+          Stream.concat(Stream.never),
+        ),
+      )
+      const pending = yield* Ripgrep.use.search({
+        cwd: process.cwd(),
+        pattern: "draw",
+        budget: { recordBytes: 1024, totalBytes: 4096, maxDurationMs: 10_000 },
+      }).pipe(Effect.provide(layer), Effect.forkChild)
+      yield* Deferred.await(paused)
+      yield* TestClock.adjust("10 seconds")
+      const result = yield* Fiber.join(pending)
+      expect(result).toMatchObject({ partial: true, timedOut: true, capped: false })
+      expect(result.items.map((item) => item.path.text)).toEqual(["a.ts"])
+      expect(stats.closed).toBe(1)
+    }),
+  )
+
   it.live("keeps partial matches when a second target is missing, including budgeted searches", () =>
     Effect.gen(function* () {
       const cwd = yield* tmpdir((dir) => write(path.join(dir, "match.txt"), "needle\n"))
@@ -169,6 +203,21 @@ describe("file.ripgrep", () => {
       expect(result.items[0]?.path.text).toBe(path.join("src", "match.ts"))
       expect(result.items[0]?.line_number).toBe(1)
       expect(result.items[0]?.lines.text).toContain("needle")
+    }),
+  )
+
+  it.live("keeps bounded context out of the match count and normalizes its path", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir((dir) => write(path.join(dir, "near.ts"), "one\r\nhit\r\nthree\r\nhit\r\nfive"))
+      const result = yield* Ripgrep.use.search({
+        cwd, pattern: "hit", context: 1, maxMatches: 2, budget: { recordBytes: 1024, totalBytes: 8192 },
+      })
+      expect(result.items.map((item) => item.line_number)).toEqual([2, 4])
+      expect(result.capped).toBe(false)
+      expect(result.context?.get("near.ts")?.get(3)?.trimEnd()).toBe("three")
+      expect(result.context?.get("near.ts")?.get(5)).toBe("five")
+      const plain = yield* Ripgrep.use.search({ cwd, pattern: "hit" })
+      expect(plain.context).toBeUndefined()
     }),
   )
 

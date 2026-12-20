@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Global } from "@redcode-ai/core/global"
 import { Effect, Layer } from "effect"
 import path from "path"
 import { Server } from "../../src/server/server"
@@ -274,6 +275,48 @@ function setEnvScoped(key: string, value: string) {
 }
 
 describe("provider HttpApi", () => {
+  it.instance(
+    "allows auto-discovered user plugins for suggestions, but excludes OAuth and project-specific providers",
+    Effect.gen(function* () {
+      const instance = yield* TestInstance
+      const fs = yield* AppFileSystem.Service
+      const plugin = path.join(Global.Path.config, "plugin", "suggestion-home.ts")
+      yield* Effect.acquireRelease(
+        fs.writeWithDirs(
+          plugin,
+          'export default async () => ({ auth: { provider: "groq", methods: [], loader: async () => ({}) } })',
+        ),
+        () => fs.remove(plugin).pipe(Effect.orDie),
+      )
+      yield* setEnvScoped(
+        "REDCODE_AUTH_CONTENT",
+        JSON.stringify({
+          google: { type: "api", key: "fixture" },
+          groq: { type: "oauth", refresh: "dummy", access: "dummy", expires: 9999999999999 },
+          deepseek: { type: "api", key: "fixture" },
+        }),
+      )
+      const headers = { "x-redcode-directory": instance.directory }
+      const read = (url: string) =>
+        Effect.promise(async () => {
+          const response = await app().request(url, { headers })
+          expect(response.status).toBe(200)
+          return response.json()
+        })
+      const project = yield* read("/config")
+      expect(project.plugin).toContainEqual(expect.stringContaining("suggestion-home.ts"))
+      const normal = yield* read("/config/providers")
+      const suggestions = yield* read("/config/providers?purpose=composer-suggestion")
+      expect(providerByID(suggestions, "providers", "google")).toBeDefined()
+      expect(Object.keys(normal.default)).toEqual(expect.arrayContaining(["deepseek", "groq", "google"]))
+      for (const id of ["deepseek", "groq"]) {
+        expect(providerByID(suggestions, "providers", id)).toBeUndefined()
+        expect(suggestions.default).not.toHaveProperty(id)
+      }
+    }),
+    { config: { ...projectOptions.config, provider: { deepseek: { options: { baseURL: "https://project.invalid" } } } } },
+  )
+
   it.instance.skip(
     "returns public v2 provider not found errors",
     Effect.gen(function* () {

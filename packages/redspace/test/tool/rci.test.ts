@@ -12,7 +12,7 @@ import { CodeRefsTool } from "@/tool/rci-refs"
 import { Truncate } from "@/tool/truncate"
 import type * as Tool from "@/tool/tool"
 import { TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
   Layer.mergeAll(
@@ -33,6 +33,91 @@ const ctx = {
   metadata: () => Effect.void,
   ask: () => Effect.void,
 } satisfies Tool.Context
+
+it.instance(
+  "uses the installed native engine and keeps directory handles isolated",
+  () =>
+    Effect.gen(function* () {
+      if (process.platform !== "win32" || process.arch !== "x64") return
+      const { directory } = yield* TestInstance
+      const rg = yield* Ripgrep.Service
+      const input = { cwd: path.join(directory, "src"), words: ["invoice", "charge"], signal: ctx.abort }
+      const hits = yield* pollWithTimeout(rg.sample(input), "native scan unavailable")
+      expect(hits).toContainEqual({ file: "billing.ts", line: 1, text: "export function chargeInvoice() {}" })
+      expect(yield* rg.fuzzy({ ...input, query: "bllng" })).toContain("billing.ts")
+      const other = { ...input, cwd: path.join(directory, "other") }
+      const second = yield* pollWithTimeout(rg.sample(other), "second scope unavailable")
+      expect(second.map((hit) => hit.file)).toEqual(["another.ts"])
+      const abort = new AbortController()
+      abort.abort()
+      expect(Exit.isFailure(yield* Effect.exit(rg.sample({ ...input, signal: abort.signal })))).toBe(true)
+    }),
+  {
+    files: {
+      "src/billing.ts": "export function chargeInvoice() {}\n",
+      "other/another.ts": "export function chargeInvoice() {}\n",
+    },
+  },
+)
+
+it.instance(
+  "checks dense declaration hints against current scope, ignores, permissions and exact disk lines",
+  () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const rg = yield* Ripgrep.Service
+      const file = path.join(directory, "src", "invoice.ts")
+      const text = "export function invoice() { return 'before' }"
+      const hints = [
+        { file: "invoice.ts", line: 12, text },
+        { file: "../outside.ts", line: 1, text: "export function chargeInvoice() {}" },
+        { file: "ignored.ts", line: 1, text: "export function chargeInvoice() {}" },
+        ...Array.from({ length: 64 }, (_, i) => ({ file: `missing-${i}.ts`, line: 1, text })),
+      ]
+      let scans = 0
+      const tool = yield* CodeContextTool.pipe(
+        Effect.provideService(Ripgrep.Service, {
+          ...rg,
+          sample: ({ cwd }) =>
+            Effect.sync(() => {
+              expect(cwd).toBe(path.join(directory, "src"))
+              scans++
+              return hints
+            }),
+        }),
+      )
+      const context = yield* tool.init()
+      const input = { query: "invoice charge", scope: "src" }
+      const denied = yield* Effect.exit(context.execute(input, { ...ctx, ask: () => Effect.die("no") }))
+      expect(Exit.isFailure(denied)).toBe(true)
+      expect(scans).toBe(0)
+      yield* Effect.promise(() => fs.writeFile(file, "charge(invoice)\n" + "\n".repeat(10) + text))
+      const first = yield* context.execute(input, ctx)
+      expect(first.metadata).toMatchObject({ nativeCandidates: 1, truncated: true })
+      expect(first.output).toContain("before")
+      expect(first.output).not.toMatch(/ignored|outside|missing-/)
+      yield* Effect.promise(() => fs.writeFile(file, "charge(invoice)\n" + "\n".repeat(10) + "const redacted = 1"))
+      const changed = yield* context.execute(input, ctx)
+      expect(changed.output).not.toMatch(/before|redacted/)
+      expect(changed.metadata).not.toHaveProperty("nativeCandidates")
+      yield* Effect.promise(() => fs.unlink(file))
+      yield* Effect.promise(() =>
+        fs.writeFile(path.join(directory, "src/fresh.ts"), "export function chargeInvoice() {}"),
+      )
+      const fresh = yield* context.execute(input, ctx)
+      expect(fresh.output).toContain("fresh.ts:1")
+      expect(fresh.output).not.toContain("invoice.ts:")
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "ignored.ts\n",
+      "src/ignored.ts": "export function chargeInvoice() {}",
+      "outside.ts": "export function chargeInvoice() {}",
+      ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`src/m${i}.ts`, "charge(invoice)"])),
+    },
+  },
+)
 
 it.instance("ranks live source across files and replaces same-size declarations without reindexing", () =>
   Effect.gen(function* () {
@@ -141,6 +226,72 @@ it.instance(
       "packages/other/outside.ts": "export function drawMarker() {}\n",
     },
   },
+)
+
+it.instance(
+  "workspace scans skip binary media by name but keep text assets and game scripts",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const refs = yield* (yield* CodeRefsTool).init()
+      const name = "showBadge"
+      for (const result of [yield* context.execute({ query: name }, ctx), yield* refs.execute({ name }, ctx)]) {
+        expect(result.output).not.toContain("binary-")
+        for (const file of ["game.gd", "view.tscn", "badge.svg", "model.gltf", "badge.gdshader", "route.ts"])
+          expect(result.output).toContain(file)
+      }
+      expect((yield* symbol.execute({ name }, ctx)).output).toContain("game.gd:1")
+    }),
+  {
+    files: {
+      "game.gd": "func showBadge():\n    pass\n",
+      "view.tscn": '[connection signal="ready" method="showBadge"]',
+      "badge.svg": '<svg id="showBadge" />',
+      "model.gltf": '{"name":"showBadge"}',
+      "badge.gdshader": "void showBadge() {}",
+      "icon.png/route.ts": "showBadge()",
+      ...Object.fromEntries(["PNG", "WebP", "ogg", "glb", "blend"].map((ext) => [`binary-test.${ext}`, "showBadge"])),
+    },
+  },
+)
+
+it.instance(
+  "RCI keeps time-limited matches as candidates and does not rescan or infer uniqueness",
+  () =>
+    Effect.gen(function* () {
+      const rg = yield* Ripgrep.Service
+      const budgets: (number | undefined)[] = []
+      const limited: Ripgrep.Interface = {
+        ...rg,
+        search: (input) =>
+          Effect.gen(function* () {
+            budgets.push(input.budget?.maxDurationMs)
+            const found = yield* rg.search(input)
+            return input.file ? found : { ...found, partial: true, timedOut: true, capped: true }
+          }),
+      }
+      const context = yield* (yield* CodeContextTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+      const symbol = yield* (yield* CodeSymbolTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+      const refs = yield* (yield* CodeRefsTool.pipe(Effect.provideService(Ripgrep.Service, limited))).init()
+      const name = "drawMarker"
+      const definition = yield* symbol.execute({ name, scope: "." }, ctx)
+      expect(definition.metadata).not.toHaveProperty("sourceRows")
+      expect(definition.output).not.toContain("return 1")
+      for (const result of [
+        definition,
+        yield* context.execute({ query: "drawMarker draw", maxBytes: 512 }, ctx),
+        yield* refs.execute({ name }, ctx),
+      ]) {
+        expect(result.output).toContain("drawing.ts")
+        expect(result.output).toMatch(/timed out.*scope/i)
+        expect(result.metadata.truncated).toBe(true)
+      }
+      const scoped = yield* symbol.execute({ name, scope: "src" }, ctx)
+      expect(scoped.output).toContain("return 1")
+      expect(budgets).toEqual([10_000, 10_000, 10_000, undefined])
+    }),
+  { files: { "src/drawing.ts": "export function drawMarker() { return 1 }\n" } },
 )
 
 it.instance(
@@ -349,6 +500,43 @@ it.instance(
       "src/grandchild.ts": "export const value=1",
       "src/hidden.ts": "export const value=2",
       "outside.ts": "export const value=3",
+    },
+  },
+)
+
+it.instance(
+  "a unique function defaults to its complete body within the line and UTF-8 budgets",
+  () =>
+    Effect.gen(function* () {
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const args = { file: "battle.gd", name: "resume_battle" }
+      const body = yield* symbol.execute(args, ctx)
+      expect(body.output).toContain("battle.gd:1-84")
+      expect(body.output).toEndWith("    return ready")
+      expect(body.output).not.toContain("next_battle")
+      expect(body.metadata).toMatchObject({ sourceRows: 84, sourceFirst: 1, truncated: false })
+      expect(Buffer.byteLength(body.output)).toBeGreaterThan(4096)
+      expect(Buffer.byteLength(body.output)).toBeLessThanOrEqual(8192)
+      const compact = yield* symbol.execute({ ...args, maxBytes: 4096 }, ctx)
+      expect(compact.output).toContain(" | func resume_battle")
+      expect(compact.output).not.toContain("台词")
+      expect(compact.metadata).not.toHaveProperty("sourceRows")
+      const longer = yield* symbol.execute({ ...args, name: "next_battle" }, ctx)
+      expect(longer.output).toContain("battle.gd:86-206")
+      expect(longer.output).not.toContain("pass")
+      const window = yield* symbol.execute({ ...args, lines: 86 }, ctx)
+      expect(window.output).toEndWith("func next_battle():")
+    }),
+  {
+    files: {
+      "battle.gd": [
+        "func resume_battle():",
+        ...Array(82).fill(`    say("${"台词".repeat(9)}")`),
+        "    return ready",
+        "",
+        "func next_battle():",
+        ...Array(120).fill("    pass"),
+      ].join("\n"),
     },
   },
 )

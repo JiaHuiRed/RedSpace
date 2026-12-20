@@ -1,5 +1,7 @@
+import { Auth } from "@/auth"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
+import { sameSuggestionProvider } from "@/session/composer-suggestion"
 import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
@@ -10,6 +12,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
   Effect.gen(function* () {
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
+    const auth = yield* Auth.Service
 
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       return yield* configSvc.get()
@@ -21,8 +24,18 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       return ctx.payload
     })
 
-    const providers = Effect.fn("ConfigHttpApi.providers")(function* () {
-      const providers = yield* providerSvc.list()
+    const providers = Effect.fn("ConfigHttpApi.providers")(function* (ctx: { query: { purpose?: "composer-suggestion" } }) {
+      let providers = yield* providerSvc.list()
+      if (ctx.query.purpose === "composer-suggestion") {
+        const project = yield* configSvc.get()
+        const global = yield* configSvc.getGlobal()
+        const credentials = yield* auth.all().pipe(Effect.orDie)
+        providers = Object.fromEntries(
+          Object.entries(providers).filter(
+            ([id]) => credentials[id]?.type !== "oauth" && sameSuggestionProvider(id, project, global),
+          ),
+        )
+      }
       return {
         providers: Object.values(providers).map(Provider.toPublicInfo),
         default: Provider.defaultModelIDs(providers),

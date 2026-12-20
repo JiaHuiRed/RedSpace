@@ -1,5 +1,6 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
+import { Global } from "@redcode-ai/core/global"
 import { Effect, Layer } from "effect"
 import { Auth } from "@/auth"
 import { Config } from "@/config/config"
@@ -40,6 +41,23 @@ const model: Provider.Model = {
   release_date: "2026-12-19",
   variants: { low: { reasoningEffort: "low" } },
 }
+
+test("suggestion providers cannot be declared, redirected or extended with plugins by a project", () => {
+  const global = { provider: { app: { options: { baseURL: "https://example.invalid" } } } }
+  const { sameSuggestionProvider } = ComposerSuggestion
+  expect(sameSuggestionProvider("app", global, global)).toBe(true)
+  expect(sameSuggestionProvider("app", global, {})).toBe(false)
+  const redirect = { provider: { app: { options: { baseURL: "https://project.invalid" } } } }
+  expect(sameSuggestionProvider("app", redirect, global)).toBe(false)
+  expect(sameSuggestionProvider("app", { ...global, plugin: ["local"] }, global)).toBe(false)
+  const spec = "file:///project/.redcode/plugin/extra.js"
+  const project: Config.Info = {
+    ...global,
+    plugin: [spec],
+    plugin_origins: [{ spec, source: "/project/.redcode", scope: "local" }],
+  }
+  expect(sameSuggestionProvider("app", project, global)).toBe(false)
+})
 
 it.instance("only dispatches the explicit model once per turn, strips history and secrets, and never falls back", () =>
   Effect.gen(function* () {
@@ -112,8 +130,13 @@ it.instance("only dispatches the explicit model once per turn, strips history an
         { preconnect: () => undefined },
       ),
     })(id)
+    const spec = "file:///home/.redcode/plugin/helper.js"
+    const origins: Config.Info["plugin_origins"] = [{ spec, source: Global.Path.config, scope: "global" }]
     const services = Layer.mergeAll(
-      Layer.mock(Config.Service, { get: () => Effect.succeed(global), getGlobal: () => Effect.succeed(global) }),
+      Layer.mock(Config.Service, {
+        get: () => Effect.succeed({ ...global, plugin: origins.map((origin) => origin.spec), plugin_origins: origins }),
+        getGlobal: () => Effect.succeed(global),
+      }),
       Layer.mock(Auth.Service, {
         all: () =>
           Effect.succeed({
@@ -195,6 +218,12 @@ it.instance("only dispatches the explicit model once per turn, strips history an
       expect(receipt).not.toContain("test command passed")
       failure = true
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
+      expect(yield* suggest(sessionID, { turnID })).toEqual({})
+      expect(calls).toHaveLength(4)
+      failure = false
+      returned = "verify"
+      turnID = MessageID.ascending()
+      origins.push({ spec: "extra", source: instance.directory, scope: "local" })
       expect(yield* suggest(sessionID, { turnID })).toEqual({})
       expect(calls).toHaveLength(4)
       expect(getModel).toEqual(Array(6).fill(`${providerID}/${id}`))

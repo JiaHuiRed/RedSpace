@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "version": "1.2.3",
+  "version": "1.3.1",
   "name": "redcode",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,10 @@
     "./*": "./src/*.ts"
   },
   "imports": {
+    "#fff": {
+      "bun": "@ff-labs/fff-bun",
+      "default": "./src/file/fff.node.ts"
+    },
     "#db": {
       "bun": "./src/storage/db.bun.ts",
       "node": "./src/storage/db.node.ts",
@@ -100,6 +104,8 @@
     "@clack/prompts": "1.0.0-alpha.1",
     "@effect/opentelemetry": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@ff-labs/fff-bun": "0.12.1",
+    "@ff-labs/fff-node": "0.12.1",
     "@lydell/node-pty": "catalog:",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/graphql": "9.0.2",

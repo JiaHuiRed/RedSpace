@@ -105,7 +105,7 @@ import { LLMEvent } from "@redcode-ai/llm"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
-import { withoutMessageReferences } from "./native-context"
+import { isCompactionContinuation, withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
 import * as ContextCompaction from "./context-compaction"
 import { usable as usableContext } from "./overflow"
@@ -1616,9 +1616,9 @@ export const layer = Layer.effect(
       let salvageRecoveries = 0
       // 260729 Red soft 档提示每个会话只发一次，别每轮刷屏
       let softContextNoticed = false
-      // 261010 Red native 自动压缩每次运行只自动尝试一次：commit 失败（如预算配错、
-      // 窗口太小）是结构性失败，重试只会反复创建失败的压缩任务；成功后重置允许再压。
-      let nativeAutoAttempted = false
+      // 压缩任务在两次模型请求之间提交。按账本版本去重，不能只在请求前后比较版本：
+      // 那样会漏掉自己的提交，把整条长任务锁在第一次尝试上。
+      let nativeAttemptRevision: string | undefined
       // 260729 Red 本轮起点的用户消息 + 已提醒过的消息 id。用来区分「开启本轮的那条」
       // 和「回合中途新到的」—— 只有后者才该提醒，且只提醒一次（详见下方注入处的注释）。
       // 260814 Red 起点改存消息本体：ID 48 位编码 795 天回绕后字典序失真（见 MessageV2.compareTime），
@@ -1684,6 +1684,7 @@ export const layer = Layer.effect(
         if (!recovery) yield* sessions.promotePendingSteer(sessionID)
         const nativeSpec = NativeCompaction.resolve(nativeConfig.compaction?.native)
         const nativeRevision = nativeSpec.enabled ? NativeRuntime.revision(sessionID) : undefined
+        const nativeAutoAttempted = nativeAttemptRevision === nativeRevision
         // 261105 Red 同一 step 读一次活跃块快照，history/project 共用：此前两者各
         // list 一次，revision 还会为拿 id 把整份摘要解码一遍。
         const nativeBlocks = nativeSpec.enabled ? ContextCompaction.list(sessionID) : undefined
@@ -2531,10 +2532,10 @@ export const layer = Layer.effect(
             system.push(
               [
                 "Workspace search:",
-                visible.code_symbol && "Known definition → code_symbol (lines for an exact excerpt, 0 for signature), file for outline.",
-                visible.code_context && "Unknown entry → code_context with likely source terms (translate if needed).",
+                visible.code_symbol && "Known symbol → code_symbol first, not grep + read. Add file if known; omit lines for body, 0 for signature. File alone=outline.",
+                visible.code_context && "Unknown entry → code_context with source terms (translate if needed).",
                 visible.code_refs && "Usage → code_refs. Verify text candidates.",
-                "Prefer live source tools including for GDScript over shell search. Use read for missing lines or before editing, fff/grep for literals, IndexGraph for UI traces. Partial results cannot prove absence.",
+                "Use scope for directories. Prefer these over shell search, including GDScript. For known paths without a symbol, read directly. Read missing lines or before editing. Literals: fff/grep. UI: IndexGraph. Partial results cannot prove absence.",
               ].filter(Boolean).join(" "),
             )
           }
@@ -2769,7 +2770,12 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           recordContext(outgoing)
           // 261010 Red 上次自动压缩失败（最后一条 summary assistant 带 error）时不再自动触发：
           // 失败通常是结构性原因（预算配错、窗口太小），重试只会反复堆失败任务；交还用户处置。
-          if (nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed && nativeConfig.compaction?.auto !== false) {
+          // 刚提交后没有新实报，固定前缀或受保护输入的粗估仍可能越线。纯续跑先取一次
+          // 新窗口实报，避免模型还没执行就再次预检；新到的用户输入仍走预检。
+          const resumingCheckpoint = lastAssistant?.summary && !userReminderText &&
+            visibleMsgs.some((message) => message.info.id === lastUser.id && isCompactionContinuation(message))
+          if (nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed && !resumingCheckpoint &&
+            nativeConfig.compaction?.auto !== false) {
             const budget = NativeCompaction.resolve(
               nativeConfig.compaction?.native,
               usableContext({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }),
@@ -2813,7 +2819,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                   Token.estimate(JSON.stringify(sortedTools))
             if (plannedTokens >= budget.triggerTokens) {
               // 261010 Red 在请求发出前处理新增输入/换小窗口，不等 provider 报溢出。
-              nativeAutoAttempted = true
+              nativeAttemptRevision = nativeRevision
               handle.message.finish = "context-preflight"
               handle.message.time.completed = Date.now()
               yield* sessions.updateMessage(handle.message)
@@ -3042,10 +3048,11 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }
           }
 
-          const nativeChanged = nativeSpec.enabled && NativeRuntime.revision(sessionID) !== nativeRevision
-          if (nativeChanged) nativeAutoAttempted = false
-          if (result === "compact" && nativeSpec.enabled && !nativeChanged && !nativeAutoAttempted && !nativeFailed) {
-            nativeAutoAttempted = true
+          if (
+            result === "compact" && nativeSpec.enabled && !nativeAutoAttempted && !nativeFailed &&
+            NativeRuntime.revision(sessionID) === nativeRevision
+          ) {
+            nativeAttemptRevision = nativeRevision
             yield* compaction.create({
               sessionID,
               agent: stepSettings.user.agent,

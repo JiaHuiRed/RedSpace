@@ -1373,6 +1373,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["composer-suggestion"]
+            },
+            "required": false
           }
         ],
         "responses": {

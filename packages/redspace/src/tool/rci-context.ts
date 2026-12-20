@@ -196,7 +196,7 @@ function nameBonus(id: string, matched: string[]) {
   return Math.min(8, matched.filter((word) => id.includes(word)).length * 3)
 }
 
-export function rank(words: string[], hits: Hit[]): Hit[] {
+export function rank(words: string[], hits: Hit[], dense = false): Hit[] {
   const query = [...new Set(words.filter(Boolean).map((word) => word.toLowerCase()))]
   const callers = query.map((word) => ({
     pattern: new RegExp(`(?:^|[^\\p{L}\\p{N}_$])${escapeTerm(word)}\\s*(?:\\?\\.\\s*)?\\(`, "u"),
@@ -227,6 +227,13 @@ export function rank(words: string[], hits: Hit[]): Hit[] {
     if (!wantsTests && identifiers.size) {
       const stem = file.split(/[\\/]/).at(-1)!.split(".")[0].toLowerCase().replaceAll(/[_-]/g, "")
       if (stem.length >= 3 && stems.has(stem)) bonus += 12
+    }
+    // Pair matching loses the neighborhood evidence of a full line scan.
+    // Give the owning module a chance against callers that mention the same pair.
+    if (dense && !wantsTests && !identifiers.size) {
+      const stem = file.split(/[\\/]/).at(-1)!.split(".")[0].toLowerCase()
+      if (pathWords.some((word) => word.length >= 4 && stem.startsWith(word) && stem.length - word.length <= 3))
+        bonus += 14
     }
     return { path, bonus, rows: new Map<number, string[]>() }
   }

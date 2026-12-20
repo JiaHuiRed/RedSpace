@@ -268,6 +268,49 @@ describe("native context boundary", () => {
   // 首条消息——每次压缩不再从头重写历史（摘要冷输入与压后缓存全灭的结构性根源）。
   // 决策：docs/notes/implemented/architecture/2026-10-22-anchored-window-compaction.md
   describe("windowed selection", () => {
+    const resume: MessageV2.WithParts = {
+      ...message,
+      info: { ...message.info, id: MessageID.make("msg_resume") },
+      parts: [{
+        id: PartID.ascending(), sessionID, messageID: MessageID.make("msg_resume"),
+        type: "text", synthetic: true, metadata: { compaction_continue: true }, text: "continue",
+      }],
+    }
+    const step = (id: string) => ({ ...assistant, info: { ...assistant.info, id: MessageID.make(id) } })
+
+    test("advances past an archive and a protected request, retaining the last two steps across synthetic inputs", () => {
+      const first = step("msg_first")
+      const second = step("msg_second")
+      const history = [message, latest, first, second, step("msg_recent"), resume, step("msg_last")]
+      const plan = planAutomatic(history, 40000, 16000, () => 10000, undefined, 653537, 1)
+      expect(plan.segment).toEqual([first, second])
+      expect(plan.released).toBeLessThan(plan.required)
+    })
+
+    test.each([false, true])("does not summarize only a previous window or its continuation (merge=%s)", (merge) => {
+      for (const history of [[message, latest], [message, latest, resume, assistant, step("msg_last")]]) {
+        expect(() => planAutomatic(history, 40000, 16000, () => 50000, undefined, 0, 1, merge))
+          .toThrow("No compressible closed history")
+      }
+    })
+
+    test("even when an old block already meets the merge budget, include new history", () => {
+      const history = [message, assistant, latest]
+      const plan = planAutomatic(history, 40000, 16000, (m) => m === message ? 50000 : 5000, undefined, 0, 1, true)
+      expect(plan.segment).toEqual([message, assistant])
+    })
+
+    test("compares both sides of the current request without crossing a pending delivery", () => {
+      const pending = {
+        ...message,
+        info: { ...message.info, role: "user", delivery: "pending_steer" } as MessageV2.User,
+      }
+      const after = [step("msg_after1"), step("msg_after2")]
+      const history = [message, latest, assistant, pending, ...after, step("msg_recent"), step("msg_last")]
+      const plan = planAutomatic(history, 40000, 16000, (m) => m.info.role === "assistant" ? 20000 : 1000)
+      expect(plan.segment).toEqual(after)
+    })
+
     const second: MessageV2.WithParts = {
       ...message, info: { ...message.info, id: MessageID.make("msg_second"), time: { created: 2 } },
     }

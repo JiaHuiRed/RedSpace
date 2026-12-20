@@ -101,7 +101,22 @@ export const Typescript: Info = {
   async spawn(root, ctx) {
     const tsserver = Module.resolve("typescript/lib/tsserver.js", ctx.directory)
     log.info("typescript server", { tsserver })
-    if (!tsserver) return
+    if (!tsserver) {
+      // TypeScript 7 replaced tsserver.js with a platform package that speaks LSP directly.
+      const pkg = Module.resolve("typescript/package.json", ctx.directory)
+      if (!pkg) return
+      const platform = `@typescript/typescript-${process.platform}-${process.arch}`
+      const native = Module.resolve(`${platform}/package.json`, path.dirname(pkg))
+      if (!native) return
+      const bin = path.join(path.dirname(native), "lib", process.platform === "win32" ? "tsc.exe" : "tsc")
+      if (!(await pathExists(bin))) return
+      return {
+        process: spawn(bin, ["--lsp", "--stdio"], {
+          cwd: root,
+          env: { ...process.env, GOMEMLIMIT: process.env.GOMEMLIMIT ?? "2GiB" },
+        }),
+      }
+    }
     const bin = await Npm.which("typescript-language-server")
     if (!bin) return
     const proc = spawn(bin, ["--stdio"], {

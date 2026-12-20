@@ -2238,8 +2238,12 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
       expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(512)
       expect(guide).not.toContain("jcodemunch")
-      expect(guide).toContain("lines for an exact excerpt")
+      expect(guide).toContain("Known symbol → code_symbol first, not grep + read")
+      expect(guide).toContain("Add file if known; omit lines for body")
+      expect(toolDescription(body, "code_symbol")).toContain("Omit lines for a unique function body")
       expect(guide).toContain("source terms (translate if needed)")
+      expect(guide).toContain("known paths without a symbol, read directly")
+      expect(guide).toContain("Literals: fff/grep")
       expect(guide).toContain("missing lines or before editing")
       for (const id of ids) {
         expect(toolDescription(body, id)).toBeTruthy()
@@ -2837,6 +2841,91 @@ for (const cancelled of [false, true]) {
     }),
   )
 }
+
+for (const manual of [false, true]) {
+  it.instance(`native compaction advances twice in a single tool turn (auto then ${manual ? "manual" : "auto"})`, () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({
+        ...providerCfg(url),
+        compaction: {
+          native: {
+            enabled: true,
+            trigger_tokens: 50000,
+            target_tokens: 12000,
+            reminder_tokens: 40000,
+            summary_max_tokens: 1000,
+            // 手动分支让预算请求合并，但当前用户请求隔开了旧块和本轮工具步骤。
+            active_max_tokens: manual ? 20000 : 80000,
+          },
+        },
+      }))
+      const { sessions, prompt, chat } = yield* boot({ title: "Recurrent native compaction in a single run" })
+      yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+      const history = yield* seed(chat.id, { finish: "stop" })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), sessionID: chat.id, messageID: history.assistant.id, type: "text",
+        text: "BEFORE_CURRENT_REQUEST ".repeat(600),
+      })
+      const held = defer<void>()
+      for (let i = 0; i < 5; i++) {
+        const file = path.join(dir, `step-${i}.txt`)
+        yield* writeText(file, `TOOL_EVIDENCE_${i} `.repeat(350))
+        const input = i === 0 || (i === 4 && !manual) ? 52000 : 5000
+        const response = reply().tool("read", { filePath: file }).usage({ input, output: 10 })
+        if (i === 4 && manual) response.wait(held.promise)
+        yield* llm.push(response.item())
+        if (i === 0) yield* llm.text("First window summarized.")
+      }
+      yield* llm.text("Second window summarized.")
+      yield* llm.text("Finished after two compactions.", { usage: { input: 5000, output: 10 } })
+      const run = yield* prompt.prompt({
+        sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "KEEP_CURRENT_REQUIREMENT" }],
+      }).pipe(Effect.forkChild)
+      if (manual) {
+        yield* awaitWithTimeout(llm.wait(6), "last tool step did not start", "10 seconds")
+        yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: false, background: true })
+        held.resolve()
+      }
+      const result = yield* Fiber.join(run)
+      const requests = (yield* llm.inputs).map((input) => JSON.stringify(input))
+      const summaries = requests.filter((input) => input.includes("Summarize the supplied"))
+      expect(summaries).toHaveLength(2)
+      expect(summaries[1]).toContain("First window summarized.")
+      expect(summaries[1]).toContain("TOOL_EVIDENCE_0")
+      expect(summaries[1]).not.toMatch(/TOOL_EVIDENCE_[34]|KEEP_CURRENT_REQUIREMENT|BEFORE_CURRENT_REQUEST/)
+      expect(requests.at(-1)).toContain("KEEP_CURRENT_REQUIREMENT")
+      expect(requests.at(-1)).toContain("TOOL_EVIDENCE_4")
+      expect(requests.at(-1)).not.toContain("TOOL_EVIDENCE_0")
+      expect(ContextCompaction.list(chat.id)).toHaveLength(2)
+      expect(result.parts.some((part) => part.type === "text" && part.text === "Finished after two compactions.")).toBe(true)
+      expect(yield* llm.calls).toBe(8)
+    }),
+  )
+}
+
+it.instance("native preflight does not immediately compact its own continuation on a high cold estimate", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      compaction: { native: { enabled: true, trigger_tokens: 20000, target_tokens: 5000, reminder_tokens: 12000 } },
+    }))
+    const { sessions, prompt, chat } = yield* boot({ title: "Preflight after a native checkpoint" })
+    const history = yield* seed(chat.id, { finish: "stop" })
+    yield* sessions.updatePart({
+      id: PartID.ascending(), sessionID: chat.id, messageID: history.assistant.id, type: "text",
+      text: "Completed historical work. ".repeat(400),
+    })
+    yield* llm.text("First checkpoint.")
+    yield* llm.text("Answered the original request.", { usage: { input: 5000, output: 5 } })
+    const result = yield* prompt.prompt({
+      sessionID: chat.id, agent: "build", model: ref,
+      parts: [{ type: "text", text: "NEW_PROTECTED_INPUT ".repeat(5000) }],
+    })
+    expect(result.parts.some((part) => part.type === "text" && part.text === "Answered the original request.")).toBe(true)
+    expect(yield* llm.calls).toBe(2)
+    expect(ContextCompaction.list(chat.id)).toHaveLength(1)
+  }),
+)
 
 it.instance("native preflight does not replace the last sent request with unsent stabilized messages", () =>
   Effect.gen(function* () {

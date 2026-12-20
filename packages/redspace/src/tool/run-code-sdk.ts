@@ -110,7 +110,8 @@ function callable(id: string, tool: VisibleTool): string {
  * KV cache 从 SDK 段起全废。
  */
 export function declaration(tools: readonly VisibleTool[], allowLookup = false): { text: string; compact: boolean } {
-  const sorted = [...tools].toSorted((a, b) => a.id.localeCompare(b.id))
+  // 按 UTF-16 码元排序，避免系统语言改变超预算时能列出的工具。
+  const sorted = tools.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const prefix = [
     "```ts",
     "// Program-only SDK bindings. These names are not directly callable tools.",

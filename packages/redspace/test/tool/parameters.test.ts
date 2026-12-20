@@ -57,6 +57,16 @@ describe("tool parameters", () => {
     })
   })
 
+  test("bounds search page sizes, context, cursor and output modes", () => {
+    for (const schema of [Grep, Glob]) {
+      for (const maxResults of [0, 1.5, 101]) expect(accepts(schema, { pattern: "a", maxResults })).toBe(false)
+    }
+    for (const context of [-1, 0.5, 101]) expect(accepts(Grep, { pattern: "a", context })).toBe(false)
+    expect(accepts(Grep, { pattern: "a", context: 100, maxResults: 100 })).toBe(true)
+    expect(accepts(Grep, { pattern: "a", cursor: "x".repeat(200) })).toBe(false)
+    expect(accepts(Grep, { pattern: "a", output_mode: "wrong" })).toBe(false)
+  })
+
   test("image requires a bounded prompt", () => {
     expect(accepts(Image, { prompt: "" })).toBe(false)
     expect(accepts(Image, { prompt: "x".repeat(8193) })).toBe(false)

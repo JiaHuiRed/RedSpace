@@ -13,7 +13,7 @@ import { Agent } from "../../src/agent/agent"
 import { Ripgrep } from "../../src/file/ripgrep"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { git, githubBase } from "../fixture/git-reference"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { Reference } from "@/reference/reference"
 import { RepositoryCache } from "@/reference/repository-cache"
 import { Permission } from "../../src/permission"
@@ -59,6 +59,236 @@ const root = path.join(__dirname, "../..")
 const full = (p: string) => (process.platform === "win32" ? Filesystem.normalizePath(p) : p)
 
 describe("tool.grep", () => {
+  it.instance(
+    "uses native single-literal declarations inside the requested directory only",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform !== "win32" || process.arch !== "x64") return
+        const { directory } = yield* TestInstance
+        const rg = yield* Ripgrep.Service
+        const input = { cwd: path.join(directory, "src"), words: ["lookupItem"], literal: true, signal: ctx.abort }
+        const hints = yield* pollWithTimeout(rg.sample(input), "native scan unavailable")
+        expect(hints.map((hit) => hit.line)).toEqual([3])
+        const grep = yield* (yield* GrepTool).init()
+        const args = { pattern: "lookupItem", path: "src", literal: true, maxResults: 1 }
+        const found = yield* grep.execute(args, ctx)
+        expect(found.metadata.matches).toBe(2)
+        expect(found.output).toContain("Line 3: export function lookupItem()")
+        const rest = yield* grep.execute({ ...args, cursor: found.metadata.nextCursor }, ctx)
+        expect(rest.output).toContain("Line 1: lookupItem()")
+        expect(rest.metadata.nextCursor).toBeUndefined()
+      }),
+    {
+      files: {
+        "src/index.ts": "lookupItem()\nexport function LookupItem() {}\nexport function lookupItem() {}\n",
+        "other.ts": "export function lookupItem() {}\n",
+      },
+    },
+  )
+
+  it.instance("requires external authorization before searching through a workspace alias", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const outside = yield* tmpdirScoped()
+      const alias = path.join(directory, "alias")
+      yield* Effect.promise(() => fs.writeFile(path.join(outside, "mod.ts"), "before\nhit\n"))
+      yield* Effect.promise(() => fs.symlink(outside, alias, process.platform === "win32" ? "junction" : "dir"))
+      const rg = yield* Ripgrep.Service
+      const info = yield* GrepTool.pipe(Effect.provideService(Ripgrep.Service, {
+        ...rg,
+        search: () => Effect.die(new Error("unexpected disk scan")),
+        sample: () => Effect.die(new Error("unexpected index query")),
+      }))
+      const grep = yield* info.init()
+      const denied = yield* grep.execute({ pattern: "hit", literal: true, path: alias, context: 1 }, {
+        ...ctx,
+        ask: (req) => req.permission === "external_directory" ? Effect.die(new Error("external denied")) : Effect.void,
+      }).pipe(Effect.exit)
+      expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("external denied")
+    }),
+  )
+
+  it.instance(
+    "merges overlapping context, keeps hits distinct and asks to read only the displayed files",
+    () =>
+      Effect.gen(function* () {
+        const grep = yield* (yield* GrepTool).init()
+        const asked: Array<[string, readonly string[]]> = []
+        const result = yield* grep.execute(
+          { pattern: "a.b", or: ["c+d"], include: "*.ts", exclude: "**/test/**", context: 1 },
+          {
+            ...ctx,
+            ask: (req) => Effect.sync(() => { asked.push([req.permission, req.patterns]) }),
+          },
+        )
+        expect(asked).toEqual([["grep", ["a.b", "c+d"]], ["read", ["mod.ts"]]])
+        expect(result.metadata.matches).toBe(2)
+        expect(result.output).toContain("1| before\n  Line 2: a.b\n  3| 中文 😀\n  Line 4: c+d\n  5| after")
+        expect(result.output.match(/中文/g)).toHaveLength(1)
+        expect(result.output).not.toMatch(/unrelated|excluded|\.md/)
+        const denied = yield* grep.execute({ pattern: "before", context: 1 }, {
+          ...ctx,
+          ask: (req) => req.permission === "read" ? Effect.die(new Error("read denied")) : Effect.void,
+        }).pipe(Effect.exit)
+        expect(Exit.isFailure(denied) && Cause.pretty(denied.cause)).toContain("read denied")
+      }),
+    { files: { "mod.ts": "before\r\na.b\r\n中文 😀\r\nc+d\r\nafter\r\nunrelated", "test/t.ts": "excluded a.b", "note.md": "c+d" } },
+  )
+
+  it.instance(
+    "pages distinct files after counting matching lines, not occurrences or the current page",
+    () =>
+      Effect.gen(function* () {
+        const grep = yield* (yield* GrepTool).init()
+        const input = { pattern: "hit", output_mode: "count", maxResults: 1 } as const
+        const first = yield* grep.execute(input, ctx)
+        expect(first.metadata.matches).toBe(3)
+        expect(first.metadata.nextCursor).toBeString()
+        expect(first.output).toContain(`nextCursor: ${first.metadata.nextCursor}`)
+        const second = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor }, ctx)
+        expect(second.metadata.nextCursor).toBeUndefined()
+        const pages = first.output + "\n" + second.output
+        expect(pages.match(/a\.ts: 2$/gm)).toHaveLength(1)
+        expect(pages.match(/b\.ts: 1$/gm)).toHaveLength(1)
+        const files = yield* grep.execute({ pattern: "hit", output_mode: "files_with_matches" }, ctx)
+        expect(files.output.match(/\.ts$/gm)).toHaveLength(2)
+        expect(files.output).not.toMatch(/Line |first hit|second hit/)
+        const changed = yield* grep.execute({ ...input, pattern: "first", cursor: first.metadata.nextCursor }, ctx).pipe(Effect.exit)
+        expect(Exit.isFailure(changed) && Cause.pretty(changed.cause)).toContain("cursor")
+      }),
+    { files: { "a.ts": "first hit hit\nsecond hit\n", "b.ts": "first hit\n" } },
+  )
+
+  it.instance(
+    "keeps page order when FFF warms, and rejects cursors after edits or filter changes",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const rg = yield* Ripgrep.Service
+        let ready = false
+        const info = yield* GrepTool.pipe(Effect.provideService(Ripgrep.Service, {
+          ...rg,
+          sample: (args) => Effect.sync(() => {
+            expect(args.cwd).toBe(path.join(directory, "src"))
+            expect(args.words).toEqual(["a.b"])
+            if (ready) return [{ file: "a.ts", line: 4, text: "const n = a.b" }]
+          }),
+        }))
+        const grep = yield* info.init()
+        const input = { pattern: "a.b", literal: true, path: "src", maxResults: 1 }
+        const first = yield* grep.execute(input, ctx)
+        expect(first.metadata.matches).toBe(3)
+        expect(first.output).toContain("Line 1: a.b")
+        ready = true
+        const second = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor, maxResults: 2 }, ctx)
+        expect(second.output).toContain("Line 3: a.b")
+        expect(second.output).toContain("Line 4: const n = a.b")
+        expect(second.metadata.nextCursor).toBeUndefined()
+        const warm = yield* grep.execute(input, ctx)
+        expect(warm.output).toContain("Line 4: const n = a.b")
+        const changed = yield* grep.execute({ ...input, include: "*.ts", cursor: warm.metadata.nextCursor }, ctx).pipe(Effect.exit)
+        expect(Exit.isFailure(changed) && Cause.pretty(changed.cause)).toContain("cursor")
+        yield* Effect.promise(() => fs.writeFile(path.join(directory, "src/a.ts"), "nothing\n"))
+        const stale = yield* grep.execute({ ...input, cursor: warm.metadata.nextCursor }, ctx).pipe(Effect.exit)
+        expect(Exit.isFailure(stale) && Cause.pretty(stale.cause)).toContain("cursor")
+      }),
+    { files: { "src/a.ts": "a.b\naxb\na.b\nconst n = a.b\n", "outside.ts": "a.b\n" } },
+  )
+
+  it.instance("fits UTF-8 pages, keeping late matches visible and advancing by displayed hits", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const file = path.join(directory, "long.txt")
+      yield* Effect.promise(() => fs.writeFile(file, `${"中文😀".repeat(800)}needle\n`.repeat(18)))
+      const grep = yield* (yield* GrepTool).init()
+      const input = { pattern: "needle", path: file, context: 2 }
+      const first = yield* grep.execute(input, ctx)
+      const shown = first.output.match(/Line \d+:/g)?.length ?? 0
+      expect(shown).toBeGreaterThan(0)
+      expect(first.output.match(/Line \d+: .*needle/g)).toHaveLength(shown)
+      expect(first.output).not.toContain("�")
+      expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(32 * 1024)
+      expect(first.metadata.nextCursor).toBeString()
+      const next = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor }, ctx)
+      expect(next.output).toContain(`Line ${shown + 1}:`)
+    }),
+  )
+
+  it.instance(
+    "includes adjacent matches as context across pages without charging them as displayed hits",
+    () =>
+      Effect.gen(function* () {
+        const grep = yield* (yield* GrepTool).init()
+        const input = { pattern: "hit", maxResults: 1, context: 1 }
+        const first = yield* grep.execute(input, ctx)
+        expect(first.output).toContain("Line 1: hit one\n  2| hit two")
+        const next = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor }, ctx)
+        expect(next.output).toContain("1| hit one\n  Line 2: hit two")
+        expect(next.metadata.nextCursor).toBeUndefined()
+      }),
+    { files: { "hits.ts": "hit one\nhit two\n" } },
+  )
+
+  it.instance("keeps capped counts visibly partial and pages the same bounded scan", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* TestInstance
+      const fs = yield* AppFileSystem.Service
+      for (const file of ["z.txt", "b.txt", "a.txt"]) {
+        yield* fs.writeWithDirs(path.join(directory, file), "hit\n".repeat(2501))
+      }
+      const grep = yield* (yield* GrepTool).init()
+      const input = { pattern: "hit", output_mode: "count", maxResults: 1 } as const
+      const first = yield* grep.execute(input, ctx)
+      expect(first.metadata).toMatchObject({ matches: 5000, capped: true, truncated: true })
+      expect(first.metadata.nextCursor).toBeString()
+      const next = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor }, ctx)
+      const pages = first.output + "\n" + next.output
+      expect(pages).toContain("a.txt: 2501+")
+      expect(pages).toContain("b.txt: 2499+")
+      expect(pages).not.toContain("z.txt")
+      expect(next.metadata.nextCursor).toBeUndefined()
+      expect(next.metadata.truncated).toBe(true)
+      expect(next.output).toContain("lower bounds")
+    }),
+  )
+
+  it.instance(
+    "searches literal alternatives once and only promotes declarations still present on disk",
+    () =>
+      Effect.gen(function* () {
+        const rg = yield* Ripgrep.Service
+        const tool = yield* GrepTool.pipe(
+          Effect.provideService(Ripgrep.Service, {
+            ...rg,
+            sample: () =>
+              Effect.succeed([
+                { file: "mod.ts", line: 4, text: "const total = a.b + 2" },
+                { file: "mod.ts", line: 1, text: "stale" },
+                { file: "ignored.md", line: 1, text: "c+d" },
+              ]),
+          }),
+        )
+        const grep = yield* tool.init()
+        const asked: (readonly string[])[] = []
+        const found = yield* grep.execute(
+          { pattern: "a.b", or: ["c+d", "a.b"], include: "*.ts" },
+          {
+            ...ctx,
+            ask: (req) =>
+              Effect.sync(() => {
+                asked.push(req.patterns)
+              }),
+          },
+        )
+        expect(asked).toEqual([["a.b", "c+d"]])
+        expect(found.metadata.matches).toBe(2)
+        expect(found.output).toContain("Line 1: c+d")
+        expect(found.output.indexOf("Line 4:")).toBeLessThan(found.output.indexOf("Line 1:"))
+        expect(found.output).not.toMatch(/ignored|stale|axb|ccccd/)
+      }),
+    { files: { "mod.ts": "c+d\naxb\nccccd\nconst total = a.b + 2\n", "ignored.md": "c+d" } },
+  )
+
   it.instance("reports oversized JSON records and keeps subsequent matches", () =>
     Effect.gen(function* () {
       const { directory } = yield* TestInstance
