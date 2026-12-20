@@ -36,19 +36,6 @@ export function suggestionEffort(variant?: Record<string, unknown>) {
   return Object.fromEntries(fields)
 }
 
-type SuggestionConfig = {
-  provider?: Record<string, unknown>
-  plugin?: readonly unknown[]
-}
-
-// Project overrides may disable suggestions, but cannot redirect a global model.
-export function sameSuggestionProvider(id: string, project: SuggestionConfig, global: SuggestionConfig) {
-  return (
-    JSON.stringify(project.provider?.[id]) === JSON.stringify(global.provider?.[id]) &&
-    JSON.stringify(project.plugin ?? []) === JSON.stringify(global.plugin ?? [])
-  )
-}
-
 export function deferSuggestion(text: string) {
   return /先让我看|看完再说|先别(?:做|动|改)|不要继续|只(?:做)?(?:审查|审计|复审)|(?:不要|别)(?:改代码|跑测试)|\b(?:hold off|wait for my|(?:do not|don't) (?:run tests?|edit|modify)|(?:only review|review only))\b/i.test(text)
 }

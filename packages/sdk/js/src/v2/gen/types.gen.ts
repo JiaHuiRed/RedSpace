@@ -6223,6 +6223,7 @@ export type ConfigProvidersData = {
   query?: {
     directory?: string
     workspace?: string
+    purpose?: "composer-suggestion"
   }
   url: "/config/providers"
 }

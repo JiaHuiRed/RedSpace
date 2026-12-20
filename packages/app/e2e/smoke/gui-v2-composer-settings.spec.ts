@@ -34,6 +34,7 @@ test("composer settings only enable billing after explicit save and restore the 
     },
   )
   await page.route(endpoint("/config/providers"), (route) => {
+    if (new URL(route.request().url()).searchParams.get("purpose") !== "composer-suggestion") return route.fallback()
     const sample = fixture.provider.all[0]!.models["claude-opus-4-6"]!
     const hy4 = {
       ...sample,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { deferSuggestion, sameSuggestionProvider } from "@redcode-ai/core/composer-suggestion-policy"
+import { deferSuggestion } from "@redcode-ai/core/composer-suggestion-policy"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { readModelCatalog } from "./model-catalog"
 import { createComposerNextStep, failureSuggestion, setSuggestionMode, suggestionMode, type Intent, type Turn } from "./composer-next-step"
@@ -72,17 +72,13 @@ test("unavailable preferences cannot re-enable suggestions", async () => {
   expect(await suggestionMode(client)).toBe("off")
 })
 
-test("project-specific routes and explicit pause requests cannot trigger optional suggestions", () => {
-  const global = { provider: { app: { options: { baseURL: "https://example.invalid" } } } }
-  expect(sameSuggestionProvider("app", global, global)).toBe(true)
-  expect(sameSuggestionProvider("app", global, {})).toBe(false)
-  expect(sameSuggestionProvider("app", { ...global, plugin: ["local"] }, global)).toBe(false)
+test("explicit pause requests cannot trigger optional suggestions", () => {
   expect(deferSuggestion("只做审查，不要改代码，也别跑测试")).toBe(true)
   expect(deferSuggestion("Please only review. Do not run tests.")).toBe(true)
   expect(deferSuggestion("修复并验证")).toBe(false)
 })
 
-test("the suggestion picker excludes project routes without hiding normal project models", async () => {
+test("only the suggestion picker requests the server's restricted provider catalog", async () => {
   const provider = (id: string) => ({
     id,
     name: id,
@@ -97,14 +93,15 @@ test("the suggestion picker excludes project routes without hiding normal projec
       },
     },
   })
-  const shared = { options: { baseURL: "https://shared.invalid" } }
-  const local = { options: { baseURL: "https://project.invalid" } }
   const client = {
     config: {
-      providers: async () => ({ data: { providers: ["shared", "project", "redirect"].map(provider), default: {} } }),
-      get: async () => ({ data: { provider: { shared, project: local, redirect: local } } }),
+      providers: async ({ purpose }: { purpose?: string }) => ({
+        data: {
+          providers: (purpose === "composer-suggestion" ? ["shared"] : ["shared", "project", "redirect"]).map(provider),
+          default: {},
+        },
+      }),
     },
-    global: { config: { get: async () => ({ data: { provider: { shared, redirect: shared } } }) } },
   } as unknown as OpencodeClient
   const normal = await readModelCatalog(client, "/project")
   const optional = await readModelCatalog(client, "/project", undefined, "composer-suggestion")
