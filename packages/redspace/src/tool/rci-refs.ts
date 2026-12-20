@@ -2,7 +2,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { excludes, Scope, workspace, type LocalFile } from "./rci-workspace"
+import { Scope, sourceFilter, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
 import { symbols } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
@@ -349,10 +349,10 @@ export const CodeRefsTool = Tool.define(
           cwd: root,
           pattern,
           follow: false,
-          glob: excludes,
+          ...sourceFilter,
           file: area.paths,
           maxMatches: 300,
-          budget: SEARCH_BUDGET,
+          budget: { ...SEARCH_BUDGET, maxDurationMs: area.maxDurationMs },
           signal: ctx.abort,
         })
       })
@@ -366,7 +366,8 @@ export const CodeRefsTool = Tool.define(
       ) {
         const notes: string[] = []
         if (lookupIncomplete) notes.push("Declaration scan was incomplete.")
-        if (found.partial) notes.push("Ripgrep could not search some paths.")
+        if (found.timedOut) notes.push("Workspace scan timed out. Narrow scope to a directory.")
+        else if (found.partial) notes.push("Ripgrep could not search some paths.")
         if (found.capped || found.byteLimit || found.oversized)
           notes.push("Ripgrep search limits omitted some candidate lines.")
         const sites: Site[] = []

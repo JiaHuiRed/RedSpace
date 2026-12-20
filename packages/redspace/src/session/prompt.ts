@@ -2532,10 +2532,10 @@ export const layer = Layer.effect(
             system.push(
               [
                 "Workspace search:",
-                visible.code_symbol && "Known definition → code_symbol (lines for an exact excerpt, 0 for signature), file for outline.",
-                visible.code_context && "Unknown entry → code_context with likely source terms (translate if needed).",
+                visible.code_symbol && "Known symbol → code_symbol first, not grep + read. Add file if known; omit lines for body, 0 for signature. File alone=outline.",
+                visible.code_context && "Unknown entry → code_context with source terms (translate if needed).",
                 visible.code_refs && "Usage → code_refs. Verify text candidates.",
-                "Prefer live source tools including for GDScript over shell search. Use read for missing lines or before editing, fff/grep for literals, IndexGraph for UI traces. Partial results cannot prove absence.",
+                "Use scope for directories. Prefer these over shell search, including GDScript. For known paths without a symbol, read directly. Read missing lines or before editing. Literals: fff/grep. UI: IndexGraph. Partial results cannot prove absence.",
               ].filter(Boolean).join(" "),
             )
           }

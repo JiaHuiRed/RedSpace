@@ -7,6 +7,8 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { symbols, type OutlineItem } from "./rci-symbol"
 import type * as Tool from "./tool"
 
+export const maxSymbolLines = 120
+
 const kinds = [
   "",
   "file",
@@ -222,7 +224,10 @@ export const outline = Effect.fnUntraced(function* (
   const explicit = params.lines !== undefined
   const start = explicit ? first.entry.line : first.entry.start
   const length = params.lines ?? first.entry.end - start + 1
-  if (!explicit && length > 40) return { blocks, partial, count }
+  // A unique function already has a boundary. Prefer that whole body to a
+  // guessed window; keep classes and other broad declarations compact.
+  const callable = /^(function|method|constructor)$/.test(first.entry.kind)
+  if (!explicit && length > (callable ? maxSymbolLines : 40)) return { blocks, partial, count }
   const last = first.lines.length - Number(first.lines.at(-1) === "")
   const rows = first.lines.slice(start - 1, Math.min(last, start - 1 + length))
   const prefix = blocks.slice(0, -1).reduce((n, block) => n + Buffer.byteLength(block) + 2, 0)
@@ -231,7 +236,7 @@ export const outline = Effect.fnUntraced(function* (
   let shown = 0
   for (const row of rows) {
     const next = size + 1 + Buffer.byteLength(row)
-    if (next > budget || (!explicit && next > 4096)) break
+    if (next > budget || (!explicit && !callable && next > 4096)) break
     size = next
     shown++
   }

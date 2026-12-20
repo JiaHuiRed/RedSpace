@@ -126,6 +126,7 @@ export interface SearchResult {
   /** JSON records omitted before parsing or collection. */
   oversized?: boolean
   byteLimit?: boolean
+  timedOut?: boolean
 }
 
 export interface FilesInput {
@@ -141,6 +142,8 @@ export interface SearchInput {
   cwd: string
   pattern: string
   glob?: string[]
+  /** Unlike negative path globs this skips files only, never a directory's descendants. */
+  excludeFileGlob?: string
   context?: number
   /** Fix the candidate order before applying the global match and byte caps. */
   stable?: boolean
@@ -148,7 +151,7 @@ export interface SearchInput {
   limit?: number
   /** 总命中数上限（跨文件）。超出后不再解析、不再驻留，但仍会把 stdout 读完 */
   maxMatches?: number
-  budget?: { recordBytes: number; totalBytes: number }
+  budget?: { recordBytes: number; totalBytes: number; maxDurationMs?: number }
   follow?: boolean
   file?: string[]
   signal?: AbortSignal
@@ -286,6 +289,7 @@ function filesArgs(input: FilesInput) {
 
 function searchArgs(input: SearchInput) {
   const args = ["--no-config", "--json", "--hidden", "--glob=!.git/*"]
+  if (input.excludeFileGlob) args.push(`--type-add=redskip:${input.excludeFileGlob}`, "--type-not=redskip")
   if (input.stable) args.push("--sort=path")
   if (input.context) args.push(`--context=${input.context}`)
   if (input.follow) args.push("--follow")
@@ -467,7 +471,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             // rg 会阻塞在写满的管道上永远不退出。所以照读不误，只是超过上限后不解析、不驻留。
             const cap = input.maxMatches ?? Number.POSITIVE_INFINITY
             const context = input.context ? new Map<string, Map<number, string>>() : undefined
-            let matched = 0
+            const items: Item[] = []
             let capped = false
             let oversized = false
             let byteLimit = false
@@ -478,7 +482,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                 })
               : Stream.decodeText(handle.stdout).pipe(Stream.splitLines)
 
-            const [items, stderr, code] = yield* Effect.all(
+            const collect = Effect.all(
               [
                 lines.pipe(
                   Stream.filter((line) => {
@@ -499,15 +503,17 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                     }
                     return item.type === "match"
                   }),
-                  Stream.map((item) => row(item.data)),
-                  Stream.filter(() => {
-                    matched += 1
-                    if (matched <= cap) return true
-                    capped = true
-                    return false
-                  }),
-                  Stream.runCollect,
-                  Effect.map((chunk) => [...chunk]),
+                  Stream.runForEachArray((batch) =>
+                    Effect.sync(() => {
+                      for (const item of batch) {
+                        if (items.length >= cap) {
+                          capped = true
+                          break
+                        }
+                        items.push(row(item.data))
+                      }
+                    }),
+                  ),
                 ),
                 diagnostics(handle.stderr),
                 handle.exitCode,
@@ -515,20 +521,27 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               { concurrency: "unbounded" },
             )
 
+            // Interrupt the readers and exit waiter together. Leaving the process scope
+            // then reaps rg even if a slow volume never produced its first match.
+            const duration = input.budget?.maxDurationMs
+            const done = yield* (duration === undefined
+              ? collect
+              : collect.pipe(Effect.timeoutOrElse({ duration, orElse: () => Effect.succeed(undefined) })))
+            const flags = {
+              ...(context && { context }),
+              capped,
+              ...(oversized ? { oversized } : {}),
+              ...(byteLimit ? { byteLimit } : {}),
+            }
+            if (!done) return { items, ...flags, partial: true, timedOut: true }
+            const [, stderr, code] = done
             // Exit 2 can accompany usable matches. A budget can also hide every match.
             const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
             if (code !== 0 && code !== 1 && !partial) {
               return yield* Effect.fail(error(stderr, code))
             }
 
-            return {
-              items: code === 1 ? [] : items,
-              ...(context && { context }),
-              partial,
-              capped,
-              ...(oversized ? { oversized } : {}),
-              ...(byteLimit ? { byteLimit } : {}),
-            }
+            return { items: code === 1 ? [] : items, ...flags, partial }
           }),
         )
 

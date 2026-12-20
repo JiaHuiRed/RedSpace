@@ -7,8 +7,18 @@ import { Filesystem } from "@/util/filesystem"
 import type * as Tool from "./tool"
 
 export const excludes = ["!**/.git/**", "!**/node_modules/**", "!**/.redcode/**", "!*.env", "!*.env.*", "!*.lock"]
+export const sourceFilter = {
+  glob: excludes,
+  // Reject binary assets before opening thousands of files to sniff for NUL.
+  // Keep text assets, icon.png/route.ts and path-only import hints searchable.
+  excludeFileGlob: "*.{png,jpg,jpeg,gif,bmp,webp,ico,avif,ogg,mp3,wav,flac,mp4,webm,glb,blend,bin}".replace(
+    /[a-z]/g,
+    (letter) => `[${letter}${letter.toUpperCase()}]`,
+  ),
+}
+const scanBudgetMs = 10_000
 export const Scope = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(512))).annotate({
-  description: "Existing workspace-relative directory, no glob",
+  description: "Workspace-relative directory, not a file or glob",
 })
 const skippedDirectory = /(^|[\\/])(?:\.git|\.redcode|node_modules)([\\/]|$)/i
 
@@ -34,7 +44,7 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
   }
 
   const scopeFor = Effect.fnUntraced(function* (scope?: string) {
-    if (scope === undefined) return { directory: root, paths: undefined, label: undefined }
+    if (scope === undefined) return { directory: root, paths: undefined, label: undefined, maxDurationMs: scanBudgetMs }
     const requested = path.resolve(alias, scope)
     if (path.isAbsolute(scope) || /^[a-z]:/i.test(scope) || !Filesystem.contains(alias, requested)) {
       throw new Error("Expected a workspace-relative scope directory")
@@ -54,6 +64,7 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
       directory: physical,
       paths: relative ? [relative] : undefined,
       label: relative.split(path.sep).join("/") || ".",
+      maxDurationMs: relative ? undefined : scanBudgetMs,
     }
   })
 

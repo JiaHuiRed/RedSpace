@@ -25,7 +25,8 @@ patches:
     status: >-
       261218 旧索引漏查 recordMcpCall。按出站工具可见性选择指引，Chat 不注入。
       261219 RCI 转正：默认 RCI 三工具并退役 jcodemunch 配置，明确不要先用 shell grep/find。
-      对照新会话、子代理、工具禁用和同名引用。
+      261220 实际会话 51 个可核对窗口里 44 个跨声明。已知名称优先 code_symbol，读函数省略 lines；
+      已知路径无符号直接读，字面量仍用 grep。对照新会话、子代理、工具禁用和同名引用。
 
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md

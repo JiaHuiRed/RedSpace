@@ -3,9 +3,9 @@ import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
-import { excludes, Scope, workspace } from "./rci-workspace"
+import { Scope, sourceFilter, workspace } from "./rci-workspace"
 import { concepts, contextAfter, contextBefore, escapeTerm, rank, refine, terms } from "./rci-context"
-import { outline } from "./rci-outline"
+import { maxSymbolLines, outline } from "./rci-outline"
 import { symbols, type OutlineItem } from "./rci-symbol"
 import { importHints } from "./rci-imports"
 import * as Tool from "./tool"
@@ -19,7 +19,7 @@ const contextParams = Schema.Struct({
 })
 const symbolParams = Schema.Struct({
   offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  lines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 120 }))),
+  lines: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: maxSymbolLines }))),
   semantic: Schema.optional(Schema.Boolean),
   name: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
   file: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
@@ -42,8 +42,9 @@ function result(
   const text = blocks.join("\n\n") || "No matches in searched sources."
   const bytes = Buffer.from(text)
   const truncated = partial || bytes.length > maxBytes
+  const suffix = metadata.timedOut ? "\n[Partial results: scan timed out. Narrow scope.]" : notice
   const output = truncated
-    ? new TextDecoder().decode(bytes.subarray(0, maxBytes - notice.length), { stream: true }) + notice
+    ? new TextDecoder().decode(bytes.subarray(0, maxBytes - suffix.length), { stream: true }) + suffix
     : text
   return { title, output, metadata: { truncated, ...metadata } }
 }
@@ -158,6 +159,7 @@ const sources = Effect.fnUntraced(function* (
   const { root, alias, scopeFor, getFile, askRead, readSource } = access
   const area = yield* scopeFor(scope)
   let partial = false
+  let timedOut = false
   const hits: { file: string; line: number; text: string }[] = []
   const declarations: typeof hits = []
   let dense = false
@@ -183,12 +185,12 @@ const sources = Effect.fnUntraced(function* (
       rg.search({
         cwd: root,
         pattern,
-        glob: excludes,
+        ...sourceFilter,
         file: area.paths,
         signal: ctx.abort,
         maxMatches,
         limit,
-        budget: { recordBytes: 128 * 1024, totalBytes },
+        budget: { recordBytes: 128 * 1024, totalBytes, maxDurationMs: area.maxDurationMs },
       })
     yield* authorize(pattern)
     const sample =
@@ -202,10 +204,10 @@ const sources = Effect.fnUntraced(function* (
     const narrow = pairs ? yield* lookup(pairs, 1200, 4 * 1024 * 1024, 12) : undefined
     const paths = new Set(narrow?.items.map((item) => item.path.text))
     dense = !!narrow && paths.size >= 10 && covers(words, narrow.items)
-    const found = dense && narrow ? narrow : yield* lookup(pattern, 3000, 8 * 1024 * 1024)
+    const found = narrow && (dense || narrow.timedOut) ? narrow : yield* lookup(pattern, 3000, 8 * 1024 * 1024)
     partial = !!(dense || found.partial || found.capped || found.oversized || found.byteLimit)
     const batches = [found]
-    if (!exact && !dense && (found.capped || found.byteLimit)) {
+    if (!exact && !dense && !found.timedOut && (found.capped || found.byteLimit)) {
       // Reserve space for later files in the same authorized scope. Coverage
       // already carries the partial marker from the first, capped search.
       const focused = refine(
@@ -223,6 +225,7 @@ const sources = Effect.fnUntraced(function* (
         batches.unshift(yield* lookup(focused, budget, 1024 * 1024, limit))
       }
     }
+    timedOut = batches.some((batch) => batch.timedOut)
     const seen = new Set<string>()
     for (const batch of batches)
       for (const hit of batch.items) {
@@ -272,6 +275,7 @@ const sources = Effect.fnUntraced(function* (
     hits,
     loaded,
     scope: area.label,
+    timedOut,
     partial: partial || files.length > limit,
   }
 })
@@ -426,7 +430,7 @@ export const CodeContextTool = Tool.define(
               partial = true
             }
           }
-          if (params.imports) {
+          if (params.imports && !data.timedOut) {
             const imports = yield* importHints(data.access, rg, ctx, data.directory, data.loaded)
             const limit = Math.min(1024, Math.floor(maxBytes / 3))
             if (imports) {
@@ -450,6 +454,7 @@ export const CodeContextTool = Tool.define(
               blocks: Math.max(0, shown.blocks.length - hints.length),
               files: shown.files,
               scope: data.scope,
+              ...(data.timedOut && { timedOut: true }),
               ...(verified.length && { nativeCandidates: verified.length }),
             },
           )
@@ -464,8 +469,7 @@ export const CodeSymbolTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description:
-        "Find name or Owner.method, file for outline (offset continues). Unique name: short body or lines from name (0=signature). @line:column is 1-based UTF-16. semantic=true for LSP.",
+      description: `Find name or Owner.method; add file if known. Omit lines for a unique function body (up to ${maxSymbolLines} lines if it fits); 0=signature, N=exact window across boundaries. File alone=outline (offset continues). @line:column is 1-based UTF-16. semantic=true for LSP.`,
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
@@ -478,6 +482,7 @@ export const CodeSymbolTool = Tool.define(
           const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))
           return result(name || params.file || "Outline", view.blocks, view.partial, params.maxBytes, {
             scope: data.scope,
+            ...(data.timedOut && { timedOut: true }),
             matches: view.count,
             ...(view.nextOffset !== undefined && { nextOffset: view.nextOffset }),
             ...view.source,

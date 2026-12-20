@@ -53,6 +53,42 @@ function permissions(denied?: string) {
 
 describe("tool.code_refs", () => {
   it.instance(
+    "uses the installed TypeScript 7 LSP for unique declarations and explicit anchors",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        yield* Effect.promise(async () => {
+          const modules = path.join(directory, "node_modules")
+          await fs.mkdir(modules, { recursive: true })
+          await fs.symlink(
+            path.dirname(require.resolve("typescript/package.json")),
+            path.join(modules, "typescript"),
+            process.platform === "win32" ? "junction" : "dir",
+          )
+        })
+        const refs = yield* init(yield* CodeRefsTool)
+        for (const args of [{ name: "draw" }, { name: "draw", file: "view.ts", line: 2, column: 1 }]) {
+          const { next, scopes } = permissions()
+          const result = yield* refs.execute(args, next)
+          expect(scopes()).toContain("lsp")
+          expect(result.metadata.mode).toBe("semantic")
+          expect(result.output).toContain("paint.ts:1:17")
+          expect(result.output).toContain("view.ts:2:1")
+          expect(result.output).not.toContain("unrelated.ts")
+        }
+      }).pipe(Effect.provide(LSP.defaultLayer)),
+    {
+      config: { lsp: { eslint: { disabled: true }, biome: { disabled: true }, oxlint: { disabled: true } } },
+      files: {
+        "tsconfig.json": '{"include":["*.ts"]}',
+        "paint.ts": "export function draw() {}\n",
+        "view.ts": 'import { draw } from "./paint"\ndraw()\n',
+        "unrelated.ts": "// draw()\n",
+      },
+    },
+  )
+
+  it.instance(
     "passes the symbol anchor directly to references across UTF-16 text and a multiline export",
     () =>
       Effect.gen(function* () {
