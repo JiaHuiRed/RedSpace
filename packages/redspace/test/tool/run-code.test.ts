@@ -62,6 +62,13 @@ describe("run_code SDK declaration", () => {
     expect(text.indexOf("grep(input")).toBeLessThan(text.indexOf('"weird-name"(input'))
   })
 
+  it("orders binding IDs by code unit, independent of the system locale", () => {
+    const ids = ["工具", "alpha", "Zebra", "écho"]
+    const { text } = RunCodeSdk.declaration(ids.map((id) => ({ id, description: "", schema: schema({}) })))
+    const bindings = Array.from(text.matchAll(/^  (.+?)\(input:/gm), (match) => match[1])
+    expect(bindings).toEqual(["Zebra", "alpha", '"écho"', '"工具"'])
+  })
+
   it("falls back to unknown instead of guessing recursive or unknown shapes", () => {
     const text = RunCodeSdk.declaration([
       {

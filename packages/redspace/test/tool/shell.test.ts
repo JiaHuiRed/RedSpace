@@ -118,11 +118,11 @@ const fill = (mode: "lines" | "bytes", n: number) => {
 const glob = (p: string) =>
   process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
 
-const forms = (dir: string) => {
-  if (process.platform !== "win32") return [dir]
+const forms = (dir: string, shell: string) => {
   const full = Filesystem.normalizePath(dir)
   const slash = full.replaceAll("\\", "/")
-  const root = slash.replace(/^[A-Za-z]:/, "")
+  // Git Bash 的 / 是 MSYS 根目录；要指向同一个 Windows 目录需保留 /c 等盘符。
+  const root = slash.replace(/^([A-Za-z]):/, Shell.posix(shell) ? "/$1" : "")
   return Array.from(new Set([full, slash, root, root.toLowerCase()]))
 }
 
@@ -1111,18 +1111,18 @@ describe("tool.shell permissions", () => {
   )
 
   if (process.platform === "win32") {
-    it.live("normalizes external_directory workdir variants on Windows", () =>
+    each("normalizes external_directory workdir variants on Windows", (item) =>
       Effect.gen(function* () {
         const err = new Error("stop after permission")
-        // bare: 本用例验的是 external_directory 归类，两个目录都必须保持非项目态
+        // 目标在工作树外；当前目录需隔离上层配置，避免个人 Shell 路由覆盖测试选项。
         const outerTmp = yield* tmpdirScoped({ bare: true })
-        const tmp = yield* tmpdirScoped({ bare: true })
+        const tmp = yield* tmpdirScoped()
         yield* runIn(
           tmp,
           Effect.gen(function* () {
             const want = Filesystem.normalizePathPattern(path.join(outerTmp, "*"))
 
-            for (const dir of forms(outerTmp)) {
+            for (const dir of forms(outerTmp, item.shell)) {
               const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
               expect(
                 yield* fail(
