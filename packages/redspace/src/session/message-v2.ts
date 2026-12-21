@@ -1718,11 +1718,15 @@ export function recentToolCalls(session_id: SessionID, limit: number, parentID?:
         status: sql<ToolPart["state"]["status"]>`json_extract(${PartTable.data}, '$.state.status')`,
         input: sql<string | null>`${PartTable.data} -> '$.state.input'`,
       })
-      .from(PartTable)
-      .innerJoin(MessageTable, eq(MessageTable.id, PartTable.message_id))
+      // Keep messages outermost even on a fresh database without index statistics.
+      // SQLite can stop at the limit instead of sorting every tool part in the session.
+      .from(MessageTable)
+      .crossJoin(PartTable)
       .where(
         and(
+          eq(MessageTable.id, PartTable.message_id),
           eq(PartTable.session_id, session_id),
+          eq(MessageTable.session_id, session_id),
           before === undefined ? undefined : sql`(${MessageTable.time_created}, ${MessageTable.id}) < (select time_created, id from message where id = ${before})`,
           sql`json_extract(${PartTable.data}, '$.type') = 'tool'`,
           // 260930 Red 只取当前用户轮次；读 parentID 投影，不加载整份 message.data。

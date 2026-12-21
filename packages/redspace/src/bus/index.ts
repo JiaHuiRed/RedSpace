@@ -156,12 +156,11 @@ export const layer = Layer.effect(
           log.info("wildcard drained", { backlog })
         }
 
-        const dir = yield* InstanceState.directory
         const context = yield* InstanceState.context
         const workspace = yield* InstanceState.workspaceID
 
         GlobalBus.emit("event", {
-          directory: dir,
+          directory: context.directory,
           project: context.project.id,
           workspace,
           payload,

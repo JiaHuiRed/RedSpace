@@ -2,6 +2,10 @@ import { describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber, Latch, Layer, Schema, Stream } from "effect"
 import { Bus } from "../../src/bus"
 import { BusEvent } from "../../src/bus/bus-event"
+import { GlobalBus, type GlobalEvent } from "../../src/bus/global"
+import { WorkspaceID } from "../../src/control-plane/schema"
+import { WorkspaceRef } from "../../src/effect/instance-ref"
+import { InstanceState } from "../../src/effect/instance-state"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { disposeAllInstances, provideInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -37,6 +41,30 @@ const awaitSubscriberReady = Effect.fn("test.awaitSubscriberReady")(function* (
 })
 
 describe("Bus (Effect-native)", () => {
+  it.instance("routes global events with the current project and per-publish workspace", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const ctx = yield* InstanceState.context
+      const workspace = WorkspaceID.ascending()
+      const received: GlobalEvent[] = []
+      const listen = (event: GlobalEvent) => {
+        if (event.payload.type === TestEvent.Ping.type) received.push(event)
+      }
+      GlobalBus.on("event", listen)
+      try {
+        yield* bus.publish(TestEvent.Ping, { value: 1 }).pipe(Effect.provideService(WorkspaceRef, workspace))
+        yield* bus.publish(TestEvent.Ping, { value: 2 })
+      } finally {
+        GlobalBus.off("event", listen)
+      }
+      const route = { directory: ctx.directory, project: ctx.project.id }
+      expect(received).toMatchObject([
+        { ...route, workspace, payload: { properties: { value: 1 } } },
+        { ...route, workspace: undefined, payload: { properties: { value: 2 } } },
+      ])
+    }),
+  )
+
   it.instance("publish + subscribe stream delivers events", () =>
     Effect.gen(function* () {
       const bus = yield* Bus.Service

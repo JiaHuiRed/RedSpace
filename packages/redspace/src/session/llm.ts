@@ -3,6 +3,7 @@ import { declareTool } from "./tool-batch"
 import { serviceUse } from "@/effect/service-use"
 import * as Log from "@redcode-ai/core/util/log"
 import { Context, Duration, Effect, Layer } from "effect"
+import * as Arr from "effect/Array"
 import * as Stream from "effect/Stream"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
@@ -636,7 +637,9 @@ const live: Layer.Layer<
                   e instanceof Error ? e : new Error(String(e)),
                 ).pipe(
                   Stream.mapEffect((event) => LLMAISDK.toLLMEvents(state, event)),
-                  Stream.flatMap((events) => Stream.fromIterable(events)),
+                  // Each SDK chunk already yields an ordered array. Avoid a child stream per token.
+                  Stream.filter(Arr.isReadonlyArrayNonEmpty),
+                  Stream.flattenArray,
                   // 260803 Red consumption protection: when the stream dies mid-flight the
                   // provider usage chunk never arrives, so the session would bill zero cost
                   // for a large aborted response. Emit an estimated step-finish before the

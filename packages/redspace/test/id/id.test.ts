@@ -48,4 +48,9 @@ describe("id.64bit", () => {
     const b = Identifier.create("msg", "descending", t)
     expect(a > b).toBe(true)
   })
+
+  test("retains the 8-byte prefix including leading zeros and descending complements", () => {
+    expect(Identifier.create("evt", "ascending", 1).slice(4, 20)).toBe("0000000000001001")
+    expect(Identifier.create("evt", "descending", 1).slice(4, 20)).toBe("ffffffffffffeffd")
+  })
 })

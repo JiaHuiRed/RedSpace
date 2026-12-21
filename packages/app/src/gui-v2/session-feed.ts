@@ -363,21 +363,18 @@ export function createSessionFeed(
       return
     }
     const at = newerTail ? state.rows.length : insertIndex(state.rows, info)
-    setState("rows", (rows) => {
-      const next = rows.slice()
-      next.splice(at, 0, { info, parts: [] })
-      return next
-    })
-    if (state.rows.length > capLimit()) {
-      setState("rows", capWindow(state.rows, "newer").rows)
-      setState("more", true)
-    }
+    // Keep existing row proxies so Solid can unwrap each in O(1) without walking old tool payloads.
+    const next = state.rows.slice()
+    next.splice(at, 0, { info, parts: [] })
+    const overflow = next.length > capLimit()
+    setState("rows", overflow ? capWindow(next, "newer").rows : next)
+    if (overflow) setState("more", true)
   }
 
   const removeMessage = (messageID: string) => {
     if (authoritative > 0) removedMessages.add(messageID)
     if (!rowIndexes().has(messageID)) return
-    setState("rows", (rows) => rows.filter((row) => row.info.id !== messageID))
+    setState("rows", state.rows.filter((row) => row.info.id !== messageID))
   }
 
   const applyPayload = (payload: Event) => {
@@ -444,7 +441,7 @@ export function createSessionFeed(
         if (unvalidatedParts.has(props.partID)) return
         const rowIndex = rowIndexes().get(props.messageID)
         if (rowIndex === undefined) return
-        const partIndex = state.rows[rowIndex]!.parts.findIndex((part) => part.id === props.partID)
+        const partIndex = unwrap(state.rows[rowIndex]!.parts).findIndex((part) => part.id === props.partID)
         // 孤立 delta（消息行或 part 基线尚未到手）直接丢弃，不据此新建 part/正文；
         // 初开在途的这段正文只能以下一次 part 快照或分页为准，feed 不负责无基线恢复。
         if (partIndex === -1) return
