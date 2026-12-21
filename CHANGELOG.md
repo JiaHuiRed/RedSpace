@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **交付验证**　[收尾报告](docs/notes/implemented/feature/2026-11-09-task-end-verification-report.md)在关闭快照时也覆盖 `apply_patch` 的新增、修改、删除和移动。跨包移动检查两端，重复路径只记一次。无 Git 项目在当前项目目录运行检查。
+
 ### [1.3.2] - 2026-12-21
 
 - **本地任务复盘**　[按步骤复核](docs/plans/2026-12-21-rci-verification-first.md#一次分清取证行动和收尾)取证、首次行动和收尾的用量与重复操作线索。只读本地会话，不新增模型请求。

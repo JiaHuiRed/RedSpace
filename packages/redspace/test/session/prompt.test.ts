@@ -7794,3 +7794,150 @@ it.instance(
     }),
   { git: true },
 )
+
+function patchProvider(url: string) {
+  const provider = providerCfg(url).provider.test
+  return {
+    test: {
+      ...provider,
+      models: { "test-model": { ...provider.models["test-model"], tools: { apply_patch: true } } },
+    },
+  }
+}
+
+it.instance(
+  "verifies apply_patch without snapshots, including both packages of a move",
+  () =>
+    Effect.gen(function* () {
+      const { dir, llm } = yield* useServerConfig((url) => ({
+        snapshot: false,
+        provider: patchProvider(url),
+        verification: {
+          protected_paths: ["before", "after/moved.txt"],
+          commands: [{ name: "check", command: "bun check.js" }],
+        },
+      }))
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({
+        permission: ["edit", "delete", "bash"].map((permission) => ({
+          permission,
+          pattern: "*",
+          action: "allow" as const,
+        })),
+      })
+      yield* writeText(path.join(dir, "before/package.json"), "{}")
+      yield* writeText(path.join(dir, "after/package.json"), "{}")
+      yield* writeText(path.join(dir, "before/old.txt"), "old\n")
+      yield* writeText(path.join(dir, "after/update.txt"), "old\n")
+      yield* writeText(path.join(dir, "after/delete.txt"), "obsolete\n")
+      yield* writeText(path.join(dir, "check.js"), 'if (!(await Bun.file("after/moved.txt").exists())) process.exit(1)')
+      yield* llm.tool("read", { filePath: path.join(dir, "after/delete.txt") })
+      yield* llm.tool("apply_patch", {
+        input: `*** Begin Patch
+*** Update File: before/old.txt
+*** Move to: after/moved.txt
+@@
+-old
++new
+*** Update File: after/update.txt
+@@
+-old
++new
+*** Add File: after/add.txt
++added
+*** Delete File: after/delete.txt
+*** End Patch`,
+      })
+      yield* llm.tool("apply_patch", {
+        input: "*** Begin Patch\n*** Update File: missing.txt\n@@\n-x\n+y\n*** End Patch",
+      })
+      yield* llm.text("done")
+      yield* user(chat.id, "Move and update the files")
+      yield* prompt.loop({ sessionID: chat.id })
+
+      const parts = (yield* MessageV2.filterCompactedEffect(chat.id)).flatMap((message) => message.parts)
+      expect(parts.some((part) => part.type === "patch")).toBe(false)
+      expect(
+        parts.flatMap((part) => (part.type === "tool" && part.tool === "apply_patch" ? [part.state.status] : [])),
+      ).toEqual(["completed", "error"])
+      expect(yield* Effect.promise(() => fs.readFile(path.join(dir, "after/moved.txt"), "utf8"))).toBe("new\n")
+      const reports = parts.flatMap((part) =>
+        part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+      )
+      expect(reports).toMatchObject([
+        {
+          status: "passed",
+          changed_files: ["after/add.txt", "after/delete.txt", "after/moved.txt", "after/update.txt", "before/old.txt"],
+          packages: ["after", "before"],
+          checks: [{ name: "check", status: "passed", exit_code: 0 }],
+          unrelated_change_warning: ["after/moved.txt", "before/old.txt"],
+        },
+      ])
+    }),
+  { git: true },
+)
+
+for (const git of [true, false]) {
+  it.instance(
+    `deduplicates write and apply_patch and excludes denied and external files with git=${git}`,
+    () =>
+      Effect.gen(function* () {
+        const { dir, llm } = yield* useServerConfig((url) => ({
+          snapshot: git,
+          provider: patchProvider(url),
+          verification: { notice: "always", commands: [{ name: "check", command: "bun check.js" }] },
+        }))
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({
+          permission: [
+            { permission: "external_directory", pattern: "*", action: "allow" },
+            { permission: "edit", pattern: "*", action: "allow" },
+            { permission: "edit", pattern: "*denied.txt", action: "deny" },
+            { permission: "bash", pattern: "*", action: "allow" },
+          ],
+        })
+        const external = path.join(yield* tmpdirScoped(), "external.txt")
+        yield* writeText(
+          path.join(dir, "check.js"),
+          'process.exit((await Bun.file("shared.txt").text()) === "new\\n" ? 0 : 1)',
+        )
+        yield* llm.tool("write", { filePath: path.join(dir, "shared.txt"), content: "old\n" })
+        yield* llm.tool("apply_patch", {
+          input: `*** Begin Patch
+*** Update File: shared.txt
+@@
+-old
++new
+*** Add File: patch.txt
++added
+*** Add File: ${external}
++external
+*** End Patch`,
+        })
+        yield* llm.tool("apply_patch", { input: "*** Begin Patch\n*** Add File: denied.txt\n+denied\n*** End Patch" })
+        yield* llm.text("done")
+        yield* user(chat.id, "Update the files")
+        const ctx = (yield* InstanceRef)!
+        yield* prompt
+          .loop({ sessionID: chat.id })
+          .pipe(Effect.provideService(InstanceRef, git ? ctx : { ...ctx, worktree: path.parse(dir).root }))
+        const parts = (yield* MessageV2.filterCompactedEffect(chat.id)).flatMap((message) => message.parts)
+        expect(parts.some((part) => part.type === "patch")).toBe(git)
+        expect(yield* Effect.promise(() => Bun.file(external).exists())).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(path.join(dir, "denied.txt")).exists())).toBe(false)
+        const reports = parts.flatMap((part) =>
+          part.type === "text" && part.metadata?.verification ? [part.metadata.verification] : [],
+        )
+        expect(reports).toMatchObject([
+          {
+            status: "passed",
+            changed_files: ["patch.txt", "shared.txt"],
+            checks: [{ name: "check", status: "passed" }],
+          },
+        ])
+      }),
+    { git },
+  )
+}
