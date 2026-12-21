@@ -82,6 +82,7 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
       const visible = yield* rg
         .files({
           cwd: root,
+          exact: relative,
           glob: excludes,
           maxDepth: relative.split(path.sep).length,
           signal: ctx.abort,

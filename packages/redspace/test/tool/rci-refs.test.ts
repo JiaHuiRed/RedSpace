@@ -477,6 +477,31 @@ describe("tool.code_refs", () => {
   )
 
   it.instance(
+    "quotes a unique short offline body without promoting string contents or a namesake to a binding",
+    () =>
+      Effect.gen(function* () {
+        const tool = yield* init(yield* CodeRefsTool)
+        const offline = { ...ctx, extra: { lspDenied: true } }
+        const result = yield* tool.execute({ name: "Hero.heal" }, offline)
+        expect(result.metadata.mode).toBe("text")
+        expect(result.output).toContain("not verified bindings")
+        expect(result.output).toContain("hero.gd:2:6 [candidate function]")
+        expect(result.output).toContain("3 |     life += 1")
+        expect(result.output).toContain("[string] heal()")
+        expect(result.output).not.toContain("life += 5")
+        const ambiguous = yield* tool.execute({ name: "heal" }, offline)
+        expect(ambiguous.output).toContain("Multiple declarations")
+        expect(ambiguous.output).not.toContain("life +=")
+      }),
+    {
+      files: {
+        "hero.gd": 'class_name Hero\nfunc heal():\n    life += 1\nconst STORY = """\nheal()\n"""\n',
+        "other.gd": "class_name Other\nfunc heal():\n    life += 5\n",
+      },
+    },
+  )
+
+  it.instance(
     "leaves capped scans and unconfirmed lexical declarations as text candidates",
     () =>
       Effect.gen(function* () {

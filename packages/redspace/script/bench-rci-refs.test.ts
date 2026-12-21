@@ -109,6 +109,23 @@ const expected = [
   ["lib.cpp:1:5", "lib.cpp:2:21"],
   ["hero.gd:22:6", "hero.gd:26:2"],
 ]
+// Run without an editor before starting any language server. Verify declaration, local
+// evidence and caller separately. A text match must never be counted as a semantic result.
+const offline = [
+  [undefined, "RciHero.add_bonus", "hero.gd:4:6", "return value + 2", "call.gd:3:7"],
+  ["go", "Actor.Heal", "a.go:3:16", "a.life += 1", "a.go:6:"],
+  ["rs", "Actor.heal", "a.rs:3:8", "self.life += 2", "a.rs:7:"],
+  ["java", "Actor.heal", "A.java:2:8", "life += 3", "A.java:5:"],
+  ["cs", "Actor.Heal", "A.cs:2:8", "life += 4", "A.cs:5:"],
+] as const
+const offlineFiles = {
+  "go/a.go":
+    "package a\ntype Actor struct{ life int }\nfunc (a Actor) Heal() {\n a.life += 1\n}\nfunc run(a Actor) { a.Heal() }\n",
+  "rs/a.rs":
+    "struct Actor { life: i32 }\nimpl Actor {\n    fn heal(&mut self) {\n        self.life += 2;\n    }\n}\nfn run(a: &mut Actor) { a.heal(); }\n",
+  "java/A.java": "class Actor { int life;\n  void heal() {\n    life += 3;\n  }\n  void run() { heal(); }\n}\n",
+  "cs/A.cs": "class Actor { int life;\n  void Heal() {\n    life += 4;\n  }\n  void Run() { Heal(); }\n}\n",
+}
 const ready = () =>
   new Promise<boolean>((resolve) => {
     const client = createConnection({ host: "127.0.0.1", port })
@@ -134,6 +151,19 @@ if (out)
           )
           expect(await ready()).toBe(false)
         })
+        const offlineRows: { name: string; scope?: string; ms: number; output: string }[] = []
+        for (const [scope, name, location, evidence, caller] of offline) {
+          const start = performance.now()
+          const result = yield* tool.execute({ name, scope }, { ...ctx, extra: { lspDenied: true } })
+          offlineRows.push({ name, scope, ms: performance.now() - start, output: result.output })
+          expect(result.metadata.mode).toBe("text")
+          for (const value of [location, caller, "not verified bindings"]) expect(result.output).toContain(value)
+          if (process.env.RCI_REFS_BASELINE !== "1") {
+            expect(result.output).toContain(evidence)
+            if (!scope) expect(result.output).toContain("[string] add_bonus(4)")
+          }
+        }
+        yield* Effect.promise(() => Bun.write(out + ".offline", JSON.stringify(offlineRows, null, 2)))
         const engine = yield* Effect.acquireRelease(
           Effect.sync(() =>
             Bun.spawn(
@@ -197,6 +227,9 @@ if (out)
           }
         }
       }),
-    { files, config: { lsp: { eslint: { disabled: true }, biome: { disabled: true }, oxlint: { disabled: true } } } },
+    {
+      files: { ...files, ...offlineFiles },
+      config: { lsp: { eslint: { disabled: true }, biome: { disabled: true }, oxlint: { disabled: true } } },
+    },
     120_000,
   )

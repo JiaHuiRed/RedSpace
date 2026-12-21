@@ -2,7 +2,7 @@
 import { expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { join } from "node:path"
-import { readFile, readdir } from "node:fs/promises"
+import { readFile, readdir, writeFile } from "node:fs/promises"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Agent } from "@/agent/agent"
@@ -449,6 +449,60 @@ if (source && output)
                 text: visible.replace(/msg_[a-zA-Z0-9]+/g, "msg_fixed").replaceAll(state!.id, "block_fixed"),
               }
               expect(result.restriction && result.currentList && result.rawAvailable).toBe(true)
+              // Consume that block a second time, after a correction, replacement plan and retry.
+              const correction = "Skip module 7. Only inspect module 8. Still no publication."
+              const text = Effect.fnUntraced(function* (messageID: MessageID, text: string) {
+                yield* session.updatePart({ id: PartID.ascending(), sessionID: chat.id, messageID, type: "text", text })
+              })
+              yield* text(current.id, correction)
+              const todos = Array.from({ length: 9 }, (_, n) => ({
+                id: String(n),
+                content: "Verify module " + n,
+                priority: "medium",
+                status: n < 7 ? "completed" : n === 7 ? "cancelled" : "pending",
+              }))
+              const updated = JSON.stringify(todos, null, 2)
+              yield* add("todowrite", { todos }, { title: "Tasks", output: updated, metadata: { todos } })
+              const { name, file, line } = probes[0]!
+              const args = { file, name, lines: 0 }
+              yield* add("code_symbol", args, yield* symbol.execute(args, ctx))
+              const retry = yield* add(
+                "bash",
+                { command: "bun test" },
+                {
+                  title: "Retry",
+                  metadata: { exit: 0 },
+                  output: "Retried the failing check.\nExit code 0",
+                },
+              )
+              const follow = yield* session.updateMessage({
+                ...first,
+                id: MessageID.ascending(),
+                time: { created: ++tick },
+              })
+              yield* text(follow.id, "What remains unverified?")
+              const all = yield* session.messages({ sessionID: chat.id })
+              const [merged] = ContextCompaction.commit({
+                sessionID: chat.id,
+                messages: ContextCompaction.project(all, [state!]),
+                limits,
+                mode: "auto",
+                requestID: "continuity-again",
+                ranges: [{ startId: last.id, endId: retry.id, summary: "Retry exited 0. Scope still limited." }],
+              })
+              const next = ContextCompaction.project(all, [merged!])
+              const shown = ContextCompaction.render(merged!)
+              expect(merged!.consumedBlockIDs).toEqual([state!.id])
+              for (const value of [restriction, correction, updated, "Retry exited 0", file])
+                expect(shown).toContain(value)
+              for (const value of [latest, "shell exit 2"]) expect(shown).not.toContain(value)
+              expect(merged!.protectedRecords.filter((r) => r.tool === "todowrite")).toHaveLength(1)
+              expect(ContextCompaction.content(ContextCompaction.getRaw(chat.id, retry.id))).toContain("Exit code 0")
+              expect(ContextCompaction.content(next.at(-1)!)).toContain("What remains unverified?")
+              yield* Effect.promise(() => writeFile(join(dir, file), "// moved\n\n" + files[file]))
+              const moved = yield* symbol.execute({ file, name }, { ...ctx, messages: next, messageID: follow.id })
+              expect(moved.output).toContain(file + ":" + (line + 2) + "-")
+              expect(moved.output).toContain(files[file]!.split("\n")[line - 1]!.trim())
               yield* Effect.promise(() => Bun.write(join(output, "continuity.json"), JSON.stringify(result)))
             }
           }),

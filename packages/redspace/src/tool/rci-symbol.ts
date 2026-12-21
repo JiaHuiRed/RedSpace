@@ -118,13 +118,14 @@ const declarations: Record<string, string | undefined> = {
   property_signature: "property",
 }
 
-const inferredKinds = new Set([
+const scriptKinds = [
+  ...Object.keys(declarations),
   "variable_declarator",
   "public_field_definition",
   "field_definition",
   "pair",
   "assignment_expression",
-])
+]
 
 function callable(node: SgNode | null): string | undefined {
   if (!node) return
@@ -138,22 +139,17 @@ function callable(node: SgNode | null): string | undefined {
 async function scriptSymbols(lang: Script, source: string, offset = 0, firstColumn = 0): Promise<Symbol[]> {
   try {
     // The native addon is optional in compiled distributions; do not load it at startup.
-    const { parse, Lang } = await import("@ast-grep/napi")
+    const { parse, Lang, kind: kindId } = await import("@ast-grep/napi")
     const syntax = lang === "ts" ? Lang.TypeScript : lang === "tsx" ? Lang.Tsx : Lang.JavaScript
     const output: Symbol[] = []
-    const pending: SgNode[] = [parse(syntax, source).root()]
-    while (pending.length) {
-      const node = pending.pop()
-      if (!node) break
+    // Match inside the native parser. Crossing into JS for every child dominates large files.
+    const any = scriptKinds.filter((tag) => kindId(syntax, tag) !== 0).map((kind) => ({ kind }))
+    const root: SgNode = parse(syntax, source).root()
+    const nodes = root.findAll({ rule: { all: [{ any }, { not: { inside: { kind: "ERROR", stopBy: "end" } } }] } })
+    for (const node of nodes) {
       const tag = node.kind()
-      if (typeof tag !== "string" || tag === "ERROR" || tag === "comment") continue
-      const children = node.children()
-      for (let i = children.length - 1; i >= 0; i--) {
-        if (children[i].isNamed() && !children[i].isLeaf()) pending.push(children[i])
-      }
-
+      if (typeof tag !== "string") continue
       let kind = declarations[tag]
-      if (!kind && !inferredKinds.has(tag)) continue
       let name = node.field("name")
       let span = node
       if (tag === "variable_declarator") {

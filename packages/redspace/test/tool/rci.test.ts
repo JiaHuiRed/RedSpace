@@ -522,6 +522,50 @@ it.instance("recovers precise identifiers past capped broad hits, including shor
 )
 
 it.instance(
+  "limits Godot inheritance and preloads to one visible hop within the project and scope",
+  () =>
+    Effect.gen(function* () {
+      const tool = yield* (yield* CodeContextTool).init()
+      const params = { query: "start_battle", imports: true }
+      const result = yield* tool.execute(params, ctx)
+      const hints = result.output.split("Local import candidates:")[1]
+      expect(hints).toContain("base.gd")
+      expect(hints).toContain("spell.gd")
+      expect(hints).not.toMatch(/hidden|outside|other|grandchild|fake|dynamic/)
+      const scoped = yield* tool.execute({ ...params, scope: "game/actors" }, ctx)
+      const inside = scoped.output.split("Local import candidates:")[1]
+      expect(inside).toContain("base.gd")
+      expect(inside).not.toContain("spell.gd")
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "game/hidden.gd\n",
+      "project.godot": "",
+      "game/project.godot": "",
+      "game/actors/hero.gd": [
+        'extends "base.gd"',
+        'const Spell := preload("res://spell.gd")',
+        'var bad = load("res://../outside.gd")',
+        'var hidden = load("res://hidden.gd")',
+        'var computed = load("res://dynamic.gd" + suffix)',
+        'const story = """',
+        'const Fake = preload("res://fake.gd")',
+        '"""',
+        "func start_battle(): pass",
+      ].join("\n"),
+      "game/actors/base.gd": 'extends "grandchild.gd"',
+      "game/actors/grandchild.gd": "extends Node",
+      "game/spell.gd": "extends Resource",
+      "game/hidden.gd": "",
+      "game/fake.gd": "",
+      "game/dynamic.gd": "",
+      "outside.gd": "",
+    },
+  },
+)
+
+it.instance(
   "offers one hop of relative import candidates without ignored files or out-of-scope imports",
   () =>
     Effect.gen(function* () {

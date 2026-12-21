@@ -326,6 +326,23 @@ describe("file.ripgrep", () => {
     }),
   )
 
+  it.live("exact file visibility respects ignores, literal names and full path boundaries", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tmpdir()
+      yield* write(path.join(cwd, ".ignore"), "hidden.ts\n")
+      yield* write(path.join(cwd, "hidden.ts"), "")
+      yield* write(path.join(cwd, "visible[1].ts"), "")
+      yield* mkdir(path.join(cwd, "nested"))
+      yield* write(path.join(cwd, "nested", "other.ts"), "")
+      if (process.platform !== "win32") yield* write(path.join(cwd, "odd\nother.ts"), "")
+      const exact = path.join("nested", "other.ts")
+      expect(yield* collectFiles({ cwd, exact })).toEqual([exact])
+      expect(yield* collectFiles({ cwd, exact: "other.ts" })).toEqual([])
+      expect(yield* collectFiles({ cwd, exact: "hidden.ts" })).toEqual([])
+      expect(yield* collectFiles({ cwd, exact: "visible[1].ts" })).toEqual(["visible[1].ts"])
+    }),
+  )
+
   it.live("files follows downstream demand, releases early and does not drop paths", () =>
     Effect.gen(function* () {
       const cwd = yield* tmpdir()

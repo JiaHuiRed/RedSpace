@@ -131,6 +131,8 @@ export interface SearchResult {
 
 export interface FilesInput {
   cwd: string
+  /** A relative path that must appear in the normal, ignore-aware file list. */
+  exact?: string
   glob?: string[]
   hidden?: boolean
   follow?: boolean
@@ -276,6 +278,12 @@ const diagnostics = Effect.fnUntraced(function* (stderr: Stream.Stream<Uint8Arra
 
 function filesArgs(input: FilesInput) {
   const args = ["--no-config", "--files", "--glob=!.git/*"]
+  if (input.exact) {
+    args.push("--null", "--path-separator=/")
+    const name = path.basename(input.exact)
+    // Unlike a positive --glob or a file argument, a type filter respects ignores.
+    if (/^[\w.-]+$/.test(name)) args.push(`--type-add=redexact:${name}`, "--type=redexact")
+  }
   if (input.follow) args.push("--follow")
   if (input.hidden !== false) args.push("--hidden")
   if (input.hidden === false) args.push("--glob=!.*")
@@ -445,6 +453,21 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               const code = yield* handle.exitCode
               if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
             })
+            if (input.exact) {
+              const exact = input.exact
+              const target = Buffer.from(`\0./${exact.split(path.sep).join("/")}\0`)
+              let tail = Buffer.from([0])
+              return handle.stdout.pipe(
+                Stream.concat(Stream.fromEffectDrain(finish)),
+                Stream.filter((chunk) => {
+                  const data = Buffer.concat([tail, chunk])
+                  tail = data.subarray(1 - target.length)
+                  return data.includes(target)
+                }),
+                Stream.take(1),
+                Stream.map(() => exact),
+              )
+            }
             return Stream.decodeText(handle.stdout).pipe(
               Stream.splitLines,
               Stream.filter((line) => line.length > 0),

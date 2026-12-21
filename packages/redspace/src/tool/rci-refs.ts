@@ -49,7 +49,7 @@ type Site = {
   text?: string
   hint?: string
   context?: string
-  declaration?: string
+  label?: string
 }
 type Declaration = OutlineItem & { file: LocalFile }
 type Relation = NonNullable<typeof Parameters.Type.relation>
@@ -234,7 +234,7 @@ function outputRow(root: string, site: Site, previous?: Site, expand = false) {
   const start = Math.max(0, column - 65)
   const end = column + 279
   const excerpt = `${start ? "…" : ""}${text.slice(start, end).trim()}${text.length > end ? "…" : ""}`
-  const kind = site.declaration ?? clue(relativePath(root, file.physical), text, column)
+  const kind = site.label ?? clue(relativePath(root, file.physical), text, column)
   if (expand && site.context) return `${position} [${kind}]\n${site.context}`
   const hint = kind === "connection" && site.hint ? ` (${site.hint})` : ""
   // Keep every address and its clue, but avoid copying the same complete line for each token.
@@ -369,10 +369,12 @@ export const CodeRefsTool = Tool.define(
           : "LSP was unavailable or returned no locations; using text candidates."
       let fallback = ""
       let candidate: Declaration | undefined
+      let definition: { declaration: Declaration; rows: string[] } | undefined
       const details: string[] = []
 
       const purpose = relation === "references" ? "references" : undefined
       const sceneHints = new Map<string, Map<number, string>>()
+      const multiline = new Map<string, string[]>()
       const queryLsp = Effect.fnUntraced(function* (
         client: LSP.Interface,
         anchor: LocalFile,
@@ -461,7 +463,7 @@ export const CodeRefsTool = Tool.define(
           }
           verified.push(site)
           if (declaration && target === anchor.physical && site.line === anchorLine && site.column === anchorColumn)
-            site.declaration = "declaration"
+            site.label = "declaration"
           site.text = source
           const key = `${target}\0${site.line}`
           if (relation !== "references" || expanded.has(key)) continue
@@ -479,7 +481,7 @@ export const CodeRefsTool = Tool.define(
           verified.sort(
             (a, b) => a.file.physical.localeCompare(b.file.physical) || a.line - b.line || a.column - b.column,
           )
-        if (declaration && verified.some((site) => site.declaration)) details.length = 0
+        if (declaration && verified.some((site) => site.label)) details.length = 0
         if (gd && sceneHints.size) {
           const hints: string[] = []
           for (const [scene, targets] of sceneHints) {
@@ -562,7 +564,9 @@ export const CodeRefsTool = Tool.define(
               skipped = true
               break
             }
-            sites.push({ file: local, line: item.line_number, column: match.index + 1, text })
+            const masked = multiline.get(local.physical)?.[item.line_number - 1]
+            const label = masked?.[match.index] === "\0" ? "string" : undefined
+            sites.push({ file: local, line: item.line_number, column: match.index + 1, text, label })
           }
         }
         const ordered = sites.map((site) => ({ site, relative: relativePath(root, site.file.physical) }))
@@ -597,9 +601,23 @@ export const CodeRefsTool = Tool.define(
             details.push(`Declaration candidate: ${displayPath(root, file.physical)}:${line}:${column} ${kind}.`)
           else {
             const [site] = shown.splice(index, 1)
-            site.declaration = `candidate ${kind}`
+            site.label = `candidate ${kind}`
             shown.unshift(site)
           }
+        }
+        // A unique, short definition can answer the follow-up read even offline. Use only
+        // already authorized bytes and never infer a binding or expand a stale scan.
+        if (definition && !skipped && !capped && !notes.length) {
+          const { declaration, rows } = definition
+          const site = shown.find(
+            (item) =>
+              item.file.physical === declaration.file.physical &&
+              item.line === declaration.line &&
+              item.column === declaration.column &&
+              item.text === rows[item.line - 1],
+          )
+          if (site && !(declaration.end === site.line + 1 && rows[site.line].trim() === "pass"))
+            site.context = referenceContext(site, rows, whole, declaration)
         }
         if (skipped) notes.push("Some paths could not be verified inside the workspace.")
         if (capped) notes.push(`More than ${MAX_RESULTS} text candidates; additional locations omitted.`)
@@ -675,6 +693,9 @@ export const CodeRefsTool = Tool.define(
           }
           sources.set(target.physical, source)
           if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source, name))
+          if (/\.(?:gd|pyi?)$/i.test(target.physical) && /"""|'''/.test(source))
+            multiline.set(target.physical, indentedCode(source).split(/\r?\n/))
+          if (owner && !source.includes(parts.at(-1)!)) continue
           const items = yield* Effect.promise(() => symbols(target.physical, source))
           const matches = owner ? Array.from(withOwners(items, owner), (item) => item.entry) : items
           for (const entry of matches) {
@@ -733,6 +754,7 @@ export const CodeRefsTool = Tool.define(
             }
           }
           if (declaration.candidate) candidate = declaration
+          if (purpose && matchesAnchor && anchorLines) definition = { declaration, rows: anchorLines }
         } else if (declarations.length) {
           const listed = declarations.slice(0, MAX_CANDIDATES).map(describe).join("; ")
           const more = declarations.length > MAX_CANDIDATES ? `; +${declarations.length - MAX_CANDIDATES} more` : ""

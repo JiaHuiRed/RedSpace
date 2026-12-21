@@ -2,6 +2,7 @@ import path from "node:path"
 import { Effect, Stream } from "effect"
 import type { Ripgrep } from "@/file/ripgrep"
 import { Filesystem } from "@/util/filesystem"
+import { indentedCode } from "./rci-symbol"
 import { excludes, type workspace } from "./rci-workspace"
 import type * as Tool from "./tool"
 
@@ -18,13 +19,28 @@ export const importHints = Effect.fnUntraced(function* (
 ) {
   const { root, getFile, askRead } = access
   const candidates = new Map<string, string>()
+  const resources: { file: string; target: string }[] = []
   for (const [file, source] of [...sources].slice(0, 3)) {
     const add = (target: string) => {
       const full = path.resolve(root, path.dirname(file), target)
       if (Filesystem.contains(directory, full)) candidates.set(path.relative(root, full), file)
     }
-    for (const line of source.slice(0, 32768).split("\n")) {
-      if (candidates.size >= 96) break
+    const head = source.slice(0, 32768)
+    const code = file.endsWith(".gd") ? indentedCode(head).split("\n") : undefined
+    for (const [i, line] of head.split("\n").entries()) {
+      if (candidates.size + resources.length >= 96) break
+      if (code) {
+        if (!/^\s*(?:extends|const|var)\s/.test(code[i] ?? "")) continue
+        const base = /^\s*extends\s+(["'])([^"'\\]+\.gd)\1\s*(?:#.*)?$/.exec(line)?.[2]
+        const load =
+          /^\s*(?:const|var)\s+\w+\s*(?::\s*\w*\s*)?=\s*(?:preload|load)\(\s*(["'])(res:\/\/[^"'\\]+\.gd)\1\s*\)\s*(?:#.*)?$/.exec(
+            line,
+          )?.[2]
+        const target = base ?? load
+        if (target?.startsWith("res://")) resources.push({ file, target: target.slice(6) })
+        else if (base && !base.includes(":") && !path.isAbsolute(base)) add(base)
+        continue
+      }
       const relative =
         /^\s*(?:(?:import|export)\s+(?:.*?\sfrom\s+)?|(?:const|let|var)\s+[^=]+=\s*require\(\s*)["'](\.\.?\/[^"']+)["']/.exec(
           line,
@@ -42,7 +58,7 @@ export const importHints = Effect.fnUntraced(function* (
         for (const ext of [".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.js"]) add(relative + ext)
     }
   }
-  if (!candidates.size) return ""
+  if (!candidates.size && !resources.length) return ""
   yield* ctx.ask({
     permission: "glob",
     patterns: ["**/*"],
@@ -54,11 +70,22 @@ export const importHints = Effect.fnUntraced(function* (
     Stream.runCollect,
     Effect.map((v) => Array.from(v)),
   )
-  const hits = list
-    .slice(0, 6000)
-    .map((p) => path.normalize(p))
-    .filter((p) => candidates.has(p))
-    .sort()
+  const visible = list.slice(0, 6000).map((p) => path.normalize(p))
+  // Resolve res:// only against a visible project root. An incomplete list could hide a nearer one.
+  if (resources.length && list.length <= 6000) {
+    const projects = visible
+      .filter((p) => path.basename(p) === "project.godot")
+      .map((p) => path.resolve(root, path.dirname(p)))
+      .sort((a, b) => b.length - a.length)
+    for (const { file, target } of resources) {
+      const project = projects.find((base) => Filesystem.contains(base, path.resolve(root, file)))
+      if (!project) continue
+      const full = path.resolve(project, target)
+      if (Filesystem.contains(project, full) && Filesystem.contains(directory, full))
+        candidates.set(path.relative(root, full), file)
+    }
+  }
+  const hits = visible.filter((p) => candidates.has(p)).sort()
   const rows: string[] = []
   for (const file of hits.slice(0, 6)) {
     ctx.abort.throwIfAborted()
