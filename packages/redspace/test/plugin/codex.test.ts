@@ -11,6 +11,7 @@ import {
   type IdTokenClaims,
 } from "../../src/plugin/codex"
 import { codexTurnKey } from "../../src/session/llm/request"
+import { RequestEvidence } from "../../src/session/request-evidence"
 
 function createTestJwt(payload: object): string {
   const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url")
@@ -410,6 +411,31 @@ describe("plugin.codex", () => {
     })
     await response.text()
     expect(received.at(-1)).toEqual({ body: bytes, hint: "model=gpt-6.1-sol;tier=default" })
+
+    // Replace one request during the OAuth await. Both routing and the projected
+    // history fingerprint must agree with an independent parse of the bytes sent.
+    const dispatch = async (id: string, replace: boolean) => {
+      const context = { sessionID: id, runtime: "ai-sdk" as const, modelKey: "test" }
+      const observer = RequestEvidence.create(context)
+      const value = { model: id, input: [{ role: "user", content: id }] }
+      const init = { method: "POST", body: JSON.stringify(value) }
+      const model = replace ? "changed" : id
+      await RequestEvidence.withRequest(observer, async () => {
+        const pending = RequestEvidence.withParsedBody(init, { text: init.body, value }, () =>
+          loaded.fetch!("https://api.openai.com/v1/responses", init),
+        )
+        if (replace) init.body = JSON.stringify({ model, input: [{ role: "user", content: "new" }] })
+        await (await pending).text()
+        const actual = observer.capture(undefined)
+        const fresh = RequestEvidence.create({ ...context, sessionID: id + "_fresh" }).capture(init.body)
+        if (actual.status !== "captured" || fresh.status !== "captured") throw new Error("missing transport evidence")
+        expect(actual.serialized).toEqual(fresh.serialized)
+        expect(actual.wire).toEqual(fresh.wire)
+        expect(actual.affinity).toEqual(fresh.affinity)
+        expect(received).toContainEqual({ body: init.body, hint: "model=" + model })
+      })
+    }
+    await Promise.all([dispatch("codex_a", false), dispatch("codex_b", true)])
   })
 
   test("deduplicates concurrent Codex token refreshes", async () => {

@@ -58,6 +58,39 @@ describe("prefix-probe", () => {
     expect(log).toContain("前缀在第 1 条断裂")
   })
 
+  test("rechecks text and call identity even when the tool result is mutated in place", async () => {
+    const output = { type: "text" as const, value: "原始内容" }
+    const part = { type: "tool-result" as const, toolCallId: "a", toolName: "read", output }
+    const input = base({ messages: [msg("task"), { role: "tool", content: [part] }] })
+    PrefixProbe.record(input)
+    PrefixProbe.record(input)
+    output.value = "原始内文"
+    PrefixProbe.record(input)
+    part.toolCallId = "b"
+    PrefixProbe.record(input)
+    part.toolName = "grep"
+    PrefixProbe.record(input)
+    await PrefixProbe.flush()
+    const log = await readLog()
+    expect(log.match(/前缀在第 1 条断裂/g)).toHaveLength(3)
+    expect(log).not.toContain(output.value)
+  })
+
+  test("uses the actual JSON for reordered fields and custom encoders", async () => {
+    const output = { type: "text" as const, value: "x" }
+    const part = { type: "tool-result" as const, toolCallId: "a", toolName: "read", output }
+    const record = () => PrefixProbe.record(base({ messages: [{ role: "tool", content: [part] }] }))
+    record()
+    part.output = { value: "x", type: "text" }
+    record()
+    part.output = output
+    record()
+    Object.defineProperty(output, "toJSON", { value: () => ({ type: "text", value: "other" }) })
+    record()
+    await PrefixProbe.flush()
+    expect((await readLog()).match(/前缀在第 0 条断裂/g)).toHaveLength(3)
+  })
+
   // 5670d86 修的就是这个：指纹按 sessionID 存时，同会话切模型必然逐条不等 → 报「第 0 条断裂」，
   // 而两个模型各自的 provider 前缀缓存其实都没断。实测那段日志 161 处断裂里 37 处是这么来的。
   test("同会话切模型不报假断裂", async () => {
