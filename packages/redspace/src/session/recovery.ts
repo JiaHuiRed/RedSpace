@@ -100,12 +100,18 @@ function current(db: Db, row: Row) {
   if (leaf.data.role === "user") return leaf.id === row.user_id
   if (leaf.data.parentID !== row.user_id || leaf.data.error || !turnUser(db, row)) return false
   if (leaf.data.finish && leaf.data.finish !== "tool-calls") {
-    return !!db
-      .select({ id: PartTable.id })
+    // A crash can land between persisting an empty stop and starting its retry.
+    const parts = db
+      .select({
+        type: sql<string>`json_extract(${PartTable.data}, '$.type')`,
+        text: sql<string | null>`json_extract(${PartTable.data}, '$.text')`,
+      })
       .from(PartTable)
-      .where(and(eq(PartTable.message_id, leaf.id), sql`json_extract(${PartTable.data}, '$.type') = 'tool'`))
-      .limit(1)
-      .get()
+      .where(and(eq(PartTable.message_id, leaf.id), sql`json_extract(${PartTable.data}, '$.type') IN ('tool', 'text')`))
+      .all()
+    if (parts.some((part) => part.type === "tool")) return true
+    if (leaf.data.finish !== "stop" || leaf.data.summary || leaf.data.structured !== undefined) return false
+    return !parts.some((part) => part.text?.trim())
   }
   return true
 }

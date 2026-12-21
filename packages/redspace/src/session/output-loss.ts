@@ -28,8 +28,7 @@ export function detect(input: {
 }): OutputLoss | undefined {
   if (input.finish !== "stop" || input.parts.some((part) => part.type === "tool")) return undefined
   const trimmed = input.text.trimEnd()
-  // 空正文不在这里处理：那种形态交给循环已有的 reasoningOnly / producedNothing 兜底，
-  // 否则「只思考不回答」会被这里抢走，续跑提示也对不上（没有预告可引用）。
+  // 空正文由提示循环按连续空回复处理，不能使用引用动作预告的纠正提示。
   if (!trimmed || !ANNOUNCEMENT_TAIL.test(trimmed)) return undefined
   const visibleTokens = Token.estimateReporting(input.text)
   return { missingTokens: Math.max(0, input.outputTokens - visibleTokens) }

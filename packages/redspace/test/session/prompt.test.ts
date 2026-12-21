@@ -41,6 +41,7 @@ import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
+import * as Recovery from "../../src/session/recovery"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -7547,6 +7548,98 @@ noLLMServer.instance(
 )
 
 // Regression: empty assistant turn loop
+
+it.instance("empty responses get a fresh retry budget after a tool call in the same turn", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Intermittent empty responses" })
+    const filePath = path.join(dir, "probe.txt")
+    yield* Effect.promise(() => Bun.write(filePath, "read once"))
+    yield* llm.push(
+      reply().stop(),
+      reply().tool("read", { filePath }),
+      reply().text("  ").stop(),
+      reply().stop(),
+      reply().text("finished").stop(),
+    )
+
+    const result = yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      parts: [{ type: "text", text: "Read probe.txt" }],
+    })
+    const messages = yield* sessions.messages({ sessionID: chat.id })
+    const tools = messages.flatMap((message) => message.parts.filter((part) => part.type === "tool"))
+    expect(tools.map((part) => part.state.status)).toEqual(["completed"])
+    expect(result.parts.some((part) => part.type === "text" && part.text === "finished")).toBe(true)
+    expect(yield* llm.calls).toBe(5)
+  }),
+)
+
+it.instance("empty responses share a consecutive limit with reasoning-only replies and reset on new input", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* sessions.create({ title: "Consecutive empty responses" })
+    const turn = { sessionID: chat.id, agent: "build", model: ref }
+    yield* llm.push(
+      reply().stop(),
+      reply().reason("no final output").stop(),
+      reply().text("\n ").stop(),
+      reply().stop(),
+      reply().text("new answer").stop(),
+    )
+
+    const failed = yield* prompt.prompt({ ...turn, parts: [{ type: "text", text: "First request" }] })
+    expect(yield* llm.calls).toBe(3)
+    expect(failed.info).toMatchObject({
+      role: "assistant",
+      error: { name: "APIError", data: { isRetryable: false, metadata: { code: "empty_response" } } },
+    })
+    const next = yield* prompt.prompt({ ...turn, parts: [{ type: "text", text: "New request" }] })
+    expect(next.parts.some((part) => part.type === "text" && part.text === "new answer")).toBe(true)
+    expect(yield* llm.calls).toBe(5)
+  }),
+)
+
+it.instance("an empty stop can resume from the stored turn without replenishing retries", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Empty stop checkpoint", mode: "code" })
+    const { assistant } = yield* seed(chat.id, { finish: "stop" })
+    const finished = Recovery.start(chat, assistant.parentID)!
+    Recovery.advance(finished, assistant.id, 1, 0)
+    Recovery.release(finished)
+    expect(Recovery.view(chat.id)).toBeNull()
+    Recovery.finish(finished)
+
+    const run = Recovery.start(chat, assistant.parentID)!
+    for (const step of [2, 3]) {
+      const now = Date.now()
+      const msg = yield* sessions.appendMessage({
+        ...assistant,
+        id: MessageID.ascending(),
+        time: { created: now, completed: now },
+      })
+      Recovery.advance(run, msg.id, step, 0)
+    }
+    Recovery.release(run)
+    const decision = yield* Effect.promise(() =>
+      Recovery.decide(chat.id, { version: run.version, action: "resume" }, () => true),
+    )
+    expect(decision.result).toBe("resuming")
+    if (decision.result !== "resuming") return
+    yield* llm.push(reply().stop(), reply().text("must not run").stop())
+    const result = yield* (yield* SessionPrompt.Service).loop({ sessionID: chat.id }, undefined, decision.run)
+    expect(result.info).toMatchObject({ error: { data: { metadata: { code: "empty_response" } } } })
+    expect(yield* llm.calls).toBe(1)
+    expect(Recovery.view(chat.id)).toBeNull()
+  }),
+)
 
 it.instance("does not loop empty assistant turns for a simple reply", () =>
   Effect.gen(function* () {
