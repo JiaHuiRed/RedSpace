@@ -3,6 +3,8 @@ import { InstanceLayer } from "@/project/instance-layer"
 import { InstanceStore } from "@/project/instance-store"
 import type { InstanceContext } from "@/project/instance-context"
 import { Project } from "@/project/project"
+import { projectScaffold } from "@/project/scaffold"
+import { SessionStatus } from "@/session/status"
 import { Database } from "@/storage/db"
 import { eq } from "drizzle-orm"
 import { ProjectTable } from "../project/project.sql"
@@ -20,6 +22,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { AppProcess } from "@redcode-ai/core/process"
 import { InstanceState } from "@/effect/instance-state"
 import { realpathSync } from "fs"
+import { lstat } from "node:fs/promises"
 
 const log = Log.create({ service: "worktree" })
 // 260917 Red 隔离 worktree 用完不删会无限累积：实测本机 data/worktree 曾达 9.5 GB / 36 个副本，
@@ -27,6 +30,28 @@ const log = Log.create({ service: "worktree" })
 //   告知 worktree 路径，使用者可能回去检查——所以保留一个时间窗，每次创建新副本前顺手回收同项目
 //   下超过该窗口的旧副本。
 const WORKTREE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+
+// 与项目忽略规则分开。计划、图片和本地报告即使被 Git 忽略也可能只有这一份。
+const disposable = ["node_modules/", ".turbo/", ".vite/", "__pycache__/", "*.tsbuildinfo"].map(
+  (pattern) => `--exclude=${pattern}`,
+)
+
+const templates = new Map<string, string>([
+  ...Object.entries(projectScaffold).map(([name, content]) => [`.redcode/${name}`, content] as const),
+  [".redspace/.gitignore", projectScaffold[".gitignore"]] as const,
+])
+
+// 默认插件清单只有一个依赖。额外插件、脚本或其他自定义字段都应阻止回收。
+const pluginManifest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      dependencies: Schema.Struct({
+        "@opencode-ai/plugin": Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+[\w.+-]*$/)),
+      }),
+    }),
+  ),
+  { onExcessProperty: "error" },
+)
 
 export const Event = {
   Ready: BusEvent.define(
@@ -148,6 +173,7 @@ export interface Interface {
   readonly create: (input?: CreateInput) => Effect.Effect<Info, Error>
   readonly list: () => Effect.Effect<(Omit<Info, "branch"> & { branch?: string })[], Error>
   readonly remove: (input: RemoveInput) => Effect.Effect<boolean, Error>
+  readonly removeIfSafe: (input: RemoveInput) => Effect.Effect<boolean, Error>
   readonly scheduleRemove: (input: RemoveInput) => Effect.Effect<void>
   readonly reset: (input: ResetInput) => Effect.Effect<boolean, Error>
 }
@@ -155,6 +181,7 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@redcode/Worktree") {}
 
 type GitResult = {
+  truncated: boolean
   code: number
   text: string
   stderr: string
@@ -176,7 +203,13 @@ const START_SCRIPT_TIMEOUT = Duration.minutes(5)
 export const layer: Layer.Layer<
   Service,
   never,
-  AppFileSystem.Service | Path.Path | AppProcess.Service | Git.Service | Project.Service | InstanceStore.Service
+  | AppFileSystem.Service
+  | Path.Path
+  | AppProcess.Service
+  | Git.Service
+  | Project.Service
+  | InstanceStore.Service
+  | SessionStatus.Service
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -187,15 +220,17 @@ export const layer: Layer.Layer<
     const gitSvc = yield* Git.Service
     const project = yield* Project.Service
     const store = yield* InstanceStore.Service
+    const statuses = yield* SessionStatus.Service
 
     const git = Effect.fnUntraced(
-      function* (args: string[], opts?: { cwd?: string; timeout?: Duration.Input }) {
+      function* (args: string[], opts?: { cwd?: string; timeout?: Duration.Input; maxOutputBytes?: number }) {
         const result = yield* appProcess.run(
           ChildProcess.make("git", args, { cwd: opts?.cwd, extendEnv: true, stdin: "ignore" }),
-          { timeout: opts?.timeout ?? TIMEOUT },
+          { timeout: opts?.timeout ?? TIMEOUT, maxOutputBytes: opts?.maxOutputBytes },
         )
         return {
           code: result.exitCode,
+          truncated: result.stdoutTruncated,
           text: result.stdout.toString("utf8"),
           stderr: result.stderr.toString("utf8"),
           timedOut: false,
@@ -207,6 +242,7 @@ export const layer: Layer.Layer<
         return Effect.succeed({
           // code 1 是这里合成的失败标记,不是 git 真的返回过 1;真正的事实在 timedOut 上。
           code: 1,
+          truncated: false,
           text: "",
           stderr: e instanceof Error ? e.message : String(e),
           timedOut: AppProcess.isTimeout(e),
@@ -323,7 +359,7 @@ export const layer: Layer.Layer<
     })
 
     const createFromInfo = Effect.fn("Worktree.createFromInfo")(function* (info: Info, startCommand?: string) {
-      // 260917 Red 后台跑：创建路径本身不能等回收——删目录要过 git（worktree remove + branch -D），
+      // 260917 Red 后台跑：创建路径本身不能等回收——删目录要过 git（worktree remove + branch -d），
       //   同步串在这里会把每次 task 启动拖慢数秒（实测把测试拖到 30s 超时）。forkIn(scope) 与相邻
       //   的 bootstrap 同一模式。
       yield* reap().pipe(Effect.forkIn(scope))
@@ -448,7 +484,7 @@ export const layer: Layer.Layer<
       })
     }
 
-    const remove = Effect.fn("Worktree.remove")(function* (input: RemoveInput) {
+    const remove = Effect.fn("Worktree.remove")(function* (input: RemoveInput, automatic = false) {
       const ctx = yield* InstanceState.context
       if (ctx.project.vcs !== "git") {
         return yield* new NotGitError({ message: "Worktrees are only supported for git projects" })
@@ -460,7 +496,7 @@ export const layer: Layer.Layer<
       }
 
       const list = yield* git(["worktree", "list", "--porcelain"], { cwd: ctx.worktree })
-      if (list.code !== 0) {
+      if (list.code !== 0 || (automatic && list.stderr)) {
         return yield* new RemoveFailedError({ message: list.stderr || list.text || "Failed to read git worktrees" })
       }
 
@@ -468,6 +504,10 @@ export const layer: Layer.Layer<
       const entry = yield* locateWorktree(entries, directory)
 
       if (!entry?.path) {
+        if (automatic) {
+          log.warn("worktree auto-removal skipped for unregistered directory", { directory })
+          return false
+        }
         const directoryExists = yield* fs.exists(directory).pipe(Effect.orDie)
         if (directoryExists) {
           yield* stopFsmonitor(directory)
@@ -476,9 +516,14 @@ export const layer: Layer.Layer<
         return true
       }
 
+      if (automatic && !(yield* safeToAutoRemove(directory, entry.branch))) return false
+
       yield* stopFsmonitor(entry.path)
-      const removed = yield* git(["worktree", "remove", "--force", entry.path], { cwd: ctx.worktree })
+      // 检查后仍可能发生写入。自动回收尊重 Git 的最终拒绝，也不递归删除残留目录。
+      const args = automatic ? ["worktree", "remove", entry.path] : ["worktree", "remove", "--force", entry.path]
+      const removed = yield* git(args, { cwd: ctx.worktree })
       if (removed.code !== 0) {
+        if (automatic) return yield* new RemoveFailedError({ message: "Git refused automatic worktree removal" })
         const next = yield* git(["worktree", "list", "--porcelain"], { cwd: ctx.worktree })
         if (next.code !== 0) {
           return yield* new RemoveFailedError({
@@ -494,11 +539,11 @@ export const layer: Layer.Layer<
         }
       }
 
-      yield* cleanDirectory(entry.path)
+      if (!automatic) yield* cleanDirectory(entry.path)
 
       const branch = entry.branch?.replace(/^refs\/heads\//, "")
       if (branch) {
-        const deleted = yield* git(["branch", "-D", branch], { cwd: ctx.worktree })
+        const deleted = yield* git(["branch", automatic ? "-d" : "-D", branch], { cwd: ctx.worktree })
         if (deleted.code !== 0) {
           return yield* new RemoveFailedError({
             message: deleted.stderr || deleted.text || "Failed to delete worktree branch",
@@ -509,41 +554,49 @@ export const layer: Layer.Layer<
       return true
     })
 
-    // 260918 Red 自动回收先确认受管边界、clean 状态和 commit 仍有其他 ref 保留；
-    // 显式 remove 仍保留 force 语义，避免把用户删除和后台 GC 混成同一安全等级。
-    const safeToAutoRemove = Effect.fnUntraced(function* (input: RemoveInput) {
-      const ctx = yield* InstanceState.context
-      const directory = yield* resolveManagedDirectory(ctx, input.directory)
-      if (!directory) {
-        log.warn("worktree auto-removal skipped outside managed root", { directory: input.directory })
-        return false
-      }
+    const removeIfSafe = (input: RemoveInput) => remove(input, true)
 
-      const list = yield* git(["worktree", "list", "--porcelain"], { cwd: ctx.worktree })
-      if (list.code !== 0) {
-        log.warn("worktree auto-removal skipped because worktree list failed", {
-          directory,
-          message: list.stderr || list.text,
+    // 不使用 --exclude-standard，避免漏掉用户忽略的本地成果。模板列表很短，截断即保留。
+    const onlyGeneratedFiles = Effect.fnUntraced(
+      function* (directory: string) {
+        const local = yield* git(["ls-files", "--others", "-z", ...disposable], {
+          cwd: directory,
+          maxOutputBytes: 1024,
         })
-        return false
-      }
+        if (local.code !== 0 || local.stderr || local.truncated) return false
+        const names = new Set(local.text.split("\0").filter(Boolean))
+        for (const name of names) {
+          // 锁文件只随同目录下可重建的默认插件清单回收。清单本身仍须通过下面的检查。
+          if (name === ".redcode/package-lock.json" && names.has(".redcode/package.json")) continue
+          if (name === ".redspace/package-lock.json" && names.has(".redspace/package.json")) continue
+          const expected = templates.get(name)
+          const manifest = name === ".redcode/package.json" || name === ".redspace/package.json"
+          if (!expected && !manifest) return false
+          const file = pathSvc.join(directory, name)
+          const info = yield* Effect.tryPromise(() => lstat(file))
+          if (!info.isFile() || info.size > 4096) return false
+          const text = yield* fs.readFileString(file)
+          if (text === expected) continue
+          if (!manifest || Option.isNone(pluginManifest(text))) return false
+        }
+        return true
+      },
+      Effect.orElseSucceed(() => false),
+    )
 
-      const entry = yield* locateWorktree(parseWorktreeList(list.text), directory)
-      if (!entry?.path) {
-        log.warn("worktree auto-removal skipped for unregistered directory", { directory })
-        return false
-      }
-
+    const safeToAutoRemove = Effect.fnUntraced(function* (directory: string, ownRef?: string) {
+      const ctx = yield* InstanceState.context
       const status = yield* git(["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=all"], {
-        cwd: entry.path,
+        cwd: directory,
+        maxOutputBytes: 1,
       })
-      if (status.code !== 0 || status.text.trim()) {
+      if (status.code !== 0 || status.stderr || status.text) {
         log.warn("worktree auto-removal skipped for dirty worktree", { directory })
         return false
       }
 
-      const head = yield* git(["rev-parse", "HEAD"], { cwd: entry.path })
-      if (head.code !== 0 || !head.text.trim()) {
+      const head = yield* git(["rev-parse", "HEAD"], { cwd: directory })
+      if (head.code !== 0 || head.stderr || !head.text.trim()) {
         log.warn("worktree auto-removal skipped because HEAD could not be read", { directory })
         return false
       }
@@ -551,12 +604,11 @@ export const layer: Layer.Layer<
       const refs = yield* git(["for-each-ref", "--contains", head.text.trim(), "--format=%(refname)"], {
         cwd: ctx.worktree,
       })
-      if (refs.code !== 0) {
+      if (refs.code !== 0 || refs.stderr) {
         log.warn("worktree auto-removal skipped because refs could not be inspected", { directory })
         return false
       }
 
-      const ownRef = entry.branch
       const retainedRefs = refs.text
         .split(/\r?\n/)
         .map((ref) => ref.trim())
@@ -566,6 +618,18 @@ export const layer: Layer.Layer<
         return false
       }
 
+      if (!(yield* onlyGeneratedFiles(directory))) {
+        log.warn("worktree auto-removal skipped for local files or incomplete scan", { directory })
+        return false
+      }
+
+      for (const session of yield* statuses.listActive()) {
+        const active = yield* canonical(session.directory)
+        if (active === directory || active.startsWith(directory + pathSvc.sep)) {
+          log.warn("worktree auto-removal skipped for active session", { directory })
+          return false
+        }
+      }
       return true
     })
 
@@ -573,12 +637,7 @@ export const layer: Layer.Layer<
     // 决策: docs/notes/implemented/bug-fix/2026-09-18-background-task-cancellation-and-worktree-cleanup.md
     const scheduleRemove = Effect.fn("Worktree.scheduleRemove")(function* (input: RemoveInput) {
       yield* Effect.sleep(`${WORKTREE_RETENTION_MS} millis`).pipe(
-        Effect.andThen(
-          Effect.gen(function* () {
-            if (!(yield* safeToAutoRemove(input))) return
-            yield* remove(input)
-          }),
-        ),
+        Effect.andThen(removeIfSafe(input)),
         Effect.catchCause((cause) =>
           Effect.sync(() => log.error("scheduled worktree cleanup failed", { directory: input.directory, cause })),
         ),
@@ -587,7 +646,7 @@ export const layer: Layer.Layer<
     })
 
     const cleanupFailed = Effect.fnUntraced(function* (info: Info) {
-      yield* remove({ directory: info.directory }).pipe(
+      yield* removeIfSafe({ directory: info.directory }).pipe(
         Effect.catchCause((cause) =>
           Effect.sync(() =>
             log.error("worktree cleanup after bootstrap failure failed", {
@@ -599,8 +658,6 @@ export const layer: Layer.Layer<
       )
     })
 
-    // 260917 Red 走 remove 而不是直接 fs.remove：remove 会注销 git 注册、删分支、停 fsmonitor，
-    //   也能处理"注册已注销只剩目录"的残骸（git worktree remove 走不通时它自己会降级清目录）。
     const reap = Effect.fnUntraced(function* () {
       const ctx = yield* InstanceState.context
       const root = pathSvc.join(Global.Path.data, "worktree", ctx.project.id)
@@ -616,8 +673,7 @@ export const layer: Layer.Layer<
             if (!info || info.type !== "Directory") return
             const mtime = Option.getOrUndefined(info.mtime)
             if (mtime === undefined || mtime.getTime() >= cutoff) return
-            if (!(yield* safeToAutoRemove({ directory: target }))) return
-            yield* remove({ directory: target }).pipe(
+            yield* removeIfSafe({ directory: target }).pipe(
               Effect.catchCause((cause) =>
                 Effect.sync(() => log.error("worktree reap failed", { directory: target, cause })),
               ),
@@ -803,11 +859,22 @@ export const layer: Layer.Layer<
       return true
     })
 
-    return Service.of({ makeWorktreeInfo, createFromInfo, createAndWait, create, list, remove, scheduleRemove, reset })
+    return Service.of({
+      makeWorktreeInfo,
+      createFromInfo,
+      createAndWait,
+      create,
+      list,
+      remove,
+      removeIfSafe,
+      scheduleRemove,
+      reset,
+    })
   }),
 )
 
 export const appLayer = layer.pipe(
+  Layer.provide(SessionStatus.defaultLayer),
   Layer.provide(Git.defaultLayer),
   Layer.provide(AppProcess.defaultLayer),
   Layer.provide(Project.defaultLayer),

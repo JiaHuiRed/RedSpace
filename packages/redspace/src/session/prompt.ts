@@ -297,11 +297,10 @@ export const layer = Layer.effect(
           Effect.ensuring(disposeCtx),
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return Effect.void
-            // 260918 Red 失败/取消没有可审计产出，InstanceStore 已在上面的 ensuring 释放子进程；
-            // 决策: docs/notes/implemented/bug-fix/2026-09-18-background-task-cancellation-and-worktree-cleanup.md
+            // 失败或取消前可能已经落盘。释放实例后沿用自动回收的保护条件。
             return Effect.uninterruptible(
               wt
-                .remove({ directory: info.directory })
+                .removeIfSafe({ directory: info.directory })
                 .pipe(
                   Effect.catchCause((cause) =>
                     Effect.sync(() =>

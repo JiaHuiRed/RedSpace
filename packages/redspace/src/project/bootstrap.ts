@@ -21,6 +21,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
 import path from "path"
 import { projectRoot } from "./root"
+import { projectScaffold } from "./scaffold"
 import TEMPLATE_KARINA from "./template/souls/karina.md" with { type: "text" }
 import TEMPLATE_YUQI from "./template/souls/yuqi.md" with { type: "text" }
 import TEMPLATE_MEMORY from "./template/MEMORY.md" with { type: "text" }
@@ -128,7 +129,7 @@ export const layer = Layer.effect(
             const directory = path.join(root, profileDirectory())
             yield* fs.ensureDir(directory)
             yield* Effect.tryPromise(() =>
-              writeFile(path.join(directory, ".gitignore"), "*\n", { flag: "wx" }).catch(
+              writeFile(path.join(directory, ".gitignore"), projectScaffold[".gitignore"], { flag: "wx" }).catch(
                 (error: NodeJS.ErrnoException) => {
                   if (error.code !== "EEXIST") throw error
                 },
@@ -141,16 +142,9 @@ export const layer = Layer.effect(
           if (hasOpencode || hasRedcode) return
           const projectRedcode = path.join(root, ".redcode")
           yield* fs.ensureDir(projectRedcode)
-          yield* fs.writeFileString(path.join(projectRedcode, ".gitignore"), "*\n")
-          yield* fs.ensureDir(path.join(projectRedcode, "docs"))
-          yield* fs.writeFileString(
-            path.join(projectRedcode, "docs", "README.md"),
-            "# 私有进度文档\n\n本机私有的任务进度、待办和环境资料放这里；在项目 MEMORY.md 的「当前进度」保留相关入口。\n\n- 按主题维护一份文档，标注进行中、已完成或已搁置及更新日期。\n- 记录当前状态、已完成结果、下一步与阻塞；状态变化时更新同一处。\n- 续接时沿索引读取相关文档。\n- 已有项目文档或决策约定可承接的内容写回原处。\n",
-          )
-          yield* fs.writeFileString(
-            path.join(projectRedcode, "MEMORY.md"),
-            "# 项目记忆\n\n> 当前进度与教训索引；详细资料放 `.redcode/docs/` 或已有项目文档，维护方式见 memory skill。\n\n## 当前进度\n\n- [当前目标、已完成结果、未完成事项和下一步入口]\n\n## 项目入口与约定\n\n- [路径或工具入口：用途与项目特有约束]\n\n## 教训索引\n\n- [触发条件：行动 → 正文路径或库条目标题]\n\n## 新增暂存\n\n暂无。\n",
-          )
+          for (const [name, content] of Object.entries(projectScaffold)) {
+            yield* fs.writeWithDirs(path.join(projectRedcode, name), content)
+          }
         }).pipe(Effect.catchCause(Effect.logWarning))
       }
       // everything depends on config so eager load it for nice traces

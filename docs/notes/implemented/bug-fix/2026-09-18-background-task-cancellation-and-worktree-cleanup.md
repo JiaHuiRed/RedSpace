@@ -15,11 +15,8 @@ MCP/LSP 子进程和 worktree。
 
 - `task_status(cancel: true)` 经 `BackgroundJob.cancelTree()` 取消目标 job 及按 session 关系匹配的
   嵌套 background job；`SessionRunState.cancel()` 复用同一棵取消树。它不把单纯 `wait` 超时视为取消。
-- 隔离任务失败或被中断时，先由 `runIsolated` 的 existing finalizer 释放 InstanceStore 和子进程，
-  再以不可中断的 cleanup 移除 worktree。
-- 隔离任务成功时仍保留 worktree 七天供检查和手动合并；完成后在 parent instance scope 安排一次
-  `Worktree.remove`，不再依赖下一次创建任务才触发。进程重启前未到期的目录仍由创建路径的既有
-  `reap()` 兜底。
+- 隔离任务失败或被中断时，`runIsolated` 先释放实例和子进程，然后立即检查是否可以移除工作树。任务失败前也可能已写入成果。启动失败走同一检查。
+- 成功时保留工作树七天供检查和手动合并。完成后在父实例作用域安排一次 `Worktree.removeIfSafe`，进程重启后由创建路径的 `reap()` 补扫。
 
 `task_status` 的模型可见变化只有一个固定的可选 `cancel` 布尔参数和一行说明；固定 system prefix
 不变，工具定义的既有尾部增加该参数，因而不移动其他工具或注入段。没有新增模型可见数据源，
@@ -32,19 +29,20 @@ MCP/LSP 子进程和 worktree。
 - **成功后立即删除**：否决——`task` 输出的 worktree 路径是检查和合并子代理产出的通路。
 - **仅保留创建时的 opportunistic reap**：否决——没有后续创建时，过期目录没有回收时机。
 
+## 自动回收的条件
+
+[工作树服务](../../../../packages/redspace/src/worktree/index.ts)在自动回收前按以下条件判断。任一项无法确认时，保留工作树。
+
+1. 规范化目录后确认它位于当前项目的受管目录下，仍在 Git 注册列表内。Windows 先统一短路径与长路径。
+2. Git 状态干净，`HEAD` 可读，至少还有一个自身分支以外的引用包含该提交。
+3. 通过 `git ls-files --others -z` 检查普通状态可能遗漏的本地文件。省去标准忽略规则，仅排除 `node_modules/`、`.turbo/`、`.vite/`、`__pycache__/` 和 `*.tsbuildinfo`。输出超过 1 KiB、扫描出错或有警告时保留工作树。
+4. 项目根的 `.redcode/` 中只有与[初始化模板](../../../../packages/redspace/src/project/scaffold.ts)一致的 `.gitignore`、`MEMORY.md` 和 `docs/README.md` 可随副本删除。安装版的 `.redspace/.gitignore` 也比较原文。两种目录均允许仅含默认插件依赖的 `package.json` 和配套 `package-lock.json`。模板或清单超过 4 KiB、无法读取或为符号链接时保留。其他本地文件无论是否被忽略都保留。
+5. 同一运行时内，工作树目录及子目录均没有 `busy` 或 `retry` 会话。只读已加载实例的状态，避免检查本身触发项目初始化。
+
+自动移除采用 `git worktree remove`，拒绝后不强删残留目录。清理分支使用 `git branch -d`，Git 拒绝删除的分支会保留。用户主动调用 `remove` 时仍沿用原先的受管目录检查和强制删除语义。
+
 ## 后果
 
-取消会等待失败路径的 Git worktree 移除完成，最坏受既有 Git 子进程超时约束；这以一次取消较慢
-换取不留进程和目录残骸。成功 worktree 在 sidecar 连续运行时到期主动删除；sidecar 重启会中断
-未到期的延时 fiber，随后首次创建 worktree 时的既有扫除仍会删除过期目录。
-
-## 补记（260918）：自动回收安全门
-
-- `packages/opencode/src/worktree/index.ts` 的 `remove` 现在只接受
-  `Global.Path.data/worktree/<project-id>` 下的子目录，拒绝 managed root 本身和越界路径；
-  Windows 8.3 短路径与 Git 返回的长路径统一后再比较。
-- `reap` 与成功任务的延时回收在删除前都要求目录仍是 Git registered worktree、工作树 clean、
-  `HEAD` 可读，且该 commit 仍被其他 ref 保留。dirty、唯一 commit、未注册目录或 Git 检查失败时只记
-  warning 并保留目录；显式 `remove` 仍保留原有 force 语义。
-- 回归覆盖越界目录拒绝、Windows 路径别名、clean 回收，以及 dirty/唯一 commit 自动保留。
-  ABA generation identity、失败后的持久重试队列仍是后续独立批次，不与本次安全门混改。
+取消会等待清理检查，耗时受各 Git 命令的超时约束。被跳过的副本会占用空间，后续创建副本时可再次检查。
+会话检测覆盖当前运行时，无法阻止其他进程在检查结束后写入新文件。目录改名复用和持久化重试仍未覆盖。
+复现步骤与验收见[补丁收尾验证与工作树自动回收](../../../plans/2026-12-21-verification-worktree.md)。
