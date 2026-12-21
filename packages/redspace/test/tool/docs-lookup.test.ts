@@ -65,6 +65,32 @@ test("finds current project evidence, observes edits, and keeps private or redir
   ).rejects.toThrow("read permission denied")
 })
 
+test("matches adjacent Chinese and identifiers without letting a repeated path and heading dominate", async () => {
+  await using tmp = await tmpdir()
+  const root = path.join(tmp.path, "docs/notes/implemented")
+  await Bun.write(path.join(root, "a-workspace.md"), "# Workspace\n\nWorkspace 目录的设置。")
+  await Bun.write(path.join(root, "z-import.md"), "# 迁移\n\nAtlas workspace 支持直接导入。")
+  for (const query of ["Atlas workspace 还能迁移吗", "Atlas的workspace还能迁移吗"]) {
+    const answer = output(await lookup.execute({ query }, context(tmp.path)))
+    expect(answer.split("\n\n")[1]).toContain("z-import.md:3")
+  }
+})
+
+test("keeps the retirement notice with a matching older passage in a mixed decision", async () => {
+  await using tmp = await tmpdir()
+  const note = path.join(tmp.path, "docs/notes/implemented/import.md")
+  await Bun.write(
+    note,
+    "# 目录\n\n> 自动导入已退役。\n\n## 原方案\n\nAtlas 自动导入会扫描目录。\n\n## 导出\n\nOrion 支持批量导出。",
+  )
+  const answer = output(await lookup.execute({ query: "Atlas" }, context(tmp.path)))
+  expect(answer).toContain("import.md:7")
+  expect(answer).toContain("L3")
+  expect(answer).toContain("自动导入已退役")
+  expect(answer).toContain("Atlas 自动导入会扫描目录")
+  expect(output(await lookup.execute({ query: "Orion" }, context(tmp.path)))).not.toContain("退役")
+})
+
 test("ranks the version named in the query ahead of a filename that sorts first", async () => {
   await using tmp = await tmpdir()
   const older = "docs/notes/implemented/a-cache.md"
