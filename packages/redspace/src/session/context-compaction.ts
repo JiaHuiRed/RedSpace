@@ -79,7 +79,7 @@ export interface CommitInput {
 // 261012 Red 死路径清理：`mode` 的 `"model"` 取值与 `condensedSummaries` 已移除——
 // 模型侧 compress 工具在 0.12.5 退役后，生产调用方只剩 compaction.ts（`"auto"`）与
 // context-import.ts（`"import"`，该模块本身仅测试调用），非 auto 分支全部不可达。
-// 清查依据：docs/notes/proposed/architecture/2026-10-12-codex-compaction-design-comparison.md。
+// 清查依据：docs/notes/archived/architecture/2026-10-12-codex-compaction-design-comparison.md。
 // 原始 message/part 一律不改。决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md。
 export function list(sessionID: SessionID): Block[] {
   return Database.use((db) => db.select().from(Table)
@@ -203,7 +203,7 @@ export function commit(input: CommitInput): Block[] {
           consumed.push(old)
           sources.push(...old.sourceMessageIDs)
           // 261012 Red 保护记录收敛出口（对齐 codex 有界重建，对照见
-          // docs/notes/proposed/architecture/2026-10-12-codex-compaction-design-comparison.md 借鉴项 #1/#2）：
+          // docs/notes/archived/architecture/2026-10-12-codex-compaction-design-comparison.md 借鉴项 #1/#2）：
           // 旧块记录不再机械全量继承——按预算携带（用户原文优先、同类内最新优先、整条保留或
           // 丢弃），超限的旧记录退到账本可经 block:<id> 读回。没有出口时 protectedRecords
           // 单调膨胀（实测 41→100 条 / 25,932→82,454 字符），把每次压缩的回收需求越吃越高。

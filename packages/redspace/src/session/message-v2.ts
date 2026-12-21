@@ -1000,7 +1000,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   //   一条合成 user 通知。纯派生自 time.created：不落库、字节确定，边界只在跨天那轮
   //   出现一次、之后逐字节稳定（缓存只在该轮失效一次）；未跨天零字节。格式与
   //   system 尾部的 toDateString() 同源，与下方 model changed 通知同一先例。
-  //   决策与模型可见四问：docs/notes/proposed/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
+  //   决策与模型可见四问：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
   let previousUserDate: string | undefined
   for (const msg of input) {
     // 260707 Red toUIMessages 同步遍历全部历史消息（含 truncateToolOutput 等重活），
@@ -1117,7 +1117,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
       //   中途读库组装 body，把中间态条目带上线；条目收尾后下一请求前缀在该条目分叉、
       //   尾部缓存作废（实测 ses_ffe5e5 三次中段回退共 ≈20k token，383→8363 字符改写）。
       //   跳过后收尾消息以完整形态首次出现，投影保持纯追加。取证与决策：
-      //   docs/notes/proposed/bug-fix/2026-10-12-gpt-6.1-sol-cache-instability.md §2026-11-04
+      //   docs/notes/archived/bug-fix/2026-10-12-gpt-6.1-sol-cache-instability.md §2026-11-04
       // 261124 Red 流式中改以 completed 缺失为准：idle 兜底掐流（processor 的
       //   Stream.timeoutOrElse → Stream.empty）是正常收尾，既没有 finish 事件也不走中断
       //   error 路径，旧判定把这种「已收尾」消息当在途永久跳过——模型看不到自己上一次
@@ -1347,7 +1347,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 //   三道门槛：收尾形态（length/中止）、尾段形态（跳过 step-finish 记账件后必须是
 //   非空正文，synthetic 通知/ignored 不算）、无悬空工具（pending/running 的 tool
 //   part 意味着截断点在工具声明上，prefill 回传会违反配对协议）。
-//   note：docs/notes/proposed/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
+//   note：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
 export function continuable(message: Assistant & { parts: Part[] }): boolean {
   if (message.finish === "length") {
     // 输出上限截断，唯一可续写的正常收尾形态

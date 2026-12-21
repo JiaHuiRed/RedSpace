@@ -58,7 +58,7 @@ const mergeOptions = (target: Record<string, any>, source: Record<string, any> |
   mergeDeep(target, source ?? {}) as Record<string, any>
 
 // GPT-6.2 起将固定指令放进可缓存的 input 前缀；6.1 及以前保留顶层 instructions。
-// docs/notes/proposed/feature/2026-11-19-instructions-developer-prefix.md
+// docs/notes/implemented/feature/2026-11-19-instructions-developer-prefix.md
 export function usesDeveloperInstructions(input: {
   readonly model: Provider.Model
   readonly provider: Provider.Info

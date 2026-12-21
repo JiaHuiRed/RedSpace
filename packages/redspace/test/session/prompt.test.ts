@@ -1292,7 +1292,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
         const prefix = (requests[0].messages as { role: string; content: string }[])[0]
         expect(prefix.role).toBe("system")
         // 261120 Red Chat 最小前缀：主 Chat 不再注入共享交流契约，规则收敛到 chat.md。
-        // docs/notes/implemented/architecture/2026-11-20-companion-prefix-v3.md
+        // docs/notes/archived/architecture/2026-11-20-companion-prefix-v3.md
         expect(prefix.content).not.toContain(CONVERSATION)
         expect(prefix.content).not.toContain("Commit attribution:")
         expect(prefix.content).not.toContain("Workspace search:")

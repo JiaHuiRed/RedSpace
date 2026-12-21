@@ -178,7 +178,7 @@ function fingerprint(projectID: ProjectID) {
 // 261021 Red 审计 RC21-04：指纹只数行数与 max(time_created)，看不见原地更新
 //   （projectors 的 onConflictDoUpdate 只改 data），也看不见跨天。前者靠写入路径的
 //   invalidateSession，后者靠 today 进缓存键。
-// 取舍见 docs/notes/implemented/bug-fix/2026-10-21-audit-rc21-batch.md。
+// 取舍见 docs/notes/archived/bug-fix/2026-10-21-audit-rc21-batch.md。
 const CACHE_LIMIT = 16
 const cache = new Map<ProjectID, { rows: number; latest: number; today: string; value: ReturnType<typeof compute> }>()
 

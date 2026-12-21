@@ -677,7 +677,7 @@ export function createServerSyncContext() {
     //
     // 只在 user 消息落地时失效：轮次由 user 消息定义（见 session/outline.ts 的锚点口径），
     //   assistant 只改同一轮的预览；给流式期间每条消息都加一次失效不值得。
-    //   决策记录：docs/notes/implemented/bug-fix/2026-09-22-outline-event-invalidation.md
+    //   决策记录：docs/notes/archived/bug-fix/2026-09-22-outline-event-invalidation.md
     if (event.type === "message.updated") {
       const info = (event.properties as { info?: { sessionID?: string; role?: string } }).info
       if (info?.role === "user" && info.sessionID) {

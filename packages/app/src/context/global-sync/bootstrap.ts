@@ -248,7 +248,7 @@ export const loadUsageQuery = (directory: string, range: "all" | "30d" | "7d", s
  *
  * 260922 Red 上句里那个失效点曾经**只写在注释里**、实现从未接上，配合 refetchOnMount:false
  *   让目录永久冻结在会话打开那一刻的快照（轨道只列最早那两条）。现已接上，见
- *   docs/notes/implemented/bug-fix/2026-09-22-outline-event-invalidation.md
+ *   docs/notes/archived/bug-fix/2026-09-22-outline-event-invalidation.md
  */
 /**
  * 261021 Red 审计 RC21-02：目标定位要从缓存读整份目录顺序判断方向，键在这里唯一定义，
@@ -321,7 +321,7 @@ export async function bootstrapDirectory(input: {
   }
 
   // 261004 Red 完成信号必须覆盖真实请求，否则队列限流、booting 去重与目录 pin 会提前失效。
-  // 决策：docs/notes/implemented/bug-fix/2026-10-04-directory-bootstrap-lifecycle.md
+  // 决策：docs/notes/archived/bug-fix/2026-10-04-directory-bootstrap-lifecycle.md
   const slow = [
     () => Promise.resolve(input.loadSessions(input.directory)),
     () => {

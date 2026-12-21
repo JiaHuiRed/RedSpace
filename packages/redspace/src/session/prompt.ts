@@ -2519,7 +2519,7 @@ export const layer = Layer.effect(
           // 移出运行时；#3 保留意图改写为「尊重用户对任务的控制权」。261112 三家族 × 7 用例
           // A/B（prompt-eval --runtime，基线/候选各一轮）实证后统一收敛，结果见台账。
           // 261120 Red Chat 最小前缀：工程工作规则不进伙伴主 Chat（V3.0 §5）。
-          // docs/notes/implemented/architecture/2026-11-20-companion-prefix-v3.md
+          // docs/notes/archived/architecture/2026-11-20-companion-prefix-v3.md
           // 261128 Red 主 Code 也不再注入：default.md 已覆盖继续完成/尊重取消/处理阻塞，
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
           // injection-registry: work-rules

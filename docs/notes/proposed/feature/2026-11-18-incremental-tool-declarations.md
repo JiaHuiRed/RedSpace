@@ -67,7 +67,7 @@ system 分别为 `76d1fc72…` / `93ed8e50…`）。因此：
 2. **turn-state 在请求侧从未回传，且是机制决定。** `plugin/codex.ts:479-484` 的令牌只存在进程内 Map，仅同进程第二个及以后请求才回写 header。每次 `redcode run` 是独立进程且单请求，不可能携带。因此「Astra 已回传，故排除漏传请求头」这个方向不成立（前提不可能发生）；同文件响应侧的 `turnStateHash` 是服务端下发，不能当作请求侧回传。
 3. **整轮零命中应记录间隔。** 第三轮间隔 5 分 9 秒后读缓存为 0；Astra 的 44 秒续轮也出现过整轮为 0。这两次读数没有给出订阅端缓存失效的原因或 TTL。
 
-**对本提案的影响**：11 月 18 日记录的暖轮大头在顶层指令。11 月 19 日补充了可独立验证的[固定指令投递方案](2026-11-19-instructions-developer-prefix.md)。本案只评估工具声明布局本身的收益。
+**对本提案的影响**：11 月 18 日记录的暖轮大头在顶层指令。11 月 19 日补充了可独立验证的[固定指令投递方案](../../implemented/feature/2026-11-19-instructions-developer-prefix.md)。本案只评估工具声明布局本身的收益。
 
 原始探针当时写入 `.redcode/temp/cache-probe-6.2sol-20261118-2313.json`，长期保留的数值以上表为准。
 
@@ -147,4 +147,4 @@ A 组从冷轮起使用顶层工具表；B 组从冷轮起使用 `additional_too
 
 ## 相关
 
-- [6.2 固定指令的 developer 前缀方案](2026-11-19-instructions-developer-prefix.md)先固定工具表，独立验证 Sol 与 Astra 的 OAuth 暖轮。
+- [6.2 固定指令的 developer 前缀方案](../../implemented/feature/2026-11-19-instructions-developer-prefix.md)先固定工具表，独立验证 Sol 与 Astra 的 OAuth 暖轮。

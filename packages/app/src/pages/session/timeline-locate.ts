@@ -5,7 +5,7 @@
 // 这里按「已挂载的 DOM 状态」逐层点开目标片段内部的折叠（collapsible / accordion），
 // 每轮用 textContent 观测命中词是否真的出现，命中即停；只作用于目标片段，不全展开整组。
 // 不假设「等一帧 DOM 就好」——每一轮都重新读取状态，帧数/展开次数都有上限。
-// 决策：docs/notes/implemented/feature/2026-11-16-experience-roadmap-v2.md
+// 决策：docs/notes/archived/feature/2026-11-16-experience-roadmap-v2.md
 
 import { createComputed, on, onCleanup } from "solid-js"
 

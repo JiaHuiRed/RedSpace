@@ -49,7 +49,7 @@ export const PRUNE_MINIMUM = 20_000
 export const PRUNE_PROTECT = 40_000
 const PRUNE_PROTECTED_TOOLS = ["skill"]
 // 261112 Red 快速回填熔断（ZCode v3.15.1 RC04 吸收，决策见
-// docs/notes/proposed/feature/2026-11-12-compact-rapid-refill-breaker.md）：
+// docs/notes/implemented/feature/2026-11-12-compact-rapid-refill-breaker.md）：
 // 连续两次在不足 3 个完整 tool turn 内重新达到阈值，第 3 次压缩前熔断——每次真压缩
 // 都是一次付费调用 + 前缀重建，压缩后几轮又填满等于白烧。
 export const RAPID_REFILL_TURNS = 3
@@ -628,7 +628,7 @@ export const layer = Layer.effect(
           try: () => {
             // 261012 Red 降级可见：回收量不够仍提交 best-effort（放弃压缩、硬顶到 provider
             // 溢出更贵），但 required/released 必须进日志——「压了等于没压」伪装成成功，
-            // 让压缩风暴潜伏了两天（docs/notes/proposed/bug-fix/2026-10-12-native-compaction-under-reduction.md）。
+            // 让压缩风暴潜伏了两天（docs/notes/archived/bug-fix/2026-10-12-native-compaction-under-reduction.md）。
             const plan = NativeContext.planAutomatic(view, spec.targetTokens, spec.summaryMaxTokens,
               (message) => Token.estimate(ContextCompaction.content(message)),
               (message) => ContextCompaction.retainedTokens(message, active, spec),
@@ -1376,7 +1376,7 @@ export const layer = Layer.effect(
       overflow?: boolean
     }) {
       // 261104 Red 压缩父消息的 model.variant 曾在链路上游丢失（取证与代价见
-      // docs/notes/proposed/bug-fix/2026-10-12-gpt-6.1-sol-cache-instability.md §2026-11-04）：
+      // docs/notes/archived/bug-fix/2026-10-12-gpt-6.1-sol-cache-instability.md §2026-11-04）：
       // 父→SUM→followup→续跑 assistant 全链继承这条 model，variant 缺失会让压缩重建与
       // 续跑整体落到错误 reasoning 参数的缓存池（实测 25 分钟错档 + 用户下条真实消息
       // 翻回时 207k 全价重读）。此处以会话当前选择兜底；守卫同 prompt.ts 的
@@ -1464,7 +1464,7 @@ function hasUnfinishedTurn(messages: MessageV2.WithParts[], parentID: MessageID)
   // 261014 Red stop 分支只认「待回传」的本地工具：pending/running 才说明工具结果还没回来，
   // completed/error 是已回传、模型主动收尾。把已回传的也算未完成会让手动压缩后凭空续跑一轮
   // （原判据只查有没有本地工具记录，过宽；与 CHANGELOG/note 的「待回传工具」措辞不符）。
-  // 出处：docs/notes/implemented/bug-fix/2026-10-14-seven-commit-review.md
+  // 出处：docs/notes/archived/bug-fix/2026-10-14-seven-commit-review.md
   return assistant.finish === "stop" && visible.find((message) => message.info.id === assistant.id)
     ?.parts.some((part) =>
       part.type === "tool" &&

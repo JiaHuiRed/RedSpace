@@ -10,13 +10,13 @@ RedCode 的 Soul 定义会话身份，工程记忆维护开发经验；OpenClaw 
 
 用户要求以维护更频繁的 RedCode 为基础形成 RedSpace，只有 Chat / Code 两种产品模式；两者都可执行工具。Chat 接续既有伙伴，Code 继续使用原有 Souls。TUI 是同等重要的入口，当前不能要求用户为了 Chat 改用 GUI。
 
-本决策取代 `docs/notes/proposed/architecture/2026-09-18-studio-mode.md` 中「第四个 posture」和「按客户端选择 Soul」的拟议路线。现行 Soul 内容版本冻结机制仍由 `2026-10-07-soul-system-v2.md` 负责。
+本决策取代 `docs/notes/archived/architecture/2026-09-18-studio-mode.md` 中「第四个 posture」和「按客户端选择 Soul」的拟议路线。现行 Soul 内容版本冻结机制仍由 `2026-10-07-soul-system-v2.md` 负责。
 
 ## 决策
 
 261118 设置重构扩展：Chat 支持直接初始化、最多两位伙伴的新建与可选相识，已有资料的导入移至文件维护；伙伴资料和 Soul 增加编辑入口。USER、受管称呼或相识状态显式保存会按 revision 刷新后续调用的个人上下文，各模型桶分别更新，Soul 正文仍冻结。当前产品入口与缓存边界见 [设置现代化](../feature/2026-11-18-settings-modernization.md)，下表保留首批实现背景。
 
-后续补齐见 [同伴限定的会话原文召回](../feature/2026-11-17-companion-session-recall.md) 与 [旧聊天导入及记忆分页](../feature/2026-11-17-companion-transcript-import.md)。下文「原始 JSONL 不在首批」描述首批边界；现在可重新导入同一来源，追加可识别的旧聊天文本并保留已有日记。
+后续补齐见 [同伴限定的会话原文召回](../feature/2026-11-17-companion-session-recall.md) 与 [旧聊天导入及记忆分页](../../archived/feature/2026-11-17-companion-transcript-import.md)。下文「原始 JSONL 不在首批」描述首批边界；现在可重新导入同一来源，追加可识别的旧聊天文本并保留已有日记。
 
 ### 1. 产品模式属于会话，UI 只导航
 
@@ -49,7 +49,7 @@ Chat 根会话只允许在绑定档案目录创建；缺失档案、错误目录
 
 默认布局为 `~/.redcode/companions/<id>/source/`、`workspace/`、`souls/` 和 `profile.json`。导入的原始个人文件保留原字节；可续写的活动资料放在 `workspace/`，身份正文放在伙伴自己的 `souls/`。旧的全局引用按[档案 Soul 迁移](2026-11-20-companion-soulid-binding.md)收回档案。原始图片保留但本阶段没有将旧头像转成 UI 资产键。
 
-导入支持完整 OpenClaw home、workspace 目录及 ZIP。完整 ZIP 通过文件范围 Reader 读取中央目录和选中的 entry，不把整个压缩包一次载入内存。初版整包 Reader 在重复导入真实大档案时被系统终止；范围读取修复后完成导入与重复导入验证。
+**OpenClaw 档案导入已退役。** 自 2026-12-15 起，已有档案可继续使用，文件夹和 ZIP 导入入口已[移除](../feature/2026-12-15-client-scope.md)。早期版本曾支持完整 OpenClaw home、workspace 目录及 ZIP。完整 ZIP 通过文件范围 Reader 读取中央目录和选中的 entry，不把整个压缩包一次载入内存。初版整包 Reader 在重复导入真实大档案时被系统终止；范围读取修复后完成导入与重复导入验证。
 
 - SOUL 是固定身份；USER / IDENTITY、MEMORY、日期日记是个人资料来源。
 - 旧 AGENTS 与安装的技能只保留为来源，不自动成为 RedCode 指令或可执行插件。

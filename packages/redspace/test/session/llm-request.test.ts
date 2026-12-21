@@ -14,7 +14,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import type { Plugin } from "@/plugin"
 
 // GPT-6.2 及以上的固定指令投递形状。
-// 决策与 A/B 判据：docs/notes/proposed/feature/2026-11-19-instructions-developer-prefix.md
+// 决策与 A/B 判据：docs/notes/implemented/feature/2026-11-19-instructions-developer-prefix.md
 
 function testModel(apiId: string): Provider.Model {
   return {

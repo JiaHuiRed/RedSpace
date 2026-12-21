@@ -13,7 +13,7 @@
 
 | 步骤 | 放在哪里 | 怎么做 |
 | --- | --- | --- |
-| 选对话 | [桌面会话菜单](../../../../packages/app/src/components/companion-chat-frame.tsx) | 绑定 `companionID + directory + sessionID`，不能绑定 Code、子任务、远端服务或空草稿。点击时记录目标，主进程再通过本机侧车核对。 |
+| 选对话 | [桌面会话菜单](../../../../packages/app/src/gui-v2/chat-companion-tools.tsx) | 绑定 `companionID + directory + sessionID`，不能绑定 Code、子任务、远端服务或空草稿。点击时记录目标，主进程再通过本机侧车核对。 |
 | 扫码 | [腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/ffc7ae1686e84da944579af37f4fbef522183688/docs/protocol_zh_CN.md) | `get_bot_qrcode` 返回的 `qrcode_img_content` 在桌面本地画成码；查询状态用的是另一个字段 `qrcode`。已扫码、待输入数字都不是已连接，只有收到有效的 `confirmed` 才开始收件。 |
 | 收消息 | [桌面主进程](../../../../packages/desktop/src/main/weixin-chat.ts) | `getupdates` 只认本次绑定后、扫码本人发来的私聊文本。群聊、其他人、机器人消息与媒体不入模。稳定的用户消息 ID 让重复投递不再创建第二个问题。 |
 | 回微信 | [本机 Chat 接口](../../../../packages/desktop/src/main/weixin-session.ts) | 显式排入原会话；只取 `sessionID`、`parentID` 均对应这一问的最终正文，带原消息的 `context_token` 调 `sendmessage`。桌面发起的回合、工具输出、思考和摘要不外发。 |
@@ -27,7 +27,7 @@
 2026-12-03 本地验证通过：
 
 - **同时提问、不串线。** 在真实 RedSpace 测试服务中，让测试模型暂缓桌面 A 的回答，再把同一条模拟微信私聊投递两次，同时混入群聊和其他人的消息。A 只新增一条手机提问，桌面和手机各得到自己那一问的回答，B 仍为空。
-- **用户实际能点通。** 无头 Chromium 加载桌面构建的界面和 preload，替代原生 IPC、模拟腾讯端，不启动真实微信登录。实测首次打开不取码，点击后显示二维码，提交校验数字后显示已连接；关闭再开仍保持，切到 B 不显示 A 的码，明确断开后才回到未连接。实测也抓到了主进程已取码、界面却停在「正在准备」的回归；[对应测试](../../../../packages/app/src/components/weixin-chat-dialog.test.tsx)现在等待真实的轮询更新，不用手动刷新来让它通过。
+- **用户实际能点通。** 无头 Chromium 加载桌面构建的界面和 preload，替代原生 IPC、模拟腾讯端，不启动真实微信登录。实测首次打开不取码，点击后显示二维码，提交校验数字后显示已连接；关闭再开仍保持，切到 B 不显示 A 的码，明确断开后才回到未连接。实测也抓到了主进程已取码、界面却停在「正在准备」的回归；[对应测试](../../../../packages/app/src/gui-v2/weixin-relay-dialog.test.tsx)现在等待真实的轮询更新，不用手动刷新来让它通过。
 - **可重复检查。** [微信协议测试](../../../../packages/desktop/src/main/weixin-chat.test.ts)和[本机会话测试](../../../../packages/desktop/src/main/weixin-session.test.ts)共 31 项；配对界面与三语文案 12 项。两个包的类型检查、桌面构建以及独立 Windows 预览包的主进程/preload/界面/侧车内容比对均通过。
 
 **仍待本人实测：** 真实帐号扫码、腾讯投递和移动数据回程。无需交出登录信息，用一段日常对话就够：

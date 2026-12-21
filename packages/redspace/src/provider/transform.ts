@@ -905,7 +905,7 @@ const WIDELY_SUPPORTED_EFFORTS = ["low", "medium", "high"]
 // max 是官方默认值，所以不选任何变体时的行为就等于 max。
 const GLM_EFFORTS = ["none", "high", "max"]
 // 261015 Red GLM-5.3 / 5.3-Flash 官方档位为 low/high/max；不能继承 5.2 的 none 档。
-// 见 docs/notes/proposed/architecture/2026-10-13-zcode-glm-prompt-and-model-optimization.md §5。
+// 见 docs/notes/archived/architecture/2026-10-13-zcode-glm-prompt-and-model-optimization.md §5。
 const GLM_5_3_EFFORTS = ["low", "high", "max"]
 
 // grok-4.5（xAI 官方文档）：reasoning_effort 取值 low/medium/high，默认 high，**无法禁用推理**，
