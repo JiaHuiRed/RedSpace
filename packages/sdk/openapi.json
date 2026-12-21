@@ -6693,6 +6693,19 @@
                           },
                           "cost": {
                             "type": "number"
+                          },
+                          "costBuckets": {
+                            "type": "object",
+                            "properties": {
+                              "cny": {
+                                "type": "number"
+                              },
+                              "usd": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["cny", "usd"],
+                            "additionalProperties": false
                           }
                         },
                         "required": ["providerID", "modelID", "messages", "input", "output", "cost"],
@@ -6718,6 +6731,19 @@
                           },
                           "cost": {
                             "type": "number"
+                          },
+                          "costBuckets": {
+                            "type": "object",
+                            "properties": {
+                              "cny": {
+                                "type": "number"
+                              },
+                              "usd": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["cny", "usd"],
+                            "additionalProperties": false
                           }
                         },
                         "required": ["day", "providerID", "modelID", "output"],

@@ -32,7 +32,6 @@ import {
 import "./workbench-home-usage.css"
 
 type UsageState = "loading" | "ready" | "error"
-type CurrencyState = "loading" | "ready" | "error"
 
 // V1 的区间口径：all / 30d / 7d；文案键沿用各自已有的 all / month / week。
 const RANGE_LABEL: Record<HomeUsageRange, "all" | "month" | "week"> = {
@@ -91,8 +90,7 @@ export function WorkbenchUsage(props: {
   const [collapsed, setCollapsed] = createSignal(readHomeUsageCollapsed())
   const [usage, setUsage] = createSignal<Usage>()
   const [state, setState] = createSignal<UsageState>("loading")
-  const [currencyState, setCurrencyState] = createSignal<CurrencyState>("loading")
-  const [currencies, setCurrencies] = createSignal<Awaited<ReturnType<typeof loadCurrencyDirectory>>>(new Map())
+  const [currencies, setCurrencies] = createSignal<Awaited<ReturnType<typeof loadCurrencyDirectory>>>()
   const [attempt, setAttempt] = createSignal(0)
   const [dark, setDark] = createSignal(isDark())
   let loadedDirectory: string | undefined
@@ -143,45 +141,39 @@ export function WorkbenchUsage(props: {
     ),
   )
 
-  createEffect(
-    on(
-      [() => props.directory, () => props.client, attempt],
-      ([directory]) => {
-        if (!directory) return
-        const controller = new AbortController()
-        onCleanup(() => controller.abort())
-        setCurrencyState("loading")
-        void loadCurrencyDirectory(props.client, directory, controller.signal).then(
-          (next) => {
-            if (controller.signal.aborted) return
-            setCurrencies(next)
-            setCurrencyState("ready")
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return
-            if (responseStatus(error) === 401) return props.onUnauthorized?.()
-            // 币种目录失败时不折算金额：未知币种直接乘人民币汇率会把 CNY 计价的模型翻错。
-            setCurrencyState("error")
-          },
-        )
-      },
-      { defer: false },
-    ),
-  )
-
   const view = createMemo(() => {
     const data = usage()
     return data ? normalizeUsage(data) : undefined
   })
-  // 币种目录就绪前不给金额；没有用量时同样返回 undefined，展示成「—」而不是伪造 ¥0。
+  // 记账币种齐全时不再为首页费用请求整个供应商目录。
+  const needsDirectory = createMemo(() => {
+    const data = view()
+    return !!data && sumCostCNY(data) === undefined
+  })
+  createEffect(
+    on([() => props.directory, () => props.client, attempt, needsDirectory], ([directory, client, , needed]) => {
+      setCurrencies(undefined)
+      if (!directory || !needed) return
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      void loadCurrencyDirectory(client, directory, controller.signal).then(
+        (next) => {
+          if (!controller.signal.aborted) setCurrencies(next)
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted && responseStatus(error) === 401) props.onUnauthorized?.()
+        },
+      )
+    }),
+  )
+
   const cost = createMemo(() => {
     const data = view()
-    if (!data || currencyState() !== "ready") return undefined
-    return sumCostCNY(data, currencies())
+    return data && sumCostCNY(data, currencies())
   })
   const todayCost = createMemo(() => {
     const data = usage()
-    return data && currencyState() === "ready" ? todayCostCNY(data, currencies()) : undefined
+    return data && todayCostCNY(data, currencies())
   })
   const costText = () => {
     const value = cost()

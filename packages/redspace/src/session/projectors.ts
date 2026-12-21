@@ -203,6 +203,7 @@ export default [
       .get()
     const previous = row && usage(row.data)
     if (previous) applyUsage(db, data.sessionID, previous, -1)
+    if (previous?.cost) SessionUsage.invalidateSession(data.sessionID)
 
     db.delete(PartTable)
       .where(and(eq(PartTable.id, data.partID), eq(PartTable.session_id, data.sessionID)))
@@ -247,6 +248,8 @@ export default [
       const next = usage(data.part)
       if (previous) applyUsage(db, row.session_id, previous, -1)
       if (next) applyUsage(db, sessionID, next)
+      // 只修正分片币种时，消息行与首页缓存指纹都不会变化。
+      if (previous?.cost || next?.cost) SessionUsage.invalidateSession(row?.session_id ?? sessionID)
       SessionOutline.changed(sessionID, messageID)
     } catch (err) {
       if (!foreign(err)) throw err

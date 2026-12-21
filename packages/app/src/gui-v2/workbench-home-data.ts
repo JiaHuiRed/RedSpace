@@ -8,7 +8,7 @@ import type {
   Session,
   SessionStatus,
 } from "@redcode-ai/sdk/v2/client"
-import { USD_TO_CNY } from "@redcode-ai/core/currency"
+import { projectCostCNY } from "@redcode-ai/core/currency"
 import { pathKey } from "@/utils/path-key"
 import { guiV2Locale, type GuiV2Locale } from "./strings"
 import type { Usage } from "@/pages/home-usage.data"
@@ -236,7 +236,7 @@ export async function loadHomeUsage(
 type CurrencyModels = Record<string, { cost?: { currency?: string } } | undefined>
 export type CurrencyDirectory = Map<string, CurrencyModels>
 
-/** 供应商目录只用来判断模型计价币种；缺目录时按 USD 口径处理。 */
+/** 仅在旧服务或历史记账没有币种时读取供应商目录。 */
 export async function loadCurrencyDirectory(client: OpencodeClient, directory: string, signal: AbortSignal) {
   const result = await client.provider.list({ directory }, { signal, throwOnError: true })
   const all = (result.data as { all?: unknown } | undefined)?.all
@@ -251,36 +251,29 @@ export async function loadCurrencyDirectory(client: OpencodeClient, directory: s
   return map
 }
 
-/** 服务端只出原始 cost（混合币种），按供应商目录折算，与 V1 首页同一口径。 */
-export function sumCostCNY(usage: Usage, currencies: CurrencyDirectory) {
-  return (usage.models ?? []).reduce((sum, model) => {
-    const currency = currencies.get(model.providerID)?.[model.modelID]?.cost?.currency
-    return sum + (currency === "CNY" ? model.cost : model.cost * USD_TO_CNY)
-  }, 0)
+function currencyLookup(currencies?: CurrencyDirectory) {
+  return (providerID: string, modelID: string) => {
+    const model = currencies?.get(providerID)?.[modelID]
+    return model && (model.cost?.currency ?? "USD")
+  }
+}
+
+export function sumCostCNY(usage: Usage, currencies?: CurrencyDirectory) {
+  return projectCostCNY(usage.models ?? [], usage.cost, currencyLookup(currencies))
 }
 
 /** Use the server's calendar date and its per-model records. Older services
  * omit these fields; in that case the overview keeps its labelled range total. */
-export function todayCostCNY(usage: Usage, currencies: CurrencyDirectory) {
+export function todayCostCNY(usage: Usage, currencies?: CurrencyDirectory) {
   if (!usage.today || !Array.isArray(usage.dailyByModel) || !Array.isArray(usage.daily)) return
   const day = usage.daily.find((item) => item.day === usage.today)
   if (!day || day.cost === 0) return 0
   if (!Number.isFinite(day.cost)) return
-  let raw = 0
-  let total = 0
-  for (const item of usage.dailyByModel) {
-    if (item.day !== usage.today) continue
-    if (item.cost === undefined || !Number.isFinite(item.cost)) return
-    if (!item.cost) continue
-    const model = currencies.get(item.providerID)?.[item.modelID]
-    if (!model) return
-    const currency = model.cost?.currency ?? "USD"
-    if (currency !== "USD" && currency !== "CNY") return
-    raw += item.cost
-    total += currency === "CNY" ? item.cost : item.cost * USD_TO_CNY
-  }
-  if (Math.abs(day.cost - raw) > Math.max(1, day.cost) * 1e-9) return
-  return total
+  return projectCostCNY(
+    usage.dailyByModel.filter((row) => row.day === usage.today),
+    day.cost,
+    currencyLookup(currencies),
+  )
 }
 
 export function readHomePlace(serverKey: string) {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient, SessionUsageResponse } from "@redcode-ai/sdk/v2/client"
 import { render } from "solid-js/web"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
-import { todayCostCNY, type CurrencyDirectory } from "./workbench-home-data"
+import { sumCostCNY, todayCostCNY, type CurrencyDirectory } from "./workbench-home-data"
 import { WorkbenchUsage } from "./workbench-home-usage"
 
 const directory = "D:/workbench-usage"
@@ -165,4 +165,42 @@ test("today uses server dates and model currency, including billed zero-output r
   expect(todayCostCNY(usage, new Map())).toBeUndefined()
   expect(todayCostCNY({ ...usage, today: undefined }, currencies)).toBeUndefined()
   expect(todayCostCNY({ ...usage, dailyByModel: usage.dailyByModel.slice(0, 1) }, currencies)).toBeUndefined()
+})
+
+test("historical CNY and USD on one model keep their original prices without loading providers", async () => {
+  const model = { providerID: "prov", modelID: "m", output: 0 }
+  const today = "2026-12-06"
+  const usage = usageData({
+    today,
+    cost: 4,
+    models: [{ ...model, messages: 2, input: 10, cost: 4, costBuckets: { cny: 3, usd: 1 } }],
+    daily: [{ day: today, messages: 1, output: 0, cost: 1 }],
+    dailyByModel: [{ ...model, day: today, cost: 1, costBuckets: { cny: 0, usd: 1 } }],
+  })
+  const { client, calls } = createUsageClient({ usage, providerError: new Error("model removed") })
+  mount(client)
+  await waitFor(() => !!document.querySelector('[data-slot="home-primary-cost"]')?.textContent?.includes("6.72"))
+  expect(document.querySelector(".workbench-home-usage-cost strong")?.textContent).toContain("9.72")
+  expect(calls.providers).toBe(0)
+})
+
+test("only legacy amounts follow the directory, and missing or inconsistent totals stay unavailable", () => {
+  const currencies: CurrencyDirectory = new Map([["prov", { m: { cost: { currency: "CNY" } } }]])
+  const usage = usageData({
+    cost: 5,
+    models: [
+      {
+        providerID: "prov",
+        modelID: "m",
+        messages: 3,
+        input: 10,
+        output: 1,
+        cost: 5,
+        costBuckets: { cny: 3, usd: 1 },
+      },
+    ],
+  })
+  expect(sumCostCNY(usage, currencies)).toBeCloseTo(4 + USD_TO_CNY)
+  expect(sumCostCNY(usage, new Map())).toBeUndefined()
+  expect(sumCostCNY({ ...usage, cost: 6 }, currencies)).toBeUndefined()
 })

@@ -10,17 +10,16 @@
  * message.data.$.tokens 是每条 assistant 消息自己的量，时间基准才对得上。这条是私仓那份
  * 260812 踩过的坑，原样搬过来。
  *
- * 币种：**不照搬私仓那份的 CNY_PROVIDERS 硬编码名单**——GUI 侧 260827 已经退役了它，改读
- * model.cost.currency（provider.ts 的 CNY_PRICING 覆盖与 config.cost.currency 两条路都会写标记）。
- * 这里只出原始 cost 与 providerID/modelID，折算交给前端，跟 session-context-metrics.ts 与
- * home-stats.tsx 同一套口径，避免第三份汇率常量。
+ * 金额沿用消息归日。按模型同时返回已定格的币种分量，客户端只为无账单的旧金额
+ * 查询模型目录。cost 仍为未换算的原始总数，保留旧客户端口径。
  */
 import { Database } from "@/storage/db"
 import { and, eq, gte, sql } from "drizzle-orm"
 import { Schema } from "effect"
 import { MessageTable, SessionTable } from "./session.sql"
+import { addCost, emptyCostBucket, type CostBucket } from "./cost-bucket"
 import type { ProjectID } from "../project/schema"
-import type { SessionID } from "./schema"
+import type { MessageID, SessionID } from "./schema"
 import type { Assistant } from "./message-v2"
 
 export const RangeSchema = Schema.Literals(["all", "30d", "7d"])
@@ -34,13 +33,15 @@ const Tokens = Schema.Struct({
   cacheWrite: Schema.Finite,
 })
 
+const CostBuckets = Schema.optional(Schema.Struct({ cny: Schema.Finite, usd: Schema.Finite }))
+
 export const Info = Schema.Struct({
   range: RangeSchema,
   sessions: Schema.Finite,
   /** assistant 消息条数 —— 对应界面上的 "Messages"，不含用户消息。 */
   messages: Schema.Finite,
   tokens: Tokens,
-  /** 原始金额，币种混合。折算成 ¥ 由前端按 model.cost.currency 做，见文件头注释。 */
+  /** 未折算的原始金额。显示时使用各模型的 costBuckets。 */
   cost: Schema.Finite,
   activeDays: Schema.Finite,
   currentStreak: Schema.Finite,
@@ -64,6 +65,7 @@ export const Info = Schema.Struct({
       input: Schema.Finite,
       output: Schema.Finite,
       cost: Schema.Finite,
+      costBuckets: CostBuckets,
     }),
   ),
   dailyByModel: Schema.Array(
@@ -73,6 +75,7 @@ export const Info = Schema.Struct({
       modelID: Schema.String,
       output: Schema.Finite,
       cost: Schema.optional(Schema.Finite),
+      costBuckets: CostBuckets,
     }),
   ),
 })
@@ -228,6 +231,29 @@ export function aggregate(input: { projectID: ProjectID; range: Range; now: numb
   return value
 }
 
+// 仅在缓存未命中时，用已有的 flight_scope 消息索引批量定位有费用的 step-finish。
+// 消息创建日决定窗口和归日，不能按分片日期过滤。避免扫描工具正文，也不逐条发 SQL。
+function stepCosts(ids: MessageID[]) {
+  const byMessage = new Map<MessageID, CostBucket>()
+  if (!ids.length) return byMessage
+  const steps = Database.use((db) =>
+    db.all<{ id: MessageID; currency: "CNY" | "USD" | null; cost: number }>(sql`
+      SELECT sc.message_id AS id, json_extract(p.data, '$.currency') AS currency,
+             json_extract(p.data, '$.cost') AS cost
+      FROM flight_scope sc INDEXED BY flight_scope_message_idx
+      JOIN part p ON p.id = sc.id
+      WHERE sc.kind = 'step' AND sc.message_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+    `),
+  )
+  for (const step of steps) {
+    if (!step.cost || (step.currency !== "CNY" && step.currency !== "USD")) continue
+    const bucket = byMessage.get(step.id) ?? emptyCostBucket()
+    addCost(bucket, step.currency, step.cost)
+    byMessage.set(step.id, bucket)
+  }
+  return byMessage
+}
+
 function compute(input: { projectID: ProjectID; range: Range; now: number }) {
   const { projectID, range, now } = input
   // 260920 Red 五个 SQL 聚合原本各自读取同一批 message.data；冷缓存时 blob 重读占掉
@@ -235,6 +261,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
   const rows = Database.use((db) =>
     db
       .select({
+        messageID: MessageTable.id,
         sessionID: MessageTable.session_id,
         timeCreated: MessageTable.time_created,
         data: MessageTable.data,
@@ -244,6 +271,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
       .where(scope(projectID, range, now))
       .all(),
   )
+  const costs = stepCosts(rows.flatMap((r) => (r.data.role === "assistant" && r.data.cost ? [r.messageID] : [])))
   const sessions = new Set<string>()
   const totals = {
     input: 0,
@@ -255,11 +283,9 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     messages: 0,
   }
   const daily = new Map<string, { messages: number; output: number; cost: number }>()
-  const models = new Map<
-    string,
-    { providerID: string; modelID: string; messages: number; input: number; output: number; cost: number }
-  >()
-  const dailyByModel = new Map<string, { day: string; providerID: string; modelID: string; output: number; cost: number }>()
+  type Charge = { providerID: string; modelID: string; output: number; cost: number; costBuckets?: CostBucket }
+  const models = new Map<string, Charge & { messages: number; input: number }>()
+  const dailyByModel = new Map<string, Charge & { day: string }>()
   const hours = new Map<number, number>()
 
   for (const row of rows) {
@@ -310,6 +336,15 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     dailyModelValue.output += output
     dailyModelValue.cost += message.cost
     dailyByModel.set(dailyModelKey, dailyModelValue)
+
+    const bucket = costs.get(row.messageID)
+    if (bucket) {
+      for (const item of [modelValue, dailyModelValue]) {
+        const sum = (item.costBuckets ??= emptyCostBucket())
+        sum.cny += bucket.cny
+        sum.usd += bucket.usd
+      }
+    }
 
     const hour = new Date(row.timeCreated).getHours()
     hours.set(hour, (hours.get(hour) ?? 0) + 1)

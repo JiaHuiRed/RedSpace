@@ -1,5 +1,5 @@
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
-import { USD_TO_CNY } from "@redcode-ai/core/currency"
+import { projectCostCNY } from "@redcode-ai/core/currency"
 import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import { createMemo, createResource, Match, onCleanup, Show, Switch } from "solid-js"
@@ -12,16 +12,7 @@ import { DialogMcp } from "@tui/component/dialog-mcp"
 
 const id = "internal:home-footer"
 
-// 260701 Red DeepSeek/Xiaomi 报价本身是 CNY，其余按官方汇率折算成 ¥ 统一展示
-// （与 GUI 侧 session-context-format.ts 的 USD_TO_CNY 保持一致）
-//
-// 260730 Karina 币种判定从"硬编码 providerID 名单"改成读 model.cost.currency。
-// 原来这里维护了一份精确匹配的集合 `["deepseek","xiaomi","stepfun","zhipuai","opencode-go"]`，
-// 而 provider.ts 的 CNY_PRICING 是另一份名单 —— 同一件事在两处各存一份，加 provider 必漏。
-// 实测漏的就是 `stepfun-step-plan`：它的 cost 本来就是人民币（0.8.1 刚补的定价），
-// 却因为不在这个集合里被当美元又乘了一次 6.76，¥7.50 显示成 ¥50.73。
-// provider.ts:1267 落定价时已经写了 `currency: "CNY"`，直接读它就不会再漏。
-// 260904 cc 汇率的四份拷贝已合并到 @redcode-ai/core/currency，改汇率只改那一处。
+// 与 GUI 首页共用记账币种和旧服务折算口径。
 const money = new Intl.NumberFormat("zh-CN", { style: "currency", currency: "CNY" })
 
 function Directory(props: { api: TuiPluginApi }) {
@@ -84,12 +75,10 @@ function Stats(props: { api: TuiPluginApi }) {
     const data = usage()
     if (!data) return { costCNY: 0, hitPct: null, count: 0 }
 
-    const costCNY = data.models.reduce((sum, model) => {
-      const cost = sync.data.provider.find((p) => p.id === model.providerID)?.models[model.modelID]?.cost as
-        | { currency?: string }
-        | undefined
-      return sum + (cost?.currency === "CNY" ? model.cost : model.cost * USD_TO_CNY)
-    }, 0)
+    const costCNY = projectCostCNY(data.models, data.cost, (providerID, modelID) => {
+      const model = sync.data.provider.find((p) => p.id === providerID)?.models[modelID]
+      return model && (model.cost?.currency ?? "USD")
+    })
     const hitPct =
       cacheHitPercent({ read: data.tokens.cacheRead, miss: data.tokens.input, write: data.tokens.cacheWrite }, 0) ??
       null
@@ -99,7 +88,7 @@ function Stats(props: { api: TuiPluginApi }) {
   return (
     <Show when={stats().count > 0}>
       <box flexDirection="row" gap={1} flexShrink={0}>
-        <text fg={theme().textMuted}>{money.format(stats().costCNY)}</text>
+        <text fg={theme().textMuted}>{stats().costCNY === undefined ? "—" : money.format(stats().costCNY!)}</text>
         <Show when={stats().hitPct !== null}>
           <text fg={theme().textMuted}>· cache hit {stats().hitPct}%</text>
         </Show>
