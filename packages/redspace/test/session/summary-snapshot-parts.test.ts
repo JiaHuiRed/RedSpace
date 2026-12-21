@@ -114,6 +114,34 @@ it.instance("checks the stored user role without treating a missing, assistant, 
   ),
 )
 
+it.instance("follows the selected turn for summary refresh and stops at cycles or detached links", () =>
+  withSession(({ session, sessionID }) =>
+    Effect.gen(function* () {
+      const root = yield* user(sessionID, 1_000)
+      const sibling = yield* assistant(sessionID, root, 999)
+      const first = yield* assistant(sessionID, root, 1_001)
+      const second = yield* assistant(sessionID, root, 1_002)
+      const queued = yield* user(sessionID, 1_003, "queued")
+      const visible = (messageID: MessageID) => MessageV2.getVisibleInfo({ sessionID, messageID })
+      expect(visible(queued)?.id).toBe(queued)
+
+      for (const [messageID, selectedChildID] of [
+        [root, first],
+        [first, second],
+        [second, first],
+      ] as const) {
+        const { info } = yield* MessageV2.get({ sessionID, messageID })
+        yield* session.updateMessage({ ...info, selectedChildID })
+      }
+      expect(visible(second)?.id).toBe(second)
+      expect(visible(sibling)).toBeUndefined()
+      expect(visible(queued)).toBeUndefined()
+      markIslandRows([{ info: { id: first, sessionID } }])
+      expect(visible(second)).toBeUndefined()
+    }),
+  ),
+)
+
 describe("MessageV2.snapshotSpans", () => {
   it.instance("returns session and turn spans without changing detached or queued history scope", () =>
     withSession(({ sessionID }) =>

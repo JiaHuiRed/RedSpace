@@ -10,6 +10,25 @@
 
 ## 实施进展
 
+### 2026-12-21 可见性与写入复核
+
+摘要写回前的 getVisibleInfo 改用单条 SQL。先判旧线性历史，有分支时从根按 selectedChildID 正向遍历，UNION 使环终止，命中即停。最多返回一行，不加索引。280 组随机图共 2,664 次点查与原 visiblePath 结果相同，另有[边界回归](../../../../packages/redspace/test/session/summary-snapshot-parts.test.ts)。
+
+隔离 WAL 文件库，Bun 1.4.5、SQLite 3.54.1，合成一万条消息，每三条一条用户消息，含 4 KiB 补丁。查询尾部用户消息，预热四次后 AB/BA 交错 60 次。单位为毫秒，列内为 p50 / p95，仅测点查。
+
+| 形态 | 原路径 | 单条 SQL |
+| --- | ---: | ---: |
+| 旧线性 | 24.30 / 37.46 | 18.54 / 23.22 |
+| 显式全选链 | 36.63 / 63.71 | 37.41 / 61.63 |
+| 跳过中间 80% 未选中行 | 36.23 / 56.77 | 7.31 / 21.23 |
+| 80% 行已脱离 | 24.72 / 37.65 | 7.17 / 10.43 |
+
+全选链中位增加 2.1%，500 行时也增加约 0.4 ms。保留此取舍，收益集中在分支多或未选分支很大的会话。另测两千条消息含一条未选中的 32 MiB diff，12 组中位 34.95→1.69 ms。不能外推为整轮模型加速。
+
+SessionChanges.record 在默认一万条已满时，每次事务五条 SQL，插入和裁剪各一行。100 次预热、500 次串行写入，事务 p50 / p95 为 0.121 / 0.451 ms，单独热测计数为 0.006 / 0.013 ms。十万上限分别为 0.243 / 0.689 和 0.076 / 0.252 ms。默认规模下保留精确计数和硬上限，待真实锁等待或写入负担显著时再评估。
+
+### 前期记录
+
 - **P0-1 已随 `70eaee0d` 提交**：`MessageV2.page()` 增加可选 `projection: "prompt"`，在 SQL 出口对 user 消息执行 `json_remove(data, '$.summary.diffs')`；`stream()`、`filterCompactedEffect()` 透传投影，native history、主 Prompt 和压缩路径启用。普通 GUI 读取仍返回完整 Info。
 - 回归测试覆盖约 384KB 的 user diff patch，验证完整/投影分页的 ID、游标和下一页一致，user 其他字段不变，assistant 的 `summary: true` 不被误删。
 - P0-1 原提交验证：核心包类型检查通过；`messages-pagination`、`native-context`、`compaction`、`prompt` 四个测试文件共 329 项通过。该提交未重新测量读取字节数和耗时，不宣称性能数值。
@@ -140,7 +159,7 @@
 
 主要风险：字段投影遗漏会改变模型输入，必须逐项核对 user/assistant 的消费路径，并用新旧结果做结构化对比。
 
-#### P0-2 `getVisibleInfo()` 分支点查
+#### P0-2 `getVisibleInfo()` 分支点查（已实现）
 
 先证明新查询与 `visiblePath()` 等价，再减少全会话节点读取：
 

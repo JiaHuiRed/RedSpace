@@ -1861,27 +1861,32 @@ export const snapshotSpans = Effect.fn("MessageV2.snapshotSpans")(function* (inp
 
 export function getVisibleInfo(input: { sessionID: SessionID; messageID: MessageID }): Info | undefined {
   return Database.use((db) => {
-    const attachedInSession = and(eq(MessageTable.session_id, input.sessionID), attachedMessage)
-    // Only read the branch links until we know which message to load.
-    const nodes = db
-      .select({
-        id: MessageTable.id,
-        role: sql<Info["role"]>`json_extract(${MessageTable.data}, '$.role')`,
-        parentID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.parentID')`,
-        selectedChildID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')`,
-      })
-      .from(MessageTable)
-      .where(attachedInSession)
-      .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
-      .all()
-      .map((row) => ({
-        info: { ...row, parentID: row.parentID ?? undefined, selectedChildID: row.selectedChildID ?? undefined },
-      }))
-    if (!visiblePath(nodes).some((node) => node.info.id === input.messageID)) return undefined
+    const attached = and(eq(MessageTable.session_id, input.sessionID), attachedMessage)
+    // Match visiblePath in one snapshot. Legacy assistant.parentID identifies the triggering turn.
+    // UNION stops cycles. EXISTS stops at the target, whose attachment is checked by the outer query.
+    const visible = sql`(NOT EXISTS (
+      SELECT 1 FROM ${MessageTable} WHERE ${attached} AND (
+        json_extract(data, '$.selectedChildID') IS NOT NULL OR
+        (json_extract(data, '$.role') = 'user' AND json_extract(data, '$.parentID') IS NOT NULL)
+      )
+    ) OR EXISTS (
+      WITH RECURSIVE chain(id) AS (
+        SELECT coalesce(
+          (SELECT id FROM ${MessageTable} WHERE ${attached} AND json_extract(data, '$.role') = 'user'
+            AND json_extract(data, '$.parentID') IS NULL ORDER BY time_created, id LIMIT 1),
+          (SELECT id FROM ${MessageTable} WHERE ${attached} ORDER BY time_created, id LIMIT 1)
+        )
+        UNION
+        SELECT json_extract(data, '$.selectedChildID')
+        FROM chain JOIN ${MessageTable} ON ${MessageTable.id} = chain.id
+        WHERE ${attached} AND typeof(chain.id) = 'text' AND chain.id <> ''
+      )
+      SELECT 1 FROM chain WHERE id = ${input.messageID}
+    ))`
     const row = db
       .select()
       .from(MessageTable)
-      .where(and(attachedInSession, eq(MessageTable.id, input.messageID)))
+      .where(and(eq(MessageTable.id, input.messageID), attached, visible))
       .get()
     return row && info(row)
   })
