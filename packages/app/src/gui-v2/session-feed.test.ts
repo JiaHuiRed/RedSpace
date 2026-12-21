@@ -808,6 +808,34 @@ describe("createSessionFeed", () => {
     }
   })
 
+  test("keeps live parts addressable through a full-window append, removal and interleaved deltas", async () => {
+    const rows = fullHistory()
+    const last = rows.at(-1)!
+    last.parts = [textPart("ses_feed", last.info.id, "p1", "A"), textPart("ses_feed", last.info.id, "p2", "B")]
+    const harness = setup({ messages: async () => page(rows) })
+    const feed = harness.feed
+    const push = (item: Event) => harness.stream()!.push("/gui-v2/session-feed", item)
+    try {
+      await waitFor(() => feed.status === "ready" && !!harness.stream())
+      const retained = feed.rows.at(-1)!.parts[1]!
+      push(messageUpdated(message("ses_feed", "msg_401", "assistant", 600)))
+      push(partUpdated(textPart("ses_feed", "msg_401", "p3", "C")))
+      push(partDelta(last.info.id, "p2", "1"))
+      push(partDelta("msg_401", "p3", "2"))
+      push(partRemoved(last.info.id, "p1"))
+      push(partDelta(last.info.id, "p2", "3"))
+      await waitFor(() => feed.rows.at(-1)?.info.id === "msg_401")
+      expect(feed.rows).toHaveLength(400)
+      expect(feed.rows[0]?.info.id).toBe("msg_002")
+      expect(feed.more).toBe(true)
+      expect(feed.rows.at(-2)?.parts[0]).toBe(retained)
+      expect(retained).toMatchObject({ text: "B13" })
+      expect(feed.rows.at(-1)?.parts[0]).toMatchObject({ text: "C2" })
+    } finally {
+      harness.dispose()
+    }
+  })
+
   test("keeps live streaming text when the in-flight snapshot is older and preserves part identity", async () => {
     const journal = createJournal()
     journal.advance(0)

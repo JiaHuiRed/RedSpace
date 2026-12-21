@@ -141,8 +141,11 @@ export class LeakAnchorScanner {
     this.tail = window.slice(-(MAX_ANCHOR_LENGTH - 1))
     this.pending = 0
     // 261027 Red 来源记录需完整闭合才判命中，候选头在发布前最多暂扣一个尾窗。
-    for (let i = Math.max(0, window.length - MAX_ANCHOR_LENGTH + 1); i < window.length; i++) {
-      if (window[i] !== "[") continue
+    for (
+      let i = window.indexOf("[", window.length - MAX_ANCHOR_LENGTH + 1);
+      i !== -1;
+      i = window.indexOf("[", i + 1)
+    ) {
       const candidate = window.slice(i)
       if (candidate.includes("]") || candidate.includes("\n")) continue
       if (

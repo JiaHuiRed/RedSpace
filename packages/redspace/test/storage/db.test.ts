@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import path from "path"
 import { Global } from "@redcode-ai/core/global"
 import { Database } from "@/storage/db"
+import { LocalContext } from "@/util/local-context"
 import { Process } from "@/util/process"
 import { tmpdir } from "../fixture/fixture"
 
@@ -26,6 +27,36 @@ async function probe(dir: string, script: string, env: NodeJS.ProcessEnv = {}) {
 describe("Database.getChannelPath", () => {
   it("returns the shared redcode.db path", () => {
     expect(Database.getChannelPath()).toBe(path.join(Global.Path.data, "redcode.db"))
+  })
+})
+
+describe("Database context", () => {
+  it("keeps nested work in the same transaction and releases effects only after commit", () => {
+    const events: string[] = []
+    Database.transaction((tx) => {
+      Database.use((nested) => {
+        expect(nested).toBe(tx)
+        Database.effect(() => events.push("committed"))
+      })
+      events.push("inside")
+    })
+    Database.effect(() => events.push("outside"))
+    expect(events).toEqual(["inside", "committed", "outside"])
+  })
+
+  it("propagates a missing application context without replaying the database callback", () => {
+    const other = LocalContext.create<object>("other")
+    const events: string[] = []
+    expect(() =>
+      Database.transaction(() =>
+        Database.use(() => {
+          events.push("attempt")
+          Database.effect(() => events.push("unexpected commit"))
+          other.use()
+        }),
+      ),
+    ).toThrow("No context found for other")
+    expect(events).toEqual(["attempt"])
   })
 })
 

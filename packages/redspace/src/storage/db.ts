@@ -89,9 +89,11 @@ let client: Client | undefined
 let loaded = false
 
 export const Client = Object.assign(
-  (flags: DatabaseFlags = readRuntimeFlags()): Client => {
+  (flags?: DatabaseFlags): Client => {
     if (loaded) return client as Client
 
+    // Resolving the Effect config layer is only necessary when opening the database.
+    flags ??= readRuntimeFlags()
     const dbPath = getPath(flags)
     log.info("opening database", { path: dbPath })
 
@@ -147,26 +149,20 @@ const ctx = LocalContext.create<{
 }>("database")
 
 export function use<T>(callback: (trx: TxOrDb) => T): T {
-  try {
-    return callback(ctx.use().tx)
-  } catch (err) {
-    if (err instanceof LocalContext.NotFound) {
-      const effects: (() => void | Promise<void>)[] = []
-      const result = ctx.provide({ effects, tx: Client() }, () => callback(Client()))
-      for (const effect of effects) effect()
-      return result
-    }
-    throw err
-  }
+  const current = ctx.get()
+  if (current) return callback(current.tx)
+  const effects: (() => void | Promise<void>)[] = []
+  const tx = Client()
+  const result = ctx.provide({ effects, tx }, () => callback(tx))
+  for (const effect of effects) effect()
+  return result
 }
 
 export function effect(fn: () => any | Promise<any>) {
   const bound = EffectBridge.bind(fn)
-  try {
-    ctx.use().effects.push(bound)
-  } catch {
-    bound()
-  }
+  const current = ctx.get()
+  if (current) current.effects.push(bound)
+  else bound()
 }
 
 type NotPromise<T> = T extends Promise<any> ? never : T
@@ -177,18 +173,13 @@ export function transaction<T>(
     behavior?: "deferred" | "immediate" | "exclusive"
   },
 ): NotPromise<T> {
-  try {
-    return callback(ctx.use().tx)
-  } catch (err) {
-    if (err instanceof LocalContext.NotFound) {
-      const effects: (() => void | Promise<void>)[] = []
-      const txCallback = EffectBridge.bind((tx: TxOrDb) => ctx.provide({ tx, effects }, () => callback(tx)))
-      const result = Client().transaction(txCallback, { behavior: options?.behavior })
-      for (const effect of effects) effect()
-      return result as NotPromise<T>
-    }
-    throw err
-  }
+  const current = ctx.get()
+  if (current) return callback(current.tx)
+  const effects: (() => void | Promise<void>)[] = []
+  const txCallback = EffectBridge.bind((tx: TxOrDb) => ctx.provide({ tx, effects }, () => callback(tx)))
+  const result = Client().transaction(txCallback, { behavior: options?.behavior })
+  for (const effect of effects) effect()
+  return result as NotPromise<T>
 }
 
 export * as Database from "./db"

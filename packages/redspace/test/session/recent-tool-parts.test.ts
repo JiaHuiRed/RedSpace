@@ -128,6 +128,10 @@ describe("MessageV2.recentToolCalls", () => {
           "current-b",
         ])
         expect(MessageV2.recentToolCalls(sessionID, 1, currentTurn).map((part) => part.tool)).toEqual(["current-b"])
+        expect(MessageV2.recentToolCalls(sessionID, 24, currentTurn, assistantB).map((part) => part.tool)).toEqual([
+          "current-a",
+        ])
+        expect(MessageV2.recentToolCalls(sessionID, 24, currentTurn, assistantA)).toEqual([])
       }),
     ),
   )
