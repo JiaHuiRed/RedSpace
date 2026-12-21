@@ -986,3 +986,55 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       expect(updated.output).not.toContain("unchanged")
     }),
 )
+
+testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
+  "implicit symbol bodies reuse only visible, current-turn source and preserve every missing line",
+  () =>
+    Effect.gen(function* () {
+      const filePath = path.join((yield* TestInstance).directory, "visible.ts")
+      const raw = ["function work() {", ...rows.slice(0, 40).map((s) => "  // " + s), "}"].join("\n")
+      yield* put(filePath, raw)
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const args = { file: "visible.ts", name: "work" }
+      const full = yield* symbol.execute(args, ctx)
+      const messages = history(full)
+      const part = messages[0].parts[0]
+      if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
+      part.tool = "code_symbol"
+      const next = { ...ctx, messages }
+      const again = yield* symbol.execute(args, next)
+      expect(again.output).toContain("lines 1-42 unchanged")
+      expect(again.output).toContain("expand=true")
+      expect(again.metadata).not.toHaveProperty("sourceFile")
+      expect(again.metadata).toMatchObject({ symbolFile: args.file })
+      expect(Exit.isFailure(yield* Effect.exit(FileTime.assert(ctx.sessionID, filePath)))).toBe(true)
+      expect((yield* symbol.execute({ ...args, lines: 42 }, next)).output).toContain(raw)
+      expect((yield* symbol.execute(args, { ...next, extra: { programmaticRead: true } })).output).toContain(raw)
+      expect((yield* symbol.execute(args, { ...next, sessionID: SessionID.make("ses_new") })).output).toContain(raw)
+      part.state.time.compacted = 5
+      expect((yield* symbol.execute(args, next)).output).toContain(raw)
+      delete part.state.time.compacted
+      const page = yield* run({ filePath, limit: 31 })
+      const visible = { ...ctx, messages: history(page) }
+      const rest = yield* symbol.execute(args, visible)
+      expect(rest.output).toContain("lines 1-28 unchanged")
+      for (const [i, line] of raw.split("\n").entries()) {
+        if (i >= 28) expect(rest.output).toContain(String(i + 1) + ": " + line)
+      }
+      visible.messages.push({
+        info: {
+          role: "user",
+          id: MessageID.ascending(),
+          sessionID: ctx.sessionID,
+          agent: "build",
+          time: { created: 2 },
+          model: { modelID: ModelID.make("test"), providerID: ProviderID.make("test") },
+        },
+        parts: [],
+      })
+      expect((yield* symbol.execute(args, visible)).output).toContain(raw)
+      const revised = raw.replace("第 3 行", "updated")
+      yield* put(filePath, revised)
+      expect((yield* symbol.execute(args, next)).output).toContain(revised)
+    }),
+)

@@ -2218,6 +2218,35 @@ it.instance("an absent explore role cannot be used for an image even when task i
   }),
 )
 
+it.instance("RCI sends missing source once and honors a later request for the same function", () =>
+  Effect.gen(function* () {
+    const { llm, dir } = yield* useServerConfig(providerCfg)
+    const { prompt, chat } = yield* boot()
+    const file = "count.ts"
+    const body = Array.from({ length: 32 }, (_, i) => "  total += source.valueForKey(" + i + ")")
+    yield* writeText(
+      path.join(dir, file),
+      ["function count() {", "  let total = 0", ...body, "  return total", "}"].join("\n"),
+    )
+    const ask = (text: string) =>
+      prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    yield* llm.tool("read", { filePath: path.join(dir, file), limit: 26 })
+    yield* llm.tool("code_symbol", { name: "count", scope: file })
+    yield* llm.text("Done.")
+    yield* ask("Inspect the calculation.")
+    const request = JSON.stringify((yield* llm.inputs).at(-1)?.messages)
+    expect(request).toContain("lines 1-23 unchanged")
+    for (const line of body) expect(request).toContain(line)
+    expect(request.split(body[0])).toHaveLength(2)
+    yield* llm.tool("code_symbol", { name: "count", file })
+    yield* llm.text("Done.")
+    yield* ask("Read the entire function again.")
+    const next = JSON.stringify((yield* llm.inputs).at(-1)?.messages)
+    expect(next.split(body[0])).toHaveLength(3)
+    expect(next.split(body.at(-1)!)).toHaveLength(3)
+  }),
+)
+
 it.instance("RCI guidance follows each fresh Code request's visible search tools", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)

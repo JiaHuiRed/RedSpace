@@ -95,6 +95,7 @@ const cases = [
   { name: "scoreUp" },
   { name: "score_up" },
   { name: "score_points" },
+  { name: "RciHero.shared" },
 ]
 // Null requires an ambiguous text result. Otherwise compare exact positions,
 // including declarations and excluding decoys, strings and comments.
@@ -106,6 +107,7 @@ const expected = [
   ["lib.ts:1:17", "use.ts:1:10", "use.ts:2:1"],
   ["lib.py:1:5", "lib.py:4:7", "use.py:1:17", "use.py:2:7"],
   ["lib.cpp:1:5", "lib.cpp:2:21"],
+  ["hero.gd:22:6", "hero.gd:26:2"],
 ]
 const ready = () =>
   new Promise<boolean>((resolve) => {

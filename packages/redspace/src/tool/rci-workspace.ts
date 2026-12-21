@@ -1,9 +1,11 @@
 import path from "node:path"
 import { Effect, Schema, Stream } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
+import { Glob } from "@redcode-ai/core/util/glob"
 import { IsolationBoundaryRef } from "@/effect/instance-ref"
 import { InstanceState } from "@/effect/instance-state"
 import { Filesystem } from "@/util/filesystem"
+import type { Ripgrep } from "@/file/ripgrep"
 import type * as Tool from "./tool"
 
 export const excludes = ["!**/.git/**", "!**/node_modules/**", "!**/.redcode/**", "!*.env", "!*.env.*", "!*.lock"]
@@ -18,7 +20,7 @@ export const sourceFilter = {
 }
 const scanBudgetMs = 10_000
 export const Scope = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(512))).annotate({
-  description: "Workspace-relative directory only",
+  description: "Relative file or directory",
 })
 const skippedDirectory = /(^|[\\/])(?:\.git|\.redcode|node_modules)([\\/]|$)/i
 
@@ -43,25 +45,59 @@ export const workspace = Effect.fnUntraced(function* (fs: AppFileSystem.Interfac
     throw new Error("The current workspace is unavailable or outside the isolated worktree")
   }
 
-  const scopeFor = Effect.fnUntraced(function* (scope?: string) {
-    if (scope === undefined) return { directory: root, paths: undefined, label: undefined, maxDurationMs: scanBudgetMs }
+  const scopeFor = Effect.fnUntraced(function* (scope: string | undefined, rg: Ripgrep.Interface) {
+    if (scope === undefined)
+      return { path: root, file: undefined, paths: undefined, label: undefined, maxDurationMs: scanBudgetMs }
     const requested = path.resolve(alias, scope)
     if (path.isAbsolute(scope) || /^[a-z]:/i.test(scope) || !Filesystem.contains(alias, requested)) {
-      throw new Error("Expected a workspace-relative scope directory")
+      throw new Error("Expected a workspace-relative scope")
     }
     const physical = yield* canonical(requested)
     if (
       !physical ||
       !Filesystem.contains(root, physical) ||
       skippedDirectory.test(path.relative(alias, requested)) ||
-      skippedDirectory.test(path.relative(root, physical)) ||
-      !(yield* fs.isDir(physical))
+      skippedDirectory.test(path.relative(root, physical))
     ) {
-      throw new Error("Expected an existing scope directory inside the workspace. For a file, use its parent as scope.")
+      throw new Error("Expected an existing scope inside the workspace")
     }
     const relative = path.relative(root, physical)
+    const single = !(yield* fs.isDir(physical))
+    if (single) {
+      // Explicit filenames bypass ripgrep's ignores. Confirm visibility from the workspace root
+      // before using the exact path, without opening sibling files or widening a failed lookup.
+      if (
+        relative !== path.relative(alias, requested) ||
+        /[\r\n]/.test(relative) ||
+        Glob.match(sourceFilter.excludeFileGlob, path.basename(physical)) ||
+        !(yield* fs.isFile(physical))
+      )
+        throw new Error("Expected a regular file inside the workspace")
+      yield* ctx.ask({
+        permission: "glob",
+        patterns: [relative],
+        always: ["*"],
+        metadata: { path: root, pattern: relative },
+      })
+      const visible = yield* rg
+        .files({
+          cwd: root,
+          glob: excludes,
+          maxDepth: relative.split(path.sep).length,
+          signal: ctx.abort,
+        })
+        .pipe(
+          Stream.filter((item) => item === relative),
+          Stream.runHead,
+          Effect.map((item) => item._tag === "Some"),
+          Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(false) }),
+        )
+      ctx.abort.throwIfAborted()
+      if (!visible) throw new Error("File scope is excluded or could not be verified")
+    }
     return {
-      directory: physical,
+      path: physical,
+      file: single ? physical : undefined,
       paths: relative ? [relative] : undefined,
       label: relative.split(path.sep).join("/") || ".",
       maxDurationMs: relative ? undefined : scanBudgetMs,

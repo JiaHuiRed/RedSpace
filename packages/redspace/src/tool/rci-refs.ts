@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Scope, sourceFilter, workspace, type LocalFile } from "./rci-workspace"
 import { fileTier } from "./rci-context"
-import { indentedCode, symbols, type OutlineItem } from "./rci-symbol"
+import { indentedCode, symbols, withOwners, type OutlineItem } from "./rci-symbol"
 import { Ripgrep } from "@/file/ripgrep"
 import { LSP } from "@/lsp/lsp"
 import { Filesystem } from "@/util/filesystem"
@@ -331,7 +331,12 @@ export const CodeRefsTool = Tool.define(
     const rg = yield* Ripgrep.Service
 
     const execute = Effect.fn("CodeRefsTool.execute")(function* (params: typeof Parameters.Type, ctx: Tool.Context) {
-      const { name, file, line, column } = params
+      const { file, line, column } = params
+      const parts = params.name.split(".")
+      if (!parts.every((part) => IDENTIFIER.test(part))) throw new Error("Provide an identifier or Owner.method")
+      const name = parts.pop()!
+      const owner = parts.join(".")
+      if (owner && file) throw new Error("For explicit file, line and column, use the unqualified identifier")
       const relation: Relation = params.relation ?? "references"
       const operation = (
         {
@@ -341,8 +346,6 @@ export const CodeRefsTool = Tool.define(
           callees: "outgoingCalls",
         } as const
       )[relation]
-      if (!IDENTIFIER.test(name))
-        throw new Error("Provide a single identifier as name. For Owner.method use method and anchor its declaration.")
       if (
         file === undefined ? line !== undefined || column !== undefined : line === undefined || column === undefined
       ) {
@@ -350,7 +353,7 @@ export const CodeRefsTool = Tool.define(
       }
       ctx.abort.throwIfAborted()
       const { alias, root, scopeFor, getFile, askRead, readSource } = yield* workspace(fs, ctx)
-      const area = yield* scopeFor(params.scope)
+      const area = yield* scopeFor(params.scope, rg)
       const readLines = (file: string, limit: number) =>
         readSource(file, limit).pipe(Effect.map((src) => src?.split(/\r\n|\r|\n/)))
 
@@ -410,7 +413,7 @@ export const CodeRefsTool = Tool.define(
             omitted = true
             continue
           }
-          if (!Filesystem.contains(area.directory, local.physical)) continue
+          if (!Filesystem.contains(area.path, local.physical)) continue
           const key = `${local.physical}\0${loc.line}:${loc.column}`
           if (seen.has(key)) {
             readTargets.push(local)
@@ -503,7 +506,7 @@ export const CodeRefsTool = Tool.define(
             }
             return true
           })
-        return result(name, root, "semantic", verified, notes, {
+        return result(params.name, root, "semantic", verified, notes, {
           relation,
           details,
           scope: area.label,
@@ -517,7 +520,7 @@ export const CodeRefsTool = Tool.define(
           permission: "grep",
           patterns: [pattern],
           always: ["*"],
-          metadata: { pattern, path: area.directory },
+          metadata: { pattern, path: area.path },
         })
         return yield* rg.search({
           cwd: root,
@@ -555,7 +558,7 @@ export const CodeRefsTool = Tool.define(
               break search
             }
             const local = yield* getFile(path.resolve(root, item.path.text))
-            if (!local || !Filesystem.contains(area.directory, local.physical)) {
+            if (!local || !Filesystem.contains(area.path, local.physical)) {
               skipped = true
               break
             }
@@ -615,6 +618,7 @@ export const CodeRefsTool = Tool.define(
         const requested = AppFileSystem.resolveFrom(alias, file)
         const anchor = yield* getFile(requested)
         if (!anchor) throw new Error("Expected an existing anchor file inside the current workspace")
+        if (area.file && anchor.physical !== area.file) throw new Error("Anchor must match the file scope")
         fallback = unavailable
         if (lsp?._tag === "Some") {
           yield* ctx.ask({
@@ -650,7 +654,7 @@ export const CodeRefsTool = Tool.define(
         const targets: LocalFile[] = []
         for (const key of paths.slice(0, MAX_DECLARATION_FILES)) {
           const target = yield* getFile(path.resolve(root, key))
-          if (target && Filesystem.contains(area.directory, target.physical)) targets.push(target)
+          if (target && Filesystem.contains(area.path, target.physical)) targets.push(target)
           else {
             skippedPaths = true
             lookupIncomplete = true
@@ -671,11 +675,14 @@ export const CodeRefsTool = Tool.define(
           }
           sources.set(target.physical, source)
           if (/\.tscn$/i.test(target.physical)) sceneHints.set(target.physical, sceneTargets(source, name))
-          for (const entry of yield* Effect.promise(() => symbols(target.physical, source))) {
+          const items = yield* Effect.promise(() => symbols(target.physical, source))
+          const matches = owner ? Array.from(withOwners(items, owner), (item) => item.entry) : items
+          for (const entry of matches) {
             if (entry.name !== name) continue
             declarations.push({ ...entry, file: target })
           }
         }
+        if (owner && !declarations.length) fallback = "No matching owner verified. Showing unqualified text hits."
         const describe = (declaration: Declaration) =>
           `${displayPath(root, declaration.file.physical)}:${declaration.line}:${declaration.column} ${
             declaration.candidate ? "candidate " : ""
@@ -742,8 +749,7 @@ export const CodeRefsTool = Tool.define(
     }, Effect.orDie)
 
     return {
-      description:
-        "Exact identifier. Disambiguate with file+line+column (1-based UTF-16). Text fallback is unverified.",
+      description: "Name or Owner.method. Anchor bare name via file+line+column (1-based UTF-16). Text unverified.",
       parameters: Parameters,
       execute,
     }

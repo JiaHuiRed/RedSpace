@@ -178,7 +178,11 @@ const sources = Effect.fnUntraced(function* (
 ) {
   const access = yield* workspace(fs, ctx)
   const { root, alias, scopeFor, getFile, askRead, readSource } = access
-  const area = yield* scopeFor(scope)
+  const area = yield* scopeFor(scope, rg)
+  if (exact) {
+    file ??= area.file
+    if (!file && !words.length) throw new Error("Provide a name or file")
+  }
   let partial = false
   let timedOut = false
   const hits: { file: string; line: number; text: string }[] = []
@@ -200,7 +204,7 @@ const sources = Effect.fnUntraced(function* (
         permission: "grep",
         patterns: [pattern],
         always: ["*"],
-        metadata: { pattern, path: area.directory },
+        metadata: { pattern, path: area.path },
       })
     const lookup = (pattern: string, maxMatches: number, totalBytes: number, limit?: number) =>
       rg.search({
@@ -215,8 +219,8 @@ const sources = Effect.fnUntraced(function* (
       })
     yield* authorize(pattern)
     const sample =
-      !exact && words.length > 1 && words.every((word) => !/^[a-z]{1,2}$/i.test(word))
-        ? yield* rg.sample({ cwd: area.directory, words, signal: ctx.abort })
+      !exact && !area.file && words.length > 1 && words.every((word) => !/^[a-z]{1,2}$/i.test(word))
+        ? yield* rg.sample({ cwd: area.path, words, signal: ctx.abort })
         : undefined
     // When the index already sees many declarations, look for combinations
     // before the first 3,000 incidental occurrences exhaust the live scan.
@@ -260,7 +264,7 @@ const sources = Effect.fnUntraced(function* (
     // A stale hint must not displace a live match or influence read authorization.
     if (dense && sample) {
       for (const item of sample) {
-        const file = path.relative(root, path.resolve(area.directory, item.file))
+        const file = path.relative(root, path.resolve(area.path, item.file))
         if (!paths.has(file) || seen.has(file + "\0" + item.line) || item.text.length > 2000) continue
         declarations.push({ file, line: item.line, text: item.text })
       }
@@ -273,7 +277,7 @@ const sources = Effect.fnUntraced(function* (
   for (const key of files.slice(0, limit)) {
     ctx.abort.throwIfAborted()
     const target = yield* getFile(path.resolve(root, key))
-    if (!target || !Filesystem.contains(area.directory, target.physical)) {
+    if (!target || !Filesystem.contains(area.path, target.physical)) {
       if (file) throw new Error("Expected an existing workspace file inside the search scope")
       partial = true
       continue
@@ -289,7 +293,8 @@ const sources = Effect.fnUntraced(function* (
   }
   return {
     access,
-    directory: area.directory,
+    directory: area.path,
+    single: area.file,
     root,
     ranked,
     declarations,
@@ -452,7 +457,7 @@ export const CodeContextTool = Tool.define(
               partial = true
             }
           }
-          if (params.imports && !data.timedOut) {
+          if (params.imports && !data.single && !data.timedOut) {
             const imports = yield* importHints(data.access, rg, ctx, data.directory, data.loaded)
             const limit = Math.min(1024, Math.floor(maxBytes / 3))
             if (imports) {
@@ -491,15 +496,13 @@ export const CodeSymbolTool = Tool.define(
     const fs = yield* AppFileSystem.Service
     const rg = yield* Ripgrep.Service
     return {
-      description: "Name or Owner.method. Omit lines for body; 0=signature, N=lines from name. File alone=outline (offset). semantic=LSP. Output positions: 1-based UTF-16.",
+      description:
+        "Name or Owner.method. Omit lines for body, 0=signature, N=force rows from name. No name=outline (offset). semantic=LSP. 1-based UTF-16.",
       parameters: symbolParams,
       execute: (params: typeof symbolParams.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const parts = params.name?.trim().split(".")
           const name = parts?.pop()
-          if (!name && !params.file) throw new Error("Provide a name or file")
-          if (!name && params.lines !== undefined)
-            throw new Error("lines requires a symbol name. For an outline, pass file alone and page with offset.")
           if (name && params.offset !== undefined) throw new Error("offset is for file outlines without a name")
           const data = yield* sources(fs, rg, ctx, name ? [name] : [], params.file, true, params.scope)
           const view = yield* outline(data, ctx, params, name, parts?.join("."), Buffer.byteLength(notice))

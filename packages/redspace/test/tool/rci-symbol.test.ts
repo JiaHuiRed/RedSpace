@@ -22,28 +22,28 @@ test("extracts TS declarations and keeps same-name definitions separate", async 
     "",
   ].join("\r\n")
   expect(await symbols("Model.TS", source)).toEqual([
-    { name: "Model", kind: "interface", start: 2, end: 4, line: 2, column: 18 },
-    { name: "load", kind: "method", start: 3, end: 3, line: 3, column: 3 },
-    { name: "Name", kind: "type", start: 5, end: 5, line: 5, column: 13 },
-    { name: "A", kind: "namespace", start: 6, end: 10, line: 6, column: 18 },
-    { name: "load", kind: "function", start: 7, end: 9, line: 7, column: 19 },
-    { name: "B", kind: "class", start: 11, end: 13, line: 11, column: 14 },
-    { name: "load", kind: "method", start: 12, end: 12, line: 12, column: 3 },
-    { name: "make", kind: "function", start: 14, end: 16, line: 14, column: 14 },
+    { name: "Model", kind: "interface", start: 2, end: 4, endColumn: 1, line: 2, column: 18 },
+    { name: "load", kind: "method", start: 3, end: 3, endColumn: 14, line: 3, column: 3 },
+    { name: "Name", kind: "type", start: 5, end: 5, endColumn: 25, line: 5, column: 13 },
+    { name: "A", kind: "namespace", start: 6, end: 10, endColumn: 1, line: 6, column: 18 },
+    { name: "load", kind: "function", start: 7, end: 9, endColumn: 3, line: 7, column: 19 },
+    { name: "B", kind: "class", start: 11, end: 13, endColumn: 1, line: 11, column: 14 },
+    { name: "load", kind: "method", start: 12, end: 12, endColumn: 11, line: 12, column: 3 },
+    { name: "make", kind: "function", start: 14, end: 16, endColumn: 1, line: 14, column: 14 },
   ])
 })
 
 test("recognizes TSX, JSX in .js and CommonJS functions", async () => {
   expect(await symbols("Widget.tsx", "export const Widget = (p: Props) => (\n  <span>{p.title}</span>\n)\n")).toEqual([
-    { name: "Widget", kind: "function", start: 1, end: 3, line: 1, column: 14 },
+    { name: "Widget", kind: "function", start: 1, end: 3, endColumn: 1, line: 1, column: 14 },
   ])
   expect(await symbols("view.js", "const View = () => <main />;\nexports.render = function () {};\n")).toEqual([
-    { name: "View", kind: "function", start: 1, end: 1, line: 1, column: 7 },
-    { name: "render", kind: "function", start: 2, end: 2, line: 2, column: 9 },
+    { name: "View", kind: "function", start: 1, end: 1, endColumn: 27, line: 1, column: 7 },
+    { name: "render", kind: "function", start: 2, end: 2, endColumn: 31, line: 2, column: 9 },
   ])
   expect(await symbols("view.mjs", "const first = 1,\n  second = () => 2\n")).toEqual([
-    { name: "first", kind: "variable", start: 1, end: 1, line: 1, column: 7 },
-    { name: "second", kind: "function", start: 2, end: 2, line: 2, column: 3 },
+    { name: "first", kind: "variable", start: 1, end: 1, endColumn: 15, line: 1, column: 7 },
+    { name: "second", kind: "function", start: 2, end: 2, endColumn: 18, line: 2, column: 3 },
   ])
 })
 
@@ -62,9 +62,9 @@ test("maps inline scripts back to HTML lines and skips non-JS and external scrip
     "<script>function third() {}</script>",
   ].join("\r\n")
   expect(await symbols("sample.html", source)).toEqual([
-    { name: "first", kind: "function", start: 5, end: 7, line: 5, column: 32 },
-    { name: "second", kind: "function", start: 9, end: 9, line: 9, column: 9 },
-    { name: "third", kind: "function", start: 11, end: 11, line: 11, column: 18 },
+    { name: "first", kind: "function", start: 5, end: 7, endColumn: 1, line: 5, column: 32 },
+    { name: "second", kind: "function", start: 9, end: 9, endColumn: 25, line: 9, column: 9 },
+    { name: "third", kind: "function", start: 11, end: 11, endColumn: 27, line: 11, column: 18 },
   ])
 })
 

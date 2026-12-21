@@ -9,11 +9,39 @@ export type OutlineItem = {
   name: string
   start: number
   end: number
+  endColumn?: number
   kind: string
   line: number
   column: number
   candidate?: boolean
 }
+
+export function* withOwners<T extends OutlineItem>(items: T[], owner?: string) {
+  const parents: { end: number; endColumn?: number; owner: string }[] = []
+  // A GDScript class_name owns top-level members regardless of indentation.
+  const script = owner ? items.find((item) => item.kind === "class_name")?.name : undefined
+  for (const entry of items.sort((a, b) => a.line - b.line || a.column - b.column)) {
+    while (parents.length) {
+      const last = parents.at(-1)!
+      if (last.end > entry.line || (last.end === entry.line && (last.endColumn ?? Infinity) >= entry.column)) break
+      parents.pop()
+    }
+    const parent = entry.owner ?? parents.at(-1)?.owner ?? (entry.kind === "class_name" ? undefined : script)
+    if (
+      (entry.end > entry.line || entry.endColumn !== undefined) &&
+      /^(class|struct|interface|namespace|type|function|method|module|enum|trait)$/.test(entry.kind)
+    ) {
+      parents.push({
+        end: entry.end,
+        endColumn: entry.endColumn,
+        owner: [parent, entry.name].filter(Boolean).join(".").slice(-256),
+      })
+    }
+    if (owner && parent !== owner && !parent?.endsWith("." + owner)) continue
+    yield { entry, parent }
+  }
+}
+
 type Script = "ts" | "tsx" | "js"
 
 const scripts: Record<string, Script | undefined> = {
@@ -164,6 +192,7 @@ async function scriptSymbols(lang: Script, source: string, offset = 0, firstColu
         kind,
         start,
         end: Math.max(start, end),
+        endColumn: range.end.column ? (range.end.line === 0 ? firstColumn : 0) + range.end.column : undefined,
         line: offset + pos.line + 1,
         column: (pos.line === 0 ? firstColumn : 0) + pos.column + (quoted ? 2 : 1),
       })

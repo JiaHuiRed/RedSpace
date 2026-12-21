@@ -78,6 +78,16 @@ describe("tool.code_refs", () => {
           // An explicit anchor skips the scan; the name-only scan also saw a comment.
           expect(result.output).not.toContain("All exact identifier hits")
         }
+        const exact = yield* refs.execute({ name: "Basket.load" }, ctx)
+        expect(exact.metadata.mode).toBe("semantic")
+        expect(exact.output).toContain("owners.ts:3:")
+        expect(exact.output).not.toMatch(/owners\.ts:[24]:/)
+        const unknown = yield* refs.execute({ name: "obj.load" }, ctx)
+        expect(unknown.metadata.mode).toBe("text")
+        expect(unknown.output).toContain("No matching owner")
+        const scoped = yield* refs.execute({ name: "draw", scope: "paint.ts" }, ctx)
+        expect(scoped.output).toContain("paint.ts:1:17")
+        expect(scoped.output).not.toContain("view.ts")
       }).pipe(Effect.provide(LSP.defaultLayer)),
     {
       config: { lsp: { eslint: { disabled: true }, biome: { disabled: true }, oxlint: { disabled: true } } },
@@ -86,6 +96,7 @@ describe("tool.code_refs", () => {
         "paint.ts": "export function draw() {}\n",
         "view.ts": 'import { draw } from "./paint"\ndraw()\n',
         "unrelated.ts": "// draw()\n",
+        "owners.ts": "class Basket { load() {} }\nclass Ship { load() {} }\nnew Basket().load()\nnew Ship().load()",
       },
     },
   )

@@ -229,6 +229,61 @@ it.instance(
 )
 
 it.instance(
+  "accepts an exact file scope without broadening it, escaping ignores or skipping read permission",
+  () =>
+    Effect.gen(function* () {
+      const context = yield* (yield* CodeContextTool).init()
+      const symbol = yield* (yield* CodeSymbolTool).init()
+      const refs = yield* (yield* CodeRefsTool).init()
+      const scope = "src/icon.png/view.ts"
+      const name = "drawMarker"
+      for (const result of [
+        yield* context.execute({ query: "draw marker", scope, imports: true }, ctx),
+        yield* symbol.execute({ name, scope }, ctx),
+        yield* refs.execute({ name, scope }, ctx),
+      ]) {
+        expect(result.metadata).toMatchObject({ scope })
+        expect(result.output).toContain(name)
+        expect(result.output).not.toContain("differentMarker")
+      }
+      const page = yield* symbol.execute({ scope, lines: 0, maxBytes: 512 }, ctx)
+      expect(page.output).toContain("[outline]")
+      const offset = Number(/Next offset=(\d+)/.exec(page.output)?.[1])
+      expect(offset).toBeGreaterThan(0)
+      expect((yield* symbol.execute({ scope, offset }, ctx)).output).toContain("row" + (offset - 1))
+      for (const deny of ["glob", "read"]) {
+        const denied: Tool.Context = {
+          ...ctx,
+          ask: (req) => (req.permission === deny ? Effect.die("denied") : Effect.void),
+        }
+        expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ name, scope }, denied)))).toBe(true)
+      }
+      for (const value of ["src/ignored.ts", ".env", "file.PNG", "missing.ts", "node_modules/lib.ts", "../view.ts"])
+        expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ name, scope: value }, ctx)))).toBe(true)
+      const other = "src/icon.png/other.ts"
+      expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ name, file: other, scope }, ctx)))).toBe(true)
+      expect(
+        Exit.isFailure(yield* Effect.exit(refs.execute({ name, file: other, line: 1, column: 17, scope }, ctx))),
+      ).toBe(true)
+    }),
+  {
+    git: true,
+    files: {
+      ".gitignore": "ignored.ts\n",
+      "src/ignored.ts": "export function drawMarker() {}",
+      "file.PNG": "export function drawMarker() {}",
+      ".env": "secret=drawMarker",
+      "node_modules/lib.ts": "export function drawMarker() {}",
+      "src/icon.png/view.ts": [
+        "export function drawMarker() {}",
+        ...Array.from({ length: 20 }, (_, i) => "const row" + i + " = 1"),
+      ].join("\n"),
+      "src/icon.png/other.ts": "export function drawMarker() { return differentMarker() }",
+    },
+  },
+)
+
+it.instance(
   "workspace scans skip binary media by name but keep text assets and game scripts",
   () =>
     Effect.gen(function* () {
@@ -583,7 +638,10 @@ it.instance(
       expect(small.output).not.toContain("�")
       expect(small.output).not.toContain("汉")
       expect(Buffer.byteLength(small.output)).toBeLessThanOrEqual(512)
-      expect(Exit.isFailure(yield* Effect.exit(symbol.execute({ file: "box.ts", lines: 5 }, ctx)))).toBe(true)
+      const outline = yield* symbol.execute({ file: "box.ts", lines: 5 }, ctx)
+      expect(outline.output).toContain("box.ts [outline]")
+      expect(outline.output).toContain("method load")
+      expect(outline.output).not.toContain("柚子")
     }),
   {
     files: {

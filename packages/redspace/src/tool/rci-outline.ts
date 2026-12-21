@@ -4,7 +4,8 @@ import { Effect } from "effect"
 import { LSP } from "@/lsp/lsp"
 import { Hash } from "@redcode-ai/core/util/hash"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
-import { symbols, type OutlineItem } from "./rci-symbol"
+import { symbols, withOwners, type OutlineItem } from "./rci-symbol"
+import { COLLAPSE_MIN_RUN, foldVisibleLines } from "./read-history"
 import type * as Tool from "./tool"
 
 export const maxSymbolLines = 120
@@ -116,7 +117,7 @@ function local(uri: string) {
 }
 
 export const outline = Effect.fnUntraced(function* (
-  data: { root: string; loaded: Map<string, string>; partial: boolean },
+  data: { root: string; loaded: Map<string, string>; partial: boolean; single?: string },
   ctx: Tool.Context,
   params: { name?: string; file?: string; semantic?: boolean; lines?: number; maxBytes?: number; offset?: number },
   name?: string,
@@ -135,7 +136,7 @@ export const outline = Effect.fnUntraced(function* (
     fallback = true
     const client = ctx.extra?.lspDenied ? undefined : yield* Effect.serviceOption(LSP.Service)
     if (client?._tag === "Some") {
-      const file = params.file ? files.keys().next().value : undefined
+      const file = params.file || data.single ? files.keys().next().value : undefined
       yield* ctx.ask({
         permission: "lsp",
         patterns: ["*"],
@@ -163,18 +164,8 @@ export const outline = Effect.fnUntraced(function* (
   let count = 0
   let bytes = blocks.length ? Buffer.byteLength(blocks[0]) + 2 : 0
   for (const { file, lines, items } of files.values()) {
-    const parents: Item[] = []
-    for (const entry of items.sort((a, b) => a.line - b.line || a.column - b.column)) {
-      while (parents.length && parents.at(-1)!.end < entry.line) parents.pop()
-      const parent = entry.owner ?? parents.at(-1)?.owner
-      if (
-        entry.end > entry.line &&
-        /^(class|struct|interface|namespace|type|function|method|module|enum|trait)$/.test(entry.kind)
-      ) {
-        parents.push({ ...entry, owner: [parent, entry.name].filter(Boolean).join(".").slice(-256) })
-      }
+    for (const { entry, parent } of withOwners(items, owner)) {
       if (name && name !== entry.name) continue
-      if (owner && parent !== owner && !parent?.endsWith("." + owner)) continue
       count++
       if (count <= skip) continue
       const loc = `${name ? file + ":" : ""}${entry.start}-${entry.end}`
@@ -182,7 +173,7 @@ export const outline = Effect.fnUntraced(function* (
       // Only one file can be outlined. Share its path and paginate by declaration
       // instead of line number so two definitions on the same line remain reachable.
       if (!name) {
-        const header = rowsPerFile.length ? "" : file + "\n"
+        const header = rowsPerFile.length ? "" : file + (params.lines !== undefined ? " [outline]\n" : "\n")
         const row = header + label
         const more = count < items.length
         const reserve = (more || partial ? noticeBytes : 0) + (more ? 32 : 0)
@@ -255,10 +246,12 @@ export const outline = Effect.fnUntraced(function* (
     const range = (explicit ? ` rows ${start}-${end}` : "") + (end === last ? " EOF" : "")
     const header = first.label + range + (cut ? ` next=${end + 1}` : "")
     if (size + 1 + Buffer.byteLength(header) + (cut ? noticeBytes : 0) <= budget) {
-      blocks[blocks.length - 1] = header + "\n" + rows.slice(0, shown).join("\n")
+      const raw = rows.slice(0, shown)
+      const body = raw.join("\n")
+      blocks[blocks.length - 1] = header + "\n" + body
       // This is visible evidence, never a FileTime read receipt for editing.
       const source =
-        !cut && !fallback && shown >= 8
+        !cut && !fallback && shown >= COLLAPSE_MIN_RUN
           ? {
               sourceFile: AppFileSystem.normalizePath(path.resolve(data.root, first.file)),
               sourceFirst: start,
@@ -267,6 +260,22 @@ export const outline = Effect.fnUntraced(function* (
               sourceBytes: Buffer.byteLength(blocks[0]),
             }
           : undefined
+      // Only implicit bodies can fold. An explicit window or a new user turn requests fresh source.
+      if (source && !explicit) {
+        const folded = foldVisibleLines(
+          ctx,
+          source.sourceFile,
+          source.sourceFile,
+          source.sourceTag,
+          { raw, offset: start, more: end < last },
+          body,
+          "code_symbol",
+        )
+        if (folded) {
+          blocks[blocks.length - 1] = header + "\n" + folded
+          return { blocks, partial: false, count, location }
+        }
+      }
       return { blocks, partial: cut, count, source, location: cut ? undefined : location }
     }
     if (!explicit) break
