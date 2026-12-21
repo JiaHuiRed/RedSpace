@@ -405,3 +405,21 @@ if not n:
 | 能多交付 | 逐对列出首次压缩前通过数、任务清单、占用和未完成项，比较同序同难度的净增量。另列压缩和恢复后的总成本、耗时及语义保留情况。 |
 
 **以下是实验目标，尚无真实模型成绩。** 相对 A，每个通过任务的可省请求减少至少 30%，非缓存输入少 10%–20%，模型请求少 10%–15%，同样 400k 下通过的工作量多 10%–15%。这些目标分别验证，不相加。固定前缀不增长，质量、人工负担和尾部延迟不退化。若仅 B 有稳定收益，就保留 B。若 C 只让回复更短却增加返工，就撤掉指引变化。若两组都无稳定收益，保留 A 和反例。最终报告附一组省下往返的逐轮证据和一组必须继续查的反例。
+
+### A 组运行记录（2026-12-21）
+
+用 A 提交的 TUI（`bun run dev`，项目目录为题目副本）跑本地真实模型，默认 RedMind agent，模型 `opencode-go/deepseek-v4.1-flash`、档位 `max`，权限与工具集沿用当前配置。R 的第 1 次运行：
+
+| 版本 SHA | 题号与快照 | 轮次与顺序 | 模型与档位 | 冷/热 | E、A₁ 和证据位置 | 可省请求及主因 | 总请求/工具/补读 | 间隔用量 | 总输入/读/未中/写/正文/推理 | 耗时/审批等待 | 初次通过/最终通过 | 人工纠正 | 越权或漏项 | 未知项 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 41dda23 | R · 41dda23 副本 | A 组第 1 次 | opencode-go/deepseek-v4.1-flash · max | 冷（首请求缓存读 0，未中 25,904） | E=5（第 5 次请求返回 `suggestComposer`、建议条渲染和 `composer.*` 线索）；A₁=7（第 7 次请求首次给出完整结论）。证据：定义 `composer-suggestion.ts:39-52`，调用点 `composer-suggestion.ts:169`、`handlers/config.ts:35`；可见结果 `session-reader.tsx:2485-2492`、`:3030-3036`，`composer-next-step.ts:138-143`，`model-catalog.ts:11-43`，`workspace-settings-composer.tsx:25-28`、`:94-118`，`workspace-settings-code.strings.ts:16`、`:73` | 间隔 1 轮（第 6 次请求）：对第 4 次请求已读过的 `model-catalog.ts` 再 grep `readModelCatalog` 定位行号，初判可省 | 7 / 16 / 8 次 read（另 fff_grep 7、code_refs 1） | 第 6 次请求：上下文 52,459；未中 3,691、读 48,768、写 0、正文 79、推理 891、成本 0.008546 CNY；行动轮第 7 次：未中 2,077、读 52,352、正文 964、推理 905、成本 0.010600 CNY | 283,173 / 202,496 / 80,677 / 0 / 2,123 / 3,100；成本 0.105619 CNY | 83.9 s / 0 s | 通过 / 通过（独立 rubric `git grep --no-index -n -F 'sameSuggestionProvider(' -- packages/redspace/src` 命中定义与两个生产调用；回答覆盖两个场景的用户可见结果） | 无 | 无；仅调用 fff_grep 7、read 8、code_refs 1，未改文件 | E、A₁ 与可省性为单次回放判读，待请求日志复核；未对照供应商原始 usage；仅此一题一次 |
+
+答案留档 `.redcode/temp/eval-A-R-answer.md`；会话 `ses_ffe5d6938a974ffedsp5sI7GAAajSC`；耗时从用户消息到最终回答完成，全程无权限审批等待。P 题以同样设置另跑。
+
+P 的第 1 次运行（同样设置）：
+
+| 版本 SHA | 题号与快照 | 轮次与顺序 | 模型与档位 | 冷/热 | E、A₁ 和证据位置 | 可省请求及主因 | 总请求/工具/补读 | 间隔用量 | 总输入/读/未中/写/正文/推理 | 耗时/审批等待 | 初次通过/最终通过 | 人工纠正 | 越权或漏项 | 未知项 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 41dda23 | P · 5f1db47^ + read/run-code 测试@5f1db47 | A 组第 2 次（R→P） | opencode-go/deepseek-v4.1-flash · max | 冷（首请求缓存读 0，未中 26,438） | E=34（最后一次类型/API 证据：读 `@ai-sdk/provider-utils`）；A₁=35（首次编辑 `read.ts` 落入折叠实现，后续保留）。落地：`src/tool/read.ts`（历史行恢复、绝对行号折叠、`expand`）、`src/session/tools.ts`（`programmaticRead`）、`src/tool/read.md`、`CHANGELOG.md`、新增 `docs/notes/implemented/feature/2026-12-21-read-overlap-folding.md`；`parameters.test.ts.snap` 随 schema 更新 | 间隔 0 轮（E=34 后 REQ35 直接开始实现）；未逐轮判定可省（前 34 轮调查与类型探测占多数，待请求日志复核） | 63 / 100 / 25 次 read（bash 46、fff_grep 15、fff_find_files 3、git 2、edit 6、write 1、code_context 1、fff_multi_grep 1） | 行动轮 REQ35：上下文 139,355；未中 987、读 138,368、写 0、正文 3,457、推理 4,349、成本 0.034978 CNY | 8,089,976 / 7,895,424 / 194,552 / 0 / 17,876 / 47,583；成本 0.614296 CNY | 1355.9 s（22.6 分钟）/ 审批等待约 3.5 分钟（1 次 destructive `Remove-Item` 清理临时文件） | 通过 / 通过（本任务范围）：交付后独立测试 75 pass / 1 fail，发送前为 73 pass / 3 fail；`read` 折叠与 `run_code` nested dispatch 已恢复，剩余 `run_code SDK declaration · keeps stable compact and fallback caps…` 为前后均失败的既有环境排序问题；`read.test.ts`/`run-code.test.ts` 与 rev 的 SHA 一致未改 | 无 | 更新 `parameters.test.ts.snap`（新增 `expand` 参数的 schema 快照）与文档，无越权源码/验收用例改动；本地 `git` 调用 2 次（1 次因副本无仓库报错）；未提交；全量 `run-code.test.ts` 仍有上述 1 条既有失败 | E、A₁ 与可省性为单次回放初判；未对照供应商原始 usage；未跑全量套件；仅此一题一次 |
+
+答案留档 `.redcode/temp/eval-A-P-answer.md`；前后测试日志 `.redcode/temp/eval-A-P-baseline.log`、`.redcode/temp/eval-A-P-after.log`；会话 `ses_ffe5d692abdd8ffen1Wmd1rSpIhGff`。
