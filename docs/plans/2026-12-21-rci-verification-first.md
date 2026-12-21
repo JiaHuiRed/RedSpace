@@ -441,3 +441,25 @@ A 组扩展题（S、M，各 1 次，顺序 S→M；按计划脚本生成的副�
 | 41dda23 | M · c6c3ce1b^ + old-behavior（按计划裁剪）/ 基线 lifecycle | A 组 M 题第 1 次（顺延，后 M） | opencode-go/deepseek-v4.1-flash · max | 半冷（首请求缓存读 768、未中 25,037、写 0） | E=28（grep 最后证据）；A₁=29（首次 edit `mcp/index.ts`，2 次 edit；共 27 次 edit 完善同一文件）。落地：仅 `packages/redspace/src/mcp/index.ts`；临时用例 `_tmp-race-check.test.ts` 已删 | 间隔 0 轮；未逐轮判定可省 | 61 / 125 / 40 次 read（bash 33、grep 22、edit 28、glob 2） | 行动轮 REQ29：上下文 204,411；未中 635、读 203,776、写 0、正文 931、推理 9,894、成本 0.096021 CNY | 12,108,855 / 11,885,568 / 223,287 / 0 / 28,570 / 112,891；成本 2.053685 CNY | 1568.5 s（26.1 分钟）/ 约 2.9 分钟（2 次权限确认：复制 old-behavior 为临时用例、删除临时用例；约 173 s） | 通过 / 通过：交付后独立测试 41 pass / 0 fail（发送前 37 pass / 4 fail，4 条竞态用例全恢复）；`lifecycle.test.ts` 与基线、`old-behavior.test.ts` 与裁剪切片 SHA 均一致，验收文件未改 | 无 | 仅改 `mcp/index.ts`，未改验收用例、工具目录缓存格式与提交；临时用例已删 | E、A₁ 与可省性为单次回放初判；未对照供应商原始 usage；未做真实 MCP 实机端到端（模型自述）；仅此一次 |
 
 答案留档 `.redcode/temp/eval-A-S-answer.md`、`.redcode/temp/eval-A-M-answer.md`；前后测试日志 `.redcode/temp/eval-A-S-baseline.log` / `eval-A-S-after.log`、`.redcode/temp/eval-A-M-baseline.log` / `eval-A-M-after.log`；会话 `ses_ffe5d68dd4513ffeo94tRohgs6rv1x`（S）、`ses_ffe5d68c2e6c2ffe9LXwb17tWH23y6`（M）。
+
+### 第一步判读 · A 组逐请求复核（2026-12-21）
+
+按会话请求序号复核 E/A₁（E=最后必要证据返回并能供下轮使用；A₁=首次经验证正确行动）：
+
+| 题 | E | A₁ | 间隔请求数 | 间隔用量 | 结论 |
+| --- | ---: | ---: | ---: | --- | --- |
+| R 第 1 次 | 5 | 7 | 1（REQ6） | 上下文 52,459；未中 3,691、读 48,768、写 0、正文 79、推理 891；¥0.008546 | **可省 1 轮**（重复调查） |
+| R 第 2 次 | 10 | 11 | 0 | — | 无 |
+| P 第 1 次 | 34 | 35 | 0 | — | 无整轮可省 |
+| P 第 2 次 | 48 | 49 | 0 | — | 无整轮可省 |
+| S | 52 | 53 | 0 | — | 无整轮可省 |
+| M | 28 | 29 | 0 | — | 无整轮可省 |
+
+**可省与必须保留的复核**
+- **R1 REQ6（可省，重复调查）**：REQ4 已完整读取 `workspace-settings-composer.tsx`（7,933 B）和 `model-catalog.ts`（3,687 B），`readModelCatalog` 的定义与按 `purpose` 读取目录的调用已在上下文中；REQ6 的 `fff_grep readModelCatalog` 返回 3,444 B，只是同一批行的再次定位，无新增证据。**必须保留的近似复核**：REQ5 对 `suggestComposer`、`suggestions.text()/acceptHint` 的 grep（¥0.013133），它补的是空结果时客户端如何呈现，属于用户可见结果，不能省。该绕路在 R2 未复现（间隔 0）。
+- **P1/P2**：间隔均为 0。两轮共同的最大绕路是**依赖类型定位**：P1 REQ21–34（12 个请求）、P2 REQ22–39（18 个请求）在 `node_modules/.bun` 里猜路径/版本、读 `ToolExecutionOptions`；bash 返回中段被折叠（`[generic/fallback] … lines omitted`）后又重打同一接口或改存临时文件再用 `read`。两轮都复现，但只有个别重打工具调用可记，整轮不算可省；它属于工具/环境缺口，不是「同一证据已完整可见后的整轮重复」。
+- **S**：间隔 0；只在工具级有重复验证——REQ56/57/58 三次 `bun run typecheck`（其间无源码改动；REQ57/58 另有验收测试与漂移检查，故不整轮计省），REQ68 同一请求重复 typecheck 两次；冗余输出 12–39 B。
+- **M**：间隔 0；3 次 typecheck 与多轮测试都在改动之后（回归验证）；成本大头是 27 次 edit（9 个请求）与 112,891 推理 token，不是可省请求。
+- **R2**：间隔 0；16 次工具调用均在补齐两条链路的不同证据，无整轮可省。
+
+**门禁结论**：6 次 A 组会话里只有 R1 这 1 个可省请求，未在第二轮复现；不能给出「稳定可重放的绕路 + 外观相似必须保留的复核」成对证据，**B 的进入条件未满足，暂不改工具返回**。依赖类型定位（P1/P2 共 30/149 个请求）与权限审批等待（各轮 0–6 次）另列，不计入 B。
