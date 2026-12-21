@@ -3,7 +3,8 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import type { ModelMessage } from "ai"
+import { types } from "node:util"
+import type { ModelMessage, ToolResultPart } from "ai"
 import { Flag } from "@redcode-ai/core/flag/flag"
 import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evictor"
 
@@ -39,6 +40,56 @@ const evictor = sessionEvictor({
 })
 
 const h = (s: string) => crypto.createHash("sha256").update(s).digest("hex").slice(0, 8)
+
+// Key by the output itself. Dropping a pinned result also releases its text and fingerprint.
+let toolFingerprints = new WeakMap<object, { id: string; name: string; text: string; fingerprint: string }>()
+
+// JSON field order matters. Accessors, proxies and custom encoders must serialize normally.
+function plainFields(value: object, fields: string[]) {
+  if (!value || types.isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype || "toJSON" in value)
+    return false
+  const keys = Object.keys(value)
+  return (
+    keys.length === fields.length &&
+    keys.every((key, i) => key === fields[i] && Object.hasOwn(Object.getOwnPropertyDescriptor(value, key)!, "value"))
+  )
+}
+
+function textResult(content: ModelMessage["content"]) {
+  if (
+    !Array.isArray(content) ||
+    types.isProxy(content) ||
+    content.length !== 1 ||
+    Object.getPrototypeOf(content) !== Array.prototype ||
+    "toJSON" in content
+  )
+    return
+  const part: ToolResultPart | undefined = Object.getOwnPropertyDescriptor(content, "0")?.value
+  if (
+    !part ||
+    !plainFields(part, ["type", "toolCallId", "toolName", "output"]) ||
+    part.type !== "tool-result" ||
+    typeof part.toolCallId !== "string" ||
+    typeof part.toolName !== "string"
+  )
+    return
+  const output = part.output
+  if (!plainFields(output, ["type", "value"]) || output.type !== "text" || typeof output.value !== "string") return
+  return { output, id: part.toolCallId, name: part.toolName, text: output.value }
+}
+
+function fingerprint(message: ModelMessage) {
+  const content = message.content
+  const tool = message.role === "tool" && textResult(content)
+  if (tool) {
+    const prev = toolFingerprints.get(tool.output)
+    if (prev && prev.id === tool.id && prev.name === tool.name && prev.text === tool.text) return prev.fingerprint
+  }
+  const serialized = typeof content === "string" ? content : JSON.stringify(content)
+  const result = `${serialized.length}:${h(serialized)}`
+  if (tool) toolFingerprints.set(tool.output, { id: tool.id, name: tool.name, text: tool.text, fingerprint: result })
+  return result
+}
 
 // 写盘串成一条链：appendFile 之间不保证顺序，而这份日志是靠行序读的。
 let writeChain: Promise<void> = Promise.resolve()
@@ -76,10 +127,7 @@ export function record(input: ProbeInput): void {
   if (Flag.REDCODE_DISABLE_PREFIX_PROBE) return
 
   // 指纹取全量 content 而不是前 N 个字符：尾部被截掉的差异正是最容易漏的那种
-  const fp = input.messages.map((m, i) => {
-    const c = typeof m.content === "string" ? m.content : JSON.stringify(m.content)
-    return `${i}:${m.role}:${c.length}:${h(c)}`
-  })
+  const fp = input.messages.map((m, i) => `${i}:${m.role}:${fingerprint(m)}`)
 
   const key = `${input.sessionID}|${input.modelKey}`
   const prev = store.get(key)
@@ -120,6 +168,7 @@ export const flush = () => writeChain
 
 /** 测试钩子：清空指纹表与日志文件 */
 export function reset() {
+  toolFingerprints = new WeakMap()
   store.clear()
   evictor.clear()
   try {

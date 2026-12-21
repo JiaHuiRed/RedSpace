@@ -8,12 +8,20 @@ import { GlobalBus, type GlobalEvent } from "../../src/bus/global"
 import { Git } from "../../src/git"
 import { InstanceRef } from "../../src/effect/instance-ref"
 import { InstanceRuntime } from "../../src/project/instance-runtime"
+import { SessionID } from "../../src/session/schema"
+import { SessionStatus } from "../../src/session/status"
 import { Worktree } from "../../src/worktree"
 import { disposeAllInstances, provideInstance, TestInstance } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(
-  Layer.mergeAll(Worktree.defaultLayer, AppFileSystem.defaultLayer, CrossSpawnSpawner.defaultLayer, Git.defaultLayer),
+  Layer.mergeAll(
+    Worktree.defaultLayer,
+    SessionStatus.defaultLayer,
+    AppFileSystem.defaultLayer,
+    CrossSpawnSpawner.defaultLayer,
+    Git.defaultLayer,
+  ),
 )
 const wintest = process.platform !== "win32" ? it.instance : it.instance.skip
 
@@ -229,6 +237,140 @@ describe("Worktree", () => {
   })
 
   describe("retention", () => {
+    it.instance(
+      "retains ignored plans but reaps disposable caches after the retention window",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const svc = yield* Worktree.Service
+          const fs = yield* AppFileSystem.Service
+          yield* fs.writeFileString(path.join(test.directory, ".gitignore"), ".redcode/\nnode_modules/\n.turbo/\n")
+          yield* git(test.directory, ["add", ".gitignore"])
+          yield* git(test.directory, ["commit", "-m", "ignore plans and caches"])
+          const kept = yield* svc.makeWorktreeInfo({ name: "a-ignored" })
+          const cache = yield* svc.makeWorktreeInfo({ name: "z-cache" })
+          yield* svc.createAndWait(kept)
+          yield* svc.createAndWait(cache)
+          const plan = path.join(kept.directory, ".redcode/plans/unfinished.md")
+          yield* fs.writeWithDirs(plan, "keep me")
+          yield* fs.writeWithDirs(path.join(cache.directory, "node_modules/example/index.js"), "dependency")
+          yield* fs.writeWithDirs(path.join(cache.directory, ".turbo/cache/build.log"), "cache")
+          yield* fs.ensureDir(path.join(cache.directory, ".redcode/temp"))
+          expect(yield* git(kept.directory, ["status", "--porcelain", "-uall"])).toBe("")
+          const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+          yield* fs.utimes(kept.directory, old, old)
+          yield* fs.utimes(cache.directory, old, old)
+          yield* svc.createAndWait(yield* svc.makeWorktreeInfo({ name: "trigger" }))
+          yield* pollWithTimeout(
+            fs.exists(cache.directory).pipe(Effect.map((exists) => (exists ? undefined : true))),
+            "cache-only worktree was never reaped",
+          )
+          // 目录枚举没有顺序保证，另行等待这份副本完成同一检查。
+          expect(yield* svc.removeIfSafe(kept)).toBe(false)
+          expect(yield* fs.readFileString(plan)).toBe("keep me")
+          expect((yield* svc.list()).some((entry) => entry.branch === kept.branch)).toBe(true)
+          yield* svc.remove({ directory: kept.directory })
+          expect(yield* fs.exists(kept.directory)).toBe(false)
+        }),
+      { git: true },
+    )
+
+    it.instance(
+      "keeps ignored outputs and edited project templates even when Git reports a clean worktree",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const svc = yield* Worktree.Service
+          const fs = yield* AppFileSystem.Service
+          yield* fs.writeFileString(path.join(test.directory, ".gitignore"), ".redcode/\n.redspace/\noutputs/\n")
+          yield* git(test.directory, ["add", ".gitignore"])
+          yield* git(test.directory, ["commit", "-m", "ignore local outputs"])
+          const info = yield* svc.makeWorktreeInfo({ name: "local-outputs" })
+          yield* svc.createAndWait(info)
+          for (const name of [
+            ".redspace/temp/result.png",
+            ".redspace/plans/plan.md",
+            ".redcode/temp/a.png",
+            ".redcode/MEMORY.md",
+            ".redcode/docs/README.md",
+            ".redcode/package.json",
+            ".redcode/package-lock.json",
+            "outputs/local report.html",
+          ]) {
+            const file = path.join(info.directory, name)
+            const original = yield* fs.readFileStringSafe(file)
+            yield* fs.writeWithDirs(file, "local work")
+            expect(yield* git(info.directory, ["status", "--porcelain", "-uall"])).toBe("")
+            expect(yield* svc.removeIfSafe(info)).toBe(false)
+            expect(yield* fs.readFileString(file)).toBe("local work")
+            if (original === undefined) yield* fs.remove(file)
+            else yield* fs.writeFileString(file, original)
+          }
+          const manifest = path.join(info.directory, ".redcode/package.json")
+          const dependencies = { "@opencode-ai/plugin": "1.0.0" }
+          yield* fs.writeWithDirs(path.join(info.directory, ".redcode/package-lock.json"), "{}")
+          yield* fs.writeWithDirs(manifest, JSON.stringify({ dependencies, scripts: { check: "bun check" } }))
+          expect(yield* svc.removeIfSafe(info)).toBe(false)
+          yield* fs.writeFileString(manifest, JSON.stringify({ dependencies }))
+          expect(yield* svc.removeIfSafe(info)).toBe(true)
+          expect(yield* fs.exists(info.directory)).toBe(false)
+        }),
+      { git: true },
+    )
+
+    it.instance(
+      "keeps active sessions and locked worktrees until the checks clear",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* TestInstance
+          const svc = yield* Worktree.Service
+          const fs = yield* AppFileSystem.Service
+          const statuses = yield* SessionStatus.Service
+          const info = yield* svc.makeWorktreeInfo({ name: "active" })
+          const ctx = yield* svc.createAndWait(info)
+          const sessionID = SessionID.make("ses_worktree")
+          const nested = path.join(info.directory, "src")
+          yield* fs.ensureDir(nested)
+          for (const [directory, status] of [
+            [info.directory, { type: "busy" }],
+            [nested, { type: "retry", attempt: 1, message: "waiting", next: 1 }],
+          ] as const) {
+            const provide = Effect.provideService(InstanceRef, { ...ctx, directory })
+            yield* statuses.set(sessionID, status).pipe(provide)
+            expect(yield* svc.removeIfSafe(info)).toBe(false)
+            yield* statuses.set(sessionID, { type: "idle" }).pipe(provide)
+          }
+          yield* git(test.directory, ["worktree", "lock", info.directory])
+          expect(Exit.isFailure(yield* Effect.exit(svc.removeIfSafe(info)))).toBe(true)
+          expect(yield* fs.exists(info.directory)).toBe(true)
+          yield* git(test.directory, ["worktree", "unlock", info.directory])
+          expect(yield* svc.removeIfSafe(info)).toBe(true)
+          expect(yield* fs.exists(info.directory)).toBe(false)
+          expect(
+            (yield* gitResult(test.directory, ["show-ref", "--verify", "--quiet", `refs/heads/${info.branch}`]))
+              .exitCode,
+          ).toBe(1)
+        }),
+      { git: true },
+    )
+
+    it.instance(
+      "leaves unregistered managed directories for explicit removal",
+      () =>
+        Effect.gen(function* () {
+          const svc = yield* Worktree.Service
+          const fs = yield* AppFileSystem.Service
+          const info = yield* svc.makeWorktreeInfo({ name: "unregistered" })
+          const file = path.join(info.directory, "result.txt")
+          yield* fs.writeWithDirs(file, "unfinished")
+          expect(yield* svc.removeIfSafe(info)).toBe(false)
+          expect(yield* fs.readFileString(file)).toBe("unfinished")
+          expect(yield* svc.remove(info)).toBe(true)
+          expect(yield* fs.exists(info.directory)).toBe(false)
+        }),
+      { git: true },
+    )
+
     it.instance(
       "reaps worktrees older than the retention window",
       () =>

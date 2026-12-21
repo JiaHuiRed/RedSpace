@@ -18,10 +18,10 @@
 
 ## 决策
 
-在 `worktree/index.ts` 加 `reap()`，在 `createFromInfo` 与 `createAndWait` 两个创建入口的最前面调用：
-扫 `<data>/worktree/<projectID>/` 下的子目录，`mtime` 早于 `WORKTREE_RETENTION_MS`（7 天）的，逐个交给
-现成的 `remove({ directory })` 处理。`remove` 会注销 git 注册、删 `redcode/<name>` 分支、停 fsmonitor，
-并且能处理"注册已注销只剩目录"的残骸（`git worktree remove` 失败时它自己降级清目录）。
+在 `worktree/index.ts` 的 `createFromInfo` 与 `createAndWait` 开始时，后台执行 `reap()`。
+它扫描 `<data>/worktree/<projectID>/` 下的子目录。目录修改时间早于七天的副本进入候选列表，
+逐一交给 `removeIfSafe` 核对。仅在检查通过后停止 fsmonitor、请求 Git 移除工作树并尝试删除已合并的分支。
+未注册的残留目录保留给用户处理。
 
 ## 备选与否决理由
 
@@ -36,15 +36,10 @@
 
 ## 后果
 
-- 副本数量有上限：每个项目最多攒 7 天的量（取决于使用强度）。
-- **窗口内的副本仍会占空间**，重负载下一天也能攒出几个 GB。若需要更低占用，调小 `WORKTREE_RETENTION_MS`
-  即可（当前与 `MAX_DIR_STORES` 一样是常量，不对外暴露）。
-- 回收发生在创建路径上，因此**从不创建新副本的项目其旧副本不会被清**——但那也意味着它不再增长。
-- git 侧的长路径失败（Windows 260 字符限制）在 `remove` 里有降级路径，但 `fs.remove` 同样可能失败；
-  那种残骸本次未覆盖，只能手工清。
+七天是成功任务的保留窗口。存在改动或本地成果时，副本会保留更久，磁盘占用没有固定上限。
+创建时的扫描在后台串行执行，避免阻塞新任务。失败的清理留待后续检查或手动处理。
 
 ## 后续更新
 
-`2026-09-18-background-task-cancellation-and-worktree-cleanup.md` 为隔离 task 增加了成功后的七天
-延时回收与失败/取消即时回收；本文件的创建时 `reap()` 保留为 sidecar 重启后未到期延时任务丢失时的
-兜底，而不再是成功 task 唯一的回收机会。
+[任务结束后的回收](2026-09-18-background-task-cancellation-and-worktree-cleanup.md)在成功七天后与失败、取消时触发检查。
+重启会中断尚未到期的延时任务，下一次在同项目创建副本时会补扫。所有自动入口均遵守[本地成果保护规则](../../../plans/2026-12-21-verification-worktree.md)。

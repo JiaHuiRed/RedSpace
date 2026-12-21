@@ -71,7 +71,7 @@
 - 保留 400 条上限、连续窗口、跳转期间冻结投影及切换会话后的取消约束。
 - 用 1000 条合成消息验收第 1 条→第 900 条→第 500 条的连续定位；内存窗口不超过上限，旧会话跳转不能改变新会话视口。
 
-相关现行约束：[固定窗口与双向分页](../notes/implemented/bug-fix/2026-10-09-gui-memory-unbounded.md)、[多页跳转的原子投影](../notes/implemented/feature/2026-09-26-atomic-turn-history-projection.md)。
+相关现行约束：[固定窗口与双向分页](../notes/implemented/bug-fix/2026-10-09-gui-memory-unbounded.md)、[多页跳转的原子投影](../notes/archived/feature/2026-09-26-atomic-turn-history-projection.md)。
 
 ## RC21-03：统一分页请求的会话归属检查
 

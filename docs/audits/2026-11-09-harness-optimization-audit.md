@@ -27,7 +27,7 @@
 
 ### RC-04 `redcode doctor`（261109 收口）
 
-原缺口两块均已补齐（决策记录：`docs/notes/implemented/feature/2026-11-09-doctor-probe.md`）：
+原缺口两块均已补齐（决策记录：`docs/notes/archived/feature/2026-11-09-doctor-probe.md`）：
 
 - **`--probe`**：显式 opt-in；有凭据的 provider 各 1 次最小模型请求（限 3 家、无重试、`getSmallModel` 控费、默认模型 provider 置顶）；MCP 只观察既有后台连接至收敛，不自建连接；probe 失败计 error → 退出码 1；费用提示在 `--help` 与 human 模式开场行。
 - **输出形状测试**：`--json` 顶层/嵌套键集合恰好匹配 + tally 与 checks 一致（read-only smoke）；probe happy path 与 401 失败 path 子进程 smoke（假 LLM 服务器，`enabled_providers: ["test"]` 钉死候选防真实 env key 泄入）。

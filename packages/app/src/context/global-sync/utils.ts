@@ -6,7 +6,7 @@ export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 // 260905 Red 连接状态只覆盖目录 provider 的运行时字段；模型表必须合并，避免
 // server 在 Auth 变更前创建的旧 connected 快照把新目录模型（如 Omen Alpha）遮掉。
-// 见 docs/notes/implemented/bug-fix/2026-09-05-omen-model-list.md
+// 见 docs/notes/archived/bug-fix/2026-09-05-omen-model-list.md
 export function mergeProviderMaps(full: Map<string, Provider>, connected: Map<string, Provider>) {
   const merged = new Map(full)
   for (const [id, provider] of connected) {

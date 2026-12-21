@@ -15,9 +15,17 @@ const PROJECT_ENTRIES = ["README.md", "MANUAL.md"]
 const EFFECT_FILES = ["dist/Effect.d.ts", "dist/Scope.d.ts"]
 const NOTE_STATUS = /^(?:docs\/notes\/)(implemented|proposed|rejected|archived)\//
 const HISTORY_QUERY = /历史|旧版|旧方案|否决|histor(?:y|ical)|archived|rejected/iu
+const RETIREMENT = /退役|停用|撤回|弃用|已下线|\b(?:retired|deprecated|superseded)\b/iu
 
 type Candidate = { file: string; label: string; status?: string }
-type Hit = Candidate & { heading: string; line: number; end: number; text: string; score: number; versionMatch?: boolean }
+type Hit = Candidate & {
+  heading: string
+  line: number
+  end: number
+  text: string
+  score: number
+  versionMatch?: boolean
+}
 
 const slash = (value: string) => value.split(path.sep).join("/")
 const exists = (file: string) =>
@@ -109,7 +117,10 @@ async function effectSource(ctx: ToolContext, root: string) {
 
 function queryTerms(query: string) {
   const terms = new Set<string>()
-  for (const match of query.matchAll(/[\p{Script=Han}]+|[\p{L}\p{N}_-]{2,}/gu)) {
+  // Split before making bigrams: “当前记忆” should not match “前记”,
+  // and the Unicode letter class would swallow the Han suffix in “name支持什么”.
+  const words = query.replace(/现在|当前/gu, " ").replace(/\p{Script=Han}+/gu, " $& ")
+  for (const match of words.matchAll(/[\p{Script=Han}]+|[\p{L}\p{N}_-]{2,}/gu)) {
     const word = match[0]
     if (!/^\p{Script=Han}/u.test(word)) {
       terms.add(word)
@@ -119,7 +130,7 @@ function queryTerms(query: string) {
     if (characters.length === 1) terms.add(word)
     for (let i = 1; i < characters.length; i++) terms.add(characters[i - 1] + characters[i])
   }
-  return [...terms]
+  return [...terms].filter((term) => terms.size === 1 || !/^[的吗呢]$/u.test(term))
 }
 
 function scoreText(value: string, phrase: string, terms: string[]) {
@@ -161,16 +172,16 @@ function excerptAt(lines: string[], index: number, declaration: boolean) {
   return { end, text: [...summary, ...excerpt].join("\n") }
 }
 
-function bestHit(candidate: Candidate, text: string, query: string, symbol: string | undefined) {
-  const terms = queryTerms(query)
+function bestHit(candidate: Candidate, text: string, query: string, terms: string[], symbol: string | undefined) {
   const lines = text.split(/\r?\n/u)
-  const pathScore = scoreText(candidate.label, query, terms)
+  let contextScore = scoreText(candidate.label, query, terms)
   const declaration = symbol && new RegExp(`^export declare (?:const|function|class|interface|type) ${symbol}\\b`, "iu")
   const identifiers = terms.filter((term) => /^[a-z]\w*_\w+$/u.test(term))
   let best: Hit | undefined
   let heading = ""
   let awaitingSectionBody = false
   let fence = ""
+  let notice: number | undefined
 
   for (const [index, line] of lines.entries()) {
     const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1]
@@ -178,21 +189,24 @@ function bestHit(candidate: Candidate, text: string, query: string, symbol: stri
       fence = fence ? "" : marker
       continue
     }
+    if (!fence && index < 8 && candidate.status === "implemented" && line.startsWith("> ") && RETIREMENT.test(line))
+      notice = index
     const section = !fence && /^#{1,6}\s+(.*)/u.exec(line)?.[1]
     if (section) {
       heading = section
-      awaitingSectionBody = true
+      // A term repeated in the path and heading is one signal.
+      contextScore = scoreText(candidate.label + "\n" + heading, query, terms)
+      awaitingSectionBody = scoreText(heading, query, terms) > 0
       continue
     }
     if (!line.trim() || /^(?:状态|status)\s*[:：]/iu.test(line.trim())) continue
     if (declaration && !declaration.test(line)) continue
     if (identifiers.length && !identifiers.some((term) => line.toLowerCase().includes(term))) continue
     const lineScore = declaration ? 16 : scoreText(line, query, terms)
-    const headingScore = scoreText(heading, query, terms)
-    const sectionHit = awaitingSectionBody && headingScore > 0
+    const sectionHit = awaitingSectionBody
     awaitingSectionBody = false
     if (!lineScore && !sectionHit) continue
-    const score = pathScore * 2 + lineScore * (fence ? 1 : 3) + headingScore * 2
+    const score = contextScore * 2 + lineScore * (fence ? 1 : 3)
     if (best && best.score >= score) continue
     best = {
       ...candidate,
@@ -200,6 +214,15 @@ function bestHit(candidate: Candidate, text: string, query: string, symbol: stri
       heading: heading || symbol || "",
       line: index + 1,
       score,
+    }
+  }
+  // A mixed note can retire one feature but still document others. Keep the correction
+  // only when its subject also appears in the selected passage, within the excerpt budget.
+  if (best && notice !== undefined && best.line > notice + 1 && !RETIREMENT.test(best.text)) {
+    const note = bounded(lines[notice], 210)
+    const clause = note.split(/[。，,;；]/u).find((part) => RETIREMENT.test(part))
+    if (clause && scoreText(best.text, clause, queryTerms(clause.toLowerCase()))) {
+      best.text = `L${notice + 1} ${note}\nL${best.line} ${best.text}`
     }
   }
   return best
@@ -269,6 +292,7 @@ export default tool({
         files.map((candidate) => candidate.file),
       )
     const hits: Hit[] = []
+    const terms = queryTerms(query)
     let partial = false
     const wanted = source === "project" ? requestedVersions(query) : []
     for (const candidate of files) {
@@ -279,8 +303,9 @@ export default tool({
         continue
       }
       const text = await readFile(candidate.file, { encoding: "utf8", signal: ctx.abort })
-      const hit = bestHit(candidate, text, query, qualified?.[2])
-      if (hit) hits.push(wanted.some((version) => mentionsVersion(text, version)) ? { ...hit, versionMatch: true } : hit)
+      const hit = bestHit(candidate, text, query, terms, qualified?.[2])
+      if (hit)
+        hits.push(wanted.some((version) => mentionsVersion(text, version)) ? { ...hit, versionMatch: true } : hit)
     }
 
     const history = HISTORY_QUERY.test(query)

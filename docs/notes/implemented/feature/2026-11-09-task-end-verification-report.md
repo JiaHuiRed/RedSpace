@@ -11,7 +11,8 @@ Agent 最常见的失败不是「改不动代码」，而是**结论先于证据
 ## 决策
 
 - 新增 `session/verification.ts`（`SessionVerification` 服务），由 `runLoopImpl` 在**真正结束一轮**（`exiting loop` 前的 break）调用。排队消息续跑不触发。
-- **改动文件来源两条**：本轮 assistant 消息（`parentID === user.id`）里的 `patch` part，以及 `edit`/`write` 工具入参。只靠 patch 的话，`snapshot=false` 或非 git 项目就等于静默关掉验证。路径在挂载点统一归一化为 worktree 相对路径并去重（patch 记的是绝对路径）。`bash` 改文件不在 v1 覆盖范围。
+- **改动来源**　本轮主会话的快照差异（`patch`）与已完成、未拦截的工具调用合并。`edit` 和 `write` 取 `input.filePath`，`apply_patch` 取成功回执 `metadata.files` 中的 `filePath` 和 `movePath`。只取补丁的 `relativePath` 会漏掉移动前的包，解析补丁入参还可能把被拒绝的写入计入报告。
+- **工作目录**　[收尾逻辑](../../../../packages/redspace/src/session/prompt.ts)按 `projectRoot(ctx)` 归一化、过滤越界路径、去重和运行检查。没有 Git 工作树时，项目目录取当前实例目录，避免把盘符根目录当成检查目录。关闭快照也能对这些工具完成的改动执行验证。见[补丁验收用例](../../../plans/2026-12-21-verification-worktree.md)。
 - **检查选择保持窄**：默认只自动选受影响包（向上找最近的 `package.json`）的 `typecheck` 脚本；`lint` 会扫全仓、`test` 需要项目专属过滤参数，自动跑只会制造假失败。其他检查用 `verification.commands` 显式声明（空格分词、不经 shell）。包管理器按锁文件判断（bun/pnpm/yarn/npm）。
 - **权限**：每条命令先走 `Permission.ask`，ruleset 取当前 agent 与 session 的并集；`deny`/`reject` 记为 `skipped`，不绕过、不降级为直接执行。
 - **执行**：`AppProcess.run`，显式 `timeout`（默认 120s）、输出各 32KB 上限、串行执行；超时记为 `failed` 且原因写明 `timed out after Nms`，不静默。
@@ -31,5 +32,5 @@ Agent 最常见的失败不是「改不动代码」，而是**结论先于证据
 
 - 回合末尾多一次 `typecheck` 级检查（本仓约 12s）；不需要的用户可 `verification.enabled: false`。默认不占会话正文。
 - 显示时报告文本会进入下一轮上下文，token 有界（≤ 4KB，实测普通回合 100-300 tokens）；不显示时只进日志。
-- 已知缺口：`bash` 内改文件不会进 `changed_files`；`protected_paths` 是前缀匹配、不是 glob；子会话不跑（避免每个子代理收尾都验证）。
+- 没有快照时，单靠 `bash` 写入仍不能推断改动。`protected_paths` 按路径前缀匹配。只有主会话执行收尾验证。
 - 识别签名：默认 `notice=failure` 时，只有检查失败或受保护路径被改动才在最终 assistant 消息出现 `metadata.verification`；「这轮验了什么」统一查 `session.prompt` 服务的 `verification` 日志（status / changed_files / checks / not_run_reason）。若正常回合连检查都没跑，先查 `verification.enabled`、包目录定位与 `disabled_scripts`。

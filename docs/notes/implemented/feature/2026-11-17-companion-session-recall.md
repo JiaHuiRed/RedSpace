@@ -18,7 +18,7 @@ RedClaw 的参考机制是 `memory_search` → `memory_get` 和 `sessions_histor
 - 实际 SessionPrompt → provider fixture 1 项通过：用户谈到的细节没有写入日记，也不在新 Chat 的启动快照中，经工具查询后原话进入下一次请求；期间 system 和工具表不变，Code 不携带该细节。
 - 包级 typecheck 通过。合成 provider 验证请求链路，不是对真实模型永不遗忘、人格不漂移的承诺。
 - 沿用原查询预算：每页最多扫描 1000 个 part，结果默认 8 KiB / 2048 估算 token，硬顶 16 KiB / 4096；多页低命中查询需要继续检索，底层 SQL 元数据排序没有固定时延保证。
-- 本提交解决 RedSpace 已持久化聊天的召回；旧 OpenClaw JSONL 的语义导入另行实现。
+- 本提交解决 RedSpace 已持久化聊天的召回；旧 OpenClaw JSONL 的语义导入曾另行实现，该入口现已退役。
 
 ## 模型可见四问
 

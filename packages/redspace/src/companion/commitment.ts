@@ -1,6 +1,6 @@
 // 261119 Red Inferred commitments v1：从对话里提取「用户没有明确要求、但值得之后再问一句」
 // 的跟进，到期后只在绑定 Chat 的下一条用户消息上带一句提示。提取本身是隐藏的一跳、默认关。
-// 规则与边界：docs/notes/proposed/architecture/2026-11-18-qiuqiu-full-migration.md
+// 规则与边界：docs/notes/archived/architecture/2026-11-18-qiuqiu-full-migration.md
 import { randomUUID } from "node:crypto"
 import { and, asc, eq, gt, gte, isNull, lte, or, sql } from "drizzle-orm"
 import { Identifier } from "@/id/id"

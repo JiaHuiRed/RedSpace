@@ -75,7 +75,7 @@ export class Service extends ConfigService.Service<Service>()("@redcode/RuntimeF
   // 6.2 Sol 成对实测暖轮未命中 22,775 → 253；其他型号的收益需单独测量。
   // 设 REDCODE_EXPERIMENTAL_INSTRUCTIONS_DEVELOPER=false 退回顶层 instructions。
   // 不跟随 REDCODE_EXPERIMENTAL：退回旧形状必须显式指定，避免宽泛开关静默改变请求形状。
-  // 决策与判据见 docs/notes/proposed/feature/2026-11-19-instructions-developer-prefix.md
+  // 决策与判据见 docs/notes/implemented/feature/2026-11-19-instructions-developer-prefix.md
   experimentalInstructionsDeveloper: boolDefaultTrue("REDCODE_EXPERIMENTAL_INSTRUCTIONS_DEVELOPER"),
   // 261017 Red PTC 形态（模型写程序调工具）默认关闭：它执行模型写的代码，属于新的执行面，
   // 且子进程仍带用户文件权限。261018 Red 只认专属授权，全局 experimental 不启用执行面；

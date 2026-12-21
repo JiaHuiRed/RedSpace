@@ -410,13 +410,13 @@ function waitForOAuthCallback(pkce: PkceCodes, state: string): Promise<TokenResp
 }
 
 // 261013 Red 对齐官方 client.rs 的 model/tier 路由提示；只读最终请求，不改正文。
-function codexRoutingHint(body: BodyInit | null | undefined): string | undefined {
+function codexRoutingHint(body: BodyInit | null | undefined, decoded?: unknown): string | undefined {
   const text =
     typeof body === "string" ? body : body instanceof Uint8Array ? new TextDecoder().decode(body) : undefined
   if (text === undefined) return
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = decoded ?? JSON.parse(text)
   } catch {
     log.warn("codex routing hint unavailable", { reason: "invalid-json" })
     return
@@ -469,7 +469,9 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
         return {
           apiKey: OAUTH_DUMMY_KEY,
           async fetch(requestInput: RequestInfo | URL, init?: RequestInit) {
+            const readBody = RequestEvidence.claimParsedBody(init)
             const prepared = await prepareOAuthRequest(getAuth, refresh, init)
+            const parsedBody = readBody?.()
             if (!prepared.oauth) return fetchWithProxy(requestInput, { ...(init ?? {}), headers: prepared.headers })
             const headers = prepared.headers
 
@@ -488,7 +490,7 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             // 决策：docs/notes/implemented/bug-fix/2026-10-13-codex-routing-affinity.md
             if (isResponses) {
               headers.delete("x-codex-routing-hint")
-              const hint = codexRoutingHint(init?.body)
+              const hint = codexRoutingHint(init?.body, parsedBody?.value)
               if (hint) headers.set("x-codex-routing-hint", hint)
             }
 
@@ -502,12 +504,10 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             // 261007 Red 在最终认证与 URL 重写后记录匿名路由；不改请求、header 或缓存键。
             // 261013 Red 附带最终生效的请求头做路由指纹（只哈希白名单 5 项，不含认证头原文）；
             // 同 turn 首响应/跨 turn 语义不变——这里只观察，不回写、不新发 header。
-            RequestEvidence.observeTransport({
-              accountID: prepared.accountId,
-              endpoint: url.href,
-              body: init?.body,
-              headers,
-            })
+            RequestEvidence.observeTransport(
+              { accountID: prepared.accountId, endpoint: url.href, body: init?.body, headers },
+              parsedBody,
+            )
             const response = await fetchWithProxy(url, {
               ...init,
               headers,

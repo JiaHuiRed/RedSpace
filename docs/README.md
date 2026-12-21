@@ -1,31 +1,22 @@
-# docs
+# RedSpace 工程文档
 
-按文档性质分目录；新增文档放进对应目录，不要直接堆在根下。
+查行为先看[使用手册](../MANUAL.md)，查版本看[更新日志](../CHANGELOG.md)，查取舍看[现行决策](notes/implemented/)。检索到旧方案时，先核对同一小节的更正和当前代码。已实现的功能也可能在等真机验收。
 
-| 目录          | 放什么                                                                   |
-| ------------- | ------------------------------------------------------------------------ |
-| `audits/`     | 审计报告与任务书：第三方工程审计、GUI 交互摩擦、harness 落地、TUI 功能审计 |
-| `experience/` | 体验/UX 线：优化建议、接力清单、体验审查、整合路线图                     |
-| `plans/`      | 方案、路线图与交接快照：子代理角色与派发、DSH 采纳、并行系统收口、computer use |
-| `prompt/`     | 提示词与伙伴对话设计：修订提案、固定前缀实验、行为契约                   |
-| `reviews/`    | 版本复审收尾报告（按版本号命名）                                         |
-| `notes/`      | 技术决策记录，四态目录 + 主题子目录，规则见 `notes/README.md`            |
-| `previews/`   | 可交互设计稿与单页 HTML 预览                                                           |
-| `assets/`     | 截图与品牌素材                                                           |
+## 当前工作与验收
 
-[GUI V2 总纲与施工账本](plans/2026-12-04-gui-v2.md)：完整前端的迁移范围、G01–G10 TODO、当前证据和回退条件。[会话渲染调查](notes/proposed/architecture/2026-12-04-session-rendering.md)保留三仓源码对照。
+每组沿用第一份清单记录结果，其他链接定位具体机制和反例。版本号表示清单的来源，实测须注明实际提交和环境。
 
-[电脑操作 1.0](notes/implemented/feature/2026-12-17-computer-use-10.md)：单窗驱动、权限与本机预览。[Windows 验收](plans/computer-use-windows-qa.md) · [使用手册](../MANUAL.md#48-授权助手操作一个窗口)
+- **检索与长任务**　[真实模型对照](plans/2026-12-21-rci-verification-first.md)记录首次有效修改和用户实际等待。按[压缩成本](plans/2026-12-20-rci-compaction.md)计算摘要、缓存重建和补读。[工具与交接](plans/2026-12-19-harness-efficiency.md)、[执行收敛](notes/implemented/feature/2026-10-14-execute-prompt-convergence.md)和[历史图片](notes/implemented/feature/2026-10-24-media-eviction.md)共用任务结果。
+- **代码与数据**　[交付与清理](plans/2026-12-21-verification-worktree.md)核对无快照补丁和忽略文件的保留范围。[后端性能](notes/proposed/architecture/2026-12-11-backend-hot-path-optimization.md)记录可见分支点查与事件写入。相关边界有[历史费用币种](notes/implemented/bug-fix/2026-09-30-session-cost-currency-truth.md)、[消息树第四阶段](notes/implemented/feature/2026-11-14-message-tree-branching.md)及[MCP 健康检查](notes/implemented/feature/2026-11-05-zcode-v3.17.2-absorption.md)。
+- **Windows 桌面**　[十小时使用](plans/2026-12-13-redspace-v1.2.0-10h.md)合并[冷暖启动和跨日接续](kun/2026-12-01-first-pass.md)、[输入法与托盘](notes/implemented/bug-fix/2026-12-05-gui-v2-audit-followup.md)、[通知](notes/implemented/bug-fix/2026-09-30-session-notification-delivery.md)、[桌宠](notes/implemented/feature/2026-11-18-tui-shared-desktop-pet.md)。[安装和升级](plans/2026-12-08-standalone-windows-harness.md)一并核实[依赖树](plans/2026-12-13-redspace-v1.2.0.md)、[进程退出](notes/implemented/bug-fix/2026-10-21-sidecar-supervisor.md)、[WSL 延迟](notes/implemented/bug-fix/2026-10-21-wsl-async-path.md)和[MCP 首次调用](notes/implemented/architecture/2026-11-11-mcp-lazy-startup-and-tool-catalog-stability.md)。
+- **电脑操作与跨端**　[Windows 客户端清单](plans/computer-use-windows-qa.md)覆盖[单窗授权与操作](notes/implemented/feature/2026-12-17-computer-use-10.md)。真机按[配对](plans/lan-relay-v0.1.md)、[委托与撤销](plans/lan-relay-v0.2.md)连跑，另核[微信投递与回程](notes/implemented/feature/2026-12-01-weixin-companion-chat.md)。
+- **记忆与交互**　[按需查文档](notes/proposed/architecture/2026-12-01-memory-v4-1.md)核算选用率、正确率、往返和费用。[本机记忆](notes/proposed/architecture/2026-10-19-memory-v4.md)保留人工对账，[伙伴长聊](notes/implemented/architecture/2026-11-29-chat-friend-first.md)和[输入联想](notes/implemented/feature/2026-12-19-composer-next-step-suggestions.md)按实际体验验收。
 
-[Computer Use 1.0 参考调研（2026-12-17）](plans/computer-use-1.0-research.md)：codex 与 deepseek-harness 的 CUA 架构、工具契约、授权与 native 协议对照，以及 1.0 已定方向与待定项。
+## 查历史和候选方案
 
-[GUI V2 第三方复审（2026-12-07）](audits/2026-12-07-gui-v2-third-party-followup.md)：九项问题的修复确认、深链草稿与 token 估算的剩余边界，以及固定提交的 CI 证据和 Windows 原生验收范围。
+- [决策目录](notes/README.md)按四态维护。[提案](notes/proposed/)保留方案和依赖条件，[归档](notes/archived/)和[否决](notes/rejected/)用于追溯。先查已有主题，避免为同一件事另开记录。
+- [计划](plans/)里除上面的工作外，[FFF 的独立入口](plans/2026-12-20-rci-fff.md)与 [DSH 的可选项](plans/dsh-adoption-plan.md)按实际需求重评。其余保留写作时的基线，包括 [GUI V2 迁移](plans/2026-12-04-gui-v2.md)与[旧版 RCI 回放](plans/2026-12-20-rci-sessions.md)。
+- [审计](audits/)、[体验回顾](experience/)、[版本复审](reviews/)、[提示词实验](prompt/)和[交接](kun/)按当时的版本理解。引用旧问题时核对后续提交。原有路径保留，避免破坏历史链接。
+- [视觉方案](Visual/)、[预览与验收页面](previews/)和[素材](assets/)供对照。电脑操作的[离线样页](previews/computer-use-fixture.html)仍用于验收。
 
-[master UI 与功能完整审计（2026-12-07）](audits/2026-12-07-master-ui-functionality-audit.md)：基于 `d545708e` 的最新合并复核，关闭上份遗留的深链与估算问题，记录远端文件、伙伴设置错误隔离、恢复入口等七项功能发现，以及九项产品改进、CI 快照和实施顺序。
-
-两个留在根下的配置属于运行时契约，不进分类目录：
-
-- `injection-registry.jsonc` — 注入项登记表，`script/check-injection-registry.ts` 读取
-- `prompt-patches.yml` — 提示词时效性补丁台账
-
-历史文档保持写就时的结论；搬迁只改指向路径，不改内容。
+根目录保留[注入登记表](injection-registry.jsonc)和[提示词补丁台账](prompt-patches.yml)。前者由 `bun run check:injection-registry` 校验，后者按复核日期核对适用范围与实际表现。

@@ -302,7 +302,7 @@ const isBinaryByExtension = (file: string) => binary.has(ext(file))
 const MAX_INLINE_BYTES = 20 * 1024 * 1024
 // 261021 Red 审计 RC21-05：文本分支以前没有单文件上限，超大 JSON / 日志会整份读进内存、
 //   整段传过 HTTP。2 MiB 足够阅读定位；超出的正文按 truncated 标记返回前缀，不生成 diff。
-//   取舍见 docs/notes/implemented/bug-fix/2026-10-21-audit-rc21-batch.md。
+//   取舍见 docs/notes/archived/bug-fix/2026-10-21-audit-rc21-batch.md。
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
 // 261021 Red 审计 RC21-05 评估结论：context: Infinity 不是瓶颈（5 万行顺序改动 21ms），
 //   病态差异才是 —— 5000 行整体重写时 Myers 要跑 18 秒同步 CPU，整个 sidecar 停住。

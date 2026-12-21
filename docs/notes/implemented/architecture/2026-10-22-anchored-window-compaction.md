@@ -17,7 +17,7 @@
 
 外部参照（两份独立调研收敛到同一形状）：
 
-- **codex**（`docs/notes/proposed/architecture/2026-10-12-codex-compaction-design-comparison.md` 借鉴项 #1/#3/#9）：有界重建 + `advance_auto_compact_window` 窗口链 + `BodyAfterPrefix` 触发口径。当时拟修 B 未落地，因 C 的收益尚待观察而搁置。
+- **codex**（`docs/notes/archived/architecture/2026-10-12-codex-compaction-design-comparison.md` 借鉴项 #1/#3/#9）：有界重建 + `advance_auto_compact_window` 窗口链 + `BodyAfterPrefix` 触发口径。当时拟修 B 未落地，因 C 的收益尚待观察而搁置。
 - **context-mode**（`E:\AI\context-mode`，2026-10-22 调研）：窗口化事件账本 + 压缩后只处理增量、逼近阈值时合并。其「检索式恢复」部分本仓已有原生等价物（账本 + `context_read`/`context_search`/`context_restore`），无增量价值；其窗口化思想与本条目一致。
 
 ## 决策

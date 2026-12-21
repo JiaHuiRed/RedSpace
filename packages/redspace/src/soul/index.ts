@@ -1,7 +1,7 @@
 // 261007 Red Soul System V2：Soul Registry —— 发现并解析 ~/.redcode/souls/*.md。
 // "Soul is the sole source of truth for assistant identity"（设计 §56）：凡是回答
 // 「当前 AI 是谁」（注入正文 / 显示名 / commit 前缀）的地方都从这里取，禁止 client→身份推导。
-// 设计与实现记录：docs/notes/implemented/architecture/2026-10-07-soul-system-v2-design.md、
+// 设计与实现记录：docs/notes/archived/architecture/2026-10-07-soul-system-v2-design.md、
 // docs/notes/implemented/architecture/2026-10-07-soul-system-v2.md。
 import { bundledResources } from "@redcode-ai/core/profile"
 import { Global } from "@redcode-ai/core/global"

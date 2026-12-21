@@ -13,11 +13,41 @@ const log = Log.create({ service: "request-evidence" })
 // 261126 Red started 是 Flight Recorder 的计时接缝：只传本次请求的关联号与起始时刻。
 type ScopedObserver = Pick<Observer, "capture"> &
   Partial<Pick<Observer, "transport" | "providerUsage" | "started" | "responded" | "rejected">>
+export type ParsedBody = { readonly text: string; readonly value: unknown }
 const transportScope = new AsyncLocalStorage<{
   observer: ScopedObserver
   requestID: string
   actualCapture?: CaptureObservation
+  dispatch?: { init: RequestInit; parsed?: ParsedBody }
 }>()
+
+// Only the exact fetch init dispatched by the provider can claim the parsed JSON.
+// Drop unclaimed bodies synchronously, even if a custom fetch holds the init until streaming ends.
+export function withParsedBody<T>(init: RequestInit, parsed: ParsedBody, send: () => T): T {
+  const scope = transportScope.getStore()
+  if (!scope) return send()
+  const previous = scope.dispatch
+  scope.dispatch = { init, parsed }
+  try {
+    return send()
+  } finally {
+    scope.dispatch = previous
+  }
+}
+
+export function claimParsedBody(init?: RequestInit) {
+  const scope = transportScope.getStore()
+  if (!scope?.dispatch || scope.dispatch.init !== init) return
+  // Read after OAuth. An async frame can hold its pre-await locals until the server replies.
+  const claim = scope.dispatch
+  scope.dispatch = undefined
+  return () => {
+    const parsed = claim.parsed
+    claim.parsed = undefined
+    if (parsed?.text === init?.body) return parsed
+  }
+}
+
 // 261007 Red 进程内匿名关联：不保存账号、端点或缓存亲和键原文，也不跨重启追踪身份。
 const identitySalt = crypto.randomBytes(32)
 // 261126 Red FR-06 AI SDK 默认路径的尝试关联：middleware 在每次实际 doStream 响应上把
@@ -180,7 +210,7 @@ export type EventObservation =
 
 export type Observer = {
   readonly limits: ConfigRequestEvidence.Limits
-  capture(body: unknown, source?: "adapter" | "transport"): CaptureObservation
+  capture(body: unknown, source?: "adapter" | "transport", parsed?: ParsedBody): CaptureObservation
   event(event: LLMEvent): EventObservation | undefined
   transport(input: TransportInput, requestID: string): TransportObservation
   // 261012 Red AI SDK finish 事件的原始 vendor usage（归一化之前）经中间件旁路观察；
@@ -772,7 +802,7 @@ export function create(
 
   const observer: Observer = {
     limits,
-    capture(body, source = "adapter") {
+    capture(body, source = "adapter", parsed) {
       const scoped = transportScope.getStore()
       if (scoped?.observer === observer && scoped.actualCapture && source !== "transport") return scoped.actualCapture
       requestID = scoped?.observer === observer ? scoped.requestID : crypto.randomUUID()
@@ -792,7 +822,7 @@ export function create(
       if (bodyText.length > limits.maxBodyBytes || Buffer.byteLength(bodyText, "utf8") > limits.maxBodyBytes) {
         return unsupported("body-too-large")
       }
-      const decoded = parse(bodyText)
+      const decoded = source === "transport" && parsed?.text === bodyText ? parsed.value : parse(bodyText)
       if (!isRecord(decoded)) return unsupported("invalid-json")
       const fields = Object.keys(decoded)
       if (fields.length > limits.maxMessages) return unsupported("field-limit")
@@ -949,13 +979,13 @@ export function observeRequestFailure(): void {
   }
 }
 
-export function observeTransport(input: TransportInput): TransportObservation | undefined {
+export function observeTransport(input: TransportInput, parsed?: ParsedBody): TransportObservation | undefined {
   const scoped = transportScope.getStore()
   if (!scoped?.observer.transport) return
   try {
     const body = typeof input.body === "string" || input.body instanceof Uint8Array ? input.body : undefined
     if (body !== undefined && !scoped.actualCapture) {
-      scoped.actualCapture = scoped.observer.capture(body, "transport")
+      scoped.actualCapture = scoped.observer.capture(body, "transport", parsed)
     }
     return scoped.observer.transport(input, scoped.requestID)
   } catch {

@@ -4,7 +4,7 @@ import { Session as SessionNs } from "@/session/session"
 import * as SessionUsage from "@/session/usage"
 import { InstanceState } from "@/effect/instance-state"
 import { MessageV2 } from "@/session/message-v2"
-import { MessageID, type SessionID } from "@/session/schema"
+import { MessageID, PartID, type SessionID } from "@/session/schema"
 import * as Log from "@redcode-ai/core/util/log"
 import { testEffect } from "../lib/effect"
 
@@ -259,6 +259,58 @@ describe("SessionUsage.aggregate 指纹短路", () => {
         expect(later).not.toBe(first)
         expect(later.currentStreak).toBe(0)
         expect(later.tokens.output).toBe(100)
+      }),
+    ),
+  )
+})
+
+describe("SessionUsage.aggregate 历史费用", () => {
+  it.instance("同一模型跨币种、跨日按消息记账，修正分片币种后刷新缓存", () =>
+    withSession((sessionID) =>
+      Effect.gen(function* () {
+        const project = yield* projectID
+        const session = yield* SessionNs.Service
+        const now = Date.now()
+        const before = yield* assistant(sessionID, now - 8 * 86_400_000, 1, 3)
+        const today = yield* assistant(sessionID, now, 0, 2)
+        const step = (
+          messageID: MessageID,
+          currency: "CNY" | "USD" | undefined,
+          cost: number,
+          id = PartID.ascending(),
+        ) =>
+          session.updatePart({
+            id,
+            sessionID,
+            messageID,
+            type: "step-finish",
+            reason: "stop",
+            currency,
+            cost,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          })
+        const original = PartID.ascending()
+        yield* step(before, "CNY", 3, original)
+        yield* step(today, "CNY", 0.5)
+        yield* step(today, "USD", 1.5)
+
+        const usage = (range: SessionUsage.Range = "all") => SessionUsage.aggregate({ projectID: project, range, now })
+        const all = usage()
+        expect(yield* session.get(sessionID)).toMatchObject({ costCny: 3.5, costUsd: 1.5 })
+        expect(all.models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 3.5, usd: 1.5 } })
+        expect(all.dailyByModel.find((row) => row.day === all.today)).toMatchObject({
+          output: 0,
+          cost: 2,
+          costBuckets: { cny: 0.5, usd: 1.5 },
+        })
+        expect(usage("7d").models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 1.5 })
+        expect(usage()).toBe(all)
+
+        yield* step(before, "USD", 3, original)
+        expect(usage().models[0]?.costBuckets).toEqual({ cny: 0.5, usd: 4.5 })
+
+        yield* step(before, undefined, 3, original)
+        expect(usage().models[0]).toMatchObject({ cost: 5, costBuckets: { cny: 0.5, usd: 1.5 } })
       }),
     ),
   )

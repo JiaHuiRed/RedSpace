@@ -30,6 +30,7 @@ import { ModelID, ProviderID } from "./schema"
 import { ModelStatus } from "./model-status"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { fetchWithProxy } from "@/util/proxy"
+import { RequestEvidence } from "@/session/request-evidence"
 
 const log = Log.create({ service: "provider" })
 
@@ -1797,8 +1798,39 @@ export const layer = Layer.effect(
         const chunkTimeout = options["chunkTimeout"]
         delete options["chunkTimeout"]
 
-        options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
+        // Keep the parsed request out of the async frame while waiting for response headers.
+        const dispatch = (input: RequestInfo | URL, opts: BunFetchRequestInit) => {
           const fetchFn = customFetch ?? fetchWithProxy
+          let parsed: RequestEvidence.ParsedBody | undefined
+          // Strip openai itemId metadata following what codex does
+          if (
+            (model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/azure") &&
+            opts.body &&
+            opts.method === "POST"
+          ) {
+            let text = opts.body
+            const body = JSON.parse(text as string)
+            const keepIds = body.store === true
+            if (!keepIds && Array.isArray(body.input)) {
+              for (const item of body.input) {
+                if ("id" in item) {
+                  delete item.id
+                }
+              }
+              text = JSON.stringify(body)
+              opts.body = text
+            }
+            if (customFetch && typeof text === "string") parsed = { text, value: body }
+          }
+
+          // https://github.com/oven-sh/bun/issues/16682
+          const request = { ...opts, timeout: false } as const
+          return parsed
+            ? RequestEvidence.withParsedBody(request, parsed, () => fetchFn(input, request))
+            : fetchFn(input, request)
+        }
+
+        options["fetch"] = async (input: RequestInfo | URL, init?: BunFetchRequestInit) => {
           const opts = init ?? {}
           const chunkAbortCtl = typeof chunkTimeout === "number" && chunkTimeout > 0 ? new AbortController() : undefined
           const signals: AbortSignal[] = []
@@ -1811,30 +1843,7 @@ export const layer = Layer.effect(
           const combined = signals.length === 0 ? null : signals.length === 1 ? signals[0] : AbortSignal.any(signals)
           if (combined) opts.signal = combined
 
-          // Strip openai itemId metadata following what codex does
-          if (
-            (model.api.npm === "@ai-sdk/openai" || model.api.npm === "@ai-sdk/azure") &&
-            opts.body &&
-            opts.method === "POST"
-          ) {
-            const body = JSON.parse(opts.body as string)
-            const keepIds = body.store === true
-            if (!keepIds && Array.isArray(body.input)) {
-              for (const item of body.input) {
-                if ("id" in item) {
-                  delete item.id
-                }
-              }
-              opts.body = JSON.stringify(body)
-            }
-          }
-
-          const res = await fetchFn(input, {
-            ...opts,
-            // @ts-ignore see here: https://github.com/oven-sh/bun/issues/16682
-            timeout: false,
-          })
-
+          const res = await dispatch(input, opts)
           if (!chunkAbortCtl) return res
           return wrapSSE(res, chunkTimeout, chunkAbortCtl)
         }

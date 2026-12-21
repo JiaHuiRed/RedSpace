@@ -95,7 +95,7 @@ function outputNotes(name: string, limits: Limits) {
 - The default shell for this tool is \`${name}\`. Use the optional \`shell\` parameter ("bash" = Git Bash, "powershell" = PowerShell 7+) only when the command needs the other syntax; omit it otherwise.
 - \`timeout\` is milliseconds: default 120000, maximum 600000 (larger values are clamped).
 - Do not separate commands with newlines; quoted multiline strings are allowed.
-- Output beyond ${limits.maxLines} lines or ${limits.maxBytes} bytes is truncated automatically and saved in full to a file. Use Read/Grep on that file with suitable offsets/context; do not add pagination or truncation commands.`
+- Run checks directly. Output over ${limits.maxLines} lines or ${limits.maxBytes} bytes is truncated and saved automatically. Use Read/Grep on the saved file as needed. Avoid manual logs and pagination.`
 }
 
 function bashCommandSection(name: string, chain: string, limits: Limits) {

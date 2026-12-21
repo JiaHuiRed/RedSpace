@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 //   走浏览器，远程路径不在本机），所以只把**已经包进沙箱 iframe 的 HTML 文档**经回环 HTTP
 //   交给系统浏览器：随机 token 路径、只读、无文件系统/工作区入口、不收写入。
 //   BLOB/下载冒充都不算打开浏览器，这条才是真实的独立来源（CSP sandbox = opaque origin）。
-//   决策：docs/notes/implemented/feature/2026-11-16-experience-roadmap-v2.md
+//   决策：docs/notes/archived/feature/2026-11-16-experience-roadmap-v2.md
 const HOST = "127.0.0.1"
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 const MAX_CACHE_BYTES = 16 * 1024 * 1024

@@ -161,6 +161,14 @@ describe("long Bun output", () => {
     "Ran 101 tests across 1 file. [1.0s]",
   ].join("\r\n")
 
+  const skipped = message
+    .replace("Expected: 2", "(skip) Windows only\r\nExpected: 2")
+    .replace(
+      " 100 pass",
+      "1 tests skipped:\r\n(skip) Windows only\r\n1 tests failed:\r\n(fail) 算盘\r\n 100 pass\r\n 1 skip",
+    )
+    .replace("Ran 101", "Ran 102")
+
   suite.live("keeps earlier failure details across chunks and saves the unfiltered report", () =>
     Effect.gen(function* () {
       const trunc = yield* Truncate.Service
@@ -170,19 +178,21 @@ describe("long Bun output", () => {
         () => Effect.void,
         "bun test --timeout 30000 ./test",
       )
-      yield* capture.read(Stream.fromIterable(Array.from(message)))
+      yield* capture.read(Stream.fromIterable(Array.from(skipped)))
       const result = yield* capture.finish(1)
       expect(result.output).toContain("passing cases omitted")
       expect(result.output).toContain("Expected: 2\nReceived: 1")
       expect(result.output).toContain("算盘.test.ts:9:3")
       expect(result.output).toContain("(fail) 算盘")
       expect(result.output).toContain("100 pass")
+      expect(result.output).toContain("(skip) Windows only")
+      expect(result.output).toContain("1 skip")
       expect(result.output).not.toContain("later case")
       expect(result.metadata.truncated).toBe(true)
       expect(result.metadata.output).toContain("later case")
       const file = result.metadata.outputPath
       if (!file) throw new Error("missing Bun test output")
-      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(message)
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(skipped)
     }),
   )
 
@@ -190,6 +200,8 @@ describe("long Bun output", () => {
     Effect.gen(function* () {
       const trunc = yield* Truncate.Service
       for (const [command, text, exit] of [
+        ["bun test", skipped.replace("1 skip", "2 skip"), 1],
+        ["bun test", skipped.replace("Windows only", "Ubuntu only"), 1],
         ["bun test && echo ok", message, 1],
         ["bun test --concurrent", message, 1],
         ["bun test", message, null],

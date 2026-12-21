@@ -4,7 +4,7 @@ Be aware: OS: ${os}, Shell: ${shell}
 
 ${workdirSection}
 
-Use `${tmp}` for temporary work files (test files, downloads, scratch output). This workspace-local directory is created automatically and is pre-approved for external directory access.
+Use `${tmp}` for needed scratch files. It is created automatically and pre-approved for external directory access. A clean tracked file already has a Git baseline.
 
 IMPORTANT: This tool is for terminal operations like git, npm, docker, etc. DO NOT use it for file operations (reading, writing, editing, searching, finding files) - use the specialized tools for this instead.
 

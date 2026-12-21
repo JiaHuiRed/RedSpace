@@ -1,5 +1,5 @@
 // 压缩前的静默提取默认关闭，失败不阻断压缩。通过 Companion.remember 写入日记。
-// docs/notes/proposed/architecture/2026-11-18-qiuqiu-full-migration.md
+// docs/notes/archived/architecture/2026-11-18-qiuqiu-full-migration.md
 import type { MessageV2 } from "@/session/message-v2"
 import { modelList, truncate } from "./model-text"
 

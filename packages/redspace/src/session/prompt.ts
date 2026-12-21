@@ -297,11 +297,10 @@ export const layer = Layer.effect(
           Effect.ensuring(disposeCtx),
           Effect.onExit((exit) => {
             if (Exit.isSuccess(exit)) return Effect.void
-            // 260918 Red 失败/取消没有可审计产出，InstanceStore 已在上面的 ensuring 释放子进程；
-            // 决策: docs/notes/implemented/bug-fix/2026-09-18-background-task-cancellation-and-worktree-cleanup.md
+            // 失败或取消前可能已经落盘。释放实例后沿用自动回收的保护条件。
             return Effect.uninterruptible(
               wt
-                .remove({ directory: info.directory })
+                .removeIfSafe({ directory: info.directory })
                 .pipe(
                   Effect.catchCause((cause) =>
                     Effect.sync(() =>
@@ -390,9 +389,7 @@ export const layer = Layer.effect(
       ).pipe(Effect.catch(() => Effect.void))
     })
 
-    // 261109 Karina RC-05 收尾验证：本轮有 patch part 才算「改了什么」；子会话不跑
-    // （否则每个子代理收尾都验证一遍，成本翻倍）。报告作为可见 text part 落库，
-    // 结构化结果挂在 metadata.verification 上供机器读取。
+    // 主会话统一验证，子会话不重复执行。需要显示的报告随正文附上 metadata.verification。
     const reportVerification = Effect.fnUntraced(function* (input: {
       sessionID: SessionID
       user: MessageV2.User
@@ -402,31 +399,26 @@ export const layer = Layer.effect(
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       if (session.parentID) return
       const ctx = yield* InstanceState.context
+      const root = projectRoot(ctx)
       const turnParts = input.msgs
         .filter((msg) => msg.info.role === "assistant" && msg.info.parentID === input.user.id)
         .flatMap((msg) => msg.parts)
-      // patch part 记的是绝对路径，工具入参也是绝对路径；报告与 protected_paths 都要
-      // 按 worktree 相对路径比较，所以在挂载点统一归一化并去重。
-      const relative = (file: string) => {
-        const abs = path.isAbsolute(file) ? file : path.resolve(ctx.worktree, file)
-        const rel = path.relative(ctx.worktree, abs).replaceAll("\\", "/")
+      const relative = (file: unknown) => {
+        if (typeof file !== "string" || !file || file.includes("\0")) return
+        const abs = path.isAbsolute(file) ? file : path.resolve(root, file)
+        const rel = path.relative(root, abs).replaceAll("\\", "/")
         return rel && rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel) ? rel : undefined
       }
-      // 改动来源两条：patch part（快照可用时最权威）与 edit/write 工具入参。
-      // 后者让功能在非 git 项目或 snapshot=false 时仍然生效——只靠 patch 的话，
-      // 关掉快照就等于静默关掉验证。bash 改文件不在 v1 覆盖范围内。
       const patches = turnParts.filter((part): part is MessageV2.PatchPart => part.type === "patch")
-      const fromTools = turnParts
-        .filter(
-          (part): part is MessageV2.ToolPart => part.type === "tool" && (part.tool === "edit" || part.tool === "write"),
-        )
-        .flatMap((part) => {
-          if (part.state.status !== "completed") return []
-          const filePath = part.state.input?.filePath
-          if (typeof filePath !== "string") return []
-          const rel = relative(filePath)
-          return rel ? [rel] : []
-        })
+      const fromTools = turnParts.flatMap((part): unknown[] => {
+        if (part.type !== "tool" || part.state.status !== "completed" || part.state.metadata?.blocked === true) return []
+        if (part.tool === "edit" || part.tool === "write") return [part.state.input?.filePath]
+        // 没有快照时以工具回执为准。移动可能跨包，relativePath 只含目的路径。
+        if (part.tool !== "apply_patch") return []
+        const files = part.state.metadata?.files
+        if (!Array.isArray(files)) return []
+        return files.flatMap((file) => [file?.filePath, file?.movePath])
+      })
       const changed = [
         ...new Set(
           [...patches.flatMap((part) => part.files), ...fromTools]
@@ -438,7 +430,7 @@ export const layer = Layer.effect(
       const agent = yield* agents.get(input.user.agent)
       const report = yield* verification.report({
         sessionID: input.sessionID,
-        worktree: ctx.worktree,
+        worktree: root,
         ruleset: Permission.merge(agent?.permission ?? [], session.permission ?? []),
         changed,
         hash: patches.at(-1)?.hash,
@@ -2519,7 +2511,7 @@ export const layer = Layer.effect(
           // 移出运行时；#3 保留意图改写为「尊重用户对任务的控制权」。261112 三家族 × 7 用例
           // A/B（prompt-eval --runtime，基线/候选各一轮）实证后统一收敛，结果见台账。
           // 261120 Red Chat 最小前缀：工程工作规则不进伙伴主 Chat（V3.0 §5）。
-          // docs/notes/implemented/architecture/2026-11-20-companion-prefix-v3.md
+          // docs/notes/archived/architecture/2026-11-20-companion-prefix-v3.md
           // 261128 Red 主 Code 也不再注入：default.md 已覆盖继续完成/尊重取消/处理阻塞，
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
           // injection-registry: work-rules

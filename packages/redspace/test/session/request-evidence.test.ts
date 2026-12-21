@@ -242,6 +242,30 @@ describe("session.request-evidence", () => {
     RequestEvidence.reset()
   })
 
+  test("hands off parsed bodies once, only to the same dispatch, without bypassing byte limits", async () => {
+    const limits = ConfigRequestEvidence.resolve({ maxBodyBytes: 1024 })
+    const observer = RequestEvidence.create(context(), limits)
+    const value = chatBody("长".repeat(400))
+    const init = { body: JSON.stringify(value) }
+    const parsed = { text: init.body, value }
+    await RequestEvidence.withRequest(observer, async () => {
+      RequestEvidence.withParsedBody(init, parsed, () => {
+        expect(RequestEvidence.claimParsedBody({ ...init })).toBeUndefined()
+        RequestEvidence.withRequest(observer, () => expect(RequestEvidence.claimParsedBody(init)).toBeUndefined())
+        const read = RequestEvidence.claimParsedBody(init)
+        expect(read?.()?.value).toBe(value)
+        expect(read?.()).toBeUndefined()
+        expect(RequestEvidence.claimParsedBody(init)).toBeUndefined()
+      })
+      await RequestEvidence.withParsedBody(init, parsed, async () => {
+        await Promise.resolve()
+        expect(RequestEvidence.claimParsedBody(init)).toBeUndefined()
+      })
+      RequestEvidence.observeTransport({ endpoint: "https://fixture.invalid", body: init.body }, parsed)
+      expect(observer.capture(undefined)).toMatchObject({ status: "unsupported", reason: "body-too-large" })
+    })
+  })
+
   test("keeps concurrent transport identities scoped and prefers the final transport body", async () => {
     RequestEvidence.reset()
     const a = RequestEvidence.create(context({ sessionID: "ses_transport_a" }))

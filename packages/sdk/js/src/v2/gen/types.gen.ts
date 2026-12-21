@@ -8451,6 +8451,10 @@ export type SessionUsageResponses = {
       input: number
       output: number
       cost: number
+      costBuckets?: {
+        cny: number
+        usd: number
+      }
     }>
     dailyByModel: Array<{
       day: string
@@ -8458,6 +8462,10 @@ export type SessionUsageResponses = {
       modelID: string
       output: number
       cost?: number
+      costBuckets?: {
+        cny: number
+        usd: number
+      }
     }>
   }
 }
