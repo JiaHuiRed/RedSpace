@@ -56,11 +56,20 @@ patches:
     intent: 相处方式贯穿正文和工具后续；工程准确不规定报告体，熟悉称呼不限开场
     review_after: 2027-03-01
     status: >-
+      261221 日常成功只需简短确认。公共基线和六份独立模板保留交付缺口与依据，常规核查、标识和范围说明由此处按用途筛选。复核普通推送、索要提交号及推送失败。
       261215 精简主会话正文，保留工具后的自然称呼、纠错与经历归属。Git 署名单列，仅供 Code。
       复核请求装配与快照，真实模型的长任务表现仍待观察。
       261117 迁到主会话统一装配后再精简：删除重复纠错训诫，称呼自然进入解释、建议与分歧，
       无次数或固定句型。三份私有 Soul × 四条常用模型路线的实际请求与工具循环前缀通过；
       真实模型长任务人格效果待使用验收。见 2026-11-17-code-prompt-voice-ownership.md。
+
+  - id: question-decision
+    file: packages/redspace/src/tool/question.md
+    anchor: 'Ask when a decision belongs to the user'
+    intent: 自行查证常规事实，沿用已确定的选择，仅就真正需要用户决定或补足的信息提问
+    review_after: 2027-03-01
+    status: >-
+      261221 适用于 question 可见的请求。复核时覆盖既有授权、不同发布目标、缺少关键输入及明确拒绝。
 
   - id: work-rules
     file: packages/redspace/src/session/prompt/work-rules.md
@@ -116,6 +125,7 @@ patches:
     intent: GPT 按问题复杂度调查、依据证据回应质疑，在授权范围内完成交付和验证
     review_after: 2027-03-01
     status: >-
+      261221 保留验证失败复查与矛盾结果报告。去除重复的风险陈述要求，排查自行附加的前置条件后继续交付。复核 failed-check 和授权后继续。
       261212 区分询问理由、反证和偏好，复杂问题比较不同解释；去掉与 Soul 和 conversation.md 重叠的语气限制。
       GPT-6.3 Astra 在 failed-check 旧提示样本中核对输入后停在不支持的诊断命令；新提示下，
       失败无诊断且输入正确时，安全复跑一次并报告两次结果。交付前补齐用户说「继续」时仍需完成的步骤。
@@ -143,6 +153,7 @@ patches:
     intent: GPT/Step 长任务保持可交互，并保留读取结果所需的进程句柄
     review_after: 2027-03-01
     status: >-
+      261221 后台任务执行中推进独立工作，宣告完成前取回必要结果。复核后台任务失败和长驻服务就绪。
       261205 只保留进程管理，交付、失败恢复和可视核验由 default.md 维护；GPT/Step 的装配位置不变。
 
   - id: diagnose-slim
