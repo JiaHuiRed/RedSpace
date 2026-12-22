@@ -45,7 +45,8 @@ export type SystemPin = {
   skills?: string
 }
 
-export type GoalNotice = { after: string; text: string }
+// Active goals too large for a snapshot rehydrate from Goal.Service at the same message.
+export type GoalNotice = { anchor: string } & ({ text: string } | { digest: string })
 export const GOAL_NOTICES_MAX = 8
 export const GOAL_NOTICE_BYTES = 8192
 
@@ -165,9 +166,11 @@ function readPin(sessionID: string): Pin | undefined {
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
     if (parsed.goalNotices !== undefined && (
       !Array.isArray(parsed.goalNotices) || parsed.goalNotices.length > GOAL_NOTICES_MAX ||
-      !parsed.goalNotices.every((item) =>
-        item && typeof item.after === "string" && item.after.length <= 128 &&
-        typeof item.text === "string" && Buffer.byteLength(item.text) <= GOAL_NOTICE_BYTES,
+      !parsed.goalNotices.every((item, index, items) =>
+        item && typeof item.anchor === "string" && item.anchor.length <= 128 &&
+        ("text" in item
+          ? typeof item.text === "string" && Buffer.byteLength(item.text) <= GOAL_NOTICE_BYTES
+          : index === items.length - 1 && typeof item.digest === "string" && /^[a-f0-9]{64}$/.test(item.digest)),
       )
     )) delete parsed.goalNotices
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted

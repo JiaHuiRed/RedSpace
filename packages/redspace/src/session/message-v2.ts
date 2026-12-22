@@ -992,13 +992,14 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   // system 标注历史首轮日期。后续日期变更随新一轮追加，重放只依赖 time.created。
   //   决策与模型可见四问：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
   let previousUserDate: string | undefined
-  // Insert only between source messages, after all tool results and any separate media.
+  // A restored goal precedes the user. A tool update follows the entire assistant/tool/media group.
   const appendGoal = (text: string) =>
     result.push({ id: MessageID.ascending(), role: "user", parts: [{ type: "text", text }] })
   let pendingGoal: string | undefined
   for (const msg of input) {
     if (pendingGoal) appendGoal(pendingGoal)
-    pendingGoal = options?.goalNotices?.get(msg.info.id)
+    const notice = options?.goalNotices?.get(msg.info.id)
+    pendingGoal = msg.info.role === "assistant" ? notice : undefined
     // 260707 Red toUIMessages 同步遍历全部历史消息（含 truncateToolOutput 等重活），
     //   长会话下这个循环本身是一次性同步跑完、中间没有任何让出点——之前 260706 的
     //   yieldNow 只加在循环外（调用前后/msgPin 里），拦不住这个循环内部本身的阻塞。
@@ -1099,6 +1100,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             ],
           })
         }
+        if (notice) appendGoal(notice)
         result.push(userMessage)
         // 过滤掉的空轮没有把新日期发给模型，不能提前消耗下一条跨天通知。
         previousUserDate = userDate

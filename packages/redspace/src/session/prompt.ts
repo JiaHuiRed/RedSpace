@@ -158,16 +158,14 @@ const _caches = PromptCaches
 const decodeMessageInfo = Schema.decodeUnknownExit(MessageV2.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(MessageV2.Part)
 // 261123 Red GUI 侧车跑在 Node 下，Bun.hash/Bun.deepEquals 在主提示路径直接 ReferenceError（发消息即失败）。
+const hashText = (value: string) => createHash("sha256").update(value).digest("hex")
+
 // injection-registry: active-goal
 function goalNotice(text: string, finish: boolean) {
-  const header = `▸ ACTIVE GOAL (pinned by the user${finish ? ", call goal_done when finished" : ""})\n<goal>`
-  const footer = `</goal>
-This replaces earlier goals. Keep working while authorized progress is possible. Report a blocker only when established and requiring user input, access, or an external change. Finish independent work and resume when the blocking condition changes.`
-  const budget = PromptPin.GOAL_NOTICE_BYTES - Buffer.byteLength(header + footer)
-  return header + Companion.bounded(text, budget, "… [goal truncated, check the original request]") + footer
+  return `[System notice] ACTIVE GOAL (pinned by the user${finish ? ", call goal_done when finished" : ""})
+<goal>${text}</goal>
+Saved state supersedes earlier goal notices. The user's latest instructions take priority, including pauses and cancellation. Continue only as authorized. Report a blocker only when it requires user input, access, or an external change. Finish independent work and resume when unblocked.`
 }
-
-const hashText = (value: string) => createHash("sha256").update(value).digest("hex")
 
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
 
@@ -2359,30 +2357,38 @@ export const layer = Layer.effect(
           // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
           const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
           const activeGoal = yield* goal.get(sessionID)
-          // An update is anchored to the last visible source message, including mid-turn goal tools.
           const prior = pinnedMessages.goalNotices ?? []
-          const notices = prior.filter((item) => modelHistory.some((m) => m.info.id === item.after))
-          const after = modelHistory.at(-1)?.info.id
+          const notices = prior.filter((item) => modelHistory.some((m) => m.info.id === item.anchor))
           const previous = notices.at(-1)
           const finish = visible.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
           const current = activeGoal?.status === "active"
             ? goalNotice(activeGoal.text, !!finish)
-            : previous && "[Goal update] No active goal. Previous goal instructions no longer apply."
-          if (after && current && current !== previous?.text) {
-            if (previous?.after === after) notices.pop()
-            notices.push({ after, text: current })
+            : previous && "[System notice] No active goal. Previous goal instructions no longer apply."
+          const digest = current && Buffer.byteLength(current) > PromptPin.GOAL_NOTICE_BYTES ? hashText(current) : undefined
+          const same = previous && ("text" in previous ? previous.text === current : previous.digest === digest)
+          if (current && !same) {
+            // Only a completed goal tool can put an update after a user request. Cold recovery
+            // and permission changes must leave the user's latest instruction in front of the model.
+            const tail = modelHistory.at(-1)
+            const toolUpdate = tail?.info.role === "assistant" && tail.parts.some((p) =>
+              p.type === "tool" && p.state.status === "completed" && ["goal_set", "goal_done", "goal_clear"].includes(p.tool),
+            )
+            const anchor = toolUpdate ? tail.info.id : stepSettings.user.id
+            // Only the current oversized goal can be reconstructed from the database.
+            if (previous && ("digest" in previous || previous.anchor === anchor)) notices.pop()
+            notices.push(digest ? { anchor, digest } : { anchor, text: current })
           }
           const goalChanged = notices.length !== prior.length || notices.at(-1) !== prior.at(-1)
           if (goalChanged) {
             pinnedMessages.goalNotices = notices.slice(-PromptPin.GOAL_NOTICES_MAX)
             _caches.modelMsgs.delete(sessionID)
           }
-          const projection = {
-            evictedMedia: mediaOptions && evicted,
-            goalNotices: pinnedMessages.goalNotices?.length
-              ? new Map(pinnedMessages.goalNotices.map((item) => [item.after, item.text]))
-              : undefined,
+          const goalNotices = pinnedMessages.goalNotices?.length ? new Map<string, string>() : undefined
+          for (const item of pinnedMessages.goalNotices ?? []) {
+            if ("text" in item) goalNotices?.set(item.anchor, item.text)
+            else if (current && item.digest === digest) goalNotices?.set(item.anchor, current)
           }
+          const projection = { evictedMedia: mediaOptions && evicted, goalNotices }
           const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),

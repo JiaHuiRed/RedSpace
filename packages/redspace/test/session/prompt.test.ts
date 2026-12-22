@@ -2345,7 +2345,9 @@ for (const [route, thinking, expected] of [
   )
 }
 
-testEffect(makeHttp({ enableGoalTools: true })).instance("goal tools update history after their results without repeating on the next step", () =>
+const goalWire = testEffect(makeHttp({ enableGoalTools: true }))
+
+goalWire.instance("goal tools update history after their results without repeating on the next step", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
     const { prompt, sessions } = yield* boot()
@@ -2364,9 +2366,72 @@ testEffect(makeHttp({ enableGoalTools: true })).instance("goal tools update hist
       if (i) expect(hit.messages.slice(0, hits[i - 1].messages.length)).toEqual(hits[i - 1].messages)
     }
     expect(hits[1].messages.at(-2)?.role).toBe("tool")
+    expect(hits[1].messages.at(-1)?.content).toContain("[System notice]")
     expect(hits[1].messages.at(-1)?.content).toContain("<goal>Inspect dependencies</goal>")
     expect(hits[2].messages.at(-1)?.role).toBe("tool")
     expect(hits[3].messages.at(-1)?.content).toContain("No active goal")
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
+goalWire.instance("restored goal precedes the user's stop after tool changes and disk expiry", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const { prompt, sessions } = yield* boot()
+    const chat = yield* sessions.create({
+      title: "Goal order", permission: [{ permission: "goal", pattern: "*", action: "allow" }],
+    })
+    const options = { sessionID: chat.id, agent: "build", model: ref }
+    yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
+    yield* llm.tool("goal_set", { text: "Release when ready" })
+    yield* llm.text("Working")
+    yield* prompt.prompt({ ...options, parts: [{ type: "text", text: "Pin the release goal" }] })
+    for (const expired of [false, true]) {
+      yield* Effect.promise(() => PromptPin.flush())
+      if (expired) {
+        dropSession(chat.id)
+        setSystemTime(new Date(Date.now() + PromptPin.PIN_TTL_MS + 3_600_000))
+        expect(PromptPin.load(chat.id)).toBeUndefined()
+      }
+      const stop = expired ? "Cancel release. Summarize only." : "Stop. No edits."
+      yield* llm.text("Stopped")
+      yield* prompt.prompt({
+        ...options, tools: { goal_done: false }, parts: [{ type: "text", text: stop }],
+      })
+      const messages = wireBody((yield* llm.hits).at(-1)!).messages
+      const notice = messages.findLast((m) => String(m.content).includes("ACTIVE GOAL"))
+      expect(notice?.content).toContain("Release when ready")
+      expect(notice?.content).not.toContain("call goal_done")
+      expect(messages.at(-1)?.content).toContain(stop)
+    }
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
+goalWire.instance("legacy compaction restores the entire active goal before the continuation", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url), compaction: { native: { enabled: false }, tail_turns: 1 },
+    }))
+    const { prompt, sessions } = yield* boot()
+    const chat = yield* sessions.create({
+      title: "Goal bounds", permission: [{ permission: "goal", pattern: "*", action: "allow" }],
+    })
+    const options = { sessionID: chat.id, agent: "build", model: ref }
+    const text = "验收项".repeat(1000) + "发布前必须获得批准"
+    yield* llm.tool("goal_set", { text })
+    for (const turn of ["Pin this goal", "Check progress"]) {
+      yield* llm.text("Working")
+      yield* prompt.prompt({ ...options, parts: [{ type: "text", text: turn }] })
+    }
+    yield* llm.text("Summary without the original constraints")
+    yield* llm.text("Resumed")
+    yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: true })
+    const messages = wireBody((yield* llm.hits).at(-1)!).messages
+    const goal = messages.filter((m) => String(m.content).includes("ACTIVE GOAL"))
+    expect(goal).toHaveLength(1)
+    expect(String(goal[0].content).includes(text)).toBe(true)
+    expect(messages.at(-1)?.content).not.toContain("ACTIVE GOAL")
     yield* Effect.promise(() => PromptPin.flush())
   }),
 )
@@ -2407,12 +2472,18 @@ it.instance("goal changes append once, survive cold replay and stop after comple
     expect(yield* send("New task")).toContain("<goal>New objective</goal>")
     yield* goals.clear(sessionID)
     expect(yield* send("Cancel")).toContain("No active goal")
-    yield* goals.set({ sessionID, text: "长".repeat(5000) })
-    expect(yield* send("Bounded")).toContain("[goal truncated")
-    const notice = PromptPin.load(sessionID)?.goalNotices?.at(-1)?.text
-    expect(notice).toBeDefined()
-    expect(Buffer.byteLength(notice!)).toBeLessThanOrEqual(PromptPin.GOAL_NOTICE_BYTES)
-    expect(notice).not.toContain("�")
+    const long = "长".repeat(5000) + "发布前须确认"
+    yield* goals.set({ sessionID, text: long })
+    expect((yield* send("Bounded")).includes(long)).toBe(true)
+    const saved = PromptPin.load(sessionID)?.goalNotices?.at(-1)
+    expect(saved).toBeDefined()
+    expect(Buffer.byteLength(JSON.stringify(saved))).toBeLessThan(PromptPin.GOAL_NOTICE_BYTES)
+    dropSession(sessionID)
+    expect(yield* send("Cold")).not.toContain("ACTIVE GOAL")
+    yield* goals.set({ sessionID, text: long + "，只读" })
+    // A superseded oversized notice has no authoritative source for cold replay.
+    previous = undefined
+    expect((yield* send("Revised")).includes(long + "，只读")).toBe(true)
   }),
 )
 
