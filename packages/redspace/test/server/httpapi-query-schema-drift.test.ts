@@ -358,6 +358,7 @@ describe("httpapi query schema drift", () => {
             summary.json() as Promise<{
               steps: { samples: number }
               requests: { samples: number }
+              missByPrefix: unknown[]
               truncated: boolean
               retention: { requestsPerSession: number }
               coverage: { steps: { scanned: number; truncated: boolean } }
@@ -365,6 +366,7 @@ describe("httpapi query schema drift", () => {
         )
         expect(body.steps.samples).toBe(0)
         expect(body.requests.samples).toBe(0)
+        expect(body.missByPrefix).toEqual([])
         expect(body.truncated).toBe(false)
         expect(body.retention.requestsPerSession).toBe(128)
         expect(body.coverage.steps).toEqual({ scanned: 0, truncated: false })

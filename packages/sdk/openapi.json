@@ -19480,6 +19480,56 @@
           "requests": {
             "$ref": "#/components/schemas/FlightRecorderRequestSummary"
           },
+          "missByPrefix": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "compressed",
+                    "baseline",
+                    "system",
+                    "tools",
+                    "history",
+                    "parameters",
+                    "append",
+                    "unchanged",
+                    "unknown"
+                  ]
+                },
+                "samples": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "missing": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "invalid": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "missTokens": {
+                  "type": "number"
+                },
+                "compared": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "excessMissTokens": {
+                  "type": "number"
+                }
+              },
+              "required": ["kind", "samples", "missing", "invalid", "missTokens", "compared", "excessMissTokens"],
+              "additionalProperties": false
+            }
+          },
           "ownership": {
             "type": "object",
             "properties": {

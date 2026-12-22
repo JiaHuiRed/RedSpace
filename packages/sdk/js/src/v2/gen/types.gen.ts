@@ -1083,6 +1083,15 @@ export type FlightRecorderGlobalSummary = {
   to?: number
   steps: FlightRecorderStepSummary
   requests: FlightRecorderRequestSummary
+  missByPrefix?: Array<{
+    kind: "compressed" | "baseline" | "system" | "tools" | "history" | "parameters" | "append" | "unchanged" | "unknown"
+    samples: number
+    missing: number
+    invalid: number
+    missTokens: number
+    compared: number
+    excessMissTokens: number
+  }>
   ownership: {
     steps: {
       main: FlightRecorderUsage

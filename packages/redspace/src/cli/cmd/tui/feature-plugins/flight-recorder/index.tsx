@@ -186,6 +186,18 @@ function retentionAge(ms: number): string {
   return `${Math.round(ms / 1000)} 秒`
 }
 
+const prefixNames = {
+  compressed: "压缩后",
+  baseline: "首个样本",
+  system: "系统提示变化",
+  tools: "工具变化",
+  history: "历史改写或回卷",
+  parameters: "请求参数变化",
+  append: "历史追加",
+  unchanged: "前缀不变",
+  unknown: "缺少前缀证据",
+}
+
 // 两本账分开列，不相加；请求按每次可观察尝试计数，不推断重试或账单关联。
 function summarySections(data: GlobalSummary) {
   const steps = data.steps
@@ -230,6 +242,19 @@ function summarySections(data: GlobalSummary) {
       title: "归属",
       description: `主 ${formatRecordedNumber(data.ownership.requests.main.input)} 输入 · 子 ${formatRecordedNumber(data.ownership.requests.sub.input)} 输入`,
     },
+    ...(data.missByPrefix ?? []).map((group) => {
+      const valid = group.samples - group.invalid - group.missing
+      const parts = [valid ? `未命中 ${formatRecordedNumber(group.missTokens)}` : "未命中量未知", `有效 ${valid}`]
+      if (group.missing) parts.push(`缺报 ${group.missing}`)
+      if (group.invalid) parts.push(`无效 ${group.invalid}`)
+      if (group.compared) parts.push(`${group.compared} 条可比，超出输入增量 ${formatRecordedNumber(group.excessMissTokens)}`)
+      else if (valid && (group.kind === "append" || group.kind === "unchanged")) parts.push("无可比请求")
+      return {
+        category: "账本 B · 按前缀分组（不等同费用损失）",
+        title: prefixNames[group.kind],
+        description: parts.join(" · "),
+      }
+    }),
     { category: "覆盖与限制", title: "覆盖 · 账单", description: formatGlobalCoverage(data.coverage.steps) },
     { category: "覆盖与限制", title: "覆盖 · 请求", description: formatGlobalCoverage(data.coverage.requests) },
   ]

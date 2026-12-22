@@ -484,6 +484,31 @@ test("global dialog shows both ledgers, valid samples, currencies and truncation
   }
 })
 
+test("global dialog separates excess misses on appends from incomplete prefix groups", async () => {
+  const data = globalSummary({
+    requests: requestSummary({ samples: 4 }),
+    missByPrefix: [
+      { kind: "append", samples: 2, missing: 0, invalid: 0, missTokens: 140, compared: 2, excessMissTokens: 20 },
+      { kind: "history", samples: 2, missing: 1, invalid: 1, missTokens: 0, compared: 0, excessMissTokens: 0 },
+    ],
+  })
+  const modal = await mountDialog({
+    summary: async () => ({ data }),
+    rows: async () => ({ data: globalPage([]) }),
+  })
+  try {
+    const frame = await modal.until(() => modal.app.captureCharFrame().includes("按前缀分组"))
+    expect(frame).toContain("历史追加")
+    expect(frame).toContain("未命中 140")
+    expect(frame).toContain("2 条可比，超出输入增量 20")
+    expect(frame).toContain("历史改写或回卷")
+    expect(frame).toContain("未命中量未知")
+    expect(frame).toContain("缺报 1 · 无效 1")
+  } finally {
+    modal.app.renderer.destroy()
+  }
+})
+
 test("global filters reload only what they must and never mix the two ledgers", async () => {
   const calls: { kind: "summary" | "rows"; query: Record<string, unknown> }[] = []
   const load: FlightRecorderGlobalLoad = {

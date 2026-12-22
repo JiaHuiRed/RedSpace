@@ -299,6 +299,77 @@ it.instance("request history keeps attempts distinct, preserves explicit zero, a
   }),
 )
 
+it.instance("prefix miss groups compare only linked unchanged or growing requests inside the filtered window", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const { project } = yield* InstanceState.context
+    const { id } = yield* sessions.create({})
+    const other = yield* sessions.create({})
+    const msg = message(id)
+    const prefix = { system: "unchanged", tools: "unchanged", history: "append", compressed: false } as const
+    const section = { change: "unchanged", count: 1, bytes: 1 } as const
+    const linked = (previousRequestID: string, mode: "append" | "same" | "params" | "reordered" = "append"): RequestData => {
+      const unchanged = mode === "same" || mode === "reordered"
+      return {
+        outcome: "completed",
+        input: unchanged ? 100 : 120,
+        cacheRead: 80,
+        prefix: unchanged ? { ...prefix, history: "unchanged" } : prefix,
+        diagnostics: {
+          version: 1, runtime: "ai-sdk",
+          capture: {
+            status: "captured", previousRequestID, system: section, tools: section,
+            history: unchanged ? section : { ...section, change: "append" },
+            parameters: mode === "params" ? "rewrite" : "unchanged",
+            wire: mode === "same" ? "unchanged" : "changed",
+            serialized: mode === "same" ? "unchanged" : "changed",
+            affinity: "unchanged",
+          },
+        },
+      }
+    }
+    const base = {
+      outcome: "completed", input: 100, cacheMiss: 100,
+      prefix: { system: "baseline", tools: "baseline", history: "baseline", compressed: false },
+      diagnostics: { version: 1, runtime: "ai-sdk" },
+    } as const
+    request(id, msg, "prev", 1, base)
+    request(other.id, message(other.id), "foreign", 2, base)
+    request(id, msg, "different", 3, base, "provider", "model/two")
+    request(id, msg, "unrelated", 4, { ...base, input: 70, cacheMiss: 70 })
+    request(id, msg, "grown", 5, linked("prev"))
+    request(id, msg, "warm", 6, { ...linked("grown"), input: 140, cacheRead: 120, cacheMiss: 20 })
+    request(id, msg, "other-session", 7, linked("foreign"))
+    request(id, msg, "other-model", 8, linked("different"))
+    request(id, msg, "missing", 9, { outcome: "unknown", prefix })
+    request(id, msg, "invalid", 10, { ...linked("prev"), cacheMiss: 3 })
+    request(id, msg, "no-evidence", 11, { outcome: "completed", input: 2, cacheMiss: 0 })
+    request(id, msg, "changed", 12, { ...base, prefix: { ...prefix, history: "rewind" } })
+    request(id, msg, "system", 13, { ...base, prefix: { ...prefix, system: "rewrite" } })
+    request(id, msg, "tools", 14, { ...base, prefix: { ...prefix, tools: "append" } })
+    request(id, msg, "compressed", 15, { ...base, prefix: { ...prefix, compressed: true, system: "rewrite" } })
+    request(id, msg, "same", 16, linked("prev", "same"))
+    request(id, msg, "params", 17, linked("prev", "params"))
+    request(id, msg, "reordered", 18, linked("prev", "reordered"))
+    const rows = (from = 0) => Flight.overview({ projectID: project.id }, { from })!.missByPrefix!
+    const groups = rows()
+    expect(groups.find((g) => g.kind === "append")).toEqual({
+      kind: "append", samples: 6, missing: 1, invalid: 1, missTokens: 140, compared: 2, excessMissTokens: 20,
+    })
+    // The previous ID must be in the same window. Do not borrow a nearby row's input count.
+    expect(rows(3).find((g) => g.kind === "append")).toMatchObject({ compared: 1, excessMissTokens: 0 })
+    expect(groups.find((g) => g.kind === "unknown")).toMatchObject({
+      samples: 2, missing: 0, missTokens: 20, compared: 0,
+    })
+    for (const kind of ["history", "system", "tools", "compressed"]) {
+      expect(groups.find((g) => g.kind === kind)).toMatchObject({ samples: 1, missTokens: 100, compared: 0 })
+    }
+    expect(groups.find((g) => g.kind === "unchanged")).toMatchObject({ compared: 1, excessMissTokens: 20 })
+    expect(groups.find((g) => g.kind === "parameters")).toMatchObject({ compared: 0, missTokens: 40 })
+    expect(groups.reduce((total, g) => total + g.samples, 0)).toBe(18)
+  }),
+)
+
 it.instance("global summary keeps both ledgers separate, counts owners once, and only rates valid cache samples", () =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service

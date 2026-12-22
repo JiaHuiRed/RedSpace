@@ -153,11 +153,24 @@ export const Coverage = Schema.Struct({
 }).annotate({ identifier: "FlightRecorderCoverage" })
 export type Coverage = typeof Coverage.Type
 
+const MissGroup = Schema.Struct({
+  kind: Schema.Literals(["compressed", "baseline", "system", "tools", "history", "parameters", "append", "unchanged", "unknown"]),
+  samples: Schema.Int,
+  missing: Schema.Int,
+  invalid: Schema.Int,
+  missTokens: Schema.Finite,
+  compared: Schema.Int,
+  excessMissTokens: Schema.Finite,
+})
+type MissGroup = typeof MissGroup.Type
+
 export const GlobalSummary = Schema.Struct({
   from: Schema.optional(Schema.Finite),
   to: Schema.optional(Schema.Finite),
   steps: StepSummary,
   requests: RequestSummary,
+  /** 仅在筛选后的本页请求中比较。超出输入净增量的未命中量不等于额外费用。 */
+  missByPrefix: Schema.optional(Schema.Array(MissGroup)),
   ownership: Schema.Struct({
     steps: Schema.Struct({ main: UsageStats, sub: UsageStats }),
     requests: Schema.Struct({ main: UsageStats, sub: UsageStats }),
@@ -1081,6 +1094,60 @@ const finishRequests = (total?: RequestTotals): RequestSummary => ({
   },
 })
 
+// 一条请求只计入一组。多段同时改变时按下列顺序归组，不推断服务端失效原因。
+function prefixKind(row: RequestRow): MissGroup["kind"] {
+  const p = row.prefix
+  if (!p) return "unknown"
+  if (p.compressed) return "compressed"
+  if ([p.system, p.tools, p.history].includes("baseline")) return "baseline"
+  if (p.system !== "unchanged") return "system"
+  if (p.tools !== "unchanged") return "tools"
+  if (p.history === "rewind" || p.history === "rewrite") return "history"
+  const capture = row.diagnostics?.capture
+  if (capture?.status === "captured") {
+    if (capture.parameters !== "unchanged" || capture.affinity === "changed") return "parameters"
+    if (p.history === "unchanged" && capture.wire !== "unchanged") return "unknown"
+  }
+  return p.history === "append" || p.history === "unchanged" ? p.history : "unknown"
+}
+
+function prefixMisses(rows: RequestRow[]): MissGroup[] {
+  const byID = new Map(rows.map((row) => [row.id, row]))
+  const groups = new Map<MissGroup["kind"], { -readonly [K in keyof MissGroup]: MissGroup[K] }>()
+  for (const row of rows) {
+    const kind = prefixKind(row)
+    const group = bucketOf(groups, kind, () => ({
+      kind, samples: 0, missing: 0, invalid: 0, missTokens: 0, compared: 0, excessMissTokens: 0,
+    }))
+    group.samples++
+    const { input, cacheRead, cacheMiss } = row
+    const miss = cacheMiss ?? (input !== undefined && cacheRead !== undefined ? input - cacheRead : undefined)
+    if (input === undefined || miss === undefined) {
+      group.missing++
+      continue
+    }
+    if (input < 0 || miss < 0 || miss > input || (cacheRead !== undefined && cacheRead + miss !== input)) {
+      group.invalid++
+      continue
+    }
+    group.missTokens += miss
+    if (kind !== "append" && kind !== "unchanged") continue
+    const capture = row.diagnostics?.capture
+    if (capture?.status !== "captured" || !capture.previousRequestID) continue
+    const prior = byID.get(capture.previousRequestID)
+    if (
+      !prior || prior === row || prior.time > row.time || prior.outcome !== "completed" ||
+      prior.sessionID !== row.sessionID || prior.providerID !== row.providerID || prior.modelID !== row.modelID ||
+      prior.diagnostics?.runtime !== row.diagnostics?.runtime || prior.input === undefined ||
+      prior.input < 0 || prior.input > input || (kind === "unchanged" && prior.input !== input)
+    ) continue
+    // 只量化超出输入净增量的部分。缓存粒度、写入和路由都可能产生差额。
+    group.compared++
+    group.excessMissTokens += Math.max(0, miss - (input - prior.input))
+  }
+  return [...groups.values()].sort((a, b) => b.missTokens - a.missTokens || a.kind.localeCompare(b.kind))
+}
+
 function bucketOf<K, V>(map: Map<K, V>, key: K, create: () => V): V {
   const found = map.get(key)
   if (found !== undefined) return found
@@ -1233,6 +1300,7 @@ export function overview(scope: GlobalScope, filters: GlobalFilters = {}, before
     ...(filters.to === undefined ? {} : { to: filters.to }),
     steps: finishSteps(steps),
     requests: finishRequests(requests),
+    missByPrefix: prefixMisses(requestRows),
     ownership: {
       steps: { main: finishUsage(ownership.steps.main), sub: finishUsage(ownership.steps.sub) },
       requests: { main: finishUsage(ownership.requests.main), sub: finishUsage(ownership.requests.sub) },

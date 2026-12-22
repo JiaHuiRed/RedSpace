@@ -32,3 +32,33 @@
 同一会话、模型和请求路径下，以前一请求为基线，分别检查系统、工具、历史的首个变化点。用相同图片序列、同一目标和一段固定正文做冷热对照。检查出站内容前先验证工具配对和权限。比较线上收益时同时记录输入、缓存读取、未命中、图片数量和补读次数，按同类任务对照。
 
 相关决策见[图片驱逐](../notes/implemented/feature/2026-10-24-media-eviction.md)、[磁盘快照](../notes/implemented/feature/2026-11-17-prompt-pin-messages.md)和[飞行记录](../notes/implemented/feature/2026-11-26-flight-recorder.md)。
+
+## 落地与复验
+
+五项均已在本地验证。测试检查请求内容、权限、持久化和统计口径。未调用付费模型，不能据此推断线上账单降幅。
+
+| 范围 | 实现与结果 |
+| --- | --- |
+| 连续读图 | 默认连续读十次时，每次都能找到全部工具调用和对应结果。第九次批量移除四张旧图，十轮只在此处改写历史。第七、九次后清空进程内缓存再续跑，前缀仍一致。显式设置保留数量时用指定值，不等待凑满四张 |
+| 桌面授权 | 其他会话占用或释放窗口时，未授权会话看到同一段提示。当前会话的暂停、撤销和只读限制仍生效 |
+| 会话目标 | 设置、修改、完成和清除后，在对应消息的工具结果和附件之后追加状态通知。每条最多 8,192 字节，保留最近八条。更早通知退出时可能重建一段历史。详见[目标语义](../notes/implemented/feature/2026-08-17-goal-semantics-three-piece.md) |
+| 大附件 | 改写消息中长度至少 64 KiB 的内联附件按部件引用，消息快照仍共用 512 KiB。冷恢复核对会话、消息、部件 ID 和摘要，任一附件不符就放弃该消息的覆盖 |
+| 未命中统计 | TUI 命令面板打开 `Open global execution history`，在「账本 B · 按前缀分组」查看。可按会话和模型缩小范围。接口为 `GET /session/flight-recorder/summary`，返回可选的 `missByPrefix` |
+
+### 如何判读一次跨天续聊
+
+假设昨天最后一次请求输入 100,000 个 token，今天追加后输入 120,000，缓存读到 80,000。前缀证据显示仅追加，且上一条请求能配对时，界面会显示未命中 40,000，其中 20,000 超过输入净增量。相同请求如果命中 100,000，超出部分为零。两次都要处理新增输入。
+
+先按同一会话和模型筛选，时间范围要覆盖前后两条请求。可比数为零时，先检查是否缺报、超出扫描窗口或已被清理。对历史改写、压缩和工具变化只列同组未命中总量。对稳定前缀仍有大额差值的请求，再检查服务端缓存是否可复用。统计不追溯窗口之外的记录，也不保存新的请求正文。
+
+### 回归命令
+
+在 `packages/redspace` 目录运行以下定向测试。
+
+```sh
+bun test --timeout 30000 ./test/session/prompt.test.ts
+bun test --timeout 30000 ./test/session/{message-v2,prefix-shape,prompt-pin,prompt-caches,session,prompt-pin-restart,system-prompt-routing}.test.ts ./test/computer-use/controller.test.ts
+bun test --timeout 30000 ./test/session/{flight-recorder,flight-recording}.test.ts ./test/server/httpapi-query-schema-drift.test.ts
+bun test --conditions=browser --timeout 30000 ./test/cli/cmd/tui/{flight-recorder,flight-recorder-global}.test.tsx
+bun run typecheck
+```
