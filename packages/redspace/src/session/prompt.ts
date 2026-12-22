@@ -2333,21 +2333,19 @@ export const layer = Layer.effect(
           const soulID = _caches.souls.has(sessionID)
             ? undefined
             : (yield* sessions.get(sessionID).pipe(Effect.orDie)).soul
-          // 261024 Red 历史图片驱逐（experimental.mediaEviction，默认开、窗口 5 张）：
-          //   结算于冷缓存序列化点（会话启动/续接、模型切换、压缩边界），轮中不主动打
-          //   缓存——取舍见 message-v2.ts markEvictedMedia 注释。
-          const mediaOptions = MessageV2.mediaEvictionOptions((yield * config.get()).experimental)
-
-          // 261202 图片驱逐跨进程结算：冷恢复沿用 pin 里的集合，只把本轮新滑出窗口的图并进去。
-          // 重开后按当前历史尾部重数会换掉同一张图的去留（实测同一会话重启首轮 62% vs 98%）：
-          // 关前用的是进程内缓存的列表，恢复后是从库里全量重建的列表，长度一变驱逐集合就变。
-          const evictedBefore = pinnedMessages.evicted.size
-          if (mediaOptions) {
-            for (const id of MessageV2.markEvictedMedia(modelHistory, mediaOptions.keepRecentMedia))
-              pinnedMessages.evicted.add(id)
+          // 默认从第九张起成批回到五张。只数仍在历史里的未驱逐图片，冷恢复沿用同一集合。
+          const experimental = (yield* config.get()).experimental
+          const mediaOptions = MessageV2.mediaEvictionOptions(experimental)
+          const evicted = pinnedMessages.evicted
+          const pending = MessageV2.markEvictedMedia(modelHistory, mediaOptions?.keepRecentMedia, evicted)
+          const evictedChanged = pending.size >= (experimental?.mediaEviction?.keepRecent === undefined ? 4 : 1)
+          if (evictedChanged) {
+            for (const id of pending) evicted.add(id)
+            // 工具图片可能独立成一条 user 消息。删除后旧下标失效，会跳过新的 tool-call。
+            // 驱逐集合按会话共享，所以同一会话的所有模型都需要重新序列化。
+            _caches.modelMsgs.delete(sessionID)
           }
-          const evictedChanged = pinnedMessages.evicted.size > evictedBefore
-          const evictionOptions = mediaOptions && { ...mediaOptions, evictedMedia: pinnedMessages.evicted }
+          const evictionOptions = mediaOptions && { ...mediaOptions, evictedMedia: evicted }
           const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
@@ -2782,7 +2780,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 : -1
             const unreported =
               usageMessageIndex >= 0
-                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, mediaOptions)
+                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, evictionOptions)
                 : undefined
             const plannedTokens =
               lastRealTokens > 0 && unreported
@@ -2854,7 +2852,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               ? Effect.gen(function* () {
                   // 261130 Red 重试和本轮后续请求移除诱发复述的逐条编号，保留原文与压缩摘要。
                   omitHistoryReferences = true
-                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, mediaOptions)
+                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, evictionOptions)
                   const messages = [...MessageV2.sanitizeToolResultPairing(history).messages, ...requestTail]
                   recordContext(messages)
                   return messages

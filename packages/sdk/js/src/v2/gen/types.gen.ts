@@ -2593,7 +2593,7 @@ export type Config = {
       idleMs?: number
     }
     /**
-     * Replace historical images (user attachments + tool-result attachments) older than the keepRecent window with placeholders at replay. Enabled by default with keepRecent=5; settles at cold-cache serialization points (session start/resume, model switch, compaction boundary).
+     * Replace older user and tool images with placeholders. By default, reaching nine images trims the history to five. An explicit keepRecent applies immediately. A negative value disables eviction.
      */
     mediaEviction?: {
       enabled?: boolean

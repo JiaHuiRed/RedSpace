@@ -1942,6 +1942,84 @@ type WireBody = {
 }
 const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown as WireBody
 
+const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII="
+
+function visionConfig(url: string) {
+  const config = providerCfg(url)
+  const model = config.provider.test.models["test-model"]
+  return {
+    provider: {
+      test: {
+        ...config.provider.test,
+        models: {
+          "test-model": {
+            ...model,
+            attachment: true,
+            modalities: { input: ["text", "image"], output: ["text"] },
+          },
+        },
+      },
+    },
+  } satisfies Partial<Config.Info>
+}
+
+it.instance("image eviction keeps every read pair and replays the same images after cache eviction", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(visionConfig)
+    const { prompt, chat } = yield* boot()
+    const ids: string[] = []
+    let previous: WireBody["messages"] = []
+    for (let i = 1; i <= 10; i++) {
+      const filePath = path.join(dir, `image-${i}.png`)
+      yield* Effect.promise(() => fs.writeFile(filePath, Buffer.from(tinyPng, "base64")))
+      yield* llm.push(parallelTools(ref.modelID, "read", [{ filePath }], `img${i}`))
+      yield* llm.text(`done ${i}`)
+      yield* prompt.prompt({
+        sessionID: chat.id, model: ref, agent: "build", parts: [{ type: "text", text: `Read image ${i}` }],
+      })
+      const hits = yield* llm.hits
+      const before = wireBody(hits.at(-2)!).messages
+      expect(before.slice(0, previous.length)).toEqual(previous)
+      const after = wireBody(hits.at(-1)!).messages
+      const calls = after.flatMap((m) => (m.tool_calls as Array<{ id: string }> | undefined) ?? [])
+      ids.push(`img${i}_0`)
+      expect(calls.map((call) => call.id)).toEqual(ids)
+      expect(wireToolResults(hits.at(-1)!.body).map((result) => result.tool_call_id)).toEqual(ids)
+      expect(JSON.stringify(after).match(/data:image/g)).toHaveLength(i < 9 ? i : i - 4)
+      if (i !== 9) expect(after.slice(0, before.length)).toEqual(before)
+      previous = after
+      if (i === 7 || i === 9) {
+        yield* Effect.promise(() => PromptPin.flush())
+        dropSession(chat.id)
+      }
+    }
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
+it.instance("an explicit image window takes effect immediately for user attachments", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...visionConfig(url), experimental: { mediaEviction: { keepRecent: 1 } },
+    }))
+    const { prompt, chat } = yield* boot()
+    for (const filename of ["first.png", "second.png"]) {
+      yield* llm.text("ok")
+      yield* prompt.prompt({
+        sessionID: chat.id, model: ref, agent: "build",
+        parts: [
+          { type: "text", text: filename },
+          { type: "file", filename, mime: "image/png", url: `data:image/png;base64,${tinyPng}` },
+        ],
+      })
+    }
+    const history = JSON.stringify(wireBody((yield* llm.hits).at(-1)!).messages)
+    expect(history).toContain("[Historical image removed: first.png]")
+    expect(history.match(/data:image/g)).toHaveLength(1)
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
 it.instance("deepseek-flash keeps the full prefix across midnight, warm and after 71 hours on disk", () =>
   Effect.gen(function* () {
     const id = "deepseek-flash"
@@ -4526,7 +4604,7 @@ function parallelReads(model: string, paths: string[]) {
   return parallelTools(model, "read", paths.map((filePath) => ({ filePath })))
 }
 
-function parallelTools(model: string, name: string | string[], inputs: Record<string, unknown>[]) {
+function parallelTools(model: string, name: string | string[], inputs: Record<string, unknown>[], prefix = "parallel") {
   const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
     id: "parallel-fixture",
     object: "chat.completion.chunk",
@@ -4540,7 +4618,7 @@ function parallelTools(model: string, name: string | string[], inputs: Record<st
       chunk({
         tool_calls: inputs.map((input, index) => ({
           index,
-          id: `parallel_${index}`,
+          id: `${prefix}_${index}`,
           type: "function",
           function: { name: Array.isArray(name) ? name[index] : name, arguments: JSON.stringify(input) },
         })),

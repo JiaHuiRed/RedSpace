@@ -894,25 +894,23 @@ export type ModelMessageOptions = {
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
 //   （工具附件）。只管 image/*——pdf 等非图片附件不占窗口也不驱逐。keepRecent 为空或负数
 //   时整体关闭（返回空集，回放逐字节与关闭前一致）。
-export function markEvictedMedia(input: WithParts[], keepRecent: number | undefined): Set<string> {
+export function markEvictedMedia(input: WithParts[], keepRecent: number | undefined, settled?: ReadonlySet<string>): Set<string> {
   if (keepRecent === undefined || keepRecent < 0) return new Set()
   const evicted = new Set<string>()
   let seen = 0
+  const consider = (key: string) => {
+    if (settled?.has(key)) return
+    if (++seen > keepRecent) evicted.add(key)
+  }
   for (let i = input.length - 1; i >= 0; i--) {
     const parts = input[i].parts
     for (let j = parts.length - 1; j >= 0; j--) {
       const part = parts[j]
-      if (part.type === "file" && part.mime?.startsWith("image/")) {
-        seen++
-        if (seen > keepRecent) evicted.add(part.id)
-      }
+      if (part.type === "file" && part.mime?.startsWith("image/")) consider(part.id)
       if (part.type === "tool" && part.state.status === "completed") {
         const attachments = part.state.attachments ?? []
         for (let k = attachments.length - 1; k >= 0; k--) {
-          if (attachments[k].mime?.startsWith("image/")) {
-            seen++
-            if (seen > keepRecent) evicted.add(`${part.id}#${k}`)
-          }
+          if (attachments[k].mime?.startsWith("image/")) consider(`${part.id}#${k}`)
         }
       }
     }
@@ -987,11 +985,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   }
 
   let processed = 0
-  // 261024 Red 历史图片驱逐（experimental.mediaEviction）：从尾部数保留最近 keepRecentMedia
-  //   张图，更早的在回放层换成占位符——多模态会话里旧截图每轮重读是 read 账单大头（实测
-  //   一会话 15 张用户图 28MB + read 读图附件单条 3-4MB）。驱逐结算于冷缓存序列化点
-  //   （会话启动/续接、模型切换、压缩边界——stitchModelMessages 的缓存前缀只认重建），
-  //   不在轮中主动打缓存：一张图重读走缓存价，为驱逐提前 bust 一次是全量 miss，得不偿失。
+  // 主请求沿用已经结算的驱逐集合。独立摘要按自己的窗口计算。
   const evictedMedia =
     options?.evictedMedia ?? markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
   // system 标注历史首轮日期。后续日期变更随新一轮追加，重放只依赖 time.created。
@@ -1385,8 +1379,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
   return result
 })
 
-// 261201 YuQi 主请求与压缩摘要共用同一份图片保留窗口口径（experimental.mediaEviction，
-// 默认开、窗口 5 张），两边各算各的会让驱逐结果漂移。
+// 主请求和摘要共用保留数量。主请求另有默认批量驱逐与已结算记录。
 export function mediaEvictionOptions(experimental: { mediaEviction?: { enabled?: boolean; keepRecent?: number } } | undefined) {
   return experimental?.mediaEviction?.enabled === false
     ? undefined

@@ -25,7 +25,7 @@
 
 - `MessagePinCache` 与 `Pin` 增加 `evicted: Set<string>` / `evicted?: string[]`，随 `PromptPin.save` 落盘。
 - `markEvictedMedia` 改为导出；`ModelMessageOptions` 增加 `evictedMedia?: ReadonlySet<string>`，传入后 `toModelMessagesEffect` 直接使用，不再重算。
-- `prompt.ts` 每轮把「已结算集合 ∪ 本轮新滑出窗口的图」写回 `pinnedMessages.evicted`，并在集合增长时触发一次保存（`evictedChanged`）。
+- `prompt.ts` 持久化已结算集合。2026-12-22 起，主请求默认达到九张时回到五张，显式窗口立即生效。集合增长时同步重建序列化缓存，确保落盘决策与实际回放相符。见[当前驱逐策略](../feature/2026-10-24-media-eviction.md)。
 - `nativeRevision` 不匹配（压缩改写历史）时整套消息快照作废，驱逐也一并重算，这是既有语义。
 
 ## 备选与否决理由
