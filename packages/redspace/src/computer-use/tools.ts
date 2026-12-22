@@ -29,7 +29,7 @@ const guidance = {
   agent: "Unavailable for this agent. Use Plan, RedMind or Auto in a main Code session.",
   model: "Unavailable for this model. Choose a model with image input and tool calling.",
   denied: "Window observation is disabled by tool permissions for this request.",
-  off: "Not authorized here. Window access is exclusive to one session. No external harness needed. In Code: monitor by composer (电脑操作) → app → window → 授权此窗口. Tools appear next request.",
+  off: "Not authorized. Access is exclusive. Ask the user to end any other session's grant first. No external harness needed. Code monitor by composer (电脑操作) → app → window → 授权此窗口. Tools next request.",
   setup: "Not authorized. The user must finish choosing a window and confirm in the open Computer use dialog.",
   paused: "Paused. Only the user can resume from the monitor by the composer (恢复操作). Observe again after resuming.",
   changed: "Access changed. No usable observation tool in this request. Wait for the next request.",

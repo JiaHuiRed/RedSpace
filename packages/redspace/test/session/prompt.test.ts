@@ -2252,6 +2252,7 @@ it.instance(
       expect(system(idle)).toContain("授权此窗口")
       expect(system(idle)).toContain("monitor by composer")
       expect(system(idle)).toContain("No external harness needed")
+      expect(system(idle)).toContain("end any other session's grant first")
       expect(idle.tools).toEqual(before.tools)
       phase = "busy"
       const other = yield* send()

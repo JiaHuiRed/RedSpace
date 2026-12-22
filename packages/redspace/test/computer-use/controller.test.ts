@@ -170,6 +170,7 @@ test("availability is a bounded projection, without window data, capture, or mod
   await r.start("auto")
   const visible = { computer_observe: {}, computer_click: {} }
   expect(other()).toContain("exclusive")
+  expect(other()).toContain("end any other session's grant first")
   expect(other()).toBe(idle)
   expect(view()).toContain("Access changed")
   expect(view({ visible: { computer_observe: {} } })).toContain("observation only")
