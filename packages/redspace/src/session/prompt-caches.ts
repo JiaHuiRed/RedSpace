@@ -86,6 +86,8 @@ PromptCaches.souls ??= new Map<string, SoulSnapshot>()
 // 261104 Red 压缩请求的前缀复用：只返回与该模型、同一推理档位匹配的主请求快照。
 // 模型切换、variant 切换或快照已被回收时返回 undefined，调用方退回独立请求。
 export function requestSnapshot(sessionID: string, modelKey: string, variant?: string) {
+  // 原生压缩可以在本轮首次 touch 之前启动。
+  expireIdleSession(sessionID, Date.now())
   const snapshot = PromptCaches.request.get(sessionID)
   if (!snapshot || snapshot.modelKey !== modelKey || snapshot.variant !== variant) return undefined
   return snapshot
@@ -151,7 +153,7 @@ const evictor = sessionEvictor({
   seen: PromptCaches.seen,
 })
 
-/** 把一个会话从全部缓存里彻底摘掉。settle 只管 msgPin/modelMsgs，这里连 system/tools/request 一起。 */
+/** 清除一个会话的所有内存缓存及其活跃记录。 */
 export function dropSession(sessionID: string) {
   // 261222 Red 只清内存：磁盘 pin 留给空档后的冷恢复复用旧 system/历史（生命周期见 prompt-pin.ts 的 PIN_TTL_MS），
   // 显式删除会话走 Session.remove 的 PromptPin.drop。此前一并删除导致空闲 >1h 后 system 重读最新 MEMORY.md，
@@ -166,8 +168,15 @@ export function dropSession(sessionID: string) {
   return dropped
 }
 
+function expireIdleSession(sessionID: string, now: number) {
+  const last = PromptCaches.seen.get(sessionID)
+  if (last !== undefined && now - last > PromptPin.PIN_TTL_MS) dropSession(sessionID)
+}
+
 /** 每轮 prompt 构造时调用一次：登记本会话活跃时刻并顺手回收冷会话。 */
 export function touchSession(sessionID: string, now = Date.now()) {
+  // 通用回收器先刷新当前 key，只有在刷新前才能识别进程独自闲置超过复用窗口的情况。
+  expireIdleSession(sessionID, now)
   const evicted = evictor.touch(sessionID, now)
   if (evicted.length > 0) log.info("evicted", { sessions: evicted.length, live: evictor.size() })
   return evicted

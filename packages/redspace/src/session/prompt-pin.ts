@@ -14,13 +14,11 @@ import { ComputerPrivacy } from "./computer-privacy"
 // 进程内钉住（PromptCaches.tools / SystemCache.mcpGuide）随进程消失，续接重组时 MCP
 // 工具定义与自述已随服务器升级（jcodemunch 当天更新，system 段 +51B / tools 段 +64B），
 // 供应商逐字节比对失败。本文件把 prompt-caches 的会话内钉住语义原样延伸到磁盘：
-//   - settle（压缩结算）不动它——system/tools 本就不参与结算，见 prompt-caches.ts 注释
+//   - settle（压缩结算）只作废消息快照，保留 system/tools，见 prompt-caches.ts
 //   - 261222 Red 内存回收（evictor 的 1h TTL）不再连盘上 pin 一起删。空档 1h+ 后冷恢复仍要
 //     靠旧 system/消息快照保住前缀：本机实测空档 108 分钟重建 system（会话中途改过
 //     MEMORY.md，+555B）导致 152k token 全量 miss；而同一前缀空档 74 分钟仍有命中。
-//     DeepSeek 官方称硬盘缓存「数小时到几天」才清，所以盘上 pin 的寿命按 PIN_TTL_MS 算，
-//     只有显式删除会话（Session.remove 的 PromptPin.drop）或过期才失效。
-// history 投影漂移（msgPin/modelMsgs 侧）是独立问题，不在本文件范围。
+//     删除会话时主动清理磁盘副本，另有按时间和数量的定期修剪。
 
 // 261029 Red v2：v1 落盘的 inputSchema 是 AI SDK Schema 对象序列化后的残缺对象
 // （丢 Symbol 标记只剩 { jsonSchema: ... }），消费端重建会发出双层嵌套 schema。
@@ -36,10 +34,8 @@ const VERSION = 3
 // 261122 Red 会话消息与系统快照分别限额。系统快照超限时由冷组装重建，截断会改变前缀。
 const MESSAGE_BYTES_MAX = 512 * 1024
 const SYSTEM_BYTES_MAX = 256 * 1024
-// 261222 Red 盘上 pin 的有效期。DeepSeek 硬盘缓存「不再使用后自动清理，通常数小时到几天」，
-// 本机实测同前缀空档 74 分钟仍命中 39%（99968 token）。72h 内空档回来还能复用它省一次全价重建；
-// 超期说明供应商缓存大概率也已清，改用最新指令重算，不再沿用旧系统段。
-const PIN_TTL_MS = 72 * 60 * 60 * 1000
+// 内存与磁盘共用空闲复用窗口。参考 DeepInfer 的 Agent 缓存周期，实际命中取决于服务端。
+export const PIN_TTL_MS = 72 * 60 * 60 * 1000
 
 export type SystemPin = {
   scope: string
@@ -76,6 +72,14 @@ const file = (sessionID: string) => path.join(dir(), `${sanitize(sessionID)}.jso
 // 写盘串成一条链：save/drop 是异步 fire-and-forget，但保持彼此顺序；flush 供测试排空
 let writeChain: Promise<void> = Promise.resolve()
 export const flush = () => writeChain
+// 同一会话可能连续结算，只有最后一次落盘可以解除读屏障。
+const settling = new Map<string, symbol>()
+
+function clearMessages(pin: Pin) {
+  delete pin.messages
+  delete pin.transformed
+  delete pin.nativeRevision
+}
 
 /**
  * 同步读会话 pin。缺失/损坏/版本或会话不匹配都返回 undefined——调用方回退现算，
@@ -83,6 +87,12 @@ export const flush = () => writeChain
  * 短路），不在热路径上。
  */
 export function load(sessionID: string): Pin | undefined {
+  const pin = readPin(sessionID)
+  if (pin && settling.has(sessionID)) clearMessages(pin)
+  return pin
+}
+
+function readPin(sessionID: string): Pin | undefined {
   let raw: string
   try {
     raw = fs.readFileSync(file(sessionID), "utf-8")
@@ -118,8 +128,9 @@ export function load(sessionID: string): Pin | undefined {
     }
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
-    // 261222 Red 放在结构校验之后：损坏/旧版本先走各自的弃用路径，不被过期掩盖成同一个结果。
-    if (!(Date.now() - parsed.savedAt <= PIN_TTL_MS)) return undefined
+    if (!Number.isSafeInteger(parsed.savedAt)) return undefined
+    const age = Date.now() - parsed.savedAt
+    if (age < 0 || age > PIN_TTL_MS) return undefined
     return parsed
   } catch {
     // 损坏的 pin 直接弃用：下次冷组装会用新内容覆盖它
@@ -219,10 +230,8 @@ export function save(input: {
     ...(input.nativeRevision !== undefined ? { nativeRevision: input.nativeRevision } : {}),
     ...(input.evicted?.length ? { evicted: [...input.evicted] } : {}),
   }
-  writes++
-  // 261029 Red prune 判定在入队时定格：队列任务运行时再读全局会拿到终值，
-  // 集中排队恰好凑满 PRUNE_EVERY 时会连环触发目录扫描
-  const shouldPrune = writes % PRUNE_EVERY === 0
+  // 短命 CLI 可能永远累积不到 200 次写入。首次写入也清理，在入队时定格避免重复扫描。
+  const shouldPrune = writes++ % PRUNE_EVERY === 0
   writeChain = writeChain
     .then(async () => {
       await AppFileSystem.writeFileAtomic(file(input.sessionID), JSON.stringify(pin), 0o600)
@@ -244,40 +253,50 @@ export function drop(sessionID: string): void {
  * 压缩白做且可能撑爆上下文预算。settle 语义见 prompt-caches.ts。
  */
 export function dropMessages(sessionID: string): void {
+  // 冷会话压缩后可能立即续跑，磁盘写入排队期间也必须让 load 看不到旧消息。
+  const token = Symbol()
+  settling.set(sessionID, token)
   writeChain = writeChain
     .then(async () => {
-      const pin = load(sessionID)
+      const pin = readPin(sessionID)
       if (!pin?.messages) return
-      delete pin.messages
-      delete pin.transformed
-      delete pin.nativeRevision
+      clearMessages(pin)
       pin.savedAt = Date.now()
       await AppFileSystem.writeFileAtomic(file(sessionID), JSON.stringify(pin), 0o600)
     })
-    .catch(() => {}) // 清失败最坏是冷恢复钉回旧快照，与部署前行为一致
+    // 无法替换时尽量移除过时的快照，后续请求可从数据库重新组装。
+    .catch(() => fsp.rm(file(sessionID), { force: true }).catch(() => {}))
+    .finally(() => {
+      if (settling.get(sessionID) === token) settling.delete(sessionID)
+    })
 }
 
-// 261029 Red 孤儿修剪：用户删除会话不经过 dropSession，pin 会残留。照 context-snapshot
-// 的 mtime 修剪模式：每 PRUNE_EVERY 次 save 检查一次，按 mtime 只留最新 DISK_MAX 份。
+// 原子替换会更新 mtime，定期按文件时间回收过期副本，避免在写入队列中解析数百份历史。
+// 复用资格始终由 readPin 按 savedAt 判断。
 const DISK_MAX = 500
 const PRUNE_EVERY = 200
 let writes = 0
 
 async function prune() {
   // 目录尚不存在视为无可修剪
-  const names = await fsp.readdir(dir()).catch(() => [] as string[])
-  if (names.length <= DISK_MAX) return
+  const root = dir()
+  const names = await fsp.readdir(root).catch(() => [] as string[])
   const stats = await Promise.all(
-    names.map(async (name) => ({
-      name,
-      at: await fsp.stat(path.join(dir(), name)).then(
-        (x) => x.mtimeMs,
-        () => 0,
+    names
+      .filter((name) => /^[a-zA-Z0-9_-]+\.json$/.test(name))
+      .map((name) =>
+        fsp.stat(path.join(root, name)).then(
+          (stat) => ({ name, at: stat.mtimeMs }),
+          () => undefined,
+        ),
       ),
-    })),
   )
-  const stale = stats.sort((a, b) => b.at - a.at).slice(DISK_MAX)
-  await Promise.all(stale.map((x) => fsp.rm(path.join(dir(), x.name), { force: true }).catch(() => {})))
+  const cutoff = Date.now() - PIN_TTL_MS
+  const stale = stats
+    .filter((entry) => entry !== undefined)
+    .sort((a, b) => b.at - a.at)
+    .filter((entry, index) => entry.at < cutoff || index >= DISK_MAX)
+  await Promise.all(stale.map((x) => fsp.rm(path.join(root, x.name), { force: true }).catch(() => {})))
 }
 
 export * as PromptPin from "./prompt-pin"

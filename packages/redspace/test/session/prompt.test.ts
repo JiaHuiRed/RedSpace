@@ -1825,6 +1825,39 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
 })
 const itColdResume = testEffect(makeHttp({ plugin: nonIdempotentPlugin }))
 
+itColdResume.instance("legacy compaction on a cold session rebuilds the retained tail before auto-resume", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig((url) => ({
+      ...providerCfg(url),
+      compaction: { native: { enabled: false }, tail_turns: 1 },
+    }))
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Cold compaction" })
+    recallSeen.clear()
+    recallBlock = "[RECALL:1]"
+    for (const text of ["first turn to compact", "retained user turn"]) {
+      yield* llm.text("reply")
+      yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text }] })
+    }
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    expect(JSON.stringify(PromptPin.load(chat.id)?.messages)).toContain("retained user turn[RECALL:1]")
+
+    yield* llm.text("Summary of the first turn")
+    yield* llm.text("Finished after compaction")
+    yield* prompt.summarize({ sessionID: chat.id, model: ref, auto: true })
+    const resumed = JSON.stringify((yield* llm.hits).at(-1)!.body.messages)
+    expect(resumed).toContain("Summary of the first turn")
+    expect(resumed).toContain("retained user turn")
+    expect(resumed).not.toContain("retained user turn[RECALL:1]")
+    yield* Effect.promise(() => PromptPin.flush())
+    const saved = JSON.stringify(PromptPin.load(chat.id)?.messages)
+    expect(saved).toContain("retained user turn")
+    expect(saved).not.toContain("retained user turn[RECALL:1]")
+  }),
+)
+
 // 取 body 里从 needle 起的一段，用于比对同一条历史消息在不同请求中的字节。
 const sliceAt = (body: string, needle: string) => {
   const at = body.indexOf(needle)

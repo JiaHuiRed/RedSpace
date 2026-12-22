@@ -163,18 +163,25 @@ describe("session.prompt-caches", () => {
       expect(PromptCaches.system.has("ses_now")).toBe(true)
     })
 
-    // 回收活跃会话是有代价的：丢 msgPin/modelMsgs 等于让 DCP 攒下的改写一次性生效、
-    // 整条前缀从最早改写处重写。当前会话永远不能被自己的这次 touch 顺手回收掉。
-    test("当前会话永不被自己触发的回收清掉", () => {
+    test("当前会话在 72 小时内保留热缓存，超过 72 小时直接续聊也要过期", () => {
       fresh()
       const t0 = 1_000_000_000_000
       seed("ses_self")
       touchSession("ses_self", t0)
-      // 隔了 10 小时再来一轮：自己虽然"最冷"，也必须留下
-      const evicted = touchSession("ses_self", t0 + 10 * HOUR)
+      const evicted = touchSession("ses_self", t0 + 72 * HOUR)
       expect(evicted).toEqual([])
       expect(PromptCaches.system.has("ses_self")).toBe(true)
       expect(PromptCaches.msgPin.has("ses_self")).toBe(true)
+
+      const now = t0 + 144 * HOUR + 1
+      touchSession("ses_self", now)
+      expect(PromptCaches.system.has("ses_self")).toBe(false)
+      expect(PromptCaches.tools.has("ses_self")).toBe(false)
+      expect(PromptCaches.msgPin.has("ses_self")).toBe(false)
+      expect(PromptCaches.modelMsgs.has("ses_self")).toBe(false)
+      expect(PromptCaches.request.has("ses_self")).toBe(false)
+      expect(PromptCaches.souls.has("ses_self")).toBe(false)
+      expect(PromptCaches.seen.get("ses_self")).toBe(now)
     })
 
     test("数量上限兜底：同一时刻堆到 33 个会话，最冷的被挤掉", () => {
@@ -206,6 +213,13 @@ describe("session.prompt-caches", () => {
 // 261104 Red 压缩请求前缀复用的判据：只有同一会话、同一模型的主请求快照才可用；
 // 快照缺失（冷启动/被回收）或模型切换时必须退回独立请求。
 describe("request snapshot", () => {
+  test("native compaction cannot borrow an expired request before the first touch", () => {
+    const sessionID = "ses_expired_request"
+    touchSession(sessionID, Date.now() - 73 * 3_600_000)
+    recordRequest(sent(sessionID))
+    expect(requestSnapshot(sessionID, "p/m")).toBeUndefined()
+  })
+
   test("returns undefined without a snapshot", () => {
     PromptCaches.request.delete("ses_snapshot_missing")
     expect(requestSnapshot("ses_snapshot_missing", "openai/gpt-6.1-sol")).toBeUndefined()

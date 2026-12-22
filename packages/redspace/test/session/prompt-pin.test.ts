@@ -3,7 +3,7 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { asSchema, jsonSchema, type JSONSchema7 } from "ai"
-import { dropSession } from "../../src/session/prompt-caches"
+import { dropSession, settlePromptCaches } from "../../src/session/prompt-caches"
 import { PromptPin } from "../../src/session/prompt-pin"
 
 // 261029 Red prompt-pin：会话级 prompt 钉住的磁盘延伸（重启续接防 MCP 升级打穿前缀缓存）。
@@ -130,6 +130,32 @@ describe("prompt-pin", () => {
     expect(PromptPin.load("ses_fresh")).toBeDefined()
   })
 
+  test("invalid or future savedAt cannot extend the lifetime of a pin", async () => {
+    await fs.mkdir(pinDir, { recursive: true })
+    const sessionID = "ses_invalid_time"
+    for (const savedAt of [String(Date.now()), [Date.now()], Date.now() + 3_600_000]) {
+      await fs.writeFile(
+        path.join(pinDir, sessionID + ".json"),
+        JSON.stringify({ version: 3, sessionID, savedAt, tools: {} }),
+      )
+      expect(PromptPin.load(sessionID)).toBeUndefined()
+    }
+  })
+
+  test("periodic cleanup reclaims expired files below the count limit and keeps fresh pins", async () => {
+    const old = path.join(pinDir, "ses_stale.json")
+    const savedAt = Date.now() - 73 * 3_600_000
+    await fs.mkdir(pinDir, { recursive: true })
+    await fs.writeFile(old, JSON.stringify({ version: 3, sessionID: "ses_stale", savedAt, tools: {} }))
+    await fs.utimes(old, new Date(savedAt), new Date(savedAt))
+    const save = (sessionID: string) => PromptPin.save({ sessionID, tools: defs(), mcpGuide: undefined })
+    save("ses_keep")
+    for (let i = 0; i < 200; i++) save("ses_active")
+    await PromptPin.flush()
+    expect(await Bun.file(old).exists()).toBe(false)
+    expect(PromptPin.load("ses_keep")?.sessionID).toBe("ses_keep")
+  })
+
   test("无 pin 目录时 load 静默返回 undefined", () => {
     expect(PromptPin.load("ses_never")).toBeUndefined()
   })
@@ -252,6 +278,36 @@ describe("prompt-pin", () => {
     PromptPin.dropMessages("ses_never")
     await PromptPin.flush()
     expect(PromptPin.load("ses_never")).toBeUndefined()
+  })
+
+  test("a cold read during compaction never sees unsettled messages or hides the next snapshot", async () => {
+    const sessionID = "ses_cold_settle"
+    const system = { scope: "test", env: [], instructions: ["fixed"] }
+    const save = (text: string) =>
+      PromptPin.save({
+        sessionID,
+        system,
+        tools: defs(),
+        mcpGuide: "guide",
+        messages: new Map([["msg_a", [{ type: "text", text }]]]),
+        transformed: new Set(["msg_a"]),
+        nativeRevision: "revision",
+      })
+    save("stale")
+    await PromptPin.flush()
+    dropSession(sessionID)
+    settlePromptCaches(sessionID, "compaction")
+    // Deliberately read before the queued atomic replacement can run.
+    const pending = PromptPin.load(sessionID)
+    expect(pending?.system).toEqual(system)
+    expect(pending?.mcpGuide).toBe("guide")
+    expect(pending?.tools).toEqual(Object.fromEntries(defs()))
+    expect(pending?.messages).toBeUndefined()
+    expect(pending?.transformed).toBeUndefined()
+    expect(pending?.nativeRevision).toBeUndefined()
+    save("new")
+    await PromptPin.flush()
+    expect(PromptPin.load(sessionID)?.messages?.msg_a).toEqual([{ type: "text", text: "new" }])
   })
 
   test("没有改写时，消息快照超上限继续保留近期正文", async () => {

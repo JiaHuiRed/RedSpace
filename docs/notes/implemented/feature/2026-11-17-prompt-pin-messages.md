@@ -49,8 +49,14 @@
 决策：
 
 - `dropSession` 只清内存（`dropMessageCaches` + system/tools/request/souls），不再调 `PromptPin.drop`，也不调会落盘删消息快照的 `settlePromptCaches`。compaction 结算仍走 `settlePromptCaches` → `PromptPin.dropMessages`，压缩改写不会回钉。
-- 盘上 pin 只在 `Session.remove`（`PromptPin.drop`）或 `load` 时超过 `PIN_TTL_MS`（72h，按 `savedAt` 最后活跃时刻）时失效。超期后供应商缓存大概率也已清，冷组装改读最新指令。
-- `session-evictor` 的 1h 内存 TTL 不变；它不再被当作「供应商前缀缓存也已过期」的依据。
+- [DeepInfer 的部署说明](https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md#block-kv-cache)给出 Agent 流量 3 天的缓存周期。RedSpace 用 72 小时作为本地复用窗口，实际命中仍以服务端用量为准。磁盘按 `savedAt` 验证，时间戳无效或来自未来时弃用。内存按上次 `touch` 判断，更新当前会话时间或借用原生压缩请求之前检查过期，避免独自闲置的会话续写旧指令。其他会话仍按 1 小时回收内存。
+- 显式删除会话立即排队删除文件。每个进程首次保存及之后每 200 次保存按文件修改时间清理过期副本，并保留最新 500 份以内，减少扫描时读取历史正文的开销。
+
+### 冷会话压缩后立即续跑
+
+非原生压缩保留最近几轮的消息 ID。若压缩前内存已回收，续跑会读盘，此时异步原子替换可能尚未完成。旧快照会覆盖这几轮的新内容，并随本轮再次写入。测试中可从出站请求和新文件同时看到旧的插件注入。
+
+`dropMessages` 在入队时就对该会话屏蔽消息、改写标记和压缩版本。磁盘队列仍按原顺序处理，读取可以继续使用系统段、工具和 MCP 说明。连续结算由最后一次写入释放标记，其他会话无需等待。
 
 ## 验证
 
