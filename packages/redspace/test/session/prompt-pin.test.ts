@@ -310,6 +310,51 @@ describe("prompt-pin", () => {
     expect(PromptPin.load(sessionID)?.messages?.msg_a).toEqual([{ type: "text", text: "new" }])
   })
 
+  test("large attachments restore only from the same unchanged source and respect settlement", async () => {
+    const sessionID = "ses_ref"
+    const id = "msg_ref"
+    const text = { type: "text", text: "pinned recall" }
+    const file = {
+      id: "prt_file", type: "file", mime: "image/png", sessionID, messageID: id,
+      url: "data:image/png;base64," + "A".repeat(600 * 1024),
+    }
+    const tool = {
+      id: "prt_read", type: "tool", tool: "read", sessionID, messageID: id,
+      state: { status: "completed", attachments: [file] },
+    }
+    const save = (source: typeof file | typeof tool) =>
+      PromptPin.save({
+        sessionID, tools: defs(), mcpGuide: undefined,
+        messages: new Map([[id, [text, source]]]), transformed: new Set([id]), stableMessages: true,
+      })
+    const read = (source: unknown, owner = sessionID) =>
+      PromptPin.load(sessionID, [{ info: { id, sessionID: owner }, parts: [source] }])
+    save(file)
+    await PromptPin.flush()
+    const raw = await fs.readFile(path.join(pinDir, sessionID + ".json"), "utf8")
+    expect(Buffer.byteLength(raw)).toBeLessThan(4096)
+    expect(raw).not.toContain("base64")
+    expect(read(file)?.messages?.[id]).toEqual([text, file])
+    expect(read({ ...file, url: file.url + "A" })?.messages?.[id]).toBeUndefined()
+    expect(read({ ...file, id: "prt_other" })?.transformed).toEqual([])
+    expect(read(file, "ses_other")?.messages?.[id]).toBeUndefined()
+    expect(PromptPin.load(sessionID)?.messages?.[id]).toBeUndefined()
+    const damaged = JSON.parse(raw)
+    delete damaged.referencedMessages[id][1].digest
+    await fs.writeFile(path.join(pinDir, sessionID + ".json"), JSON.stringify(damaged))
+    expect(read(file)?.messages?.[id]).toBeUndefined()
+    expect(read(file)?.tools.bash).toBeDefined()
+    save(tool)
+    await PromptPin.flush()
+    expect(read(tool)?.messages?.[id]).toEqual([text, tool])
+    expect(read({ ...tool, tool: "computer_type" })?.messages?.[id]).toBeUndefined()
+    PromptPin.dropMessages(sessionID)
+    expect(read(tool)?.messages).toBeUndefined()
+    await PromptPin.flush()
+    expect(read(tool)?.messages).toBeUndefined()
+    expect(read(tool)?.tools.bash).toBeDefined()
+  })
+
   test("没有改写时，消息快照超上限继续保留近期正文", async () => {
     const chunk = "x".repeat(200 * 1024)
     const parts = new Map<string, unknown[]>([

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import fsp from "node:fs/promises"
 import path from "node:path"
@@ -57,6 +58,8 @@ export interface Pin {
   system?: SystemPin
   /** 已钉住消息的 parts 快照，按消息 ID 索引。冷恢复灌回 msgPin，避免重新 transform。 */
   messages?: Record<string, unknown[]>
+  /** Separate from messages so older readers never send attachment references as parts. */
+  referencedMessages?: Record<string, unknown[]>
   transformed?: string[]
   goalNotices?: GoalNotice[]
   /** 快照对应的 native compaction 版本；不匹配时整份消息快照作废。 */
@@ -82,19 +85,45 @@ const settling = new Map<string, symbol>()
 
 function clearMessages(pin: Pin) {
   delete pin.messages
+  delete pin.referencedMessages
   delete pin.transformed
   delete pin.goalNotices
   delete pin.nativeRevision
 }
+
+type History = readonly { info: { id: string; sessionID: string }; parts: readonly unknown[] }[]
 
 /**
  * 同步读会话 pin。缺失/损坏/版本或会话不匹配都返回 undefined——调用方回退现算，
  * 行为与本特性部署前完全一致。只在冷缓存轮次被调用（cachedTools/cachedSystem 命中时
  * 短路），不在热路径上。
  */
-export function load(sessionID: string): Pin | undefined {
+export function load(sessionID: string, history?: History): Pin | undefined {
   const pin = readPin(sessionID)
-  if (pin && settling.has(sessionID)) clearMessages(pin)
+  if (!pin) return
+  if (settling.has(sessionID)) clearMessages(pin)
+  if (!pin.referencedMessages) return pin
+  // Resolve against this session's unmodified database projection only. A miss discards
+  // the entire override, so text and its attachments can never come from different turns.
+  const refs = pin.referencedMessages
+  delete pin.referencedMessages
+  const restored = new Map(Object.entries(pin.messages ?? {}))
+  for (const message of history ?? []) {
+    const id = message.info.id
+    if (message.info.sessionID !== sessionID || !Object.hasOwn(refs, id)) continue
+    const saved = refs[id]
+    if (!Array.isArray(saved) || saved.some(isTypingPart) || message.parts.some(isTypingPart)) continue
+    if (!saved.some((item) => isRecord(item) && item.type === "attachment-ref")) continue
+    const parts = saved.map((item) => {
+      if (!isRecord(item) || item.type !== "attachment-ref") return item
+      const source = message.parts.find((part) => isRecord(part) && part.id === item.id)
+      if (!hasLargeAttachment(source) || digest(source) !== item.digest) return undefined
+      return source
+    })
+    if (parts.every(isRecord)) restored.set(id, structuredClone(parts))
+  }
+  pin.messages = Object.fromEntries(restored)
+  pin.transformed = pin.transformed?.filter((id) => restored.has(id))
   return pin
 }
 
@@ -127,6 +156,7 @@ function readPin(sessionID: string): Pin | undefined {
         delete parsed.messages
       else if (!Object.values(parsed.messages).every((parts) => Array.isArray(parts))) delete parsed.messages
     }
+    if (!isRecord(parsed.referencedMessages)) delete parsed.referencedMessages
     if (parsed.messages) {
       for (const [id, parts] of Object.entries(parsed.messages)) {
         if (parts.some(isTypingPart)) delete parsed.messages[id]
@@ -190,19 +220,45 @@ function isTypingPart(value: unknown) {
   return isRecord(value) && value.type === "tool" && ComputerPrivacy.isTyping(value.tool)
 }
 
+const digest = (part: unknown) => createHash("sha256").update(JSON.stringify(part)).digest("hex")
+// Keyed by the same immutable array as pinnedPartBytes. Do not hash multi-MiB files every step.
+const attachmentRefs = new WeakMap<unknown[], unknown[]>()
+
+function hasLargeAttachment(part: unknown): part is Record<string, unknown> {
+  if (!isRecord(part) || typeof part.id !== "string") return false
+  const inline = (file: unknown) =>
+    isRecord(file) && typeof file.url === "string" && file.url.length >= 64 * 1024 && file.url.startsWith("data:")
+  if (part.type === "file") return inline(part)
+  return part.type === "tool" && isRecord(part.state) &&
+    Array.isArray(part.state.attachments) && part.state.attachments.some(inline)
+}
+
+function compactAttachments(parts: unknown[], stable?: boolean) {
+  const cached = stable && attachmentRefs.get(parts)
+  if (cached) return cached
+  const compact = parts.some(hasLargeAttachment)
+    ? parts.map((part) => hasLargeAttachment(part) ? { type: "attachment-ref", id: part.id, digest: digest(part) } : part)
+    : parts
+  if (stable) attachmentRefs.set(parts, compact)
+  return compact
+}
+
 function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySet<string>, stableMessages?: boolean) {
   const entries = [...messages].filter(([, parts]) => !parts.some(isTypingPart))
   const changed = entries.filter(([id]) => transformed?.has(id))
   const recent = entries.filter(([id]) => !transformed?.has(id)).reverse()
   const kept = new Set<string>()
+  const references = new Map<string, unknown[]>()
   let bytes = 2
-  for (const [id, parts] of [...changed, ...recent]) {
+  for (const [id, original] of [...changed, ...recent]) {
+    const parts = transformed?.has(id) ? compactAttachments(original, stableMessages) : original
     let partBytes = stableMessages ? pinnedPartBytes.get(parts) : undefined
     if (partBytes === undefined) {
       partBytes = Buffer.byteLength(JSON.stringify(parts))
       if (stableMessages) pinnedPartBytes.set(parts, partBytes)
     }
-    const size = Buffer.byteLength(JSON.stringify(id)) + partBytes + 2
+    const size = Buffer.byteLength(JSON.stringify(id)) + partBytes + 2 +
+      (parts !== original && !references.size ? 2 : 0)
     if (size + 2 > MESSAGE_BYTES_MAX) continue
     if (bytes + size > MESSAGE_BYTES_MAX) {
       if (transformed?.has(id)) continue
@@ -210,10 +266,12 @@ function packMessages(messages: Map<string, unknown[]>, transformed?: ReadonlySe
     }
     bytes += size
     kept.add(id)
+    if (parts !== original) references.set(id, parts)
   }
   if (kept.size === 0) return {}
   return {
-    messages: Object.fromEntries(entries.filter(([id]) => kept.has(id))),
+    messages: Object.fromEntries(entries.filter(([id]) => kept.has(id) && !references.has(id))),
+    ...(references.size ? { referencedMessages: Object.fromEntries(references) } : {}),
     transformed: changed.flatMap(([id]) => (kept.has(id) ? [id] : [])),
   }
 }
@@ -274,7 +332,7 @@ export function dropMessages(sessionID: string): void {
   writeChain = writeChain
     .then(async () => {
       const pin = readPin(sessionID)
-      if (!pin?.messages && !pin?.goalNotices) return
+      if (!pin?.messages && !pin?.referencedMessages && !pin?.goalNotices) return
       clearMessages(pin)
       pin.savedAt = Date.now()
       await AppFileSystem.writeFileAtomic(file(sessionID), JSON.stringify(pin), 0o600)

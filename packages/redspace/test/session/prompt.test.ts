@@ -1963,6 +1963,42 @@ function visionConfig(url: string) {
   } satisfies Partial<Config.Info>
 }
 
+itColdResume.instance("cold replay keeps transformed text beside an oversized inline file", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(visionConfig)
+    const { prompt, chat } = yield* boot()
+    recallSeen.clear()
+    recallBlock = "[RECALL:1]"
+    const image = Buffer.concat([Buffer.from(tinyPng, "base64"), Buffer.alloc(400 * 1024)]).toString("base64")
+    const request = { sessionID: chat.id, agent: "build", model: ref }
+    yield* llm.text("Done")
+    yield* prompt.prompt({
+      ...request,
+      parts: [
+        { type: "text", text: "Read the chart" },
+        { type: "file", mime: "image/png", filename: "chart.png", url: `data:image/png;base64,${image}` },
+      ],
+    })
+    yield* Effect.promise(() => PromptPin.flush())
+    const before = wireBody((yield* llm.hits).at(-1)!).messages
+    const history = JSON.stringify(before)
+    expect(history.includes("[RECALL:1]")).toBe(true)
+    expect(Buffer.byteLength(history)).toBeGreaterThan(512 * 1024)
+    dropSession(chat.id)
+    recallSeen.clear()
+    recallBlock = "[RECALL:2]"
+    yield* llm.text("Done")
+    yield* prompt.prompt({ ...request, parts: [{ type: "text", text: "Next question" }] })
+    const after = wireBody((yield* llm.hits).at(-1)!).messages
+    expect(JSON.stringify(after.slice(0, before.length)) === history).toBe(true)
+    expect(JSON.stringify(after.at(-1))).toContain("[RECALL:2]")
+    yield* Effect.promise(() => PromptPin.flush())
+  }).pipe(Effect.ensuring(Effect.sync(() => {
+    recallSeen.clear()
+    recallBlock = "[RECALL:1]"
+  }))),
+)
+
 it.instance("image eviction keeps every read pair and replays the same images after cache eviction", () =>
   Effect.gen(function* () {
     const { dir, llm } = yield* useServerConfig(visionConfig)

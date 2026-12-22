@@ -2057,7 +2057,7 @@ export const layer = Layer.effect(
         const systemBucket = sessionSystem?.get(modelKey)
         const cachedSystem = systemBucket?.scope === systemScope ? systemBucket : undefined
         const coldPin =
-          cachedSystem && _caches.tools.has(sessionID) ? undefined : PromptPin.load(sessionID)
+          cachedSystem && _caches.tools.has(sessionID) ? undefined : PromptPin.load(sessionID, msgs)
         const restoredSystem = coldPin?.system?.scope === systemScope ? coldPin.system : undefined
         const pinnedSystem = cachedSystem ?? restoredSystem
         // 261122 Red 内存系统段还在而消息缓存已清空，是压缩结算。磁盘删除可能尚未写完。
