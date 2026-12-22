@@ -2033,6 +2033,40 @@ it.instance("image eviction keeps every read pair and replays the same images af
   }),
 )
 
+it.instance("the active turn keeps its reference and eight candidates until the next turn", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(visionConfig)
+    const { chat, prompt } = yield* boot()
+    const input = { sessionID: chat.id, model: ref, agent: "build" }
+    const ids: string[] = []
+    for (let i = 1; i <= 8; i++) {
+      const filePath = path.join(dir, `variant-${i}.png`)
+      yield* Effect.promise(() => fs.writeFile(filePath, Buffer.from(tinyPng, "base64")))
+      yield* llm.push(parallelTools(ref.modelID, "read", [{ filePath }], `candidate${i}`))
+      ids.push(`candidate${i}_0`)
+    }
+    yield* llm.text("Compared")
+    yield* prompt.prompt({
+      ...input,
+      parts: [
+        { type: "text", text: "Compare eight variants with this reference" },
+        { type: "file", filename: "reference.png", mime: "image/png", url: `data:image/png;base64,${tinyPng}` },
+      ],
+    })
+    const last = (yield* llm.hits).at(-1)!
+    const history = JSON.stringify(wireBody(last).messages)
+    expect(history).not.toContain("Historical image removed: reference.png")
+    expect(history.match(/data:image/g)).toHaveLength(9)
+    expect(wireToolResults(last.body).map((result) => result.tool_call_id)).toEqual(ids)
+    yield* llm.text("Next")
+    yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "Start a new task" }] })
+    const next = (yield* llm.hits).at(-1)!
+    expect(JSON.stringify(wireBody(next).messages).match(/data:image/g)).toHaveLength(5)
+    expect(wireToolResults(next.body).map((result) => result.tool_call_id)).toEqual(ids)
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
 it.instance("an explicit image window takes effect immediately for user attachments", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig((url) => ({

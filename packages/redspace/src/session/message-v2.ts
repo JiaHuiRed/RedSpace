@@ -895,27 +895,36 @@ export type ModelMessageOptions = {
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
 //   （工具附件）。只管 image/*——pdf 等非图片附件不占窗口也不驱逐。keepRecent 为空或负数
 //   时整体关闭（返回空集，回放逐字节与关闭前一致）。
-export function markEvictedMedia(input: WithParts[], keepRecent: number | undefined, settled?: ReadonlySet<string>): Set<string> {
+export function markEvictedMedia(
+  input: WithParts[],
+  keepRecent: number | undefined,
+  settled?: ReadonlySet<string>,
+  activeTurn?: User,
+): Set<string> {
   if (keepRecent === undefined || keepRecent < 0) return new Set()
   const evicted = new Set<string>()
   let seen = 0
-  const consider = (key: string) => {
+  const consider = (key: string, protectedTurn: boolean) => {
     if (settled?.has(key)) return
-    if (++seen > keepRecent) evicted.add(key)
+    if (++seen > keepRecent && !protectedTurn) evicted.add(key)
   }
   for (let i = input.length - 1; i >= 0; i--) {
+    // Count the current task against the window, but never remove its reference or candidates.
+    const protectedTurn = activeTurn !== undefined && compareTime(input[i].info, activeTurn) >= 0
     const parts = input[i].parts
     for (let j = parts.length - 1; j >= 0; j--) {
       const part = parts[j]
-      if (part.type === "file" && part.mime?.startsWith("image/")) consider(part.id)
+      if (part.type === "file" && part.mime?.startsWith("image/")) consider(part.id, protectedTurn)
       if (part.type === "tool" && part.state.status === "completed") {
         const attachments = part.state.attachments ?? []
         for (let k = attachments.length - 1; k >= 0; k--) {
-          if (attachments[k].mime?.startsWith("image/")) consider(`${part.id}#${k}`)
+          if (attachments[k].mime?.startsWith("image/")) consider(`${part.id}#${k}`, protectedTurn)
         }
       }
     }
   }
+  // Only the default main request batches evictions. Explicit windows and summaries stay strict.
+  if (activeTurn && seen < keepRecent + 4) evicted.clear()
   return evicted
 }
 

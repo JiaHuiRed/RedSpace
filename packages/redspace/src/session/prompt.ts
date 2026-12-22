@@ -2341,12 +2341,17 @@ export const layer = Layer.effect(
           const soulID = _caches.souls.has(sessionID)
             ? undefined
             : (yield* sessions.get(sessionID).pipe(Effect.orDie)).soul
-          // 默认从第九张起成批回到五张。只数仍在历史里的未驱逐图片，冷恢复沿用同一集合。
+          // 默认只驱逐已结束轮次的图片。中途追加的指令不改变本轮起点。
           const experimental = (yield* config.get()).experimental
           const mediaOptions = MessageV2.mediaEvictionOptions(experimental)
           const evicted = pinnedMessages.evicted
-          const pending = MessageV2.markEvictedMedia(modelHistory, mediaOptions?.keepRecentMedia, evicted)
-          const evictedChanged = pending.size >= (experimental?.mediaEviction?.keepRecent === undefined ? 4 : 1)
+          const pending = MessageV2.markEvictedMedia(
+            modelHistory,
+            mediaOptions?.keepRecentMedia,
+            evicted,
+            experimental?.mediaEviction?.keepRecent === undefined ? turnStartUserID : undefined,
+          )
+          const evictedChanged = pending.size > 0
           if (evictedChanged) {
             for (const id of pending) evicted.add(id)
             // 工具图片可能独立成一条 user 消息。删除后旧下标失效，会跳过新的 tool-call。

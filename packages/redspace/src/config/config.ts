@@ -496,7 +496,7 @@ export const Info = Schema.Struct({
         }),
       ).annotate({
         description:
-          "Replace older user and tool images with placeholders. By default, reaching nine images trims the history to five. An explicit keepRecent applies immediately. A negative value disables eviction.",
+          "Replace older user and tool images with placeholders. By default, reaching nine images keeps the latest five and all images from the current turn. An explicit keepRecent applies immediately. A negative value disables eviction.",
       }),
       childStall: Schema.optional(ConfigChildStall.Info).annotate({
         description:
