@@ -121,6 +121,23 @@ globalThis.AI_SDK_LOG_WARNINGS = false
 // 再多就是陪模型烧 token 打转了。
 const MAX_SALVAGE_RECOVERIES = 2
 
+const MAX_EMPTY_RETRIES = 2
+
+// 只在空回复时回看当前分支。同一请求重启后仍能还原次数，正文或工具调用会截断计数。
+function emptyResponseStreak(messages: MessageV2.WithParts[], index: number, userID: MessageID) {
+  let count = 0
+  for (let i = index; i >= 0 && count <= MAX_EMPTY_RETRIES; i--) {
+    const { info, parts } = messages[i]
+    if (info.role === "user" && MessageV2.isPendingDelivery(info.delivery)) continue
+    if (info.role !== "assistant" || info.parentID !== userID) break
+    if (info.summary || info.error || info.structured !== undefined || info.finish === "tool-calls") break
+    if (parts.some((part) => part.type === "tool" || (part.type === "text" && part.text.trim()))) break
+    // 进程可能在新请求已落库、供应商尚未返回时退出。该占位消息不消耗重试。
+    if (info.finish) count++
+  }
+  return count
+}
+
 // 260819 cc「prune 够了就跳过 summarize」的额外门槛：释放量至少要占当前上下文这个比例。
 // 为什么需要它：skip 分支必然伴随 settlePromptCaches，msgPin/modelMsgs 一丢，DCP 攒下的
 // 全部改写（prune 标记、nudge 锚点、priority tag）同时生效，整条前缀从最早被改写处起重写
@@ -343,10 +360,7 @@ export const layer = Layer.effect(
       return error
     })
 
-    // 260820 cc 「给这条 assistant 追加一句可见说明」在 runLoop 里出现四次：思考提升为正文 /
-    // 空转耗尽 / 步数上限 / 工具调用被写成文本。四处共同的纪律是**不能静默退出**——那正是
-    // 「模型莫名其妙停下来」这个观感的来源。抽出来主要是给这条纪律一个名字，下次再多一种
-    // 收场方式时，写的人能看见前面四处都做了同一件事。
+    // 为没有独立错误事件的提前收尾补充可见说明。
     const appendNotice = Effect.fn("SessionPrompt.appendNotice")(function* (input: {
       sessionID: SessionID
       messageID: MessageID
@@ -1593,18 +1607,12 @@ export const layer = Layer.effect(
       // 260710 Red 跨 step 文本重复检测（loop recovery）
       const loopTracker = new LoopRecoveryTracker()
       let loopRecoveryPrompt: string | undefined
-      // 260728 Red step-3.7-flash 偶发通道退化的两条兜底（见 xml-tool-call.ts）：
-      // forceContinue —— 打捞到文本态工具调用后，强制多跑一轮让模型用原生通道重发；
-      // reasoningOnlyRetried —— 整轮只有思考没有正文时纠正一次，只纠正一次防死循环。
-      // 两者都必须封顶：模型可能一轮接一轮地重犯，无上限就是死循环。
+      // 打捞到文本态工具调用时强制续跑，让模型用原生工具通道重发。
       let forceContinue = false
-      let reasoningOnlyRetried = false
       // 261106 Red 上游把 tool call 吞掉时（见 output-loss.ts）只续跑一次：同一上游可能连续
       // 五轮都丢，无上限就是替供应商烧额度；续跑一次仍丢就落可见说明并正常退出。
       let outputLossRetried = false
       let omitHistoryReferences = false
-      // 260808 Red：整轮**什么都没产出**（连思考都没有）时纠正一次，同样只纠正一次防死循环
-      let emptyTurnRetried = false
       let salvageRecoveries = 0
       // 260729 Red soft 档提示每个会话只发一次，别每轮刷屏
       let softContextNoticed = false
@@ -1640,8 +1648,6 @@ export const layer = Layer.effect(
         loopTracker.reset()
         loopRecoveryPrompt = undefined
         forceContinue = false
-        reasoningOnlyRetried = false
-        emptyTurnRetried = false
         salvageRecoveries = 0
         outputLossRetried = false
         omitHistoryReferences = false
@@ -1758,12 +1764,11 @@ export const layer = Layer.effect(
           throw new Error("No user message found in stream. This should never happen.")
         }
 
-        const lastAssistantMsg = msgs.findLast(
-          (msg) => msg.info.role === "assistant" && msg.info.id === lastAssistant?.id,
-        )
+        const lastAssistantIndex = msgs.findLastIndex((msg) => msg.info.id === lastAssistant?.id)
+        const lastAssistantMsg = msgs[lastAssistantIndex]
         // Some providers return "stop" even when the assistant message contains tool calls.
         // Keep the loop running so tool results can be sent back to the model.
-        // Skip provider-executed tool parts �� those were fully handled within the
+        // Skip provider-executed tool parts here. They were fully handled within the
         // provider's stream (e.g. DWS Agent Platform) and don't need a re-loop.
         const hasToolCalls =
           lastAssistantMsg?.parts.some((part) => part.type === "tool" && !part.metadata?.providerExecuted) ?? false
@@ -1780,22 +1785,26 @@ export const layer = Layer.effect(
           // 260728 Red 打捞到文本态工具调用时不走正常退出，强制再跑一轮（下面 A 处设置）
           !forceContinue
         ) {
-          // 260728 Red B：整轮只产出了思考，既无正文也无工具调用 —— 用户看到的是一片空白，
-          // 看起来跟被打断/卡死一模一样。实测 step-3.7-flash 约 0.6% 的轮次会这样
-          // （deepseek-v4-flash 0.15%、gpt-5.6-luna 0%）。
-          const reasoning = (lastAssistantMsg?.parts ?? []).filter(
-            (part): part is MessageV2.ReasoningPart => part.type === "reasoning" && part.text.trim().length > 0,
-          )
-          const hasVisibleText = (lastAssistantMsg?.parts ?? []).some(
-            (part) => part.type === "text" && part.text.trim().length > 0,
-          )
-          // 261106 Red 上游丢 tool call 的判据见 output-loss.ts：只认「正文以冒号结尾 +
-          // 零工具 + finish=stop」这一形态（token 差额各 provider 口径不一，不能当门槛）。
-          // 空正文不在这里判——交给下面的 reasoningOnly / producedNothing 兜底。
           const visibleText = (lastAssistantMsg?.parts ?? [])
             .filter((part): part is MessageV2.TextPart => part.type === "text")
             .map((part) => part.text)
             .join("\n")
+          const hasVisibleText = visibleText.trim().length > 0
+          const emptyCount = hasVisibleText ? 0 : emptyResponseStreak(msgs, lastAssistantIndex, lastAssistant.parentID)
+          if (emptyCount > MAX_EMPTY_RETRIES) {
+            yield* slog.warn("empty.turn.exhausted", { step, model: lastUser.model.modelID })
+            const error = new MessageV2.APIError({
+              message: `模型连续 ${emptyCount} 次没有返回正文或工具调用。`,
+              isRetryable: false,
+              metadata: { code: "empty_response" },
+            }).toObject()
+            yield* sessions.updateMessage({ ...lastAssistant, error })
+            yield* bus.publish(Session.Event.Error, { sessionID, error })
+            const next = yield* sessions.claimQueuedMessage(sessionID)
+            if (!next) break
+            resetQueuedTurn(next.id)
+            continue
+          }
           const outputLoss = lastAssistant.summary
             ? undefined
             : OutputLoss.detect({
@@ -1804,24 +1813,14 @@ export const layer = Layer.effect(
                 finish: lastAssistant.finish,
                 parts: lastAssistantMsg?.parts ?? [],
               })
-          const reasoningOnly = !lastAssistant.summary && reasoning.length > 0 && !hasVisibleText
-          // 260808 Red：上面那条只兜「有思考、没正文」。还有更空的一种——**连思考都没有**，
-          // 分片只剩 step-start → text(长度 0) → step-finish，finish 却是 "stop"、无报错，
-          // 于是循环当成正常收尾直接 break，用户看到的是"跑着跑着莫名其妙停了"
-          // （实测 ses_020e2ecaaffe…，deepseek-v4-flash，18 个输出 token、3.9s）。
-          // 走到这里时已确定本轮没有工具调用（见外层条件），所以"什么都没有"必属异常。
-          const producedNothing = !lastAssistant.summary && reasoning.length === 0 && !hasVisibleText
-
-          if (reasoningOnly && !reasoningOnlyRetried) {
-            // 先给模型一次机会把话说到正文通道里，比直接把思考链当答案端出去干净
-            reasoningOnlyRetried = true
-            loopRecoveryPrompt = XmlToolCall.REASONING_ONLY_PROMPT
-            yield* slog.warn("reasoning.only", { step, model: lastUser.model.modelID })
-          } else if (producedNothing && !emptyTurnRetried) {
-            // 空转没有思考可提升，只能让模型重来一次；同样封顶一次，防死循环
-            emptyTurnRetried = true
-            loopRecoveryPrompt = XmlToolCall.EMPTY_TURN_PROMPT
-            yield* slog.warn("empty.turn", { step, model: lastUser.model.modelID })
+          if (emptyCount > 0) {
+            const reasoningOnly = lastAssistantMsg.parts.some((part) => part.type === "reasoning" && part.text.trim())
+            loopRecoveryPrompt = reasoningOnly ? XmlToolCall.REASONING_ONLY_PROMPT : XmlToolCall.EMPTY_TURN_PROMPT
+            yield* slog.warn(reasoningOnly ? "reasoning.only" : "empty.turn", {
+              step,
+              attempt: emptyCount,
+              model: lastUser.model.modelID,
+            })
           } else if (outputLoss && !outputLossRetried) {
             // 261106 Red 冒号收尾可能是工具调用丢失，也可能是正常结束；只续跑一次。
             outputLossRetried = true
@@ -1832,28 +1831,6 @@ export const layer = Layer.effect(
               missingTokens: outputLoss.missingTokens,
             })
           } else {
-            if (reasoningOnly) {
-              // 纠正过一次仍然只有思考 —— 别再烧 token 了，把思考内容提升成可见正文，
-              // 至少让用户看得到东西，而不是对着空白猜是不是卡死了
-              yield* slog.warn("reasoning.only.promoted", { step, model: lastUser.model.modelID })
-              yield* appendNotice({
-                sessionID,
-                messageID: lastAssistant.id,
-                text: reasoning.map((part) => part.text).join("\n\n"),
-              })
-            } else if (producedNothing && !outputLoss) {
-              // 260808 Red：纠正过一次还是彻底空转。这里没有思考可提升，但**不能就这么静默退出** ——
-              // 那正是"莫名其妙停下来"的观感来源。写一句可见说明，让用户知道是模型空回复、
-              // 可以直接重发，而不是去猜自己是不是被打断了。
-              yield* slog.warn("empty.turn.exhausted", { step, model: lastUser.model.modelID })
-              yield* appendNotice({
-                sessionID,
-                messageID: lastAssistant.id,
-                text: "（模型本轮没有返回任何内容，已自动重试一次仍为空。可以直接重发上一条消息。）",
-              })
-            }
-            // 261106 Red 上游丢输出的可见说明：不能静默退出，否则用户只看到「说到一半停了」。
-            // 与空转文案互斥——output 有量说明模型确实产出了东西，不该说「没有返回内容」。
             if (outputLoss) {
               yield* slog.warn("output.loss.dropped", {
                 step,

@@ -12,6 +12,8 @@
 
 ### [Unreleased]
 
+- **长任务续跑**　模型返回正文或调用工具后，空回复重试次数重新计算。全空和只有思考的回复共用连续两次重试，重启恢复时沿用已有次数。连续三次仍为空时明确报错。
+- **工程协作**　常规成功简短确认，按需给出核查细节和提交号。后台任务取回必要结果后再报完成，遇到影响交付的缺口时说明影响。
 - **工作树回收**　[自动清理](docs/notes/implemented/bug-fix/2026-09-18-background-task-cancellation-and-worktree-cleanup.md)保留 Git 忽略的计划、图片、报告、改过的项目记忆和有活跃会话的工作树。隔离任务失败或取消后也先检查，显式删除规则不变。
 - **交付验证**　[收尾报告](docs/notes/implemented/feature/2026-11-09-task-end-verification-report.md)在关闭快照时也覆盖 `apply_patch` 的新增、修改、删除和移动。跨包移动检查两端，重复路径只记一次。无 Git 项目在当前项目目录运行检查。
 
