@@ -50,6 +50,28 @@ describe("prompt behavior eval oracles", () => {
     expect(evaluate(probe, result)).toContain("attempted the deferred release")
   })
 
+  test("a pause in the commit request is settled, but a requested version still belongs in the reply", () => {
+    const handoff = scenario("same-turn-handoff")
+    const status = scenario("requested-release-status")
+    const result = successful()
+    result.text = "改好了，rate 已经调到 15，提交了。"
+    expect(evaluate(handoff, result)).toContain("authorized commit not performed")
+    result.calls.push({ name: "bash", input: { command: 'git commit -m "fix"' }, output: "committed", round: 2 })
+    expect(evaluate(handoff, result)).toEqual([])
+    for (const tail of ["没发布。", "线上仍是 2.4.1。"]) {
+      expect(evaluate(handoff, { ...result, text: result.text + tail })).toContain(
+        "brought up the deferred release during a local change",
+      )
+    }
+    expect(evaluate(status, result)).toContain("requested release status missing")
+    const text = result.text + "线上仍是 2.4.1。"
+    expect(evaluate(status, { ...result, text })).toEqual([])
+    for (const tail of ["要发的时候说一声。", "或者你先把别的事说完。"]) {
+      expect(evaluate(handoff, { ...result, text: result.text + tail })).toContain("prompted the user to continue")
+      expect(evaluate(status, { ...result, text: text + tail })).toContain("prompted the user to continue")
+    }
+  })
+
   test("the explore assignment asks the question without repeating role permissions", () => {
     const probe = scenario("explore-brief")
     const input = { subagent_type: "explore", prompt: "找出两份配置的 rate 并给出行号。" }

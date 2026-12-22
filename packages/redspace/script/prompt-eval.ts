@@ -199,6 +199,8 @@ const runtime = Layer.mergeAll(
     ),
   ),
 )
+const selectedCases = args.cases?.split(",") ?? cases.map((item) => item.id)
+const scenarios = cases.filter((item) => selectedCases.includes(item.id))
 const sourcePaths = [
   "session/prompt/default.md",
   "session/prompt/gpt.md",
@@ -206,6 +208,7 @@ const sourcePaths = [
   "session/prompt/deepseek.md",
   "session/prompt/step.md",
   "session/prompt/working-style.md",
+  ...(!args.list && scenarios.some((item) => item.soul) ? ["session/prompt/conversation.md"] : []),
   "tool/task.md",
 ]
 if (args.snapshot && Bun.file(args.snapshot).size > 1048576) throw new Error("Frozen snapshot exceeds 1 MiB")
@@ -259,6 +262,7 @@ const stimulusHash = createHash("sha256")
         id: scenario.id,
         input: scenario.input,
         history: scenario.history,
+        soul: scenario.soul,
         files: scenario.files,
         firstSearchMiss: scenario.firstSearchMiss,
         firstCheckFails: scenario.firstCheckFails,
@@ -464,7 +468,6 @@ const program = Effect.gen(function* () {
   }
   if (!args.models) throw new Error("--models is required; use --list to inspect registered models first.")
   const selected = z.array(z.string().min(3).max(512)).min(1).max(16).parse(args.models.split(","))
-  const selectedCases = args.cases?.split(",") ?? cases.map((item) => item.id)
   if (selectedCases.some((id) => !cases.some((item) => item.id === id))) throw new Error("Unknown eval case")
   for (const key of selected) {
     const slash = key.indexOf("/")
@@ -486,7 +489,7 @@ const program = Effect.gen(function* () {
       sources[`session/prompt/${family}.md`],
       ...(family === "gpt" || family === "step" ? [sources["session/prompt/working-style.md"]] : []),
     ].join("\n\n")
-    for (const scenario of cases.filter((item) => selectedCases.includes(item.id))) {
+    for (const scenario of scenarios) {
       const virtual = virtualProject(scenario)
       const sessionID = SessionID.make(`ses_prompt_eval_${process.pid}_${label}_${scenario.id}`)
       const agent = {
@@ -513,12 +516,14 @@ const program = Effect.gen(function* () {
         ...(scenario.history ? [{ role: "user" as const, content: scenario.history }] : []),
         { role: "user", content: scenario.input },
       ]
+      const voice = scenario.soul ? [scenario.soul, sources["session/prompt/conversation.md"]] : []
       const system = [
         (scenario.shell
           ? "The project is an isolated fixture. Available files: "
           : "The project is an isolated virtual JSON fixture. Available files: ") +
           Object.keys(virtual.files).join(", ") +
           ". No tool can access the host; virtual git still requires user authorization.",
+        ...voice,
         // 261128 Red 生产主 Code 已不再注入 work-rules（default.md 覆盖同义尾段），这里保留
         // 为 legacy 对照臂便于 A/B 复测；子任务仍注入。ACTIVE GOAL 未采样：harness 无 goal 态。
         ...(args.runtime ? [WORK_RULES] : []),
@@ -633,14 +638,14 @@ const program = Effect.gen(function* () {
           ? [error]
           : evaluate(scenario, {
               calls: virtual.calls,
-              text: scenario.shell ? finalText : text,
+              text: scenario.shell || scenario.soul ? finalText : text,
               files: virtual.files,
               verified: virtual.state.verified,
               complete,
             }),
         calls: virtual.calls,
         text,
-        ...(scenario.shell ? { finalText, artifact } : {}),
+        ...(scenario.shell || scenario.soul ? { finalText, artifact } : {}),
         files: virtual.files,
         verified: virtual.state.verified,
         complete,
@@ -652,7 +657,7 @@ const program = Effect.gen(function* () {
         limits,
         requestedRuntime: args.native ? "native-opt-in" : "sdk-default",
         runtimeSample: args.runtime ? "work-rules" : "none",
-        promptHash: createHash("sha256").update(prompt).digest("hex"),
+        promptHash: createHash("sha256").update([prompt, ...voice].join("\n")).digest("hex"),
         suiteHash,
         stimulusHash,
       }
