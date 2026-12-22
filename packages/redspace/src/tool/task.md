@@ -1,6 +1,7 @@
-Delegate a broad investigation or a well-scoped implementation to an available agent. Use file/search tools directly for a focused known-file or symbol lookup; do not delegate when no agent fits.
+Handle focused lookups directly. Use a suitable agent for broad research.
 
-- Set `subagent_type` to an available agent type. For new tasks with listed tiers, the role and `model_tier` are independent. The role describes the work; the tier reflects the reasoning it needs.
+- Prefer direct implementation when you have the context or the user's intent is hard to convey. Delegate self-contained changes only if the benefits outweigh briefing, review and integration costs.
+- Pick an available `subagent_type` by role. For new tasks with listed tiers, pick `model_tier` by reasoning needs.
 - Give the goal, scope, constraints and relevant file ranges. For a short lookup start with `FIND quick`. Ask for findings and source locations. For implementation include acceptance checks and request actual changes, validation and risks.
 - Write `prompt` as the assignment itself: “Trace sign-in and return the entry point and callers.” Omit role labels such as “read-only” and restrictions already enforced by `subagent_type`.
 - Set `task_id` only to resume a supported subagent session; its prior context is preserved. `explore` does not accept `task_id` resumes.
