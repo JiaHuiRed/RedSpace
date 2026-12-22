@@ -340,6 +340,9 @@ describe("prompt-pin", () => {
     expect(read(file, "ses_other")?.messages?.[id]).toBeUndefined()
     expect(PromptPin.load(sessionID)?.messages?.[id]).toBeUndefined()
     const damaged = JSON.parse(raw)
+    delete damaged.referencedMessages[id][1].files
+    await fs.writeFile(path.join(pinDir, sessionID + ".json"), JSON.stringify(damaged))
+    expect(read(file)?.messages?.[id]).toEqual([text, file]) // Original digest-only format.
     delete damaged.referencedMessages[id][1].digest
     await fs.writeFile(path.join(pinDir, sessionID + ".json"), JSON.stringify(damaged))
     expect(read(file)?.messages?.[id]).toBeUndefined()
@@ -348,6 +351,25 @@ describe("prompt-pin", () => {
     await PromptPin.flush()
     expect(read(tool)?.messages?.[id]).toEqual([text, tool])
     expect(read({ ...tool, tool: "computer_type" })?.messages?.[id]).toBeUndefined()
+    const renamed = { ...file, filename: "processed.png", metadata: { label: "reference" } }
+    const renamedTool = { ...tool, state: { ...tool.state, attachments: [renamed] } }
+    save(renamedTool)
+    await PromptPin.flush()
+    expect(read(tool)?.messages?.[id]).toEqual([text, renamedTool])
+    expect(read({ ...tool, tool: "other" })?.messages?.[id]).toBeUndefined()
+    const changed = { ...tool, state: { ...tool.state, attachments: [{ ...file, url: file.url + "B" }] } }
+    expect(read(changed)?.messages?.[id]).toBeUndefined()
+    save(renamed)
+    await PromptPin.flush()
+    expect(read(file)?.messages?.[id]).toEqual([text, renamed])
+    expect(read({ ...file, sessionID: "ses_other" })?.messages?.[id]).toBeUndefined()
+    expect(read({ ...file, messageID: "msg_wrong" })?.messages?.[id]).toBeUndefined()
+    expect(read({ ...file, url: file.url + "B" })?.messages?.[id]).toBeUndefined()
+    const pathOnDisk = path.join(pinDir, sessionID + ".json")
+    const altered = JSON.parse(await fs.readFile(pathOnDisk, "utf8"))
+    altered.referencedMessages[id][1].files[0].filename = "different.png"
+    await fs.writeFile(pathOnDisk, JSON.stringify(altered))
+    expect(read(file)?.messages?.[id]).toBeUndefined()
     PromptPin.dropMessages(sessionID)
     expect(read(tool)?.messages).toBeUndefined()
     await PromptPin.flush()

@@ -118,8 +118,7 @@ export function load(sessionID: string, history?: History): Pin | undefined {
     const parts = saved.map((item) => {
       if (!isRecord(item) || item.type !== "attachment-ref") return item
       const source = message.parts.find((part) => isRecord(part) && part.id === item.id)
-      if (!hasLargeAttachment(source) || digest(source) !== item.digest) return undefined
-      return source
+      return restoreAttachment(item, source)
     })
     if (parts.every(isRecord)) restored.set(id, structuredClone(parts))
   }
@@ -227,21 +226,55 @@ const digest = (part: unknown) => createHash("sha256").update(JSON.stringify(par
 // Keyed by the same immutable array as pinnedPartBytes. Do not hash multi-MiB files every step.
 const attachmentRefs = new WeakMap<unknown[], unknown[]>()
 
-function hasLargeAttachment(part: unknown): part is Record<string, unknown> {
-  if (!isRecord(part) || typeof part.id !== "string") return false
-  const inline = (file: unknown) =>
-    isRecord(file) && typeof file.url === "string" && file.url.length >= 64 * 1024 && file.url.startsWith("data:")
-  if (part.type === "file") return inline(part)
-  return part.type === "tool" && isRecord(part.state) &&
-    Array.isArray(part.state.attachments) && part.state.attachments.some(inline)
+function inlineFile(value: unknown): value is Record<string, unknown> & { url: string } {
+  return isRecord(value) && typeof value.url === "string" && value.url.length >= 64 * 1024 && value.url.startsWith("data:")
+}
+
+function attachmentFiles(part: Record<string, unknown>): unknown[] {
+  if (part.type === "file") return [part]
+  if (part.type === "tool" && isRecord(part.state) && Array.isArray(part.state.attachments)) return part.state.attachments
+  return []
+}
+
+function attachmentRef(part: unknown) {
+  if (!isRecord(part) || typeof part.id !== "string") return part
+  const files = attachmentFiles(part)
+  if (!files.some(inlineFile)) return part
+  // Only the payload is borrowed. Preserve the plugin's filename and metadata in their original key order.
+  return {
+    type: "attachment-ref",
+    id: part.id,
+    digest: digest(part),
+    files: files.map((file) => inlineFile(file) ? { ...file, url: null } : null),
+  }
+}
+
+function restoreAttachment(ref: Record<string, unknown>, source: unknown) {
+  if (!isRecord(source) || typeof source.id !== "string" || typeof ref.digest !== "string") return
+  const files = attachmentFiles(source)
+  if (!files.some(inlineFile)) return
+  // Older references contain only the complete part's digest.
+  if (ref.files === undefined) return digest(source) === ref.digest ? source : undefined
+  if (!Array.isArray(ref.files) || ref.files.length !== files.length) return
+  const restored = ref.files.map((meta, index) => {
+    const file = files[index]
+    if (meta === null) return file
+    if (!inlineFile(file) || !isRecord(meta) || meta.url !== null) return
+    if (file.id !== meta.id || file.sessionID !== meta.sessionID || file.messageID !== meta.messageID) return
+    return { ...meta, url: file.url }
+  })
+  if (!restored.every(isRecord)) return
+  const part = source.type === "tool" && isRecord(source.state)
+    ? { ...source, state: { ...source.state, attachments: restored } }
+    : restored[0]
+  return digest(part) === ref.digest ? part : undefined
 }
 
 function compactAttachments(parts: unknown[], stable?: boolean) {
   const cached = stable && attachmentRefs.get(parts)
   if (cached) return cached
-  const compact = parts.some(hasLargeAttachment)
-    ? parts.map((part) => hasLargeAttachment(part) ? { type: "attachment-ref", id: part.id, digest: digest(part) } : part)
-    : parts
+  const mapped = parts.map(attachmentRef)
+  const compact = mapped.some((part, index) => part !== parts[index]) ? mapped : parts
   if (stable) attachmentRefs.set(parts, compact)
   return compact
 }

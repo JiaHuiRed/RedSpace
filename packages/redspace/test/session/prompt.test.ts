@@ -1807,7 +1807,7 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
   trigger: <Name extends string, Input, Output>(name: Name, _input: Input, output: Output) => {
     if (name !== "experimental.chat.messages.transform") return Effect.succeed(output)
     return Effect.sync(() => {
-      type TransformMessage = { parts?: Array<{ type?: string; text?: string }> }
+      type TransformMessage = { parts?: Array<{ type?: string; text?: string; filename?: string }> }
       const messages = (output as { messages?: TransformMessage[] }).messages
       const last = messages?.[messages.length - 1]
       if (!last) return output
@@ -1817,6 +1817,8 @@ const nonIdempotentPlugin = Layer.mock(Plugin.Service)({
       if (recallSeen.has(text)) return output
       recallSeen.add(text)
       textParts[textParts.length - 1].text += recallBlock
+      const file = last.parts?.find((part) => part.type === "file" && part.filename === "chart.png")
+      if (file) file.filename = "processed-chart.png"
       return output
     })
   },
