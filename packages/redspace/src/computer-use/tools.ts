@@ -29,8 +29,7 @@ const guidance = {
   agent: "Unavailable for this agent. Use Plan, RedMind or Auto in a main Code session.",
   model: "Unavailable for this model. Choose a model with image input and tool calling.",
   denied: "Window observation is disabled by tool permissions for this request.",
-  busy: "Unavailable here. Window access is exclusive to the granting session.",
-  off: "Not authorized. No external harness needed. In Code: monitor by composer (电脑操作) → app → window → 授权此窗口. Tools appear next request.",
+  off: "Not authorized here. Window access is exclusive to one session. No external harness needed. In Code: monitor by composer (电脑操作) → app → window → 授权此窗口. Tools appear next request.",
   setup: "Not authorized. The user must finish choosing a window and confirm in the open Computer use dialog.",
   paused: "Paused. Only the user can resume from the monitor by the composer (恢复操作). Observe again after resuming.",
   changed: "Access changed. No usable observation tool in this request. Wait for the next request.",
@@ -50,8 +49,10 @@ export function computerGuidance(input: {
   if (input.chat) return guidance.chat
   if (!desktop)
     return supportsComputerUse(process.platform, process.arch, release()) ? guidance.disconnected : guidance.unsupported
-  const state = desktop.availability(input.sessionID)
-  if (state === "setup" || state === "paused" || state === "busy") return guidance[state]
+  // Other sessions acquiring or releasing a window do not change this session's permissions.
+  const availability = desktop.availability(input.sessionID)
+  const state = availability === "busy" ? "off" : availability
+  if (state === "setup" || state === "paused") return guidance[state]
   const access = state === "off" ? "Not authorized. " : "Window authorized. "
   if (!computerMode(input.agent)) return access + guidance.agent
   if (!input.modelReady) return access + guidance.model

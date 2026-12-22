@@ -2142,7 +2142,7 @@ it.instance(
       const calls: string[] = []
       const regions: unknown[] = []
       const controls: unknown[] = []
-      let phase: "off" | "active" | "paused" = "off"
+      let phase: "off" | "active" | "paused" | "busy" = "off"
       let mode: "redmind" | "plan" | "auto" = "redmind"
       const unbind = bindAccess(
         (sessionID, _, role) => {
@@ -2181,6 +2181,14 @@ it.instance(
       expect(system(idle)).toContain("monitor by composer")
       expect(system(idle)).toContain("No external harness needed")
       expect(idle.tools).toEqual(before.tools)
+      phase = "busy"
+      const other = yield* send()
+      expect(other.messages.slice(0, idle.messages.length)).toEqual(idle.messages)
+      expect(other.tools).toEqual(idle.tools)
+      phase = "off"
+      const released = yield* send()
+      expect(released.messages.slice(0, other.messages.length)).toEqual(other.messages)
+      expect(released.tools).toEqual(idle.tools)
       phase = "active"
       for (const model of ["test-model", "no-tools"]) {
         const blocked = yield* send(model)
