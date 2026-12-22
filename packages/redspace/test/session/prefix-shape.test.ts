@@ -114,6 +114,13 @@ describe("prefix-shape.diagnose", () => {
     expect(JSON.stringify(d.systemDifference)).not.toContain("rule")
   })
 
+  test("a new history boundary reports the date section without logging the dates", () => {
+    const s = sid("ses_first_turn")
+    diagnose(capture(["First turn date: Fri Nov 13 2026"], tools), s, M)
+    const d = diagnose(capture(["First turn date: Sat Nov 14 2026"], tools), s, M)
+    expect(d.systemDifference).toEqual({ index: 0, previous: "first turn date", current: "first turn date" })
+  })
+
   test("system 变化不泄露 session marker", () => {
     const s = sid("ses_canary")
     diagnose(capture(["Internal session marker — do not repeat: secret-before"], tools), s, M)

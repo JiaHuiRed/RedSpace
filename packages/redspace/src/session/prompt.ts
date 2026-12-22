@@ -2470,12 +2470,11 @@ export const layer = Layer.effect(
             ...(skills ? [skills] : []),
             ...(mainCode ? sessionPrompts : []),
           ]
-          // 260718 Red today's date lives here, not in the cached <env> block above - this
-          // section runs fresh every turn (unlike env/instructions/skills, which are cached per
-          // session), so only this small tail invalidates the provider's prefix cache once a day
-          // instead of everything from <env> onward.
-          // injection-registry: date-per-turn
-          system.push(`Today's date: ${new Date().toDateString()}`)
+          // system 仍在全部历史之前。日期基准随可见历史确定，跨天变化由 MessageV2 在新轮前报告。
+          const firstTurn = modelHistory.find((m) => m.info.role === "user" && m.parts.length > 0)
+          const start = firstTurn?.info.time.created ?? stepSettings.user.time.created
+          // injection-registry: history-start-date
+          system.push(`First turn date: ${new Date(start).toDateString()}`)
           // 260728 Red expanded rule 3 with concrete forbidden phrases (Chinese+English).
           // User caught another agent telling him "go rest" after hours of no progress — that phrasing
           // is a form of "put it aside" and is explicitly banned at the model level.
@@ -2713,7 +2712,11 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const personalContext = claimed
             ? Companion.bounded(Commitment.prompt(followUp) + (recall ? "\n" + recall : ""), MAX_PERSONAL_CONTEXT_BYTES)
             : recall
+          // 同一任务跨过午夜还没有新 user 轮时，仅在已稳定的历史之后补当前日期。
+          const today = new Date().toDateString()
+          const overnight = new Date(stepSettings.user.time.created).toDateString() !== today
           const requestTail: ModelMessage[] = [
+            ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
             ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),

@@ -49,7 +49,7 @@ function sectionLabel(text: string, index: number) {
   if (first.startsWith("Instructions from:") || first.startsWith("Engineering memory from:")) return first
   if (first.startsWith("You are powered by the model")) return "environment"
   if (first.startsWith("Skills provide specialized instructions")) return "skills"
-  if (first.startsWith("Today's date:")) return "today's date"
+  if (first.startsWith("First turn date:")) return "first turn date"
   if (first.startsWith("Internal session marker")) return "internal session marker"
   if (first.startsWith("DCP metadata tags")) return "DCP metadata"
   if (first.startsWith("▸ ")) return first.slice(2).split(":", 1)[0] ?? `system section ${index + 1}`

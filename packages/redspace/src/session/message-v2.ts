@@ -994,12 +994,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   //   不在轮中主动打缓存：一张图重读走缓存价，为驱逐提前 bust 一次是全量 miss，得不偿失。
   const evictedMedia =
     options?.evictedMedia ?? markEvictedMedia(options?.evictionInput ?? input, options?.keepRecentMedia)
-  // 261114 Red 跨天日期变更带内注入（决策 B）：system 尾部每轮只报「今天」（prompt.ts
-  //   date-per-turn），跨零点/隔天续跑的会话里，模型对「前几轮发生在昨天」没有任何带内
-  //   信号——部件时间戳不进上下文。相邻两轮 user 消息的本地日期不同时，在后一轮前插
-  //   一条合成 user 通知。纯派生自 time.created：不落库、字节确定，边界只在跨天那轮
-  //   出现一次、之后逐字节稳定（缓存只在该轮失效一次）；未跨天零字节。格式与
-  //   system 尾部的 toDateString() 同源，与下方 model changed 通知同一先例。
+  // system 标注历史首轮日期。后续日期变更随新一轮追加，重放只依赖 time.created。
   //   决策与模型可见四问：docs/notes/implemented/feature/2026-11-14-continue-eligibility-and-date-change-notice.md
   let previousUserDate: string | undefined
   for (const msg of input) {
@@ -1013,6 +1008,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
 
     if (msg.info.role === "user") {
       const userDate = new Date(msg.info.time.created).toDateString()
+      previousUserDate ??= userDate
       const userMessage: UIMessage = {
         id: msg.info.id,
         role: "user",
@@ -1068,7 +1064,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
       }
       if (userMessage.parts.length > 0) {
         // 跨天边界在前：先时间线、后身份，两个合成通知都只在实际出站的 user 轮前出现。
-        if (previousUserDate && previousUserDate !== userDate) {
+        if (previousUserDate !== userDate) {
           result.push({
             id: MessageID.ascending(),
             role: "user",
@@ -1103,10 +1099,9 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           })
         }
         result.push(userMessage)
+        // 过滤掉的空轮没有把新日期发给模型，不能提前消耗下一条跨天通知。
+        previousUserDate = userDate
       }
-      // 全空 user 轮（附件全被忽略等）不占模型上下文，但它确实发生过：
-      // 下一轮的跨天判定仍以它的本地日期为基准。
-      previousUserDate = userDate
     }
 
     if (msg.info.role === "assistant") {

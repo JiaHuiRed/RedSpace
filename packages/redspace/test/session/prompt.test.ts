@@ -2,7 +2,7 @@ import { bindAccess } from "@/computer-use/tools"
 import { DOCUMENT_REFERENCE_MIME } from "@redcode-ai/core/util/document-reference"
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
-import { expect } from "bun:test"
+import { expect, setSystemTime } from "bun:test"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
 import * as TestConsole from "effect/testing/TestConsole"
@@ -1381,7 +1381,7 @@ it.live("companion Chat recalls history, selectively saves a memory, and keeps C
           "Commit attribution: Coder.",
           "Code identity sentinel",
           CONVERSATION,
-          "Today's date: ",
+          "First turn date: ",
         )
         expect(wire).toContain("ENGINEERING_PLUGIN_SENTINEL")
         expect(wire).toContain("ENGINEERING_RECALL_SENTINEL")
@@ -1941,6 +1941,83 @@ type WireBody = {
   tools?: Array<{ function?: { name?: string; description?: string } }>
 }
 const wireBody = (hit: { body: Record<string, unknown> }) => hit.body as unknown as WireBody
+
+it.instance("deepseek-flash keeps the full prefix across midnight, warm and after 71 hours on disk", () =>
+  Effect.gen(function* () {
+    const id = "deepseek-flash"
+    const { dir, llm } = yield* useServerConfig((url) => ({
+      provider: {
+        deepseek: {
+          npm: "@ai-sdk/openai-compatible",
+          options: { baseURL: url, apiKey: "test-key" },
+          models: { [id]: { ...cfg.provider.test.models["test-model"], id, reasoning: true } },
+        },
+      },
+    }))
+    const memory = path.join(dir, ".redcode", "MEMORY.md")
+    yield* writeText(memory, "ORIGINAL_MEMORY")
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Date boundary", mode: "code" })
+    yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
+    const send = Effect.fnUntraced(function* (when: Date, text: string) {
+      setSystemTime(when)
+      yield* llm.text("Done")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: { providerID: ProviderID.make("deepseek"), modelID: ModelID.make(id) },
+        parts: [{ type: "text", text }],
+      })
+      yield* Effect.promise(() => PromptPin.flush())
+      return wireBody((yield* llm.hits).at(-1)!)
+    })
+    const first = yield* send(new Date(2026, 10, 13, 12), "Start")
+    yield* writeText(memory, "UPDATED_MEMORY")
+    const warm = yield* send(new Date(2026, 10, 14, 12), "Continue")
+    dropSession(chat.id)
+    const cold = yield* send(new Date(2026, 10, 17, 11), "Continue after the weekend")
+    for (const [before, after, day] of [
+      [first, warm, "Sat Nov 14 2026"],
+      [warm, cold, "Tue Nov 17 2026"],
+    ] as const) {
+      const prefix = after.messages.slice(0, before.messages.length)
+      expect(JSON.stringify(prefix) === JSON.stringify(before.messages)).toBe(true)
+      expect(JSON.stringify(after.tools) === JSON.stringify(before.tools)).toBe(true)
+      expect(JSON.stringify(prefix)).toContain("ORIGINAL_MEMORY")
+      const tail = JSON.stringify(after.messages.slice(before.messages.length))
+      expect(tail.match(/\[date changed:/g)).toHaveLength(1)
+      expect(tail).toContain(`it is now ${day}]`)
+      expect(tail).not.toContain("Today's date:")
+    }
+    const expired = yield* send(new Date(2026, 10, 20, 12), "Continue after expiry")
+    expect(JSON.stringify(expired.messages)).toContain("UPDATED_MEMORY")
+  }),
+)
+
+it.instance("a turn continuing past midnight receives the current date after its history", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const chat = yield* (yield* Session.Service).create({ title: "Overnight task" })
+    yield* Effect.addFinalizer(() => Effect.sync(() => setSystemTime()))
+    setSystemTime(new Date(2026, 10, 13, 23))
+    yield* prompt.prompt({
+      sessionID: chat.id,
+      agent: "build",
+      model: ref,
+      noReply: true,
+      parts: [{ type: "text", text: "Overnight work" }],
+    })
+    setSystemTime(new Date(2026, 10, 14, 1))
+    yield* llm.text("Done")
+    yield* prompt.loop({ sessionID: chat.id })
+    const { messages } = wireBody((yield* llm.hits).at(-1)!)
+    expect(JSON.stringify(messages[0])).toContain("Fri Nov 13 2026")
+    expect(JSON.stringify(messages.at(-1))).toContain("Today's date: Sat Nov 14 2026")
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
 

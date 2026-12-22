@@ -474,7 +474,7 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
-  test("fully filtered user turn still advances the date baseline", async () => {
+  test("a fully filtered user turn cannot swallow the next visible date change", async () => {
     const firstUser = "m-baseline-user"
     const ghostUser = "m-ghost-user"
     const secondUser = "m-after-ghost-user"
@@ -484,7 +484,7 @@ describe("session.message-v2.toModelMessage", () => {
         parts: [{ ...basePart(firstUser, "p1"), type: "text", text: "friday task" }] as MessageV2.Part[],
       },
       {
-        // 空文本 user 轮：不占模型上下文，但跨天判定仍以它的日期为基准
+        // 空文本没有发给模型，日期变更仍应落在下一条可见消息之前。
         info: { ...userInfo(ghostUser), model: { providerID, modelID: ModelID.make("test-model") }, time: { created: localDate(2026, 11, 14) } },
         parts: [{ ...basePart(ghostUser, "p2"), type: "text", text: "" }] as MessageV2.Part[],
       },
@@ -496,6 +496,12 @@ describe("session.message-v2.toModelMessage", () => {
 
     expect(await MessageV2.toModelMessages(input, model)).toStrictEqual([
       { role: "user", content: [{ type: "text", text: "friday task" }] },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "[date changed: the previous turn happened on Fri Nov 13 2026; it is now Sat Nov 14 2026]" },
+        ],
+      },
       { role: "user", content: [{ type: "text", text: "saturday task" }] },
     ])
   })

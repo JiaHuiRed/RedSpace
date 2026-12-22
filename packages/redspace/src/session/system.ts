@@ -153,12 +153,8 @@ export const layer = Layer.effect(
             `  Workspace root folder: ${ctx.worktree}`,
             `  Is directory a git repo: ${ctx.project.vcs === "git" ? "yes" : "no"}`,
             `  Platform: ${process.platform}`,
-            // 260718 Red today's date deliberately NOT here - this whole block is cached per
-            // session (see prompt.ts _caches.system) and sits ahead of AGENTS.md/MEMORY.md/skills
-            // in the final prompt string. A date here would flip once every 24h and, since providers
-            // prefix-match for prompt caching, invalidate every stable byte that follows it too.
-            // Today's date is appended fresh every turn near the end of the prompt instead
-            // (session/prompt.ts, next to the canary marker) so only that small tail busts daily.
+            // Keep the wall clock out of the cached environment. Prompt assembly dates the
+            // first turn and reports subsequent changes alongside the affected messages.
             `</env>`,
             // 260924 Red Soul owns address style; runtime supplies only the capped preference fact.
             // See docs/notes/implemented/architecture/2026-09-24-prompt-instruction-ownership.md.
