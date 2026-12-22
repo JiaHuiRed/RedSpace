@@ -70,9 +70,10 @@ export function sessionEvictor(opts: {
   }
 }
 
-// 三处共用的阈值。1 小时的依据：对 prompt-caches 而言，此时 provider 侧的前缀缓存
-// （分钟量级）早已过期，重建不多花钱；32 的依据：回收活跃会话是有代价的（丢
-// msgPin/modelMsgs 等于让 DCP 攒下的改写一次性生效、整条前缀重写），单人使用下
-// 一小时内触碰超过 32 个会话不现实。
+// 三处共用的阈值。1 小时的依据：只按内存占用回收即可——prompt-caches 的磁盘 pin 已与回收
+// 解耦（见 prompt-pin.ts 的 PIN_TTL_MS），冷恢复仍从盘上复用旧 system/历史，不再假设
+// provider 前缀缓存是分钟量级（DeepSeek 官方称数小时到几天，本机实测空档 74 分钟仍命中）；
+// 32 的依据：回收活跃会话是有代价的（丢 msgPin/modelMsgs 等于让 DCP 攒下的改写一次性
+// 生效、整条前缀重写），单人使用下一小时内触碰超过 32 个会话不现实。
 export const SESSION_TTL_MS = 60 * 60 * 1000
 export const MAX_SESSIONS = 32

@@ -114,6 +114,13 @@ export function settlePromptCaches(sessionID: string, reason: string) {
   // 磁盘快照若留着，冷恢复会把它钉回去——压缩白做且可能撑爆上下文预算。
   // system/tools/mcpGuide 与消息历史无关，不参与结算（见 prompt-pin.ts）。
   PromptPin.dropMessages(sessionID)
+  const dropped = dropMessageCaches(sessionID)
+  if (dropped > 0) log.info("settled", { sessionID, reason, droppedEntries: dropped })
+  return dropped
+}
+
+/** 只摘内存里的两个消息缓存。261222 从 settlePromptCaches 抽出：evict 要留盘上消息快照。 */
+function dropMessageCaches(sessionID: string) {
   let dropped = 0
   const msgPin = PromptCaches.msgPin.get(sessionID)
   if (msgPin) {
@@ -125,7 +132,6 @@ export function settlePromptCaches(sessionID: string, reason: string) {
     dropped += Array.from(modelMsgs.values()).reduce((total, cache) => total + cache.messages.length, 0)
     PromptCaches.modelMsgs.delete(sessionID)
   }
-  if (dropped > 0) log.info("settled", { sessionID, reason, droppedEntries: dropped })
   return dropped
 }
 
@@ -147,10 +153,11 @@ const evictor = sessionEvictor({
 
 /** 把一个会话从全部缓存里彻底摘掉。settle 只管 msgPin/modelMsgs，这里连 system/tools/request 一起。 */
 export function dropSession(sessionID: string) {
-  // 261029 Red 磁盘 pin 与 system/tools 同生命周期，会话回收时一并清掉
-  PromptPin.drop(sessionID)
+  // 261222 Red 只清内存：磁盘 pin 留给空档后的冷恢复复用旧 system/历史（生命周期见 prompt-pin.ts 的 PIN_TTL_MS），
+  // 显式删除会话走 Session.remove 的 PromptPin.drop。此前一并删除导致空闲 >1h 后 system 重读最新 MEMORY.md，
+  // 前缀从头改写，供应商缓存再新也救不回来。也不能调 settlePromptCaches：它会 dropMessages 把历史快照删掉。
   const dropped =
-    settlePromptCaches(sessionID, "evict") +
+    dropMessageCaches(sessionID) +
     (PromptCaches.system.delete(sessionID) ? 1 : 0) +
     (PromptCaches.tools.delete(sessionID) ? 1 : 0) +
     (PromptCaches.request.delete(sessionID) ? 1 : 0) +

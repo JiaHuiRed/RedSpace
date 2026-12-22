@@ -42,6 +42,16 @@
 
 `prompt-pin-restart.test.ts` 通过两个真实后端进程共用隔离数据库，验证修改 `MEMORY.md`、历史正文超过 512 KiB 后，重启续聊的既有出站消息逐字相同，工具定义与模型相同。新会话读取新版记忆。
 
+## 2026-12-22 空档 1h 的盘上 pin 生命周期
+
+`ses_ffe5d64cda929ffeYF0Ze1x3w1ROzY` 空档 108 分钟（09:00 → 10:48）后首个请求 `cacheRead=0`、152,008 token 全量重建。不是供应商缓存过期：请求的 system 段从 43,669B（sha `617c1415`）变成 44,224B（sha `dd04fb0a`）。会话运行期间（08:54）项目 `MEMORY.md` 被改过；此前 08:54–09:00 的请求都由内存 system 缓存钉在旧版上，而 10:17 另一会话 touch 时把已冷 1h17m 的该会话从缓存回收——`dropSession` 顺带 `PromptPin.drop` 删了盘上快照，10:48 冷组装只能读最新 `MEMORY.md`，前缀从 system 起整段改写。之后 10:48:23 的请求立刻命中 151,808，说明网关转发与缓存写入正常。本机库里更早的样本：同 system（`6d32f9637483`）空档 74 分钟仍有 99,968 token 命中。DeepSeek 官方文档写硬盘缓存「不再使用后自动清理，通常数小时到几天」，没有 72h 承诺。
+
+决策：
+
+- `dropSession` 只清内存（`dropMessageCaches` + system/tools/request/souls），不再调 `PromptPin.drop`，也不调会落盘删消息快照的 `settlePromptCaches`。compaction 结算仍走 `settlePromptCaches` → `PromptPin.dropMessages`，压缩改写不会回钉。
+- 盘上 pin 只在 `Session.remove`（`PromptPin.drop`）或 `load` 时超过 `PIN_TTL_MS`（72h，按 `savedAt` 最后活跃时刻）时失效。超期后供应商缓存大概率也已清，冷组装改读最新指令。
+- `session-evictor` 的 1h 内存 TTL 不变；它不再被当作「供应商前缀缓存也已过期」的依据。
+
 ## 验证
 
 - `prompt-pin.test.ts` 验证消息快照往返、历史改写优先级、超限跳过、旧格式兼容，以及 `dropMessages` 保留系统段和工具定义。

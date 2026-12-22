@@ -3,6 +3,7 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { asSchema, jsonSchema, type JSONSchema7 } from "ai"
+import { dropSession } from "../../src/session/prompt-caches"
 import { PromptPin } from "../../src/session/prompt-pin"
 
 // 261029 Red prompt-pin：会话级 prompt 钉住的磁盘延伸（重启续接防 MCP 升级打穿前缀缓存）。
@@ -88,6 +89,47 @@ describe("prompt-pin", () => {
     expect(PromptPin.load("ses_a")).toBeUndefined()
   })
 
+  // 261222 Red 内存回收（1h TTL）不再删盘上 pin：空闲 1h+ 后回来还要靠旧 system/消息快照停住前缀。
+  // 实测 ses_ffe5d64cda929：空档 108 分钟后 system 重读中途改过的 MEMORY.md（+555B）→ 152k 全 miss。
+  test("dropSession（缓存回收）不删盘上 pin，system 与消息快照原样保留", async () => {
+    const system = { scope: "test", env: ["environment"], instructions: ["instructions"] }
+    PromptPin.save({
+      sessionID: "ses_evict",
+      tools: defs(),
+      mcpGuide: "guide",
+      system,
+      messages: new Map([["msg_a", [{ type: "text", text: "hello" }]]]),
+      nativeRevision: "rev-1",
+    })
+    await PromptPin.flush()
+    dropSession("ses_evict")
+    await PromptPin.flush()
+    const pin = PromptPin.load("ses_evict")
+    expect(pin).toBeDefined()
+    expect(pin!.system).toEqual(system)
+    expect(pin!.messages).toEqual({ msg_a: [{ type: "text", text: "hello" }] })
+    expect(pin!.nativeRevision).toBe("rev-1")
+  })
+
+  // 261222 Red 盘上 pin 72h 过期：供应商硬盘缓存通常数小时到几天即清，不再沿用旧系统段。
+  test("超过 PIN_TTL_MS 的 pin 弃用，未过期的仍恢复", async () => {
+    await fs.mkdir(pinDir, { recursive: true })
+    const base = { version: 3, tools: Object.fromEntries(defs()) }
+    const HOUR = 60 * 60 * 1000
+    await fs.writeFile(
+      path.join(pinDir, "ses_old.json"),
+      JSON.stringify({ ...base, sessionID: "ses_old", savedAt: Date.now() - 73 * HOUR }),
+      "utf-8",
+    )
+    await fs.writeFile(
+      path.join(pinDir, "ses_fresh.json"),
+      JSON.stringify({ ...base, sessionID: "ses_fresh", savedAt: Date.now() - 71 * HOUR }),
+      "utf-8",
+    )
+    expect(PromptPin.load("ses_old")).toBeUndefined()
+    expect(PromptPin.load("ses_fresh")).toBeDefined()
+  })
+
   test("无 pin 目录时 load 静默返回 undefined", () => {
     expect(PromptPin.load("ses_never")).toBeUndefined()
   })
@@ -121,7 +163,7 @@ describe("prompt-pin", () => {
       fs.writeFile(path.join(pinDir, name), JSON.stringify(content), "utf-8")
     // 261117 Red 版本号跟随 VERSION（当前 3）：这里要测的是结构校验，不是版本弃用，
     // 写死旧版本会让用例被版本号提前拦下、结构校验变成假绿。
-    const base = { version: 3, savedAt: 0 }
+    const base = { version: 3, savedAt: Date.now() }
     await write("ses_null.json", { ...base, sessionID: "ses_null", tools: null })
     await write("ses_arr.json", { ...base, sessionID: "ses_arr", tools: [] })
     await write("ses_nodsc.json", {
@@ -312,7 +354,7 @@ describe("prompt-pin", () => {
       fs.writeFile(path.join(pinDir, name), JSON.stringify(content), "utf-8")
     const base = {
       version: 3,
-      savedAt: 0,
+      savedAt: Date.now(),
       tools: Object.fromEntries(defs()),
     }
     await write("ses_mnull.json", { ...base, sessionID: "ses_mnull", messages: null })

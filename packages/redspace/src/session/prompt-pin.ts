@@ -15,7 +15,11 @@ import { ComputerPrivacy } from "./computer-privacy"
 // 工具定义与自述已随服务器升级（jcodemunch 当天更新，system 段 +51B / tools 段 +64B），
 // 供应商逐字节比对失败。本文件把 prompt-caches 的会话内钉住语义原样延伸到磁盘：
 //   - settle（压缩结算）不动它——system/tools 本就不参与结算，见 prompt-caches.ts 注释
-//   - 会话被 evictor 回收时经 dropSession 一并删除
+//   - 261222 Red 内存回收（evictor 的 1h TTL）不再连盘上 pin 一起删。空档 1h+ 后冷恢复仍要
+//     靠旧 system/消息快照保住前缀：本机实测空档 108 分钟重建 system（会话中途改过
+//     MEMORY.md，+555B）导致 152k token 全量 miss；而同一前缀空档 74 分钟仍有命中。
+//     DeepSeek 官方称硬盘缓存「数小时到几天」才清，所以盘上 pin 的寿命按 PIN_TTL_MS 算，
+//     只有显式删除会话（Session.remove 的 PromptPin.drop）或过期才失效。
 // history 投影漂移（msgPin/modelMsgs 侧）是独立问题，不在本文件范围。
 
 // 261029 Red v2：v1 落盘的 inputSchema 是 AI SDK Schema 对象序列化后的残缺对象
@@ -32,6 +36,10 @@ const VERSION = 3
 // 261122 Red 会话消息与系统快照分别限额。系统快照超限时由冷组装重建，截断会改变前缀。
 const MESSAGE_BYTES_MAX = 512 * 1024
 const SYSTEM_BYTES_MAX = 256 * 1024
+// 261222 Red 盘上 pin 的有效期。DeepSeek 硬盘缓存「不再使用后自动清理，通常数小时到几天」，
+// 本机实测同前缀空档 74 分钟仍命中 39%（99968 token）。72h 内空档回来还能复用它省一次全价重建；
+// 超期说明供应商缓存大概率也已清，改用最新指令重算，不再沿用旧系统段。
+const PIN_TTL_MS = 72 * 60 * 60 * 1000
 
 export type SystemPin = {
   scope: string
@@ -110,6 +118,8 @@ export function load(sessionID: string): Pin | undefined {
     }
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
+    // 261222 Red 放在结构校验之后：损坏/旧版本先走各自的弃用路径，不被过期掩盖成同一个结果。
+    if (!(Date.now() - parsed.savedAt <= PIN_TTL_MS)) return undefined
     return parsed
   } catch {
     // 损坏的 pin 直接弃用：下次冷组装会用新内容覆盖它
@@ -221,7 +231,7 @@ export function save(input: {
     .catch(() => {}) // 写失败不影响请求主路径：最坏下次重启没有 pin，多付一次全价重建（即部署前行为）
 }
 
-/** 会话被 evictor 回收时清理 pin。失败留孤儿文件无害：同 id 未来 save 会覆盖。 */
+/** 显式删除会话时清理 pin（Session.remove）。内存回收不删：空档后冷恢复还要靠它保前缀。失败留孤儿文件无害：同 id 未来 save 会覆盖。 */
 export function drop(sessionID: string): void {
   writeChain = writeChain
     .then(() => fsp.rm(file(sessionID), { force: true }))
