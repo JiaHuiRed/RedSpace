@@ -44,6 +44,10 @@ export type SystemPin = {
   skills?: string
 }
 
+export type GoalNotice = { after: string; text: string }
+export const GOAL_NOTICES_MAX = 8
+export const GOAL_NOTICE_BYTES = 8192
+
 export interface Pin {
   version: number
   sessionID: string
@@ -54,6 +58,7 @@ export interface Pin {
   /** 已钉住消息的 parts 快照，按消息 ID 索引。冷恢复灌回 msgPin，避免重新 transform。 */
   messages?: Record<string, unknown[]>
   transformed?: string[]
+  goalNotices?: GoalNotice[]
   /** 快照对应的 native compaction 版本；不匹配时整份消息快照作废。 */
   nativeRevision?: string
   /** 已结算的图片驱逐 part key。冷恢复原样沿用，不再按当前历史尾部重数。 */
@@ -78,6 +83,7 @@ const settling = new Map<string, symbol>()
 function clearMessages(pin: Pin) {
   delete pin.messages
   delete pin.transformed
+  delete pin.goalNotices
   delete pin.nativeRevision
 }
 
@@ -127,6 +133,13 @@ function readPin(sessionID: string): Pin | undefined {
       }
     }
     if (!parsed.messages || !isStringArray(parsed.transformed)) delete parsed.transformed
+    if (parsed.goalNotices !== undefined && (
+      !Array.isArray(parsed.goalNotices) || parsed.goalNotices.length > GOAL_NOTICES_MAX ||
+      !parsed.goalNotices.every((item) =>
+        item && typeof item.after === "string" && item.after.length <= 128 &&
+        typeof item.text === "string" && Buffer.byteLength(item.text) <= GOAL_NOTICE_BYTES,
+      )
+    )) delete parsed.goalNotices
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
     if (!Number.isSafeInteger(parsed.savedAt)) return undefined
     const age = Date.now() - parsed.savedAt
@@ -214,6 +227,7 @@ export function save(input: {
   /** Opt in only for pinned snapshots that are replaced rather than mutated. */
   stableMessages?: boolean
   transformed?: ReadonlySet<string>
+  goalNotices?: GoalNotice[]
   nativeRevision?: string
   evicted?: readonly string[]
 }): void {
@@ -227,6 +241,7 @@ export function save(input: {
     ...(input.mcpGuide !== undefined ? { mcpGuide: input.mcpGuide } : {}),
     ...(input.system && isSystemPin(input.system) ? { system: input.system } : {}),
     ...(input.messages ? packMessages(input.messages, input.transformed, input.stableMessages) : {}),
+    ...(input.goalNotices?.length ? { goalNotices: input.goalNotices } : {}),
     ...(input.nativeRevision !== undefined ? { nativeRevision: input.nativeRevision } : {}),
     ...(input.evicted?.length ? { evicted: [...input.evicted] } : {}),
   }
@@ -259,7 +274,7 @@ export function dropMessages(sessionID: string): void {
   writeChain = writeChain
     .then(async () => {
       const pin = readPin(sessionID)
-      if (!pin?.messages) return
+      if (!pin?.messages && !pin?.goalNotices) return
       clearMessages(pin)
       pin.savedAt = Date.now()
       await AppFileSystem.writeFileAtomic(file(sessionID), JSON.stringify(pin), 0o600)

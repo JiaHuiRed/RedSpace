@@ -158,6 +158,15 @@ const _caches = PromptCaches
 const decodeMessageInfo = Schema.decodeUnknownExit(MessageV2.Info)
 const decodeMessagePart = Schema.decodeUnknownExit(MessageV2.Part)
 // 261123 Red GUI 侧车跑在 Node 下，Bun.hash/Bun.deepEquals 在主提示路径直接 ReferenceError（发消息即失败）。
+// injection-registry: active-goal
+function goalNotice(text: string, finish: boolean) {
+  const header = `▸ ACTIVE GOAL (pinned by the user${finish ? ", call goal_done when finished" : ""})\n<goal>`
+  const footer = `</goal>
+This replaces earlier goals. Keep working while authorized progress is possible. Report a blocker only when established and requiring user input, access, or an external change. Finish independent work and resume when the blocking condition changes.`
+  const budget = PromptPin.GOAL_NOTICE_BYTES - Buffer.byteLength(header + footer)
+  return header + Companion.bounded(text, budget, "… [goal truncated, check the original request]") + footer
+}
+
 const hashText = (value: string) => createHash("sha256").update(value).digest("hex")
 
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
@@ -2057,6 +2066,7 @@ export const layer = Layer.effect(
           sessionID,
           messages: new Map(Object.entries(diskMessages?.messages ?? {})),
           transformed: new Set(diskMessages?.transformed),
+          goalNotices: diskMessages?.goalNotices,
           nativeRevision,
           evicted: new Set(diskMessages?.evicted ?? []),
         }
@@ -2345,7 +2355,34 @@ export const layer = Layer.effect(
             // 驱逐集合按会话共享，所以同一会话的所有模型都需要重新序列化。
             _caches.modelMsgs.delete(sessionID)
           }
-          const evictionOptions = mediaOptions && { ...mediaOptions, evictedMedia: evicted }
+          const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
+          // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
+          const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
+          const activeGoal = yield* goal.get(sessionID)
+          // An update is anchored to the last visible source message, including mid-turn goal tools.
+          const prior = pinnedMessages.goalNotices ?? []
+          const notices = prior.filter((item) => modelHistory.some((m) => m.info.id === item.after))
+          const after = modelHistory.at(-1)?.info.id
+          const previous = notices.at(-1)
+          const finish = visible.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
+          const current = activeGoal?.status === "active"
+            ? goalNotice(activeGoal.text, !!finish)
+            : previous && "[Goal update] No active goal. Previous goal instructions no longer apply."
+          if (after && current && current !== previous?.text) {
+            if (previous?.after === after) notices.pop()
+            notices.push({ after, text: current })
+          }
+          const goalChanged = notices.length !== prior.length || notices.at(-1) !== prior.at(-1)
+          if (goalChanged) {
+            pinnedMessages.goalNotices = notices.slice(-PromptPin.GOAL_NOTICES_MAX)
+            _caches.modelMsgs.delete(sessionID)
+          }
+          const projection = {
+            evictedMedia: mediaOptions && evicted,
+            goalNotices: pinnedMessages.goalNotices?.length
+              ? new Map(pinnedMessages.goalNotices.map((item) => [item.after, item.text]))
+              : undefined,
+          }
           const [skills, env, instructions, mcpGuide, modelMsgs, soul, companion, companionAgents] = yield* Effect.all([
             pinnedSystem ? Effect.succeed(pinnedSystem.skills) : sys.skills(agent),
             pinnedSystem ? Effect.succeed(pinnedSystem.env) : sys.environment(model),
@@ -2362,7 +2399,7 @@ export const layer = Layer.effect(
               : coldPin
                 ? Effect.succeed(coldPin.mcpGuide)
                 : mcpGuideText(),
-            MessageV2.toModelMessagesEffect(modelHistory, model, evictionOptions),
+            MessageV2.toModelMessagesEffect(modelHistory, model, projection),
             sessionSoul(sessionID, soulID, souls, companions),
             cachedSystem && !refreshCompanion
               ? Effect.succeed(cachedSystem.companion)
@@ -2408,7 +2445,7 @@ export const layer = Layer.effect(
             cachedSystem.companionRevision = companionRevision
           }
           // 261122 Red 冷组装和消息更新只写一次，把同一轮的系统段、工具和历史一起替换。
-          if (!cachedSystem || newlyPinned > 0 || evictedChanged) {
+          if (!cachedSystem || newlyPinned > 0 || evictedChanged || goalChanged) {
             const tools = _caches.tools.get(sessionID)?.defs
             if (tools)
               PromptPin.save({
@@ -2419,6 +2456,7 @@ export const layer = Layer.effect(
                 messages: pinnedMessages.messages,
                 stableMessages: true,
                 transformed: pinnedMessages.transformed,
+                goalNotices: pinnedMessages.goalNotices,
                 nativeRevision,
                 evicted: [...pinnedMessages.evicted],
               })
@@ -2490,9 +2528,6 @@ export const layer = Layer.effect(
           // 尾段是同义重复；子任务走独立提示路线，保留这条护栏。
           // injection-registry: work-rules
           if (!personalChat && stepSettings.session.parentID) system.push(WORK_RULES)
-          const rules = Permission.merge(agent.permission, stepSettings.session.permission ?? [])
-          // 仅预判提示中会用到的工具，避免按插件工具总数再次扫描权限。
-          const visible = LLMRequestPrep.resolveTools(Struct.pick(sortedTools, GUIDANCE_TOOLS), rules, switches)
           if (!chatMode && (visible.code_context || visible.code_symbol || visible.code_refs)) {
             // injection-registry: rci-routing
             system.push(
@@ -2560,24 +2595,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 ? `▸ MEMORY: For durable decisions and user preferences, load the memory skill. Both indexes may be absent. Use ${path.join(projectRoot(ctx), profileDirectory(), "MEMORY.md")} for this project and ${path.join(Global.Path.config, "MEMORY.md")} for cross-project preferences.`
                 : `▸ MEMORY: Persistent project (\`.redcode/MEMORY.md\`) and global (\`~/.redcode/MEMORY.md\`) memory is available. Follow the injected memory policy when a durable lesson or decision needs recording.`,
             )
-          // 260801 Red active goal 注入：钉住目标时让模型持续推进，完成调 goal_done 收尾。
-          // 放 memory 条款后 canary 前——goal 状态变化只 bust 尾部缓存，不影响前缀大块。
-          // 260817 Red goal 语义三件套①+②（对齐 DSH goal guidance）：blocked 判定标准与
-          // 明文排除。V4 长程早停的对冲——难/不确定/还有活都不构成停下来报告阻塞的理由。
-          // 261112 Red 按提示词修订提案 §9.2：机械「连续 3 轮同条件」计数改为判断式——阻塞
-          // 以「已确立且需要用户输入/权限/外部变化」为准，不以轮数代替判断，也不把一次
-          // 临时失败当成永久阻塞。推进语义不变（authorized progress 内继续干、干完独立活）。
-          const activeGoal = yield* goal.get(sessionID)
-          if (activeGoal?.status === "active") {
-            // 工具名为 goal_done，执行时另外检查 goal 权限。ask 仍可走正常确认。
-            const finish = visible.goal_done && Permission.evaluate("goal", "*", rules).action !== "deny"
-            // injection-registry: active-goal
-            system.push(
-              `▸ ACTIVE GOAL (pinned by the user — keep working toward it${finish ? "; call goal_done when finished" : ""}):
- <goal>${activeGoal.text}</goal>
- Keep working toward the active goal while authorized progress is possible. Report a blocker when it is established and requires user input, access, or an external change. Finish independent work that remains possible; resume when the blocking condition changes.`,
-            )
-          }
           // 模型的读图能力和本轮可派发的任务是两件事。附件占位只记落盘路径，派发提示只在这里给。
           const supportsImage = model.capabilities.input.image
           const explore =
@@ -2780,7 +2797,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 : -1
             const unreported =
               usageMessageIndex >= 0
-                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, evictionOptions)
+                ? yield* MessageV2.toModelMessagesEffect(modelHistory.slice(usageMessageIndex + 1), model, projection)
                 : undefined
             const plannedTokens =
               lastRealTokens > 0 && unreported
@@ -2852,7 +2869,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               ? Effect.gen(function* () {
                   // 261130 Red 重试和本轮后续请求移除诱发复述的逐条编号，保留原文与压缩摘要。
                   omitHistoryReferences = true
-                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, evictionOptions)
+                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, projection)
                   const messages = [...MessageV2.sanitizeToolResultPairing(history).messages, ...requestTail]
                   recordContext(messages)
                   return messages

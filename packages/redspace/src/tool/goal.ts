@@ -16,7 +16,7 @@ export const GoalSetTool = Tool.define<typeof SetParams, SetMetadata, never>(
   Effect.gen(function* () {
     return {
       description:
-        "Pin the active session goal. Use this when the user types /goal <text> or asks to pin an objective — the goal is persisted and injected into the system prompt every turn until cleared or marked done. Sub-tasks become todos; check them off as you complete them.",
+        "Pin the active session goal. Use this when the user types /goal <text> or asks to pin an objective — the goal is saved and stays active until cleared or marked done. Sub-tasks become todos; check them off as you complete them.",
       parameters: SetParams,
       execute: (params: Schema.Schema.Type<typeof SetParams>, ctx: Tool.Context<SetMetadata>) =>
         Effect.gen(function* () {

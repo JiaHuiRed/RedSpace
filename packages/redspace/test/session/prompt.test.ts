@@ -2309,6 +2309,77 @@ for (const [route, thinking, expected] of [
   )
 }
 
+testEffect(makeHttp({ enableGoalTools: true })).instance("goal tools update history after their results without repeating on the next step", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const { prompt, sessions } = yield* boot()
+    const chat = yield* sessions.create({
+      title: "Goal tools", permission: [{ permission: "goal", pattern: "*", action: "allow" }],
+    })
+    yield* llm.tool("goal_set", { text: "Inspect dependencies" })
+    yield* llm.tool("todoread", {})
+    yield* llm.tool("goal_done", {})
+    yield* llm.text("Done")
+    yield* prompt.prompt({ sessionID: chat.id, agent: "build", model: ref, parts: [{ type: "text", text: "Run" }] })
+    const hits = (yield* llm.hits).map(wireBody)
+    expect(hits).toHaveLength(4)
+    for (const [i, hit] of hits.entries()) {
+      expect(hit.messages[0]).toEqual(hits[0].messages[0])
+      if (i) expect(hit.messages.slice(0, hits[i - 1].messages.length)).toEqual(hits[i - 1].messages)
+    }
+    expect(hits[1].messages.at(-2)?.role).toBe("tool")
+    expect(hits[1].messages.at(-1)?.content).toContain("<goal>Inspect dependencies</goal>")
+    expect(hits[2].messages.at(-1)?.role).toBe("tool")
+    expect(hits[3].messages.at(-1)?.content).toContain("No active goal")
+    yield* Effect.promise(() => PromptPin.flush())
+  }),
+)
+
+it.instance("goal changes append once, survive cold replay and stop after completion", () =>
+  Effect.gen(function* () {
+    const { llm } = yield* useServerConfig(providerCfg)
+    const { prompt, chat } = yield* boot()
+    const sessionID = chat.id
+    const goals = yield* Goal.Service
+    let previous: WireBody | undefined
+    const send = Effect.fnUntraced(function* (text: string) {
+      yield* llm.text("Done")
+      yield* prompt.prompt({ sessionID, agent: "build", model: ref, parts: [{ type: "text", text }] })
+      yield* Effect.promise(() => PromptPin.flush())
+      const body = wireBody((yield* llm.hits).at(-1)!)
+      if (previous) {
+        expect(body.messages.slice(0, previous.messages.length)).toEqual(previous.messages)
+        expect(body.tools).toEqual(previous.tools)
+      }
+      const added = body.messages.slice(previous?.messages.length ?? 0)
+      previous = body
+      return JSON.stringify(added)
+    })
+    expect(yield* send("Start")).not.toContain("ACTIVE GOAL")
+    yield* goals.set({ sessionID, text: "Check imports" })
+    expect(yield* send("Inspect")).toContain("<goal>Check imports</goal>")
+    yield* goals.addUsage({ sessionID, tokens: 42 })
+    dropSession(sessionID)
+    expect(yield* send("Continue")).not.toContain("ACTIVE GOAL")
+    yield* goals.set({ sessionID, text: "Check types" })
+    expect(yield* send("Switch")).toContain("<goal>Check types</goal>")
+    yield* goals.done(sessionID)
+    expect(yield* send("Review")).toContain("No active goal")
+    dropSession(sessionID)
+    expect(yield* send("Finish")).not.toContain("No active goal")
+    yield* goals.set({ sessionID, text: "New objective" })
+    expect(yield* send("New task")).toContain("<goal>New objective</goal>")
+    yield* goals.clear(sessionID)
+    expect(yield* send("Cancel")).toContain("No active goal")
+    yield* goals.set({ sessionID, text: "长".repeat(5000) })
+    expect(yield* send("Bounded")).toContain("[goal truncated")
+    const notice = PromptPin.load(sessionID)?.goalNotices?.at(-1)?.text
+    expect(notice).toBeDefined()
+    expect(Buffer.byteLength(notice!)).toBeLessThanOrEqual(PromptPin.GOAL_NOTICE_BYTES)
+    expect(notice).not.toContain("�")
+  }),
+)
+
 for (const enableGoalTools of [false, true]) {
   const suite = testEffect(makeHttp({ enableGoalTools }))
   suite.instance(`goal and image guidance follow the wire tools (goal tools: ${enableGoalTools})`, () =>
@@ -2353,9 +2424,11 @@ for (const enableGoalTools of [false, true]) {
         })
         const body = wireBody((yield* llm.hits).at(-1)!)
         const system = String(body.messages[0].content)
-        const user = JSON.stringify(body.messages.at(-1))
+        const user = JSON.stringify(body.messages.findLast((m) => JSON.stringify(m).includes("Describe the shape.")))
         const names = body.tools?.map((tool) => tool.function?.name) ?? []
-        expect(system).toContain("<goal>Inspect the logo</goal>")
+        const notice = String(body.messages.findLast((m) => String(m.content).includes("ACTIVE GOAL"))?.content)
+        expect(notice).toContain("<goal>Inspect the logo</goal>")
+        expect(system).not.toContain("<goal>")
         expect(system).toContain(`image input support = ${image}`)
         expect(user.includes("redcode-vision-")).toBe(!image)
         expect(user).not.toContain("Dispatch a multimodal subagent")
@@ -2363,7 +2436,7 @@ for (const enableGoalTools of [false, true]) {
           task: names.includes("task"),
           goal: names.includes("goal_done"),
           delegate: system.includes("multimodal subagent"),
-          finish: system.includes("call goal_done"),
+          finish: notice.includes("call goal_done"),
         }
       })
       const main = yield* sessions.create({ title: "Goal and vision" })
