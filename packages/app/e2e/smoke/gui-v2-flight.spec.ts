@@ -47,7 +47,7 @@ async function openRecorder(page: Page) {
     },
     flightRecorderRows: (query) => {
       queries.push(`rows:${query.toString()}`)
-      return { items: [], next: undefined }
+      return { items: [], scanned: 0, truncated: false }
     },
   })
   let reads = 0
@@ -81,6 +81,9 @@ test("the flight recorder opens in the side pane from the rail and closes again"
     .poll(() => queries.every((query) => query.includes(encodeURIComponent(fixture.directory).slice(0, 8)) || query.includes("directory=")))
     .toBe(true)
   await expect(side.getByRole("heading")).toHaveCount(1)
+  await expect(side.getByTestId("flight-recorder-global-rows-error")).toHaveCount(0)
+  await expect(side.getByTestId("flight-recorder-global-trend-title")).toHaveCount(0)
+  await expect(side.getByTestId("flight-recorder-global-sections-empty")).toHaveCount(0)
   await expect(side.getByTestId("flight-recorder-global-mcp-title")).toBeVisible()
   await expect(side.getByTestId("flight-recorder-global-mcp-webqa")).toContainText("4")
   await expect(side.getByTestId("flight-recorder-global-mcp-fff")).toContainText("3")

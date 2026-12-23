@@ -63,7 +63,7 @@ const templates: Record<string, string> = {
   "flightRecorder.global.trend.failed": "{{count}} failed",
   "flightRecorder.global.mcp.title": "MCP calls",
   "flightRecorder.global.mcp.total": "{{count}} calls total",
-  "flightRecorder.global.mcp.none": "No MCP calls in this window.",
+  "flightRecorder.global.sections.empty": "No statistics for this period. Try another time range.",
   "flightRecorder.global.note.mcp": "recorded from this version; earlier calls are not backfilled",
   "flightRecorder.global.rows.scanned": "scanned {{count}}",
   "flightRecorder.global.rows.scope": "loaded {{count}} oldest {{oldest}}",
@@ -407,14 +407,36 @@ test("mcp calls render per-server counts, total, coverage and the no-backfill no
   }
 })
 
-test("empty mcp window says there are no mcp calls", async () => {
-  const harness = mount()
+test("switching time ranges replaces one empty hint with only the available breakdowns", async () => {
+  const harness = mount({
+    rows: () => ({ items: [], scanned: 0, truncated: false }),
+    summary: ({ from }) => {
+      if (from === NOW - 7 * 86_400_000) return summary({ mcp: { calls: 2, servers: [{ server: "local", calls: 2 }] } })
+      if (from === NOW - 86_400_000) return summary({ daily: [], workspaces: [] })
+      return summary({ daily: [], models: [], workspaces: [], mcp: { calls: 0, servers: [] } })
+    },
+  })
+  const find = (id: string) => harness.container.querySelectorAll(`[data-testid="flight-recorder-global-${id}"]`)
+  const visible = () => ["trend", "mcp", "models", "workspaces"].filter((key) => find(key + "-title").length)
   try {
     await flush()
-    expect(harness.container.querySelector('[data-testid="flight-recorder-global-mcp-title"]')?.textContent).toBe(
-      "MCP calls",
-    )
-    expect(harness.container.textContent).toContain("No MCP calls in this window.")
+    expect(visible()).toEqual([])
+    expect(find("sections-empty")).toHaveLength(1)
+    expect(find("rows-empty")).toHaveLength(0)
+    expect(find("window")).toHaveLength(1)
+    expect(harness.container.querySelectorAll(".recorder-ledgers")).toHaveLength(1)
+    click(harness.container, '[data-testid="flight-recorder-global-range-24h"]')
+    await flush()
+    expect(visible()).toEqual(["models"])
+    expect(find("sections-empty")).toHaveLength(0)
+    expect(find("rows-empty")).toHaveLength(1)
+    click(harness.container, '[data-testid="flight-recorder-global-range-7d"]')
+    await flush()
+    expect(visible()).toEqual(["trend", "mcp", "models", "workspaces"])
+    click(harness.container, '[data-testid="flight-recorder-global-clear"]')
+    await flush()
+    expect(find("sections-empty")).toHaveLength(1)
+    expect(visible()).toEqual([])
   } finally {
     harness.dispose()
   }
@@ -699,6 +721,7 @@ test("summary and rows errors retry independently", async () => {
   })
   try {
     await flush()
+    expect(harness.container.querySelector('[data-testid="flight-recorder-global-sections-empty"]')).toBeNull()
     expect(harness.container.querySelector('[data-testid="flight-recorder-global-summary-error"]')?.textContent).toContain(
       "summary boom",
     )

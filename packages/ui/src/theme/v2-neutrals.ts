@@ -63,26 +63,35 @@ const alphaHex = (percent: number) =>
     .toString(16)
     .padStart(2, "0")
 
-export function v2NeutralsToCss(neutral: HexColor): string {
+// An embedded preview must reset even neutral colors, or it inherits the current
+// theme's tint. Root styles can leave those values to colors.css as before.
+export function v2NeutralVars(neutral: HexColor, reset = false): Record<string, string> {
   const base = hexToOklch(neutral)
-  if (!Number.isFinite(base.c) || base.c < ACHROMATIC) return ""
+  const plain = !Number.isFinite(base.c) || base.c < ACHROMATIC
+  if (plain && !reset) return {}
 
-  const lines: string[] = []
+  const vars: Record<string, string> = {}
 
   for (const [step, hex] of Object.entries(GREY)) {
     const { l } = hexToOklch(hex as HexColor)
     // 4l(1-l) 等价于 1-(2l-1)^2：L=0.5 处取 1，两端归零。
     const c = base.c * TINT * 4 * l * (1 - l)
-    lines.push(`--v2-grey-${step}: ${hex6(oklchToHex({ l, c, h: base.h }))};`)
+    vars[`--v2-grey-${step}`] = plain ? hex : hex6(oklchToHex({ l, c, h: base.h }))
   }
 
   // alpha 阶的本体是「近白」与「近黑」，只给它们上色相，明度沿用原本的极值。
-  const light = hex6(oklchToHex({ l: 0.97, c: base.c * ALPHA_TINT, h: base.h }))
-  const dark = hex6(oklchToHex({ l: 0.12, c: base.c * ALPHA_TINT, h: base.h }))
+  const light = plain ? "#ffffff" : hex6(oklchToHex({ l: 0.97, c: base.c * ALPHA_TINT, h: base.h }))
+  const dark = plain ? "#000000" : hex6(oklchToHex({ l: 0.12, c: base.c * ALPHA_TINT, h: base.h }))
   for (const step of ALPHA) {
-    lines.push(`--v2-alpha-light-${step}: ${light}${alphaHex(step)};`)
-    lines.push(`--v2-alpha-dark-${step}: ${dark}${alphaHex(step)};`)
+    vars[`--v2-alpha-light-${step}`] = light + alphaHex(step)
+    vars[`--v2-alpha-dark-${step}`] = dark + alphaHex(step)
   }
 
-  return lines.join("\n  ")
+  return vars
+}
+
+export function v2NeutralsToCss(neutral: HexColor): string {
+  return Object.entries(v2NeutralVars(neutral))
+    .map(([key, value]) => `${key}: ${value};`)
+    .join("\n  ")
 }

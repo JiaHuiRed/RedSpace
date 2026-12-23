@@ -217,9 +217,9 @@
 /* Default role colors; a wallpaper theme may opt into the composer surface. */
 .session-reader-row[data-role="user"] > .session-reader-row-body {
   padding: 11px 15px;
-  border: 1px solid light-dark(#bfdcf2, #3b5572);
+  border: 1px solid var(--v2-user-bubble-border);
   border-radius: var(--v2-radius-card) var(--v2-radius-card) var(--v2-radius-badge) var(--v2-radius-card);
-  background: light-dark(#e4f2ff, #243750);
+  background: var(--v2-user-bubble);
 }
 
 /* Only Chat gives the assistant a bubble. Code keeps the full-width text flow. */

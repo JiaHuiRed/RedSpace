@@ -276,6 +276,8 @@
    resets the stored value to the "" sentinel the settings store treats as system. */
 .gui-v2-settings-font {
   display: flex;
+  width: min(258px, 100%);
+  min-width: 0;
   align-items: center;
   gap: 6px;
 }
@@ -508,7 +510,15 @@
   gap: 8px;
 }
 
+.gui-v2-settings-group-head h3:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+  border-radius: var(--v2-radius-badge);
+}
+
 .gui-v2-settings-group-head h3 {
+  width: fit-content;
+  scroll-margin-block-start: 12px;
   margin: 0;
   font-size: var(--v2-type-secondary);
   font-weight: 600;
@@ -1235,46 +1245,23 @@
   line-height: 1;
 }
 
+.gui-v2-theme-card:focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 2px;
+}
+
 .gui-v2-theme-sample {
-  position: relative;
   display: block;
-  height: 58px;
   overflow: hidden;
-  border: 1px solid var(--v2-border-border-muted);
+  border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-badge);
   background: var(--v2-background-bg-base);
 }
 
-.gui-v2-theme-sample i,
-.gui-v2-theme-sample b,
-.gui-v2-theme-sample em {
-  position: absolute;
+.gui-v2-theme-sample svg {
   display: block;
-  border-radius: var(--v2-radius-badge);
-}
-
-.gui-v2-theme-sample i {
-  inset: 5px 74% 5px 5px;
-  background:
-    linear-gradient(var(--settings-sample-accent), var(--settings-sample-accent)) 5px 6px / 4px 4px no-repeat,
-    repeating-linear-gradient(180deg, var(--v2-border-border-base) 0 2px, transparent 2px 7px) 5px 17px / calc(100% - 10px) 20px no-repeat,
-    var(--v2-surface-inset);
-}
-
-.gui-v2-theme-sample b {
-  inset: 10px 8% 17px 32%;
-  border: 1px solid var(--v2-border-border-muted);
-  background:
-    linear-gradient(var(--v2-border-border-base), var(--v2-border-border-base)) 6px 7px / 60% 3px no-repeat,
-    linear-gradient(var(--v2-border-border-muted), var(--v2-border-border-muted)) 6px 15px / 44% 2px no-repeat,
-    var(--v2-surface-panel);
-}
-
-.gui-v2-theme-sample em {
-  inset: auto 8% 7px auto;
-  height: 4px;
-  inline-size: 22%;
-  background: var(--settings-sample-accent, var(--v2-background-bg-accent));
+  width: 100%;
+  height: auto;
 }
 
 .gui-v2-theme-gallery > button {

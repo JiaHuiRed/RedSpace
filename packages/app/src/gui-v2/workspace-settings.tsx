@@ -452,6 +452,7 @@ function SettingsDialog(
     }
     row("appearance", language.t("settings.general.row.colorScheme.title"), "深色 浅色 dark light")
     row("appearance", language.t("settings.general.row.theme.title"), "配色 theme")
+    row("appearance", t("settings.appearance.fonts"))
     for (const key of ["uiFont", "font", "terminalFont", "fontSize"] as const) {
       row("appearance", language.t(`settings.general.row.${key}.title`), "字体 font")
     }
@@ -498,7 +499,8 @@ function SettingsDialog(
       const focus = row && row.querySelector<HTMLElement>('input:not([hidden]):not(:disabled), select:not(:disabled), button:not(:disabled)')
       const target = focus || row || content
       if (target === row) target.tabIndex = -1
-      target.scrollIntoView({ block: "nearest" })
+      // A group title at the bottom edge would leave every matching control off-screen.
+      target.scrollIntoView({ block: target.matches(".gui-v2-settings-group-head h3") ? "start" : "nearest" })
       target.focus({ preventScroll: true })
     })
   }
@@ -934,7 +936,7 @@ function AppearanceSection() {
           </span>
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup>
+      <SettingsGroup title={t("settings.appearance.fonts")}>
         {/* The V2 platform bridge exposes no font enumeration, so these rows take a
             manual family name and treat an empty value as "system default" — the
             same "" sentinel V1's setters persist. */}
@@ -990,8 +992,7 @@ function FontField(props: {
   const language = useLanguage()
   const fallback = () => language.t("settings.general.row.font.undefined")
   return (
-    <div class="gui-v2-settings-field">
-      <span>{props.title}</span>
+    <SettingsRow label={props.title} hint={props.description}>
       <div class="gui-v2-settings-font">
         <input
           type="text"
@@ -1013,8 +1014,7 @@ function FontField(props: {
           {language.t("common.default")}
         </button>
       </div>
-      <small>{props.description}</small>
-    </div>
+    </SettingsRow>
   )
 }
 

@@ -8,7 +8,7 @@
   padding: 4px 8px;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-control);
-  background: var(--v2-surface-popover);
+  background: var(--v2-glass-overlay, var(--v2-surface-popover));
   color: var(--v2-text-text-base);
   box-shadow: var(--v2-elevation-floating);
   font-family: var(--v2-workbench-font-sans);
