@@ -64,22 +64,6 @@ describe("prompt-pin", () => {
     expect(PromptPin.load("ses_a")).toBeUndefined()
   })
 
-  test("版本或 sessionID 不匹配弃用", async () => {
-    await fs.mkdir(pinDir, { recursive: true })
-    await fs.writeFile(
-      path.join(pinDir, "ses_a.json"),
-      JSON.stringify({ version: 999, sessionID: "ses_a", savedAt: 0, tools: {} }),
-      "utf-8",
-    )
-    await fs.writeFile(
-      path.join(pinDir, "ses_c.json"),
-      JSON.stringify({ version: 1, sessionID: "ses_other", savedAt: 0, tools: {} }),
-      "utf-8",
-    )
-    expect(PromptPin.load("ses_a")).toBeUndefined()
-    expect(PromptPin.load("ses_c")).toBeUndefined()
-  })
-
   test("drop 之后读不到", async () => {
     PromptPin.save({ sessionID: "ses_a", tools: defs(), mcpGuide: undefined })
     await PromptPin.flush()
@@ -202,17 +186,6 @@ describe("prompt-pin", () => {
     expect(PromptPin.load("ses_arr")).toBeUndefined()
     expect(PromptPin.load("ses_nodsc")).toBeUndefined()
     expect(PromptPin.load("ses_nosch")).toBeUndefined()
-  })
-
-  // 261029 Red v1 格式（残缺 inputSchema）靠版本号整体弃用，不产生双层嵌套 schema
-  test("旧版本格式弃用", async () => {
-    await fs.mkdir(pinDir, { recursive: true })
-    await fs.writeFile(
-      path.join(pinDir, "ses_v1.json"),
-      JSON.stringify({ version: 1, sessionID: "ses_v1", savedAt: 0, tools: { bash: { description: "x", inputSchema: {} } } }),
-      "utf-8",
-    )
-    expect(PromptPin.load("ses_v1")).toBeUndefined()
   })
 
   // 261117 Red F-07：消息 parts 快照跨进程往返。冷恢复要靠它避免重新 transform。

@@ -142,12 +142,8 @@ const pathParamPatterns = [
   { method: "delete", path: WorkspacePaths.remove, name: "id", pattern: "^wrk" },
 ] satisfies Array<{ method: Method; path: string; name: string; pattern: string }>
 
-function app() {
-  return Server.Default().app
-}
-
 function request(url: string, init?: RequestInit) {
-  return Effect.promise(async () => app().request(url, init))
+  return Effect.promise(async () => Server.Default().app.request(url, init))
 }
 
 function withTmp<A, E, R>(
@@ -164,31 +160,12 @@ function openApiPath(path: string) {
   return path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")
 }
 
-function queryParameters(operation: OpenApiOperation | undefined) {
-  return (operation?.parameters ?? []).filter((param) => param.in === "query").map((param) => param.name)
-}
-
 function queryParameter(operation: OpenApiOperation | undefined, name: string) {
   return (operation?.parameters ?? []).find((param) => param.in === "query" && param.name === name)
 }
 
 function pathParameter(operation: OpenApiOperation | undefined, name: string) {
   return (operation?.parameters ?? []).find((param) => param.in === "path" && param.name === name)
-}
-
-function assertAdvertisedQueryParamsAreRuntimeFields(input: {
-  readonly method: Method
-  readonly operation: OpenApiOperation | undefined
-  readonly path: string
-  readonly query: QuerySchema
-}) {
-  const runtimeFields = new Set(Object.keys(input.query.fields))
-  const advertisedOnly = queryParameters(input.operation).filter((name) => !runtimeFields.has(name))
-
-  expect(
-    advertisedOnly,
-    `${input.method.toUpperCase()} ${input.path} advertises query params not accepted by runtime schema`,
-  ).toEqual([])
 }
 
 afterEach(async () => {
@@ -201,13 +178,6 @@ afterEach(async () => {
 // rejects them" drift class. Each affected route must accept both params
 // without 400.
 describe("httpapi query schema drift", () => {
-  const routingParams = (dir: string) =>
-    `directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent("ws_test")}`
-
-  const expectNotSchemaRejection = (status: number, url: string) => {
-    expect(status, `route ${url} 400'd, query schema is missing routing fields`).not.toBe(400)
-  }
-
   it.effect(
     "boolean query schema accepts only true and false strings",
     Effect.sync(() => {
@@ -230,10 +200,11 @@ describe("httpapi query schema drift", () => {
     Effect.sync(() => {
       const spec = OpenApi.fromApi(PublicApi)
       for (const route of openApiDriftRoutes) {
-        assertAdvertisedQueryParamsAreRuntimeFields({
-          ...route,
-          operation: spec.paths[openApiPath(route.path)]?.[route.method],
-        })
+        const operation = spec.paths[openApiPath(route.path)]?.[route.method]
+        if (!operation) throw new Error(`Missing ${route.method} ${route.path} in OpenAPI`)
+        for (const param of operation.parameters ?? []) {
+          if (param.in === "query") expect(Object.hasOwn(route.query.fields, param.name), `${route.path}?${param.name}`).toBe(true)
+        }
       }
     }),
   )
@@ -274,43 +245,25 @@ describe("httpapi query schema drift", () => {
     }),
   )
 
-  it.effect(
-    "drift assertion catches spec-only workspace query params",
-    Effect.sync(() => {
-      expect(() =>
-        assertAdvertisedQueryParamsAreRuntimeFields({
-          method: "get",
-          operation: {
-            parameters: [
-              { name: "directory", in: "query" },
-              { name: "workspace", in: "query" },
-            ],
-          },
-          path: "/fixture",
-          query: { fields: {} },
-        }),
-      ).toThrow("advertises query params not accepted by runtime schema")
-    }),
-  )
-
   it.live(
-    "session list accepts directory and workspace",
+    "instance routes accept directory and workspace without a schema rejection",
     withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
       Effect.gen(function* () {
-        const url = `/session?${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
-    "session messages accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/session/${SessionID.descending()}/message?limit=80&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
+        for (const route of [
+          "/session",
+          `/session/${SessionID.descending()}/message?limit=80`,
+          "/find/file?query=foo",
+          "/find?pattern=foo",
+          "/file?path=foo",
+          "/experimental/session",
+          "/experimental/tool?provider=anthropic&model=claude",
+          "/vcs/diff?mode=working",
+        ]) {
+          const url = new URL(route, "http://localhost")
+          url.searchParams.set("directory", tmp.path)
+          url.searchParams.set("workspace", "ws_test")
+          expect((yield* request(url.pathname + url.search)).status, route).not.toBe(400)
+        }
       }),
     ),
   )
@@ -375,61 +328,6 @@ describe("httpapi query schema drift", () => {
   )
 
   it.live(
-    "file find/file accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/find/file?query=foo&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
-    "file find/text accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/find?pattern=foo&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
-    "file read accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/file?path=foo&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
-    "experimental session list accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/experimental/session?${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
-    "experimental tool list accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/experimental/tool?provider=anthropic&model=claude&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
-
-  it.live(
     "vcs diff supports metadata and exact selected-file HTTP reads",
     withTmp({ git: true }, (tmp) =>
       Effect.gen(function* () {
@@ -449,14 +347,4 @@ describe("httpapi query schema drift", () => {
     ),
   )
 
-  it.live(
-    "vcs diff accepts directory and workspace",
-    withTmp({ config: { formatter: false, lsp: false } }, (tmp) =>
-      Effect.gen(function* () {
-        const url = `/vcs/diff?mode=working&${routingParams(tmp.path)}`
-        const response = yield* request(url)
-        expectNotSchemaRejection(response.status, url)
-      }),
-    ),
-  )
 })

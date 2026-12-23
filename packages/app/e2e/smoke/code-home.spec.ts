@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { openSettings } from "./gui-v2-settings.fixture"
 import { fixture } from "./session-timeline.fixture"
@@ -423,32 +422,4 @@ test("recent image tiles use completed workspace outputs and open the shared pre
   await expect(preview).toBeHidden()
   await expect(tile).toBeFocused()
   expect(reads).toEqual([{ directory: fixture.directory, path: imagePath }])
-})
-
-// 旧 Web 链接只兼容带 ses_* 的已有会话（utils/web-paths.ts）。新建草稿的 prompt 参数
-// 属于原生 redcode://new-session，冷启动和热启动均由 gui-v2-deep-links.spec.ts 验证。
-const homeEntry = `/v1/${base64Encode(fixture.directory)}/session`
-test("the old new-session URL opens the same workspace and preserves its deep-link prompt", async ({ page }) => {
-  test.skip(true, "V1 新建会话 URL 已退役。V2 Web 仅兼容已有会话，带提示词的新建链接由原生入口处理。")
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.route("**/companion", (route) => route.fulfill({ json: [] }))
-  await page.goto(`${homeEntry}?prompt=Carry%20this%20draft`)
-  await expect(page.locator('[data-component="home-compose-section"] [data-component="prompt-input"]')).toHaveText("Carry this draft")
-  await expect(page.locator('[data-component="home-board-section"]')).toBeVisible()
-})
-
-// V2 项目选择器没有右键删除项目操作。浏览器不显示本地目录箭头，由
-// gui-v2-workspaces.spec.ts 覆盖，服务器目录选择由 gui-v2-web-directory.spec.ts 覆盖。
-test("a browser project menu only offers actions available in the browser", async ({ page }) => {
-  test.skip(true, "V1 项目右键删除菜单已退役。V2 浏览器通过工作区选择器切换项目，只提供服务器目录选择。")
-  await page.addInitScript((directory) => {
-    localStorage.setItem("RedCode.global.dat:server", JSON.stringify({
-      projects: { local: [{ worktree: directory, expanded: true }] },
-    }))
-  }, fixture.directory)
-  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
-  await page.goto("/v1")
-  await page.locator('[data-action="home-project-row"]').first().click({ button: "right" })
-  await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible()
-  await expect(page.locator('[data-action="home-project-reveal"]')).toHaveCount(0)
 })

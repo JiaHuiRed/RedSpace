@@ -84,26 +84,15 @@ describe("tool.write", () => {
   )
 
   describe("new file creation", () => {
-    it.instance("writes content to new file", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "newfile.txt")
-        const result = yield* run({ filePath: filepath, content: "Hello, World!" })
-
-        expect(result.output).toContain("Wrote file successfully")
-        expect(result.metadata.exists).toBe(false)
-
-        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
-        expect(content).toBe("Hello, World!")
-      }),
-    )
-
     it.instance("creates parent directories if needed", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
         const filepath = path.join(test.directory, "nested", "deep", "file.txt")
-        yield* run({ filePath: filepath, content: "nested content" })
+        const result = yield* run({ filePath: filepath, content: "nested content" })
 
+        expect(result.output).toContain("Wrote file successfully")
+        expect(result.metadata.exists).toBe(false)
+        expect(result.title).toEndWith(path.join("nested", "deep", "file.txt"))
         const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
         expect(content).toBe("nested content")
       }),
@@ -130,6 +119,7 @@ describe("tool.write", () => {
 
         expect(result.output).toContain("Wrote file successfully")
         expect(result.metadata.exists).toBe(true)
+        expect(result.metadata.filepath).toBe(filepath)
 
         const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
         expect(content).toBe("new content")
@@ -181,18 +171,6 @@ describe("tool.write", () => {
           },
         },
       },
-    )
-
-    it.instance("returns diff in metadata for existing files", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* seed(filepath, "old")
-        const result = yield* run({ filePath: filepath, content: "new" })
-
-        expect(result.metadata).toHaveProperty("filepath", filepath)
-        expect(result.metadata).toHaveProperty("exists", true)
-      }),
     )
   })
 
@@ -333,19 +311,6 @@ describe("tool.write", () => {
         yield* Effect.promise(() => fs.chmod(readonlyPath, 0o444))
         const exit = yield* run({ filePath: readonlyPath, content: "new content" }).pipe(Effect.exit)
         expect(exit._tag).toBe("Failure")
-      }),
-    )
-  })
-
-  describe("title generation", () => {
-    it.instance("returns relative path as title", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "src", "components", "Button.tsx")
-        yield* Effect.promise(() => fs.mkdir(path.dirname(filepath), { recursive: true }))
-
-        const result = yield* run({ filePath: filepath, content: "export const Button = () => {}" })
-        expect(result.title).toEndWith(path.join("src", "components", "Button.tsx"))
       }),
     )
   })

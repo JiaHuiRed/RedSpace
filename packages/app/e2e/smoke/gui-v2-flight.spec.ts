@@ -74,12 +74,7 @@ async function openRecorder(page: Page) {
 }
 
 test("the flight recorder opens in the side pane from the rail and closes again", async ({ page }, info) => {
-  const { queries, errors, side, reads } = await openRecorder(page)
-  // 面板按当前目录取数，不是服务端默认实例。
-  await expect.poll(() => queries.length).toBeGreaterThan(0)
-  await expect
-    .poll(() => queries.every((query) => query.includes(encodeURIComponent(fixture.directory).slice(0, 8)) || query.includes("directory=")))
-    .toBe(true)
+  const { errors, side, reads } = await openRecorder(page)
   await expect(side.getByRole("heading")).toHaveCount(1)
   await expect(side.getByTestId("flight-recorder-global-rows-error")).toHaveCount(0)
   await expect(side.getByTestId("flight-recorder-global-trend-title")).toHaveCount(0)

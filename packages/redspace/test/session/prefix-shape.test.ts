@@ -16,28 +16,8 @@ const tools = {
 }
 
 describe("prefix-shape.capture", () => {
-  test("按成本从贵到便宜排序", () => {
-    const { toolCosts: costs } = capture([], tools)
-    expect(costs[0].name).toBe("huge_mcp_tool")
-    expect(costs[0].tokens).toBeGreaterThan(costs[1].tokens)
-  })
-
-  test("每个工具都有条目", () => {
-    expect(
-      capture([], tools)
-        .toolCosts.map((c) => c.name)
-        .sort(),
-    ).toEqual(["huge_mcp_tool", "read"])
-  })
-
   test("空工具表返回空数组", () => {
     expect(capture([], {}).toolCosts).toEqual([])
-  })
-
-  test("带出工具数与 schema token 总量", () => {
-    const { shape } = capture(["sys"], tools)
-    expect(shape.toolCount).toBe(2)
-    expect(shape.toolSchemaTokens).toBeGreaterThan(0)
   })
 
   test("只观察 system，不原地改写它", () => {

@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test"
-import { base64Encode } from "@redcode-ai/core/util/encode"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 import { openSettings } from "./gui-v2-settings.fixture"
@@ -201,49 +200,4 @@ test("Chat filters loaded titles across pages and scopes message search to the o
   await expect(filter).toBeFocused()
   await expect(list.getByRole("link", { name: /Spring notebook/ })).toBeVisible()
   expect(pages).toEqual([null, cursor])
-})
-
-test("Chat history finds a conversation beyond the first page, including by message", async ({ page }) => {
-  test.skip(true, "V2 Chat 列表只筛选已加载的标题，正文检索仅限打开的会话，尚无 V1 跨会话翻页搜索消息入口")
-  const profile = { id: "Luna", name: "Luna", directory: fixture.directory, soulID: "Luna" }
-  const first = { ...fixture.sessions[0]!, title: "Recent conversation", mode: "chat", companionID: profile.id }
-  const older = { ...first, id: "ses_old", title: "Spring notebook" }
-  const cursor = "1700000000000:ses_last"
-  const requests: string[] = []
-  await mockRedCodeServer(page, { ...fixture, sessions: [first, older], pageMessages: () => ({ items: [] }) })
-  await page.route(
-    (url) => url.port === port,
-    (route) => {
-      const { pathname, searchParams } = new URL(route.request().url())
-      if (pathname === "/companion") return route.fulfill({ json: [profile] })
-      if (pathname === "/experimental/session") {
-        const after = searchParams.get("cursor")
-        requests.push(after ?? "")
-        return after === cursor
-          ? route.fulfill({ json: [older] })
-          : route.fulfill({
-              json: [first],
-              headers: { "x-next-cursor": cursor, "access-control-expose-headers": "x-next-cursor" },
-            })
-      }
-      if (pathname.endsWith("/query"))
-        return route.fulfill({
-          json: { results: pathname.includes("/ses_old/") ? [{ messageID: "msg_match" }] : [] },
-        })
-      return route.fallback()
-    },
-  )
-  await page.goto("/v1/chat?companion=Luna")
-  const rail = page.locator(".companion-rail")
-  await expect(rail.getByRole("link", { name: "Recent conversation" })).toBeVisible()
-  await expect(rail.getByText("Spring notebook")).toHaveCount(0)
-  await rail.getByRole("button", { name: "Search chats" }).click()
-  await rail.getByRole("searchbox").fill("cherry blossoms")
-  await rail.getByRole("searchbox").press("Enter")
-  await expect(rail.getByRole("link", { name: "Spring notebook" })).toBeVisible()
-  expect(requests).toContain(cursor)
-  await page.keyboard.press("Escape")
-  await rail.getByRole("button", { name: "Load more" }).click()
-  await rail.getByRole("link", { name: "Spring notebook" }).click()
-  await expect(page).toHaveURL(new RegExp(base64Encode(fixture.directory) + "/session/ses_old$"))
 })

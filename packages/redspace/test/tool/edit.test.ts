@@ -175,17 +175,6 @@ describe("tool.edit", () => {
   })
 
   describe("creating new files", () => {
-    it.instance("creates new file when oldString is empty", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "newfile.txt")
-        const result = yield* run({ filePath: filepath, oldString: "", newString: "new content" })
-
-        expect(result.metadata.diff).toContain("new content")
-        expect(yield* load(filepath)).toBe("new content")
-      }),
-    )
-
     it.instance("preserves BOM when oldString is empty on existing files", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
@@ -209,8 +198,9 @@ describe("tool.edit", () => {
         const test = yield* TestInstance
         const filepath = path.join(test.directory, "nested", "dir", "file.txt")
 
-        yield* run({ filePath: filepath, oldString: "", newString: "nested file" })
+        const result = yield* run({ filePath: filepath, oldString: "", newString: "nested file" })
 
+        expect(result.metadata.diff).toContain("nested file")
         expect(yield* load(filepath)).toBe("nested file")
       }),
     )
@@ -330,18 +320,6 @@ describe("tool.edit", () => {
   })
 
   describe("edge cases", () => {
-    it.instance("handles multiline replacements", () =>
-      Effect.gen(function* () {
-        const test = yield* TestInstance
-        const filepath = path.join(test.directory, "file.txt")
-        yield* put(filepath, "line1\nline2\nline3")
-
-        yield* run({ filePath: filepath, oldString: "line2", newString: "new line 2\nextra line" })
-
-        expect(yield* load(filepath)).toBe("line1\nnew line 2\nextra line\nline3")
-      }),
-    )
-
     it.instance("handles CRLF line endings", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance
@@ -382,7 +360,7 @@ describe("tool.edit", () => {
 
         const result = yield* run({ filePath: filepath, oldString: "line2", newString: "new line a\nnew line b" })
 
-        expect(result.metadata.filediff).toBeDefined()
+        expect(yield* load(filepath)).toBe("line1\nnew line a\nnew line b\nline3")
         expect(result.metadata.filediff.file).toBe(filepath)
         expect(result.metadata.filediff.additions).toBeGreaterThan(0)
       }),
@@ -398,27 +376,6 @@ describe("tool.edit", () => {
       const normalized = text.replaceAll("\r\n", "\n")
       if (ending === "\n") return normalized
       return normalized.replaceAll("\n", "\r\n")
-    }
-
-    const count = (content: string) => {
-      const crlf = content.match(/\r\n/g)?.length ?? 0
-      const lf = content.match(/\n/g)?.length ?? 0
-      return {
-        crlf,
-        lf: lf - crlf,
-      }
-    }
-
-    const expectLf = (content: string) => {
-      const counts = count(content)
-      expect(counts.crlf).toBe(0)
-      expect(counts.lf).toBeGreaterThan(0)
-    }
-
-    const expectCrlf = (content: string) => {
-      const counts = count(content)
-      expect(counts.lf).toBe(0)
-      expect(counts.crlf).toBeGreaterThan(0)
     }
 
     type Input = {
@@ -450,7 +407,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\n"))
-        expectLf(output)
       }),
     )
 
@@ -463,7 +419,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\r\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\r\n"))
-        expectCrlf(output)
       }),
     )
 
@@ -476,7 +431,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\r\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\n"))
-        expectLf(output)
       }),
     )
 
@@ -489,7 +443,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\r\n"))
-        expectCrlf(output)
       }),
     )
 
@@ -502,7 +455,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\r\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\n"))
-        expectLf(output)
       }),
     )
 
@@ -515,7 +467,6 @@ describe("tool.edit", () => {
           newString: normalize(next, "\n"),
         })
         expect(output).toBe(normalize(next + "\n", "\r\n"))
-        expectCrlf(output)
       }),
     )
 
@@ -528,7 +479,6 @@ describe("tool.edit", () => {
           newString: "alpha\r\nbeta\nomega",
         })
         expect(output).toBe(normalize(alt + "\n", "\n"))
-        expectLf(output)
       }),
     )
 
@@ -541,7 +491,6 @@ describe("tool.edit", () => {
           newString: "alpha\nbeta\r\nomega",
         })
         expect(output).toBe(normalize(alt + "\n", "\r\n"))
-        expectCrlf(output)
       }),
     )
 
@@ -557,7 +506,6 @@ describe("tool.edit", () => {
           replaceAll: true,
         })
         expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\n"))
-        expectLf(output)
       }),
     )
 
@@ -573,7 +521,6 @@ describe("tool.edit", () => {
           replaceAll: true,
         })
         expect(output).toBe(normalize(blockNew + "\n" + blockNew + "\n", "\r\n"))
-        expectCrlf(output)
       }),
     )
   })

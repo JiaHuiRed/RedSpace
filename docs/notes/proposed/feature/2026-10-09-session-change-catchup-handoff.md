@@ -50,12 +50,9 @@
 - GUI 定向回归（`packages/app`）：
 
   ```bash
-  bun run typecheck && bun test --preload ./happydom.ts --timeout 30000 \
-    ./src/context/session-changes.test.ts ./src/context/reconnect.test.ts \
-    ./src/context/global-sync/event-reducer.test.ts ./src/context/message-window.test.ts
+  bun run test:one ./src/context/session-changes.test.ts \
+    ./src/gui-v2/session-feed.test.ts ./src/context/message-window.test.ts
   ```
-
-  （当前基线 49 pass，含 `mergeSnapshotWindow` 三个新用例。）
 
 - HTTP 场景（`packages/opencode`）：
   `bun run script/httpapi-exercise.ts --mode effect --include session.changes`（auth 同理）。

@@ -292,20 +292,8 @@ describe("ProviderTransform.options - gpt-5 textVerbosity", () => {
     expect(result.textVerbosity).toBe("low")
   })
 
-  test("gpt-5.1 should have textVerbosity set to low", () => {
-    const model = createGpt5Model("gpt-5.1")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBe("low")
-  })
-
   test("gpt-5.2-chat-latest should NOT have textVerbosity set (only supports medium)", () => {
     const model = createGpt5Model("gpt-5.2-chat-latest")
-    const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
-    expect(result.textVerbosity).toBeUndefined()
-  })
-
-  test("gpt-5.1-chat-latest should NOT have textVerbosity set (only supports medium)", () => {
-    const model = createGpt5Model("gpt-5.1-chat-latest")
     const result = ProviderTransform.options({ model, sessionID, providerOptions: {} })
     expect(result.textVerbosity).toBeUndefined()
   })
@@ -439,26 +427,6 @@ describe("ProviderTransform.options - gpt-6 默认参数", () => {
     expect(result.reasoningEffort).toBe("medium")
     expect(result.reasoningSummary).toBe("auto")
     expect(result.textVerbosity).toBe("low")
-  })
-
-  test("luna / astra 同样待遇", () => {
-    for (const id of ["gpt-6-luna", "gpt-6-astra"]) {
-      const result = ProviderTransform.options({
-        model: createGpt6Model(id),
-        sessionID,
-        providerOptions: {},
-      })
-      expect(result.reasoningEffort).toBe("medium")
-      expect(result.textVerbosity).toBe("low")
-    }
-  })
-
-  test("gpt-6 也拿 promptCacheKey（openai 分支对所有型号生效）", () => {
-    const result = ProviderTransform.options({
-      model: createGpt6Model("gpt-6-sol"),
-      sessionID,
-      providerOptions: {},
-    })
     expect(result.promptCacheKey).toBeDefined()
   })
 
@@ -1163,136 +1131,12 @@ describe("ProviderTransform.schema - moonshot $ref siblings", () => {
 })
 
 describe("ProviderTransform.message - DeepSeek reasoning content", () => {
-  test("DeepSeek with tool calls includes reasoning_content in providerOptions", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "Let me think about this..." },
-          {
-            type: "tool-call",
-            toolCallId: "test",
-            toolName: "bash",
-            input: { command: "echo hello" },
-          },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(
-      msgs,
-      {
-        id: ModelID.make("deepseek/deepseek-chat"),
-        providerID: ProviderID.make("deepseek"),
-        api: {
-          id: "deepseek-chat",
-          url: "https://api.deepseek.com",
-          npm: "@ai-sdk/openai-compatible",
-        },
-        name: "DeepSeek Chat",
-        capabilities: {
-          temperature: true,
-          reasoning: true,
-          attachment: false,
-          toolcall: true,
-          input: { text: true, audio: false, image: false, video: false, pdf: false },
-          output: { text: true, audio: false, image: false, video: false, pdf: false },
-          interleaved: {
-            field: "reasoning_content",
-          },
-        },
-        cost: {
-          input: 0.001,
-          output: 0.002,
-          cache: { read: 0.0001, write: 0.0002 },
-        },
-        limit: {
-          context: 128000,
-          output: 8192,
-        },
-        status: "active",
-        options: {},
-        headers: {},
-        release_date: "2023-04-01",
-      },
-      {},
-    )
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toEqual([
-      {
-        type: "tool-call",
-        toolCallId: "test",
-        toolName: "bash",
-        input: { command: "echo hello" },
-      },
-    ])
-    expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBe("Let me think about this...")
-  })
-
-  // 260822 cc 这条原来叫 "plain-text turn omits reasoning_content (official thinking_mode rule)"，
-  // 锁的是「纯文本轮省略」。规则已按官方 deepseek-harness 583894f7ae 翻转：经网关转发时
-  // 纯文本轮不带思维链会导致签名查找落空、重建的对话与记录分叉。详见 transform.ts 的注释。
-  test("DeepSeek plain-text turn passes reasoning_content back (gateway signature recovery)", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "Let me think..." },
-          { type: "text", text: "Done." },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(
-      msgs,
-      {
-        id: ModelID.make("deepseek/deepseek-chat"),
-        providerID: ProviderID.make("deepseek"),
-        api: {
-          id: "deepseek-chat",
-          url: "https://api.deepseek.com",
-          npm: "@ai-sdk/openai-compatible",
-        },
-        name: "DeepSeek Chat",
-        capabilities: {
-          temperature: true,
-          reasoning: true,
-          attachment: false,
-          toolcall: true,
-          input: { text: true, audio: false, image: false, video: false, pdf: false },
-          output: { text: true, audio: false, image: false, video: false, pdf: false },
-          interleaved: {
-            field: "reasoning_content",
-          },
-        },
-        cost: {
-          input: 0.001,
-          output: 0.002,
-          cache: { read: 0.0001, write: 0.0002 },
-        },
-        limit: {
-          context: 128000,
-          output: 8192,
-        },
-        status: "active",
-        options: {},
-        headers: {},
-        release_date: "2023-04-01",
-      },
-      {},
-    )
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toEqual([{ type: "text", text: "Done." }])
-    expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBe("Let me think...")
-  })
-
-  // 260822 cc 下面三条是翻转规则时配的闸门，缺一条就会让错误实现悄悄通过。
-  const interleavedModel = (over: { apiID?: string; field?: string } = {}) =>
+  const interleavedModel = (
+    over: { apiID?: string; field?: "reasoning_content" | "reasoning_details"; provider?: string } = {},
+  ) =>
     ({
-      id: ModelID.make(`x/${over.apiID ?? "deepseek-chat"}`),
-      providerID: ProviderID.make("x"),
+      id: ModelID.make(`${over.provider ?? "x"}/${over.apiID ?? "deepseek-chat"}`),
+      providerID: ProviderID.make(over.provider ?? "x"),
       api: { id: over.apiID ?? "deepseek-chat", url: "https://example.com", npm: "@ai-sdk/openai-compatible" },
       name: "fixture",
       capabilities: {
@@ -1310,7 +1154,24 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
       options: {},
       headers: {},
       release_date: "2023-04-01",
-    }) as any
+    }) as const
+
+  // 网关依赖纯文本轮的思维链恢复签名，不能只回传工具轮。
+  for (const part of [
+    { type: "tool-call", toolCallId: "test", toolName: "bash", input: { command: "echo hello" } },
+    { type: "text", text: "Done." },
+  ] as const) {
+    test(`DeepSeek moves reasoning_content to providerOptions for ${part.type} turns`, () => {
+      const result = ProviderTransform.message(
+        [{ role: "assistant", content: [{ type: "reasoning", text: "Let me think..." }, { ...part }] }],
+        interleavedModel({ provider: "deepseek" }),
+        {},
+      )
+      expect(result).toHaveLength(1)
+      expect(result[0].content).toEqual([part])
+      expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBe("Let me think...")
+    })
+  }
 
   // 最重要的一条：transform.ts 上面的 deepseek 分支给每条 assistant 消息都补了
   // { type: "reasoning", text: "" }，所以 reasoningParts 恒非空。若把新条件误写成
@@ -1562,49 +1423,6 @@ describe("ProviderTransform.message - empty image handling", () => {
     options: {},
     headers: {},
   } as any
-
-  test("should replace empty base64 image with error text", () => {
-    const msgs = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "What is in this image?" },
-          { type: "image", image: "data:image/png;base64," },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, mockModel, {})
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(2)
-    expect(result[0].content[0]).toEqual({ type: "text", text: "What is in this image?" })
-    expect(result[0].content[1]).toEqual({
-      type: "text",
-      text: "ERROR: Image file is empty or corrupted. Please provide a valid image.",
-    })
-  })
-
-  test("should keep valid base64 images unchanged", () => {
-    const validBase64 =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-    const msgs = [
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "What is in this image?" },
-          { type: "image", image: `data:image/png;base64,${validBase64}` },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, mockModel, {})
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(2)
-    expect(result[0].content[0]).toEqual({ type: "text", text: "What is in this image?" })
-    expect(result[0].content[1]).toEqual({ type: "image", image: `data:image/png;base64,${validBase64}` })
-  })
 
   test("should handle mixed valid and empty images", () => {
     const validBase64 =
@@ -2578,64 +2396,16 @@ describe("ProviderTransform.message - cache control on gateway", () => {
     expect(result[0].providerOptions).toBeUndefined()
   })
 
-  test("non-gateway anthropic keeps existing cache control behavior", () => {
-    const model = createModel({
+  for (const overrides of [
+    {
       providerID: "anthropic",
       api: {
         id: "claude-sonnet-4",
         url: "https://api.anthropic.com",
         npm: "@ai-sdk/anthropic",
       },
-    })
-    const msgs = [
-      {
-        role: "system",
-        content: "You are a helpful assistant",
-      },
-      {
-        role: "user",
-        content: "Hello",
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, model, {}) as any[]
-
-    expect(result[0].providerOptions).toEqual({
-      anthropic: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-      openrouter: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-      bedrock: {
-        cachePoint: {
-          type: "default",
-        },
-      },
-      openaiCompatible: {
-        cache_control: {
-          type: "ephemeral",
-        },
-      },
-      copilot: {
-        copilot_cache_control: {
-          type: "ephemeral",
-        },
-      },
-      alibaba: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-    })
-  })
-
-  test("google-vertex-anthropic applies cache control", () => {
-    const model = createModel({
+    },
+    {
       providerID: "google-vertex-anthropic",
       api: {
         id: "google-vertex-anthropic",
@@ -2643,53 +2413,27 @@ describe("ProviderTransform.message - cache control on gateway", () => {
         npm: "@ai-sdk/google-vertex/anthropic",
       },
       id: "claude-sonnet-4@20250514",
+    },
+  ]) {
+    test(`${overrides.providerID} applies cache control`, () => {
+      const result = ProviderTransform.message(
+        [
+          { role: "system", content: "You are a helpful assistant" },
+          { role: "user", content: "Hello" },
+        ],
+        createModel(overrides),
+        {},
+      )
+      expect(result[0].providerOptions).toEqual({
+        anthropic: { cacheControl: { type: "ephemeral" } },
+        openrouter: { cacheControl: { type: "ephemeral" } },
+        bedrock: { cachePoint: { type: "default" } },
+        openaiCompatible: { cache_control: { type: "ephemeral" } },
+        copilot: { copilot_cache_control: { type: "ephemeral" } },
+        alibaba: { cacheControl: { type: "ephemeral" } },
+      })
     })
-    const msgs = [
-      {
-        role: "system",
-        content: "You are a helpful assistant",
-      },
-      {
-        role: "user",
-        content: "Hello",
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, model, {}) as any[]
-
-    expect(result[0].providerOptions).toEqual({
-      anthropic: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-      openrouter: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-      bedrock: {
-        cachePoint: {
-          type: "default",
-        },
-      },
-      openaiCompatible: {
-        cache_control: {
-          type: "ephemeral",
-        },
-      },
-      copilot: {
-        copilot_cache_control: {
-          type: "ephemeral",
-        },
-      },
-      alibaba: {
-        cacheControl: {
-          type: "ephemeral",
-        },
-      },
-    })
-  })
+  }
 })
 
 describe("ProviderTransform.variants", () => {

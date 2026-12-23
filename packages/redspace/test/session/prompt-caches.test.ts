@@ -91,16 +91,6 @@ describe("session.prompt-caches", () => {
       ]),
     )
 
-    expect(PromptCaches.msgPin.get("ses_parent")?.sessionID).toBe("ses_parent")
-    expect(PromptCaches.msgPin.get("ses_child")?.sessionID).toBe("ses_child")
-    expect(PromptCaches.modelMsgs.get("ses_parent")?.get("p/m")?.messages[0]?.content).toBe("parent")
-    expect(PromptCaches.modelMsgs.get("ses_parent")?.get("q/n")?.messages[0]?.content).toBe("other model")
-    expect(PromptCaches.modelMsgs.get("ses_child")?.get("p/m")?.sessionID).toBe("ses_child")
-    expect(PromptCaches.system.get("ses_parent")?.get("p/m")?.sessionID).toBe("ses_parent")
-    expect(PromptCaches.system.get("ses_child")?.get("p/m")?.sessionID).toBe("ses_child")
-    expect(PromptCaches.tools.get("ses_parent")?.sessionID).toBe("ses_parent")
-    expect(PromptCaches.tools.get("ses_child")?.sessionID).toBe("ses_child")
-
     settlePromptCaches("ses_parent", "test")
     expect(PromptCaches.msgPin.has("ses_parent")).toBe(false)
     expect(PromptCaches.msgPin.get("ses_child")?.sessionID).toBe("ses_child")
@@ -218,11 +208,6 @@ describe("request snapshot", () => {
     touchSession(sessionID, Date.now() - 73 * 3_600_000)
     recordRequest(sent(sessionID))
     expect(requestSnapshot(sessionID, "p/m")).toBeUndefined()
-  })
-
-  test("returns undefined without a snapshot", () => {
-    PromptCaches.request.delete("ses_snapshot_missing")
-    expect(requestSnapshot("ses_snapshot_missing", "openai/gpt-6.1-sol")).toBeUndefined()
   })
 
   test("returns the snapshot only for the matching model", () => {

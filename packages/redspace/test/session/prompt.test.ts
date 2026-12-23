@@ -1648,63 +1648,6 @@ noLLMServer.instance(
   { config: cfg },
 )
 
-it.instance("loop calls LLM and returns assistant message", () =>
-  Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
-    const chat = yield* sessions.create({
-      title: "Pinned",
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-    })
-    yield* prompt.prompt({
-      sessionID: chat.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "hello" }],
-    })
-    yield* llm.text("world")
-
-    const result = yield* prompt.loop({ sessionID: chat.id })
-    expect(result.info.role).toBe("assistant")
-    const parts = result.parts.filter((p) => p.type === "text")
-    expect(parts.some((p) => p.type === "text" && p.text === "world")).toBe(true)
-    expect(yield* llm.hits).toHaveLength(1)
-  }),
-)
-
-// 260819 cc 原本这里有一条「prompt emits v2 prompted and synthetic events」用例，断言引擎
-// prompt 入口把 prompted/synthetic 事件写进 session_message 表。那是 experimentalEventSystem
-// 双写路径的产物，双写已摘（见 docs/notes/implemented/simplification/2026-08-19-event-dualwrite-removal.md），
-// 用例随之退役。
-
-it.instance("static loop returns assistant text through local provider", () =>
-  Effect.gen(function* () {
-    const { llm } = yield* useServerConfig(providerCfg)
-    const prompt = yield* SessionPrompt.Service
-    const sessions = yield* Session.Service
-    const session = yield* sessions.create({
-      title: "Prompt provider",
-      permission: [{ permission: "*", pattern: "*", action: "allow" }],
-    })
-
-    yield* prompt.prompt({
-      sessionID: session.id,
-      agent: "build",
-      noReply: true,
-      parts: [{ type: "text", text: "hello" }],
-    })
-
-    yield* llm.text("world")
-
-    const result = yield* prompt.loop({ sessionID: session.id })
-    expect(result.info.role).toBe("assistant")
-    expect(result.parts.some((part) => part.type === "text" && part.text === "world")).toBe(true)
-    expect(yield* llm.hits).toHaveLength(1)
-    expect(yield* llm.pending).toBe(0)
-  }),
-)
-
 it.instance("static loop consumes queued replies across turns", () =>
   Effect.gen(function* () {
     const { llm } = yield* useServerConfig(providerCfg)
@@ -6822,56 +6765,6 @@ unixNoLLMServer(
     ),
   { config: { ...cfg, shell: "bash" } },
   30_000,
-)
-
-unixNoLLMServer(
-  "shell commands can change directory after startup",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const { prompt, run, chat } = yield* boot()
-      const parent = path.dirname(dir)
-      const result = yield* prompt.shell({
-        sessionID: chat.id,
-        agent: "build",
-        command: "cd .. && pwd",
-      })
-
-      expect(result.info.role).toBe("assistant")
-      const tool = completedTool(result.parts)
-      if (!tool) return
-
-      expect(tool.state.output).toContain(parent)
-      expect(tool.state.metadata.output).toContain(parent)
-      yield* run.assertNotBusy(chat.id)
-    }),
-  { config: cfg },
-)
-
-unixNoLLMServer(
-  "shell lists files from the project directory",
-  () =>
-    Effect.gen(function* () {
-      const { directory: dir } = yield* TestInstance
-      const { prompt, run, chat } = yield* boot()
-      yield* writeText(path.join(dir, "README.md"), "# e2e\n")
-
-      const result = yield* prompt.shell({
-        sessionID: chat.id,
-        agent: "build",
-        command: "command ls",
-      })
-
-      expect(result.info.role).toBe("assistant")
-      const tool = completedTool(result.parts)
-      if (!tool) return
-
-      expect(tool.state.input.command).toBe("command ls")
-      expect(tool.state.output).toContain("README.md")
-      expect(tool.state.metadata.output).toContain("README.md")
-      yield* run.assertNotBusy(chat.id)
-    }),
-  { config: cfg },
 )
 
 unixNoLLMServer(

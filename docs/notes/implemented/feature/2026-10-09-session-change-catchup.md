@@ -60,7 +60,7 @@ GUI 从全局通道监听重连。首次先读水位再刷新快照，应用成�
 - `test/session/changes.test.ts`：事务回滚、漏广播、重放幂等、正文不落日志、分页、保留裁剪、缺号 reset、费用读取不变及删除级联。
 - `test/session/changes-config.test.ts`、`test/sync/{invariants,index}.test.ts`：配置及既有同步不变量。
 - `test/server/httpapi-public-openapi.test.ts`：有限整数和可空游标契约；HTTP exercise 有新路由场景。
-- `src/context/session-changes.test.ts`、`reconnect.test.ts`、`global-sync/event-reducer.test.ts`：全局重连、分页、真实 SDK 404 包装、失败/导航/流式竞态、完整消息替换、零窗口和有界回退；`mergeSnapshotWindow` 直调真实现（深层历史保留、游标保持/前进、空窗清理）。
+- `src/context/session-changes.test.ts` 保留分页、快照合并和有界回退；V1 退役后，重连补读和窗口切换看 `src/gui-v2/session-feed.test.ts`。
 - 真实浏览器漏广播 E2E（261009 补跑完成）：夹具服务端 `script/session-change-fixture-server.ts`（仅绑 127.0.0.1，路径强制锁 `.redcode/temp`，`/__probe/*` 需 token）+ 指向夹具端口的隔离 vite 前端。`publish:false` 改写 part 后 UI 停在旧文本，`server.connected` 触发补拉后显示新文本，费用与 token 不变，changes 游标推进到 latest。首次 catchup 必经 refreshSnapshot（after=-1 路径），该路径实测即合并版行为。
 - opencode、app 类型检查与 SDK 官方生成器。
 

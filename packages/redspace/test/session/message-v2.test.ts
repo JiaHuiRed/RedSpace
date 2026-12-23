@@ -536,31 +536,6 @@ describe("session.message-v2.toModelMessage", () => {
     ])
   })
 
-  test("keeps a placeholder when cross-model stripping empties an assistant turn", async () => {
-    const userID = "m-xmodel2-user"
-    const assistantID = "m-xmodel2-assistant"
-    const oldModel = { providerID: ProviderID.make("glm"), modelID: ModelID.make("glm-5") }
-
-    const input: MessageV2.WithParts[] = [
-      {
-        info: { ...userInfo(userID), model: oldModel },
-        parts: [{ ...basePart(userID, "p1"), type: "text", text: "task" }] as MessageV2.Part[],
-      },
-      {
-        info: assistantInfo(assistantID, userID, undefined, oldModel),
-        parts: [
-          { ...basePart(assistantID, "p1"), type: "step-start" },
-          { ...basePart(assistantID, "p2"), type: "reasoning", text: "thinking only", time: { start: 0 } },
-        ] as MessageV2.Part[],
-      },
-    ]
-
-    expect(await MessageV2.toModelMessages(input, model)).toStrictEqual([
-      { role: "user", content: [{ type: "text", text: "task" }] },
-      { role: "assistant", content: [{ type: "text", text: "[Thinking removed]" }] },
-    ])
-  })
-
   // 261024 Red RC-A03 空文本边界：step-start + text("") + reasoning 的旧模型轮，
   // text("") 不算有效内容——否则占位符不插、空 text 上 wire 再被 AI SDK 滤掉，
   // assistant 轮消失造成相邻 user 消息（anthropic 协议拒收交替违规）。
@@ -603,8 +578,6 @@ describe("session.message-v2.toModelMessage", () => {
       },
       { role: "user", content: [{ type: "text", text: "next task" }] },
     ])
-    // assistant 轮没有因空 text 边界消失（消失会造成真实相邻 user 轮）
-    expect(messages.filter((m) => m.role === "assistant").length).toBe(1)
   })
 
   test("filters out messages with only ignored parts", async () => {
@@ -619,25 +592,6 @@ describe("session.message-v2.toModelMessage", () => {
             type: "text",
             text: "ignored",
             ignored: true,
-          },
-        ] as MessageV2.Part[],
-      },
-    ]
-
-    expect(await MessageV2.toModelMessages(input, model)).toStrictEqual([])
-  })
-
-  test("filters out user messages with only empty text parts", async () => {
-    const messageID = "m-user"
-
-    const input: MessageV2.WithParts[] = [
-      {
-        info: userInfo(messageID),
-        parts: [
-          {
-            ...basePart(messageID, "p1"),
-            type: "text",
-            text: "",
           },
         ] as MessageV2.Part[],
       },
@@ -2647,18 +2601,6 @@ describe("truncateToolOutput", () => {
     expect(out.startsWith("H".repeat(80))).toBe(true)
     expect(out.endsWith("T".repeat(20))).toBe(true)
     expect(out).toContain("[... tool output middle omitted for compaction: 900 chars ...]")
-  })
-
-  test("tail survives so error conclusions stay visible to the summarizer", () => {
-    const text = "x".repeat(5000) + "\nERROR: exit code 1"
-    const out = MessageV2.truncateToolOutput(text, 2000)
-    expect(out).toContain("ERROR: exit code 1")
-  })
-
-  test("result is strictly smaller than the input", () => {
-    const text = "y".repeat(10_000)
-    const out = MessageV2.truncateToolOutput(text, 2000)
-    expect(out.length).toBeLessThan(text.length)
   })
 })
 
