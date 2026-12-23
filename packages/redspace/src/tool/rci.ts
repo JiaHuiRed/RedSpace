@@ -28,8 +28,9 @@ const symbolParams = Schema.Struct({
 })
 
 const notice = "\n[Partial results: coverage limited, absence unproven.]"
-const contextBudget = 4096
-const maxBlocks = 16
+// 首屏预算覆盖常见单标识符查询（如 recordMcpCall 约 9 KiB），宽查超 24 段仍标 partial。
+const contextBudget = 12288
+const maxBlocks = 24
 const maxLineColumns = 200
 
 function result(

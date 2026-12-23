@@ -2543,12 +2543,12 @@ export const layer = Layer.effect(
             // injection-registry: rci-routing
             system.push(
               [
-                "Workspace search:",
-                visible.code_refs && "Usage: start with code_refs(name). Answer from its LSP source if sufficient. Verify text hits.",
-                visible.code_symbol && "Definition: code_symbol first; add file if known.",
+                "Workspace search: prefer these tools over shell, even GDScript.",
+                visible.code_symbol && "Definitions: code_symbol(name[,file]); no lines = body.",
                 visible.code_context && "Entry: code_context with source terms.",
-                "Prefer to shell, even for GDScript. Read ranges or gaps. Literals: fff/grep. UI: IndexGraph. Partial ≠ exhaustive.",
-                visible.read && visible.edit && "Before edit, call read on target lines; search doesn't count.",
+                visible.code_refs && "Usage: code_refs(name); answer from its LSP if enough; verify text hits.",
+                "Known paths: read. Literals: fff/grep. Read ranges/gaps. UI: IndexGraph. Partial ≠ exhaustive.",
+                visible.read && visible.edit && "Before edit: read target lines; search doesn't count.",
               ].filter(Boolean).join(" "),
             )
           }

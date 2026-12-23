@@ -30,6 +30,8 @@ patches:
       261221 查用法先用 code_refs(name)，语义证据足够时直接回答，不禁止补读。只在 read、edit
       同时可用时提醒先读目标行。删除 explore 重复指引。Astra high 同题首请求增量 587→480 Token；
       两轮引用题一轮直接回答、一轮补读，另测信息缺失时能追查来源。见 2026-12-20-rci-sessions.md。
+      261223 改写成场景化措辞：定义/入口/用法先用 RCI，已知路径 read，字面量 fff/grep。
+      三工具加 read/edit 全可见时 382 字节，仍在 384 字节上限内；出站测试复核可见性裁剪。
 
   - id: default-tool-order
     file: packages/redspace/src/session/prompt/default.md

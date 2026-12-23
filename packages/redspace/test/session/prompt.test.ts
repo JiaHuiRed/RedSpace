@@ -2681,14 +2681,15 @@ it.instance("RCI guidance follows each fresh Code request's visible search tools
       const guide = String(body.messages[0].content).split("\n").find((line) => line.startsWith("Workspace search:"))
       expect(Buffer.byteLength(guide ?? "")).toBeLessThanOrEqual(384)
       expect(guide).not.toContain("jcodemunch")
-      expect(guide).toContain("code_symbol first; add file if known")
+      expect(guide).toContain("Known paths: read")
+      expect(guide).toContain("code_symbol(name[,file]); no lines = body")
       expect(toolDescription(body, "code_symbol")).toContain("Omit lines for body")
       expect(toolDescription(body, "code_refs")).toContain("file+line+column (1-based UTF-16)")
       expect(guide).toContain("code_context with source terms")
-      expect(guide).toContain("start with code_refs(name). Answer from its LSP source if sufficient. Verify text hits")
-      expect(guide).toContain("Read ranges or gaps")
+      expect(guide).toContain("code_refs(name); answer from its LSP if enough; verify text hits")
+      expect(guide).toContain("Read ranges/gaps")
       expect(guide).toContain("Literals: fff/grep")
-      expect(guide?.includes("Before edit, call read on target lines")).toBe(
+      expect(guide?.includes("Before edit: read target lines")).toBe(
         !!toolDescription(body, "edit") && !!toolDescription(body, "read"),
       )
       for (const id of ids) {

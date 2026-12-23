@@ -448,21 +448,27 @@ it.instance("rejects direct and linked workspace escapes", () =>
 )
 
 it.instance(
-  "reserves hits across files before expanding context and honors an explicit larger budget",
+  "reserves hits across files within default and explicit budgets",
   () =>
     Effect.gen(function* () {
       const context = yield* (yield* CodeContextTool).init()
       const query = "probeBudget"
       const first = yield* context.execute({ query }, ctx)
-      const large = yield* context.execute({ query, maxBytes: 8192 }, ctx)
-      expect(context.description).toContain("4096")
-      expect(first.metadata).toMatchObject({ files: 10, blocks: 10, truncated: true })
-      expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(4096)
-      expect(Buffer.byteLength(large.output)).toBeGreaterThan(4096)
-      expect(Buffer.byteLength(large.output)).toBeLessThanOrEqual(8192)
+      const large = yield* context.execute({ query, maxBytes: 16384 }, ctx)
+      const tight = yield* context.execute({ query, maxBytes: 4096 }, ctx)
+      expect(context.description).toContain("12288")
+      expect(first.metadata).toMatchObject({ files: 10, blocks: 10, truncated: false })
+      expect(Buffer.byteLength(first.output)).toBeGreaterThan(4096)
+      expect(Buffer.byteLength(first.output)).toBeLessThanOrEqual(12288)
+      expect(Buffer.byteLength(large.output)).toBeGreaterThanOrEqual(Buffer.byteLength(first.output))
+      expect(Buffer.byteLength(large.output)).toBeLessThanOrEqual(16384)
+      expect(tight.metadata).toMatchObject({ files: 10, blocks: 10, truncated: true })
+      expect(Buffer.byteLength(tight.output)).toBeLessThanOrEqual(4096)
       for (let i = 0; i < 10; i++) {
         expect(first.output).toContain(`unit${i}.ts:4\n`)
         expect(first.output).toContain(`3: // before ${i}\n4: probeBudget(${i})\n5: // after ${i}`)
+        expect(tight.output).toContain(`unit${i}.ts:4\n`)
+        expect(tight.output).toContain(`4: probeBudget(${i})`)
       }
     }),
   {
@@ -515,7 +521,7 @@ it.instance("recovers precise identifiers past capped broad hits, including shor
       for (const query of ["PR 评论", "pr 评论", "locateReview common"]) {
         const result = yield* tool.execute({ query }, ctx)
         expect(result.output).toContain("function locateReview")
-        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+        expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12288)
       }
     }
   }),
@@ -585,7 +591,7 @@ it.instance(
       expect(result.output).toContain("Local import candidates")
       expect(result.output).toContain("item.ts")
       expect(result.output.split("Local import candidates").at(-1)).not.toMatch(/hidden|outside|other|grandchild/)
-      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+      expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(12288)
       const plain = yield* tool.execute({ query: "renderView" }, ctx)
       expect(plain.output).not.toContain("Local import")
     }),
@@ -704,7 +710,7 @@ it.instance(
       const context = yield* (yield* CodeContextTool).init()
       const query = "build pending queue"
       const compact = yield* context.execute({ query }, ctx)
-      const expanded = yield* context.execute({ query, maxBytes: 8192 }, ctx)
+      const expanded = yield* context.execute({ query, maxBytes: 16384 }, ctx)
       for (const item of [compact, expanded]) {
         expect(item.output).toContain("buildPendingQueue()")
         expect(item.output).toContain("use.ts:1")
