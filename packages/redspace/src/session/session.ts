@@ -128,6 +128,7 @@ export function fromRow(row: SessionRow): Info {
       cache: {
         read: row.tokens_cache_read,
         write: row.tokens_cache_write,
+        ...(row.tokens_cache_covered == null ? {} : { covered: row.tokens_cache_covered }),
       },
     },
     share,
@@ -173,6 +174,7 @@ export function toRow(info: Info) {
     tokens_reasoning: (info.tokens ?? EmptyTokens).reasoning,
     tokens_cache_read: (info.tokens ?? EmptyTokens).cache.read,
     tokens_cache_write: (info.tokens ?? EmptyTokens).cache.write,
+    tokens_cache_covered: info.tokens?.cache.covered ?? null,
     revert: info.revert ?? null,
     permission: info.permission,
     time_created: info.time.created,
@@ -211,6 +213,7 @@ const Tokens = Schema.Struct({
     read: Schema.Finite,
     write: Schema.Finite,
     miss: Schema.optional(Schema.Finite),
+    covered: Schema.optional(Schema.Finite),
   }),
 })
 
@@ -470,9 +473,9 @@ export const getUsage = (input: {
   const outputTokens = safe(input.usage.outputTokens ?? 0)
   const reasoningTokens = safe(input.usage.reasoningTokens ?? 0)
 
-  const cacheReadInputTokens = safe(
-    Number(input.usage.cacheReadInputTokens ?? input.metadata?.["deepseek"]?.["promptCacheHitTokens"] ?? 0),
-  )
+  const reportedRead = input.usage.cacheReadInputTokens ?? input.metadata?.["deepseek"]?.["promptCacheHitTokens"]
+  const cacheReadInputTokens = safe(Number(reportedRead ?? 0))
+  const hasRead = typeof reportedRead === "number" && Number.isSafeInteger(reportedRead) && reportedRead >= 0
   // 261126 Red FR-02: DeepSeek's promptCacheMissTokens is uncached input already included in
   // usage.inputTokens, not a cache write. Never route it here; only forward accounting changes,
   // historical step-finish rows keep their old split (no ledger backfill).
@@ -526,6 +529,7 @@ export const getUsage = (input: {
       write: cacheWriteInputTokens,
       read: cacheReadInputTokens,
       miss: cacheMissInputTokens,
+      covered: hasRead ? cacheMissInputTokens + cacheReadInputTokens + cacheWriteInputTokens : 0,
     },
   }
 

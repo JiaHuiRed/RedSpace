@@ -1,5 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
+import { applyUsage } from "@/session/projectors"
+import { Database } from "@/storage/db"
 import { Session as SessionNs } from "@/session/session"
 import * as SessionUsage from "@/session/usage"
 import { InstanceState } from "@/effect/instance-state"
@@ -25,6 +27,7 @@ const assistant = Effect.fn("Test.assistant")(function* (
   created: number,
   output: number,
   cost = 1,
+  covered?: number,
 ) {
   const session = yield* SessionNs.Service
   const id = MessageID.ascending()
@@ -39,7 +42,7 @@ const assistant = Effect.fn("Test.assistant")(function* (
     providerID: "test-provider",
     path: { cwd: "/", root: "/" },
     cost,
-    tokens: { input: 10, output, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
+    tokens: { input: 10, output, reasoning: 0, cache: { read: 0, write: 0, miss: 10, ...(covered === undefined ? {} : { covered }) } },
   } as unknown as MessageV2.Info)
   return id
 })
@@ -88,6 +91,38 @@ const projectID = Effect.gen(function* () {
 })
 
 describe("SessionUsage.aggregate 指纹短路", () => {
+  it.instance("persists weighted coverage, reverses it with step costs and keeps old zero rows unknown", () =>
+    withSession((sessionID) =>
+      Effect.gen(function* () {
+        const session = yield* SessionNs.Service
+        const project = yield* projectID
+        const now = Date.now()
+        yield* assistant(sessionID, now, 1, 0, 10)
+        yield* assistant(sessionID, now + 10, 1, 0)
+        const totals = SessionUsage.aggregate({ projectID: project, range: "all", now })
+        expect(totals.tokens).toMatchObject({ cacheCovered: 10, input: 20, cacheRead: 0 })
+        const recorded = { cost: 1, tokens: { input: 100, output: 1, reasoning: 0, cache: { read: 900, write: 0, covered: 1000 } } }
+        const missing = { cost: 2, tokens: { input: 1000, output: 1, reasoning: 0, cache: { read: 0, write: 0, covered: 0 } } }
+        const zero = { cost: 3, tokens: { input: 500, output: 1, reasoning: 0, cache: { read: 0, write: 0, covered: 500 } } }
+        Database.use((db) => {
+          applyUsage(db, sessionID, recorded)
+          applyUsage(db, sessionID, missing)
+          applyUsage(db, sessionID, zero)
+        })
+        const saved = yield* session.get(sessionID)
+        expect(saved.tokens).toMatchObject({ input: 1600, cache: { read: 900, covered: 1500 } })
+        expect(saved.cost).toBe(6)
+        Database.use((db) => {
+          applyUsage(db, sessionID, zero, -1)
+          applyUsage(db, sessionID, missing, -1)
+        })
+        const reverted = yield* session.get(sessionID)
+        expect(reverted.tokens).toMatchObject({ input: 100, cache: { read: 900, covered: 1000 } })
+        expect(reverted.cost).toBe(1)
+      }),
+    ),
+  )
+
   it.instance("同一指纹下第二次调用直接复用上一次的结果", () =>
     withSession((sessionID) =>
       Effect.gen(function* () {

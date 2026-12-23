@@ -38,6 +38,7 @@ export class Info extends Schema.Class<Info>("Session.Info")({
     cache: Schema.Struct({
       read: Schema.Finite,
       write: Schema.Finite,
+      covered: optionalOmitUndefined(Schema.Finite),
     }),
   }),
   time: Schema.Struct({
@@ -188,6 +189,7 @@ export const layer = Layer.effect(
           cache: {
             read: row.tokens_cache_read,
             write: row.tokens_cache_write,
+            covered: row.tokens_cache_covered ?? undefined,
           },
         },
         time: {

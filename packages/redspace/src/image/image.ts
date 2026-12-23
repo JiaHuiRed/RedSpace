@@ -3,7 +3,7 @@ import type { MessageV2 } from "@/session/message-v2"
 import { MAX_SOURCE_PIXELS, pngDimensions } from "@/util/media"
 import * as Log from "@redcode-ai/core/util/log"
 import { Context, Effect, Layer, Schema } from "effect"
-import { loadPhoton as loadPhotonModule } from "./photon"
+import { loadPhoton as loadPhotonModule, type Photon } from "./photon"
 
 export { pngDimensions }
 
@@ -42,6 +42,24 @@ const AUTO_RESIZE = true
 // 导出是为了让 image.test.ts 能钉住「严格递减」这条不变式 —— 它此前是文件内 const，
 // 测试拿不到，这正是这个 bug 能长期存活的结构性原因。
 export const JPEG_QUALITIES = [80, 70, 55, 40]
+
+// JPEG drops alpha. Materialize an opaque copy once per size, only if the PNG
+// didn't fit and there are actually translucent pixels. The caller owns both.
+function jpegOnWhite(photon: Photon, image: InstanceType<Photon["PhotonImage"]>) {
+  const rgba = image.get_raw_pixels()
+  let changed = false
+  for (let i = 0; i < rgba.length; i += 4) {
+    const alpha = rgba[i + 3]
+    if (alpha === 255) continue
+    changed = true
+    for (let channel = i; channel < i + 3; channel++) {
+      rgba[channel] = Math.round((rgba[channel] * alpha + 255 * (255 - alpha)) / 255)
+    }
+    rgba[i + 3] = 255
+  }
+  return changed ? new photon.PhotonImage(rgba, image.get_width(), image.get_height()) : image
+}
+
 const log = Log.create({ service: "image" })
 
 export class ResizerUnavailableError extends Schema.TaggedError<ResizerUnavailableError>()(
@@ -239,22 +257,27 @@ export const layer = Layer.effect(
           //    选中 —— 那正是上游 #2885 那类「照片被路由到无损编码器」的病。alpha 探测
           //    只读源 mime，不解码、零成本；非 JPEG 一律保守当作可能有 alpha。
           const mayHaveAlpha = input.mime !== "image/jpeg"
+          let jpeg = mayHaveAlpha ? undefined : resized
           const ladder: Array<{ mime: string; encode: () => Uint8Array }> = [
             ...(mayHaveAlpha ? [{ mime: "image/png", encode: () => resized.get_bytes() }] : []),
             ...JPEG_QUALITIES.map((quality) => ({
               mime: "image/jpeg",
-              encode: () => resized.get_bytes_jpeg(quality),
+              encode: () => (jpeg ??= jpegOnWhite(photon, resized)).get_bytes_jpeg(quality),
             })),
           ]
           let candidate: { data: string; mime: string; bytes: number } | undefined
-          for (const step of ladder) {
-            const data = Buffer.from(step.encode()).toString("base64")
-            const encoded = Buffer.byteLength(data, "utf8")
-            if (encoded > info.maxBase64Bytes) continue
-            candidate = { data, mime: step.mime, bytes: encoded }
-            break
+          try {
+            for (const step of ladder) {
+              const data = Buffer.from(step.encode()).toString("base64")
+              const encoded = Buffer.byteLength(data, "utf8")
+              if (encoded > info.maxBase64Bytes) continue
+              candidate = { data, mime: step.mime, bytes: encoded }
+              break
+            }
+          } finally {
+            if (jpeg && jpeg !== resized) jpeg.free()
+            resized.free()
           }
-          resized.free()
 
           if (candidate) {
             log.info("using resized image", {

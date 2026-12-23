@@ -10,6 +10,7 @@ import {
   readerContextView,
   readerQuotaPeak,
   readerQuotaWindows,
+  readerTurnCache,
   readerTurnCacheHit,
   readerTurnCost,
   readerTurnEndingAt,
@@ -46,6 +47,7 @@ function assistant(input: {
   context?: number
   input?: number
   read?: number
+  covered?: number
   miss?: number
   write?: number
   modelID?: string
@@ -93,6 +95,7 @@ function assistant(input: {
         ...(input.context === undefined ? {} : { context: input.context }),
         cache: {
           read: input.read ?? 0,
+          covered: input.covered,
           write: input.write ?? 0,
           ...(input.miss === undefined ? {} : { miss: input.miss }),
         },
@@ -296,6 +299,25 @@ test("quota helpers pick the peak window and expose real window rows", () => {
   }
   expect(readerQuotaPeak([quota as never])).toBe(72)
   expect(readerQuotaWindows(quota as never).map((row) => row.key)).toEqual(["primary", "secondary"])
+})
+
+test("cache reads distinguish missing, explicit zero, legacy, write-only and uneven partial input", () => {
+  const known = assistant({ id: "hit", parentID: "u", created: 3, input: 100, read: 900, covered: 1000 })
+  const zero = assistant({ id: "zero", parentID: "u", created: 4, input: 1000, covered: 1000 })
+  const unknown = assistant({ id: "missing", parentID: "u", created: 5, input: 1000, covered: 0 })
+  const write = assistant({ id: "write", parentID: "u", created: 6, input: 2800, write: 200, covered: 0 })
+  const legacy = assistant({ id: "old", parentID: "u", created: 7, input: 1000 })
+  const turn = (...rows: SessionFeedRow[]) => buildReaderTurns([user("u", 1), ...rows])[0]
+  expect(readerTurnCacheHit(turn(unknown))).toBeUndefined()
+  expect(readerTurnCacheHit(turn(legacy))).toBeUndefined()
+  expect(readerTurnCacheHit(turn(write))).toBeUndefined()
+  expect(readerTurnCacheHit(turn(zero))).toBe(0)
+  expect(readerTurnCacheHit(turn(known, zero))).toBe(45)
+  expect(readerTurnCacheHit(turn(known, unknown))).toBeUndefined()
+  expect(readerTurnCache(turn(known, unknown))).toMatchObject({ reportedPercent: 90, coverage: 50 })
+  expect(readerTurnCache(turn(known, write))).toMatchObject({ reportedPercent: 90, coverage: 25 })
+  const ledger = { tokens: { input: 1100, output: 1, reasoning: 0, cache: { read: 900, write: 0, covered: 1000 } } }
+  expect(readerCumulativeUsage(ledger as Session, []).cache).toMatchObject({ reportedPercent: 90, coverage: 50 })
 })
 
 test("Conn weights this turn's steps by token count and excludes interleaved steps of other turns", () => {

@@ -1,4 +1,4 @@
-import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { cacheBuckets, cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import type { Message } from "@redcode-ai/sdk/v2/client"
 import { Show } from "solid-js"
 import { guiV2Locale, t } from "./strings"
@@ -11,18 +11,8 @@ export function TurnUsage(props: { message: Message }) {
   return (
     <Show when={assistant()}>
       {(message) => {
-        const cache = () => message().tokens?.cache
-        const buckets = () => ({
-          read: cache()?.read ?? 0,
-          miss: cache()?.miss ?? message().tokens?.input ?? 0,
-          write: cache()?.write ?? 0,
-        })
-        const rate = () => {
-          const b = buckets()
-          // The message projection normalizes missing provider counters to zero.
-          // Don't turn an unreported cache field into a claim of 0% hits.
-          return b.read || b.write || cache()?.miss ? cacheHitPercent(b, 2) : undefined
-        }
+        const buckets = () => cacheBuckets(message().tokens)
+        const rate = () => cacheHitPercent(buckets(), 2)
         return (
           <details class="session-reader-usage" data-slot="turn-usage">
             <summary>

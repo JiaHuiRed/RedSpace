@@ -49,11 +49,10 @@ import {
   type SidecarListener,
 } from "./server"
 import { getStore } from "./store"
-import { killSidecarTreeSync } from "./sidecar-process"
 import { createSidecarSupervisor } from "./sidecar-supervisor"
 import { createDesktopSampler } from "./runtime-snapshot"
 import { readWindowsTree } from "./windows-runtime"
-import { beginStaleSidecarSweep, forgetSidecarTree, killOrphanChildren, rememberSidecarTree } from "./sidecar-registry"
+import { beginStaleSidecarSweep, cleanupSidecar, type Tree } from "./sidecar-registry"
 import {
   createMainWindow,
   getMainWindows,
@@ -218,18 +217,16 @@ function querySidecarProcessTree(rootPid: number): Promise<void> {
     )
   })
 }
-// 260609 CC sidecar PID 留给 exit/SIGINT/SIGTERM 同步兜底用：dev 热重启时 electron-vite 掐主进程、
-//   before-quit/will-quit 不一定触发，优雅 stop 来不及跑→MCP 孙进程成孤儿。捕到信号即 taskkill /T 整树。
+// server.ts holds the live utility-process handle. On abrupt exit it stops
+// only that process and leaves the ownership record for cold-start cleanup.
 let sidecarPid: number | undefined
 let sidecarCleanupHooked = false
 
 function hookSidecarCleanup() {
   if (sidecarCleanupHooked) return
   sidecarCleanupHooked = true
-  process.on("exit", () => killSidecarTreeSync(sidecarPid))
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
-      killSidecarTreeSync(sidecarPid)
       process.exit(0)
     })
   }
@@ -284,9 +281,7 @@ async function stopCurrentSidecar() {
   const current = server
   server = null
   await current.stop()
-  sidecarPid = undefined
-  // 260916 Red 树已经连孩子一起杀掉（taskkill /T），记录留着只会让下次启动白扫一遍。
-  forgetSidecarTree()
+  await orphanCleanup
 }
 
 async function killSidecar() {
@@ -323,7 +318,6 @@ const supervisor = createSidecarSupervisor({
     const cfg = sidecarSpawnCfg
     if (!cfg) throw new Error("sidecar spawn requested before the server configuration is ready")
     // 261024 Red 上代孤儿清完才起新进程——与冷启动 sweep-then-spawn 同一条先后硬约束。
-    //   killOrphanChildren 内部逐步吞错，这里不会因单步清扫失败而卡住恢复。
     await orphanCleanup
     signal.throwIfAborted()
     const hook = nextSpawnHook
@@ -335,8 +329,8 @@ const supervisor = createSidecarSupervisor({
       onSqliteProgress: hook.onSqliteProgress,
       onStdout: (message) => writeLog("server", "stdout", { message }),
       onStderr: (message) => writeLog("server", "stderr", { message }, "warn"),
-      onExit: (code) => {
-        handleSidecarExit(code)
+      onExit: (code, tree) => {
+        handleSidecarExit(code, tree)
         onExit(code)
       },
     })
@@ -347,7 +341,6 @@ const supervisor = createSidecarSupervisor({
     sidecarPid = listener.pid
     sidecarStartedAt = Date.now()
     hookSidecarCleanup()
-    rememberSidecarTree(process.pid, listener.pid)
     return { pid: listener.pid, waitHealthy: () => health.waitUntilHealthy() }
   },
   kill: () => stopCurrentSidecar(),
@@ -443,19 +436,15 @@ function disposeWeixinChat() {
 }
 
 /** 只负责退出后的日志与清理；推动恢复是 sidecar-supervisor 的事（按代次去重）。 */
-function handleSidecarExit(code: number) {
+function handleSidecarExit(code: number, tree?: Tree) {
+  if (tree) {
+    orphanCleanup = orphanCleanup.then(() => cleanupSidecar(tree)).catch(() => undefined)
+    if (sidecarPid !== undefined && sidecarPid !== tree.sidecarPid) return
+  }
   disposeWeixinChat()
   const aliveMs = sidecarStartedAt === undefined ? undefined : Date.now() - sidecarStartedAt
   sidecarStartedAt = undefined
   writeLog("utility", "sidecar exited", { code, aliveMs }, "warn")
-  // 260916 Red sidecar 死了，但它拉起的 MCP 子进程还活着（Windows 上没有 job object 兜底），
-  //   接下来 respawn 会把新的一套拉起来，旧的就永远留成孤儿。趁还知道旧 PID，先清掉它的孩子。
-  //   261024 Red 清扫异步化后不再 fire-and-forget：记进 orphanCleanup 链，下一次 spawn
-  //   （恢复/手动重试都走同一入口）会先等它完成，恢复「清完旧树再拉新树」的先后。
-  if (sidecarPid !== undefined) {
-    const pid = sidecarPid
-    orphanCleanup = orphanCleanup.then(() => killOrphanChildren(pid)).catch(() => undefined)
-  }
   sidecarPid = undefined
   server = null
 }

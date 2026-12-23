@@ -14,8 +14,8 @@
  * - 调用方决定**空值语义**（`undefined` 还是 `null`、零命中算不算有数据）；
  * - 调用方决定**显示精度**（`digits`，0/1/2 位）。
  *
- * 行为边界：`read = 0` 但分母 > 0 时这里返回 0（确实是全未命中）。要把「没有
- * 缓存读入」显示成「—」的调用方，自己判 `read > 0`——那是展示策略，不是口径。
+ * 供应商没有报告缓存读取时，计费桶仍按原值入账。展示侧通过 covered 区分
+ * 缺报与明确的零命中。混合窗口不能用全量输入作已上报读数的分母。
  */
 
 export type CacheTokenBuckets = {
@@ -28,12 +28,47 @@ export type CacheTokenBuckets = {
   miss: number
   /** 缓存写入 token（DeepSeek 恒 0，部分供应商非 0）。 */
   write: number
+  /** 有明确读取计数的输入量。纯数值计算不传，消息交给 cacheBuckets。 */
+  covered?: number
+}
+
+type UsageTokens = {
+  input: number
+  cache: { read: number; miss?: number; write: number; covered?: number }
+}
+
+export function cacheBuckets(tokens: UsageTokens) {
+  const { read, write, miss = tokens.input } = tokens.cache
+  // Old records have no presence flag. A positive read is evidence of a hit,
+  // but their normalized zero cannot establish a measured miss.
+  const covered = tokens.cache.covered ?? (read > 0 ? read + miss + write : 0)
+  return { read, miss, write, covered }
+}
+
+export function emptyCache() {
+  return { read: 0, miss: 0, write: 0, covered: 0 }
+}
+
+export function addCache(sum: ReturnType<typeof emptyCache>, tokens: UsageTokens) {
+  const next = cacheBuckets(tokens)
+  sum.read += next.read
+  sum.miss += next.miss
+  sum.write += next.write
+  sum.covered += next.covered
+  return next
+}
+
+export function projectCache(tokens: { input: number; cacheRead: number; cacheWrite: number; cacheCovered?: number }) {
+  return cacheBuckets({
+    input: tokens.input,
+    cache: { read: tokens.cacheRead, write: tokens.cacheWrite, covered: tokens.cacheCovered },
+  })
 }
 
 /** 0..1 命中率；分母为 0（没有任何输入）时返回 undefined。 */
 export function cacheHitRate(buckets: CacheTokenBuckets): number | undefined {
   const denom = buckets.read + buckets.miss + buckets.write
-  if (denom <= 0) return undefined
+  if (denom <= 0 || (buckets.covered !== undefined && buckets.covered !== denom)) return undefined
   return buckets.read / denom
 }
 

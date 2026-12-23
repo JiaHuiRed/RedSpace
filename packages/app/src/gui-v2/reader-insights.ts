@@ -1,6 +1,6 @@
 import { readCommentPart } from "@/utils/comment-note"
 import { createMemo, mapArray, type Accessor } from "solid-js"
-import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { addCache, cacheBuckets, cacheHitPercent, emptyCache } from "@redcode-ai/core/util/cache-rate"
 import type {
   AssistantMessage,
   Goal,
@@ -60,7 +60,7 @@ export type ReaderCumulativeUsage = {
   tokens: { session?: number; subagent?: number; total?: number }
   subagentsKnown: boolean
   cost?: ReaderCost
-  cache?: { read: number; miss: number; percent?: number }
+  cache?: ReturnType<typeof cacheSummary>
 }
 
 export type ReaderCost = {
@@ -201,7 +201,7 @@ export function readerCumulativeUsage(
   const tokens = session?.tokens
   const sessionTokens = tokens ? tokenTotal(tokens) : undefined
   // TUI Hit/Miss：会话行的 input 不含写入；写入同样未命中，计入未命中总数一次。
-  const cache = tokens && { read: tokens.cache.read, miss: tokens.input, write: tokens.cache.write }
+  const cache = tokens && cacheBuckets(tokens)
   const subagentsKnown = children !== undefined
   const totals = subagentsKnown
     ? sessionTokenTotals(sessionTokens, children)
@@ -214,11 +214,7 @@ export function readerCumulativeUsage(
     },
     subagentsKnown,
     cost: readerCost(session, children, fallbackCurrency),
-    cache: cache && {
-      read: cache.read,
-      miss: cache.miss + cache.write,
-      percent: cache.read > 0 ? cacheHitPercent(cache, 2) : undefined,
-    },
+    cache: cache && cacheSummary(cache),
   }
 }
 
@@ -451,16 +447,29 @@ export function readerTurnStats(turn: ReaderTurn): ReaderTurnStats {
   }
 }
 
-/** Conn 按本轮所有请求的输入量加权，不能平均单次百分比。 */
-export function readerTurnCacheHit(turn: ReaderTurn | undefined) {
-  if (!turn) return
-  const totals = { read: 0, miss: 0, write: 0 }
-  for (const { tokens } of turn.assistants) {
-    totals.read += tokens.cache.read
-    totals.miss += tokens.cache.miss ?? tokens.input
-    totals.write += tokens.cache.write
+/** Keep the full rate unknown for a partial sample. The detail view may
+ * show a rate for reported input only, alongside its token-weighted coverage. */
+function cacheSummary({ read, miss, write, covered }: ReturnType<typeof emptyCache>) {
+  const total = read + miss + write
+  if (covered <= 0 || covered > total || covered < read) return undefined
+  const percent = cacheHitPercent({ read, miss: covered - read, write: 0 }, 2)
+  if (covered === total) return { read, miss: miss + write, percent }
+  return {
+    percent: undefined,
+    reportedPercent: percent,
+    coverage: cacheHitPercent({ read: covered, miss: total - covered, write: 0 }, 2),
   }
-  return cacheHitPercent(totals, 2)
+}
+
+export function readerTurnCache(turn: ReaderTurn | undefined) {
+  if (!turn) return
+  const totals = emptyCache()
+  for (const { tokens } of turn.assistants) addCache(totals, tokens)
+  return cacheSummary(totals)
+}
+
+export function readerTurnCacheHit(turn: ReaderTurn | undefined) {
+  return readerTurnCache(turn)?.percent
 }
 
 /** Only show a turn subtotal when every nonzero recorded step has a known currency.

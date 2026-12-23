@@ -1,3 +1,4 @@
+import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 import { NotFoundError } from "@/storage/storage"
 import { eq } from "drizzle-orm"
 import { and } from "drizzle-orm"
@@ -38,6 +39,11 @@ export function usage(part: MessageV2.Part | (typeof PartTable.$inferSelect)["da
 
 export function applyUsage(db: TxOrDb, sessionID: Session.Info["id"], value: Usage, sign = 1) {
   const delta = value.cost * sign
+  const covered = cacheBuckets(value.tokens).covered * sign
+  // Keep old counters intact. Seed a legacy row once, and reverse coverage
+  // with the same signed delta as the three billing buckets on detach/replay.
+  const previous = sql`coalesce(${SessionTable.tokens_cache_covered}, case when ${SessionTable.tokens_cache_read} > 0
+    then ${SessionTable.tokens_input} + ${SessionTable.tokens_cache_read} + ${SessionTable.tokens_cache_write} else 0 end)`
   // 260930 Red 分币种桶只动归属那一桶：无币种按 USD（processor 侧 warn 留痕），另一桶
   // 保持原值不动。coalesce 兜住未回填的旧行；sign=-1 的 revert 天然覆盖两桶。
   const bucket =
@@ -51,6 +57,7 @@ export function applyUsage(db: TxOrDb, sessionID: Session.Info["id"], value: Usa
       tokens_input: sql`${SessionTable.tokens_input} + ${value.tokens.input * sign}`,
       tokens_output: sql`${SessionTable.tokens_output} + ${value.tokens.output * sign}`,
       tokens_reasoning: sql`${SessionTable.tokens_reasoning} + ${value.tokens.reasoning * sign}`,
+      tokens_cache_covered: sql`max(0, ${previous} + ${covered})`,
       tokens_cache_read: sql`${SessionTable.tokens_cache_read} + ${value.tokens.cache.read * sign}`,
       tokens_cache_write: sql`${SessionTable.tokens_cache_write} + ${value.tokens.cache.write * sign}`,
       time_updated: sql`${SessionTable.time_updated}`,
@@ -100,6 +107,7 @@ export function toPartialRow(info: DeepPartial<Session.Info>) {
     tokens_input: grab(info, "tokens", (v) => grab(v, "input")),
     tokens_output: grab(info, "tokens", (v) => grab(v, "output")),
     tokens_reasoning: grab(info, "tokens", (v) => grab(v, "reasoning")),
+    tokens_cache_covered: grab(info, "tokens", (v) => grab(v, "cache", (cache) => grab(cache, "covered"))),
     tokens_cache_read: grab(info, "tokens", (v) => grab(v, "cache", (cache) => grab(cache, "read"))),
     tokens_cache_write: grab(info, "tokens", (v) => grab(v, "cache", (cache) => grab(cache, "write"))),
     revert: grab(info, "revert"),

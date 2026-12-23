@@ -98,11 +98,26 @@ function usage(value: unknown) {
   // The AI SDK preserves the original response as raw, so we check it as fallback.
   // 261126 Red FR-02: prompt_cache_miss_tokens is ordinary uncached input (prompt_tokens
   // already includes it), not a cache write. Only a real cacheWriteTokens is a write.
-  const deepSeekCacheRead = item.raw?.prompt_cache_hit_tokens as number | undefined
-  // 260714 Red: raw prompt_cache_hit_tokens can be cumulative KV-cache size, not per-request.
-  // Only use it as lowest-priority fallback if it's reasonable (≤ inputTokens for one request).
   const maxCacheRead = item.inputTokens ?? Infinity
-  const safeDeepSeekCacheRead = deepSeekCacheRead && deepSeekCacheRead <= maxCacheRead ? deepSeekCacheRead : undefined
+  const raw = item.raw
+  const validCount = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0
+  const cached = (details: unknown) =>
+    details && typeof details === "object" && "cached_tokens" in details && validCount(details.cached_tokens)
+      ? details.cached_tokens
+      : undefined
+  // OpenAI-compatible, Responses and Anthropic replace an absent raw count
+  // with zero. Only accept that zero when the original usage confirms it.
+  // Preserve explicit normalized counts when the provider supplies no raw usage.
+  const mapped = item.inputTokenDetails?.cacheReadTokens ?? item.cachedInputTokens
+  const deepSeek = raw?.prompt_cache_hit_tokens
+  const reported =
+    cached(raw?.prompt_tokens_details) ??
+    cached(raw?.input_tokens_details) ??
+    (validCount(raw?.cache_read_input_tokens) ? raw.cache_read_input_tokens : undefined) ??
+    (validCount(raw?.cachedContentTokenCount) ? raw.cachedContentTokenCount : undefined) ??
+    (validCount(raw?.cacheReadInputTokens) ? raw.cacheReadInputTokens : undefined) ??
+    (validCount(deepSeek) && deepSeek <= maxCacheRead ? deepSeek : undefined)
+  const cacheRead = validCount(mapped) && (mapped > 0 || !raw) ? mapped : reported
   // 261223 Red: @ai-sdk/openai-compatible 不映射 prompt_tokens_details.cache_write_tokens
   // （只读 cached_tokens）。Moonshot/Kimi Chat Completions 把缓存写单独报在这里；缺了它，
   // 缓存写会落进普通输入，session.getUsage 按 input 计价还把它算成 miss。按同口径从 raw 兜底。
@@ -123,7 +138,7 @@ function usage(value: unknown) {
     outputTokens: item.outputTokens,
     totalTokens: item.totalTokens,
     reasoningTokens: item.outputTokenDetails?.reasoningTokens ?? item.reasoningTokens,
-    cacheReadInputTokens: item.inputTokenDetails?.cacheReadTokens ?? item.cachedInputTokens ?? safeDeepSeekCacheRead,
+    cacheReadInputTokens: cacheRead,
     cacheWriteInputTokens: item.inputTokenDetails?.cacheWriteTokens ?? safeRawCacheWrite,
   }).filter((entry) => entry[1] !== undefined)
   return entries.length === 0 ? undefined : Object.fromEntries(entries)

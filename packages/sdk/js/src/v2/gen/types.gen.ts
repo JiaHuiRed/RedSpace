@@ -126,6 +126,7 @@ export type Session = {
       read: number
       write: number
       miss?: number
+      covered?: number
     }
   }
   share?: {
@@ -284,6 +285,7 @@ export type StepFinishPart = {
       read: number
       write: number
       miss?: number
+      covered?: number
     }
   }
 }
@@ -513,6 +515,7 @@ export type AssistantMessage = {
       read: number
       write: number
       miss?: number
+      covered?: number
     }
   }
   structured?: unknown
@@ -1750,6 +1753,7 @@ export type GlobalSession = {
       read: number
       write: number
       miss?: number
+      covered?: number
     }
   }
   share?: {
@@ -2904,6 +2908,7 @@ export type SyncEventSessionUpdated = {
           read: number
           write: number
           miss?: number
+          covered?: number
         }
       } | null
       share?: {
@@ -3853,6 +3858,7 @@ export type SyncEventSessionUpdated11 = {
           read: number
           write: number
           miss?: number
+          covered?: number
         }
       }
       share?: {
@@ -4512,6 +4518,7 @@ export type SessionInfo = {
     cache: {
       read: number
       write: number
+      covered?: number
     }
   }
   time: {
@@ -8440,6 +8447,7 @@ export type SessionUsageResponses = {
       reasoning: number
       cacheRead: number
       cacheWrite: number
+      cacheCovered?: number
     }
     cost: number
     activeDays: number

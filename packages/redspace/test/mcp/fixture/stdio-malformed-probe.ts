@@ -1,18 +1,20 @@
 // 261217 Red stdio 畸形报文探针：必须在独立子进程里跑（原因同 stdio-probe.ts）。
 // 服务端回一行非法 JSON，transport 应报通用错误并关闭连接，而不是把坏行留给在途请求超时。
-import { WindowsJobStdioClientTransport } from "../../../src/mcp/stdio"
+import { createStdioClientTransport } from "../../../src/mcp/stdio"
 
+const overflow = process.argv.includes("--overflow")
 const server = [
   'process.stdin.on("data", () => {',
-  '  process.stdout.write("not-json secret-server-value\\n")',
+  overflow ? '  process.stdout.write("x".repeat(1024))' : '  process.stdout.write("not-json secret-server-value\\n")',
   "  setInterval(() => {}, 1000)",
   "})",
 ].join("\n")
 
-const transport = new WindowsJobStdioClientTransport({
+const transport = createStdioClientTransport({
   command: process.platform === "win32" ? "node" : process.execPath,
   args: ["-e", server],
   stderr: "pipe",
+  maxBufferSize: overflow ? 512 : undefined,
 })
 
 let errorMessage = ""
@@ -32,6 +34,7 @@ try {
   await transport.start()
   await transport.send({ jsonrpc: "2.0", id: 1, method: "ping", params: {} })
   await closed
+  if (overflow && !errorMessage.includes("exceeded maximum size")) throw new Error("overflow not reported")
   if (!errorMessage) throw new Error("expected a transport error before close")
   if (errorMessage.includes("secret-server-value")) throw new Error(`server value leaked: ${errorMessage}`)
   process.exit(0)

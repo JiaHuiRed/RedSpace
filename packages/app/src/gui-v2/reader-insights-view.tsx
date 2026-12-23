@@ -29,7 +29,7 @@ import {
   readerQuotaTone,
   readerQuotaWindows,
   readerRows,
-  readerTurnCacheHit,
+  readerTurnCache,
   readerTurnCost,
   type ReaderContextView,
   type ReaderCost,
@@ -910,7 +910,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const context = createMemo(() => readerContextView(rows(), providers()))
   const cumulative = createMemo(() => readerCumulativeUsage(sessionInfo(), children(), context().costCurrency))
   const turns = createReaderTurns(rows)
-  const conn = createMemo(() => props.feed?.newer ? undefined : readerTurnCacheHit(turns().at(-1)))
+  const conn = createMemo(() => props.feed?.newer ? undefined : readerTurnCache(turns().at(-1)))
   const planVisible = () => readerGoalVisible(goal()) || todos().length > 0
   const quotaPeak = createMemo(() => readerQuotaPeak(quotas()))
   createEffect(() => setSessionInfo(props.session))
@@ -1225,16 +1225,38 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     <div class="reader-insight-list">
       <div class="reader-insight-detail-line">
         <span>{readerText("cache.conn")}</span>
-        <span data-slot="cache-conn">{formatter.percent(conn())}</span>
+        <span data-slot="cache-conn">{conn()?.coverage !== undefined ? readerText("cache.partial") : formatter.percent(conn()?.percent)}</span>
       </div>
-      <div class="reader-insight-detail-line">
-        <span>{readerText("cache.read")}</span>
-        <span>{formatter.number(cumulative().cache?.read)}</span>
-      </div>
-      <div class="reader-insight-detail-line">
-        <span>{readerText("cache.miss")}</span>
-        <span>{formatter.number(cumulative().cache?.miss)}</span>
-      </div>
+      <Show when={conn()?.coverage !== undefined}>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.turnReported")}</span>
+          <span>{formatter.percent(conn()?.reportedPercent)}</span>
+        </div>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.turnCoverage")}</span>
+          <span>{formatter.percent(conn()?.coverage)}</span>
+        </div>
+      </Show>
+      <Show when={cumulative().cache?.coverage !== undefined}>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.reported")}</span>
+          <span>{formatter.percent(cumulative().cache?.reportedPercent)}</span>
+        </div>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.coverage")}</span>
+          <span>{formatter.percent(cumulative().cache?.coverage)}</span>
+        </div>
+      </Show>
+      <Show when={cumulative().cache?.coverage === undefined}>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.read")}</span>
+          <span>{formatter.number(cumulative().cache?.read)}</span>
+        </div>
+        <div class="reader-insight-detail-line">
+          <span>{readerText("cache.miss")}</span>
+          <span>{formatter.number(cumulative().cache?.miss)}</span>
+        </div>
+      </Show>
     </div>
   )
 
@@ -1290,8 +1312,8 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
       />
       <InsightRow
         label={readerText("cache.hit")}
-        value={formatter.percent(cumulative().cache?.percent)}
-        empty={cumulative().cache?.percent === undefined}
+        value={cumulative().cache?.coverage !== undefined ? readerText("cache.partial") : formatter.percent(cumulative().cache?.percent)}
+        empty={!cumulative().cache}
         slot="cache-hit"
         details={cacheDetails()}
       />

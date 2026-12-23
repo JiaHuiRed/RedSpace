@@ -1,147 +1,142 @@
 import { profileDirectory } from "@redcode-ai/core/profile"
-import { execFile } from "node:child_process"
+import type { ChildEvent, ChildIdentity } from "@redcode-ai/core/sidecar-child"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { promisify } from "node:util"
+import { snapshot, terminate, validPid, type ProcessIdentity, type Target } from "./sidecar-process"
 
-// 260916 Red sidecar 拉起的 MCP 子进程在 Windows 上没有 job object 兜底（那套绑定依赖
-//   bun:ffi，GUI 的 sidecar 是 node bundle，用不了），所以父进程一死它们就成孤儿。
-//   两条路都会留下残骸：① sidecar 猝死重生时旧的一树没人清；② GUI 被强杀或崩溃时
-//   exit / SIGINT / SIGTERM / before-quit 一条都跑不到。实测残留 20+ 个 python/node/fff-mcp。
-//   这里落盘「谁在带这棵树」，并在两个时机按 ParentProcessId 反查清掉孩子。
-//   决策记录：docs/notes/implemented/bug-fix/2026-09-16-instance-cache-and-orphans.md
-// 261205 Red REDCODE_TEST_HOME 与 core Global / logging 用同一份测试契约：隔离验证
-//   实例的登记文件必须落在专属 home，否则会和正在使用的桌面实例互相覆盖/清理。
 export function sidecarTreeFile() {
   return path.join(process.env.REDCODE_TEST_HOME ?? os.homedir(), profileDirectory(), "data", "sidecar-tree.json")
 }
 
-interface Tree {
-  appPid: number
-  sidecarPid: number
+type LaunchWindow = { before: number; after: number }
+export type Tree = LaunchWindow & { appPid: number; sidecarPid: number; children: ChildIdentity[] }
+
+function validWindow(value: LaunchWindow) {
+  return (
+    Number.isSafeInteger(value?.before) &&
+    Number.isSafeInteger(value.after) &&
+    value.before > 0 &&
+    value.after >= value.before &&
+    value.after - value.before <= 60_000
+  )
 }
 
-function read(): Tree | undefined {
+function validChild(child: ChildIdentity, tree: Tree) {
+  return (
+    validWindow(child) &&
+    validPid(child.pid) &&
+    child.pid !== tree.appPid &&
+    child.pid !== tree.sidecarPid &&
+    child.before >= tree.before &&
+    (child.kind === "mcp" || child.kind === "managed")
+  )
+}
+
+export function readSidecarTree(): Tree | undefined {
   try {
-    const value = JSON.parse(fs.readFileSync(sidecarTreeFile(), "utf8")) as Partial<Tree> | null
-    if (typeof value?.appPid !== "number" || typeof value.sidecarPid !== "number") return undefined
-    return { appPid: value.appPid, sidecarPid: value.sidecarPid }
-  } catch {
-    // 文件不存在（首次启动）或内容损坏，都当作「没有记录」：没有记录就没有可清的树。
-    return undefined
-  }
-}
-
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    // 260916 Red Windows 上对已退出的进程抛 ESRCH，对无权访问的进程抛 EPERM——后者仍然活着。
-    return (error as NodeJS.ErrnoException).code === "EPERM"
-  }
-}
-
-// 261024 Red PowerShell/taskkill 全部异步化：同步版 execFileSync 最坏 3×10s + taskkill
-//   10s，跑在 whenReady 之后的串行路径上会把主进程事件循环整个冻结、推迟建窗。失败语义
-//   逐条保留：单步失败降级为「本次漏清」，残留下次异常恢复还会被扫到，宁可漏清不误杀。
-const execFileP = promisify(execFile)
-
-function powershell(script: string): Promise<string> {
-  return execFileP("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 10_000,
-  }).then((result) => result.stdout)
-}
-
-// PID 会被系统复用，动手杀树前必须确认这个号还是我们的 sidecar、而不是巧合撞号的别的进程。
-async function looksLikeSidecar(pid: number) {
-  try {
-    return (await powershell(`(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`)).includes(
-      "sidecar",
+    const tree = JSON.parse(fs.readFileSync(sidecarTreeFile(), "utf8")) as Tree
+    // Old PID-only records and incomplete files cannot establish ownership.
+    if (
+      !validWindow(tree) ||
+      !validPid(tree.appPid) ||
+      !validPid(tree.sidecarPid) ||
+      tree.appPid === tree.sidecarPid ||
+      !Array.isArray(tree.children)
     )
+      return
+    if (tree.children.every((child) => validChild(child, tree))) return tree
   } catch {
-    // 拿不到命令行就不猜：宁可漏清一次（下一个会话启动时还在，会再被扫到），也不误杀别的进程。
-    return false
+    // First startup or incomplete evidence. Never infer ownership from PPID alone.
   }
 }
 
-async function childrenOf(parentPid: number): Promise<number[]> {
+function persist(tree: Tree) {
+  const file = sidecarTreeFile()
+  const temp = file + "." + process.pid + ".tmp"
   try {
-    const out = (
-      await powershell(
-        `Get-CimInstance Win32_Process -Filter "ParentProcessId = ${parentPid}"` +
-          ` | Select-Object -ExpandProperty ProcessId | ConvertTo-Json -Compress`,
-      )
-    ).trim()
-    const parsed: unknown = JSON.parse(out || "null")
-    // 单个子进程时 ConvertTo-Json 给的是标量而不是数组。
-    if (typeof parsed === "number") return [parsed]
-    if (Array.isArray(parsed)) return parsed.filter((value): value is number => typeof value === "number")
-    return []
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(temp, JSON.stringify(tree))
+    fs.renameSync(temp, file)
   } catch {
-    // 查不到就当没有孩子：宁可漏清，也不误伤。
-    return []
+    // A disk error disables crash recovery, not this generation's in-memory cleanup.
   }
 }
 
-async function killTree(pid: number) {
-  try {
-    // /T 连孙子一起杀：MCP server 自己也可能再拉子进程（uv/python/node 包装层）。
-    await execFileP("taskkill", ["/F", "/T", "/PID", String(pid)], {
-      windowsHide: true,
-      timeout: 10_000,
-    })
-  } catch {
-    // 单个 PID 杀不掉不影响其余；残留下次启动还会被扫到。
+export function rememberSidecarTree(appPid: number, sidecarPid: number | undefined, before: number) {
+  if (!validPid(sidecarPid) || !validPid(appPid) || sidecarPid === appPid) return
+  const tree: Tree = { appPid, sidecarPid, before, after: Date.now(), children: [] }
+  if (!validWindow(tree)) return
+  persist(tree)
+  return tree
+}
+
+export function recordChild(tree: Tree, event: ChildEvent) {
+  const child = event.child
+  if (!validChild(child, tree)) return
+  if (event.state === "started") {
+    tree.children = tree.children.filter((item) => item.pid !== child.pid)
+    tree.children.push(child)
+  } else if (event.state === "exited") {
+    tree.children = tree.children.filter(
+      (item) =>
+        item.pid !== child.pid ||
+        item.before !== child.before ||
+        item.after !== child.after ||
+        item.kind !== child.kind,
+    )
+  } else return
+  persist(tree)
+}
+
+function matches(row: ProcessIdentity, window: LaunchWindow) {
+  return Number.isSafeInteger(row.created) && window.before <= row.created && row.created <= window.after
+}
+
+export function cleanupTargets(tree: Tree, rows: ProcessIdentity[], stale: boolean): Target[] {
+  const targets: Target[] = []
+  const root = rows.find((row) => row.pid === tree.sidecarPid)
+  if (root) {
+    // A live PID in an ordinary exit callback, or a recycled PID on cold
+    // start, cannot be assumed to be the sidecar generation being reaped.
+    if (!stale || root.parent !== tree.appPid || !matches(root, tree)) return []
+    targets.push({ ...root, descendants: false })
   }
-}
-
-// sidecar 已经死了但它的孩子还活着时用这个：taskkill /T 对已退出的父进程无效，
-// 只能按 ParentProcessId 反查一代孩子，再各自按树杀。
-export async function killOrphanChildren(parentPid: number) {
-  for (const pid of await childrenOf(parentPid)) await killTree(pid)
-}
-
-export function rememberSidecarTree(appPid: number, sidecarPid: number | undefined) {
-  // sidecar listener 不一定给出 pid（类型上就是可选的），没有 pid 就没法按树清理。
-  if (typeof sidecarPid !== "number") return
-  try {
-    fs.mkdirSync(path.dirname(sidecarTreeFile()), { recursive: true })
-    fs.writeFileSync(sidecarTreeFile(), JSON.stringify({ appPid, sidecarPid } satisfies Tree))
-  } catch {
-    // 落盘失败只影响「下次启动能不能清扫」，不影响本次运行，不往启动路径上抛。
+  for (const child of tree.children) {
+    if (!validChild(child, tree)) continue
+    const row = rows.find((item) => item.pid === child.pid && item.parent === tree.sidecarPid)
+    if (!row || row.created < (root?.created ?? tree.before) || !matches(row, child)) continue
+    targets.push({ ...row, descendants: true })
   }
+  return targets
 }
 
-export function forgetSidecarTree() {
-  try {
+export async function cleanupSidecar(tree: Tree, stale = false) {
+  if (stale || tree.children.length) {
+    const rows = await snapshot(tree.sidecarPid)
+    await terminate(cleanupTargets(tree, rows, stale))
+  }
+  const saved = readSidecarTree()
+  if (saved?.appPid === tree.appPid && saved.sidecarPid === tree.sidecarPid && saved.before === tree.before) {
     fs.rmSync(sidecarTreeFile(), { force: true })
-  } catch {
-    // 删不掉也无妨：树已经被清掉，sweep 下次读到它只会发现进程早已不在。
   }
 }
 
 async function sweepStaleSidecarTree() {
-  const tree = read()
+  if (process.platform !== "win32") return
+  const tree = readSidecarTree()
   if (!tree) return
-  // 记录里的那个 GUI 还活着，说明是另一个实例（多开）在用它，不归本次启动清。
-  if (alive(tree.appPid)) return
-  if (alive(tree.sidecarPid)) {
-    // 确认是我们的 sidecar 才动手；不对就什么都不做，避免误伤撞号的进程。
-    if (await looksLikeSidecar(tree.sidecarPid)) await killTree(tree.sidecarPid)
-  } else {
-    await killOrphanChildren(tree.sidecarPid)
+  try {
+    process.kill(tree.appPid, 0)
+    return
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return
   }
-  forgetSidecarTree()
+  await cleanupSidecar(tree, true)
 }
 
-// 261024 Red 启动清扫的唯一入口：whenReady 后立刻起跑（不挡建窗），sidecar spawn 前由
-//   调用方 await——「清完旧树才起新 sidecar」的先后是硬约束，但等待不该串在建窗前面。
-//   每次进程生命周期只跑一次；空 catch 是有意的降级：单步失败已在内部逐条吞掉，能走到
-//   这里的只有意外抛错，吞掉等价于「本次不清」，与同步版单步失败的语义一致。
+// Start at whenReady without blocking window creation. Await before spawning
+// the next generation so an old MCP cannot still hold its port or file lock.
 let sweepInFlight: Promise<void> | undefined
 
 export function beginStaleSidecarSweep(): Promise<void> {

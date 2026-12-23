@@ -1,6 +1,6 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
-import { cacheHitRate } from "@redcode-ai/core/util/cache-rate"
+import { cacheHitRate, projectCache } from "@redcode-ai/core/util/cache-rate"
 import { createSessionContextFormatter } from "@/components/session/session-context-format"
 import {
   calendarDays,
@@ -55,6 +55,7 @@ function tokensOf(usage: Usage) {
     reasoning: usage.tokens?.reasoning ?? 0,
     cacheRead: usage.tokens?.cacheRead ?? 0,
     cacheWrite: usage.tokens?.cacheWrite ?? 0,
+    cacheCovered: usage.tokens?.cacheCovered,
   }
 }
 
@@ -181,7 +182,7 @@ export function WorkbenchUsage(props: {
   }
   const ring = createMemo(() => {
     const tokens = view() ? tokensOf(view()!) : { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
-    const rate = cacheHitRate({ read: tokens.cacheRead, miss: tokens.input, write: tokens.cacheWrite })
+    const rate = cacheHitRate(projectCache(tokens))
     return {
       costCNY: cost() ?? 0,
       cacheRead: tokens.cacheRead,

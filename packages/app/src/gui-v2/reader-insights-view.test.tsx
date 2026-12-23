@@ -495,6 +495,35 @@ test("capsules read cumulative usage from the session ledger, not the loaded row
   }
 })
 
+test("cache panel shows input coverage and distinguishes a reported zero from no data", () => {
+  const rows = [
+    user("msg_user", "go"),
+    assistant({ id: "hit", parentID: "msg_user", read: 900, miss: 100 }),
+    assistant({ id: "absent", parentID: "msg_user", miss: 1000 }),
+  ]
+  for (const [read, covered, expected] of [[900, 1000, "90%"], [0, 2000, "0%"], [0, 0, "—"]] as const) {
+    const ledger = session({ tokens: { input: 2000 - read, output: 1, reasoning: 0, cache: { read, write: 0, covered } } })
+    const view = mount(() => (
+      <ReaderCapsules client={client({})} directory={directory} sessionID={sessionID} feed={{ rows, subscribe: () => () => {} }} session={ledger} />
+    ))
+    try {
+      openCapsules(view.root)
+      const rate = view.root.querySelector('[data-slot="cache-hit"]')!
+      const details = rate.closest("details")!.textContent!
+      expect(details).not.toContain("45%")
+      expect(details).toContain("50%")
+      expect(details).toContain("90%")
+      if (read) {
+        expect(rate.textContent).toMatch(/数据不完整|Partial data/)
+        expect(details.match(/50%/g)).toHaveLength(2)
+      } else expect(rate.textContent).toBe(expected)
+    } finally {
+      view.dispose()
+      view.root.remove()
+    }
+  }
+})
+
 test("cache hit and expanded counters follow the session ledger, even without a session.updated after a step", async () => {
   const ledger = (read: number) => session({
     tokens: { input: 700, output: 2_000, reasoning: 100, cache: { read, write: 300 } },

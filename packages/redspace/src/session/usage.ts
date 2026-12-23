@@ -1,3 +1,4 @@
+import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 /**
  * 项目维度的用量聚合。
  *
@@ -31,6 +32,7 @@ const Tokens = Schema.Struct({
   reasoning: Schema.Finite,
   cacheRead: Schema.Finite,
   cacheWrite: Schema.Finite,
+  cacheCovered: Schema.optional(Schema.Finite),
 })
 
 const CostBuckets = Schema.optional(Schema.Struct({ cny: Schema.Finite, usd: Schema.Finite }))
@@ -279,6 +281,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     reasoning: 0,
     cacheRead: 0,
     cacheWrite: 0,
+    cacheCovered: 0,
     cost: 0,
     messages: 0,
   }
@@ -304,6 +307,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
     totals.reasoning += message.tokens.reasoning
     totals.cacheRead += message.tokens.cache.read
     totals.cacheWrite += message.tokens.cache.write
+    totals.cacheCovered += cacheBuckets(message.tokens).covered
     totals.cost += message.cost
 
     const dayValue = daily.get(day) ?? { messages: 0, output: 0, cost: 0 }
@@ -370,6 +374,7 @@ function compute(input: { projectID: ProjectID; range: Range; now: number }) {
       reasoning: totals.reasoning,
       cacheRead: totals.cacheRead,
       cacheWrite: totals.cacheWrite,
+      cacheCovered: totals.cacheCovered,
     },
     cost: totals.cost,
     activeDays: days.length,

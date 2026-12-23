@@ -2,7 +2,7 @@
 // lifecycle.test.ts 顶层 mock.module 会替换整个进程的模块注册表，同进程里
 // 本模块拿到的是假 transport（组跑必挂、单跑才过的指纹）。探针由
 // stdio.test.ts 以 `bun run` 拉起，注册表干净，退出码 0 = JSON-RPC 往返成功。
-import { WindowsJobStdioClientTransport } from "../../../src/mcp/stdio"
+import { createStdioClientTransport } from "../../../src/mcp/stdio"
 
 const server = [
   'let input = ""',
@@ -18,7 +18,7 @@ const server = [
   "})",
 ].join("\n")
 
-const transport = new WindowsJobStdioClientTransport({
+const transport = createStdioClientTransport({
   command: process.platform === "win32" ? "node" : process.execPath,
   args: ["-e", server],
   stderr: "pipe",

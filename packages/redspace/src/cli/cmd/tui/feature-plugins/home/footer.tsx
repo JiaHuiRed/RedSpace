@@ -1,6 +1,6 @@
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import { projectCostCNY } from "@redcode-ai/core/currency"
-import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { cacheHitPercent, projectCache } from "@redcode-ai/core/util/cache-rate"
 import type { InternalTuiPlugin } from "../../plugin/internal"
 import { createMemo, createResource, Match, onCleanup, Show, Switch } from "solid-js"
 import { Global } from "@redcode-ai/core/global"
@@ -80,7 +80,7 @@ function Stats(props: { api: TuiPluginApi }) {
       return model && (model.cost?.currency ?? "USD")
     })
     const hitPct =
-      cacheHitPercent({ read: data.tokens.cacheRead, miss: data.tokens.input, write: data.tokens.cacheWrite }, 0) ??
+      cacheHitPercent(projectCache(data.tokens), 0) ??
       null
     return { costCNY, hitPct, count: data.sessions }
   })

@@ -1,16 +1,20 @@
 import { PassThrough, type Stream, type Writable } from "node:stream"
-import { StdioClientTransport, type StdioServerParameters } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js"
+import { getDefaultEnvironment, type StdioServerParameters } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js"
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
-import { Process, type Child } from "@/util/process"
+import type { ChildProcess } from "node:child_process"
+import spawn from "cross-spawn"
+import { trackSidecarChild } from "@redcode-ai/core/sidecar-child"
+import { StdioBuffer } from "./stdio-buffer"
+import { Process } from "@/util/process"
 import { isMalformedMcpResponse } from "./response-error"
 
-export class WindowsJobStdioClientTransport implements Transport {
+export class LocalStdioClientTransport implements Transport {
   private readonly server: StdioServerParameters
-  private readonly readBuffer: ReadBuffer
+  private readonly readBuffer: StdioBuffer
   private readonly stderrStream: PassThrough | null
-  private process: Child | undefined
+  private process: ChildProcess | undefined
   private closing: Promise<void> | undefined
 
   onclose?: () => void
@@ -19,37 +23,52 @@ export class WindowsJobStdioClientTransport implements Transport {
 
   constructor(server: StdioServerParameters) {
     this.server = server
-    this.readBuffer = new ReadBuffer({ maxBufferSize: server.maxBufferSize })
+    this.readBuffer = new StdioBuffer(server.maxBufferSize)
     this.stderrStream = server.stderr === "pipe" || server.stderr === "overlapped" ? new PassThrough() : null
   }
 
   async start() {
-    if (this.process) throw new Error("WindowsJobStdioClientTransport already started!")
+    if (this.process || this.closing) throw new Error("LocalStdioClientTransport already started!")
 
-    const child = Process.spawn([this.server.command, ...(this.server.args ?? [])], {
-      cwd: this.server.cwd,
-      env: this.server.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: this.server.stderr === "pipe" || this.server.stderr === "overlapped" ? "pipe" : "inherit",
-    })
+    const before = Date.now()
+    const { command, args = [], cwd, env, stderr } = this.server
+    // Keep the SDK environment allowlist and cross-spawn behavior on Node
+    // and POSIX. Windows Bun still owns its native Job Object.
+    const child = this.ownsJob
+      ? Process.spawn([command, ...args], {
+          cwd,
+          env,
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: this.stderrStream ? "pipe" : stderr === "ignore" ? "ignore" : "inherit",
+        })
+      : spawn(command, args, {
+          cwd,
+          env: { ...getDefaultEnvironment(), ...env },
+          stdio: ["pipe", "pipe", stderr ?? "inherit"],
+          shell: false,
+          windowsHide: process.platform === "win32",
+        })
+    trackSidecarChild(child, "mcp", before)
     this.process = child
 
     child.on("error", (error) => this.onerror?.(error))
     child.on("close", () => {
+      this.readBuffer.clear()
       if (this.process === child) this.process = undefined
       this.onclose?.()
     })
     child.stdin?.on("error", (error) => this.onerror?.(error))
     child.stdout?.on("error", (error) => this.onerror?.(error))
+    let failed = false
     child.stdout?.on("data", (chunk: Buffer) => {
+      if (failed || this.closing) return
       try {
-        this.readBuffer.append(chunk)
-        this.processReadBuffer()
+        this.readBuffer.push(chunk, (message) => this.onmessage?.(message))
       } catch (error) {
-        // 260908 Red ReadBuffer overflow is fatal for this transport; report it before closing the Job.
-        // 261217 Red 畸形 JSON / 报文校验失败同样致命：与 SDK StdioClientTransport 一致，报错并
-        // 关闭，让在途请求立刻失败；错误文案不带服务端原文。
+        failed = true
+        this.readBuffer.clear()
+        // Malformed responses and overflow are terminal. Do not echo server data.
         this.onerror?.(
           isMalformedMcpResponse(error)
             ? new Error("MCP stdio transport received a malformed message.")
@@ -57,13 +76,15 @@ export class WindowsJobStdioClientTransport implements Transport {
               ? error
               : new Error(String(error)),
         )
-        void this.close()
+        void this.close().catch(() => {})
       }
     })
     if (this.stderrStream && child.stderr) child.stderr.pipe(this.stderrStream)
-    void child.exited.catch((error: unknown) =>
-      this.onerror?.(error instanceof Error ? error : new Error(String(error))),
-    )
+    if ("exited" in child && child.exited instanceof Promise) {
+      void child.exited.catch((error: unknown) =>
+        this.onerror?.(error instanceof Error ? error : new Error(String(error))),
+      )
+    }
 
     await new Promise<void>((resolve, reject) => {
       const onSpawn = () => {
@@ -88,15 +109,12 @@ export class WindowsJobStdioClientTransport implements Transport {
   }
 
   get pid(): number | null {
-    return this.process?.pid ?? null
+    const child = this.process
+    return child?.exitCode === null && child.signalCode === null ? (child.pid ?? null) : null
   }
 
-  private processReadBuffer() {
-    while (true) {
-      const message = this.readBuffer.readMessage()
-      if (message === null) return
-      this.onmessage?.(message)
-    }
+  get ownsJob() {
+    return process.platform === "win32" && typeof Bun !== "undefined"
   }
 
   async close() {
@@ -132,10 +150,7 @@ export class WindowsJobStdioClientTransport implements Transport {
 }
 
 export function createStdioClientTransport(server: StdioServerParameters) {
-  if (process.platform === "win32" && typeof Bun !== "undefined") {
-    return new WindowsJobStdioClientTransport(server)
-  }
-  return new StdioClientTransport(server)
+  return new LocalStdioClientTransport(server)
 }
 
 function delay(ms: number) {

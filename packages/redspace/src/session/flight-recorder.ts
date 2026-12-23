@@ -278,6 +278,13 @@ export function page(
 const visible = sql`ifnull(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
 const summaryFlag = sql<number | null>`json_extract(${MessageTable.data}, '$.summary')`
 
+// Each row here is one step, so an explicit zero needs positive coverage.
+// Historical zeros cannot establish that a read count was actually reported.
+function measuredRead(read: number | null, covered: number | null) {
+  if (read === null || (read === 0 && (covered ?? 0) <= 0)) return undefined
+  return finite(read)
+}
+
 function steps(sessionID: SessionID, scope: GlobalScope, limit: number, cursor?: Cursor): Row[] {
   const p = PartTable
   const rows = Database.use((db) =>
@@ -297,6 +304,7 @@ function steps(sessionID: SessionID, scope: GlobalScope, limit: number, cursor?:
         output: sql<
           number | null
         >`json_extract(${p.data}, '$.tokens.output') + ifnull(json_extract(${p.data}, '$.tokens.reasoning'), 0)`,
+        cacheCovered: sql<number | null>`json_extract(${p.data}, '$.tokens.cache.covered')`,
         cacheRead: sql<number | null>`json_extract(${p.data}, '$.tokens.cache.read')`,
         cacheWrite: sql<number | null>`json_extract(${p.data}, '$.tokens.cache.write')`,
         cacheMiss: sql<number | null>`json_extract(${p.data}, '$.tokens.cache.miss')`,
@@ -334,9 +342,12 @@ function steps(sessionID: SessionID, scope: GlobalScope, limit: number, cursor?:
     output: row.output ?? undefined,
     // 估算只补输出。旧账缺 tokens.context 时不能用未经钳制的缓存读写反推总输入。
     input: row.estimated ? undefined : (row.input ?? undefined),
-    cacheRead: row.estimated ? undefined : (row.cacheRead ?? undefined),
+    cacheRead: row.estimated ? undefined : measuredRead(row.cacheRead, row.cacheCovered),
     cacheWrite: row.estimated ? undefined : (row.cacheWrite ?? undefined),
-    cacheMiss: row.estimated ? undefined : (row.cacheMiss ?? undefined),
+    cacheMiss:
+      row.estimated || measuredRead(row.cacheRead, row.cacheCovered) === undefined
+        ? undefined
+        : (row.cacheMiss ?? undefined),
   }))
 }
 
@@ -506,6 +517,7 @@ type StepSQLRow = {
   estimated: number | null
   input: number | null
   output: number | null
+  cache_covered: number | null
   cache_read: number | null
   cache_write: number | null
   cache_miss: number | null
@@ -557,6 +569,7 @@ function scanSteps(
              json_extract(p.data, '$.estimated') as estimated,
              json_extract(p.data, '$.tokens.context') as input,
              json_extract(p.data, '$.tokens.output') + ifnull(json_extract(p.data, '$.tokens.reasoning'), 0) as output,
+             json_extract(p.data, '$.tokens.cache.covered') as cache_covered,
              json_extract(p.data, '$.tokens.cache.read') as cache_read,
              json_extract(p.data, '$.tokens.cache.write') as cache_write,
              json_extract(p.data, '$.tokens.cache.miss') as cache_miss
@@ -571,9 +584,9 @@ function scanSteps(
   return rows.map((row) => {
     const estimated = Boolean(row.estimated)
     const input = estimated ? undefined : finite(row.input)
-    const cacheRead = estimated ? undefined : finite(row.cache_read)
+    const cacheRead = estimated ? undefined : measuredRead(row.cache_read, row.cache_covered)
     const cacheWrite = estimated ? undefined : finite(row.cache_write)
-    const cacheMiss = estimated ? undefined : finite(row.cache_miss)
+    const cacheMiss = cacheRead === undefined ? undefined : finite(row.cache_miss)
     const cost = finite(row.cost)
     const unit = currency(row.currency)
     const output = finite(row.output)

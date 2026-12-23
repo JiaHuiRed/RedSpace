@@ -25,7 +25,7 @@ export type CacheStreakMessage = {
   /** 压缩摘要消息：与时间线同一判据（`mode === "compaction"`），作为前缀重置边界。 */
   mode?: string
   time?: { created?: number }
-  tokens?: { context?: number; cache?: { read?: number } }
+  tokens?: { context?: number; input?: number; cache?: { read?: number; covered?: number; write?: number; miss?: number } }
 }
 
 export type CacheMissStreak = {
@@ -66,6 +66,9 @@ export function cacheMissStreak(
       continue
     }
     const context = message.tokens?.context ?? 0
+    const cache = message.tokens?.cache
+    const input = (cache?.miss ?? message.tokens?.input ?? context) + (cache?.write ?? 0)
+    if (!cache?.covered || cache.covered !== input) continue
     if (context > minContext) {
       streak++
       fullPrice += context

@@ -8,6 +8,7 @@ function assistant(input: {
   context?: number
   read?: number
   created?: number
+  covered?: number
 }) {
   seq += 1
   return {
@@ -17,7 +18,7 @@ function assistant(input: {
     time: { created: input.created ?? seq },
     tokens: {
       ...(input.context === undefined ? {} : { context: input.context }),
-      cache: { ...(input.read === undefined ? {} : { read: input.read }) },
+      cache: { ...(input.read === undefined ? {} : { read: input.read, covered: input.covered ?? input.context }) },
     },
   }
 }
@@ -28,6 +29,12 @@ const user = () => {
 }
 
 describe("cacheMissStreak", () => {
+  test("missing and partially reported input do not create a zero-hit alert", () => {
+    const missing = { role: "assistant", modelID: "m", tokens: { context: 50_000, cache: { read: 0 } } }
+    const partial = assistant({ modelID: "m", context: 50_000, read: 0, covered: 25_000 })
+    expect(cacheMissStreak([missing, missing, missing, partial, partial])).toBeUndefined()
+  })
+
   test("会话首条零命中是合法冷启动，不计入 streak", () => {
     seq = 0
     expect(cacheMissStreak([user(), assistant({ modelID: "m", context: 40_000, read: 0 })])).toBeUndefined()

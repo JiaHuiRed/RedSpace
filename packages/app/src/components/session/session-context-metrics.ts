@@ -1,5 +1,5 @@
 import type { AssistantMessage, CompactionPart, Message, Part } from "@redcode-ai/sdk/v2/client"
-import { cacheHitPercent, cacheStalled } from "@redcode-ai/core/util/cache-rate"
+import { addCache, cacheHitPercent, cacheStalled, emptyCache } from "@redcode-ai/core/util/cache-rate"
 
 type Provider = {
   id: string
@@ -117,9 +117,7 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
   const agg = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
   // 260805 Red 逐轮 read/bad 序列，供 turnHitPct 与 stalled 判据使用
   const turns: Array<{ read: number; bad: number }> = []
-  let sumRead = 0
-  let sumMiss = 0
-  let sumWrite = 0
+  const cache = emptyCache()
   // 260930 Red 币种按贡献金额判定。原来的「最后一条有 token 的消息」在混用套餐模型时
   // 会拿到免费模型的币种当账本币种——GLM 套餐 cost 恒 0、models.dev 里也没有币种标记，
   // 按美元兜底就把 step5 的人民币账当美元再乘 6.72（实测 ¥69.21 显示成 ¥465.12）。
@@ -148,12 +146,10 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
     agg.reasoning += m.tokens.reasoning ?? 0
     agg.cacheRead += m.tokens.cache.read ?? 0
     agg.cacheWrite += m.tokens.cache.write ?? 0
-    const read = m.tokens.cache.read ?? 0
-    const bad = (m.tokens.cache.miss ?? 0) + (m.tokens.cache.write ?? 0)
-    if (read + bad > 0) turns.push({ read, bad })
-    sumRead += m.tokens.cache.read
-    sumMiss += m.tokens.cache.miss ?? 0
-    sumWrite += m.tokens.cache.write
+    const { read, miss, write, covered } = addCache(cache, m.tokens)
+    const bad = miss + write
+    if (read + bad !== covered) turns.length = 0
+    else if (read + bad > 0) turns.push({ read, bad })
   }
   const message = tokenMessage
   // 币种在早退前算好：有费用但尚未加载到 token 消息时（子集窗口），账面仍要用对币种
@@ -225,7 +221,7 @@ const build = (messages: Message[] = [], providers: Provider[] = [], aggregate?:
       // gives the true total instead of an either/or pick that silently drops whichever bucket the
       // buggy path skipped — this was inflating hit% (e.g. 99% vs the real ~96%).
       // 260923 Red read/miss/write 已随主循环一趟累计，这里只做归一
-      cacheHit: sumRead > 0 ? (cacheHitPercent({ read: sumRead, miss: sumMiss, write: sumWrite }, 2) ?? null) : null,
+      cacheHit: cacheHitPercent(cache, 2) ?? null,
       // 260805 Red 单次交互（最近一轮请求）命中率 + 缓存冻结判据，对齐 TUI 4d596f3。
       // 累计值对"缓存卡住"几乎没有诊断力（全窗口平均，冻结几十轮才看得出）；真正的判据
       // 是**本轮 read 有没有在长**——正常每轮递增，卡住时纹丝不动而 write/miss 每轮重付。

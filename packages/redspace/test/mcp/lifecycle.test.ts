@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Fiber, Option } from "effect"
 import fs from "node:fs"
 import path from "node:path"
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js"
+import * as originalStdio from "../../src/mcp/stdio"
 import type { MCP as MCPNS } from "../../src/mcp/index"
 import { localCatalog } from "../../src/mcp/catalog"
 import { Global } from "@redcode-ai/core/global"
@@ -128,12 +129,9 @@ class MockSSE {
   }
 }
 
-void mock.module("@modelcontextprotocol/sdk/client/stdio.js", () => ({
-  StdioClientTransport: MockStdioTransport,
-}))
-
 void mock.module(new URL("../../src/mcp/stdio.ts", import.meta.url).href, () => ({
-  WindowsJobStdioClientTransport: MockStdioTransport,
+  ...originalStdio,
+  LocalStdioClientTransport: MockStdioTransport,
   createStdioClientTransport: (opts: unknown) => new MockStdioTransport(opts),
 }))
 

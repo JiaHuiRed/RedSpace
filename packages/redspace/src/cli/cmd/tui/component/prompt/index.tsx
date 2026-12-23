@@ -2322,7 +2322,9 @@ export function Prompt(props: PromptProps) {
                             <span style={{ fg: theme.error }}>{` ⚠ miss×${item().missStreak!.streak}`}</span>
                           </Show>
                           <span style={{ fg: theme.textMuted }}>{" · Conn "}</span>
-                          <span style={{ fg: cacheTierColor(item().cacheHitPct) }}>{`${item().cacheHitPct}%`}</span>
+                          <Show when={item().cacheHitPct !== undefined} fallback={<span>—</span>}>
+                            <span style={{ fg: cacheTierColor(item().cacheHitPct!) }}>{`${item().cacheHitPct}%`}</span>
+                          </Show>
                           <Show when={item().lifeHitPct !== undefined}>
                             <span style={{ fg: theme.textMuted }}>{" · Hit "}</span>
                             <span style={{ fg: cacheTierColor(item().lifeHitPct!) }}>{`${item().lifeHitPct}%`}</span>

@@ -78,3 +78,42 @@ for (const mode of ["keep", "managed", "assign failure", "resume failure"]) {
     expect(flags & 0x08000000).toBe(0x08000000)
   })
 }
+
+test("Windows Node sends lifecycle events only for owned desktop jobs", async () => {
+  const events: Array<{ state: string; child: { pid: number; kind: string } }> = []
+  const hooks = new Map<string, () => void>()
+  const proc = { pid: 42, unref() {}, once: (name: string, callback: () => void) => hooks.set(name, callback) }
+  const transpiler = new Bun.Transpiler({ loader: "ts" })
+  const code = ["../../../core/src/sidecar-child.ts", "../../src/tool/shell/launch.ts"]
+    .map((file) =>
+      transpiler.transformSync(
+        readFileSync(new URL(file, import.meta.url), "utf8")
+          .replace(/^import .*\n/gm, "")
+          .replace(/^export /gm, ""),
+      ),
+    )
+    .join("\n")
+  const context = {
+    process: {
+      platform: "win32",
+      parentPort: { postMessage: (message: (typeof events)[number]) => events.push(message) },
+    },
+    Log: { create: () => ({ warn() {} }) },
+    WindowsShell: { identify: () => undefined },
+    openSync: () => 1,
+    closeSync() {},
+    writeFileSync() {},
+    renameSync() {},
+    spawn: () => proc,
+  }
+  const { launch, trackSidecarChild } = runInNewContext(code + "\n;({launch, trackSidecarChild})", context)
+  await launch({ managed: false })
+  expect(events).toEqual([])
+  await launch({ managed: true })
+  expect(events).toHaveLength(1)
+  expect(events[0]).toMatchObject({ state: "started", child: { pid: 42, kind: "managed" } })
+  trackSidecarChild(proc, "mcp", Date.now())
+  expect(events[1]).toMatchObject({ state: "started", child: { pid: 42, kind: "mcp" } })
+  hooks.get("exit")!()
+  expect(events[2]).toMatchObject({ state: "exited", child: events[1]!.child })
+})

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Cause, Effect, Exit, Layer } from "effect"
 import { prepareGeneratedImage } from "@/image/generated"
+import { loadPhoton } from "@/image/photon"
 import { Image } from "@/image/image"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import path from "node:path"
@@ -61,6 +62,48 @@ describe("Image", () => {
       if (Exit.isFailure(exit)) expect(Cause.squash(exit.cause)).toBeInstanceOf(Image.DecodeError)
     }),
   )
+
+  test("only the over-budget JPEG flattens hidden RGB and translucent edges on white", async () => {
+    const photon = await loadPhoton()
+    const side = 128
+    const pixels = new Uint8Array(side * side * 4)
+    const bands = [[255, 0, 0, 0], [0, 0, 0, 128], [255, 255, 255, 255], [0, 0, 0, 255]]
+    let seed = 17
+    for (let i = 0; i < side * side; i++) {
+      seed = (1664525 * seed + 1013904223) >>> 0
+      const color = i < side * 64 ? bands[Math.floor((i % side) / 32)] : [seed & 255, (seed >>> 8) & 255, (seed >>> 16) & 255, 255]
+      pixels.set(color, 4 * i)
+    }
+    const source = new photon.PhotonImage(pixels, side, side)
+    const png = Buffer.from(source.get_bytes()).toString("base64")
+    source.free()
+    const original = part("image/png", png)
+    const normalize = (max_base64_bytes: number) =>
+      Effect.runPromise(
+        Image.Service.use((image) => image.normalize(original)).pipe(
+          Effect.provide(Image.layer.pipe(Layer.provide(TestConfig.layer({
+            get: () => Effect.succeed({ attachment: { image: { max_base64_bytes } } }),
+          })))),
+        ),
+      )
+    expect((await normalize(png.length)).part).toBe(original)
+    const { part: sent } = await normalize(15_000)
+    expect(original.url).toBe("data:image/png;base64," + png)
+    expect(sent.mime).toBe("image/jpeg")
+    expect(sent.url.split(",")[1].length).toBeLessThanOrEqual(15_000)
+    const result = photon.PhotonImage.new_from_byteslice(Buffer.from(sent.url.split(",")[1], "base64"))
+    try {
+      expect(result.get_width()).toBe(side)
+      const rgba = result.get_raw_pixels()
+      for (const [band, expected] of [255, 127, 255, 0].entries()) {
+        const i = 4 * (32 * side + 32 * band + 16)
+        for (const value of rgba.slice(i, i + 3)) expect(Math.abs(value - expected)).toBeLessThanOrEqual(3)
+        expect(rgba[i + 3]).toBe(255)
+      }
+    } finally {
+      result.free()
+    }
+  })
 
   test("converts a generated PNG to JPEG and back without resizing", async () => {
     const { PhotonImage } = await import("@silvia-odwyer/photon-node")

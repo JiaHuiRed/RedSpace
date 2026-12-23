@@ -284,6 +284,29 @@ describe("session.llm.ai-sdk adapter", () => {
     return stepFinish.usage as { cacheReadInputTokens?: number; cacheWriteInputTokens?: number }
   }
 
+  test("separates synthesized zeros from explicit Chat, Responses, DeepSeek and Anthropic reads", async () => {
+    for (const [raw, expected] of [
+      [{ prompt_tokens: 100 }, undefined],
+      [{ input_tokens: 100, input_tokens_details: {} }, undefined],
+      [{ prompt_tokens_details: { cache_write_tokens: 10 } }, undefined],
+      [{ prompt_cache_hit_tokens: -1 }, undefined],
+      [{ prompt_cache_hit_tokens: 101 }, undefined],
+      [{ prompt_cache_hit_tokens: 0 }, 0],
+      [{ prompt_cache_hit_tokens: 45 }, 45],
+      [{ cache_read_input_tokens: 0 }, 0],
+      [{ input_tokens_details: { cached_tokens: 0 } }, 0],
+      [{ prompt_tokens_details: { cached_tokens: 0 } }, 0],
+      [undefined, 0],
+    ] as const) {
+      const events = await adapt([deepSeekFinishStep({
+        inputTokens: 100, inputTokenDetails: { cacheReadTokens: 0 }, raw,
+      })])
+      expect(stepFinishUsage(events).cacheReadInputTokens).toBe(expected)
+    }
+    const zero = await adapt([deepSeekFinishStep({ inputTokens: 100, raw: { prompt_cache_hit_tokens: 0 } })])
+    expect(stepFinishUsage(zero).cacheReadInputTokens).toBe(0)
+  })
+
   test("maps AI SDK stream chunks without losing session-visible fields", async () => {
     const metadata = { openai: { itemID: "item-1" } }
     const events = await adapt([
@@ -785,7 +808,7 @@ describe("session.llm.ai-sdk adapter", () => {
       metadata: stepFinish.providerMetadata,
     })
     expect(result.tokens.input).toBe(68)
-    expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68 })
+    expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68, covered: 100 })
     expect(result.cost).toBeCloseTo((68 * 3 + 32 * 0.3 + 20 * 15) / 1_000_000, 9)
   })
 
@@ -874,7 +897,7 @@ describe("session.llm.ai-sdk adapter", () => {
       metadata: stepFinish.providerMetadata,
     })
     expect(result.tokens.input).toBe(49)
-    expect(result.tokens.cache).toEqual({ read: 0, write: 2560, miss: 49 })
+    expect(result.tokens.cache).toEqual({ read: 0, write: 2560, miss: 49, covered: 2609 })
 
     const oversized = await adapt([
       deepSeekFinishStep({

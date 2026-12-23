@@ -4,12 +4,12 @@
 // 零风险第一刀。行为零改动：memo 依赖（sessionID + sync.data.message + sync.data.session）原样搬移。
 import { createMemo } from "solid-js"
 import { cacheMissStreak, type CacheMissStreak } from "@redcode-ai/core/util/cache-streak"
-import { cacheHitPercent, cacheStalled, type CacheTurn } from "@redcode-ai/core/util/cache-rate"
+import { addCache, cacheBuckets, cacheHitPercent, cacheStalled, emptyCache, type CacheTurn } from "@redcode-ai/core/util/cache-rate"
 import type { useSync } from "../../context/sync"
 
 export interface PromptUsage {
-  cacheHitPct: number
-  cacheMissPct: number
+  cacheHitPct?: number
+  cacheMissPct?: number
   turnHitPct?: number
   stalled: boolean
   lifeHitPct?: number
@@ -38,26 +38,18 @@ export function usePromptUsage(
     // 260804 Red 这个累计值的统计范围是 **sync.data.message 里现有的消息**，也就是
     // "本次连接以来"，不是本会话全历史 —— 重启客户端就归零重算。界面上原来只写
     // "Cache hit"，会被理解成会话累计；实测因此误判过一整天，所以标签改成写明范围。
-    let sumRead = 0,
-      sumMiss = 0,
-      sumWrite = 0
-    // 逐轮序列，用来算本轮值和"缓存有没有停止延伸"
+    const cache = emptyCache()
     const turns: CacheTurn[] = []
     for (const m of msg) {
-      if (m.role === "assistant") {
-        const read = m.tokens.cache.read
-        const bad = (m.tokens.cache.miss ?? 0) + m.tokens.cache.write
-        sumRead += read
-        sumMiss += m.tokens.cache.miss ?? 0
-        sumWrite += m.tokens.cache.write
-        if (read + bad > 0) turns.push({ read, bad })
-      }
+      if (m.role !== "assistant") continue
+      const { read, miss, write, covered } = addCache(cache, m.tokens)
+      const bad = miss + write
+      if (read + bad !== covered) turns.length = 0
+      else if (read + bad > 0) turns.push({ read, bad })
     }
-    if (sumRead <= 0) return
-    // 261105 Red 三桶求和与精度收敛到 core/util/cache-rate，行为参数不变。
-    const cacheDenom = sumRead + sumMiss + sumWrite
-    const cacheHitPct = cacheHitPercent({ read: sumRead, miss: sumMiss, write: sumWrite }, 2)!
-    const cacheMissPct = Math.round(((cacheDenom - sumRead) / cacheDenom) * 10000) / 100
+    if (!cache.covered) return
+    const cacheHitPct = cacheHitPercent(cache, 2)
+    const cacheMissPct = cacheHitPct === undefined ? undefined : Math.round((100 - cacheHitPct) * 100) / 100
 
     // 260804 Red 本轮命中率 + 冻结判据。
     //
@@ -78,16 +70,11 @@ export function usePromptUsage(
     // 才是真正的"这个会话到目前为止"。会话记录没有 cache.miss 字段，tokens.input 就是
     // 那一项（session.ts 里 tokens.cache.miss === tokens.input by construction）。
     const record = sync.data.session.find((s) => s.id === id)?.tokens
-    const lifeRead = record?.cache.read ?? 0
     // 260804 Red 累计未命中**按 token 数**给，不给百分比 —— 百分比恒等于 100−hit，
     // 加上去是纯冗余（原来的 "Cache hit X% · miss Y%" 就是这个毛病）。token 数则相反：
     // 它是从百分比反推不出来的（要知道总量），而且直接对应账单上按全价计费的那部分。
     const lifeMiss = (record?.input ?? 0) + (record?.cache.write ?? 0)
-    const lifeDenom = lifeRead + lifeMiss
-    const lifeHitPct =
-      lifeDenom > 0 && lifeRead > 0
-        ? cacheHitPercent({ read: lifeRead, miss: record?.input ?? 0, write: record?.cache.write ?? 0 }, 2)
-        : undefined
+    const lifeHitPct = record ? cacheHitPercent(cacheBuckets(record), 2) : undefined
 
     // 261013 Red 连续零命中事故检测：与上面 stalled（缓存停止延伸）互补 —— stalled 抓
     // 「read 纹丝不动」的钉死形态，这里抓「整轮归零连烧全价」的事故形态（Sol 六连零命中

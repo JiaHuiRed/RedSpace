@@ -17,14 +17,20 @@ test("stdio transport sends and receives JSON-RPC messages", async () => {
 }, 20_000)
 
 // 261217 Red 畸形报文按 SDK 标准关闭 transport，错误不带服务端原文（上游 codex 2c983c83b0）。
-test("stdio transport fails and closes on a malformed message", async () => {
-  const probe = path.join(import.meta.dir, "fixture", "stdio-malformed-probe.ts")
-  const child = Bun.spawn([process.execPath, "run", probe], {
-    cwd: path.join(import.meta.dir, "../../.."),
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
-  if (code !== 0) console.error(stderr)
-  expect(code).toBe(0)
-}, 20_000)
+for (const failure of ["malformed", "overflow"]) {
+  test(
+    "stdio transport fails and closes on " + failure,
+    async () => {
+      const probe = path.join(import.meta.dir, "fixture", "stdio-malformed-probe.ts")
+      const child = Bun.spawn([process.execPath, "run", probe, "--" + failure], {
+        cwd: path.join(import.meta.dir, "../../.."),
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()])
+      if (code !== 0) console.error(stderr)
+      expect(code).toBe(0)
+    },
+    20_000,
+  )
+}

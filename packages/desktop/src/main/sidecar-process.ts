@@ -1,71 +1,85 @@
-import { spawn, spawnSync } from "node:child_process"
+import { execFile } from "node:child_process"
+import path from "node:path"
+import { promisify } from "node:util"
 
-const KILL_TIMEOUT = 10_000
-
-export async function killSidecarTree(pid: number | undefined): Promise<void> {
-  if (typeof pid !== "number" || !Number.isFinite(pid) || pid <= 1 || pid === process.pid) return
-
-  if (process.platform === "win32") {
-    return killWindowsTree(pid)
-  }
-
+// Use the Electron process handle even on forced exits. Killing a whole
+// sidecar tree would also kill detached jobs which have opted out of cleanup.
+export function stopSidecarRoot(child: { kill(): boolean }) {
   try {
-    process.kill(pid, "SIGTERM")
+    child.kill()
   } catch {
-    // 忽略：进程可能已经退出
+    // The process may have exited between the timeout and the stop request.
   }
 }
 
-async function killWindowsTree(pid: number): Promise<void> {
-  const args = ["/F", "/T", "/PID", String(pid)]
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn("taskkill", args, { stdio: "ignore", windowsHide: true })
-    const timer = setTimeout(() => {
-      settled = true
-      child.kill("SIGKILL")
-      reject(new Error(`taskkill timed out after ${KILL_TIMEOUT}ms`))
-    }, KILL_TIMEOUT)
+export type ProcessIdentity = { pid: number; parent: number; created: number }
+export type Target = ProcessIdentity & { descendants: boolean }
 
-    let settled = false
+const run = promisify(execFile)
 
-    function onExit(code: number | null) {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      child.off("error", onError)
-      if (code === 0) resolve()
-      else reject(new Error(`taskkill exited with code ${code ?? "null"}`))
-    }
-
-    function onError(err: Error) {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      child.off("exit", onExit)
-      reject(err)
-    }
-
-    child.once("exit", onExit)
-    child.once("error", onError)
+async function powershell(script: string) {
+  const exe = path.join(
+    process.env.SystemRoot ?? "C:\\Windows",
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  )
+  const result = await run(exe, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true,
+    timeout: 10_000,
+    encoding: "utf8",
   })
+  return result.stdout.trim()
 }
 
-export function killSidecarTreeSync(pid: number | undefined): void {
-  if (typeof pid !== "number" || !Number.isFinite(pid) || pid <= 1 || pid === process.pid) return
+export function validPid(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 1 && value <= 0xffffffff
+}
 
-  if (process.platform === "win32") {
-    const args = ["/F", "/T", "/PID", String(pid)]
-    try {
-      // 260913 Red 同步退出路径也要有界 timeout，防止 taskkill 卡死导致主进程无法退出。
-      spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true, timeout: KILL_TIMEOUT })
-    } catch {
-      // 忽略：进程可能已经退出，或 taskkill 超时
+export async function snapshot(pid: number): Promise<ProcessIdentity[]> {
+  if (!validPid(pid)) return []
+  const out = await powershell(`
+    $ErrorActionPreference = 'Stop'
+    $rows = @(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid} OR ParentProcessId = ${pid}" |
+      Where-Object { $_.CreationDate } | ForEach-Object {
+        @{ pid = $_.ProcessId; parent = $_.ParentProcessId; created = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }
+      })
+    ConvertTo-Json -Compress -InputObject $rows
+  `)
+  const rows: unknown = JSON.parse(out)
+  return Array.isArray(rows) ? rows : []
+}
+
+// Recheck creation time with a live handle held across taskkill. The handle
+// pins the PID while /T walks an owned MCP or managed-shell subtree. Never
+// pass /T for the utility process itself, including during startup recovery.
+export async function terminate(targets: Target[]) {
+  if (!targets.length) return
+  const commands = targets.map(({ pid, created, descendants }) => {
+    if (!validPid(pid) || pid === process.pid || !Number.isSafeInteger(created) || created <= 0) {
+      throw new Error("Invalid process identity")
     }
-    return
-  }
-  try {
-    process.kill(pid, "SIGTERM")
-  } catch {
-    // 忽略
-  }
+    return "Stop-Owned " + pid + " " + created + (descendants ? " $true" : " $false")
+  })
+  await powershell(`
+    $ErrorActionPreference = 'Stop'
+    function Stop-Owned([long]$idToStop, [long]$created, [bool]$tree) {
+      $p = Get-Process -Id $idToStop -ErrorAction SilentlyContinue
+      if (!$p) { return }
+      try {
+        $null = $p.Handle
+        if ($p.HasExited -or ([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() -ne $created) { return }
+        if ($tree) {
+          & "$env:SystemRoot\\System32\\taskkill.exe" /F /T /PID $idToStop | Out-Null
+          if ($LASTEXITCODE -ne 0 -and !$p.HasExited) { $script:failed = $true }
+        }
+        else { $p.Kill() }
+      } catch {
+        if (!$p.HasExited) { $script:failed = $true }
+      } finally { $p.Dispose() }
+    }
+    ${commands.join("\n")}
+    if ($script:failed) { exit 1 }
+  `)
 }

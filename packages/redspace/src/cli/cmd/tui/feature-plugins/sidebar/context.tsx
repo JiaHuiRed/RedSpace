@@ -1,6 +1,6 @@
 import type { AssistantMessage, Message } from "@redcode-ai/sdk/v2"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
-import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { cacheBuckets, cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
 import { messageActivityTime } from "@redcode-ai/core/util/message-activity"
 import type { TuiPlugin, TuiPluginApi } from "@redcode-ai/plugin/tui"
 import type { InternalTuiPlugin } from "../../plugin/internal"
@@ -126,7 +126,7 @@ export function contextSource(messages: ReadonlyArray<Message>) {
     item.role === "assistant" && !item.summary && item.tokens.output > 0)
 }
 
-type TokenAggregate = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
+type TokenAggregate = { input: number; output: number; reasoning: number; cache: { read: number; write: number; covered?: number } }
 
 const tokenTotal = (tokens: TokenAggregate) =>
   tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
@@ -139,7 +139,7 @@ export function sessionUsage(
   subagents?: ReadonlyArray<{ tokens?: TokenAggregate }>,
 ) {
   const recorded = aggregate?.tokens
-  const own = recorded ?? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+  const own: TokenAggregate = recorded ?? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0, covered: 0 } }
   if (!recorded) {
     for (const m of messages) {
       if (m.role !== "assistant") continue
@@ -148,6 +148,7 @@ export function sessionUsage(
       own.reasoning += m.tokens.reasoning
       own.cache.read += m.tokens.cache.read
       own.cache.write += m.tokens.cache.write
+      own.cache.covered = (own.cache.covered ?? 0) + cacheBuckets(m.tokens).covered
     }
   }
   const subagentTotal = (subagents ?? []).reduce(
@@ -160,7 +161,7 @@ export function sessionUsage(
     cacheRead: own.cache.read,
     cacheMiss: own.input,
     cacheWrite: own.cache.write,
-    cacheHit: own.cache.read > 0 ? (cacheHitPercent({ ...own.cache, miss: own.input }, 1) ?? null) : null,
+    cacheHit: cacheHitPercent(cacheBuckets(own), 1) ?? null,
     sessionTotal: tokenTotal(own) + subagentTotal,
     subagentTotal,
   }
@@ -406,7 +407,7 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
           reason <span style={{ fg: tokenColor.reasoning }}>{state().reasoning.toLocaleString()}</span>
         </text>
       </Show>
-      <Show when={state().cacheRead > 0 || state().cacheMiss > 0 || state().cacheWrite > 0}>
+      <Show when={state().cacheHit !== null}>
         <text fg={theme()?.textMuted}>
           hit <span style={{ fg: tokenColor.cacheRead }}>{state().cacheRead.toLocaleString()}</span> / miss{" "}
           <span style={{ fg: tokenColor.cacheWrite }}>{(state().cacheMiss + state().cacheWrite).toLocaleString()}</span>

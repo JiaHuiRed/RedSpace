@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { closeSync, openSync, renameSync, writeFileSync } from "node:fs"
+import { trackSidecarChild } from "@redcode-ai/core/sidecar-child"
 import { WindowsShell } from "@redcode-ai/core/windows-shell"
 import * as Log from "@redcode-ai/core/util/log"
 import type { BackgroundShellExit } from "../tool"
@@ -32,6 +33,7 @@ export async function launch(options: Options) {
     // Git Bash drops output on inherited O_APPEND handles.
     const fd = openSync(options.logPath, "w")
     try {
+      const before = Date.now()
       const child = spawn(options.file, options.args, {
         cwd: options.cwd,
         env,
@@ -39,6 +41,7 @@ export async function launch(options: Options) {
         detached: true,
         windowsHide: true,
       })
+      if (options.managed) trackSidecarChild(child, "managed", before)
       child.once("error", (error) => {
         log.warn("background.spawn.failed", { error })
         resolve(null)

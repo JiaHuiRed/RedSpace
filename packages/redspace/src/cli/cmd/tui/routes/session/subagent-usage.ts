@@ -1,5 +1,5 @@
 import type { Message } from "@redcode-ai/sdk/v2"
-import { cacheHitPercent } from "@redcode-ai/core/util/cache-rate"
+import { addCache, cacheHitPercent, emptyCache } from "@redcode-ai/core/util/cache-rate"
 
 /**
  * 261028 Red 子代理页脚的用量行：总 token + cache 命中率。
@@ -28,15 +28,11 @@ export function subagentUsage(
   messages: ReadonlyArray<Message>,
   aggregate?: { tokens?: { input: number; output: number; reasoning: number; cache: { read: number; write: number } } },
 ) {
-  let sumRead = 0,
-    sumMiss = 0,
-    sumWrite = 0,
-    sumTotal = 0
+  const cache = emptyCache()
+  let sumTotal = 0
   for (const m of messages) {
     if (m.role !== "assistant") continue
-    sumRead += m.tokens.cache.read
-    sumMiss += m.tokens.cache.miss ?? 0
-    sumWrite += m.tokens.cache.write
+    addCache(cache, m.tokens)
     sumTotal += m.tokens.input + m.tokens.output + m.tokens.reasoning + m.tokens.cache.read + m.tokens.cache.write
   }
   const total = aggregate?.tokens
@@ -48,7 +44,7 @@ export function subagentUsage(
     : sumTotal
   if (total <= 0) return
   // 261105 Red 公式收敛到 core/util/cache-rate，精度保持 1 位。
-  const cachePct = sumRead > 0 ? cacheHitPercent({ read: sumRead, miss: sumMiss, write: sumWrite }, 1) : undefined
+  const cachePct = cacheHitPercent(cache, 1)
   const parts: string[] = []
   if (cachePct !== undefined) parts.push(`Cache: ${cachePct}%`)
   parts.push(`Total ${total.toLocaleString()}`)

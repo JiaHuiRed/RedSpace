@@ -1,0 +1,1 @@
+ALTER TABLE `session` ADD `tokens_cache_covered` integer;

@@ -199,6 +199,25 @@ function foreignFlightRows(count: number, start: number) {
   return { projectID, sessionID, messageID }
 }
 
+it.instance("step history only reports zero hits when the provider supplied the read count", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const scope = { projectID: (yield* InstanceState.context).project.id }
+    const { id } = yield* sessions.create({})
+    const m = message(id)
+    for (const [time, covered] of [[1, undefined], [2, 0], [3, 100]] as const) {
+      part(id, m, time, {
+        type: "step-finish",
+        tokens: { context: 100, input: 95, output: 1, cache: { read: 0, write: 5, miss: 95, covered } },
+      })
+    }
+    const steps = Flight.page(id, scope, "steps")!.items
+    expect(steps.map((step) => step.cacheRead)).toEqual([0, undefined, undefined])
+    expect(steps.map((step) => step.cacheMiss)).toEqual([95, undefined, undefined])
+    expect(steps.map((step) => step.cacheWrite)).toEqual([5, 5, 5])
+  }),
+)
+
 it.instance("pages steps on the active branch without reading conversation or substituting message totals", () =>
   Effect.gen(function* () {
     const sessions = yield* Session.Service

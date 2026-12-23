@@ -12,7 +12,7 @@ import { describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { usePromptUsage } from "@tui/component/prompt/usage"
 
-type Turn = { read: number; miss?: number; write?: number }
+type Turn = { read: number; covered?: number; miss?: number; write?: number }
 
 /** 拼一个只包含 usePromptUsage 会读到的字段的假 sync。 */
 function fakeSync(input: {
@@ -25,7 +25,7 @@ function fakeSync(input: {
       message: {
         [input.sessionID]: input.turns.map((turn) => ({
           role: "assistant" as const,
-          tokens: { cache: { read: turn.read, miss: turn.miss ?? 0, write: turn.write ?? 0 } },
+          tokens: { cache: { read: turn.read, covered: turn.covered, miss: turn.miss ?? 0, write: turn.write ?? 0 } },
         })),
       },
       session: input.record
@@ -56,6 +56,15 @@ describe("usePromptUsage 命中率三档", () => {
     expect(usePromptUsage(() => undefined, fakeSync({ sessionID: "ses_a", turns: [] }))()).toBeUndefined()
     expect(usage({ sessionID: "ses_a", turns: [] })).toBeUndefined()
     expect(usage({ sessionID: "ses_a", turns: [{ read: 0, miss: 5000 }] })).toBeUndefined()
+  })
+
+  test("零命中和缺报分开，混合窗口不显示虚假的连接命中率", () => {
+    const zero = { read: 0, miss: 1000, covered: 1000 }
+    expect(usage({ sessionID: "ses_a", turns: [zero] })?.cacheHitPct).toBe(0)
+    const mixed = usage({ sessionID: "ses_a", turns: [{ read: 900, miss: 100 }, { ...zero, covered: 0 }] })
+    expect(mixed?.turnHitPct).toBeUndefined()
+    expect(mixed?.cacheHitPct).toBeUndefined()
+    expect(mixed?.stalled).toBe(false)
   })
 
   // hit = read / (read + miss + write)。read+miss+write 三项都要算 —— session.ts 的

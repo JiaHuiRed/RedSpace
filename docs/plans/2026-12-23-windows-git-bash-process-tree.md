@@ -38,8 +38,16 @@
 [作业登记](../../packages/redspace/src/shell/jobs.ts)发生在等待进程启动之前。启动失败、正常退出和已完成的清理都会移除相应记录。默认行为延续 [Windows 后台命令隔离决策](../notes/implemented/bug-fix/2026-11-26-windows-background-console.md)。显式托管的作业按平台使用不同的进程所有权依据。
 
 - **Windows Bun**　保留 `CREATE_NO_WINDOW` 和标准句柄白名单。托管模式下先挂起新进程，加入单独的 Windows Job Object 再恢复。最后一个 Job 句柄关闭时系统终止整组进程。绑定或恢复失败会清理挂起的进程及句柄。
-- **Windows Node 桌面后端**　沿用 detached 启动。根进程仍在时可以主动停止或随会话、宿主正常退出清理。根进程已退出后，缺少 Job 句柄，停止跟踪。强制结束宿主可能跳过退出钩子。
+- **Windows Node 桌面后端**　沿用 detached 启动。根进程仍在时可以主动停止或随会话、宿主正常退出清理。根进程已退出后，缺少 Job 句柄，停止跟踪。后端异常退出时，桌面主进程按下述登记记录补清理。
 - **Linux 和 macOS**　后台进程拥有独立进程组。主动停止先发 TERM，300 毫秒后按需升级到 KILL。对托管作业，组长退出后继续监视同组后代，发现组号失效或组长 PID 被复用时解除登记。已自行创建新会话的后代可能脱离进程组。
+
+### Windows 桌面退出和恢复
+
+桌面只登记通过私有进程通道上报的本地 MCP 服务与 `keep_alive_on_exit: false` 命令。默认保留或显式保留的后台作业都不入清理名单。[登记文件](../../packages/desktop/src/main/sidecar-registry.ts)保存进程号、类别及启动前后的时间，不保存命令行、参数或环境变量。
+
+- 正常退出先请求后端自行停止。启动失败、超时强停和主进程退出时只操作当前后端的进程句柄。后端异常退出时先清理旧记录，再启动下一代。
+- 若整台桌面程序崩溃，下一次启动先确认旧桌面进程已经退出。对仍存活的旧后端，核对父进程号及创建时间，只结束后端自身。
+- [回收进程](../../packages/desktop/src/main/sidecar-process.ts)前，核对登记的子进程号、父进程号和创建时间，并持有进程句柄再次核对开始时间。只有确认归属的 MCP 和托管根进程会按树回收。缺少时间、旧版仅记录 PID、登记尚未送达、根进程已经退出或查询失败时都可能漏清，禁止仅凭父进程号扩大终止范围。
 
 ## 回归检查
 
@@ -47,6 +55,9 @@
 
 - `packages/core`　`bun test --timeout 30000 ./test/process/windows-shell.test.ts ./test/process/process.test.ts`
 - `packages/redspace`　`bun test --timeout 30000 ./test/tool/shell.test.ts ./test/shell/jobs.test.ts ./test/shell/windows-background.test.ts ./test/tool/shell-prompt.test.ts`
+- `packages/desktop`　`bun test --preload ./bun-preload.ts --timeout 30000 ./src/main/sidecar-registry.test.ts ./src/main/sidecar-process.test.ts ./src/main/sidecar-supervisor.test.ts`。Windows 下额外启动真实子进程，核验同一父进程下的保留任务和错误创建时间。
+
+Windows 整体验收时同时运行一个本地 MCP、一个托管临时服务和一个持续写入的保留渲染。分别正常关闭、强制停止后端、结束主程序后重启。检查前两者是否在相应清理点退出，渲染能否写出最终文件，并确认其他进程未受影响。
 
 ## 上游参考
 

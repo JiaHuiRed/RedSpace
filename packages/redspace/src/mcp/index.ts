@@ -5,7 +5,6 @@ import { serviceUse } from "@/effect/service-use"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
 import {
   CallToolResultSchema,
@@ -42,7 +41,7 @@ import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
-import { createStdioClientTransport, WindowsJobStdioClientTransport } from "./stdio"
+import { createStdioClientTransport, LocalStdioClientTransport } from "./stdio"
 import { localCatalog } from "./catalog"
 import { McpRetry } from "./retry"
 import { McpReconnectPolicy } from "./reconnect-policy"
@@ -762,8 +761,7 @@ export const layer = Layer.effect(
     const bus = yield* Bus.Service
 
     type Transport =
-      | StdioClientTransport
-      | WindowsJobStdioClientTransport
+      | LocalStdioClientTransport
       | StreamableHTTPClientTransport
       | SSEClientTransport
 
@@ -783,15 +781,7 @@ export const layer = Layer.effect(
                 // once('drain')，子代理并行调用 MCP 工具会堆积 drain listener 超过默认上限，
                 // Bun 触发 MaxListenersExceededWarning 并把整个 WriteStream 对象 inspect dump
                 // 到 stderr，经 Worker stderr 继承污染 TUI 全屏（复现 .redcode/temp/repro-mcp-e2e.ts）。
-                // _process 在 start() 后才存在，故在 connect 完成后设置。解除上限治本；
-                // 兜底拦截在 worker.ts 的 process.on("warning")。
-                if (t instanceof StdioClientTransport) {
-                  const stdin = (
-                    t as unknown as { _process?: { stdin?: { setMaxListeners: (count: number) => void } } }
-                  )._process?.stdin
-                  stdin?.setMaxListeners(0)
-                }
-                if (t instanceof WindowsJobStdioClientTransport) t.stdin?.setMaxListeners(0)
+                if (t instanceof LocalStdioClientTransport) t.stdin?.setMaxListeners(0)
                 return client
               })
             },
@@ -975,8 +965,8 @@ export const layer = Layer.effect(
       })
       if (key === "webqa") localPreviewTransports.add(transport)
       // The SDK can close the transport itself during initialization. Its PID is only
-      // valid between start and close. WindowsJobStdioClientTransport owns its own tree.
-      if (transport instanceof StdioClientTransport) {
+      // valid between start and close. Only Windows Bun owns a native Job.
+      if (!transport.ownsJob) {
         const close = transport.close.bind(transport)
         let closing: Promise<void> | undefined
         const stop = async () => {
@@ -1381,7 +1371,7 @@ export const layer = Layer.effect(
           if (status === "connected") {
             const transport = s.clients[name]?.transport
             if (!transport) continue
-            if (transport instanceof StdioClientTransport || transport instanceof WindowsJobStdioClientTransport) {
+            if (transport instanceof LocalStdioClientTransport) {
               stats.local++
             } else {
               stats.remote++

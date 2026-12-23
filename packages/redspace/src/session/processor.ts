@@ -1,3 +1,4 @@
+import { cacheBuckets } from "@redcode-ai/core/util/cache-rate"
 import { Image } from "@/image/image"
 import { Cause, Deferred, Effect, Exit, Layer, Context, Scope, Schema } from "effect"
 import * as Stream from "effect/Stream"
@@ -1203,6 +1204,7 @@ export const layer = Layer.effect(
               reasoning: prevTokens.reasoning + usage.tokens.reasoning,
               cache: {
                 read: prevTokens.cache.read + usage.tokens.cache.read,
+                covered: cacheBuckets(prevTokens).covered + usage.tokens.cache.covered,
                 write: prevTokens.cache.write + usage.tokens.cache.write,
                 miss: (prevTokens.cache.miss ?? 0) + (usage.tokens.cache.miss ?? 0),
               },

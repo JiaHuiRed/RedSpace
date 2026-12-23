@@ -1,14 +1,10 @@
 import { bindComputerUse } from "./computer-use"
 import { bundledResources } from "@redcode-ai/core/profile"
-import { killSidecarTree, killSidecarTreeSync } from "./sidecar-process"
+import type { ChildEvent } from "@redcode-ai/core/sidecar-child"
+import { stopSidecarRoot } from "./sidecar-process"
+import { recordChild, rememberSidecarTree, type Tree } from "./sidecar-registry"
 import { waitForSidecarHealth } from "./server-health"
 import { selectModelSystemProxy } from "./model-system-proxy"
-
-// 260913 Red sidecar 进程树清理提取到 sidecar-process.ts：
-//   - 严格 PID guard（NaN / <=1 / process.pid 全拦截）
-//   - Windows taskkill /T 返回可等待 Promise，有界 timeout 10s
-//   - 同步路径 spawnSync 带 timeout，防止主进程 exit 卡死
-// 旧 fire-and-forget 逻辑见 git history；竞态见 sidecar-process.test.ts
 
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -26,6 +22,7 @@ export type HealthCheck = {
 }
 
 type SidecarMessage =
+  | ChildEvent
   | { type: "sqlite"; progress: SqliteMigrationProgress }
   | { type: "model-system-proxy"; id: number; origin: string }
   | { type: "ready" }
@@ -46,7 +43,7 @@ type SpawnLocalServerOptions = {
   onSqliteProgress?: (progress: SqliteMigrationProgress) => void
   onStdout?: (message: string) => void
   onStderr?: (message: string) => void
-  onExit?: (code: number) => void
+  onExit?: (code: number, tree?: Tree) => void
 }
 
 export function getDefaultServerUrl(): string | null {
@@ -95,12 +92,22 @@ export async function spawnLocalServer(
   const sidecar = join(dirname(fileURLToPath(import.meta.url)), "sidecar.js")
   const env = await createSidecarEnv()
   options.signal.throwIfAborted()
+  const before = Date.now()
   const child = utilityProcess.fork(sidecar, [], {
     cwd: process.cwd(),
     env,
     serviceName: SIDECAR_SERVICE_NAME,
     stdio: "pipe",
   })
+  let tree: Tree | undefined
+  if (process.platform === "win32") {
+    // Electron only guarantees pid from the spawn event until exit.
+    child.once("spawn", () => {
+      tree = rememberSidecarTree(process.pid, child.pid, before)
+    })
+  }
+  const forceStop = () => stopSidecarRoot(child)
+  process.once("exit", forceStop)
   let exited = false
   let exitCode: number | undefined
   const exit = defer<number>()
@@ -130,12 +137,14 @@ export async function spawnLocalServer(
     exited = true
     exitCode = code
     app.off("child-process-gone", onProcessGone)
-    options.onExit?.(code)
+    process.off("exit", forceStop)
+    options.onExit?.(code, tree)
     exit.resolve(code)
   })
   child.on("error", (error) => options.onStderr?.(`utility process error: ${serializeError(error).message}`))
   // Permanent listener for runtime errors (survives cleanup after "ready")
   child.on("message", (message: SidecarMessage) => {
+    if (!exited && tree && message.type === "sidecar-child") recordChild(tree, message)
     if (message.type === "error") options.onStderr?.(`sidecar runtime error: ${message.error.message}`)
     if (message.type === "model-system-proxy") {
       const answer = (proxy: string | undefined, failed = false) => {
@@ -213,17 +222,8 @@ export async function spawnLocalServer(
   }).catch(async (error) => {
     stopDreamPower()
     if (!exited) {
-      // 260913 Red 启动失败也要等待 tree kill，避免孙进程成孤儿
-      try {
-        await killSidecarTree(child.pid)
-      } catch {
-        // 忽略：sidecar 可能已经退出
-      }
-      try {
-        child.kill()
-      } catch {
-        // 忽略
-      }
+      forceStop()
+      await Promise.race([exit.promise, delay(5_000)])
     }
     throw error
   })
@@ -260,20 +260,7 @@ export async function spawnLocalServer(
         child.postMessage({ type: "stop" })
         stopping = (async () => {
           await Promise.race([exit.promise.then(() => undefined), delay(SIDECAR_STOP_TIMEOUT)])
-          if (!exited) {
-            // 260913 Red 等待 tree kill 完成，再 fallback kill sidecar 自己；
-            // 避免 fire-and-forget taskkill 在父进程退出时被带走。
-            try {
-              await killSidecarTree(child.pid)
-            } catch {
-              // 忽略：sidecar 可能已经退出，taskkill 找不到 PID
-            }
-            try {
-              child.kill()
-            } catch {
-              // 忽略：sidecar 可能已经退出
-            }
-          }
+          if (!exited) forceStop()
           // 有界确认：等 sidecar 退出事件，最多再等 5 秒
           await Promise.race([exit.promise.then(() => undefined), delay(5_000)]).catch(() => undefined)
         })()

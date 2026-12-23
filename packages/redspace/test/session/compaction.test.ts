@@ -3247,6 +3247,17 @@ describe("SessionNs.getUsage", () => {
     expect(result.tokens.cache.write).toBe(0)
   })
 
+  test("a cache read of zero has coverage, missing and write-only accounting do not", () => {
+    const model = createModel({ context: 100_000, output: 32_000 })
+    const missing = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000 }) })
+    const zero = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000, cacheReadInputTokens: 0 }) })
+    const write = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000, cacheWriteInputTokens: 50 }) })
+    expect(missing.tokens.cache).toEqual({ read: 0, miss: 1000, write: 0, covered: 0 })
+    expect(zero.tokens.cache).toEqual({ ...missing.tokens.cache, covered: 1000 })
+    expect(zero.cost).toEqual(missing.cost)
+    expect(write.tokens.cache).toEqual({ read: 0, miss: 950, write: 50, covered: 0 })
+  })
+
   test("extracts cached tokens to cache.read", () => {
     const model = createModel({ context: 100_000, output: 32_000 })
     const result = SessionNs.getUsage({
@@ -3291,7 +3302,7 @@ describe("SessionNs.getUsage", () => {
       })
 
       expect(result.tokens.input).toBe(68)
-      expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68 })
+      expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68, covered: 100 })
       expect(result.cost).toBeCloseTo((68 * 3 + 32 * 0.3) / 1_000_000, 9)
     })
 
@@ -3303,7 +3314,7 @@ describe("SessionNs.getUsage", () => {
       })
 
       expect(result.tokens.input).toBe(0)
-      expect(result.tokens.cache).toEqual({ read: 100, write: 0, miss: 0 })
+      expect(result.tokens.cache).toEqual({ read: 100, write: 0, miss: 0, covered: 100 })
     })
 
     test("missing miss metadata does not fabricate a cache write", () => {
@@ -3314,7 +3325,7 @@ describe("SessionNs.getUsage", () => {
       })
 
       expect(result.tokens.input).toBe(68)
-      expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68 })
+      expect(result.tokens.cache).toEqual({ read: 32, write: 0, miss: 68, covered: 100 })
     })
 
     test("keeps real cache writes and explicit zero writes from usage", () => {
@@ -3329,7 +3340,7 @@ describe("SessionNs.getUsage", () => {
         }),
         metadata: { deepseek: { promptCacheHitTokens: 32, promptCacheMissTokens: 68 } },
       })
-      expect(realWrite.tokens.cache).toEqual({ read: 32, write: 10, miss: 58 })
+      expect(realWrite.tokens.cache).toEqual({ read: 32, write: 10, miss: 58, covered: 100 })
 
       const explicitZero = SessionNs.getUsage({
         model: model(),
@@ -3342,7 +3353,7 @@ describe("SessionNs.getUsage", () => {
         }),
         metadata: { deepseek: { promptCacheHitTokens: 32, promptCacheMissTokens: 68 } },
       })
-      expect(explicitZero.tokens.cache).toEqual({ read: 32, write: 0, miss: 68 })
+      expect(explicitZero.tokens.cache).toEqual({ read: 32, write: 0, miss: 68, covered: 100 })
     })
   })
 

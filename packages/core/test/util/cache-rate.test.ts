@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { cacheHitPercent, cacheHitRate, cacheStalled, CACHE_STALL_MIN_MISS_TOKENS } from "@redcode-ai/core/util/cache-rate"
+import { addCache, cacheBuckets, emptyCache, projectCache, cacheHitPercent, cacheHitRate, cacheStalled, CACHE_STALL_MIN_MISS_TOKENS } from "@redcode-ai/core/util/cache-rate"
 
 describe("cacheHitRate", () => {
   // 260707 现场：混桶会话里 either/or 会丢掉 write 桶，把 96% 抬成 97.96%。
@@ -61,4 +61,15 @@ describe("cacheStalled", () => {
   test("空序列 → 不判冻结", () => {
     expect(cacheStalled([])).toBe(false)
   })
+})
+
+test("project and message aggregates never dilute partial reads with unknown input", () => {
+  const total = emptyCache()
+  addCache(total, { input: 100, cache: { read: 900, write: 0, covered: 1000 } })
+  addCache(total, { input: 950, cache: { read: 0, write: 50, covered: 0 } })
+  expect(total).toEqual({ read: 900, miss: 1050, write: 50, covered: 1000 })
+  expect(cacheHitRate(total)).toBeUndefined()
+  expect(cacheHitRate(projectCache({ input: 1050, cacheRead: 900, cacheWrite: 50, cacheCovered: 1000 }))).toBeUndefined()
+  expect(cacheHitRate(cacheBuckets({ input: 1, cache: { read: 0, write: 0 } }))).toBeUndefined()
+  expect(cacheHitRate(cacheBuckets({ input: 1, cache: { read: 0, write: 0, covered: 1 } }))).toBe(0)
 })

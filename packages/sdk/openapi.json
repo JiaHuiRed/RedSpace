@@ -6626,6 +6626,9 @@
                         },
                         "cacheWrite": {
                           "type": "number"
+                        },
+                        "cacheCovered": {
+                          "type": "number"
                         }
                       },
                       "required": ["input", "output", "reasoning", "cacheRead", "cacheWrite"],
@@ -16411,6 +16414,9 @@
                   },
                   "miss": {
                     "type": "number"
+                  },
+                  "covered": {
+                    "type": "number"
                   }
                 },
                 "required": ["read", "write"],
@@ -16922,6 +16928,9 @@
                     "type": "number"
                   },
                   "miss": {
+                    "type": "number"
+                  },
+                  "covered": {
                     "type": "number"
                   }
                 },
@@ -17619,6 +17628,9 @@
                     "type": "number"
                   },
                   "miss": {
+                    "type": "number"
+                  },
+                  "covered": {
                     "type": "number"
                   }
                 },
@@ -21423,6 +21435,9 @@
                   },
                   "miss": {
                     "type": "number"
+                  },
+                  "covered": {
+                    "type": "number"
                   }
                 },
                 "required": ["read", "write"],
@@ -24189,6 +24204,9 @@
                                 "type": "number"
                               },
                               "miss": {
+                                "type": "number"
+                              },
+                              "covered": {
                                 "type": "number"
                               }
                             },
@@ -27276,6 +27294,9 @@
                           },
                           "miss": {
                             "type": "number"
+                          },
+                          "covered": {
+                            "type": "number"
                           }
                         },
                         "required": ["read", "write"],
@@ -29232,6 +29253,9 @@
                     "type": "number"
                   },
                   "write": {
+                    "type": "number"
+                  },
+                  "covered": {
                     "type": "number"
                   }
                 },

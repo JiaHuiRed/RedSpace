@@ -610,9 +610,12 @@ it.live("session.processor effect tests capture llm input cleanly", () =>
           messageID: msg.id, modelID: ref.modelID, outcome: "completed", input: 120, output: 2,
         })
         expect(attempts[0]?.cacheRead).toBeUndefined()
-        expect(Flight.page(chat.id, scope, "steps")!.items[0]).toMatchObject({
-          messageID: msg.id, outcome: "booked", input: 120, output: 2, cacheRead: 0,
-        })
+        const booked = Flight.page(chat.id, scope, "steps")!.items[0]
+        expect(booked).toMatchObject({ messageID: msg.id, outcome: "booked", input: 120, output: 2 })
+        expect(booked?.cacheRead).toBeUndefined()
+        expect(booked?.cacheMiss).toBeUndefined()
+        expect(msg.tokens.cache).toMatchObject({ read: 0, covered: 0 })
+        expect((yield* session.get(chat.id)).tokens?.cache.covered).toBe(0)
       }),
     { config: (url) => providerCfg(url) },
   ),
